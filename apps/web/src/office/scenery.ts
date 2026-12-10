@@ -172,15 +172,22 @@ export class Blocks {
   }
 
   flush(group: Group) {
-    for (const [parts, material, geometry] of [
-      [this.opaque, this.solid, this.geometry], [this.satins, this.satinMat, this.geometry],
-      [this.metals, this.metalMat, this.geometry], [this.screens, this.screenMat, this.geometry],
-      [this.glow, this.light, this.geometry], [this.rounds, this.solid, this.round],
-      [this.shadows, this.shadowMaterial, this.shadowGeometry], [this.pipes, this.glass, this.conduit],
-      [this.foliage, this.solid, this.sphere], [this.decks, this.timber, this.shadowGeometry],
+    for (const [parts, material, geometry, castShadow, receiveShadow] of [
+      [this.opaque, this.solid, this.geometry, true, true],
+      [this.satins, this.satinMat, this.geometry, true, true],
+      [this.metals, this.metalMat, this.geometry, true, true],
+      [this.screens, this.screenMat, this.geometry, false, true],
+      [this.glow, this.light, this.geometry, false, true],
+      [this.rounds, this.solid, this.round, true, true],
+      [this.shadows, this.shadowMaterial, this.shadowGeometry, false, false],
+      [this.pipes, this.glass, this.conduit, false, false],
+      [this.foliage, this.solid, this.sphere, true, true],
+      [this.decks, this.timber, this.shadowGeometry, true, true],
     ] as const) {
       if (!parts.length) continue;
       const batch = new InstancedMesh(geometry, material, parts.length);
+      batch.castShadow = castShadow;
+      batch.receiveShadow = receiveShadow;
       parts.forEach(({ transform, color }, i) => { batch.setMatrixAt(i, transform); batch.setColorAt(i, color); });
       for (const s of this.slots) if (s.list === parts) { s.slot.batch = batch; s.slot.index = s.index; }
       this.slots = this.slots.filter((s) => s.list !== parts);
@@ -201,6 +208,8 @@ export class Blocks {
   figure(parts: readonly (readonly [number, number, number, number, number, number, Color])[], glow = false, shape: 'box' | 'cylinder' | 'bevel' | 'sphere' = 'box') {
     const geometry = { box: this.geometry, cylinder: this.cylinder, bevel: this.bevel, sphere: this.sphere }[shape];
     const instance = new InstancedMesh(geometry, glow ? this.light : this.solid, parts.length);
+    instance.castShadow = !glow;
+    instance.receiveShadow = !glow;
     parts.forEach(([x, y, z, w, h, d, color], i) => {
       instance.setMatrixAt(i, this.matrix.makeScale(w, h, d).setPosition(x, y, z));
       instance.setColorAt(i, color);

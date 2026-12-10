@@ -1,5 +1,5 @@
 import {
-  ACESFilmicToneMapping, Box3, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Mesh, MeshBasicMaterial, PerspectiveCamera, PMREMGenerator, QuadraticBezierCurve3, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TextureLoader, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Curve,
+  ACESFilmicToneMapping, Box3, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Mesh, MeshBasicMaterial, PCFSoftShadowMap, PerspectiveCamera, PMREMGenerator, QuadraticBezierCurve3, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TextureLoader, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Curve,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -213,6 +213,14 @@ export class OfficeScene {
     this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = this.palette.daylight ? 1.05 : 1.15;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    const shadowRes = host.clientWidth > 0 && host.clientWidth < 700 ? 512 : 1024;
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(shadowRes, shadowRes);
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.025;
     const pmrem = new PMREMGenerator(this.renderer);
     const envScene = new RoomEnvironment();
     this.envRT = pmrem.fromScene(envScene, 0.04);
@@ -264,7 +272,7 @@ export class OfficeScene {
     this.sun.position.set(-7, 17, 7);
     this.fill.position.set(13, 5, -9);
     this.rim.position.set(8, 12, -16);
-    this.scene.add(this.ambient, this.sun, this.fill, this.rim, this.model, this.recallTrail.mesh);
+    this.scene.add(this.ambient, this.sun, this.sun.target, this.fill, this.rim, this.model, this.recallTrail.mesh);
 
     this.resize = new ResizeObserver(this.resizeToHost);
     this.resize.observe(host);
@@ -636,6 +644,20 @@ export class OfficeScene {
       }
     }
     this.frame.getCenter(this.center);
+    const frameSize = this.frame.getSize(new Vector3());
+    const shadowExtent = Math.max(12, frameSize.x, frameSize.z) * 0.72;
+    this.sun.target.position.copy(this.center);
+    this.sun.target.updateMatrixWorld();
+    this.sun.position.set(this.center.x - shadowExtent * 0.65, this.center.y + Math.max(22, frameSize.y * 2.2), this.center.z + shadowExtent * 0.65);
+    const shadowCam = this.sun.shadow.camera;
+    shadowCam.left = -shadowExtent;
+    shadowCam.right = shadowExtent;
+    shadowCam.top = shadowExtent;
+    shadowCam.bottom = -shadowExtent;
+    shadowCam.near = 1;
+    shadowCam.far = Math.max(60, shadowExtent * 3.5);
+    shadowCam.updateProjectionMatrix();
+    this.renderer.shadowMap.needsUpdate = true;
     for (const flight of activeFlights) this.flights.push({ ...flight, model: this.flightModel(flight.kind, this.flights) });
     this.drawActors(performance.now());
   }
@@ -989,6 +1011,7 @@ export class OfficeScene {
       this.lastFrame = now;
       this.drawActors(now);
       if (this.walker.active && changed) this.updateWalkView();
+      if (animate && (this.figures.size > 0 || this.cat)) this.renderer.shadowMap.needsUpdate = true;
       this.renderer.render(this.scene, this.camera);
       this.placeLabels();
     }
