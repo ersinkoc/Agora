@@ -274,6 +274,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const canRestart = !!(bound && closeAgent && restart && restartPlan(a));
     const canStop = !!bound && !!closeAgent && !a.closed;
     const shown = shownState(a);
+    const conversationShowsState = a.terminal === false && !a.closed && (p.panel === 'agent' || p.panel === 'conversation');
     return (
       <div className={`pane-head${folded ? ` pane-head--bar ${barRing(p)}` : ''}`} data-pane-head="" data-view={p.panel} data-bar-folded={folded ? '' : undefined}>
         {folded && machineIds.length > 1 && a.machineId && frameColours.get(a.machineId) &&
@@ -285,8 +286,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
             <span className="pane-head__name"><bdi className="truncate" data-pane-who-name="">{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit />{folded && <NoAskBadge agent={a} bare />}{folded && <FinishedMark agentId={a.id} compact />}</span>
             <span className="pane-head__where" data-pane-who-where="">{a.machine && <span className="pane-head__machine" data-pane-who-machine="">{visibleText(a.machine)}</span>}<span className="pane-head__folder" data-pane-who-folder="">{visibleText(a.project || a.workspace)}</span></span>
           </span>
-          <span className="pane-head__state" data-pane-who-state=""><StatusPill state={shown.state} label={shown.short} failed={endedWithError(a)} /></span>
-          {folded && <span className="pane-head__mark"><StatusMark state={shown.state} label={shown.word} failed={endedWithError(a)} /></span>}
+          {!conversationShowsState && <span className="pane-head__state" data-pane-who-state=""><StatusPill state={shown.state} label={shown.short} failed={endedWithError(a)} /></span>}
+          {folded && !conversationShowsState && <span className="pane-head__mark"><StatusMark state={shown.state} label={shown.word} failed={endedWithError(a)} /></span>}
         </span>
         <span className="flex-1" />
         {views.length > 1 && <span role="group" aria-label={t('pane-views')} className="pane-views" data-pane-views="">

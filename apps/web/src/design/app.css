@@ -800,8 +800,7 @@
   .pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: 0; border-width: var(--line-width, 1px) 0; border-radius: 0; }
   .agent-screen { margin: 0; border: 0; border-radius: 0; }
 }
-/* t-4585: the views keep their whole width (their buttons are fixed, the words already squeezed by the queries below); the name gives way
-   instead. Shrunk with it, the frame drew narrower than its buttons and Changes stood on its edge, over the card's under wider fonts. */
+/* Keep the views’ frame as wide as its contents. The compact layouts below reduce the space the buttons need before the name is clipped. */
 .pane-views { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: var(--radius-s); background: var(--surface-0); border: var(--line-width, 1px) solid var(--border); }
 .pane-head__btn { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); height: 1.5rem; padding: 0 var(--space-2); border-radius: var(--radius-xs);
   font-size: var(--text-caption); color: var(--text-muted); white-space: nowrap; transition: color 150ms, background-color 150ms; }
@@ -812,17 +811,19 @@
 /* t-4420: below 20rem the state pill leaves the card (the pane's bar or tab beside it still marks the state), so the name and the buttons
    keep their room. */
 @container pane-head (max-width: 20rem) { .pane-head__state { display: none; } }
-/* The squeeze starts with the actions: below 36rem Restart and Stop keep only their icons (their tooltips stay their names), so the
-   views' words and the agent's name keep their room in the band above 28rem, where the card's whole row once pushed the name out. */
-@container pane-head (max-width: 36rem) {
+/* t-5501: make room for the name early. The actions keep their icons below 44rem and the views below 40rem. The labels stay
+   available to assistive technology and in the buttons’ tooltips. */
+@container pane-head (max-width: 44rem) {
   [data-pane-restart] .pane-head__word, [data-pane-stop] .pane-head__word { max-width: 0; overflow: hidden; }
   [data-pane-restart], [data-pane-stop] { gap: 0; padding: 0 var(--space-1); }
 }
-@container pane-head (max-width: 28rem) {
+@container pane-head (max-width: 40rem) {
   .pane-head__word { max-width: 0; overflow: hidden; }
+  .pane-head__btn { gap: 0; padding: 0 var(--space-1); }
+}
+@container pane-head (max-width: 28rem) {
   .pane-head__machine { display: none; }
   .pane-head__machine + .pane-head__folder::before { content: none; }
-  .pane-head__btn { gap: 0; padding: 0 var(--space-1); }
 }
 @container pane-bar (max-width: 13rem) { .pane-bar [data-pane-name] { @apply sr-only; } }
 /* t-4420 slice B: a frame with one agent pane has no bar; its card is the bar. The name is where the pane is dragged from, ⋯ (and

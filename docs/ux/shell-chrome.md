@@ -170,7 +170,7 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   icon button has its name as a tooltip.
 - **The head card** (t-4359, R4-3, the round 3 close audit's gap 3; agent-85): under the strip, a pane that shows an agent has one head
   card, framed with a 1 px border and the medium radius, in each of its views. It first names the agent (t-4420, R5-3, the round 4
-  close audit's gap 4): its avatar, its name (with its number) over "machine · folder", and its state as a pill. A head under a strip
+  close audit's gap 4): its avatar, its name (with its number) over "machine · folder", and its state as a pill. A live conversation says its state once in the conversation’s status row. A head under a strip
   narrower than 20rem leaves the pill out (the strip beside it still marks the state), and one narrower than 28rem the machine, so the folder is read
   whole. It then holds the views as one segmented control of named buttons (Terminal or Conversation, Files,
   Changes), then **Restart** and **Stop** as quiet buttons at its end (Stop in the danger colour). They have the same guards as ⋯'s
@@ -180,9 +180,8 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   `docs/ux/screens/pane-head-card/`). A pane shorter than 30rem gives that height back to the screen: the card and the frame meet
   the pane's edges, and the card says the name on one line (`scripts/e2e-pane-composer.mjs` keeps two lines of a chat's log in six
   small panes). Someone who may not close the
-  agent gets the views only. A head narrower than 28rem keeps the icons: the words are squeezed out of sight but stay the buttons'
-  names, and each has its tooltip. The views keep their whole width; when the card is short of room the name gives way, never the
-  views' frame (t-4585: squeezed with the name, the frame was drawn narrower than its buttons and Changes stood on its edge).
+  agent gets the views only. To leave room for the name, Restart and Stop use icons below 44rem and the view buttons use icons below
+  40rem. Their labels remain available to assistive technology and in tooltips. The views’ frame keeps its contents inside (t-4585).
 - **A lone agent pane has no strip** (t-4420 slice B): a frame that holds one pane showing an agent, without tabs, draws no strip; its
   head card is its strip. The avatar and name are where the pane is dragged from and its context menu opens (the name is the grip's
   tooltip), ⋯ (and Restore while maximized) and Close pane sit at the card's end, the machine's colour runs along its lower edge,

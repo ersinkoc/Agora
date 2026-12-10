@@ -36,10 +36,10 @@ const state: PanelState = Object.freeze({ fleet: [a], machines: [], approvals: [
 const actions = Object.freeze({ openAgent: noop, openFromHome: noop, openTool: noop, review: noop, history: noop, browse: noop, showNeeds: noop, showChanges: noop, dismiss: noop,
   answers: {} as AnswerGuard, chat: {}, closeAgent: async () => undefined }) as HostActions;
 const terminalFor = (): TerminalSource => ({ connect: () => ({ sendInput() {}, resize() {}, close() {} }) });
-const draw = () => {
-  const ws = workspaceOf({ version: LAYOUT_VERSION, root: { type: 'pane', id: 'p1', panel: 'agent', bind: { agent: a.id } } });
+const draw = (agent = a, panel = 'agent') => {
+  const ws = workspaceOf({ version: LAYOUT_VERSION, root: { type: 'pane', id: 'p1', panel, bind: { agent: agent.id } } });
   act(() => root.render(<div style={{ position: 'relative', width: 1000, height: 700 }}>
-    <Workspace ws={ws} dispatch={(_x: Action) => {}} fleet={[a]} bindings={{ attention: new Map() }} narrow={false} panels={BUILTIN_REGISTRY} state={state} sources={{}}
+    <Workspace ws={ws} dispatch={(_x: Action) => {}} fleet={[agent]} bindings={{ attention: new Map() }} narrow={false} panels={BUILTIN_REGISTRY} state={{ ...state, fleet: [agent] }} sources={{}}
       actions={actions} terminalFor={terminalFor} welcome={<p />} />
   </div>));
 };
@@ -59,6 +59,19 @@ describe('an agent pane\'s head (t-4239)', () => {
     expect(host.querySelector('[data-agent-address]')).toBeNull();
     expect(info?.textContent).toContain(t('helper-started-by', { name: 'claude · mint' }));
     expect(info?.textContent).toContain(t('agent-tokens', { count: shortCount(12_000) }));
+  });
+
+  it.each(['agent', 'conversation'])('shows a live conversation’s state once in the %s panel', (panel) => {
+    draw({ ...a, terminal: false }, panel);
+    expect(host.querySelector('[data-pane-head] [data-pane-who-state]')).toBeNull();
+    expect(host.querySelector('[data-chat-header] [data-state-pill]')?.textContent?.trim()).toBe(t('state-idle'));
+    expect(count(t('state-idle'))).toBe(1);
+  });
+
+  it.each(['files', 'agent'])('keeps state in the %s pane when no live conversation status is shown', (panel) => {
+    draw({ ...a, terminal: false, closed: panel === 'agent' }, panel);
+    expect(host.querySelector('[data-pane-head] [data-pane-who-state]')?.textContent?.trim()).toBe(t('state-idle'));
+    expect(host.querySelector('[data-chat-header] [data-state-pill]')).toBeNull();
   });
 
   it('copies the agent\'s address from the pane\'s ⋯', async () => {

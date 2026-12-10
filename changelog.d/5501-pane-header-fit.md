@@ -1,0 +1,1 @@
+- Give the agent name more room in narrower panes and show the conversation state once.
