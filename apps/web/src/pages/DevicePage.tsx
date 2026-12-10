@@ -5,18 +5,16 @@ import { SoundSettings } from '../components/SoundSettings';
 import { AppNotifySettings } from '../components/AppNotifySettings';
 import { useAppNotify } from '../components/useAppNotify';
 import { KeyboardSettings } from '../keys/KeyboardSettings';
-import { FindSettings, revealSetting, useSettingsReveal } from '../settings/FindSettings';
-import { settingsEntryPath, settingsSearchEntries, settingsSelection } from '../settings/search';
 import { AppearanceSettings } from '../settings/AppearanceSettings';
 import type { PasskeyResult } from '../net/passkey';
 import { type KindChoice } from '../components/StartAgent';
-import { Icon, type IconName } from '../components/Icon';
-import { ago, when } from '../net/time';
+import { Icon } from '../components/Icon';
+import { when } from '../net/time';
 import { Mark } from '../components/StateBadge';
-import { Button, ConfirmDialog, Pill, SettingRow, Tag } from '../components/kit';
+import { Button, ConfirmDialog, Pill, SettingRow } from '../components/kit';
 import '../shell/places/settings/settings.css';
 import { SettingsBlock, SettingsCard, SystemTile } from '../components/SettingsCard';
-import { isolated, peerText, systemName } from '../components/pairChoice';
+import { isolated } from '../components/pairChoice';
 import type { MachineModel } from '../net/view';
 import type { Device } from '../net/approval';
 import { browserName, deviceLabel } from '../net/devices';
@@ -27,7 +25,6 @@ import type { SharedSource } from '../net/share';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { visible } from '../net/hidden';
 import { t } from '../i18n';
-import { PageFrame } from './PageFrame';
 import type { SettingsSection } from '../shell/places/settings/sections';
 
 // ADR-0061: one of the person's devices as "This device" lists it.
@@ -37,19 +34,16 @@ export interface MyDevice { id: string; name: string; fingerprint: string; lastU
 // or the command to run on the machine. Fingerprints are what people compare, so every device is shown with its own. The screen
 // password and the idle lock live here too (ADR-0067). `passkeyNeedsPassword`: this browser is on another machine and a screen
 // password is set, so adding a passkey needs it (ADR-0067).
-// Every section is a settings card (an icon, a title, one line and its state, then setting rows); a side index on a wide screen, a row
-// of links above the content on a narrow one. Removing another device asks first, in a dialog whose safe answer comes first.
-export function DevicePage({ device, onBack, onTheme, section, settingRow, only, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, shared, now: fixedNow, base = '#/device' }: {
+// Every section is a settings card (an icon, a title, one line and its state, then setting rows). Removing another device asks first, in
+// a dialog whose safe answer comes first.
+export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, shared, now: fixedNow }: {
   device: Device | undefined;
-  onBack: () => void;
   // Opens the theme editor in the window (ADR-0068).
   onTheme?: () => void;
-  // The section of the page to bring into view (#/device/<section>).
-  section?: string;
-  settingRow?: string;
-  /** The shell's Settings place draws one section at a time (t-3703): only its cards, without the page's frame, menu or group titles.
-   *  Terminal, Plugins and Advanced are drawn by the place itself; Machines is a place of its own. */
-  only?: SettingsSection;
+  /** The section whose cards to draw (t-3703; t-5516 step 6 retired the whole page): Settings draws one section at a time, in the shell's
+   *  place, on the phone's section screen and in the gallery's sheet. Terminal, Plugins and Advanced are drawn by Settings itself;
+   *  Machines is a place of its own. */
+  only: SettingsSection;
   onAddPasskey?: (password?: string) => Promise<PasskeyResult>;
   passkeyNeedsPassword?: boolean;
   security?: ReactNode;
@@ -76,8 +70,6 @@ export function DevicePage({ device, onBack, onTheme, section, settingRow, only,
   shared?: { source: SharedSource; projects: readonly SharedProject[]; canSign: boolean };
   // The moment dates are written against (the demo page fixes it, so its screenshots do not move); now by default.
   now?: number;
-  // Where the section links point: #/device, or the demo page's own address.
-  base?: string;
 }) {
   const [passkeyNotice, setPasskeyNotice] = useState<string | undefined>();
   const [password, setPassword] = useState('');
@@ -98,32 +90,7 @@ export function DevicePage({ device, onBack, onTheme, section, settingRow, only,
   const missing = (machines ?? []).filter((m) => !trustedOn?.includes(m.id));
   const canVouch = (trustedOn?.length ?? 0) > 0;
   const inApp = useAppNotify(); // the desktop app's own notifications have a card there only
-  const on = (s: SettingsSection) => !only || only === s;
-  const sections: { group: string; items: { id: string; label: string; icon: IconName; show: boolean; count?: number }[] }[] = [
-    { group: 'settings-group-device', items: [
-      { id: 'device', label: 'settings-device', icon: 'monitor', show: !!device },
-      { id: 'appearance', label: 'device-appearance', icon: 'palette', show: true },
-      { id: 'keyboard', label: 'keys-title', icon: 'keyboard', show: true },
-      { id: 'notifications', label: 'attention-settings-title', icon: 'bell', show: true },
-      { id: 'sounds', label: 'sounds-title', icon: 'volume', show: true },
-      { id: 'app-notifications', label: 'app-notify-title', icon: 'bell', show: inApp },
-      { id: 'passkeys', label: 'settings-passkeys', icon: 'key', show: !!onAddPasskey },
-      { id: 'lock', label: 'password-title', icon: 'lock', show: !!security },
-      { id: 'sessions', label: 'sessions-title', icon: 'globe', show: !!sessions },
-      { id: 'devices', label: 'device-others', icon: 'globe', show: !!others && others.length > 0, count: others?.filter((d) => !d.removed).length },
-    ] },
-    { group: 'settings-group-machines', items: [
-      { id: 'machines', label: 'settings-machines', icon: 'stack', show: true },
-      { id: 'agents', label: 'settings-agents', icon: 'terminal', show: !!loadKinds },
-      { id: 'helper', label: 'ready-settings-title', icon: 'plus', show: true },
-      { id: 'shared', label: 'settings-shared', icon: 'puzzle', show: !!shared },
-    ] },
-  ];
-  // A deep link (#/device/passkeys) brings its section to the top; the page's own links change the hash, which lands here.
-  useEffect(() => { if (section && !only) document.getElementById(`settings-${section}`)?.scrollIntoView?.({ block: 'start' }); }, [section, only]);
-  const settingsPage = useRef<HTMLDivElement>(null);
-  const target = settingRow ? settingsSelection(`${section}/${settingRow}`) : undefined;
-  useSettingsReveal(settingsPage, !only && target && 'section' in target ? target.row : undefined);
+  const on = (s: SettingsSection) => only === s;
   const now = fixedNow ?? Date.now();
   const anchor = (id: string) => ({ id: `settings-${id}`, className: 'set-anchor' });
   const [passkeyBusy, setPasskeyBusy] = useState(false);
@@ -156,7 +123,6 @@ export function DevicePage({ device, onBack, onTheme, section, settingRow, only,
   const trustPill = !machines?.length ? undefined : trusted > 0
     ? <Pill tone="finished" icon={<Icon name="check" className="size-3" />}>{t('device-trust-on', { count: trusted })}</Pill>
     : <Pill tone="plain">{t('device-trust-none')}</Pill>;
-  const online = machines?.filter((m) => m.online).length ?? 0;
   const remove = () => {
     const d = confirming;
     setConfirming(undefined);
@@ -177,45 +143,11 @@ export function DevicePage({ device, onBack, onTheme, section, settingRow, only,
       },
     );
   };
-  const frame = (children: ReactNode) => only
-    ? <div className="set-only" data-settings="" data-settings-only={only}>{children}</div>
-    : <PageFrame wide title={t('settings-title')} onBack={onBack} plainTitle>{children}</PageFrame>;
-  return frame(
-    <>
-      <div ref={settingsPage} className={only ? 'set-only__body' : 'set-page'} data-settings={only ? undefined : ''}>
-        {!only && <div className="set-nav set-nav--find">
-          <FindSettings entries={settingsSearchEntries({
-            reach: { hub: !!(security || device || others?.length), agents: !!loadKinds, shared: !!shared },
-            legacy: { devices: device ? 'device' : others?.length ? 'devices' : undefined },
-          })} onChoose={(entry) => {
-            window.location.hash = `${base}/${settingsEntryPath(entry)}`;
-            if (entry.row) {
-              if (section === entry.anchor && settingRow === entry.row && settingsPage.current) revealSetting(settingsPage.current, entry.row);
-            } else document.getElementById(`settings-${entry.anchor}`)?.scrollIntoView?.({ block: 'start' });
-          }}>
-            <nav aria-label={t('settings-sections')} className="set-nav__links">
-              {sections.map((g) => (
-                <div key={g.group} className="set-nav__group">
-                  <span className="set-nav__overline">{t(g.group)}</span>
-                  {g.items.filter((i) => i.show).map((i) => (
-                    <a key={i.id} href={`${base}/${i.id}`} aria-current={section === i.id ? 'true' : undefined} className="kit-row set-nav__row">
-                      <Icon name={i.icon} className="set-nav__icon size-4" />
-                      <span className="kit-row__label">{t(i.label)}</span>
-                      {i.count ? <span className="set-nav__count">{i.count}</span> : null}
-                    </a>
-                  ))}
-                </div>
-              ))}
-            </nav>
-          </FindSettings>
-        </div>}
+  return (
+    <div className="set-only" data-settings="" data-settings-only={only}>
+      <div className="set-only__body">
         <div className="set-content">
-          {!only && <div className="set-head">
-            <h1 className="set-head__title">{t('settings-title')}</h1>
-            <p className="set-head__line">{t('settings-subtitle')}</p>
-          </div>}
           <div className="set-group">
-            {!only && <h2 className="set-group__title">{t('settings-group-device')}</h2>}
             {device && on('devices') && (
               <SettingsCard id="device" icon="monitor" title={t('settings-device')} description={t('device-desc')} end={trustPill}>
                 {/* t-5434: named as the machines' lists name it (the name it registers under and the end of its id), the whole id in the
@@ -313,36 +245,6 @@ export function DevicePage({ device, onBack, onTheme, section, settingRow, only,
             )}
           </div>
           <div className="set-group">
-            {!only && <><div className="set-group__head">
-              <h2 className="set-group__title">{t('settings-group-machines')}</h2>
-              <a className="kit-btn kit-btn--ghost kit-btn--sm" href="#/machines">{t('settings-machines-manage')}<Icon name="move" className="size-3.5 rtl:-scale-x-100" /></a>
-            </div>
-            <SettingsCard id="machines" icon="stack" title={t('settings-machines')} description={t('settings-machines-desc')}
-              end={machines?.length ? <Pill>{t('settings-machines-online', { online, total: machines.length })}</Pill> : undefined}>
-              {machines && machines.length > 0 ? (
-                <ul className="set-list">
-                  {machines.map((m) => (
-                    <li key={m.id}>
-                      <a className="set-item set-item--link" href={`#/machines/${encodeURIComponent(m.id)}`}>
-                        <SystemTile system={m.os} />
-                        <span className="set-item__main">
-                          <span className="set-item__name"><bdi>{visible(m.name)}</bdi></span>
-                          <span className="set-item__meta">
-                            {systemName(m.os) && <span>{peerText(systemName(m.os))}</span>}
-                            <span>{m.online ? t('network-heard', { when: ago(m.lastSeenMs, now) }) : t('network-last-seen', { when: ago(m.lastSeenMs, now) })}</span>
-                            {trustedOn && <span className={trustedOn.includes(m.id) ? undefined : 'set-item__flag'}>{t(trustedOn.includes(m.id) ? 'device-trusted-here' : 'device-not-trusted-here')}</span>}
-                          </span>
-                        </span>
-                        <span className="set-item__end">
-                          {m.build && <span title={t('network-build')}><Tag mono>{visible(m.build)}</Tag></span>}
-                          <Pill tone={m.online ? 'finished' : 'idle'} icon={<span aria-hidden className="set-dot" />}>{t(m.online ? 'machine-online' : 'machine-offline')}</Pill>
-                        </span>
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              ) : <SettingsBlock><p className="muted m-0">{t('machines-empty')}</p></SettingsBlock>}
-            </SettingsCard></>}
             {loadKinds && on('agents') && <div {...anchor('agents')}><AgentsSettings machines={machines ?? []} loadKinds={loadKinds} installs={installs} installsFinished={installsFinished} /></div>}
             {on('helpers') && <ReadyAgentSettings machines={machines ?? []} loadKinds={loadKinds} />}
             {shared && on('shared') && <SharedSettings source={shared.source} projects={shared.projects} canSign={shared.canSign} machineName={(id) => name(id)} />}
@@ -351,6 +253,6 @@ export function DevicePage({ device, onBack, onTheme, section, settingRow, only,
       </div>
       <ConfirmDialog open={!!confirming} title={t('device-remove-title', { name: isolated(confirming ? deviceLabel(confirming.name, confirming.id) : '') })} body={t('device-remove-body')}
         cancel={t('device-remove-keep')} confirm={t('device-remove-confirm')} onCancel={() => setConfirming(undefined)} onConfirm={remove} />
-    </>,
+    </div>
   );
 }

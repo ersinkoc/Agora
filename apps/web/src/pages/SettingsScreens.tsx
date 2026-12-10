@@ -75,3 +75,32 @@ function SettingsSectionScreen({ section, row, host, onBack }: { section: string
     </PageFrame>
   );
 }
+
+/** Every section of Settings on one sheet, in its groups (the gallery's `#/gallery/settings[/<section>[/<row>]]`): the review surface for
+ *  Settings and its visual-regression baseline, drawn from the same sections as the window. A section in the address is brought into view,
+ *  a row in it marked. */
+export function SettingsSheet({ path, host, onBack }: { path: string; host: SettingsHost; onBack: () => void }) {
+  const screen = settingsScreen(path, host);
+  const section = 'section' in screen ? screen.section : undefined;
+  const row = 'section' in screen ? screen.row : undefined;
+  const region = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (section && !row) region.current?.querySelector(`[data-settings-section="${section}"]`)?.scrollIntoView?.({ block: 'start' });
+  }, [section, row]);
+  useSettingsReveal(region, row);
+  return (
+    <PageFrame wide title={t('settings-title')} onBack={onBack}>
+      <div ref={region} className="set-sheet" data-settings="">
+        {shownGroups(host.reach).map((g, i) => (
+          <section key={g.labelKey ?? `gap-${i}`} className="set-group" aria-label={g.labelKey ? t(g.labelKey) : undefined}>
+            {g.labelKey && <h2 className="set-group__title">{t(g.labelKey)}</h2>}
+            {g.sections.map((s) => {
+              const self = SELF_SECTIONS[s.id];
+              return <div key={s.id} className="set-sheet__section" data-settings-section={s.id}>{self ? self(s.id === section ? row : undefined) : host.draw(s.id)}</div>;
+            })}
+          </section>
+        ))}
+      </div>
+    </PageFrame>
+  );
+}

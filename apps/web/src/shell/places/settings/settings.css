@@ -16,14 +16,6 @@
 .shell-side .settings-find { flex: none; margin: 0 var(--space-3) var(--space-2); }
 .shell-side .settings-find-results { flex: 1; padding-inline: var(--space-2); padding-block-end: var(--space-3); }
 
-.set-nav.set-nav--find { display: grid; min-width: 0; gap: var(--space-2); overflow: visible; }
-.set-nav__links { display: flex; min-width: 0; gap: var(--space-1); overflow-x: auto; }
-@media (min-width: 48rem) {
-  .set-nav__links { display: grid; gap: calc(var(--space-1) / 2); overflow: visible; }
-}
-@media (width < 48rem) {
-  .set-page :is(.set-card, .set-anchor) { scroll-margin-block-start: 9rem; }
-}
 .settings-find {
   display: flex; align-items: center; gap: var(--space-2); min-width: 0;
   padding-inline: calc(var(--space-2) + var(--space-1) / 2);
@@ -43,7 +35,6 @@
 .settings-find-results h3, .settings-find-results > p {
   margin: 0; padding: var(--space-1) var(--space-2); font-size: var(--text-caption);
 }
-.set-nav .settings-find-results { max-block-size: min(45vh, 22rem); }
 [data-setting-revealed] { background: var(--tint-accent); outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Settings without the shell (a phone, the old frame; audit §A): the groups and their sections as one full-width list of 48 px rows, and a
@@ -54,3 +45,8 @@
 .set-screens__title { margin: 0; padding: var(--space-1) var(--space-2); color: var(--text-muted); font-size: var(--text-caption); font-weight: 600; }
 .set-screens__list .kit-row { min-height: 48px; font-size: var(--text-body); }
 .set-screens__section { display: grid; gap: var(--space-4); min-width: 0; outline: none; }
+/* The gallery's sheet of every section, in its groups. */
+.set-sheet { display: grid; gap: var(--space-6, 1.5rem); min-width: 0; }
+.set-sheet__section { display: grid; gap: var(--space-4); min-width: 0; scroll-margin-top: 4rem; }
+/* One width for every card, as DevicePage's own sections have it. */
+.set-sheet__section > * { max-width: 50rem; }

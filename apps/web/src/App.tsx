@@ -1419,9 +1419,8 @@ export function App() {
   }
 
   // Settings' data, for its page (#/device) and for the shell's Settings place, which draws one section at a time (t-3703).
-  const deviceProps: Omit<ComponentProps<typeof DevicePage>, 'section' | 'only'> = {
+  const deviceProps: Omit<ComponentProps<typeof DevicePage>, 'only'> = {
     device: device,
-    onBack: () => go('#/'),
     onTheme: editTheme,
     onAddPasskey: hub && passkeysSupported() ? (password) => addPasskey(hub.token, undefined, password) : undefined,
     passkeyNeedsPassword: info.passwordRequired,
@@ -1516,7 +1515,7 @@ export function App() {
     <TeamContext.Provider value={teamSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
-      {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo section={hash.split('/')[3] || undefined} settingRow={hash.split('/').slice(4).join('/') || undefined} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go('#/')} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined}
+      {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go('#/')} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined}
         pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={hash.split('/').slice(2).join('/')} host={settingsHost} go={go} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demoMessages} onOpen={open} onBack={() => go(backOf(screenNow) ?? '#/')}
           // t-4269: the board is a place of the phone's bottom bar; More is a page of its own (t-4421).

@@ -3,7 +3,8 @@
 In the desktop window, **Settings** is the active place while a settings section is open. On a phone (and in the old frame without
 the shell) Settings has the same sections and groups: `#/device` lists them under **Find a setting**, one 48 px row each, and a
 section opens as its own screen (`#/device/<section>`) whose **Settings** button leads back to the list. An old address
-(`#/device/passkeys`, `#/device/sounds`, …) opens the section that holds it now; `#/device/machines` opens Machines. The right sidebar starts folded there.
+(`#/device/passkeys`, `#/device/sounds`, …) opens the section that holds it now; `#/device/machines` opens Machines.
+The gallery's `#/gallery/settings` draws every section on demo data, in its groups, on one sheet (the visual baseline). The right sidebar starts folded there.
 If you open it in Settings, the window remembers that choice for Settings.
 
 In **Sign-in and lock**, use **Set password…** or **Change password…** to open the form. Cancel clears its fields.

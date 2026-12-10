@@ -143,7 +143,7 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   (PR 12; `docs/ux/screens/polish-redesign-*`): one status pill, the agent avatar in each turn, the acts-freely sign as a red-tinted tag
   beside Mode, board columns with a mark and hue, Usage stat tiles. Until the rest follow, existing overlays (except the command
   palette) use the older `--shadow` and other screens keep their selection bars. No section title is an uppercase label any more: the
-  global `h2`, the theme editor's sections, the Agents list's title and Settings' side index are sentence case at the strong step
+  global `h2`, the theme editor's sections, the Agents list's title and Settings' group titles are sentence case at the strong step
   (visual pass 2026-11, finding 12). Amber
   means only "needs you" everywhere (PR 3).
 - **Motion:** three durations and two easings as tokens (`--duration-1/2/3` = 120/200/320 ms, `--ease-standard`, `--ease-emphasis`),

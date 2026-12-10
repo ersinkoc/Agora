@@ -1225,24 +1225,10 @@
   .kit-dialog__actions { @apply col-span-2 mt-4 flex flex-wrap justify-end gap-2; }
 }
 
-/* Settings (redesign PR 8): a side index, then each section as a card with setting rows. Built from the kit; these are its layout only. */
+/* Settings (redesign PR 8): each section as a card with setting rows. Built from the kit; these are its layout only. */
 @layer components {
-  .set-page { @apply grid items-start gap-6 md:grid-cols-[13.5rem_minmax(0,1fr)] md:gap-9; }
-  .set-nav { @apply sticky top-10 z-[5] -mx-4 flex gap-x-1 overflow-x-auto border-b border-line bg-surface-0 px-4 py-2 md:top-16 md:mx-0 md:grid md:gap-0.5 md:overflow-visible md:border-b-0 md:p-0; }
-  .set-nav__group { @apply flex flex-none items-center gap-1 md:grid md:items-stretch md:gap-0.5; }
-  /* The side index's group labels: sentence case at the strong step, as every section title (visual-language.md §2). */
-  .set-nav__overline { @apply hidden px-2 pb-1.5 pt-3.5 font-semibold text-ink md:block; font-size: var(--text-strong); }
-  .set-nav__row { @apply w-auto flex-none whitespace-nowrap text-muted hover:text-ink md:w-full; font-size: var(--text-body); }
-  .set-nav__row[aria-current='true'] { @apply text-ink; }
-  .set-nav__row[aria-current='true'] .set-nav__icon { @apply text-accent; }
-  .set-nav__icon { @apply hidden text-muted md:block; }
-  .set-nav__count { @apply ms-auto inline-grid h-4.5 min-w-4.5 place-items-center rounded-full bg-surface-2 px-1 text-muted; font-size: 0.6875rem; }
   .set-content { @apply grid min-w-0 max-w-[50rem] gap-7; }
-  .set-head { @apply grid gap-1; }
-  .set-head__title { @apply m-0 font-semibold tracking-tight; font-size: var(--text-page); }
-  .set-head__line { @apply m-0 text-muted; }
   .set-group { @apply grid gap-3; }
-  .set-group__head { @apply flex flex-wrap items-center justify-between gap-2; }
   .set-group__title { @apply m-0 font-semibold normal-case tracking-normal text-ink; font-size: var(--text-title); }
   .set-card, .set-anchor { scroll-margin-top: 6rem; }
   /* Not clipped: a kind card's tooltip may reach past the card's edge. The last row's hover keeps the card's corners instead. */

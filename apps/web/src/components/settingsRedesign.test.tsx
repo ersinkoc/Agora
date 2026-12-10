@@ -40,30 +40,22 @@ const machines: MachineModel[] = [
   { id: 'win', name: 'win', os: 'windows', online: false, agentsRunning: 0, lastSeenMs: NOW - 7_200_000 },
 ];
 const other = (over: Partial<MyDevice> = {}): MyDevice => ({ id: 'web-aaaa1111', name: 'Chrome · Linux', fingerprint: '7188-eda9', lastUsedMs: NOW - 60_000, trustedOn: [], waiting: false, removed: false, ...over });
+// Every section DevicePage draws, one after another in Settings' order, as the gallery's sheet has them (t-5516 step 6 retired the page).
+const DRAWN = ['appearance', 'keyboard', 'notifications', 'agents', 'helpers', 'shared', 'sign-in', 'devices'] as const;
 const page = (over: Partial<Parameters<typeof DevicePage>[0]> = {}) =>
-  <DevicePage device={undefined} onBack={() => {}} now={NOW} machines={machines} trustedOn={['laptop']} others={[other()]} {...over} />;
+  <>{DRAWN.map((only) => <DevicePage key={only} only={only} device={undefined} now={NOW} machines={machines} trustedOn={['laptop']} others={[other()]} {...over} />)}</>;
 
 describe('the Settings page', () => {
-  it('has a 20 px page title, two group titles and one card per section, with no all-caps heading', () => {
+  it('has one card per section, each a region named by its title, with no all-caps heading', () => {
     render(page({ security: <p>lock</p>, onAddPasskey: async () => ({ ok: true }) }));
-    expect(host.querySelector('h1')?.textContent).toBe('Settings');
-    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['This device', 'My machines']);
-    for (const h of host.querySelectorAll('h2')) expect(h.className).toContain('set-group__title');
     const titles = [...host.querySelectorAll('section.set-card h3')].map((h) => h.textContent);
-    expect(titles).toEqual(['Appearance', 'Keyboard', 'Needs you', 'Sounds', 'Passkey', 'Your other devices', 'Machines', 'Helpers']);
+    expect(titles).toEqual(['Appearance', 'Keyboard', 'Needs you', 'Sounds', 'Helpers', 'Passkey', 'Your other devices']);
     // Each card is a region named by its title.
     for (const s of host.querySelectorAll('section.set-card')) expect(document.getElementById(s.getAttribute('aria-labelledby') ?? '')?.tagName).toBe('H3');
-    // No text is set in capitals: the side index's group labels are sentence case too (visual pass 2026-11, finding 12).
+    // No text is set in capitals (visual pass 2026-11, finding 12).
     expect(host.querySelectorAll('[class*="uppercase"]')).toHaveLength(0);
-  });
-
-  it('has a side index with an icon per section, the current one marked, and a count of other devices', () => {
-    render(page({ section: 'devices', others: [other(), other({ id: 'web-b', removed: true })] }));
-    const nav = host.querySelector('nav[aria-label="Settings sections"]')!;
-    const current = nav.querySelector('[aria-current="true"]')!;
-    expect(current.getAttribute('href')).toBe('#/device/devices');
-    expect(current.querySelector('svg')).not.toBeNull();
-    expect(current.querySelector('.set-nav__count')?.textContent).toBe('1');
+    // Machines is a place of its own: no section draws its card.
+    expect(host.querySelector('#settings-machines')).toBeNull();
   });
 
   it('says how many machines trust this browser, and that it is not trusted yet when none does', () => {
@@ -86,38 +78,6 @@ describe('the Settings page', () => {
     expect(value?.textContent).toBe(deviceLabel(browserName(), device.id));
     expect(value?.getAttribute('title')).toBe(device.id);
     expect(card.textContent).not.toContain(`${device.id}Fingerprint`);
-  });
-
-  it('lists machines as links with their system, version, state and trust', () => {
-    render(page());
-    const rows = [...host.querySelectorAll<HTMLAnchorElement>('#settings-machines a.set-item')];
-    expect(rows.map((a) => a.getAttribute('href'))).toEqual(['#/machines/laptop', '#/machines/mac', '#/machines/win']);
-    expect(rows[0]!.textContent).toContain('0.3.35');
-    expect(rows[0]!.textContent).toContain('Online');
-    expect(rows[0]!.textContent).toContain('trusts this browser');
-    expect(rows[1]!.querySelector('.set-item__flag')?.textContent).toBe('does not trust this browser yet');
-    expect(rows[2]!.textContent).toContain('Offline');
-    expect(host.querySelector('#settings-machines')!.textContent).toContain('2 of 3 online');
-    expect(host.querySelector('.set-group__head a[href="#/machines"]')?.textContent).toContain('Manage machines');
-  });
-
-  it('makes node-supplied machine names and builds visible', () => {
-    const raw: MachineModel = { ...machines[0]!, name: 'lap\u3164top\u202e', build: 'v1\u034f.2\ue000' };
-    render(page({ machines: [raw] }));
-    const row = host.querySelector('#settings-machines a.set-item')!;
-    expect(row.textContent).toContain('lap\\u{3164}top\\u{202e}');
-    expect(row.textContent).toContain('v1\\u{34f}.2\\u{e000}');
-  });
-
-  it('verifies machine labels across format, control, and supplementary private-use characters', () => {
-    for (const [char, escaped] of [['\u2069', '\\u{2069}'], ['\u0001', '\\u{1}'], ['\u{f0000}', '\\u{f0000}']] as const) {
-      const raw: MachineModel = { ...machines[0]!, name: `lap${char}top`, build: `v1${char}.2` };
-      render(page({ machines: [raw] }));
-      const row = host.querySelector('#settings-machines a.set-item')!;
-      expect(row.textContent).toContain(`lap${escaped}top`);
-      expect(row.textContent).toContain(`v1${escaped}.2`);
-      expect(row.getAttribute('href')).toBe('#/machines/laptop');
-    }
   });
 });
 

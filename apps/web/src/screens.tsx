@@ -39,7 +39,10 @@ import type { IdleMinutes } from './net/idle';
 import { GALLERY_NOW as MACHINES_NOW, galleryMachineAgents, galleryMachines, galleryPairing, galleryWorkspaces, demoAgents, demoAlwaysApproval, demoAlwaysOnlyApproval, demoApprovals, demoAsksLess, demoHelper, demoSkipApproval, demoRemoteStartApproval, demoStartApproval, demoStartLongApproval, demoStartSettingsApproval, demoStartNoAskApproval } from './fixtures';
 import { forgetSkipCapable, markSkipCapable } from './net/skipApproval';
 import { SessionBar } from './components/SessionBar';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { SettingsSheet } from './pages/SettingsScreens';
+import type { SettingsHost } from './shell/place';
+import { settingsTarget, type SettingsSection } from './shell/places/settings/sections';
 import { t } from './i18n';
 import { type AgentTileModel, type UiState, needsAttention } from './model';
 import { GALLERY_NOW, PanelGallery } from './components/PanelGallery';
@@ -474,17 +477,24 @@ function useDemoInstalls(): { actions: InstallActions; finished: InstallFinished
 // Audit F493 follow-up, for screenshots (`?demo-removed` in the address): this browser as one its owner removed.
 const demoRemoved = () => { try { return new URLSearchParams(location.search).has('demo-removed'); } catch { return false; } };
 
-export function SettingsDemo({ section, settingRow, onBack }: { section?: string; settingRow?: string; onBack: () => void }) {
+export function SettingsDemo({ path, onBack }: { path: string; onBack: () => void }) {
   const [idle, setIdle] = useState<IdleMinutes>(0);
   const [shared] = useState(demoSharedSource);
   const installs = useDemoInstalls();
-  return (
-    <DevicePage base="#/gallery/settings" shared={{ source: shared, projects: demoSharedProjects, canSign: true }} section={section} settingRow={settingRow} onBack={onBack} now={demoSettingsNow} device={demoSettingsDevice} fingerprint="91c2-9a46-6de1-76e1-6bcf-2d47"
+  const loadKinds = useCallback(async (node: string) => (node === 'mac' ? demoSettingsKinds.slice(0, 3) : demoSettingsKinds), []);
+  const draw = (only: SettingsSection) => (
+    <DevicePage only={only} shared={{ source: shared, projects: demoSharedProjects, canSign: true }} now={demoSettingsNow} device={demoSettingsDevice} fingerprint="91c2-9a46-6de1-76e1-6bcf-2d47"
       machines={demoSettingsMachines} trustedOn={demoRemoved() ? [] : demoSettingsTrustedOn} others={demoSettingsDevices} onAsk={async () => true} onRemove={async () => true}
       removed={demoRemoved()} onStartAgain={async () => true}
-      onAddPasskey={async () => ({ ok: true })} loadKinds={async (node) => (node === 'mac' ? demoSettingsKinds.slice(0, 3) : demoSettingsKinds)} installs={installs.actions} installsFinished={installs.finished}
+      onAddPasskey={async () => ({ ok: true })} loadKinds={loadKinds} installs={installs.actions} installsFinished={installs.finished}
       security={<ScreenPasswordSettings passwordSet={false} idle={idle} onIdle={setIdle} onSet={async () => ({ ok: true })} />} />
   );
+  const host: SettingsHost = {
+    reach: { hub: true, agents: true, shared: true },
+    waiting: demoSettingsDevices.filter((d) => d.waiting && !d.removed).length,
+    draw: (section) => { const to = settingsTarget(section); return to && 'section' in to ? draw(to.section) : undefined; },
+  };
+  return <SettingsSheet path={path} host={host} onBack={onBack} />;
 }
 
 // `pairing`: an owner's session (requests to join are shown here in full, not floating); `onStart` / `onNewTerminal`: a live link.

@@ -7,6 +7,9 @@ import { setLanguage } from '../i18n';
 import { isMachinesHash, isSettingsHash, settingsSectionOf } from '../net/paletteExtras';
 import type { MachineModel } from '../net/view';
 import { DevicePage } from '../screens';
+import { SettingsSheet } from '../pages/SettingsScreens';
+import type { SettingsHost } from '../shell/place';
+import type { SettingsSection } from '../shell/places/settings/sections';
 import { demoSource } from '../terminal/source';
 import { Console } from './Console';
 import { HeaderLinks } from './HeaderLinks';
@@ -125,19 +128,14 @@ describe('the Settings page', () => {
     { id: 'laptop', name: 'Laptop', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: Date.now(), build: '0.3.28' },
     { id: 'vps', name: 'VPS', os: 'linux', online: false, agentsRunning: 0, lastSeenMs: Date.now() - 3 * 86_400_000 },
   ];
-  it('has a section list with an anchor per section and lists the machines with a link to each', () => {
-    const html = renderToStaticMarkup(<DevicePage device={undefined} onBack={() => {}} section="machines" machines={machines} trustedOn={['laptop']} security={<p>lock</p>} onAddPasskey={async () => ({ ok: true })} />);
-    for (const id of ['appearance', 'notifications', 'passkeys', 'lock', 'machines']) {
-      expect(html).toContain(`href="#/device/${id}"`);
-      expect(html).toContain(`id="settings-${id}"`);
-    }
-    expect(html).toContain('aria-current="true"');
-    expect(html).toContain('href="#/machines/laptop"');
-    expect(html).toContain('href="#/machines/vps"');
-    expect(html).toContain('0.3.28');
-    expect(html).toContain('does not trust this browser yet');
-    expect(html).toContain('This device');
-    expect(html).toContain('My machines');
-    expect(html).toContain('Manage machines');
+  // t-5516 step 6: the gallery's sheet draws every section in its groups, each with its anchor; Machines is a place of its own.
+  it('draws every section on the gallery sheet, each with its anchor, and leaves Machines out', () => {
+    const host: SettingsHost = { reach: { hub: true, agents: false, shared: false }, waiting: 0,
+      draw: (section) => <DevicePage device={undefined} only={section as SettingsSection} machines={machines} trustedOn={['laptop']} security={<p>lock</p>} onAddPasskey={async () => ({ ok: true })} /> };
+    const html = renderToStaticMarkup(<SettingsSheet path="" host={host} onBack={() => {}} />);
+    for (const id of ['appearance', 'notifications', 'passkeys', 'lock', 'terminal', 'keyboard', 'plugins', 'advanced']) expect(html).toContain(`id="settings-${id}"`);
+    for (const id of ['appearance', 'notifications', 'terminal', 'keyboard', 'helpers', 'plugins', 'sign-in', 'devices', 'advanced']) expect(html).toContain(`data-settings-section="${id}"`);
+    expect(html).not.toContain('id="settings-machines"');
+    expect(html).not.toContain('href="#/machines/laptop"');
   });
 });

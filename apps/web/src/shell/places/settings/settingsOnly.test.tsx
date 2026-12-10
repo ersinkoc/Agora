@@ -18,8 +18,8 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 const NOW = Date.UTC(2026, 11, 7, 12, 0);
 const machines: MachineModel[] = [{ id: 'laptop', name: 'laptop', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: NOW - 4000 }];
 const other: MyDevice = { id: 'web-aaaa1111', name: 'Chrome · Linux', fingerprint: '7188-eda9', lastUsedMs: NOW - 60_000, trustedOn: [], waiting: true, removed: false };
-const page = (over: Partial<Parameters<typeof DevicePage>[0]> = {}) => act(() => root.render(
-  <DevicePage device={undefined} onBack={() => {}} now={NOW} machines={machines} trustedOn={['laptop']} others={[other]} security={<p>lock</p>} onAddPasskey={async () => ({ ok: true })} {...over} />));
+const page = (over: Partial<Parameters<typeof DevicePage>[0]> & Pick<Parameters<typeof DevicePage>[0], 'only'>) => act(() => root.render(
+  <DevicePage device={undefined} now={NOW} machines={machines} trustedOn={['laptop']} others={[other]} security={<p>lock</p>} onAddPasskey={async () => ({ ok: true })} {...over} />));
 const titles = () => [...host.querySelectorAll('section.set-card h3')].map((h) => h.textContent);
 
 describe('one Settings section', () => {
@@ -48,11 +48,5 @@ describe('one Settings section', () => {
       page({ only });
       expect(titles()).not.toContain('Machines');
     }
-  });
-
-  it('keeps the full page as it was', () => {
-    page();
-    expect(host.querySelector('h1')?.textContent).toBe('Settings');
-    expect(titles()).toEqual(['Appearance', 'Keyboard', 'Needs you', 'Sounds', 'Passkey', 'Your other devices', 'Machines', 'Helpers']);
   });
 });
