@@ -30,6 +30,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `toolUseResult.structuredPatch`), but no session on gmktec uses a todo tool: Claude Code 2.1.345 offers none outside team mode, so
   its keys are unknown and a todo call shows as a plain step. When a Claude Code writes one again, capture one session's keys only (as
   ADR-0150 did), then make it the PLAN row (`plan_steps`) in `claude_code` (`crates/agora-adapters/src/transcript.rs`).
+- **win: the other `history_replay` probes still trap WINCH** (agent-108 on WHITE, 2026-12-11). On Windows, Git's sh loses a WINCH
+  that comes while it starts `sleep` (about 1 run in 15 there), so `a_clear_the_node_applied_…` moved to polling `stty size`. `probe()`
+  and the wrap test in `crates/agora-tui/tests/history_replay.rs` still trap WINCH around `sleep 0.1`; none has failed yet. If one
+  flakes, move it to the same poll.
 - **win: the node's refusal of a file symlink in a Git folder's logs and refs is untested on Windows** (t-5315/t-4618, 2026-12-09).
   `git::ref_paths::refuse_linked` refuses a symlinked or hard-linked log or ref file, but its symlink tests use
   `agora_platform::symlink`, which is Unix-only, so they never run on Windows; WHITE measured (agent-85) that git there follows a
