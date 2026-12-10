@@ -1,6 +1,6 @@
 # 0166. Self-update installed coding agents from the window
 
-Status: Proposed
+Status: Accepted 2026-12-10, with the append-only protocol messages of item 5 (the maintainer's explicit answer: "Kabul + şema OK", t-5518)
 Date: 2026-12-10
 
 Amends [ADR-0087](0087-install-and-update-coding-agents-from-the-window.md) and builds on
