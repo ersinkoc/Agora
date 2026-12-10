@@ -34,11 +34,11 @@ Built in five small rungs; each ships alone.
 ## Consequences
 Hub: password store and verification, rate limits, remote-address handling and Host/Origin checks, audit rows, session list; CLI: `agora password`, `agora remote tailscale|cloudflare|off|status`; web: password screen, lock, session list, phone layout, terminal key bar; docs ("Open Agora from your phone in five minutes"), threat model (a remote visitor with only a session can watch but not act; password guessing and lockouts; tunnel misconfiguration; the Cloudflare Access recommendation).
 
-## Amendment A: reach from anywhere, from the window (Proposed 2026-12-10, t-5517)
+## Amendment A: reach from anywhere, from the window (Accepted 2026-12-10, t-5517)
 
-Status: **Proposed** 2026-12-10 by mac/agent-75 for blackview/agent-224, from the maintainer's request of 2026-12-09 (t-5517). Not
-accepted: nothing here may be built until the maintainer says so, and the schema and networking parts need their explicit OK. The
-findings behind it, with file and line references, and the order of work are in
+Status: **Accepted** 2026-12-10 with its schema and networking parts (the maintainer's explicit answer to agent-224, 2026-12-10: "ADR-0067 Amd. A + şema", and step 0's live
+`tailscale serve` probe on mac, tailnet only, never Funnel). Proposed the same day by mac/agent-75 for blackview/agent-224, from the
+maintainer's request of 2026-12-09 (t-5517). The open questions' proposed answers stand. The findings behind it, with file and line references, and the order of work are in
 [the plan](../reviews/2026-12-10-reach-from-anywhere-plan.md).
 
 **Why.** Rungs 3 to 5 are built, but only from a terminal on the hub's machine: `agora remote tailscale --serve`, `agora remote

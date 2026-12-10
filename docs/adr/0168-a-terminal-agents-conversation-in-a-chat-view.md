@@ -1,10 +1,9 @@
 # 0168. A terminal agent's conversation in a Chat view, read from its own session file
 
-Status: Proposed
+Status: Accepted 2026-12-10, with the schema of decisions 3 and 4 (the maintainer's explicit answer to agent-224, 2026-12-10: "ADR-0168 + şema")
 Date: 2026-12-10
 
-Not accepted. Nothing here may be built before the maintainer accepts it. Decisions 3 and 4 below change the schema, so they also
-need the maintainer's explicit OK.
+Accepted with the schema of decisions 3 and 4; the open questions' proposed answers stand.
 
 Proposed by white/agent-106 for board task t-5520 (the maintainer's request, 2026-12-09). Builds on
 [ADR-0038](0038-chat-transcript-stream.md) (`chat.subscribe`, `ChatEntry`, the bounded ring),

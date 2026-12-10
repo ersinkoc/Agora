@@ -183,5 +183,5 @@ Date: YYYY-MM-DD
 | 0165 | Match subscription accounts across machines | Proposed |
 | 0166 | Self-update installed coding agents from the window | Accepted |
 | 0167 | Opt-in Mesh standby for agents | Accepted |
-| 0168 | A terminal agent's conversation in a Chat view, read from its own session file | Proposed |
-| 0169 | Flows: the person draws how a project's work moves, and the board's writer runs it | Proposed |
+| 0168 | A terminal agent's conversation in a Chat view, read from its own session file | Accepted |
+| 0169 | Flows: the person draws how a project's work moves, and the board's writer runs it | Accepted |

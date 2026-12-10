@@ -1,10 +1,9 @@
 # 0169. Flows: the person draws how a project's work moves, and the board's writer runs it
 
-Status: Proposed
+Status: Accepted 2026-12-10, with the schema of decision 8 (the maintainer's explicit answer to agent-224, 2026-12-10: "ADR-0169 + şema")
 Date: 2026-12-10
 
-Not accepted. Nothing here may be built before the maintainer accepts it. Decision 8 changes the schema, so it also needs the
-maintainer's explicit OK.
+Accepted with the schema of decision 8; the open questions' proposed answers stand.
 
 Proposed by white/agent-106 for board task t-5521 (the maintainer's request, 2026-12-09). Builds on
 [ADR-0155](0155-project-leaders-roles-and-presets.md) (leader, roles, presets, the owner's grant, team versions, one writer),
