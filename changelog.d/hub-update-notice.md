@@ -1,1 +1,0 @@
-- An open window offers to reload when it reconnects to an updated hub. Reload keeps unsent chat drafts in the same tab (t-5959).

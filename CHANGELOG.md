@@ -6,6 +6,26 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.66
+
+- Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.65 keeps working with it. Choosing
+  a leader on a machine whose agents run in a folder chosen from the window needs that machine on 0.3.66.
+- The hub's store stays at version 28: going back to 0.3.65 needs no backup.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with
+  `install.sh --desktop` / `install.ps1 -Desktop`.
+- Choosing a leader or a role, unbinding a run, allowing a leader and moving a card now work on a machine whose agents were launched from a chosen folder. Before, a machine with no projects set in its own configuration refused them all. In the window and in `agora team`, a refusal now says that the machine does not keep the project's team, not that its board is moving (t-6016).
+- **Team chat mailbox** (`t-5993`): Team chat now opens as a three-pane mailbox (folders, searchable/virtualized message list, and reading pane with composer — never a modal), parsing commit hashes, task IDs, file paths, agent links, collapsed patch attachments, and folded Activity slot pairs.
+- Team's Choose leader and Give a role dialogs now list every running agent, showing ineligible ones dimmed with a one-line reason and a "Start one here" action for agents in another project.
+- The Map has a Team tab: a project's owner, leader and role columns, each agent with its state, model, the task it holds and the files it holds, filtered by machine or to the agents that run (t-5807).
+- Settings → Agents can update an agent with its own updater, on a machine that allows it (`agents.self_update`, on by default): **Check
+  for update** or **Update** shows the machine's exact plan (the program it found and the words it runs), your device signs it, and the
+  updater's own lines and the new version show as it runs. Agents that are running keep going unless you choose to update anyway
+  (ADR-0166, t-5518).
+- An idle agent in a terminal (Claude Code, Codex, wrongstack) now reads a message its project's leader sends it without a person's nudge: Agora types its one fixed "read your inbox" line into the empty input box once nobody typed there for 2 minutes. `mesh.wake_terminal = any` in the node's policy does it for every agent's message, `off` turns it off, and `agora agent standby AGENT_ID off` leaves one agent out (ADR-0167 Amendment A, t-5977).
+- An open window offers to reload when it reconnects to an updated hub. Reload keeps unsent chat drafts in the same tab (t-5959).
+- Agent usage timestamps with an invalid `:60` second are no longer accepted as valid times (t-5632).
+- Oversized local-network hub discovery requests are no longer answered (t-5863).
+
 ## 0.3.65
 
 - Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.64 keeps working with it.

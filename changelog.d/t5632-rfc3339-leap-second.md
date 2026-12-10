@@ -1,1 +1,0 @@
-- Agent usage timestamps with an invalid `:60` second are no longer accepted as valid times (t-5632).
