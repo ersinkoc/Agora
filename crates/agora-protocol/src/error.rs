@@ -262,6 +262,9 @@ pub enum ErrorCode {
     HubStandbyNotAllowed,
     HubStandbySchema,
     HubStandbyBehind,
+    /// ADR-0086 Amendment E: the hub's record turns automatic takeover on and the hub has not heard from a majority of its machines
+    /// within 60 s, so it serves no window or machine until the majority is back. It never refuses a listed member's replication.
+    HubLeaseLapsed,
     // ADR-0158: a connection on an agent's mesh socket from a process that is not the agent's own process or below it.
     MeshOutsideAgent,
     /// t-4575 (Linux): a confined start with namespaces of its own failed while the node's own program file was replaced since it
@@ -472,6 +475,7 @@ impl ErrorCode {
         ErrorCode::HubStandbyNotAllowed,
         ErrorCode::HubStandbySchema,
         ErrorCode::HubStandbyBehind,
+        ErrorCode::HubLeaseLapsed,
         ErrorCode::MeshOutsideAgent,
         ErrorCode::AgentNodeRestartNeeded,
         ErrorCode::Internal,
@@ -675,6 +679,7 @@ impl ErrorCode {
             ErrorCode::HubStandbyNotAllowed => "hub.standby_not_allowed",
             ErrorCode::HubStandbySchema => "hub.standby_schema",
             ErrorCode::HubStandbyBehind => "hub.standby_behind",
+            ErrorCode::HubLeaseLapsed => "hub.lease_lapsed",
             ErrorCode::MeshOutsideAgent => "mesh.outside_agent",
             ErrorCode::AgentNodeRestartNeeded => "agent.node_restart_needed",
             ErrorCode::Internal => "internal",
@@ -891,6 +896,8 @@ impl ErrorCode {
             ErrorCode::HubStandbyNotAllowed => &["node_id"],
             ErrorCode::HubStandbySchema => &["hub_version", "standby_version"],
             ErrorCode::HubStandbyBehind => &["behind_s", "max_s"],
+            // ADR-0086 Amendment E.
+            ErrorCode::HubLeaseLapsed => &[],
             ErrorCode::MeshOutsideAgent => &[],
             ErrorCode::AgentNodeRestartNeeded => &["kind"],
             ErrorCode::Internal => &["incident_id"],

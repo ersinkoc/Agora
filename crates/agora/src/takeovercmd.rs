@@ -414,6 +414,11 @@ pub(crate) fn take_over_from(
         issued_at_ms: now,
         signer_device_id: device.id.clone(),
         signature: Vec::new(),
+        // ADR-0086 Amendment E: a takeover's record carries no takeover part; the owner signs a list again.
+        takeover_members: Vec::new(),
+        auto_takeover_until_ms: 0,
+        takeover_signature: Vec::new(),
+        takeover_hub_node_id: String::new(),
     };
     // What the person confirms: the old hub, how old the state is, the new addresses and the new CA's fingerprint.
     let shown = |s: &str| agora_node::device_trust::shown(s, 64);

@@ -52,6 +52,42 @@ message HubAnnouncement {
   uint64 epoch = 7;
 }
 
+// ADR-0086 Amendment E: the body of an `AGORA-VOTE1` request (docs/specs/pairing.md), sent by a candidate after 90 s without its hub.
+message TakeoverVoteRequest {
+  // The epoch the candidate follows: the hub that went silent. A vote is for taking over from it, at epoch + 1.
+  uint64 epoch = 1;
+  // The candidate, by its node id.
+  string candidate_node_id = 2;
+  // SHA-256 (64 lowercase hex) of the takeover part's signed bytes (`agora-hub-record-takeover-v1`) of the record whose takeover part
+  // the candidate acts on.
+  string record_hash = 3;
+  // The candidate's node certificate (DER), whose key signs `signature`.
+  bytes candidate_cert_der = 4;
+  // ES256, fixed 64 bytes (r || s), over `agora-takeover-vote-request-v1` (docs/specs/pairing.md).
+  bytes signature = 5;
+}
+
+// ADR-0086 Amendment E: a member's answer to a `TakeoverVoteRequest`, signed with its node certificate's key.
+message TakeoverVote {
+  uint64 epoch = 1;
+  string candidate_node_id = 2;
+  // The machine that answers, by its node id; its certificate is `voter_cert_der`.
+  string voter_node_id = 3;
+  // true: this machine votes for the candidate at this epoch (once per epoch; the same candidate is answered the same again, but only
+  // while this machine still has not heard the hub).
+  bool granted = 4;
+  // Empty when granted. Otherwise one of: `hub_heard` (this machine heard the hub within 90 s), `other_candidate` (it voted for another
+  // one at this epoch), `not_listed` (the candidate is not a candidate of its record), `not_in_force` (its record's takeover part is
+  // off or ended), `record_differs` (another record hash), `epoch_differs`.
+  string refusal = 5;
+  // The request's nonce, echoed (16 bytes).
+  bytes nonce = 6;
+  // The voter's node certificate (DER), whose key signs `signature`.
+  bytes voter_cert_der = 7;
+  // ES256, fixed 64 bytes (r || s), over `agora-takeover-vote-v1` (docs/specs/pairing.md).
+  bytes signature = 8;
+}
+
 // ---- machine, on the pairing connection (hub-side: refused with `pair.closed` while the switch is closed) ----
 
 // Step 1. `commitment` = SHA-256("agora/pair/v1/commit" || nonce_n || csr_hash), 32 bytes.

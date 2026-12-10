@@ -2,7 +2,7 @@
 //! node; the window builds the same bytes (vectors: `schema/fixtures/signing/hub-record-v1.json`). Pure: no hashing, no I/O; the
 //! record's hash is SHA-256 of these bytes, taken by whoever has a hash at hand.
 
-use crate::v1::HubRecord;
+use crate::v1::{HubRecord, TakeoverVote, TakeoverVoteRequest};
 
 /// The longest address list a record may carry.
 pub const MAX_ADDRESSES: usize = 8;
@@ -33,6 +33,60 @@ pub fn signed_message(r: &HubRecord) -> Vec<u8> {
     field(&mut out, r.issued_at_ms.to_string().as_bytes());
     field(&mut out, r.signer_device_id.as_bytes());
     out
+}
+
+/// ADR-0086 Amendment E: the bytes the owner's device signs a second time for a record's takeover part (`takeover_signature`):
+/// `agora-hub-record-takeover-v1`, one NUL byte, then `F(signed_message(r))` (the v1 bytes as one field), `F(takeover_hub_node_id)`,
+/// `F(count of members)`, `F(node_id) F(1 or 0)` for each member in order (1: candidate), then `F(auto_takeover_until_ms)`; numbers as
+/// canonical decimals (vectors: `schema/fixtures/signing/hub-record-takeover-v1.json`). The hash a vote names (`record_hash`) is
+/// SHA-256 of these bytes, so two records of one serial with another list or end never share it.
+pub fn takeover_signed_message(r: &HubRecord) -> Vec<u8> {
+    let mut out = b"agora-hub-record-takeover-v1\0".to_vec();
+    field(&mut out, &signed_message(r));
+    field(&mut out, r.takeover_hub_node_id.as_bytes());
+    field(&mut out, r.takeover_members.len().to_string().as_bytes());
+    for m in &r.takeover_members {
+        field(&mut out, m.node_id.as_bytes());
+        field(&mut out, if m.candidate { b"1" } else { b"0" });
+    }
+    field(&mut out, r.auto_takeover_until_ms.to_string().as_bytes());
+    out
+}
+
+/// ADR-0086 Amendment E: the bytes a candidate signs with its node certificate's key for a `TakeoverVoteRequest`:
+/// `agora-takeover-vote-request-v1`, one NUL byte, then `F(group_id) F(epoch) F(candidate_node_id) F(nonce as 32 lowercase hex)
+/// F(record_hash)` (vectors: `schema/fixtures/signing/takeover-vote-request-v1.json`). The group and the nonce are not in the body: the
+/// group is known to both sides, the nonce is the datagram's.
+pub fn vote_request_signed_message(
+    group_id: &str,
+    nonce: &[u8; NONCE_LEN],
+    q: &TakeoverVoteRequest,
+) -> Vec<u8> {
+    let mut out = b"agora-takeover-vote-request-v1\0".to_vec();
+    field(&mut out, group_id.as_bytes());
+    field(&mut out, q.epoch.to_string().as_bytes());
+    field(&mut out, q.candidate_node_id.as_bytes());
+    field(&mut out, hex(nonce).as_bytes());
+    field(&mut out, q.record_hash.as_bytes());
+    out
+}
+
+/// ADR-0086 Amendment E: the bytes a member signs with its node certificate's key for a `TakeoverVote`: `agora-takeover-vote-v1`, one
+/// NUL byte, then `F(group_id) F(epoch) F(candidate_node_id) F(voter_node_id) F(granted as 1 or 0) F(refusal) F(nonce as 32 lowercase
+/// hex) F(record_hash)` (vectors: `schema/fixtures/signing/takeover-vote-v1.json`). The nonce is the request's, which the vote echoes;
+/// `None` when the vote's `nonce` is not [`NONCE_LEN`] bytes, so such a vote never verifies. The record hash is the request's.
+pub fn vote_signed_message(group_id: &str, record_hash: &str, v: &TakeoverVote) -> Option<Vec<u8>> {
+    let nonce: &[u8; NONCE_LEN] = v.nonce.as_slice().try_into().ok()?;
+    let mut out = b"agora-takeover-vote-v1\0".to_vec();
+    field(&mut out, group_id.as_bytes());
+    field(&mut out, v.epoch.to_string().as_bytes());
+    field(&mut out, v.candidate_node_id.as_bytes());
+    field(&mut out, v.voter_node_id.as_bytes());
+    field(&mut out, if v.granted { b"1" } else { b"0" });
+    field(&mut out, v.refusal.as_bytes());
+    field(&mut out, hex(nonce).as_bytes());
+    field(&mut out, record_hash.as_bytes());
+    Some(out)
 }
 
 /// Whether `(epoch, serial)` of `next` comes after `current`'s: the only order between records (never their times).
@@ -98,6 +152,81 @@ pub fn parse_find_request(b: &[u8]) -> Option<([u8; NONCE_LEN], [u8; TAG_LEN])> 
         rest.get(..NONCE_LEN)?.try_into().ok()?,
         rest.get(NONCE_LEN..NONCE_LEN + TAG_LEN)?.try_into().ok()?,
     ))
+}
+
+/// ADR-0086 Amendment E: the first bytes of an `AGORA-VOTE1` request and of its answer (`docs/specs/pairing.md`).
+pub const VOTE_PREFIX: &[u8] = b"AGORA-VOTE1";
+pub const VOTE_ANSWER_PREFIX: &[u8] = b"AGORA-VOTE1A";
+/// An `AGORA-VOTE1` request is padded to this many bytes; an answer is never larger.
+pub const VOTE_REQUEST_LEN: usize = 1200;
+/// The prefix, the nonce, the tag and the 2-byte body length before a request's body.
+const VOTE_REQUEST_HEAD: usize = 11 + NONCE_LEN + TAG_LEN + 2;
+/// The longest `TakeoverVoteRequest` body a request carries.
+pub const VOTE_REQUEST_MAX_BODY: usize = VOTE_REQUEST_LEN - VOTE_REQUEST_HEAD;
+/// The longest `TakeoverVote` body an answer carries: the answer is the 12-byte prefix, a 2-byte length and the body.
+pub const VOTE_ANSWER_MAX_BODY: usize = VOTE_REQUEST_LEN - 12 - 2;
+
+/// What a vote request's tag is the HMAC-SHA256 of, under the group key: `AGORA-VOTE1`, the nonce, the body's length (2 bytes, big
+/// endian) and the body. `None` when the body is longer than [`VOTE_REQUEST_MAX_BODY`].
+pub fn vote_tag_message(nonce: &[u8; NONCE_LEN], body: &[u8]) -> Option<Vec<u8>> {
+    if body.len() > VOTE_REQUEST_MAX_BODY {
+        return None;
+    }
+    let len = u16::try_from(body.len()).ok()?.to_be_bytes();
+    Some([VOTE_PREFIX, nonce, &len, body].concat())
+}
+
+/// An `AGORA-VOTE1` request: the prefix, the nonce, the tag, the body's length (2 bytes, big endian), the `TakeoverVoteRequest` body,
+/// then zero bytes to [`VOTE_REQUEST_LEN`]. `None` when the body is longer than [`VOTE_REQUEST_MAX_BODY`].
+pub fn vote_request(nonce: &[u8; NONCE_LEN], tag: &[u8; TAG_LEN], body: &[u8]) -> Option<Vec<u8>> {
+    if body.len() > VOTE_REQUEST_MAX_BODY {
+        return None;
+    }
+    let len = u16::try_from(body.len()).ok()?.to_be_bytes();
+    let mut out = [VOTE_PREFIX, nonce, tag, &len, body].concat();
+    out.resize(VOTE_REQUEST_LEN, 0);
+    Some(out)
+}
+
+/// The nonce, the tag and the body of an `AGORA-VOTE1` request, or `None` when it is not one: another prefix (an answer's included),
+/// another length than [`VOTE_REQUEST_LEN`], or a body length past the end.
+pub fn parse_vote_request(b: &[u8]) -> Option<([u8; NONCE_LEN], [u8; TAG_LEN], &[u8])> {
+    if b.len() != VOTE_REQUEST_LEN
+        || !b.starts_with(VOTE_PREFIX)
+        || b.starts_with(VOTE_ANSWER_PREFIX)
+    {
+        return None;
+    }
+    let rest = &b[VOTE_PREFIX.len()..];
+    let nonce = rest.get(..NONCE_LEN)?.try_into().ok()?;
+    let tag = rest.get(NONCE_LEN..NONCE_LEN + TAG_LEN)?.try_into().ok()?;
+    let len = rest.get(NONCE_LEN + TAG_LEN..NONCE_LEN + TAG_LEN + 2)?;
+    let len = usize::from(u16::from_be_bytes([len[0], len[1]]));
+    let body = rest.get(NONCE_LEN + TAG_LEN + 2..)?.get(..len)?;
+    Some((nonce, tag, body))
+}
+
+/// An `AGORA-VOTE1` answer: the 12-byte prefix, the body's length (2 bytes, big endian) and the `TakeoverVote` body. `None` when it
+/// would be larger than the request ([`VOTE_ANSWER_MAX_BODY`]): such an answer is not sent.
+pub fn vote_answer(body: &[u8]) -> Option<Vec<u8>> {
+    if body.len() > VOTE_ANSWER_MAX_BODY {
+        return None;
+    }
+    let len = u16::try_from(body.len()).ok()?.to_be_bytes();
+    Some([VOTE_ANSWER_PREFIX, &len, body].concat())
+}
+
+/// The body of an `AGORA-VOTE1` answer, or `None` when it is not one: another prefix, larger than [`VOTE_REQUEST_LEN`], or a length
+/// that is not the rest of the datagram.
+pub fn parse_vote_answer(b: &[u8]) -> Option<&[u8]> {
+    if b.len() > VOTE_REQUEST_LEN || !b.starts_with(VOTE_ANSWER_PREFIX) {
+        return None;
+    }
+    let rest = &b[VOTE_ANSWER_PREFIX.len()..];
+    let len = rest.get(..2)?;
+    let len = usize::from(u16::from_be_bytes([len[0], len[1]]));
+    let body = &rest[2..];
+    (body.len() == len).then_some(body)
 }
 
 fn hex(bytes: &[u8]) -> String {

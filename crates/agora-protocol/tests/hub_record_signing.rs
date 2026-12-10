@@ -29,6 +29,7 @@ fn record_of(c: &serde_json::Value) -> HubRecord {
         issued_at_ms: c["issued_at_ms"].as_u64().expect("issued"),
         signer_device_id: s("signer_device_id"),
         signature: Vec::new(),
+        ..Default::default()
     }
 }
 

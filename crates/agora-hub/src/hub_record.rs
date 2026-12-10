@@ -100,6 +100,11 @@ pub fn draft(
         issued_at_ms: now_ms,
         signer_device_id: String::new(),
         signature: Vec::new(),
+        // ADR-0086 Amendment E: the draft has no takeover part; the owner's window adds the list and the end and signs it.
+        takeover_members: Vec::new(),
+        auto_takeover_until_ms: 0,
+        takeover_signature: Vec::new(),
+        takeover_hub_node_id: String::new(),
     })
 }
 

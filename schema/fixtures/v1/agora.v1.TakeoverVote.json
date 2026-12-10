@@ -1,0 +1,10 @@
+{
+  "epoch": "1",
+  "candidateNodeId": "x",
+  "voterNodeId": "x",
+  "granted": true,
+  "refusal": "x",
+  "nonce": "AQID",
+  "voterCertDer": "AQID",
+  "signature": "AQID"
+}

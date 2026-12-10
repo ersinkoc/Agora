@@ -130,6 +130,26 @@ message HubRecord {
   string signer_device_id = 10;
   // ES256, fixed 64 bytes (r || s), over the record's signed bytes.
   bytes signature = 11;
+  // ADR-0086 Amendment E: the hub-capable machines other than the hub, in the owner's order. Empty: no automatic takeover.
+  repeated TakeoverMember takeover_members = 12;
+  // When the owner's permission for automatic takeover ends (ms since the Unix epoch, checked on each machine's own clock). 0 or past:
+  // off.
+  uint64 auto_takeover_until_ms = 13;
+  // ES256, fixed 64 bytes (r || s), by `signer_device_id`, over `agora-hub-record-takeover-v1` (docs/specs/protocol.md "The hub
+  // record"). Empty: off. `signature` stays over `agora-hub-record-v1`, unchanged, so a machine of an older build follows the record as
+  // before.
+  bytes takeover_signature = 14;
+  // The hub's own machine, by its node id (the node beside the hub that serves this record). Never a member: a machine checks the
+  // list against it, since a hub of a later epoch may run on a machine that held a standby grant before. Empty: off.
+  string takeover_hub_node_id = 15;
+}
+
+// ADR-0086 Amendment E: a machine in the owner's list for automatic takeover, in the record's `takeover_members`.
+message TakeoverMember {
+  // The machine, by its node id. It holds a standby grant in force (Amendment B).
+  string node_id = 1;
+  // true: it may take over (a candidate, in list order). false: it only votes and counts toward the hub's lease.
+  bool candidate = 2;
 }
 
 // ADR-0086 Amendment B (t-947): the owner's permission for one machine to keep a standby copy of the hub, or its withdrawal, signed by one

@@ -528,6 +528,37 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
   - **Limits.** The same per-source rate limit applies. Like DISCO's, its table of at most 32 sources forgets the ones whose window
     has passed when a new source finds it full, so addresses that asked long ago never shut the record out (t-832).
   - **Vectors:** `schema/fixtures/signing/hub-find-v1.json`.
+- **`AGORA-VOTE1`: a candidate asks the members for votes (ADR-0086 Amendment E, defined; not sent or answered yet).** With automatic
+  takeover on (a hub record whose takeover part is in force), a listed candidate whose own standby has not heard the hub for 90 s asks
+  each listed member for its vote, on the same port as FIND. A standby listens for these requests only, and only while its machine is
+  listed in a takeover part in force.
+  - **The request** is **1200 bytes**, zero-padded: the 11 bytes `AGORA-VOTE1`, a 16-byte random nonce, the 32-byte tag
+    `HMAC-SHA256(key, "AGORA-VOTE1" || nonce || length || body)` under the group key (as FIND's), the body's length (2 bytes, big
+    endian) and the body, a `TakeoverVoteRequest` (`pairing.proto`): the epoch the candidate follows, its node id, the record hash
+    (SHA-256 of the takeover part's signed bytes, `agora-hub-record-takeover-v1`, docs/specs/protocol.md "The hub record"), its node
+    certificate (DER) and its signature.
+  - **The request's signed bytes** (the candidate's node certificate key, ES256): `agora-takeover-vote-request-v1`, one NUL byte, then
+    `F(group_id) F(epoch) F(candidate_node_id) F(nonce as 32 lowercase hex) F(record_hash)`, with `F` as for the hub record. So a group
+    member that is not the candidate cannot spend the voters' one vote of an epoch in its name.
+  - **The answer** is the 12 bytes `AGORA-VOTE1A`, the body's length (2 bytes, big endian) and a `TakeoverVote` body: the epoch, the
+    candidate, the voter, `granted` or a `refusal` code (`hub_heard`, `other_candidate`, `not_listed`, `not_in_force`, `record_differs`,
+    `epoch_differs`), the request's nonce echoed, the voter's node certificate (DER) and its signature. It is never larger than the
+    request and goes only to the request's source; an answer that would not fit is not sent (the voter keeps its vote, the candidate
+    counts that member as not answering).
+  - **The vote's signed bytes** (the voter's node certificate key, ES256): `agora-takeover-vote-v1`, one NUL byte, then `F(group_id)
+    F(epoch) F(candidate_node_id) F(voter_node_id) F(granted as 1 or 0) F(refusal) F(nonce as 32 lowercase hex) F(record_hash)`. The
+    group and the record hash are signed but not sent in the vote: both sides know them.
+  - **Who answers, and what counts.** A voter answers only a request whose tag matches its group and whose certificate chains to the
+    group's hub CA of its kept record, names `candidate_node_id`, carries the serial and key hash its copy holds for that machine (not
+    revoked) and verifies; anything else gets no answer, as a wrong tag does. Amendment E's rules then decide the vote, which is kept on
+    disk before it is sent. A candidate counts one answer per listed member, only one that echoes a nonce of its current round and
+    passes the same certificate checks.
+  - **Limits and replays.** The same per-source and per-machine rate limits as FIND and DISCO, counted together; a nonce answered once
+    is not answered again (the last 4096).
+  - **Vectors:** `schema/fixtures/signing/takeover-vote-request-v1.json` (the request's signed bytes, and one request and answer
+    datagram with its tag) and `schema/fixtures/signing/takeover-vote-v1.json` (the vote's signed bytes). The schema supplement
+    (`docs/reviews/2026-12-06-auto-takeover-schema-supplement.md`) named `schema/fixtures/hub-record/` for the takeover vectors; they are
+    in `schema/fixtures/signing/` beside the v1 vectors.
 - Windows: the interface index (`GetAdaptersAddresses`) and the IPv6-only socket (`WSASocketW` with `IPV6_V6ONLY`) are built too (32822f12c,
   9586a7ba6), so the responder joins `ff02::7446` there as on Linux and macOS (a probe on WHITE with that socket received a datagram sent
   to the group on each of six interfaces; a full `agora join` over IPv6 to a Windows hub is not yet run).
