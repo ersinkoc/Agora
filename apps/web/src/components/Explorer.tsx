@@ -12,7 +12,8 @@ import { ago, agoShort } from '../net/time';
 import { Icon } from './Icon';
 import { CloseAgentMenu, CloseConfirm } from './CloseAgent';
 import { FinishedMark } from './FinishedMark';
-import { AgentAvatar, Button, StatusMark } from './kit';
+import { AgentAvatar, Button, RoleBadge, StatusMark } from './kit';
+import { useAgentRoles } from './useAgentRole';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ExplorerRows } from './ExplorerRows';
 import { ProjectChip, ProjectColourMenu, ProjectFolder } from './ProjectMark';
@@ -129,6 +130,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   const [filter, setFilter] = useState('');
   // t-2346: each agent's number after its name, with its machine where two shown agents share one.
   const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
+  const roles = useAgentRoles();
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   const windowed = fleet.length >= LARGE_FLEET && typeof IntersectionObserver === 'function' && typeof ResizeObserver === 'function';
   const rowWindow = { viewport, current, windowed };
@@ -269,6 +271,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
           {/* The name gives way before its number does (t-2346). */}
           <span className="min-w-0 shrink truncate" data-agent-name>{visible(a.name)}</span>
           <AgentNumber label={numbers.get(a.id)} className="ms-1.5" />
+          {/* t-5806: its team role in a word, one letter where the row is narrow (the word stays its accessible name and tooltip). */}
+          <RoleBadge {...roles.get(a.id)} fit="row" className="ms-1.5 self-center" />
           {a.parentName && <span className="@container flex min-w-0 flex-1 items-baseline overflow-hidden">
             {/* Use the space after the name. If the note cannot keep 3rem plus its leading gap, the tooltip still names the parent. */}
             <span className="ms-1.5 hidden min-w-12 truncate text-xs font-normal text-muted @min-[3.375rem]:block">{t('helper-started-by', { name: visible(a.parentName) })}</span>

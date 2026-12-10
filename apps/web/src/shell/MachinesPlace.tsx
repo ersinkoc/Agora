@@ -8,7 +8,8 @@ import { MachineGauges } from '../components/MachineGauges';
 import { MachineTypingLine } from '../components/MachineTyping';
 import { MachineFacts, MachineName, OsTile } from '../components/machineFacts';
 import { StateMark } from '../components/StateBadge';
-import { Button, EmptyState, ListRow, Pill } from '../components/kit';
+import { Button, EmptyState, ListRow, Pill, RoleBadge } from '../components/kit';
+import { useAgentRoles } from '../components/useAgentRole';
 import { JoinSteps } from '../components/FleetConsole';
 import { visible } from '../net/hidden';
 import type { MachineModel } from '../net/view';
@@ -28,6 +29,7 @@ export function machineOrder(list: readonly MachineModel[]): MachineModel[] {
 }
 
 function MachineRow({ m, agents, now, open, current }: { m: MachineModel; agents: readonly AgentTileModel[]; now: number; open: (id: string) => void; current: boolean }) {
+  const roles = useAgentRoles();
   const role = machineRole(m);
   const projects = [...new Set(agents.map((a) => a.project).filter((p): p is string => !!p))].sort();
   return (
@@ -52,7 +54,7 @@ function MachineRow({ m, agents, now, open, current }: { m: MachineModel; agents
         <div className="shell-machine__col">
           <h3>{t('shell-machine-agents')}</h3>
           {agents.length === 0 ? <p className="text-muted">{t('shell-machine-none')}</p> : <ul>{agents.map((a) => <li key={a.id}>
-            <button type="button" className="shell-machine__agent" onClick={() => open(a.id)}><StateMark state={a.state} /><span className="truncate">{a.name}</span>{a.project && <span className="truncate text-muted">{visible(a.project)}</span>}</button>
+            <button type="button" className="shell-machine__agent" onClick={() => open(a.id)}><StateMark state={a.state} /><span className="truncate">{a.name}</span><RoleBadge {...roles.get(a.id)} />{a.project && <span className="truncate text-muted">{visible(a.project)}</span>}</button>
           </li>)}</ul>}
           {(m.terminalsOpen ?? 0) > 0 && <p className="text-xs text-muted">{t('shell-machine-terminals', { count: m.terminalsOpen ?? 0 })}</p>}
         </div>

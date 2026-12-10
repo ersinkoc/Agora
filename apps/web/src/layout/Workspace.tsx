@@ -4,7 +4,8 @@ import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColo
 import { t } from '../i18n';
 import { agentKind, endedWithError, type AgentTileModel } from '../model';
 import { Icon, type IconName } from '../components/Icon';
-import { AgentAvatar, StatusMark, StatusPill } from '../components/kit';
+import { AgentAvatar, RoleBadge, StatusMark, StatusPill } from '../components/kit';
+import { useAgentRoles } from '../components/useAgentRole';
 import { shownState, StateMark } from '../components/StateBadge';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { FinishedMark } from '../components/FinishedMark';
@@ -119,6 +120,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   const byId = useMemo(() => new Map(fleet.map((a) => [a.id, a])), [fleet]);
   // t-2346: an agent's number after its name in its tab and pane bar, with the machine where two agents share one (as in the list).
   const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
+  const roles = useAgentRoles();
   const agentFor = (p: Pane) => { const id = agentOf(p, bindings); return id ? byId.get(id) : undefined; };
   // ADR-0113 amendment: with two machines or more, an agent's pane bar carries its machine's frame colour along its lower edge, so
   // typing into the wrong machine is harder; with one machine it would say nothing.
@@ -283,7 +285,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
         <span className={`pane-head__who${folded ? ' cursor-grab select-none' : ''}`} data-pane-who="" {...(folded && f ? { title: label(p), 'data-pane-label': '', ...mergeHandlers(tabMenu(p, f), dragProps(p)) } : {})}>
           <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" />
           <span className="pane-head__names">
-            <span className="pane-head__name"><bdi className="truncate" data-pane-who-name="">{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit />{folded && <NoAskBadge agent={a} bare />}{folded && <FinishedMark agentId={a.id} compact />}</span>
+            <span className="pane-head__name"><bdi className="truncate" data-pane-who-name="">{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit /><RoleBadge {...roles.get(a.id)} compact={folded} />{folded && <NoAskBadge agent={a} bare />}{folded && <FinishedMark agentId={a.id} compact />}</span>
             <span className="pane-head__where" data-pane-who-where="">{a.machine && <span className="pane-head__machine" data-pane-who-machine="">{visibleText(a.machine)}</span>}<span className="pane-head__folder" data-pane-who-folder="">{visibleText(a.project || a.workspace)}</span></span>
           </span>
           {!conversationShowsState && <span className="pane-head__state" data-pane-who-state=""><StatusPill state={shown.state} label={shown.short} failed={endedWithError(a)} /></span>}
@@ -441,6 +443,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
                   {pa ? <AgentAvatar accent={pa.accent} kind={agentKind(pa)} size="s" /> : <Icon name="layout" className="size-3.5 text-muted" />}
                   <PaneName text={label(p)} keep />
                   {pa && <AgentNumber label={numbers.get(pa.id)} fit />}
+                  {pa && <RoleBadge {...roles.get(pa.id)} compact />}
                   {panels.get(p.panel)?.plugin && <PluginMark dev={!!panels.get(p.panel)?.plugin?.dev} />}
                   {pa && <NoAskBadge agent={pa} nested bare />}
                   {pa && <FinishedMark agentId={pa.id} compact />}
@@ -455,6 +458,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
             {a ? <span className="flex flex-none" title={label(front)}><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></span> : <Icon name="layout" className="size-3.5 flex-none text-muted" />}
             <PaneName text={label(front)} className="font-medium" />
             {a && <AgentNumber label={numbers.get(a.id)} />}
+            {/* t-5806: its team role; one letter on a narrow pane bar. */}
+            {a && <RoleBadge {...roles.get(a.id)} />}
             {a && <NoAskBadge agent={a} bare />}
             {a && <FinishedMark agentId={a.id} compact />}
             {a && <StatusMark state={shownState(a).state} label={shownState(a).word} failed={endedWithError(a)} />}

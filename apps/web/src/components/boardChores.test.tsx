@@ -151,8 +151,9 @@ describe('the board\'s tools', () => {
     const held = (id: string, ownerId: string) => ({ ...task(id, `Task ${id}`, 'claimed', ownerId), ownerId });
     const roleBoard: BoardModel = { ...board, tasks: [held('1', 'm1/a1'), held('2', 'm1/a2'), held('3', 'm1/a3'), task('4', 'Open')] };
     act(() => root.render(<TeamContext.Provider value={source}><BoardColumns board={roleBoard} /></TeamContext.Provider>));
-    const badge = (id: string) => host.querySelector(`[data-task-id="p/${id}"] [data-team-role-badge]`)?.textContent;
-    expect([badge('1'), badge('2'), badge('3'), badge('4')]).toEqual(['Leader', 'Reviewer', undefined, undefined]);
+    const badge = (id: string) => { const b = host.querySelector(`[data-task-id="p/${id}"] [data-team-role-badge]`); return b && `${b.getAttribute('data-team-role-badge')} ${b.getAttribute('title')}`; };
+    // t-5806: the reviewer's run is not the one the team bound (it has none), so its chip is the dimmed one that says so.
+    expect([badge('1'), badge('2'), badge('3'), badge('4')]).toEqual(['leader Leader', 'reviewer Reviewer: Not running', null, null]);
     expect([...host.querySelectorAll('[data-board-role]')].map((b) => b.textContent)).toEqual(['Leader', 'Reviewer']);
     act(() => (host.querySelector('[data-board-role="reviewer"]') as HTMLElement).click());
     expect(cards()).toEqual(['p/2']);

@@ -13,7 +13,8 @@ import { when } from '../net/time';
 import { visibleText } from '../net/untrustedText';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { GiveContext } from './GiveTask';
-import { Button, Tag } from './kit';
+import { Button, roleWords, Tag } from './kit';
+import { useAgentRoles } from './useAgentRole';
 
 const num = (v: unknown) => Number(v ?? 0);
 const at = (ms: number, now: number) => ms > 0 && ms < 8.64e15 ? when(ms, now) : '';
@@ -47,6 +48,7 @@ export function CheckpointSection({ board, task, transfer, transferShared, onMov
 }) {
   const give = useContext(GiveContext);
   const [open, setOpen] = useState(false);
+  const roles = useAgentRoles();
   const [target, setTarget] = useState('');
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<{ key: string; args?: Record<string, string> }>();
@@ -140,8 +142,10 @@ export function CheckpointSection({ board, task, transfer, transferShared, onMov
         <label className="grid gap-1 text-sm font-medium">{t('handon-target')}
           <select className="min-h-11 rounded-s border border-line bg-surface-0 px-2" value={chosen?.id ?? ''} disabled={pending}
             onChange={event => { setTarget(event.target.value); attempt.current = undefined; }}>
-            {targets.map(agent => <option key={agent.id} value={agent.id}>{writer ? visible(agent.name)
-              : t('handon-target-on', { agent: visible(agent.name), machine: visible(machineName(agent.machineId ?? '')) })}</option>)}
+            {/* t-5806: each agent's team role after its name (an option shows only text). */}
+            {targets.map(agent => <option key={agent.id} value={agent.id}>{[writer ? visible(agent.name)
+              : t('handon-target-on', { agent: visible(agent.name), machine: visible(machineName(agent.machineId ?? '')) }),
+            roleWords(roles.get(agent.id)?.role, roles.get(agent.id)?.away)].filter(Boolean).join(' · ')}</option>)}
           </select>
         </label>
         <p className="m-0 text-sm">{t(claimChanged ? 'board-task-claim-changed' : 'handon-confirm', {

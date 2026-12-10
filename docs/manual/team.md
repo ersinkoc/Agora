@@ -33,6 +33,15 @@ reviewer	white/agent-4	offline
 `--json` prints one object: `project_id`, `version` and `members`, each with `role`, `agent` and `binding`. A project nobody has a
 role in prints `version 0` and says so on stderr.
 
+## In the window
+
+Wherever the window names an agent that has a role, a small chip after its name says the role: in the sidebar's agent list, on a pane's
+head and tabs, on a task's card and in its details, on Team chat's lines, on the map, on the **Machines** page, on the phone's Home, and
+in the lists you choose an agent from (Team chat's **To**, **Hand on to**). The leader's chip is filled; the other roles are outlined. A
+role whose agent is not running under the run it was given (`not_running`, `not_bound`), or whose machine is offline, is a dashed, muted
+chip, and its tooltip says why. On a narrow window, on the phone's Home, and in the sidebar's list where it is narrow, the chip is one
+letter; its tooltip and a screen reader say the whole word. An agent with no role has no chip.
+
 ## Change it
 
 ```

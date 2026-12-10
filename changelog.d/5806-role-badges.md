@@ -1,0 +1,1 @@
+- An agent's team role is shown after its name wherever the window names it: the agent list, pane heads, task cards, Team chat, the map, the Machines page, the phone's Home and agent pickers. The leader stands out, and a role whose agent is not running is shown dimmed (t-5806).

@@ -7,6 +7,8 @@ import { foldProjectId } from '../terminal/typingGrant';
 import { projectNames, roomKey } from '../net/chatRooms';
 import { postBytes, postErrorKey, TEAM_CHAT_MAX_BYTES, useTeamChatPostAccess } from '../net/teamChatPost';
 import { Icon } from './Icon';
+import { roleWords } from './kit/RoleBadge';
+import { useAgentRoles } from './useAgentRole';
 
 // t-3741: Team chat's composer. The person writes to everyone in a project or to one of its running agents, chosen beside the field;
 // the hub says who may write to whom and hands the text to the agents as information, never as an order. Shown only while the hub offers
@@ -49,6 +51,7 @@ const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math
 export function TeamChatComposer({ fleet, room }: { fleet: readonly AgentTileModel[]; room?: { projectId: string } }) {
   const access = useTeamChatPostAccess();
   const groups = useMemo(() => recipients(fleet), [fleet]);
+  const roles = useAgentRoles();
   const all = groups.flatMap((g) => g.options);
   const [to, setTo] = useState('');
   const [body, setBody] = useState('');
@@ -88,7 +91,7 @@ export function TeamChatComposer({ fleet, room }: { fleet: readonly AgentTileMod
       <span className="team-composer__label" aria-hidden>{t('team-chat-post-to')}</span>
       <Menu label={chosen ? `${t('team-chat-post-to')}: ${chosen.label}` : t('team-chat-post-to')} align="start" disabled={state.busy} className="team-composer__pick kit-btn kit-btn--sm"
         items={() => groups.flatMap((g): MenuItem[] => g.options.map((r, i) => ({
-          label: r.label, checked: chosen !== undefined && keyOf(r) === keyOf(chosen), run: () => edit(() => { pinnedByTyping.current = false; setTo(keyOf(r)); }),
+          label: r.label, hint: roleWords(roles.get(r.agentId)?.role, roles.get(r.agentId)?.away), checked: chosen !== undefined && keyOf(r) === keyOf(chosen), run: () => edit(() => { pinnedByTyping.current = false; setTo(keyOf(r)); }),
           ...(i === 0 ? { heading: visible(g.project), divider: g !== groups[0] } : {}),
         })))}>
         <span className="min-w-0 truncate" data-team-to>{chosen?.label ?? t('team-chat-post-pick')}</span><Icon name="chevronDown" className="size-3.5 flex-none" />

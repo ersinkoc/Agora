@@ -12,7 +12,8 @@ import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
 import { giveAsk, giveTaskOf, offersLocalGive } from '../net/give';
 import { Icon, type IconName } from './Icon';
-import { AgentAvatar, Button, EmptyState, SegmentedControl, StatusMark, StatusPill, Tag, type Tone } from './kit';
+import { AgentAvatar, Button, EmptyState, RoleBadge, SegmentedControl, StatusMark, StatusPill, Tag, type Tone } from './kit';
+import { useAgentRoles } from './useAgentRole';
 import { TaskAnchor, TaskContextButton } from './TaskAnchor';
 import { assignMachineColours, defaultMachineColour, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
 import { BoardHandoffs } from './BoardHandoffs';
@@ -21,7 +22,7 @@ import { BoardPickup, BoardPickupContext, PickupMark } from './BoardPickup';
 import { BoardNotices, BoardNoticesContext } from './BoardNotices';
 import { ProjectWorkspaces } from './ProjectBoard';
 import { ProjectTeam, TeamContext, useTeamTab } from './ProjectTeam';
-import { rolesByAgent, teamBoard, teamKey } from '../net/team';
+import { rolesByAgent, teamBoard, teamKey, type AgentRoleV, type TeamRoleName } from '../net/team';
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 import { hubNow } from '../net/hubClock';
@@ -82,7 +83,14 @@ function MachineDot({ id, colours }: { id: string; colours: ReadonlyMap<string, 
   return <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: machineColourVar(colours.get(id) ?? defaultMachineColour(id)) }} />;
 }
 
+/** t-5806: why the holder's role is not at work now, when the window's teams say so for that same role (the card's role is its board's team's). */
+const awayAs = (roles: ReadonlyMap<string, AgentRoleV>, id: string | undefined, role: TeamRoleName | undefined) => {
+  const v = id ? roles.get(id) : undefined;
+  return v && v.role === role ? v.away : undefined;
+};
+
 function TaskChips({ task, colours }: { task: BoardCard; colours: ReadonlyMap<string, MachineColour> }) {
+  const roles = useAgentRoles();
   const folder = task.context?.path;
   const branch = task.context?.branch;
   // t-4477 (R6-3): the chips are measured on their own row (app.css `.board-chips`): in a narrow card the holder's state is its mark
@@ -97,7 +105,7 @@ function TaskChips({ task, colours }: { task: BoardCard; colours: ReadonlyMap<st
       </>}
     </span>}
     {/* ADR-0155 point 10: the holder's role in the project's team. */}
-    {task.owner && task.ownerRole && <span data-team-role-badge={task.ownerRole} className="kit-tag">{t(`team-role-${task.ownerRole}`)}</span>}
+    {task.owner && <RoleBadge role={task.ownerRole} away={awayAs(roles, task.ownerId, task.ownerRole)} />}
     {/* ADR-0049 Amendment B addendum: held by an agent on a machine this person does not hold the project on. */}
     {task.ownerHidden && <span className="inline-flex max-w-full items-center gap-1.5 rounded-s bg-surface-0 px-1.5 py-0.5 text-caption text-muted">
       <Icon name="terminal" className="size-3.5 shrink-0" />

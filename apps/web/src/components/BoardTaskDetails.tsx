@@ -14,7 +14,8 @@ import { STAGE_TODO } from './boardColumns';
 import { belowAnotherDialog } from './dialogStack';
 import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
-import { AgentAvatar, Button, StatusPill, Tag } from './kit';
+import { AgentAvatar, Button, RoleBadge, StatusPill, Tag } from './kit';
+import { useAgentRoles } from './useAgentRole';
 import { AgentMenuContext } from './agentMenu';
 import { RouteAdviceSection } from './ProjectQuotaView';
 import { CheckpointSection } from './TaskCheckpoint';
@@ -32,9 +33,11 @@ export const openableHolder = (task: BoardTaskModel): string | undefined =>
 /** The details' "Held by" row: who holds the card, how it is doing, and Open when that is one click away. */
 function Holder({ task, onOpened }: { task: BoardTaskModel; onOpened: () => void }) {
   const open = useContext(AgentMenuContext).open;
+  const roles = useAgentRoles();
   if (task.status !== 'claimed' && task.status !== 'review') return null;
   if (!task.owner && !task.ownerHidden) return null;
   const id = open && openableHolder(task);
+  const role = task.ownerId ? roles.get(task.ownerId) : undefined;
   const name = task.owner ? visible(task.owner) : t('board-owner-elsewhere');
   return <section data-task-holder="" className="flex min-w-0 flex-wrap items-center gap-2 rounded-m border border-line bg-surface-1 px-3 py-2">
     <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-task-holder')}</h3>
@@ -42,6 +45,7 @@ function Holder({ task, onOpened }: { task: BoardTaskModel; onOpened: () => void
     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
       {task.ownerAvatar ? <AgentAvatar {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0 text-muted" />}
       <bdi className="min-w-0 wrap-anywhere">{name}</bdi>
+      {task.owner && <RoleBadge {...role} />}
       {task.ownerState && <StatusPill state={task.ownerState} />}
     </span>
     {id && <Button size="sm" aria-label={t('board-card-open-holder-for', { agent: name })}

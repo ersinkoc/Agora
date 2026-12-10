@@ -4,6 +4,9 @@ import { t } from '../i18n';
 import { sortFleet, type AgentTileModel } from '../model';
 import { along, fleetMap, fromHub, mapLabels, mapProjects, route, taskSignals, type FleetMap as MapLayout, type MapGrouping, type MapLabel, type MapLabelMode, type MapPoint } from '../net/fleetMap';
 import { SegmentedControl } from './kit/SegmentedControl';
+import { RoleBadge, roleWords } from './kit/RoleBadge';
+import { useAgentRoles } from './useAgentRole';
+import type { AgentRoleV } from '../net/team';
 import { BoardView } from './BoardView';
 import { StateBadge } from './StateBadge';
 import { Icon } from './Icon';
@@ -56,6 +59,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
   machines: readonly MachineModel[]; fleet: readonly AgentTileModel[]; messages: readonly MessageModel[];
   boards?: readonly BoardModel[]; locations?: readonly ProjectLocation[]; onOpen: (agentId: string) => void; onNavigate?: () => void;
 }) {
+  const roles = useAgentRoles();
   const projects = useMemo(() => mapProjects([
     ...boards.map((board) => ({ id: board.projectId, name: board.project })),
     ...locations.map((location) => ({ id: location.projectId, name: location.name })),
@@ -153,7 +157,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
     const agentLabels = map.agents.map((agent): MapLabel => ({
       ...point(agent), w: labelWidth(grouping === 'projects'
         ? (agent.name.length >= agent.machineName.length ? visible(agent.name) : visible(agent.machineName))
-        : visible(agent.name), 136),
+        : visible(agent.name), 136) + (roles.has(agent.id) ? 22 : 0),
       h: grouping === 'projects' ? 39 : 24, key: `agent:${agent.id}`, kind: 'agent',
       state: agent.state, direction: Math.atan2(agent.y, agent.x),
     }));
@@ -173,7 +177,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
     const unplaced = new Map(map.groups.filter((group) => !byKey.has(`group:${group.id}`))
       .map((group, index) => [group.id, index + 1]));
     return { labels: byKey, hidden, names, unplaced };
-  }, [grouping, hubName, labelMode, map, otherName, point, size]);
+  }, [grouping, hubName, labelMode, map, otherName, point, roles, size]);
   // The graph changes with its data and dimensions. Animation updates only the flight markers.
   const scene = useMemo(() => <>
     <g aria-hidden="true">
@@ -223,18 +227,21 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
       const name = visible(agent.name);
       const state = t(`state-${agent.state}`);
       const machine = grouping === 'projects' ? visible(agent.machineName) : undefined;
+      // t-5806: its team role, as a letter on its label and in words for its name and tooltip.
+      const role = roles.get(agent.id);
+      const roleSaid = roleWords(role?.role, role?.away);
       return <g key={agent.id} className={`fleet-map__agent fleet-map__agent--${agent.state}${flash === agent.id ? ' fleet-map__agent--flash' : ''}`}
-        role="button" tabIndex={0} aria-label={[t('map-agent', { name, state }), machine].filter(Boolean).join(' · ')}
+        role="button" tabIndex={0} aria-label={[t('map-agent', { name, state }), roleSaid, machine].filter(Boolean).join(' · ')}
         onClick={() => onOpen(agent.id)} onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(agent.id); }
         }}>
-        <title>{[name, state, machine].filter(Boolean).join(' · ')}</title>
+        <title>{[name, roleSaid, state, machine].filter(Boolean).join(' · ')}</title>
         <circle cx={x} cy={y} r={7} style={{ fill: agent.accent }} />
         <circle cx={x} cy={y} r={10.5} className="fleet-map__ring" />
-        <Tag label={labels.get(`agent:${agent.id}`)} name={name} detail={machine} />
+        <Tag label={labels.get(`agent:${agent.id}`)} name={name} detail={machine} role={role} />
       </g>;
     })}
-  </>, [flash, grouping, hidden, hubName, labels, locations, machines, map, names, onNavigate, onOpen, point, unplaced]);
+  </>, [roles, flash, grouping, hidden, hubName, labels, locations, machines, map, names, onNavigate, onOpen, point, unplaced]);
   const empty = machines.length === 0;
   return (
     <div className="fleet-map-frame">
@@ -293,6 +300,7 @@ function ProjectAgents({ name, agents, trigger, onClose, onOpen }: {
   name: string; agents: AgentTileModel[]; trigger: SVGElement; onClose: () => void; onOpen: (id: string) => void;
 }) {
   const openingAgent = useRef(false);
+  const roles = useAgentRoles();
   return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="kit-overlay" />
@@ -308,7 +316,8 @@ function ProjectAgents({ name, agents, trigger, onClose, onOpen }: {
           {agents.length === 0 && <p className="m-0 text-muted">{t('fleet-no-agents-here')}</p>}
           {sortFleet(agents).map((agent) => <button key={agent.id} type="button" className="kit-btn min-h-11 justify-between"
             onClick={() => { openingAgent.current = true; onOpen(agent.id); }}>
-            <span className="min-w-0 truncate">{visible(agent.name)} · {visible(agent.machine)}</span>
+            <span className="flex min-w-0 items-center gap-1.5"><span className="min-w-0 truncate">{visible(agent.name)} · {visible(agent.machine)}</span>
+              <RoleBadge {...roles.get(agent.id)} /></span>
             <StateBadge state={agent.state} />
           </button>)}
         </div>
@@ -317,13 +326,14 @@ function ProjectAgents({ name, agents, trigger, onClose, onOpen }: {
   </Dialog.Root>;
 }
 
-function Tag({ label, name, detail, count = 0 }: { label?: MapLabel; name: string; detail?: string; count?: number }) {
+function Tag({ label, name, detail, count = 0, role }: { label?: MapLabel; name: string; detail?: string; count?: number; role?: AgentRoleV }) {
   if (!label) return null;
   return <foreignObject x={label.x - label.w / 2} y={label.y - label.h / 2} width={label.w} height={label.h} aria-hidden="true">
     <div className="fleet-map__tag">
       <div>
         {label.kind === 'agent' && <i className="fleet-map__legend-ring" />}
         <span>{name}</span>
+        <RoleBadge {...role} compact />
         {count > 0 && <small title={t('map-labels-more-title', { count })}>{t('map-labels-more', { count })}</small>}
       </div>
       {detail && <small className="fleet-map__tag-machine">{detail}</small>}

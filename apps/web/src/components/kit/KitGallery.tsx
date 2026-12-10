@@ -3,7 +3,8 @@ import { t } from '../../i18n';
 import { AGENT_COLOUR_NAMES } from '../../themes/tokens';
 import { Icon } from '../Icon';
 import { registryInfo } from '../../net/registryCatalog';
-import { AgentAvatar, Button, Callout, Card, CopyChip, EmptyState, KeyValue, ListRow, Pill, SegmentedControl, SettingRow, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, type ButtonVariant } from '.';
+import { TEAM_ROLES } from '../../net/team';
+import { AgentAvatar, Button, Callout, Card, CopyChip, EmptyState, KeyValue, ListRow, Pill, RoleBadge, SegmentedControl, SettingRow, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, type ButtonVariant } from '.';
 
 // The widget kit in every state, for the gallery (one per theme panel). Demo data only; nothing here is sent anywhere.
 const VARIANTS: ButtonVariant[] = ['primary', 'secondary', 'ghost', 'danger', 'danger-ghost'];
@@ -47,6 +48,23 @@ export function KitGallery() {
           <AgentAvatar accent="var(--agent-amber)" kind="claude" size="s" />
           <AgentAvatar accent="var(--agent-teal)" kind="codex" size="l" needsYou label="codex · teal" />
           <AgentAvatar accent="var(--agent-slate)" kind="goose" icon={registryInfo('registry-goose')?.icon} label="goose" />
+        </Row>
+      </Section>
+      <Section title={t('kit-roles')}>
+        <Row>{TEAM_ROLES.map((r) => <RoleBadge key={r} role={r} />)}</Row>
+        <Row>
+          <RoleBadge role="leader" away="not-running" />
+          <RoleBadge role="leader" away="offline" />
+          <RoleBadge role="developer" away="not-running" />
+        </Row>
+        <Row>{TEAM_ROLES.map((r) => <RoleBadge key={r} role={r} compact />)}<RoleBadge role="leader" away="not-running" compact /></Row>
+        <Row>
+          {([['claude-code', 'amber', 'leader'], ['codex', 'teal', 'developer'], ['gemini', 'violet', 'reviewer']] as const).map(([kind, colour, role]) =>
+            <span key={kind} className="inline-flex min-w-0 items-center gap-1.5">
+              <AgentAvatar accent={`var(--agent-${colour})`} kind={kind} size="s" />
+              <span className="truncate text-sm font-medium text-ink">{`${kind} · ${colour}`}</span>
+              <RoleBadge role={role} />
+            </span>)}
         </Row>
       </Section>
       <Section title={t('kit-cards')}>

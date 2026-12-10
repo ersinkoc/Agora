@@ -13,7 +13,8 @@ import { setChatFocus, useChatFocus } from './chatFocus';
 import { OWNER_MAX, plain, TITLE_MAX } from './boardColumns';
 import { Icon } from './Icon';
 import { kindOf } from './AgentTile';
-import { AgentAvatar, Tag } from './kit';
+import { AgentAvatar, RoleBadge, Tag } from './kit';
+import { useAgentRoles } from './useAgentRole';
 import { isMine, useMineVersion } from '../net/teamChatPost';
 
 // The team chat (the mesh, in the UI's words): what agents wrote to each other, newest first. Each row is the sender's avatar, who wrote to
@@ -142,6 +143,7 @@ function MessageRow({ m, agent, now, machineTags, onOpen }: { m: MessageModel; a
   // t-3729: the message's right-click menu: the whole message, its text to copy, and its sender. Replying waits for the Team chat
   // composer; each item is also the row's click or the sender's row in the agent list.
   const open = useContext(AgentMenuContext).open;
+  const roles = useAgentRoles();
   const row = useRef<HTMLButtonElement>(null);
   const menu = contextMenu(t('team-chat-menu', { name: fromLabel(m) }), () => [
     { label: t('team-chat-show-all'), run: () => { if (row.current) onOpen(row.current); } },
@@ -152,6 +154,7 @@ function MessageRow({ m, agent, now, machineTags, onOpen }: { m: MessageModel; a
     <Avatar m={m} agent={agent} />
     <span className="team-msg__line">
       <span className="team-msg__from">{fromLabel(m)}</span>
+      {agent && <RoleBadge {...roles.get(agent.id)} className="self-center" />}
       <span className="team-msg__to">{toLabel(m)}</span>
       <When atMs={m.atMs} now={now} />
     </span>

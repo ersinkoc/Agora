@@ -965,6 +965,14 @@
   .unseen-mark .state__mark { @apply size-2.5; }
   .kit-tag { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-xs bg-surface-2 text-muted; height: 1.25rem; padding-inline: 0.4375rem; font-size: var(--text-caption); }
   .kit-tag--mono { @apply font-mono; }
+  /* t-5806: an agent's team role beside its name. The leader is filled with the accent, the other roles are quiet outlines, a role whose
+     agent is not running there now is dashed and muted; on a narrow screen (or compact) one letter in a square chip. */
+  .role-badge { @apply inline-flex flex-none items-center justify-center whitespace-nowrap rounded-xs border border-line text-muted; height: 1.125rem; padding-inline: 0.375rem; font-size: var(--text-caption); font-weight: 550; line-height: 1; }
+  .role-badge--leader { @apply border-accent bg-accent text-on-accent; }
+  .role-badge--away { @apply border-dashed border-line bg-transparent text-muted; }
+  .role-badge--compact { min-width: 1.125rem; padding-inline: 0.1875rem; }
+  @media (max-width: 47.99rem) { .role-badge:not(.role-badge--row) { min-width: 1.125rem; padding-inline: 0.1875rem; } }
+  @container (max-width: 15rem) { .role-badge--row { min-width: 1.125rem; padding-inline: 0.1875rem; } }
   /* The acts-without-asking sign beside Mode in the chat composer: the bolt alone on the danger tint, as tall as the menus beside it. */
   .no-ask--tag { @apply inline-grid flex-none place-items-center self-center rounded-s border; width: 1.75rem; height: 1.75rem; color: var(--danger); background: var(--tint-danger); border-color: var(--line-danger); }
 

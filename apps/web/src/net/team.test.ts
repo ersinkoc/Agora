@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import Long from 'long';
 import { agora } from '../gen/agora.js';
 import { applyEvent, fromSnapshot } from './view';
-import { applyTeamChanged, keepTeam, leaderOf, memberFor, rolesByAgent, runBytes, runHex, teamKey, type TeamV } from './team';
+import { agentRoles, applyTeamChanged, keepTeam, leaderOf, memberFor, rolesByAgent, runBytes, runHex, teamKey, type TeamV } from './team';
 
 const fixture = (path: string) => readFileSync(`../../schema/fixtures/${path}`);
 const run = (byte: number) => new Uint8Array(16).fill(byte);
@@ -205,5 +205,40 @@ describe('ADR-0155 roles on the Board', () => {
     expect([...rolesByAgent(team, [{ id: 'm1/a1', runId: run(11) }, { id: 'm1/a2', runId: run(12) }])]).toEqual([['m1/a1', 'leader']]);
     expect(rolesByAgent({ ...team, stale: true }, agents).size).toBe(0);
     expect(rolesByAgent(undefined, agents).size).toBe(0);
+  });
+});
+
+describe('t-5806 roles wherever an agent is named', () => {
+  const run = (byte: number) => new Uint8Array(16).fill(byte);
+  const one: TeamV = { projectId: 'p', writer: '', version: '2', members: [
+    { identity: { node: 'm1', agent: 'a1', firstRun: runHex(run(1))! }, role: 'leader', boundRun: runHex(run(11)) },
+    { identity: { node: 'm1', agent: 'a2', firstRun: runHex(run(2))! }, role: 'developer', boundRun: runHex(run(12)) },
+  ] };
+  const other: TeamV = { projectId: 'q', writer: 'm2', version: '1', members: [
+    { identity: { node: 'm2', agent: 'b1', firstRun: runHex(run(3))! }, role: 'reviewer', boundRun: runHex(run(13)) },
+  ] };
+
+  it('gives each shown agent its role across every team, and why it is away when its run is not the bound one', () => {
+    const agents = [
+      { id: 'm1/a1', firstRunId: runHex(run(1)), runId: run(11) },
+      // Restarted: the role is kept, the run is another one.
+      { id: 'm1/a2', firstRunId: runHex(run(2)), runId: run(99) },
+      { id: 'm2/b1', firstRunId: runHex(run(3)), runId: run(13) },
+      // The same id with another first run is another agent: no role.
+      { id: 'm1/a3', firstRunId: runHex(run(7)), runId: run(17) },
+    ];
+    expect([...agentRoles([one, other], agents, new Set(['m1']))]).toEqual([
+      ['m1/a1', { role: 'leader' }],
+      ['m1/a2', { role: 'developer', away: 'not-running' }],
+      ['m2/b1', { role: 'reviewer', away: 'offline' }],
+    ]);
+    // A closed agent keeps its role, away.
+    expect(agentRoles([one], [{ ...agents[0]!, closed: true }], new Set(['m1'])).get('m1/a1')).toEqual({ role: 'leader', away: 'not-running' });
+  });
+
+  it('names no one for a team this window missed a change of, or with no teams', () => {
+    const agents = [{ id: 'm1/a1', firstRunId: runHex(run(1)), runId: run(11) }];
+    expect(agentRoles([{ ...one, stale: true }], agents, new Set(['m1'])).size).toBe(0);
+    expect(agentRoles(undefined, agents, new Set()).size).toBe(0);
   });
 });

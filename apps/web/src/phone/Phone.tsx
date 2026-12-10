@@ -41,7 +41,8 @@ import { kindOf } from '../components/AgentTile';
 import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from '../components/ApprovalRequest';
 import { EditCounts, EditDiffView } from '../components/EditDiffView';
 import { editDiff } from '../net/editDiff';
-import { AgentAvatar, Button, Callout, Pill, StatusPill, Tag } from '../components/kit';
+import { AgentAvatar, Button, Callout, Pill, RoleBadge, StatusPill, Tag } from '../components/kit';
+import { useAgentRoles } from '../components/useAgentRole';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { requestShown, useAnswerGuard, type AnswerGuard } from '../components/useAnswerGuard';
 import { PHONE_AGENTS, PHONE_DETAILS, PHONE_MORE, PHONE_NEEDS, PHONE_OFFICE, PHONE_QUERY, agentHash, byMachine, dockOf, needsYou, type Dock, type NeedsItem, type PhoneDetailsTab } from './nav';
@@ -336,12 +337,17 @@ function doingOf(boards: readonly BoardModel[] | undefined, max = 48): (a: Agent
 
 // One agent in a list: its avatar (who it is), its name and where it works, what it is doing now (ADR-0161), then its state as a pill.
 function AgentRow({ agent: a, doing, onOpen }: { agent: AgentTileModel; doing?: string; onOpen: (id: string) => void }) {
+  const roles = useAgentRoles();
   return (
     <li>
       <button type="button" className={`phone-row${a.closed ? ' phone-row--closed' : ''}`} onClick={() => onOpen(a.id)}>
         <AgentAvatar accent={a.accent || 'var(--agent-slate)'} kind={kindOf({ kind: a.kind, name: a.name })} needsYou={a.state === 'needs-you' && !a.closed} />
         <span className="min-w-0 flex-1">
-          <span className="phone-row__name block truncate font-medium text-ink">{visible(a.name)}</span>
+          {/* t-5806: its team role after the name, one letter (the word is its accessible name and tooltip); the name gives way first. */}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="phone-row__name min-w-0 truncate font-medium text-ink">{visible(a.name)}</span>
+            <RoleBadge {...roles.get(a.id)} compact />
+          </span>
           {/* Line two: what it is doing now (ADR-0161), then where it works; the facts at its end are cut first, so the row stays one
               size. */}
           <span className="flex min-w-0 text-caption text-muted">

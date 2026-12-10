@@ -247,6 +247,26 @@ export function rolesByAgent(team: TeamV | undefined, agents: readonly TeamAgent
   return roles;
 }
 
+/** t-5806: an agent's role where it is named, and why its run is not the one at work when it is not (`RoleBadge`'s `away`). */
+export interface AgentRoleV { role: TeamRoleName; away?: 'not-running' | 'offline' }
+
+/**
+ * t-5806: every shown agent's team role across the window's teams, by agent tile id (`<node>/<agent>`), as `teamRows` matches it: its first
+ * run, or the run the writer bound when this window has no first runs. A member whose agent is not the bound run is `away` (`offline`
+ * when its machine is not connected). A team this window missed a change of (`stale`) names no one.
+ */
+export function agentRoles(teams: Iterable<TeamV> | undefined, agents: readonly TeamAgentLike[], online: ReadonlySet<string>): Map<string, AgentRoleV> {
+  const roles = new Map<string, AgentRoleV>();
+  for (const team of teams ?? []) {
+    if (team.stale) continue;
+    for (const row of teamRows(team, agents, online)) {
+      if (!row.agent) continue;
+      roles.set(row.agent.id, { role: row.member.role, ...(row.state === 'live' ? {} : { away: row.state === 'offline' ? 'offline' : 'not-running' }) });
+    }
+  }
+  return roles;
+}
+
 /** The team's rows, leader first, then by role; each with the agent this window shows for it, if any. */
 export function teamRows<A extends TeamAgentLike>(team: TeamV | undefined, agents: readonly A[], online: ReadonlySet<string>): TeamRow<A>[] {
   if (!team) return [];
