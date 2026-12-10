@@ -120,6 +120,9 @@ impl Node {
         // ADR-0147: whether idle agents here are told of waiting messages, and the record of each notice.
         mesh.notices().set_policy(policy.tell_idle.clone());
         mesh.notices().set_audit_dir(&cfg.data_dir);
+        // ADR-0167: whether the owner may enroll agents here in standby, and where the requests and bound runs are kept.
+        mesh.notices()
+            .set_standby(policy.mesh_standby, Some(&cfg.data_dir));
         // ADR-0109: the durable inbox opens first, so the reservation below starts above every restored record's number.
         if let Err(e) = mesh.open_handoffs(&cfg.data_dir) {
             crate::log_line!("mesh: durable handoffs unavailable: {e}");

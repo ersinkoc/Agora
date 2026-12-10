@@ -157,6 +157,30 @@ with any text of a message or of the screen. The outcome is `typed`, `confirmed`
 Past 1 MiB the file is moved to `mesh-notices.log.1`. The window does not show the unread count yet: the agent's state has no field for it, and adding one is a
 schema change (ADR-0147 point 5).
 
+### Standby enrollment (ADR-0167)
+
+The machine's owner can enroll one running structured agent in Mesh standby, bound to its current run. No wire message enrolls
+an agent: the hub and agents on other machines have no route to it, and a confined agent cannot reach the node's data folder. On
+this machine an unconfined agent acts with the owner's own rights, as for every owner-local command (ADR-0142). The owner's request
+is a file in the node's data folder (owner-only, `0600` in a `0700` folder):
+
+- `<data>/mesh-standby/requests/<ID>.request`: `on <ms>` or `off <ms>` (this machine's clock). The node takes it up at its next
+  look (once a second) and removes it.
+- `<data>/mesh-standby/results/<ID>`: the node's answer, `bound <RUNHEX> <ms>`, `off <ms>` or `refused <reason> <ms>`.
+- `<data>/mesh-standby/bound`: `<ID> <RUNHEX>` lines, written only by the node.
+
+An `on` is bound only to the agent's live run, and only if that run was already live when the owner asked: a request older than the
+node's first look at the run, or older than a minute, is `stale`. Other refusals: `policy` (node policy `mesh.standby = off`),
+`not_running`, `unsupported` (a terminal agent: it keeps `inbox_wait` and the unread count) and `unreadable`. A binding ends with
+its run. An agent that restarts is not enrolled again, and a stopped agent stays stopped. A node restart keeps the binding of a run
+the holder kept alive: bindings read at the start wait up to 30 s for their agent to be taken up (dropped at once if it runs with
+another run). With `mesh.tell_idle` off (the default), no binding and no new request, the node's look costs one `stat` and asks the
+supervisor nothing. `mesh.standby` defaults to `on`, since each enrollment is the owner's own opt-in. Any value other than
+`on`/`off`, or an unreadable policy file, is off and drops every binding. The node logs each request it takes up (`mesh standby:
+<ID> <outcome>`).
+
+What an enrolled run is woken for is the next step of ADR-0167, not built yet.
+
 ## Safety rules
 
 **A big board (t-568).** A `task_list` answer carries at most 512 KiB of rows (`agora_mesh::mcp::TASK_LIST_BUDGET`, half the hub's

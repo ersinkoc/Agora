@@ -1307,6 +1307,12 @@ mod announce_tests {
         assert!(!read_policy(&dir.join("absent")).take_next);
         assert!(reg("mesh.take_next = true\n").take_next);
         assert!(!reg("mesh.take_next = ture\n").take_next);
+        // ADR-0167: `mesh.standby` is on unless it says off; a word it does not know turns it off and is a problem.
+        assert!(read_policy(&dir.join("absent")).mesh_standby);
+        assert!(reg("mesh.standby = on\n").mesh_standby);
+        assert!(!reg("mesh.standby = off\n").mesh_standby);
+        let standby_typo = reg("mesh.standby = onn\n");
+        assert!(!standby_typo.mesh_standby && !standby_typo.problems.is_empty());
         let fleet_typo = reg("mesh.fleet = flase\n");
         assert!(!fleet_typo.mesh_fleet && fleet_typo.problems.is_empty());
         assert!(reg("agents.registry = off\n").registry.off);
@@ -2303,5 +2309,74 @@ mod inside_tests {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+/// ADR-0167 (review of t-5711 S3a): the notice look runs every second on every node. With `mesh.tell_idle` off (the default) and no
+/// standby binding or request, it never takes the supervisor's lock, which the input path shares; a request makes it look.
+#[allow(clippy::unwrap_used)]
+mod standby_look_tests {
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::Duration;
+
+    use crate::mesh_standby::{prepare, request_path, Request};
+    use crate::supervisor::{NodeLimits, RestartPolicy, Supervisor, SupervisorConfig};
+    use crate::terminal::TerminalOptions;
+
+    #[test]
+    fn with_the_notices_off_and_no_standby_use_the_look_takes_no_supervisor_lock() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-standby-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mesh = Arc::new(
+            crate::mesh_server::MeshServer::new(
+                &dir.join("m"),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap(),
+        );
+        let data = dir.join("data");
+        prepare(&data).unwrap();
+        mesh.notices().set_standby(true, Some(&data));
+        let sup = Arc::new(Mutex::new(Supervisor::new(SupervisorConfig {
+            node: agora_core::NodeId::new("n1"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        })));
+        let chat = Arc::new(crate::chat::ChatBoard::new());
+        // One look on a thread of its own, while this thread holds the supervisor's lock: whether it finished in `wait`.
+        let look_finishes = |wait: Duration| {
+            let (tx, rx) = mpsc::channel();
+            let (sup, mesh, chat) = (Arc::clone(&sup), Arc::clone(&mesh), Arc::clone(&chat));
+            std::thread::spawn(move || {
+                super::super::workers::look_for_notices(&sup, &mesh, &chat, &[]);
+                let _ = tx.send(());
+            });
+            (rx.recv_timeout(wait).is_ok(), rx)
+        };
+        // The folder was just made: the first look reads it (the lock is free), then it settles.
+        assert!(look_finishes(Duration::from_secs(5)).0);
+        std::thread::sleep(Duration::from_millis(2100));
+        assert!(look_finishes(Duration::from_secs(5)).0);
+
+        let held = sup.lock().unwrap();
+        assert!(
+            look_finishes(Duration::from_secs(2)).0,
+            "the look waited for the supervisor's lock with nothing to do"
+        );
+        agora_platform::write_private(
+            &request_path(&data, "agent-1"),
+            Request::On(1).line().as_bytes(),
+        )
+        .unwrap();
+        let (finished, rx) = look_finishes(Duration::from_millis(500));
+        assert!(!finished, "a request makes the look ask the supervisor");
+        drop(held);
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

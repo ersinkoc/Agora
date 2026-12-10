@@ -56,6 +56,7 @@ pub mod link_state;
 pub mod machine;
 pub mod manifests;
 pub mod mesh_notice;
+pub mod mesh_standby;
 pub mod mesh_server;
 pub mod notice_box;
 pub mod pairing_client;

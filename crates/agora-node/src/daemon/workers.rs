@@ -615,7 +615,9 @@ pub(super) const NOTICE_LOOK_EVERY: Duration = Duration::from_secs(1);
 pub(super) const TEAM_SWEEP_EVERY: Duration = Duration::from_secs(2);
 
 /// ADR-0147: one look at the running agents for a notice of waiting messages. The supervisor's lock is let go before the broker's is
-/// taken; each notice the rule gives is delivered on a thread of its own ([`crate::mesh_notice::deliver`]).
+/// taken; each notice the rule gives is delivered on a thread of its own ([`crate::mesh_notice::deliver`]). ADR-0167: the same look
+/// takes up the owner's standby requests and drops bindings whose run ended; with the notices off and nothing for standby to do it
+/// returns before asking the supervisor anything.
 pub(super) fn look_for_notices(
     sup: &Arc<Mutex<Supervisor>>,
     mesh: &Arc<crate::mesh_server::MeshServer>,
@@ -623,14 +625,18 @@ pub(super) fn look_for_notices(
     views: &[crate::supervisor::AgentView],
 ) {
     let notices = mesh.notices();
-    if notices.policy() == crate::mesh_notice::TellIdle::Off {
+    let tell = notices.policy() != crate::mesh_notice::TellIdle::Off;
+    // ADR-0167: when each run was first seen, from the views the loop already has (a standby request older than its run is stale).
+    notices.standby_note_runs(
+        views.iter().filter(|v| v.running).filter_map(|v| v.run_id),
+        now_ms(),
+    );
+    // The cheap question first: with the notices off (the default) and no standby binding or new request, the supervisor (whose lock
+    // the input path shares) is not asked anything.
+    if !tell && !notices.standby_wanted() {
         return;
     }
     let running: Vec<&crate::supervisor::AgentView> = views.iter().filter(|v| v.running).collect();
-    if running.is_empty() {
-        return;
-    }
-    let now = Instant::now();
     let routes: Vec<_> = {
         let s = sup.lock().unwrap_or_else(|e| e.into_inner());
         running
@@ -638,6 +644,27 @@ pub(super) fn look_for_notices(
             .map(|v| (s.notice_route(&v.id), s.first_prompt_entered(&v.id)))
             .collect()
     };
+    // ADR-0167: the owner's standby requests are taken up, and bindings of runs that ended dropped, whatever `mesh.tell_idle` says.
+    let live: std::collections::BTreeMap<AgentId, crate::mesh_standby::Live> = running
+        .iter()
+        .zip(&routes)
+        .filter_map(|(v, (route, _))| {
+            Some((
+                v.id.clone(),
+                crate::mesh_standby::Live {
+                    run: v.run_id?,
+                    structured: matches!(route, Some((crate::mesh_notice::Route::Structured, _))),
+                },
+            ))
+        })
+        .collect();
+    for (id, outcome) in notices.standby_look(&live, now_ms()) {
+        crate::log_line!("mesh standby: {} {}", id.as_str(), outcome.words());
+    }
+    if !tell || running.is_empty() {
+        return;
+    }
+    let now = Instant::now();
     let ids: Vec<AgentId> = running.iter().map(|v| v.id.clone()).collect();
     let facts = mesh.unread_of(&ids);
     let seen: Vec<crate::mesh_notice::Seen> = running

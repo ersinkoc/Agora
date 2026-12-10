@@ -866,3 +866,86 @@ fn an_idle_structured_agent_gets_the_notice_as_a_prompt() {
     assert_eq!(marks[0].kind, v1::ChatKind::Notice as i32);
     assert!(marks[0].text.is_empty() && marks[0].params.is_empty());
 }
+
+/// ADR-0167: the owner's request binds a structured agent's live run, whatever `mesh.tell_idle` says. A terminal agent is refused
+/// (it keeps `inbox_wait`), a request older than the run is stale and changes nothing, and the binding ends with the run.
+#[test]
+fn the_owner_enrolls_a_running_structured_agent_for_its_run_only() {
+    use agora_node::mesh_standby::{prepare, request_path, result_path, Outcome, Refusal, Request};
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("standby", "mesh.tell_idle = false\n");
+    let data = env.root.join("data");
+    let adapted = env.launch_by_person("adapted");
+    let terminal = env.launch_by_person("tell");
+    let run_of = |id: &str| {
+        env.node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .list()
+            .into_iter()
+            .find(|v| v.id.as_str() == id && v.running)
+            .and_then(|v| v.run_id)
+    };
+    env.wait("both runs", || {
+        run_of(&adapted).is_some() && run_of(&terminal).is_some()
+    });
+    // The node's look notes each run first; a request is then newer than the run.
+    std::thread::sleep(Duration::from_millis(1500));
+    let now = || {
+        u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap()
+    };
+    let ask = |id: &str, request: Request| {
+        prepare(&data).unwrap();
+        agora_platform::write_private(&request_path(&data, id), request.line().as_bytes()).unwrap();
+    };
+    let result = |id: &str| {
+        std::fs::read_to_string(result_path(&data, id))
+            .ok()
+            .and_then(|t| Outcome::parse(&t))
+            .map(|(o, _)| o)
+    };
+    let notices = || env.node().mesh.notices();
+
+    ask(&adapted, Request::On(now()));
+    let run = run_of(&adapted).unwrap();
+    env.wait("the binding", || {
+        result(&adapted) == Some(Outcome::Bound(run))
+    });
+    assert!(notices().standby_enrolled(&AgentId::new(adapted.as_str()), Some(run)));
+    assert!(std::fs::read_to_string(data.join("mesh-standby/bound"))
+        .unwrap()
+        .starts_with(&format!("{adapted} ")));
+
+    ask(&terminal, Request::On(now()));
+    env.wait("the terminal agent's refusal", || {
+        result(&terminal) == Some(Outcome::Refused(Refusal::Unsupported))
+    });
+
+    // Asked before this run began: refused, and the binding is kept.
+    ask(&adapted, Request::On(1));
+    env.wait("the stale request's answer", || {
+        result(&adapted) == Some(Outcome::Refused(Refusal::Stale))
+    });
+    assert!(notices().standby_enrolled(&AgentId::new(adapted.as_str()), Some(run)));
+
+    // The run ends: the binding goes with it, from memory and from the file.
+    env.node()
+        .supervisor
+        .lock()
+        .unwrap()
+        .stop(&AgentId::new(adapted.as_str()))
+        .unwrap();
+    env.wait("the binding to end", || {
+        !notices().standby_enrolled(&AgentId::new(adapted.as_str()), Some(run))
+            && std::fs::read_to_string(data.join("mesh-standby/bound")).is_ok_and(|t| t.is_empty())
+    });
+}

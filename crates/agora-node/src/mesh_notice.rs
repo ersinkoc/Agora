@@ -277,6 +277,9 @@ pub struct Notices {
     /// t-2555: the agents whose box holds a counted notice an older node typed and never entered (kept in memory only until
     /// [`Self::set_audit_dir`] names the data folder).
     left: Mutex<crate::notice_box::Left>,
+    /// ADR-0167: the owner's standby enrollments, and whether the node's policy `mesh.standby` allows them (off until
+    /// [`Self::set_standby`]).
+    standby: Mutex<(bool, crate::mesh_standby::Standby)>,
 }
 
 impl Notices {
@@ -302,6 +305,43 @@ impl Notices {
     pub fn set_audit_dir(&self, data_dir: &Path) {
         *self.audit.lock().unwrap_or_else(|e| e.into_inner()) = Some(data_dir.join(AUDIT_FILE));
         *self.left() = crate::notice_box::Left::at(data_dir);
+    }
+
+    /// ADR-0167: node policy `mesh.standby`, and the data folder that holds the owner's requests and the bound runs (`None`: in
+    /// memory only).
+    pub fn set_standby(&self, allowed: bool, data_dir: Option<&Path>) {
+        *self.standby() = (allowed, crate::mesh_standby::Standby::open(data_dir));
+    }
+
+    fn standby(&self) -> std::sync::MutexGuard<'_, (bool, crate::mesh_standby::Standby)> {
+        self.standby.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// ADR-0167: one look at the running agents for standby: bindings of runs that ended are dropped and the owner's requests taken
+    /// up. Returns what was done with each request.
+    pub fn standby_look(
+        &self,
+        live: &std::collections::BTreeMap<AgentId, crate::mesh_standby::Live>,
+        now_ms: u64,
+    ) -> Vec<(AgentId, crate::mesh_standby::Outcome)> {
+        let mut g = self.standby();
+        let allowed = g.0;
+        g.1.look(allowed, live, now_ms)
+    }
+
+    /// ADR-0167: the live runs, noted at every look (when each was first seen), without the supervisor.
+    pub fn standby_note_runs(&self, runs: impl Iterator<Item = [u8; 16]> + Clone, now_ms: u64) {
+        self.standby().1.note_runs(runs, now_ms);
+    }
+
+    /// ADR-0167: whether a standby look has anything to do (a binding, or a request folder that changed: one `stat`).
+    pub fn standby_wanted(&self) -> bool {
+        self.standby().1.wanted()
+    }
+
+    /// ADR-0167: whether `id`'s run `run` is enrolled in standby by the owner.
+    pub fn standby_enrolled(&self, id: &AgentId, run: Option<[u8; 16]>) -> bool {
+        self.standby().1.enrolled(id, run)
     }
 
     fn left(&self) -> std::sync::MutexGuard<'_, crate::notice_box::Left> {

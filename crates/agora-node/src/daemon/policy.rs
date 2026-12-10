@@ -48,6 +48,10 @@ pub struct Policy {
     /// default off since Amendment C; on, only agents another agent started or running a dispatched task, after their first turn). A value it does not understand, or an unreadable policy file, switches it off: the notice is input the agent did not
     /// type, so a typo never widens.
     pub tell_idle: crate::mesh_notice::TellIdle,
+    /// ADR-0167: whether the owner may enroll a running structured agent here in Mesh standby (`mesh.standby = on | off`, default
+    /// on: each enrollment is the owner's own opt-in for one run, see `crate::mesh_standby`). Any other value, and an unreadable
+    /// file, are off and drop every enrollment: a typo never widens.
+    pub mesh_standby: bool,
     /// Routed commands that need a user-signed grant (`signed_commands = a, b*`; ADR-0041). Empty: none do.
     pub signed_commands: crate::grants::SignedCommands,
     /// ADR-0122: whether this node gives its agents the owner's shared skills and MCP servers (`share.items = off` gives none), and
@@ -185,6 +189,7 @@ impl Default for Policy {
             signed_detail_required: false,
             // ADR-0147 Amendment C point 1: off unless the owner turns it on.
             tell_idle: crate::mesh_notice::TellIdle::Off,
+            mesh_standby: true,
             signed_commands: crate::grants::SignedCommands::default(),
             share: crate::shared_items::SharePolicy::default(),
             sandbox: crate::sandbox::Sandboxes::default(),
@@ -326,6 +331,8 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             p.self_report = false;
             // ...and may switch off the notices of waiting messages (ADR-0147).
             p.tell_idle = crate::mesh_notice::TellIdle::Off;
+            // ...and may switch off Mesh standby (ADR-0167).
+            p.mesh_standby = false;
             // ...and may refuse a leader's gives (ADR-0155 slice 2).
             p.leader_give = LeaderGive::Off;
             // ...and may deny preview ports (ADR-0088 decision 3).
@@ -449,6 +456,15 @@ pub fn policy_of(text: &str) -> Policy {
                     Some(t) => p.tell_idle = t,
                     None => {
                         p.tell_idle = crate::mesh_notice::TellIdle::Off;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                // ADR-0167: anything but on or off turns it off (a typo never widens) and is a line not understood.
+                "mesh.standby" => match unquote(v) {
+                    "on" | "true" => p.mesh_standby = true,
+                    "off" | "false" => p.mesh_standby = false,
+                    _ => {
+                        p.mesh_standby = false;
                         p.problems.push(line.chars().take(80).collect());
                     }
                 },
