@@ -5,7 +5,9 @@ Claude Code loads this file through `CLAUDE.md`. Keep this file the single sourc
 
 > Working name: **Agora**. The final product name is undecided (see `docs/open-questions.md`).
 > Renaming must be a single mechanical change, so never hardcode the name outside `crates/agora-*` names,
-> the binary name, and user-facing strings in `locales/`.
+> the binary name, and user-facing strings in `locales/`. The desktop app's name (`tauri.conf.json` productName and window title)
+> counts as the binary name, and the two HTML bootstrap `<title>`s (`apps/web/index.html`, `apps/desktop/ui/index.html`) are
+> allowed single literals.
 
 ## What this project is
 
@@ -39,7 +41,7 @@ Read before any non-trivial change (start with `docs/map.md`, one page):
 - **No user-facing text in Rust code or API responses.** APIs return stable error codes and parameters.
   All human text lives in `locales/<lang>/*.ftl` (Project Fluent). English is the source locale.
 - **Platform code is isolated.** OS-specific code lives only in `crates/agora-platform/src/<os>.rs`.
-  No `#[cfg(target_os)]` outside that crate.
+  No `#[cfg(target_os)]` outside that crate, except to gate an integration test that only makes sense on one OS.
 - **Agents are data, not code.** Adding support for a new agent must not require changing core crates.
   It is a manifest (L1), an ACP flag (L2), or an adapter process (L3). See `docs/architecture.md#integration-levels`.
 - **Secrets never leave the node.** The hub stores references, never API keys or tokens.
