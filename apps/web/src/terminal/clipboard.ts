@@ -106,7 +106,7 @@ export function inEmojiSequence(cps: readonly number[], i: number): boolean {
     return emoji(prev) || (keycapBase && next === 0x20e3);
   }
   if (c === 0x200d) {
-    const skin = prev !== undefined && prev >= 0x1f3fb && prev <= 0x1f3ff;
+    const skin = prev !== undefined && prev >= 0x1f3fb && prev <= 0x1f3ff && i > 1 && emoji(cps[i - 2]);
     const selected = prev === 0xfe0f && i > 1 && emoji(cps[i - 2]);
     return emoji(next) && (emoji(prev) || skin || selected);
   }
