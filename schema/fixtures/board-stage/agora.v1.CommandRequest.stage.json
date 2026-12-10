@@ -1,0 +1,11 @@
+{
+  "requestId": "r-2",
+  "idempotencyKey": "k-2",
+  "boardEdit": {
+    "projectId": "demo",
+    "change": {
+      "taskId": "t-4",
+      "stage": "TASK_STAGE_TODO"
+    }
+  }
+}

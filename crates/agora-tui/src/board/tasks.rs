@@ -77,6 +77,8 @@ impl Draft {
                 depends_on: self.depends_on,
                 priority: self.priority as i32,
                 labels: self.labels,
+                // ADR-0163: the terminal client adds to the Backlog.
+                stage: 0,
             })),
         }))
     }
@@ -182,6 +184,8 @@ fn history_key(kind: TaskHistoryKind) -> &'static str {
         TaskHistoryKind::DispatchFailed => key!("tui-task-history-dispatch-failed"),
         TaskHistoryKind::Checkpoint => key!("tui-task-history-checkpoint"),
         TaskHistoryKind::Transferred => key!("tui-task-history-transferred"),
+        TaskHistoryKind::Staged => key!("tui-task-history-staged"),
+        TaskHistoryKind::Reopened => key!("tui-task-history-reopened"),
     }
 }
 

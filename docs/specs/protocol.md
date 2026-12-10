@@ -3178,6 +3178,30 @@ an Open card. Archiving requires an Open or Done card. A create returns its new 
 `TaskFieldsChanged.purged` (4) marks an archived row removed by retention. The hub stores the board and its events in the same
 transaction. The shared board budgets and give-back tool are described in [Mesh tools](mesh-tools.md#shared-board-adr-0039).
 
+### To do, Blocked and Reopen (ADR-0163)
+
+A hub with `board.stage.v1` offers it in every window's `Welcome` (no node offers it). A window offers To do and Reopen only
+when its hub sent it; an older hub's window shows no To do and offers no Reopen.
+
+- **To do.** `TaskFields.stage` (9, `TaskStage`) is the column a person put an open task in: `TASK_STAGE_UNSPECIFIED` (0) is the
+  Backlog, so every task stored before stays there; `TASK_STAGE_TODO` (1) is To do. A person sets it with `BoardTaskCreate.stage`
+  (6) and `BoardTaskChange.stage` (7, `optional`: the Backlog is the unspecified value sent explicitly). The change, like every
+  `BoardTaskChange`, needs an Open card, so a stage change that arrives after an agent claimed the task is refused. A stage the hub
+  does not know is refused (`protocol.invalid_message`, `field: stage`). `rank` keeps ordering within each column. A change that
+  only moves the stage is recorded as `TASK_HISTORY_KIND_STAGED` (16).
+- **Blocked.** `TaskFields.waits` (10) says the task depends on a task that is not done, archived or not: exactly what `task_claim`
+  refuses as `task.blocked`. The board's keeper computes it, as it does `waits_on_archived`, whenever it sends the fields, and
+  sends a dependent's fields again when the task it waits on becomes done, is reopened, archived or put back. Blocked is the
+  window's view of open tasks with `waits`; their stage is kept.
+- **Reopen.** `BoardEdit.reopen` (6, `BoardTaskReopen`: `task_id` 1, `stage` 2) puts a Done card that is not archived back to
+  Open, with no holder, in `stage`. Its report, summary and history stay; the history gains `TASK_HISTORY_KIND_REOPENED` (17) with
+  the person. An agent must claim it again. A task that depends on it and is still open waits again; one already claimed keeps its
+  claim. Reopening a subtask leaves its parent as it is: one fewer of its children is accepted.
+
+A node never sets either field: the hub takes neither from a node (`valid_agent_task_fields`), so a node-local row, join or
+transfer whose fields carry one is refused or arrives without its fields, as for `rank`. A machine's own board gets the stage
+and reopen in a later step.
+
 ### Shared task detail, history and claim control (ADR-0148)
 
 `board.history.v1` advertises `TaskRead` (182, result 81) and `TaskTakeBack` (183, empty success). They name a shared

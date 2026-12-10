@@ -1,0 +1,14 @@
+{
+  "producerId": "hub",
+  "seq": "22",
+  "atMs": "1764720000000",
+  "taskFieldsChanged": {
+    "projectId": "demo",
+    "taskId": "t-5",
+    "fields": {
+      "createdBy": "owner",
+      "stage": "TASK_STAGE_TODO",
+      "waits": true
+    }
+  }
+}

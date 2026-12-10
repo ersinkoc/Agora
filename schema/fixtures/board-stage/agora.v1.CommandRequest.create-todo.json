@@ -1,0 +1,11 @@
+{
+  "requestId": "r-1",
+  "idempotencyKey": "k-1",
+  "boardEdit": {
+    "projectId": "demo",
+    "create": {
+      "title": "Write the 0.4 release notes",
+      "stage": "TASK_STAGE_TODO"
+    }
+  }
+}

@@ -2051,6 +2051,8 @@ message BoardEdit {
     BoardTaskChange change = 3;
     BoardTaskPlace place = 4;
     BoardTaskArchive archive = 5;
+    // ADR-0163: a done task back to open.
+    BoardTaskReopen reopen = 6;
   }
 }
 
@@ -2061,6 +2063,8 @@ message BoardTaskCreate {
   repeated string depends_on = 3;
   TaskPriority priority = 4;
   repeated string labels = 5;
+  // ADR-0163: the column it starts in (Add task inside To do); unspecified is the Backlog.
+  TaskStage stage = 6;
 }
 
 // Changes what is set. The task must be open. `set_labels` true replaces the labels with `labels` (empty clears them).
@@ -2071,6 +2075,8 @@ message BoardTaskChange {
   optional TaskPriority priority = 4;
   bool set_labels = 5;
   repeated string labels = 6;
+  // ADR-0163: moves the open task between the Backlog (unspecified) and To do.
+  optional TaskStage stage = 7;
 }
 
 // Places an open task in the Backlog just before another open task, or last when `before_task_id` is empty.
@@ -2083,6 +2089,13 @@ message BoardTaskPlace {
 message BoardTaskArchive {
   string task_id = 1;
   bool archived = 2;
+}
+
+// ADR-0163: puts a done task (not archived) back to open, with no holder, in `stage`. Its report, summary and history stay; the
+// history gains `REOPENED`. Owner only, as `BoardEdit` is.
+message BoardTaskReopen {
+  string task_id = 1;
+  TaskStage stage = 2;
 }
 
 // The task the edit created or changed.

@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use agora_core::{text, AgentId, Task, TaskId, TaskState};
 use agora_protocol::v1::{
     board_edit::Edit, event::Body, TaskFields, TaskFieldsChanged, TaskParentLinked, TaskPriority,
+    TaskStage,
 };
 use agora_protocol::{Error, ErrorCode};
 
@@ -54,6 +55,12 @@ fn priority(value: i32) -> Result<i32, Error> {
         .map(|p| p as i32)
         .map_err(|_| invalid("priority"))
 }
+/// ADR-0163: a stage a person may choose (the Backlog or To do).
+fn stage(value: i32) -> Result<i32, Error> {
+    TaskStage::try_from(value)
+        .map(|s| s as i32)
+        .map_err(|_| invalid("stage"))
+}
 
 /// Placed tasks come first, then higher priorities. Callers keep their existing age tie-breaker.
 pub fn backlog_order(fields: Option<&TaskFields>) -> (bool, u64, Reverse<i32>) {
@@ -89,6 +96,9 @@ pub fn valid_agent_task_fields(fields: &TaskFields) -> bool {
         && fields.created_by.is_empty()
         && !fields.archived
         && !fields.waits_on_archived
+        // ADR-0163: a person sets the stage on the shared board, and `waits` is the keeper's own reading.
+        && fields.stage == 0
+        && !fields.waits
         && fields.rank == 0
         && fields.release_reason.len() <= crate::mcp::TASK_RELEASE_REASON_BYTES
         && text::visible(&fields.release_reason) == fields.release_reason
@@ -205,12 +215,30 @@ impl Mesh {
         })
     }
 
+    /// ADR-0163 (B1): the task depends on a task that is not done, archived or not, which is exactly what `task_claim` refuses as
+    /// `task.blocked` (`deps_done`).
+    pub(super) fn waits(&self, row: &TaskRec) -> bool {
+        row.depends_on.iter().any(|id| {
+            !self
+                .tasks
+                .get(id)
+                .is_some_and(|dep| matches!(dep.task.state(), TaskState::Done(_)))
+        })
+    }
+
+    /// The fields as a window sees them: what is stored, and the two readings the keeper makes (`waits_on_archived`, `waits`).
+    pub(super) fn shown_fields(&self, row: &TaskRec) -> TaskFields {
+        let mut fields = row.fields.clone().unwrap_or_default();
+        fields.waits_on_archived = self.waits_on_archived(row);
+        fields.waits = self.waits(row);
+        fields
+    }
+
     pub(super) fn emit_task_fields(&mut self, id: &TaskId) {
         let Some(row) = self.tasks.get(id) else {
             return;
         };
-        let mut fields = row.fields.clone().unwrap_or_default();
-        fields.waits_on_archived = self.waits_on_archived(row);
+        let fields = self.shown_fields(row);
         self.task_revision = self.task_revision.wrapping_add(1);
         self.events.push(Body::TaskFieldsChanged(TaskFieldsChanged {
             project_id: row.project.clone(),
@@ -293,6 +321,12 @@ impl Mesh {
             self.review_changed(id);
         }
         self.emit_task_fields(id);
+        self.emit_dependents_fields(project, id);
+    }
+
+    /// Sends again the fields of the board's tasks that depend on `id`, whose `waits` and `waits_on_archived` follow it: after it was
+    /// archived or put back, became done (`task_changed`) or was reopened.
+    pub(super) fn emit_dependents_fields(&mut self, project: &str, id: &TaskId) {
         let affected: Vec<_> = self
             .tasks
             .iter()
@@ -338,6 +372,7 @@ impl Mesh {
                     created_by: actor.to_owned(),
                     priority: priority(edit.priority)?,
                     labels: labels(&edit.labels)?,
+                    stage: stage(edit.stage)?,
                     ..Default::default()
                 };
                 let counter = AgentId::new(format!("@{actor}"));
@@ -423,6 +458,7 @@ impl Mesh {
                 }
                 let labels = edit.set_labels.then(|| labels(&edit.labels)).transpose()?;
                 let priority = edit.priority.map(priority).transpose()?;
+                let stage = edit.stage.map(stage).transpose()?;
                 let row = self
                     .tasks
                     .get_mut(&id)
@@ -433,13 +469,16 @@ impl Mesh {
                 if let Some(detail) = detail {
                     row.detail = detail;
                 }
-                if labels.is_some() || priority.is_some() {
+                if labels.is_some() || priority.is_some() || stage.is_some() {
                     let fields = row.fields.get_or_insert_with(TaskFields::default);
                     if let Some(labels) = labels {
                         fields.labels = labels;
                     }
                     if let Some(priority) = priority {
                         fields.priority = priority;
+                    }
+                    if let Some(stage) = stage {
+                        fields.stage = stage;
                     }
                 }
                 self.task_changed(&id);
@@ -505,6 +544,25 @@ impl Mesh {
                     }
                     self.mark_archive(project, &id, edit.archived);
                 }
+                Ok(id)
+            }
+            Edit::Reopen(edit) => {
+                let id = TaskId::new(edit.task_id);
+                let stage = stage(edit.stage)?;
+                let row = self.board_row(project, &id)?;
+                if row.is_archived() || !matches!(row.task.state(), TaskState::Done(_)) {
+                    return Err(invalid("reopen.task_id"));
+                }
+                let row = self
+                    .tasks
+                    .get_mut(&id)
+                    .ok_or_else(|| missing(id.as_str()))?;
+                row.task.reopen().map_err(|_| invalid("reopen.task_id"))?;
+                row.fields.get_or_insert_with(TaskFields::default).stage = stage;
+                self.task_changed(&id);
+                self.emit_task_fields(&id);
+                // A task that depends on it and is still open waits again; one already claimed keeps its claim.
+                self.emit_dependents_fields(project, &id);
                 Ok(id)
             }
         }
@@ -820,5 +878,237 @@ mod tests {
             ErrorCode::BoardFull
         );
         assert!(mesh.tasks.contains_key(&id));
+    }
+
+    fn reopen(task: &TaskId, stage: TaskStage) -> Edit {
+        Edit::Reopen(agora_protocol::v1::BoardTaskReopen {
+            task_id: task.as_str().to_owned(),
+            stage: stage as i32,
+        })
+    }
+
+    fn stage_of(mesh: &Mesh, task: &TaskId) -> i32 {
+        mesh.tasks[task].fields.as_ref().map_or(0, |f| f.stage)
+    }
+
+    /// The last `waits` the board sent for `task` in the events taken since the last call, if it sent one.
+    fn sent_waits(events: &[Body], task: &TaskId) -> Option<bool> {
+        events.iter().rev().find_map(|e| match e {
+            Body::TaskFieldsChanged(change) if change.task_id == task.as_str() => {
+                change.fields.as_ref().map(|f| f.waits)
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_person_moves_an_open_task_between_the_backlog_and_to_do() {
+        let mut mesh = Mesh::new(Limits::default());
+        let holder = agent(&mut mesh, "node/a");
+        let id = mesh
+            .edit_board(
+                "p",
+                "owner",
+                Edit::Create(BoardTaskCreate {
+                    title: "next".into(),
+                    stage: TaskStage::Todo as i32,
+                    ..Default::default()
+                }),
+                0,
+            )
+            .unwrap();
+        assert_eq!(stage_of(&mesh, &id), TaskStage::Todo as i32);
+        let change = |stage: i32| {
+            Edit::Change(BoardTaskChange {
+                task_id: id.as_str().to_owned(),
+                stage: Some(stage),
+                ..Default::default()
+            })
+        };
+        mesh.take_events();
+        mesh.edit_board("p", "owner", change(TaskStage::Unspecified as i32), 1)
+            .unwrap();
+        assert_eq!(stage_of(&mesh, &id), 0);
+        assert!(mesh
+            .take_events()
+            .iter()
+            .any(|e| matches!(e, Body::TaskFieldsChanged(c)
+            if c.task_id == id.as_str() && c.fields.as_ref().is_some_and(|f| f.stage == 0))));
+        // A stage this board does not know is refused, on a change and on a create.
+        assert!(mesh.edit_board("p", "owner", change(7), 2).is_err());
+        assert!(mesh
+            .edit_board(
+                "p",
+                "owner",
+                Edit::Create(BoardTaskCreate {
+                    title: "x".into(),
+                    stage: 7,
+                    ..Default::default()
+                }),
+                2
+            )
+            .is_err());
+        // A stale stage change: the task was claimed meanwhile, so it is no longer the person's to move.
+        mesh.task_claim(&holder, id.as_str()).unwrap();
+        assert!(mesh
+            .edit_board("p", "owner", change(TaskStage::Todo as i32), 3)
+            .is_err());
+        assert_eq!(stage_of(&mesh, &id), 0);
+        // A node may never send a stage or `waits` of its own.
+        for fields in [
+            TaskFields {
+                stage: TaskStage::Todo as i32,
+                ..Default::default()
+            },
+            TaskFields {
+                waits: true,
+                ..Default::default()
+            },
+        ] {
+            assert!(!valid_agent_task_fields(&fields));
+        }
+    }
+
+    #[test]
+    fn waits_follows_the_dependencies_as_task_claim_does() {
+        let mut mesh = Mesh::new(Limits::default());
+        let holder = agent(&mut mesh, "node/a");
+        let other = agent(&mut mesh, "node/b");
+        let prep = mesh
+            .edit_board("p", "owner", new_task("prep", &[]), 0)
+            .unwrap();
+        let work = mesh
+            .edit_board("p", "owner", new_task("work", &[prep.as_str()]), 0)
+            .unwrap();
+        let events = mesh.take_events();
+        assert_eq!(sent_waits(&events, &work), Some(true));
+        assert_eq!(sent_waits(&events, &prep), Some(false));
+        let listed = |mesh: &Mesh| {
+            mesh.task_list(&other, None)
+                .unwrap()
+                .into_iter()
+                .find(|row| row.id == work)
+                .and_then(|row| row.fields)
+                .is_some_and(|f| f.waits)
+        };
+        assert!(listed(&mesh));
+        assert!(mesh.task_claim(&other, work.as_str()).is_err());
+        // Claiming what it waits on changes nothing; only done does.
+        mesh.task_claim(&holder, prep.as_str()).unwrap();
+        assert_eq!(sent_waits(&mesh.take_events(), &work), None);
+        mesh.task_complete(&holder, prep.as_str(), "done").unwrap();
+        assert_eq!(sent_waits(&mesh.take_events(), &work), Some(false));
+        assert!(!listed(&mesh));
+        // Reopened, it holds the open task back again.
+        mesh.edit_board("p", "owner", reopen(&prep, TaskStage::Unspecified), 1)
+            .unwrap();
+        assert_eq!(sent_waits(&mesh.take_events(), &work), Some(true));
+        assert!(listed(&mesh));
+        assert!(mesh.task_claim(&other, work.as_str()).is_err());
+    }
+
+    #[test]
+    fn only_a_done_task_reopens_with_no_holder_and_a_claimed_dependent_keeps_its_claim() {
+        let mut mesh = Mesh::new(Limits::default());
+        mesh.enable_review("p");
+        let holder = agent(&mut mesh, "node/a");
+        let other = agent(&mut mesh, "node/b");
+        let prep = mesh
+            .edit_board("p", "owner", new_task("prep", &[]), 0)
+            .unwrap();
+        let work = mesh
+            .edit_board("p", "owner", new_task("work", &[prep.as_str()]), 0)
+            .unwrap();
+        let todo = reopen(&prep, TaskStage::Todo);
+        // Open, claimed and under review are refused, as is a stage this board does not know.
+        assert!(mesh.edit_board("p", "owner", todo.clone(), 1).is_err());
+        mesh.task_claim(&holder, prep.as_str()).unwrap();
+        assert!(mesh.edit_board("p", "owner", todo.clone(), 1).is_err());
+        mesh.task_complete(&holder, prep.as_str(), "report")
+            .unwrap();
+        assert_eq!(
+            mesh.tasks[&prep].task.state(),
+            &TaskState::Review(holder.clone())
+        );
+        assert!(mesh.edit_board("p", "owner", todo.clone(), 1).is_err());
+        mesh.review_decide("p", prep.as_str(), 1, "owner", true, 2)
+            .unwrap();
+        mesh.task_claim(&other, work.as_str()).unwrap();
+        assert!(mesh
+            .edit_board(
+                "p",
+                "owner",
+                Edit::Reopen(agora_protocol::v1::BoardTaskReopen {
+                    task_id: prep.as_str().to_owned(),
+                    stage: 9,
+                }),
+                3
+            )
+            .is_err());
+        // Archived, it must be put back first.
+        mesh.edit_board("p", "owner", archive(&prep, true), 3)
+            .unwrap();
+        assert!(mesh.edit_board("p", "owner", todo.clone(), 4).is_err());
+        mesh.edit_board("p", "owner", archive(&prep, false), 4)
+            .unwrap();
+        mesh.take_events();
+        mesh.edit_board("p", "owner", todo, 5).unwrap();
+        assert_eq!(mesh.tasks[&prep].task.state(), &TaskState::Open);
+        assert_eq!(stage_of(&mesh, &prep), TaskStage::Todo as i32);
+        // Its report and summary stay.
+        assert!(mesh.tasks[&prep].review.is_some());
+        assert_eq!(mesh.tasks[&prep].summary.as_deref(), Some("report"));
+        let events = mesh.take_events();
+        assert!(events.iter().any(|e| matches!(e, Body::TaskChanged(c)
+            if c.task_id == prep.as_str() && c.claimed_by_agent_id.is_empty() && !c.done)));
+        // The dependent already claimed keeps its claim; it now reads that it waits.
+        assert_eq!(sent_waits(&events, &work), Some(true));
+        assert_eq!(
+            mesh.tasks[&work].task.state(),
+            &TaskState::Claimed(other.clone())
+        );
+        // No holder: the earlier holder must claim it again like anyone.
+        assert!(mesh.task_complete(&holder, prep.as_str(), "again").is_err());
+        mesh.task_claim(&holder, prep.as_str()).unwrap();
+    }
+
+    #[test]
+    fn a_reopened_subtask_keeps_its_parent_and_counts_as_not_done() {
+        let mut mesh = Mesh::new(Limits::default());
+        mesh.enable_review("p");
+        let holder = agent(&mut mesh, "node/a");
+        let parent = mesh.task_create(&holder, "Parent", "", &[]).unwrap();
+        let child = mesh
+            .task_create_subtask(&holder, "Child", "", &[], parent.as_str())
+            .unwrap();
+        mesh.task_claim(&holder, child.as_str()).unwrap();
+        mesh.task_complete(&holder, child.as_str(), "report")
+            .unwrap();
+        mesh.review_decide("p", child.as_str(), 1, "owner", true, 1)
+            .unwrap();
+        mesh.take_events();
+        mesh.edit_board("p", "owner", reopen(&child, TaskStage::Unspecified), 2)
+            .unwrap();
+        let row = &mesh.tasks[&child];
+        assert_eq!(row.parent_task_id.as_ref(), Some(&parent));
+        assert_eq!(row.task.state(), &TaskState::Open);
+        // The parent is not touched; the window counts its children from their states, so one fewer is accepted.
+        assert_eq!(mesh.tasks[&parent].task.state(), &TaskState::Open);
+        assert!(!mesh
+            .take_events()
+            .iter()
+            .any(|e| matches!(e, Body::TaskChanged(c) if c.task_id == parent.as_str())));
+    }
+
+    /// ADR-0163: an agent's task tools carry priority and labels only. A `stage` it sends is not read, so what a machine's own board keeps
+    /// for an agent's task always passes the hub's check of a node's fields.
+    #[test]
+    fn an_agent_cannot_set_a_stage() {
+        let fields = crate::mcp::agent_task_metadata(&serde_json::json!({
+            "priority": "high", "labels": ["docs"], "stage": "todo", "waits": true,
+        }))
+        .unwrap();
+        assert_eq!((fields.stage, fields.waits), (0, false));
+        assert!(valid_agent_task_fields(&fields));
     }
 }

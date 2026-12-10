@@ -2060,6 +2060,11 @@ impl Mesh {
                 // Set only at a scoped window's boundary on the hub (ADR-0049 Amendment B addendum).
                 owner_redacted: false,
             }));
+            // ADR-0163 (B1): a task that is done now no longer holds back the tasks that depend on it (`waits`).
+            if matches!(t.task.state(), TaskState::Done(_)) {
+                let project = t.project.clone();
+                self.emit_dependents_fields(&project, id);
+            }
         }
     }
 
@@ -2262,7 +2267,7 @@ impl Mesh {
             }));
         }
         let row = &self.tasks[&id];
-        if row.fields.is_some() || self.waits_on_archived(row) {
+        if row.fields.is_some() || self.waits_on_archived(row) || self.waits(row) {
             self.emit_task_fields(&id);
         }
     }
@@ -2617,12 +2622,9 @@ impl Mesh {
             .filter(|(_, t)| &t.project == project && !t.is_archived())
             .map(|(id, t)| {
                 let mut entry = self.entry(id, t);
-                let waits = self.waits_on_archived(t);
-                if waits || entry.fields.is_some() {
-                    entry
-                        .fields
-                        .get_or_insert_with(Default::default)
-                        .waits_on_archived = waits;
+                let shown = self.shown_fields(t);
+                if shown.waits_on_archived || shown.waits || entry.fields.is_some() {
+                    entry.fields = Some(shown);
                 }
                 entry
             })

@@ -960,6 +960,18 @@ message TaskFields {
   string released_by = 7;
   // An unfinished dependency is archived. It still blocks this task.
   bool waits_on_archived = 8;
+  // ADR-0163 (T2): the column a person put an open task in; unspecified is the Backlog. Set only by a person (`BoardTaskChange`,
+  // `BoardTaskCreate`, `BoardTaskReopen`), never by an agent or a node.
+  TaskStage stage = 9;
+  // ADR-0163 (B1): the task depends on a task that is not done (archived or not), so `task_claim` refuses it as `task.blocked`.
+  // Computed by the board's keeper whenever it sends the fields, as `waits_on_archived` is; never stored or sent by a node.
+  bool waits = 10;
+}
+
+// ADR-0163 (T2): where an open task waits for its turn. `UNSPECIFIED` is the Backlog, so every task stored before stays there.
+enum TaskStage {
+  TASK_STAGE_UNSPECIFIED = 0;
+  TASK_STAGE_TODO = 1;
 }
 
 message TaskFieldsChanged {
@@ -987,6 +999,8 @@ enum TaskHistoryKind {
   TASK_HISTORY_KIND_DISPATCH_FAILED = 13;
   TASK_HISTORY_KIND_CHECKPOINT = 14; // ADR-0156 slice 3: the holder recorded a checkpoint (`text` is its summary).
   TASK_HISTORY_KIND_TRANSFERRED = 15; // ADR-0156 slice 3: handed on at the checkpoint.
+  TASK_HISTORY_KIND_STAGED = 16; // ADR-0163: a person moved an open task between the Backlog and To do.
+  TASK_HISTORY_KIND_REOPENED = 17; // ADR-0163: a person put a done task back to open, with no holder (`BoardTaskReopen`).
 }
 
 message TaskHistoryEntry {

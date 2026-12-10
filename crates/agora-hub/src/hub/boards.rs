@@ -299,9 +299,20 @@ impl Hub {
         use agora_protocol::v1::{board_edit::Edit, TaskHistoryKind as Kind};
         let history_kind = match &edit {
             Edit::Create(_) => Kind::Created,
+            // ADR-0163: a change that only moves the task between the Backlog and To do.
+            Edit::Change(change)
+                if change.stage.is_some()
+                    && change.title.is_none()
+                    && change.detail.is_none()
+                    && change.priority.is_none()
+                    && !change.set_labels =>
+            {
+                Kind::Staged
+            }
             Edit::Change(_) | Edit::Place(_) => Kind::Edited,
             Edit::Archive(edit) if edit.archived => Kind::Archived,
             Edit::Archive(_) => Kind::Restored,
+            Edit::Reopen(_) => Kind::Reopened,
         };
         let restored = match &edit {
             agora_protocol::v1::board_edit::Edit::Archive(request) if !request.archived => g

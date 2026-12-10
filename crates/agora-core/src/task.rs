@@ -81,6 +81,17 @@ impl Task {
         Ok(())
     }
 
+    /// ADR-0163: a person puts a done task back to open, with no holder; an agent must claim it again. The caller authorizes it.
+    pub fn reopen(&mut self) -> Result<(), TaskError> {
+        match self.state {
+            TaskState::Done(_) => {
+                self.state = TaskState::Open;
+                Ok(())
+            }
+            _ => Err(TaskError::NotOpen),
+        }
+    }
+
     /// Give a claimed task back (also the first half of a handoff).
     pub fn release(&mut self, agent: &AgentId) -> Result<(), TaskError> {
         match &self.state {
@@ -94,6 +105,7 @@ impl Task {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -109,5 +121,21 @@ mod tests {
         assert_eq!(t.complete(&b), Ok(()));
         assert_eq!(t.state(), &TaskState::Done(b));
         assert_eq!(t.claim(&a), Err(TaskError::NotOpen));
+    }
+
+    #[test]
+    fn only_a_done_task_reopens_and_then_has_no_holder() {
+        let a = AgentId::new("a");
+        let mut t = Task::new(TaskId::new("t"), "do it");
+        assert_eq!(t.reopen(), Err(TaskError::NotOpen));
+        t.claim(&a).unwrap();
+        assert_eq!(t.reopen(), Err(TaskError::NotOpen));
+        t.submit_for_review(&a).unwrap();
+        assert_eq!(t.reopen(), Err(TaskError::NotOpen));
+        t.decide_review(true).unwrap();
+        assert_eq!(t.reopen(), Ok(()));
+        assert_eq!(t.state(), &TaskState::Open);
+        assert_eq!(t.complete(&a), Err(TaskError::NotClaimedByAgent));
+        assert_eq!(t.claim(&a), Ok(()));
     }
 }

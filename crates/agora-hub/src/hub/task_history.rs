@@ -930,4 +930,134 @@ mod tests {
         assert_eq!(rows.len(), 1024);
         assert_eq!(rows[0].1.at_ms, 977);
     }
+
+    /// ADR-0163 (the schema step): To do and Reopen are kept by the hub with their history, Blocked follows what a task waits on, and
+    /// all of it reads the same from a view rebuilt from the store.
+    #[test]
+    fn stage_waits_and_reopen_are_kept_and_recorded() {
+        use agora_protocol::v1::{BoardTaskChange, BoardTaskReopen, TaskStage};
+        let hub = board();
+        let apply = |edit| {
+            hub.board_edit(
+                "owner",
+                BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(edit),
+                },
+                21,
+            )
+        };
+        let prep = apply(Edit::Create(BoardTaskCreate {
+            title: "Prep".into(),
+            stage: TaskStage::Todo as i32,
+            ..Default::default()
+        }))
+        .unwrap();
+        let work = apply(Edit::Create(BoardTaskCreate {
+            title: "Work".into(),
+            depends_on: vec![prep.clone()],
+            ..Default::default()
+        }))
+        .unwrap();
+        let fields = |task: &str| {
+            let (view, pos) = hub.view();
+            crate::server::snapshot_of(&view, pos)
+                .tasks
+                .into_iter()
+                .find(|t| t.task_id == task)
+                .and_then(|t| t.fields)
+                .unwrap_or_default()
+        };
+        let kinds = |task: &str| -> Vec<Kind> {
+            hub.task_read(
+                &TaskRead {
+                    project_id: "p".into(),
+                    task_id: task.into(),
+                },
+                None,
+                25,
+            )
+            .unwrap()
+            .history
+            .iter()
+            .map(|entry| entry.kind())
+            .collect()
+        };
+        assert_eq!(fields(&prep).stage, TaskStage::Todo as i32);
+        assert!(fields(&work).waits);
+        assert!(!fields(&prep).waits);
+        // Only the stage moved: recorded as such, not as an edit.
+        apply(Edit::Change(BoardTaskChange {
+            task_id: work.clone(),
+            stage: Some(TaskStage::Todo as i32),
+            ..Default::default()
+        }))
+        .unwrap();
+        assert_eq!(kinds(&work), [Kind::Created, Kind::Staged]);
+        apply(Edit::Change(BoardTaskChange {
+            task_id: work.clone(),
+            title: Some("Work on".into()),
+            stage: Some(TaskStage::Unspecified as i32),
+            ..Default::default()
+        }))
+        .unwrap();
+        assert_eq!(kinds(&work).last(), Some(&Kind::Edited));
+        // Done: what waited on it is free; reopened: it waits again, and the history says who reopened it.
+        ok(call(
+            &hub,
+            "alpha",
+            "task_claim",
+            json!({"task_id":prep}),
+            vec![],
+        ));
+        ok(call(
+            &hub,
+            "alpha",
+            "task_complete",
+            json!({"task_id":prep, "summary":"ready"}),
+            vec![],
+        ));
+        assert!(!fields(&work).waits);
+        let reopen = |stage: TaskStage| {
+            apply(Edit::Reopen(BoardTaskReopen {
+                task_id: prep.clone(),
+                stage: stage as i32,
+            }))
+        };
+        let view = hub.view().0;
+        let done = &view.tasks[&format!("p/{prep}")];
+        assert!(done.done, "fixture: the shared board has no review here");
+        reopen(TaskStage::Unspecified).unwrap();
+        let view = hub.view().0;
+        let open = &view.tasks[&format!("p/{prep}")];
+        assert!(!open.done && open.owner.is_empty());
+        assert_eq!(fields(&prep).stage, 0);
+        assert!(fields(&work).waits);
+        let history = hub
+            .task_read(
+                &TaskRead {
+                    project_id: "p".into(),
+                    task_id: prep.clone(),
+                },
+                None,
+                25,
+            )
+            .unwrap()
+            .history;
+        let last = history.last().unwrap();
+        assert_eq!(
+            (last.kind(), last.actor_user_id.as_str()),
+            (Kind::Reopened, "owner")
+        );
+        // An open task does not reopen; the refusal leaves the board as it was.
+        let before = hub.view().1;
+        assert!(reopen(TaskStage::Todo).is_err());
+        assert_eq!(hub.view().1, before);
+        let (rebuilt, pos) = View::rebuild(hub.store()).unwrap();
+        let (view, now) = hub.view();
+        assert_eq!(
+            crate::server::snapshot_of(&rebuilt, pos).tasks,
+            crate::server::snapshot_of(&view, now).tasks
+        );
+    }
 }

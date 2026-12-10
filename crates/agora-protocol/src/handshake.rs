@@ -42,6 +42,9 @@ pub const BOARD_JOIN_V2: &str = "board.join.v2";
 pub const BOARD_EDIT_V1: &str = "board.edit.v1";
 /// ADR-0148: task detail/history and guarded shared dispatch reassignment.
 pub const BOARD_HISTORY_V1: &str = "board.history.v1";
+/// ADR-0163: the hub keeps `TaskFields.stage` (To do), sends `TaskFields.waits` (Blocked) and answers `BoardTaskReopen`; a window offers
+/// To do and Reopen only when its hub sent it. Offered to windows only.
+pub const BOARD_STAGE_V1: &str = "board.stage.v1";
 /// ADR-0155: advertised once the project team writer is available.
 pub const TEAM_V1: &str = "team.v1";
 pub const BOARD_SUBTASKS_V1: &str = "board.subtasks.v1";
@@ -187,6 +190,7 @@ pub const NAMED: &[&str] = &[
     BOARD_JOIN_V2,
     BOARD_EDIT_V1,
     BOARD_HISTORY_V1,
+    BOARD_STAGE_V1,
     BOARD_TASK_ANCHORS_V1,
     BOARD_TAKE_NEXT_V1,
     TASK_DISPATCH_REF_V1,

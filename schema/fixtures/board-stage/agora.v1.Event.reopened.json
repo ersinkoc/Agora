@@ -1,0 +1,14 @@
+{
+  "producerId": "hub",
+  "seq": "23",
+  "atMs": "1764720000000",
+  "taskHistoryRecorded": {
+    "projectId": "demo",
+    "taskId": "t-4",
+    "entry": {
+      "kind": "TASK_HISTORY_KIND_REOPENED",
+      "atMs": "1764720000000",
+      "actorUserId": "owner"
+    }
+  }
+}

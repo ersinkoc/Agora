@@ -189,6 +189,15 @@ All additions are append-only; no published message changes meaning.
      themes.
 2. **The schema step**, with the maintainer's OK recorded 2026-12-09: the fields and arm above, the capability, golden fixtures and the hub's handling,
    with tests for a stale stage change, reopen's rights, reopen of a subtask, `waits` turning on and off, and an older window.
+   **Built** 2026-12-10 (t-5512, mac/agent-75): `TaskStage`, `TaskFields.stage` (9) and `waits` (10), `BoardTaskCreate.stage` (6),
+   `BoardTaskChange.stage` (7), `BoardEdit.reopen` (6, `BoardTaskReopen`), `TaskHistoryKind` `STAGED` (16) and `REOPENED` (17),
+   `board.stage.v1` in every window's `Welcome`; the hub keeps the stage, computes `waits` as `task_claim` judges `task.blocked`
+   and sends a dependent's fields again when what it waits on becomes done or is reopened; fixtures in
+   `schema/fixtures/board-stage/`; `docs/specs/protocol.md` "To do, Blocked and Reopen". The terminal client names the two new
+   history rows; the window and `task_list` are step 3. A node takes no `BoardEdit` and an agent's tools carry no stage, so a
+   machine's own board holds none today, and the hub refuses a stage or `waits` from a node (`valid_agent_task_fields`). The later
+   step that gives a machine's own board the stage must loosen that check for a person-set stage, or the hub will drop those
+   tasks' fields or refuse the rows.
 3. **To do, Blocked and Reopen in the window**, and the six-column row. The agents' workflow line, `task_list`'s stage, and
    docs/ux/task-board.md.
 

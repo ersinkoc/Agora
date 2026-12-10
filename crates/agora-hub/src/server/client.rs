@@ -41,6 +41,11 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::BOARD_HISTORY_V1.to_owned());
+    // ADR-0163: To do (`TaskFields.stage`), Blocked (`TaskFields.waits`) and `BoardTaskReopen`; `dispatch::route` keeps `BoardEdit`
+    // the unscoped owner's.
+    welcome
+        .capabilities
+        .push(agora_protocol::handshake::BOARD_STAGE_V1.to_owned());
     // ADR-0155 (t-2125 slice 2b-3b): every window reads the teams of the boards it sees; only the unscoped owner changes one
     // (`dispatch::route`).
     welcome

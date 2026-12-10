@@ -280,6 +280,8 @@ fn stored_task_fields(value: &Value) -> Option<TaskFields> {
         .collect::<Option<Vec<_>>>()?;
     let fields = TaskFields::decode(bytes.as_slice()).ok()?;
     (TaskPriority::try_from(fields.priority).is_ok()
+        // ADR-0163: a stage this hub knows (the Backlog or To do).
+        && agora_protocol::v1::TaskStage::try_from(fields.stage).is_ok()
         && fields.labels.len() <= 8
         && fields.labels.iter().all(|label| {
             (1..=32).contains(&label.len())

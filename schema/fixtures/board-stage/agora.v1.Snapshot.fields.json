@@ -1,0 +1,15 @@
+{
+  "pos": "30",
+  "tasks": [
+    {
+      "taskId": "t-5",
+      "projectId": "demo",
+      "title": "Publish the 0.4 release",
+      "fields": {
+        "createdBy": "owner",
+        "stage": "TASK_STAGE_TODO",
+        "waits": true
+      }
+    }
+  ]
+}

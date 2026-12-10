@@ -296,6 +296,50 @@ mod idempotency_tests {
         }
     }
 
+    /// ADR-0163 (t-5512): a person's board edits are the hub's alone. A node takes no `BoardEdit`, so a machine's own board never holds
+    /// a stage or a reopen that the hub would later refuse to take from it (`valid_agent_task_fields`).
+    #[test]
+    fn a_node_takes_no_stage_change_and_no_reopen() {
+        let dir = forget_dir("board-stage-off");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new(
+            "board-stage-off",
+            bare_supervisor(),
+            Vec::new(),
+            ledger,
+            dir,
+        );
+        let edit = |edit| {
+            Cmd::BoardEdit(v1::BoardEdit {
+                project_id: "p".into(),
+                edit: Some(edit),
+            })
+        };
+        for cmd in [
+            edit(v1::board_edit::Edit::Change(v1::BoardTaskChange {
+                task_id: "t-1".into(),
+                stage: Some(v1::TaskStage::Todo as i32),
+                ..Default::default()
+            })),
+            edit(v1::board_edit::Edit::Reopen(v1::BoardTaskReopen {
+                task_id: "t-1".into(),
+                stage: v1::TaskStage::Todo as i32,
+            })),
+            edit(v1::board_edit::Edit::Create(v1::BoardTaskCreate {
+                title: "Next".into(),
+                stage: v1::TaskStage::Todo as i32,
+                ..Default::default()
+            })),
+        ] {
+            let e = execute(&n.ctx, &cmd).unwrap_err();
+            assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing, "{cmd:?}");
+            assert_eq!(
+                e.params.get("capability"),
+                Some(&agora_protocol::ParamValue::Str("task.board_edit".into()))
+            );
+        }
+    }
+
     /// ADR-0156 slice 3 (t-3205 schema step; S5, S6, S8b): a node with no board of its own takes no transfer and no Take back: each is
     /// the missing capability `task.transfer.v1`. The hub's checkpoint probe is taken by every node (S8b): here it names a project this
     /// node does not hold.

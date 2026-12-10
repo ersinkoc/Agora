@@ -1015,6 +1015,8 @@ tui-task-history-taken-back = Geri alındı
 tui-task-history-dispatch-failed = Atama başarısız oldu
 tui-task-history-checkpoint = Ara kayıt yazıldı
 tui-task-history-transferred = Ara kaydında devredildi
+tui-task-history-staged = Bekleyen ile Sıradaki arasında taşındı
+tui-task-history-reopened = Yeniden açıldı
 tui-task-history-assignee = Atanan { $name }
 tui-task-history-age = { $unit ->
         [s] { $n } sn
