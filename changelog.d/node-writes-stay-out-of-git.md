@@ -1,0 +1,1 @@
+- A file write from the window, and the node's own local ignore list, never land in a project's `.git` folder or follow a link or hard link there: a write to `.git/hooks` or `.git/config` is refused, and `info/exclude` is written only as a plain file in git's common folder.

@@ -517,9 +517,14 @@ impl Files {
         let mut names = Vec::new();
         for c in Path::new(rel).components() {
             match c {
-                Component::Normal(p) if agora_platform::valid_component(p) => names.push(p),
+                Component::Normal(p)
+                    if agora_platform::valid_component(p)
+                        && !is_git_component(&p.to_string_lossy()) =>
+                {
+                    names.push(p)
+                }
                 Component::CurDir => {}
-                // `..`, `/x`, `C:\x`, and names a platform reads two ways: never allowed.
+                // `..`, `/x`, `C:\x`, git's own directory, and names a platform reads two ways: never allowed.
                 _ => return Err(outside()),
             }
         }
@@ -571,9 +576,12 @@ impl Files {
             dir = dir.subdir(name, true).map_err(confined)?;
         }
         hook(WriteStep::AfterFolders);
-        // Where the verified folder really is (the kernel's spelling), with the secret policy once more.
+        // Where the verified folder really is (the kernel's spelling), with git's own directory and the secret policy once more.
         let real = dir.real_path().map_err(|e| io_err(rel, &e))?;
-        if !real.starts_with(&self.root) {
+        if !real.starts_with(&self.root)
+            || in_git_dir(&self.root, &real)
+            || in_git_dir(&self.root, &real.join(file_name))
+        {
             return Err(outside());
         }
         if !self.show_secret && self.is_secret(rel, &real.join(file_name)) {
@@ -1853,5 +1861,54 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         swapper.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_never_touches_gits_own_folder() {
+        let (d, f) = setup();
+        let root = d.join("wt");
+        fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        fs::write(root.join(".git/config"), "[core]\n\tbare = false\n").unwrap();
+        for rel in [
+            ".git/hooks/pre-commit",
+            ".git/config",
+            ".GIT/config",
+            "sub/.git/config",
+        ] {
+            assert!(
+                matches!(
+                    write_plain(&f, rel, b"evil"),
+                    Err(FilesError::OutsideRoot(_))
+                ),
+                "{rel}"
+            );
+            assert!(
+                matches!(
+                    write_plain(&f.clone().with_secret_shown(true), rel, b"evil"),
+                    Err(FilesError::OutsideRoot(_))
+                ),
+                "{rel} with show_secret"
+            );
+        }
+        assert!(!root.join(".git/hooks/pre-commit").exists());
+        assert!(!root.join("sub").exists());
+        assert_eq!(
+            fs::read_to_string(root.join(".git/config")).unwrap(),
+            "[core]\n\tbare = false\n"
+        );
+
+        // Linked worktree: `.git` is a regular file pointing to gitdir.
+        let linked = d.join("linked");
+        fs::create_dir_all(&linked).unwrap();
+        fs::write(linked.join(".git"), "gitdir: ../wt/.git/worktrees/linked\n").unwrap();
+        let lf = Files::open(&linked, 1024).unwrap();
+        assert!(matches!(
+            write_plain(&lf, ".git", b"gitdir: /evil\n"),
+            Err(FilesError::OutsideRoot(_))
+        ));
+        assert_eq!(
+            fs::read_to_string(linked.join(".git")).unwrap(),
+            "gitdir: ../wt/.git/worktrees/linked\n"
+        );
     }
 }

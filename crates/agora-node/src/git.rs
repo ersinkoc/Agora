@@ -2822,31 +2822,74 @@ fn log_unchecked(worktree: &Path, limit: usize, revision: &str) -> Result<Vec<Co
 
 /// Adds `rel` to the worktree's private ignore list (`info/exclude` of its git dir), so a file the node wrote stays
 /// out of `git status` and `git add .` without touching a tracked `.gitignore`. Best effort: failure only means the
-/// file shows up as untracked.
+/// file shows up as untracked. Never follows a link (or junction) at `info` or `info/exclude`, nor writes through a
+/// hard-linked `exclude`.
 pub fn exclude_locally(worktree: &Path, rel: &Path) {
-    let Ok(p) = git_refs(worktree, &["rev-parse", "--git-path", "info/exclude"]) else {
+    use std::ffi::OsStr;
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TMP: AtomicU64 = AtomicU64::new(0);
+    const MAX_EXCLUDE_BYTES: usize = 1024 * 1024;
+    let line = format!("/{}", rel.to_string_lossy().replace('\\', "/"));
+    if line.contains(['\n', '\r', '\0']) {
+        return;
+    }
+    let Ok(common) = pinned_common(worktree) else {
         return;
     };
-    let p = p.trim().to_string();
-    let exclude = if Path::new(&p).is_absolute() {
-        PathBuf::from(p)
-    } else {
-        worktree.join(p)
+    let Ok(root) = agora_platform::ConfinedDir::open_root(&common) else {
+        return;
     };
-    if let Some(dir) = exclude.parent() {
-        let _ = std::fs::create_dir_all(dir);
+    if !root
+        .real_path()
+        .is_ok_and(|real| agora_platform::plain_spelling(real) == common)
+    {
+        return;
     }
-    let line = format!("/{}", rel.to_string_lossy().replace('\\', "/"));
-    let existing = std::fs::read_to_string(&exclude).unwrap_or_default();
-    if !existing.lines().any(|l| l == line) {
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&exclude)
-        {
-            let _ = writeln!(f, "{line}");
+    let Ok(info) = root.subdir(OsStr::new("info"), true) else {
+        return;
+    };
+    let exclude = OsStr::new("exclude");
+    let mut existing = Vec::new();
+    match info.entry(exclude) {
+        Ok(None) => {}
+        Ok(Some(entry)) if entry.kind == agora_platform::EntryKind::File && entry.links == 1 => {
+            let Ok(file) = info.open_read(exclude) else {
+                return;
+            };
+            if file
+                .take(MAX_EXCLUDE_BYTES as u64 + 1)
+                .read_to_end(&mut existing)
+                .is_err()
+                || existing.len() > MAX_EXCLUDE_BYTES
+            {
+                return;
+            }
         }
+        _ => return,
+    }
+    if String::from_utf8_lossy(&existing)
+        .lines()
+        .any(|l| l == line)
+    {
+        return;
+    }
+    let tmp_name = format!(
+        "exclude.tmp.{}.{}",
+        std::process::id(),
+        TMP.fetch_add(1, Ordering::Relaxed)
+    );
+    let tmp = OsStr::new(&tmp_name);
+    let Ok(mut out) = info.create_new(tmp, 0o644) else {
+        return;
+    };
+    if !existing.is_empty() && !existing.ends_with(b"\n") {
+        existing.push(b'\n');
+    }
+    existing.extend_from_slice(line.as_bytes());
+    existing.push(b'\n');
+    if out.write_all(&existing).is_err() || info.rename_over(&out, tmp, exclude).is_err() {
+        let _ = info.remove_owned(&out, tmp);
     }
 }
 
@@ -5796,5 +5839,67 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
                 "{commits:?} {branch}"
             );
         }
+    }
+
+    #[test]
+    fn exclude_locally_never_follows_a_link_or_hard_link() {
+        let plain = Repo::new(None);
+        exclude_locally(&plain.dir, Path::new(".claude/CLAUDE.md"));
+        exclude_locally(&plain.dir, Path::new(".claude/CLAUDE.md"));
+        let content = fs::read_to_string(plain.dir.join(".git/info/exclude")).expect("exclude");
+        assert_eq!(
+            content
+                .lines()
+                .filter(|l| *l == "/.claude/CLAUDE.md")
+                .count(),
+            1
+        );
+
+        // Hard-linked `.git/info/exclude` to an external canary file: never written through.
+        let hard = Repo::new(None);
+        let canary = hard.dir.join("canary.txt");
+        fs::write(&canary, "keep\n").expect("write canary");
+        let exclude = hard.dir.join(".git/info/exclude");
+        let _ = fs::remove_file(&exclude);
+        fs::create_dir_all(exclude.parent().expect("info")).expect("mkdir info");
+        fs::hard_link(&canary, &exclude).expect("hard_link");
+        exclude_locally(&hard.dir, Path::new(".claude/CLAUDE.md"));
+        assert_eq!(fs::read_to_string(&canary).expect("canary"), "keep\n");
+
+        // Linked `.git/info` directory (junction on Windows, symlink on Unix): never followed.
+        let linked = Repo::new(None);
+        let outside = linked.dir.join("outside");
+        fs::create_dir_all(&outside).expect("mkdir outside");
+        let outside_exclude = outside.join("exclude");
+        fs::write(&outside_exclude, "sentinel\n").expect("write sentinel");
+        let info = linked.dir.join(".git").join("info");
+        if info.exists() {
+            fs::remove_dir_all(&info).expect("rm info");
+        }
+        agora_platform::link_dir(&outside, &info).expect("link info");
+        exclude_locally(&linked.dir, Path::new(".claude/CLAUDE.md"));
+        assert_eq!(
+            fs::read_to_string(&outside_exclude).expect("outside exclude"),
+            "sentinel\n"
+        );
+
+        // A linked worktree: the line lands in the common dir's `info/exclude`, where git reads it.
+        let main = Repo::new(None);
+        let work = main.wt("excl");
+        main.git(&[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "excl",
+            &work.to_string_lossy(),
+        ]);
+        exclude_locally(&work, Path::new(".claude/CLAUDE.md"));
+        let common =
+            fs::read_to_string(main.dir.join(".git/info/exclude")).expect("common exclude");
+        assert!(
+            common.lines().any(|l| l == "/.claude/CLAUDE.md"),
+            "{common}"
+        );
     }
 }
