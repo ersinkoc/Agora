@@ -1262,13 +1262,32 @@ mod tests {
 
     #[test]
     fn board_edit_is_only_for_an_unscoped_owner_on_the_hub() {
+        // ADR-0163: Reopen and a stage change take the same rights as every other board edit.
+        let edits = [
+            v1::board_edit::Edit::Archive(v1::BoardTaskArchive {
+                task_id: "t-1".into(),
+                archived: true,
+            }),
+            v1::board_edit::Edit::Reopen(v1::BoardTaskReopen {
+                task_id: "t-1".into(),
+                stage: v1::TaskStage::Todo as i32,
+            }),
+            v1::board_edit::Edit::Change(v1::BoardTaskChange {
+                task_id: "t-1".into(),
+                stage: Some(v1::TaskStage::Todo as i32),
+                ..Default::default()
+            }),
+        ];
+        for edit in edits {
+            board_edit_rights(edit);
+        }
+    }
+
+    fn board_edit_rights(edit: v1::board_edit::Edit) {
         let mut req = CommandRequest {
             command: Some(C::BoardEdit(v1::BoardEdit {
                 project_id: "p".into(),
-                edit: Some(v1::board_edit::Edit::Archive(v1::BoardTaskArchive {
-                    task_id: "t-1".into(),
-                    archived: true,
-                })),
+                edit: Some(edit),
             })),
             ..Default::default()
         };
