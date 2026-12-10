@@ -44,10 +44,12 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  border: 1px solid var(--office-tag-line, var(--border));
+  border: 1px solid var(--office-tag-line, color-mix(in srgb, var(--border), var(--text) 28%));
   border-radius: var(--radius-s);
-  background: var(--surface-1);
-  box-shadow: var(--office-tag-shadow, var(--shadow));
+  background: color-mix(in srgb, var(--surface-1) 90%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: var(--office-tag-shadow, var(--shadow-pop));
   color: var(--text);
   font-size: var(--text-12);
   font-weight: 650;
@@ -70,9 +72,11 @@
   width: max-content;
   max-width: 10rem;
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--office-tag-line, color-mix(in srgb, var(--border), var(--text) 18%));
   border-radius: var(--radius-m);
-  background: var(--surface-1);
+  background: color-mix(in srgb, var(--surface-1) 88%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   box-shadow: var(--shadow);
   color: var(--text);
   font-size: var(--text-12);
@@ -116,9 +120,11 @@
   flex: none;
   max-width: 100%;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
+  border: 1px solid var(--office-tag-line, color-mix(in srgb, var(--border), var(--text) 18%));
   border-radius: var(--radius-m);
-  background: var(--surface-1);
+  background: color-mix(in srgb, var(--surface-1) 88%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   pointer-events: none;
 }
 
@@ -617,7 +623,8 @@
 /* The floor's label cap and the hairline from a moved label back to its desk. */
 .office-label-more { color: var(--text-muted); font-weight: 600; }
 .office-label-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-.office-label-lines path { fill: none; stroke: var(--border); stroke-width: 1; }
+.office-label-lines path { fill: none; stroke: color-mix(in srgb, var(--text-muted) 55%, var(--border)); stroke-width: 1.5; stroke-linecap: round; }
+.office-label-lines path.office-label-anchors { fill: var(--surface-1); stroke: var(--accent); stroke-width: 2; }
 .office-label-mode { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--text-muted); font-size: var(--text-12); }
 .office-label-mode select {
   min-height: 2rem;

@@ -152,6 +152,8 @@ export class OfficeScene {
   // One path draws a hairline from every label the collision pass moved back to its desk (one attribute write a frame, only when it changes).
   private leaderPath?: SVGPathElement;
   private leaderD = '';
+  private anchorPath?: SVGPathElement;
+  private anchorD = '';
   private agentLabels = new Map<string, Vector3>();
   // t-2951: a resting agent's tag stays at its desk while the figure is away (the garden, the board): the tag's point, and where the
   // figure is (its head), so the leader joins the name to the body. Written in the frame's update, read by placeLabels.
@@ -240,9 +242,12 @@ export class OfficeScene {
     lines.setAttribute('class', 'office-label-lines');
     lines.setAttribute('aria-hidden', 'true');
     const leader = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    lines.append(leader);
+    const anchors = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    anchors.setAttribute('class', 'office-label-anchors');
+    lines.append(leader, anchors);
     this.overlay.prepend(lines);
     this.leaderPath = leader;
+    this.anchorPath = anchors;
 
     this.sun.position.set(-7, 17, 7);
     this.fill.position.set(13, 4, -11);
@@ -1334,14 +1339,23 @@ export class OfficeScene {
       label.element.style.transform = `translate(${label.x.toFixed(1)}px,${label.y.toFixed(1)}px) translate(-50%, -50%)`;
     }
     const segments: string[] = [];
+    const anchors: string[] = [];
     for (const label of placed) {
       if (label.w <= 0 || (Math.abs(label.y - label.ay) < 3 && Math.abs(label.x - label.ax) < 3)) continue;
-      segments.push(`M${label.ax.toFixed(1)} ${label.ay.toFixed(1)}L${label.x.toFixed(1)} ${(label.y + label.h / 2).toFixed(1)}`);
+      const ax = label.ax.toFixed(1);
+      const ay = label.ay.toFixed(1);
+      segments.push(`M${ax} ${ay}L${label.x.toFixed(1)} ${(label.y + label.h / 2).toFixed(1)}`);
+      anchors.push(`M${(label.ax - 3.5).toFixed(1)} ${ay}a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0`);
     }
     const d = segments.join('');
     if (this.leaderPath && d !== this.leaderD) {
       this.leaderPath.setAttribute('d', d);
       this.leaderD = d;
+    }
+    const ad = anchors.join('');
+    if (this.anchorPath && ad !== this.anchorD) {
+      this.anchorPath.setAttribute('d', ad);
+      this.anchorD = ad;
     }
   }
 
@@ -1361,6 +1375,7 @@ export class OfficeScene {
     this.recallTrail.dispose();
     this.leaderPath?.parentElement?.remove();
     this.leaderPath = undefined;
+    this.anchorPath = undefined;
     this.oak.dispose();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onUnavailable);
     this.renderer.domElement.removeEventListener('pointerdown', this.beginPick);
