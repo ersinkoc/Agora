@@ -11,6 +11,13 @@ use std::sync::Arc;
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
+/// Puts a fresh copy of the program under test at `program`. The file is removed first, so the copy is a new file: macOS kills a
+/// program written in place over one it has just run (the kernel keeps the old code signature for that file).
+fn fresh_copy(program: &Path) {
+    let _ = std::fs::remove_file(program);
+    std::fs::copy(AGORA, program).unwrap();
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, bytes)
         .as_ref()
@@ -545,7 +552,7 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     // The program under test: a copy, so the real binary is never replaced.
     let program = dir.join("agora-under-test");
     let reset = || {
-        std::fs::copy(AGORA, &program).unwrap();
+        fresh_copy(&program);
         std::fs::read(&program).unwrap()
     };
     let original = reset();
@@ -1601,7 +1608,7 @@ fn update_on_the_hubs_machine_keeps_the_release_for_its_nodes() {
 
     let program = dir.join("agora-under-test");
     let run = |args: &[&str], home: &Path| {
-        std::fs::copy(AGORA, &program).unwrap();
+        fresh_copy(&program);
         let out = Command::new(&program)
             .arg("update")
             .args(args)
