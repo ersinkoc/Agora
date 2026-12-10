@@ -703,9 +703,7 @@ impl Grants {
         let message =
             agora_protocol::local_review::signed_message(&self.node_id, request).ok_or_else(bad)?;
         let device = &authorization.device_id;
-        let file = self.owner_file.as_deref().ok_or_else(bad)?;
-        crate::device_trust::DeviceTrust::new(&self.node_id, file)
-            .verify_owner_action(device, &message, &authorization.signature, now)
+        self.owner_signed(device, &message, &authorization.signature, now)
             .map_err(|code| {
                 if code == ErrorCode::AuthForbidden {
                     forbidden()
@@ -713,9 +711,6 @@ impl Grants {
                     bad()
                 }
             })?;
-        if self.limits.is_limited(device) {
-            return Err(forbidden());
-        }
         self.spend_nonce(
             device,
             &authorization.nonce,
@@ -1090,9 +1085,8 @@ impl Grants {
             ),
         };
         let forbidden = || Error::new(ErrorCode::AuthForbidden).with("action", "quota_group");
-        let file = self.owner_file.as_deref().ok_or_else(bad)?;
-        crate::device_trust::DeviceTrust::new(&self.node_id, file)
-            .verify_owner_action(device, &message, signature, now)
+        // The device is limited only after the signature, as for the other signed actions (`owner_signed`).
+        self.owner_signed(device, &message, signature, now)
             .map_err(|code| {
                 if code == ErrorCode::AuthForbidden {
                     forbidden()
@@ -1100,12 +1094,39 @@ impl Grants {
                     bad()
                 }
             })?;
-        // After the signature, as for the other signed actions: only a trusted device learns that it is limited.
-        if self.limits.is_limited(device) {
-            return Err(forbidden());
-        }
         self.spend_nonce(device, nonce, signed_at_ms.saturating_add(WINDOW_MS), now)
             .map_err(|_| bad())
+    }
+
+    /// t-5861 step 0: the owner's signature on a signed action, the one check every such action makes: one of the owner's own devices
+    /// this node trusts, not limited to projects (by an endorser or the policy file), signed exactly `message`. `Err(AuthForbidden)` for
+    /// a device that may not (told only after its signature checked, so only a trusted device learns that it is limited), and
+    /// `Err(ApprovalSignatureInvalid)` for anything else (no owner file, an unknown device, a wrong signature). The caller checks the
+    /// action's own shape first and maps the code to its error.
+    pub(crate) fn owner_signed(
+        &self,
+        device: &str,
+        message: &[u8],
+        signature: &[u8],
+        now: u64,
+    ) -> Result<(), ErrorCode> {
+        let file = self
+            .owner_file
+            .as_deref()
+            .ok_or(ErrorCode::ApprovalSignatureInvalid)?;
+        crate::device_trust::DeviceTrust::new(&self.node_id, file)
+            .verify_owner_action(device, message, signature, now)
+            .map_err(|code| {
+                if code == ErrorCode::AuthForbidden {
+                    code
+                } else {
+                    ErrorCode::ApprovalSignatureInvalid
+                }
+            })?;
+        if self.limits.is_limited(device) {
+            return Err(ErrorCode::AuthForbidden);
+        }
+        Ok(())
     }
 
     /// ADR-0155 slice 2 (t-2128): checks the owner's grant to a project's leader as the team writer takes it: the shape
@@ -1135,9 +1156,8 @@ impl Grants {
         }
         let device = g.signer_device_id.as_str();
         let forbidden = || Error::new(ErrorCode::AuthForbidden).with("action", "team_grant");
-        let file = self.owner_file.as_deref().ok_or_else(bad)?;
-        crate::device_trust::DeviceTrust::new(&self.node_id, file)
-            .verify_owner_action(device, &message_of(g), &g.signature, now)
+        // The device is limited only after the signature, as for the other signed actions (`owner_signed`).
+        self.owner_signed(device, &message_of(g), &g.signature, now)
             .map_err(|code| {
                 if code == ErrorCode::AuthForbidden {
                     forbidden()
@@ -1145,10 +1165,6 @@ impl Grants {
                     bad()
                 }
             })?;
-        // After the signature, as for the other signed actions: only a trusted device learns that it is limited.
-        if self.limits.is_limited(device) {
-            return Err(forbidden());
-        }
         Ok(())
     }
 
@@ -1170,18 +1186,13 @@ impl Grants {
         {
             return Err(bad());
         }
-        let file = self.owner_file.as_deref().ok_or_else(bad)?;
-        crate::device_trust::DeviceTrust::new(&self.node_id, file)
-            .verify_owner_action(
-                device,
-                &agora_protocol::team_grant::message_of(g),
-                &g.signature,
-                now,
-            )
-            .map_err(|_| bad())?;
-        if self.limits.is_limited(device) {
-            return Err(bad());
-        }
+        self.owner_signed(
+            device,
+            &agora_protocol::team_grant::message_of(g),
+            &g.signature,
+            now,
+        )
+        .map_err(|_| bad())?;
         Ok(())
     }
 
