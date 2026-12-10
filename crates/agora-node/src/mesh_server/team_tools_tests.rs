@@ -990,3 +990,91 @@ fn only_the_grants_leader_with_move_on_quota_transfers_from_its_bound_run() {
     drop((a, server));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// ADR-0167 Amendment A: the machine's `mesh.wake_terminal = leader` wakes a terminal agent only for its project's leader's items. The
+/// leader is the one this node's board binds to a run; of an agent's unread items addressed to it, only the leader's count, and an
+/// agent of a project with no team has no leader.
+#[test]
+fn the_leader_view_counts_only_the_bound_leaders_items_addressed_to_the_agent() {
+    use crate::mesh_server::team_writer::{TeamCommand, TeamRequest};
+    use agora_core::team::Role;
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("team-wake-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    server.open_local_boards(&dir, "n", &std::collections::BTreeSet::new());
+    server.set_team_writer(true);
+    server.set_agent_identities(Arc::new(Ledger(
+        [("a", [1; 16]), ("b", [2; 16]), ("c", [3; 16])]
+            .into_iter()
+            .collect(),
+    )));
+    server.set_take_next_gate(Arc::new(Runs(std::sync::atomic::AtomicBool::new(false))));
+    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+    let _b = Client::new(&server.register(agent("b", "p")).unwrap());
+    let mut c = Client::new(&server.register(agent("c", "p")).unwrap());
+    let _q = Client::new(&server.register(agent("q", "elsewhere")).unwrap());
+    let b = AgentId::new("b");
+    // No team yet: no leader.
+    assert_eq!(server.leaders_of(std::slice::from_ref(&b)), vec![None]);
+    let who = |name: &str, first: u8| agora_core::team::AgentIdentity {
+        node: agora_core::NodeId::new("n"),
+        agent: AgentId::new(name),
+        first_run: agora_core::RunId::new([first; 16]),
+    };
+    server
+        .change_team(
+            &TeamRequest {
+                project: "p".into(),
+                expected: 0,
+                identity: who("a", 1),
+                command: TeamCommand::SetRole {
+                    role: Some(Role::Leader),
+                    run: Some(agora_mesh::broker::team::ProvenRun {
+                        identity: who("a", 1),
+                        run: agora_core::RunId::new([0xa1; 16]),
+                    }),
+                },
+            },
+            |_| true,
+        )
+        .unwrap();
+    let leaders = server.leaders_of(&[b.clone(), AgentId::new("q")]);
+    assert_eq!(
+        leaders,
+        vec![Some(("n".to_string(), "a".to_string())), None]
+    );
+    let send = |c: &mut Client, to: &str, body: &str| {
+        let v = c.rpc(
+            "tools/call",
+            json!({"name": "send_message", "arguments": {"to": to, "body": body}}),
+        );
+        assert_eq!(v["result"]["isError"], false, "{v}");
+    };
+    send(&mut c, "b", "from a developer");
+    send(&mut a, "b", "from the leader");
+    send(&mut a, "b", "again");
+    let leader = leaders[0].clone().unwrap();
+    let (count, newest, _) = server.unread_from_leader(&b, &leader);
+    assert_eq!(count, 2);
+    let all = server.unread_of(std::slice::from_ref(&b));
+    let u = all[0].1.clone().unwrap();
+    assert_eq!((u.direct, u.direct_newest), (3, newest));
+    assert_eq!(
+        server
+            .unread_from_leader(&b, &("n".to_string(), "c".to_string()))
+            .0,
+        1
+    );
+    assert_eq!(
+        server
+            .unread_from_leader(&b, &("other".to_string(), "a".to_string()))
+            .0,
+        0,
+        "another node's agent of the same name"
+    );
+    drop(server);
+    let _ = std::fs::remove_dir_all(dir);
+}

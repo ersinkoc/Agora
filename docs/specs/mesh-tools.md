@@ -159,7 +159,8 @@ schema change (ADR-0147 point 5).
 
 ### Standby enrollment (ADR-0167)
 
-The machine's owner can enroll one running structured agent in Mesh standby, bound to its current run. No wire message enrolls
+The machine's owner can enroll one running structured agent, or (Amendment A) a terminal agent of a kind with `[mcp]`, `[[ready]]`,
+`[[typed]]` and an input box, in Mesh standby, bound to its current run. No wire message enrolls
 an agent: the hub and agents on other machines have no route to it, and a confined agent cannot reach the node's data folder. On
 this machine an unconfined agent acts with the owner's own rights, as for every owner-local command (ADR-0142). The owner's request
 is a file in the node's data folder (owner-only, `0600` in a `0700` folder):
@@ -168,14 +169,18 @@ is a file in the node's data folder (owner-only, `0600` in a `0700` folder):
   look (once a second) and removes it.
 - `<data>/mesh-standby/results/<ID>`: the node's answer, `bound <RUNHEX> <ms>`, `off <ms>` or `refused <reason> <ms>`.
 - `<data>/mesh-standby/bound`: `<ID> <RUNHEX>` lines, written only by the node.
+- `<data>/mesh-standby/declined` (Amendment A): `<ID> <RUNHEX>` lines of runs the owner turned `off`, written only by the node and
+  kept and dropped as `bound` is: the machine's `mesh.wake_terminal` does not cover such a run until it ends or the owner turns it on.
 
 An `on` is bound only to the agent's live run, and only if that run was already live when the owner asked: a request older than the
 node's first look at the run, or older than a minute, is `stale`. Other refusals: `policy` (node policy `mesh.standby = off`),
-`not_running`, `unsupported` (a terminal agent: it keeps `inbox_wait` and the unread count) and `unreadable`. A binding ends with
+`not_running`, `unsupported` (an agent the node cannot wake: a terminal agent of a kind without those rules keeps `inbox_wait` and
+the unread count) and `unreadable`. A binding ends with
 its run. An agent that restarts is not enrolled again, and a stopped agent stays stopped. A node restart keeps the binding of a run
 the holder kept alive: bindings read at the start wait up to 30 s for their agent to be taken up (dropped at once if it runs with
-another run). With `mesh.tell_idle` off (the default), no binding and no new request, the node's look costs one `stat` and asks the
-supervisor nothing. `mesh.standby` defaults to `on`, since each enrollment is the owner's own opt-in. Any value other than
+another run). With `mesh.tell_idle` off (the default), no binding, no new request and nothing for the machine's `mesh.wake_terminal`
+(no unread item addressed to a running agent and no new run since the last look: one look under the broker's lock), the node's look
+costs one `stat` and asks the supervisor nothing. `mesh.standby` defaults to `on`, since each enrollment is the owner's own opt-in. Any value other than
 `on`/`off`, or an unreadable policy file, is off and drops every binding. The node logs each request it takes up (`mesh standby:
 <ID> <outcome>`).
 
@@ -185,13 +190,29 @@ says, but only for items addressed to the agent itself: a message, an ask, a rep
 not a `#channel` (`Unread::direct`). A channel post, a presence notice or a timeout wakes nothing. The gates are the notice's own:
 the run's first turn is over, it is between turns (idle or done; a pending approval is blocked), not starting, not holding a
 dispatch prompt, not in `inbox_wait`, one try in flight, at most one try a minute; a person's prompt that is reserved or queued
-refuses the try (`in_turn`). Items that arrive together wait one 20 s grace and are one notice; the same items never start
+refuses the try (`in_turn`). A terminal agent (Amendment A) gets the notice by the terminal route of `mesh.tell_idle`: typed only
+into the kind's empty input box and entered only when the box shows exactly the notice, and only once no input reached its terminal
+for 2 minutes (`QUIET`, counted from the node's first look at the run when none came since the node took it up; the node's own typing
+counts): checked when the try is chosen and again right before typing (`skipped reason=input`). Items that arrive together wait one 20 s grace and are one notice; the same items never start
 another, only a newer direct item does, after its own grace. Right before it is sent, under the supervisor lock, the node checks
 again that the agent's live run is the bound one and still enrolled (`skipped reason=consent` otherwise; nothing sent). The read
 mark is never moved by the node: the agent reads its inbox itself, so a failed try leaves everything unread. A run gets at most
 20 wakes an hour (`STANDBY_BUDGET` in `STANDBY_WINDOW`): past that, `skipped reason=budget` is audited once, nothing is tried until a
 wake leaves the window, and `agora doctor` names the run (`mesh-standby-budget`, read from the audit file). Not covered: the node
-has no signal that a person is composing in a window's prompt box (only a sent prompt); that would be a schema step.
+has no signal that a person is composing in a structured agent's prompt box in a window (only a sent prompt), nor which pane has a
+window's focus; either would be a schema step. In a terminal agent's box a person's text is on the screen, and the empty-box rule
+and the quiet time cover it.
+
+**The machine's line (Amendment A).** The node policy line `mesh.wake_terminal = off | leader | any` (default `leader`) is the
+owner's consent to wake this machine's terminal agents of a kind above without a per-run enrollment: under `leader`, only for items
+addressed to the agent whose sender is its project's leader bound to a run (ADR-0155: by the team this node's board writes, else by
+the hub's newest team statement this node kept; matched by node and agent, an agent of another machine as the hub carried it); under
+`any`, for every item addressed to it. A run enrolled per run is woken for every item addressed to it, as above, and a run the owner
+turned `off` is not covered. Any other value, and an unreadable policy file, are `off`; `mesh.standby = off` turns the line off
+too. The node reads its policy when it starts, so a changed line takes effect at the next start. The same gates, budget and audit
+hold; the consent checked right before typing is the run's enrollment or the line as the node holds it, and the run not declined.
+`agents_list`, `workspace_status` and the reach file say `wake` for a covered agent (under `leader`, for its leader's items);
+`agora doctor` names the line's value.
 
 **Reach (ADR-0167 point 4).** The node tells its broker which agents are enrolled whenever that changes; `agents_list` and
 `workspace_status` rows of this node's agents then carry `reach` (`waiting`, `wake` or `unread`), so a leader can match it with a

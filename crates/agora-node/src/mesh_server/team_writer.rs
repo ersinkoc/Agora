@@ -65,6 +65,21 @@ impl MeshServer {
             .unwrap_or_default()
     }
 
+    /// ADR-0167 Amendment A: `project`'s leader bound to a run, `(node, agent)` (ADR-0155): by the team this node's board writes, else
+    /// by the hub's newest statement this node kept. No team known, or a leader not bound: none.
+    pub(crate) fn bound_leader_of(&self, project: &str) -> Option<(String, String)> {
+        let local = self.local_team(project);
+        if local.version() > 0 {
+            return local
+                .leader()
+                .filter(|(_, m)| m.binding.is_some())
+                .map(|(id, _)| (id.node.as_str().to_string(), id.agent.as_str().to_string()));
+        }
+        self.hub_statements()
+            .and_then(|t| t.bound_leader(project))
+            .map(|(n, a, _)| (n, a))
+    }
+
     /// ADR-0170 (t-5861): whether `agent` of this node (`node`), running as `run`, is `project`'s leader bound to that run (ADR-0155): by the
     /// team this node's board writes, else by the hub's newest statement this node kept. No team known: no leader.
     pub(crate) fn is_bound_leader(

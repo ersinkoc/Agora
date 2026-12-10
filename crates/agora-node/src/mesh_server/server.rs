@@ -1399,6 +1399,50 @@ impl MeshServer {
             .collect()
     }
 
+    /// ADR-0167 Amendment A: whether any of `agents` has an unread item addressed to it (one look under the broker's lock, never the
+    /// supervisor's): with none, the machine's `mesh.wake_terminal` has nothing to wake.
+    pub fn any_direct_unread(&self, agents: &[AgentId]) -> bool {
+        let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        agents
+            .iter()
+            .any(|a| m.unread(a).is_some_and(|u| u.direct > 0))
+    }
+
+    /// ADR-0167 Amendment A: the project each of `agents` registered with (empty when unknown), and that project's bound leader
+    /// (`(node, agent)`), read before the broker's lock is taken for [`Self::unread_from_leader`].
+    pub fn leaders_of(&self, agents: &[AgentId]) -> Vec<Option<(String, String)>> {
+        let projects: Vec<String> = {
+            let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            agents
+                .iter()
+                .map(|a| {
+                    m.agent_info(a)
+                        .map(|i| i.project.clone())
+                        .unwrap_or_default()
+                })
+                .collect()
+        };
+        projects
+            .iter()
+            .map(|p| (!p.is_empty()).then(|| self.bound_leader_of(p)).flatten())
+            .collect()
+    }
+
+    /// ADR-0167 Amendment A: of `agent`'s unread items addressed to it, those its project's leader `(node, agent)` sent (an agent of
+    /// this node writes as `agent`, one carried by the hub as `node/agent`; the node is the provenance's either way).
+    pub fn unread_from_leader(
+        &self,
+        agent: &AgentId,
+        leader: &(String, String),
+    ) -> (usize, u64, u64) {
+        let (node, id) = leader;
+        let carried = format!("{node}/{id}");
+        let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        m.unread_direct_from(agent, |p| {
+            p.node == *node && (p.from.as_str() == id || p.from.as_str() == carried)
+        })
+    }
+
     /// ADR-0167 point 4: tells the broker which agents' runs are enrolled in standby.
     pub fn set_standby(&self, agents: std::collections::BTreeSet<AgentId>) {
         self.mesh

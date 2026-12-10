@@ -99,10 +99,10 @@ cli-agent-started = Started agent { $agent_id } in { $worktree }
 cli-agent-stopped = Stopped agent { $agent_id }
 cli-agent-standby-usage = Usage: agora agent standby AGENT_ID on|off [--data DIR], or agora agent standby show [--data DIR]
 cli-agent-standby-on = { $agent_id } is in standby for messages from other agents until it stops ("agora agent standby { $agent_id } off" ends it).
-cli-agent-standby-off = { $agent_id } is no longer in standby.
+cli-agent-standby-off = { $agent_id } is no longer in standby: Agora does not start a turn for it for messages until it stops.
 cli-agent-standby-refused-policy = { $agent_id } was not put in standby: this machine's policy turns standby off (mesh.standby).
 cli-agent-standby-refused-not_running = { $agent_id } is not running on this machine.
-cli-agent-standby-refused-unsupported = { $agent_id } runs in a terminal, so Agora cannot start a turn for it. It stays reachable while it waits for messages itself.
+cli-agent-standby-refused-unsupported = { $agent_id } runs in a terminal Agora cannot type its note into, so Agora cannot start a turn for it. It stays reachable while it waits for messages itself.
 cli-agent-standby-refused-stale = The request for { $agent_id } was older than the agent's current run, so it was not used. Run the command again.
 cli-agent-standby-refused-unreadable = The request for { $agent_id } could not be read. Run the command again.
 cli-agent-standby-no-answer = The local service did not answer about { $agent_id } within 5 seconds, so nothing changed. Is it running ("agora node run")?
@@ -324,8 +324,11 @@ doctor-mesh-tell-idle = { $detail ->
 }
 doctor-notice-left-in-box = An older Agora typed a notice of waiting messages into the input box of these agents and never sent it: { $detail }. Agora does not send it for you, and no new notice reaches such an agent until its box is empty: press Enter in its terminal, or clear the box.
 doctor-mesh-standby = These agents are in standby for messages from other agents until they stop: { $detail } ("agora agent standby AGENT_ID off" ends it).
-doctor-mesh-standby-none = No agent is in standby. "agora agent standby AGENT_ID on" keeps a running chat agent reachable for messages from other agents until it stops (policy: mesh.standby).
+doctor-mesh-standby-none = No agent is in standby. "agora agent standby AGENT_ID on" keeps a running agent reachable for messages from other agents until it stops (policy: mesh.standby).
 doctor-mesh-standby-off = Standby for messages from other agents is turned off on this machine (policy: mesh.standby = off).
+doctor-mesh-wake-terminal-leader = When its project's leader sends a message to an idle agent in a terminal on this machine, Agora types one line telling it to read its messages, once no one has typed there for 2 minutes (policy: mesh.wake_terminal = leader). "agora agent standby AGENT_ID off" leaves one agent out.
+doctor-mesh-wake-terminal-any = When any agent sends a message to an idle agent in a terminal on this machine, Agora types one line telling it to read its messages, once no one has typed there for 2 minutes (policy: mesh.wake_terminal = any). "agora agent standby AGENT_ID off" leaves one agent out.
+doctor-mesh-wake-terminal-off = Agora does not type into agents in a terminal on this machine for messages sent to them, unless you put one in standby (policy: mesh.wake_terminal = off).
 doctor-mesh-standby-budget = These agents in standby were started for messages from other agents { $limit } times this hour, so Agora starts no more turns for them until the hour is over: { $detail }. Two agents answering each other can do this; their messages stay waiting.
 doctor-policy-problems = { $detail ->
     [one] One line

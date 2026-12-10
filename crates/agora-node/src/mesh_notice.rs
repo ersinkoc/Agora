@@ -29,6 +29,9 @@ pub const RETRY: Duration = Duration::from_secs(60);
 /// wake each other once a minute forever, with no person in the loop).
 pub const STANDBY_BUDGET: usize = 20;
 pub const STANDBY_WINDOW: Duration = Duration::from_secs(60 * 60);
+/// ADR-0167 Amendment A: a terminal agent is woken only when no input reached its terminal for this long (the node's own typing
+/// included), so a person who just typed or just pressed Enter there is never interrupted.
+pub const QUIET: Duration = Duration::from_secs(120);
 /// The audit file in the node's data folder, and the size past which it is moved aside (`.1`, replacing an older one).
 pub const AUDIT_FILE: &str = "mesh-notices.log";
 const AUDIT_MAX_BYTES: u64 = 1024 * 1024;
@@ -86,6 +89,38 @@ impl TellIdle {
     }
 }
 
+/// ADR-0167 Amendment A: node policy `mesh.wake_terminal`, the owner's consent to wake this machine's terminal agents without a
+/// per-run enrollment: `off`, `leader` (items addressed to the agent by its project's bound leader) or `any` (any item addressed to
+/// it). Read as `off` until the node sets it; the policy file's default is `leader`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WakeTerminal {
+    #[default]
+    Off,
+    Leader,
+    Any,
+}
+
+impl WakeTerminal {
+    /// The policy value; `None` for anything else, which the caller reads as off.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "off" | "false" => Some(Self::Off),
+            "leader" => Some(Self::Leader),
+            "any" => Some(Self::Any),
+            _ => None,
+        }
+    }
+
+    /// For `agora doctor` and the log: the policy's own word.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Leader => "leader",
+            Self::Any => "any",
+        }
+    }
+}
+
 /// How a notice reaches an agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -135,6 +170,8 @@ pub enum Skip {
     Consent,
     /// `budget` (ADR-0167): the run had its [`STANDBY_BUDGET`] standby wakes this hour; noted once, nothing sent until the hour rolls.
     Budget,
+    /// `input` (ADR-0167 Amendment A): input reached the terminal within [`QUIET`] when the wake was about to be typed; nothing typed.
+    Input,
 }
 
 impl Skip {
@@ -190,6 +227,7 @@ impl Outcome {
             Self::Skipped(Skip::Fault) => ("fault", None),
             Self::Skipped(Skip::Consent) => ("consent", None),
             Self::Skipped(Skip::Budget) => ("budget", None),
+            Self::Skipped(Skip::Input) => ("input", None),
         };
         format!("skipped reason={reason}{}", seen.unwrap_or_default())
     }
@@ -222,8 +260,13 @@ pub struct Seen {
     /// in the run, this marks a first turn begun; no notice comes before it is over.
     pub turned: bool,
     /// ADR-0167: the owner enrolled this run in standby (`crate::mesh_standby`). A structured agent so enrolled is woken for messages
-    /// addressed to it alone, whatever `mesh.tell_idle` says.
+    /// addressed to it alone, whatever `mesh.tell_idle` says; Amendment A: a terminal agent too.
     pub enrolled: bool,
+    /// ADR-0167 Amendment A: the machine's `mesh.wake_terminal` covers this terminal agent's run (not declined by the owner for the
+    /// run). Its `unread`'s direct view then holds only what the policy wakes it for (under `leader`, the leader's items).
+    pub machine: bool,
+    /// ADR-0167 Amendment A: when input last reached its terminal (`None`: none since the node took it up).
+    pub input_at: Option<Instant>,
 }
 
 /// A notice to deliver now; in flight until [`Notices::finished`].
@@ -246,6 +289,8 @@ pub struct Timing {
     pub grace: Duration,
     pub repeat: Duration,
     pub retry: Duration,
+    /// ADR-0167 Amendment A: [`QUIET`].
+    pub quiet: Duration,
 }
 
 impl Default for Timing {
@@ -254,6 +299,7 @@ impl Default for Timing {
             grace: GRACE,
             repeat: REPEAT,
             retry: RETRY,
+            quiet: QUIET,
         }
     }
 }
@@ -279,11 +325,16 @@ struct PerRun {
     wakes: std::collections::VecDeque<Instant>,
     /// The budget's `skipped reason=budget` was recorded for this window.
     budget_noted: bool,
+    /// ADR-0167 Amendment A: when the rule first saw this run (a terminal with no input since the node took it up counts as quiet
+    /// only from here).
+    seen_at: Option<Instant>,
 }
 
 #[derive(Default)]
 struct State {
     policy: TellIdle,
+    /// ADR-0167 Amendment A: node policy `mesh.wake_terminal`.
+    wake: WakeTerminal,
     timing: Timing,
     runs: HashMap<AgentId, PerRun>,
     /// ADR-0167: standby wakes per run and window (`None`: [`STANDBY_BUDGET`] in [`STANDBY_WINDOW`]); tests shorten it.
@@ -304,6 +355,8 @@ pub struct Notices {
     standby: Mutex<(bool, crate::mesh_standby::Standby)>,
     /// ADR-0167 point 4: the enrolled agents as the broker was last told ([`Self::standby_changed`]).
     standby_told: Mutex<std::collections::BTreeSet<AgentId>>,
+    /// ADR-0167 Amendment A: the running agents and runs at the last look ([`Self::runs_changed`]).
+    runs_seen: Mutex<Vec<(AgentId, Option<[u8; 16]>)>>,
 }
 
 impl Notices {
@@ -318,6 +371,54 @@ impl Notices {
 
     pub fn policy(&self) -> TellIdle {
         self.s().policy.clone()
+    }
+
+    /// ADR-0167 Amendment A: whether the running agents or their runs changed since the last call (the reach of a new run is then
+    /// worked out once, though nothing waits for it). Plain data, never the supervisor.
+    pub fn runs_changed(&self, runs: impl Iterator<Item = (AgentId, Option<[u8; 16]>)>) -> bool {
+        let now: Vec<_> = runs.collect();
+        let mut seen = self.runs_seen.lock().unwrap_or_else(|e| e.into_inner());
+        if *seen == now {
+            return false;
+        }
+        *seen = now;
+        true
+    }
+
+    /// ADR-0167 Amendment A: how long a terminal must have had no input before a wake is typed ([`QUIET`]; tests shorten it).
+    pub fn quiet(&self) -> Duration {
+        self.s().timing.quiet
+    }
+
+    /// ADR-0167 Amendment A: node policy `mesh.wake_terminal`.
+    pub fn set_wake_terminal(&self, wake: WakeTerminal) {
+        self.s().wake = wake;
+    }
+
+    /// ADR-0167 Amendment A: the machine's consent to wake its terminal agents, as it holds now: `off` too while `mesh.standby` is
+    /// off (the machine line is a standby enrollment).
+    pub fn wake_terminal(&self) -> WakeTerminal {
+        let wake = self.s().wake;
+        if self.standby().0 {
+            wake
+        } else {
+            WakeTerminal::Off
+        }
+    }
+
+    /// ADR-0167 Amendment A: whether the owner turned standby off for `id`'s run `run` (`agora agent standby ID off`), which keeps
+    /// the machine's `mesh.wake_terminal` from covering it.
+    pub fn standby_declined(&self, id: &AgentId, run: Option<[u8; 16]>) -> bool {
+        self.standby().1.declined(id, run)
+    }
+
+    /// ADR-0167 and Amendment A: whether a standby wake of `id`'s run `run` still has the owner's consent: the run enrolled, or a
+    /// terminal run the machine's line covers and the owner did not decline. Checked right before the notice goes.
+    pub fn standby_consents(&self, id: &AgentId, run: Option<[u8; 16]>, route: Route) -> bool {
+        self.standby_enrolled(id, run)
+            || (route == Route::Terminal
+                && self.wake_terminal() != WakeTerminal::Off
+                && !self.standby_declined(id, run))
     }
 
     /// The rule's sizes (the ADR's by default). For tests that cannot wait minutes.
@@ -363,10 +464,15 @@ impl Notices {
         self.s().budget = Some((wakes, window));
     }
 
-    /// ADR-0167 point 4: the enrolled agents, when they differ from what this last returned (the node then tells its broker).
-    pub fn standby_changed(&self) -> Option<std::collections::BTreeSet<AgentId>> {
-        let now: std::collections::BTreeSet<AgentId> =
+    /// ADR-0167 point 4: the enrolled agents, with (Amendment A) the terminal agents the machine's line covers, when they differ
+    /// from what this last returned (the node then tells its broker).
+    pub fn standby_changed(
+        &self,
+        covered: &std::collections::BTreeSet<AgentId>,
+    ) -> Option<std::collections::BTreeSet<AgentId>> {
+        let mut now: std::collections::BTreeSet<AgentId> =
             self.standby().1.bound().map(|(id, _)| id.clone()).collect();
+        now.extend(covered.iter().cloned());
         let mut told = self.standby_told.lock().unwrap_or_else(|e| e.into_inner());
         (*told != now).then(|| {
             told.clone_from(&now);
@@ -430,6 +536,7 @@ impl Notices {
         let mut s = self.s();
         let State {
             policy,
+            wake: _,
             timing,
             runs,
             budget,
@@ -451,10 +558,22 @@ impl Notices {
             }
             r.turned = v.turned;
             r.worked |= v.turned || v.state == AgentState::Working;
+            let seen_at = *r.seen_at.get_or_insert(now);
             // ADR-0147 Amendment C: a helper or an agent running a dispatched task, of a kind the policy covers. ADR-0167: or a
-            // structured agent whose run the owner enrolled in standby, woken only for what is addressed to it.
+            // structured agent whose run the owner enrolled in standby, woken only for what is addressed to it. Amendment A: or a
+            // terminal agent enrolled, or covered by the machine's `mesh.wake_terminal`.
             let told_by_policy = policy.covers(&v.kind) && v.helper;
-            let standby = !told_by_policy && v.enrolled && v.route == Some(Route::Structured);
+            let standby = !told_by_policy
+                && match v.route {
+                    Some(Route::Structured) => v.enrolled,
+                    Some(Route::Terminal) => v.enrolled || v.machine,
+                    None => false,
+                };
+            // Amendment A: a terminal is woken only when no input reached it for `quiet` (none since the node took it up: counted
+            // from the rule's first look at the run).
+            let quiet = v.route != Some(Route::Terminal)
+                || !standby
+                || now.saturating_duration_since(v.input_at.unwrap_or(seen_at)) >= timing.quiet;
             let direct = |u: &Unread| Unread {
                 count: u.direct,
                 newest: u.direct_newest,
@@ -491,6 +610,7 @@ impl Notices {
                 || !between_turns
                 || v.starting
                 || v.waiting
+                || !quiet
                 || r.in_flight
                 || r.last_try
                     .is_some_and(|t| now.duration_since(t) < timing.retry)
@@ -698,8 +818,27 @@ impl<F: FnOnce()> Drop for OnDrop<F> {
 /// (review F3: a person's `AgentPrompt` waits for it and a held dispatch prompt is not pasted, so neither lands in the box with it).
 fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt, notices: &Notices) -> Outcome {
     let lock = || sup.lock().unwrap_or_else(|e| e.into_inner());
-    if !lock().notice_begin(&attempt.agent) {
-        return Outcome::Skipped(Skip::Busy);
+    {
+        let mut s = lock();
+        // ADR-0167 Amendment A: a standby wake is typed only into the run the owner consented to (enrolled, or covered by the
+        // machine's line and not declined), and only while no input reached the terminal for the quiet time; both checked again
+        // under the lock the typing is marked under. Only the notices' own state is read here, never the mesh's or a team's.
+        if attempt.standby {
+            if s.live_run_id(&attempt.agent) != attempt.run
+                || !notices.standby_consents(&attempt.agent, attempt.run, Route::Terminal)
+            {
+                return Outcome::Skipped(Skip::Consent);
+            }
+            let quiet = notices.quiet();
+            if s.terminal_last_input(&attempt.agent)
+                .is_some_and(|at| at.elapsed() < quiet)
+            {
+                return Outcome::Skipped(Skip::Input);
+            }
+        }
+        if !s.notice_begin(&attempt.agent) {
+            return Outcome::Skipped(Skip::Busy);
+        }
     }
     // Ended however the rule ends, a panic included, so the agent is never left marked as having a notice typed into it.
     let (delivered, seen) = {
@@ -819,6 +958,8 @@ mod tests {
             helper: true,
             turned: true,
             enrolled: false,
+            machine: false,
+            input_at: None,
         }
     }
 
@@ -1172,22 +1313,118 @@ mod tests {
         assert!(n
             .tick(&[enrolled(u)], t0 + 7200 * SEC, 7_200_000)
             .is_empty());
-        // A terminal agent, or one not enrolled, is not woken this way.
-        let mut terminal = enrolled(mixed(1, 9, 1, 9));
-        terminal.route = Some(Route::Terminal);
-        terminal.id = AgentId::new("agent-2");
+        // One not enrolled is not woken this way, nor (Amendment A) a structured one the machine's terminal line would cover.
         let mut not_enrolled = enrolled(mixed(1, 9, 1, 9));
         not_enrolled.enrolled = false;
         not_enrolled.id = AgentId::new("agent-3");
-        for t in [0u64, 30] {
+        let mut line_only = not_enrolled.clone();
+        line_only.machine = true;
+        line_only.id = AgentId::new("agent-4");
+        for t in [0u64, 30, 300] {
             assert!(n
                 .tick(
-                    &[terminal.clone(), not_enrolled.clone()],
+                    &[not_enrolled.clone(), line_only.clone()],
                     t0 + Duration::from_secs(7300 + t),
                     (7300 + t) * 1000
                 )
                 .is_empty());
         }
+    }
+
+    /// ADR-0167 Amendment A: a terminal agent enrolled for its run, or covered by the machine's `mesh.wake_terminal`, is woken for
+    /// direct items by the terminal route, but only once no input reached its terminal for the quiet time (counted from the rule's
+    /// first look when none came since the node took it up); one neither enrolled nor covered is not.
+    #[test]
+    fn a_terminal_agent_enrolled_or_covered_is_woken_only_after_its_terminal_was_quiet() {
+        let n = Notices::default();
+        let t0 = Instant::now();
+        let terminal = |id: &str, enrolled: bool, machine: bool, input_at: Option<Instant>| Seen {
+            id: AgentId::new(id),
+            route: Some(Route::Terminal),
+            enrolled,
+            machine,
+            input_at,
+            helper: false,
+            ..seen(AgentState::Idle, mixed(2, 8, 1, 8))
+        };
+        // A person typed into agent-1 just now; agent-2 had no input since the node took it up; agent-3 is not covered.
+        let look = |typed: Instant| {
+            vec![
+                terminal("agent-1", true, false, Some(typed)),
+                terminal("agent-2", false, true, None),
+                terminal("agent-3", false, false, None),
+            ]
+        };
+        n.tick(&look(t0), t0, 0);
+        // Past the grace but inside the quiet time: nothing.
+        assert!(n.tick(&look(t0), t0 + 30 * SEC, 30_000).is_empty());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        // Past the quiet time from the first look: agent-2 is woken; agent-1 typed again at 100 s, so it waits.
+        let woke = n.tick(&look(at(100)), at(121), 121_000);
+        assert_eq!(woke.len(), 1, "{woke:?}");
+        assert_eq!(
+            (
+                woke[0].agent.as_str(),
+                woke[0].route,
+                woke[0].standby,
+                woke[0].count
+            ),
+            ("agent-2", Route::Terminal, true, 1)
+        );
+        n.finished(&woke[0], Outcome::Typed, at(122));
+        // agent-1 once quiet for the quiet time after its last input.
+        let woke = n.tick(&look(at(100)), at(221), 221_000);
+        assert_eq!(woke.len(), 1, "{woke:?}");
+        assert_eq!(woke[0].agent.as_str(), "agent-1");
+    }
+
+    /// ADR-0167 Amendment A: the machine's line holds only while `mesh.standby` allows standby, and a run the owner turned off is not
+    /// covered by it: the consent checked right before the notice is typed says so.
+    #[test]
+    fn the_machines_line_needs_standby_and_yields_to_the_owners_off_for_a_run() {
+        let n = Notices::default();
+        let id = AgentId::new("agent-1");
+        let run = Some([1; 16]);
+        n.set_wake_terminal(WakeTerminal::Any);
+        // Standby not allowed (the default until the node sets it): the line is off.
+        assert_eq!(n.wake_terminal(), WakeTerminal::Off);
+        assert!(!n.standby_consents(&id, run, Route::Terminal));
+        n.set_standby(true, None);
+        assert_eq!(n.wake_terminal(), WakeTerminal::Any);
+        assert!(n.standby_consents(&id, run, Route::Terminal));
+        assert!(
+            !n.standby_consents(&id, run, Route::Structured),
+            "the line covers terminal agents only"
+        );
+        // The owner's off for this run.
+        let live = std::collections::BTreeMap::from([(
+            id.clone(),
+            crate::mesh_standby::Live {
+                run: [1; 16],
+                structured: false,
+                terminal: true,
+            },
+        )]);
+        n.standby().1.decide(
+            true,
+            &live,
+            &id,
+            Some(crate::mesh_standby::Request::Off(0)),
+            0,
+        );
+        assert!(n.standby_declined(&id, run));
+        assert!(!n.standby_consents(&id, run, Route::Terminal));
+        assert!(!n.standby_declined(&id, Some([2; 16])), "another run");
+        for (word, w) in [
+            ("off", WakeTerminal::Off),
+            ("leader", WakeTerminal::Leader),
+            ("any", WakeTerminal::Any),
+        ] {
+            assert_eq!(WakeTerminal::parse(word), Some(w));
+            assert_eq!(w.word(), word);
+        }
+        assert_eq!(WakeTerminal::parse("on"), None);
+        assert_eq!(WakeTerminal::parse("Leader"), None);
     }
 
     #[test]

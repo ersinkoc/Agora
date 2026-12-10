@@ -99,10 +99,10 @@ cli-agent-started = { $agent_id } ajanı { $worktree } içinde başlatıldı
 cli-agent-stopped = { $agent_id } ajanı durduruldu
 cli-agent-standby-usage = Kullanım: agora agent standby AJAN_KİMLİĞİ on|off [--data KLASÖR] ya da agora agent standby show [--data KLASÖR]
 cli-agent-standby-on = { $agent_id } durana kadar diğer ajanlardan gelen mesajlar için beklemede ("agora agent standby { $agent_id } off" bunu bitirir).
-cli-agent-standby-off = { $agent_id } artık beklemede değil.
+cli-agent-standby-off = { $agent_id } artık beklemede değil: Agora durana kadar mesajlar için onun adına tur başlatmaz.
 cli-agent-standby-refused-policy = { $agent_id } beklemeye alınmadı: bu makinenin politikası beklemeyi kapatıyor (mesh.standby).
 cli-agent-standby-refused-not_running = { $agent_id } bu makinede çalışmıyor.
-cli-agent-standby-refused-unsupported = { $agent_id } bir terminalde çalışıyor, bu yüzden Agora onun için bir tur başlatamaz. Mesajları kendisi beklerken ulaşılabilir kalır.
+cli-agent-standby-refused-unsupported = { $agent_id }, Agora'nın notunu yazamadığı bir terminalde çalışıyor, bu yüzden Agora onun için bir tur başlatamaz. Mesajları kendisi beklerken ulaşılabilir kalır.
 cli-agent-standby-refused-stale = { $agent_id } için istek, ajanın şu anki çalışmasından eski olduğu için kullanılmadı. Komutu yeniden çalıştırın.
 cli-agent-standby-refused-unreadable = { $agent_id } için istek okunamadı. Komutu yeniden çalıştırın.
 cli-agent-standby-no-answer = Yerel hizmet { $agent_id } için 5 saniye içinde yanıt vermedi, hiçbir şey değişmedi. Çalışıyor mu ("agora node run")?
@@ -329,8 +329,11 @@ doctor-mesh-tell-idle = { $detail ->
 }
 doctor-notice-left-in-box = Eski bir Agora sürümü şu ajanların giriş kutusuna bir bekleyen mesaj bildirimi yazdı ve hiç göndermedi: { $detail }. Agora onu sizin yerinize göndermez ve kutusu boşalana kadar böyle bir ajana yeni bildirim ulaşmaz: ajanın terminalinde Enter'a basın ya da kutuyu temizleyin.
 doctor-mesh-standby = Bu ajanlar durana kadar diğer ajanlardan gelen mesajlar için beklemede: { $detail } ("agora agent standby AJAN_KİMLİĞİ off" bunu bitirir).
-doctor-mesh-standby-none = Beklemede olan ajan yok. "agora agent standby AJAN_KİMLİĞİ on", çalışan bir sohbet ajanını durana kadar diğer ajanlardan gelen mesajlara ulaşılabilir tutar (politika: mesh.standby).
+doctor-mesh-standby-none = Beklemede olan ajan yok. "agora agent standby AJAN_KİMLİĞİ on", çalışan bir ajanı durana kadar diğer ajanlardan gelen mesajlara ulaşılabilir tutar (politika: mesh.standby).
 doctor-mesh-standby-off = Diğer ajanlardan gelen mesajlar için bekleme bu makinede kapalı (politika: mesh.standby = off).
+doctor-mesh-wake-terminal-leader = Bu makinede terminalde boşta bekleyen bir ajana projesinin lideri mesaj gönderdiğinde, orada 2 dakikadır kimse yazmadıysa Agora mesajlarını okumasını söyleyen tek bir satır yazar (politika: mesh.wake_terminal = leader). "agora agent standby AJAN_KİMLİĞİ off" bir ajanı bunun dışında bırakır.
+doctor-mesh-wake-terminal-any = Bu makinede terminalde boşta bekleyen bir ajana herhangi bir ajan mesaj gönderdiğinde, orada 2 dakikadır kimse yazmadıysa Agora mesajlarını okumasını söyleyen tek bir satır yazar (politika: mesh.wake_terminal = any). "agora agent standby AJAN_KİMLİĞİ off" bir ajanı bunun dışında bırakır.
+doctor-mesh-wake-terminal-off = Agora, beklemeye almadığınız sürece bu makinede terminaldeki ajanlara onlara gönderilen mesajlar için bir şey yazmaz (politika: mesh.wake_terminal = off).
 doctor-mesh-standby-budget = Beklemedeki bu ajanlar bu saat içinde diğer ajanlardan gelen mesajlar için { $limit } kez başlatıldı, bu yüzden Agora saat dolana kadar onlar için yeni tur başlatmıyor: { $detail }. Birbirine yanıt veren iki ajan buna yol açabilir; mesajları beklemeye devam eder.
 doctor-policy-problems = Yerel hizmetin politika dosyasındaki { $detail } satır anlaşılamadı; bunlar düzelene kadar hiçbir ajan izin sorularını atlayamaz.
 doctor-policy-unreadable = Yerel hizmetin politika dosyası { $detail } var ama okunamıyor, bu yüzden bu makinede hiçbir ajan başlamaz: içindeki bir satır onları kısıtlıyor olabilir. Agora'nın çalıştığı kullanıcının onu okuyabilmesini sağlayın (ya da varsayılanları kullanmak için silin), sonra yerel hizmeti yeniden başlatın ("agora node run").

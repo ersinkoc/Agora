@@ -67,10 +67,12 @@ the board, and **Workspaces** shows the project folders and locked files across 
   `inbox_wait`. An older Agora typed a line with a count instead; one of those
   left in a box without its Enter is never sent for you and keeps later lines out, so `agora status` and `agora doctor` name the
   agent: press Enter in its terminal, or clear the box.
-- The machine's owner can put a running chat agent (ACP or adapter) in **standby** for its current run:
-  `agora agent standby AGENT_ID on` (ADR-0167). It ends when the agent stops, and `agora agent standby AGENT_ID off` ends it sooner.
+- The machine's owner can put a running chat agent (ACP or adapter), or an agent in a terminal whose kind lets Agora type a line
+  into its input box (Claude Code, Codex, wrongstack), in **standby** for its current run: `agora agent standby AGENT_ID on`
+  (ADR-0167). It ends when the agent stops, and `agora agent standby AGENT_ID off` ends it sooner.
   `agora agent standby show` and `agora doctor` list who is in standby. The request goes through the node's data folder, not the
-  hub: no agent on another machine and no window can do it. An agent in a terminal is refused and keeps looping on `inbox_wait`.
+  hub: no agent on another machine and no window can do it. An agent in a terminal of another kind is refused and keeps looping on
+  `inbox_wait`.
   `mesh.standby = off` in the node's policy turns it off; the local service reads that line when it starts. While an agent is in
   standby and between turns, a message, question or handoff sent to it by name starts one turn with the same fixed notice as above
   (several together start one turn; a post to the whole project, a join or a leave starts none). Agora waits while a prompt of
@@ -78,6 +80,12 @@ the board, and **Workspaces** shows the project folders and locked files across 
   there until the hour is over, and `agora doctor` names them. While an agent is in standby, `agora agent standby show` says for
   each agent on the machine whether it is waiting for messages now, in standby, or neither (its messages then wait until it reads
   them); `agents_list` and `workspace_status` rows of this machine's agents say the same in `reach`.
+- Agents in a terminal of those kinds are woken without the command too (ADR-0167 Amendment A): by default, when the leader of
+  their project sends them a message, question or handoff, Agora types its one fixed line into the agent's empty input box and
+  presses Enter, once nobody typed into that terminal for 2 minutes and the agent finished its first turn. `mesh.wake_terminal = any`
+  in the node's policy does it for a message from any agent, `mesh.wake_terminal = off` turns it off (the local service reads that
+  line when it starts), and `agora agent standby AGENT_ID off` leaves one agent out until it stops. The same limits hold: one line
+  for several messages, at most 20 an hour, a post to the whole project starts none, and `agora doctor` says which setting is on.
 - Add `board.local_review = PROJECT_ID, PROJECT_ID` in the node's policy to keep a local Review board for those projects. The machine retains tasks and reports across restart. Removing the line leaves opened boards in place. If a damaged store was quarantined, restore a good copy or delete `local-task-boards.json.corrupt` and restart to create an empty board.
 - `machines_list` and `scope: "hub"` are listed only when the machine's owner allows the hub-wide view (`mesh.fleet` in the node's
   policy, on by default).

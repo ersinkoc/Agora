@@ -137,6 +137,7 @@ impl Env {
             grace: Duration::from_secs(1),
             repeat: Duration::from_secs(300),
             retry: Duration::from_secs(1),
+            quiet: Duration::from_secs(2),
         });
         Self {
             root,
@@ -332,15 +333,20 @@ impl Env {
 
     /// Another agent on the mesh sends `bodies` to `to`, through its own endpoint.
     fn send(&self, to: &str, bodies: &[&str]) {
+        self.send_as("sender-1", to, bodies);
+    }
+
+    /// [`Self::send`] from the agent `from` (each sender registers once).
+    fn send_as(&self, from: &str, to: &str, bodies: &[&str]) {
         let sock = self
             .node()
             .mesh
             .register(AgentInfo {
-                id: AgentId::new("sender-1"),
+                id: AgentId::new(from),
                 kind: "fixture".into(),
                 node: "node-notice".into(),
                 project: "p".into(),
-                label: "sender-1".into(),
+                label: from.into(),
                 worktree: String::new(),
                 state: "idle".into(),
             })
@@ -906,6 +912,8 @@ fn the_owner_enrolls_a_running_structured_agent_for_its_run_only() {
     let data = env.root.join("data");
     let adapted = env.launch_by_person("adapted");
     let terminal = env.launch_by_person("tell");
+    // ADR-0167 Amendment A: a terminal agent the node cannot type a notice into (no mesh tools).
+    let nomesh = env.launch_by_person("tell-nomesh");
     let run_of = |id: &str| {
         env.node()
             .supervisor
@@ -916,8 +924,8 @@ fn the_owner_enrolls_a_running_structured_agent_for_its_run_only() {
             .find(|v| v.id.as_str() == id && v.running)
             .and_then(|v| v.run_id)
     };
-    env.wait("both runs", || {
-        run_of(&adapted).is_some() && run_of(&terminal).is_some()
+    env.wait("the runs", || {
+        run_of(&adapted).is_some() && run_of(&terminal).is_some() && run_of(&nomesh).is_some()
     });
     // The node's look notes each run first; a request is then newer than the run.
     std::thread::sleep(Duration::from_millis(1500));
@@ -965,11 +973,19 @@ fn the_owner_enrolls_a_running_structured_agent_for_its_run_only() {
             && agora_node::mesh_standby::read_reach(&data)
                 .contains(&(adapted.clone(), "wake".to_string()))
     });
-    assert_eq!(reach(&terminal), "unread");
+    // Amendment A: the machine's `mesh.wake_terminal` (its default, `leader`) covers the terminal agent; one it cannot type into
+    // keeps the unread count.
+    assert_eq!(reach(&terminal), "wake");
+    assert_eq!(reach(&nomesh), "unread");
 
     ask(&terminal, Request::On(now()));
-    env.wait("the terminal agent's refusal", || {
-        result(&terminal) == Some(Outcome::Refused(Refusal::Unsupported))
+    let terminal_run = run_of(&terminal).unwrap();
+    env.wait("the terminal agent's binding", || {
+        result(&terminal) == Some(Outcome::Bound(terminal_run))
+    });
+    ask(&nomesh, Request::On(now()));
+    env.wait("the refusal of an agent it cannot wake", || {
+        result(&nomesh) == Some(Outcome::Refused(Refusal::Unsupported))
     });
 
     // Asked before this run began: refused, and the binding is kept.
@@ -988,10 +1004,15 @@ fn the_owner_enrolls_a_running_structured_agent_for_its_run_only() {
         .unwrap();
     env.wait("the binding to end", || {
         !notices().standby_enrolled(&AgentId::new(adapted.as_str()), Some(run))
-            && std::fs::read_to_string(data.join("mesh-standby/bound")).is_ok_and(|t| t.is_empty())
+            && std::fs::read_to_string(data.join("mesh-standby/bound"))
+                .is_ok_and(|t| !t.contains(&format!("{adapted} ")))
     });
-    env.wait("the reach file to go", || {
-        agora_node::mesh_standby::read_reach(&data).is_empty() && reach(&adapted) != "wake"
+    // Its reach goes from the file; the terminal agent (enrolled, and covered by the machine's line) stays.
+    env.wait("its reach to go", || {
+        let file = agora_node::mesh_standby::read_reach(&data);
+        !file.iter().any(|(id, _)| *id == adapted)
+            && file.contains(&(terminal.clone(), "wake".to_string()))
+            && reach(&adapted) != "wake"
     });
 }
 
@@ -1102,4 +1123,60 @@ fn two_enrolled_agents_answering_each_other_are_woken_within_the_budget() {
         std::thread::sleep(Duration::from_millis(500));
         lines(&a, "sent") == 3
     });
+}
+
+/// ADR-0167 Amendment A: with the machine's `mesh.wake_terminal = any`, a terminal agent a person started (never told by
+/// `mesh.tell_idle`) gets the fixed notice typed and entered for an item addressed to it, once its terminal was quiet, with no
+/// per-run enrollment and no message text on its screen; a run the owner turned off gets nothing.
+#[test]
+fn the_machines_line_wakes_a_terminal_agent_a_person_started_unless_the_owner_turned_its_run_off() {
+    use agora_node::mesh_standby::{prepare, request_path, result_path, Outcome, Request};
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("wake-any", "mesh.wake_terminal = any\n");
+    let woken = env.launch_by_person("tell");
+    let declined = env.launch_by_person("tell");
+    env.first_prompt(&woken);
+    env.first_prompt(&declined);
+    // The owner's off for the second run, as `agora agent standby ID off` writes it.
+    let data = env.root.join("data");
+    prepare(&data).unwrap();
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    agora_platform::write_private(
+        &request_path(&data, &declined),
+        Request::Off(now).line().as_bytes(),
+    )
+    .unwrap();
+    env.wait("the off", || {
+        std::fs::read_to_string(result_path(&data, &declined))
+            .ok()
+            .and_then(|t| Outcome::parse(&t))
+            .is_some_and(|(o, _)| o == Outcome::Off)
+    });
+    env.send(&woken, &[HOSTILE]);
+    env.send_as("sender-2", &declined, &["hello"]);
+    let entered = format!("SUBMITTED:{}", notice());
+    env.wait("the notice entered", || {
+        env.screen(&woken).contains(&entered)
+    });
+    let s = env.screen(&woken);
+    assert!(!s.contains("sender-1") && !s.contains("approve"), "{s}");
+    env.wait("the audit line", || {
+        env.audit()
+            .contains(&format!("mesh_notice {woken} count=1 typed"))
+    });
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(
+        !env.screen(&declined).contains("[Agora]"),
+        "{}",
+        env.screen(&declined)
+    );
+    assert!(!env.audit().contains(&declined), "{}", env.audit());
 }

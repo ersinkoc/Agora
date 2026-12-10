@@ -2024,6 +2024,50 @@ impl Mesh {
         })
     }
 
+    /// ADR-0167 Amendment A: of `agent`'s unread items addressed to it (as [`Unread::direct`] counts them), only those `from` sent:
+    /// how many, the newest one's number and when the oldest was posted. `from` sees each item's provenance.
+    pub fn unread_direct_from(
+        &self,
+        agent: &AgentId,
+        from: impl Fn(&Provenance) -> bool,
+    ) -> (usize, u64, u64) {
+        if self.caller(agent).is_err() {
+            return (0, 0, 0);
+        }
+        let mark = self.read_marks.get(agent);
+        let upto = mark.map_or(0, |m| m.upto);
+        let ordinary = self
+            .inboxes
+            .get(agent)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| Some((inbox_message_number(&m.id)?, m)));
+        let durable = self
+            .handoff_inboxes
+            .get(agent)
+            .into_iter()
+            .flatten()
+            .map(|(n, m)| (*n, m.as_ref()));
+        let mut items: Vec<(u64, u64)> = ordinary
+            .chain(durable)
+            .filter(|(n, m)| {
+                *n > upto
+                    && !mark.is_some_and(|k| k.also.contains(n))
+                    && UNREAD_KINDS.contains(&m.kind)
+                    && m.provenance.from != *agent
+                    && !m.to.starts_with('#')
+                    && from(&m.provenance)
+            })
+            .map(|(n, m)| (n, m.at_ms))
+            .collect();
+        items.sort_unstable();
+        (
+            items.len(),
+            items.last().map_or(0, |(n, _)| *n),
+            items.first().map_or(0, |(_, at)| *at),
+        )
+    }
+
     /// ADR-0147: the messages in `agent`'s inbox (ordinary and durable) above its read mark and not handed one at a time, of the kinds
     /// that count ([`UNREAD_KINDS`]) and not its own. `None` when it is not registered or nothing is unread.
     pub fn unread(&self, agent: &AgentId) -> Option<Unread> {
@@ -5578,6 +5622,39 @@ mod tests {
 
     /// ADR-0147: what counts as unread: direct messages, `#project` posts and asks above the read mark, never presence notices or the
     /// agent's own. Reading a page moves the mark past every item on it.
+    /// ADR-0167 Amendment A: of the unread items addressed to an agent, only those a sender the caller names: a local sender and one
+    /// another machine carried (`<origin>/<agent>`) are both seen with their node; a channel post and a read item never count.
+    #[test]
+    fn unread_direct_from_counts_one_senders_direct_items_above_the_read_mark() {
+        let mut m = Mesh::new(Limits::default());
+        m.join(agent("a", "p", "n"), 0);
+        m.join(agent("b", "p", "n"), 1);
+        m.join(agent("c", "p", "n"), 2);
+        m.send_message(&id("b"), "a", "one", &[], None, 10).unwrap();
+        m.send_message(&id("b"), "#p", "post", &[], None, 15)
+            .unwrap();
+        m.send_message(&id("c"), "a", "two", &[], None, 20).unwrap();
+        m.deliver_remote("n2", "lead", &id("a"), "three", &[], 30)
+            .unwrap();
+        m.send_message(&id("b"), "a", "four", &[], None, 40)
+            .unwrap();
+        let from_b = |p: &Provenance| p.node == "n" && p.from.as_str() == "b";
+        let (count, newest, oldest) = m.unread_direct_from(&id("a"), from_b);
+        assert_eq!((count, oldest), (2, 10));
+        assert_eq!(
+            newest,
+            m.unread(&id("a")).unwrap().newest,
+            "b's is the newest"
+        );
+        let carried = |p: &Provenance| p.node == "n2" && p.from.as_str() == "n2/lead";
+        assert_eq!(m.unread_direct_from(&id("a"), carried).0, 1);
+        assert_eq!(m.unread_direct_from(&id("a"), |_| false), (0, 0, 0));
+        // Read up to b's last: nothing of b's is left; an agent that is not registered has none.
+        m.mark_read_upto(&id("a"), newest);
+        assert_eq!(m.unread_direct_from(&id("a"), from_b), (0, 0, 0));
+        assert_eq!(m.unread_direct_from(&id("z"), |_| true), (0, 0, 0));
+    }
+
     #[test]
     fn unread_counts_messages_above_the_read_mark() {
         let mut m = Mesh::new(Limits::default());

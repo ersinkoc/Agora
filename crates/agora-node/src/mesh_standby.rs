@@ -11,9 +11,13 @@
 //! - `<data>/mesh-standby/results/<ID>`: the node's answer to the last request, `bound RUNHEX <ms>`, `off <ms>` or
 //!   `refused <reason> <ms>`, for the command to read.
 //!
+//! - `<data>/mesh-standby/declined`: `ID RUNHEX` lines, written only by the node (ADR-0167 Amendment A): runs the owner turned off
+//!   (`agora agent standby ID off`), which the machine's `mesh.wake_terminal` then does not cover. Kept and dropped as `bound` is.
+//!
 //! An `on` binds only a run that was already live when the owner asked (the request is not older than [`STALE`] and not older than
-//! the node's first look at that run), only a structured agent (a terminal agent keeps `inbox_wait` and the unread count, ADR-0167),
-//! and only while the node's policy `mesh.standby` allows it. Plain data and the files above; the wake itself is the notice rule's.
+//! the node's first look at that run), only a structured agent or (Amendment A) a terminal agent the node can type a notice into,
+//! and only while the node's policy `mesh.standby` allows it. Any other terminal agent keeps `inbox_wait` and the unread count. Plain
+//! data and the files above; the wake itself is the notice rule's.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -26,6 +30,7 @@ pub const DIR: &str = "mesh-standby";
 const REQUESTS: &str = "requests";
 const RESULTS: &str = "results";
 const BOUND: &str = "bound";
+const DECLINED: &str = "declined";
 /// ADR-0167 point 4: `<ID> waiting|wake|unread` for each agent of this node the broker knows, while any run is enrolled.
 const REACH: &str = "reach";
 const REQUEST_SUFFIX: &str = ".request";
@@ -47,6 +52,16 @@ pub struct Live {
     pub run: [u8; 16],
     /// A structured agent (ACP or adapter): one that can take a turn without terminal input.
     pub structured: bool,
+    /// ADR-0167 Amendment A: a terminal agent of a kind the node can type a notice into (`[mcp]`, `[[ready]]`, `[[typed]]` and an
+    /// input box).
+    pub terminal: bool,
+}
+
+impl Live {
+    /// Whether a run of this agent can be woken at all.
+    fn wakeable(self) -> bool {
+        self.structured || self.terminal
+    }
 }
 
 /// Why an `on` was not bound.
@@ -56,7 +71,8 @@ pub enum Refusal {
     Policy,
     /// No such agent runs here.
     NotRunning,
-    /// A terminal agent: it keeps `inbox_wait` and the unread count.
+    /// An agent the node cannot wake (a terminal agent of a kind without the rules to type a notice): it keeps `inbox_wait` and
+    /// the unread count.
     Unsupported,
     /// The request is older than [`STALE_MS`], or than the agent's current run.
     Stale,
@@ -213,17 +229,19 @@ pub fn read_reach(data: &Path) -> Vec<(String, String)> {
 pub struct Standby {
     dir: Option<PathBuf>,
     bound: BTreeMap<AgentId, [u8; 16]>,
+    /// ADR-0167 Amendment A: runs the owner turned off, kept from the machine's `mesh.wake_terminal`.
+    declined: BTreeMap<AgentId, [u8; 16]>,
     /// When the node first saw each live run (its clock), so a request older than the run is refused.
     first_seen: HashMap<[u8; 16], u64>,
     /// The requests folder's modification time at the last read: unchanged, it is not read again.
     requests_seen: Option<SystemTime>,
-    /// The bound file needs writing.
+    /// The bound and declined files need writing.
     dirty: bool,
     /// Bindings read from the file at the node's start, kept unseen until the node's first look at or after this time (its clock):
     /// an agent the holder kept may be taken up a moment after the first look. A binding names one run, so keeping it a while
     /// enrolls nothing else.
     loaded_until: Option<u64>,
-    /// The bindings read from the file and not yet seen running.
+    /// The bindings (and declines) read from the files and not yet seen running.
     loaded: std::collections::BTreeSet<AgentId>,
     /// What the reach file says now (empty: there is none).
     reach: BTreeMap<AgentId, &'static str>,
@@ -234,19 +252,23 @@ impl Standby {
     /// [`LOADED_GRACE_MS`] passed from the first look, or at once when its agent runs with another run.
     pub fn open(data: Option<&Path>) -> Self {
         let dir = data.map(|d| d.join(DIR));
-        let bound = dir
-            .as_ref()
-            .and_then(|d| std::fs::read_to_string(d.join(BOUND)).ok())
-            .map(|text| parse_bound(&text))
-            .unwrap_or_default();
+        let read = |name: &str| {
+            dir.as_ref()
+                .and_then(|d| std::fs::read_to_string(d.join(name)).ok())
+                .map(|text| parse_bound(&text))
+                .unwrap_or_default()
+        };
+        let bound = read(BOUND);
+        let declined = read(DECLINED);
         // The reach file of an earlier run says nothing of this one.
         if let Some(d) = &dir {
             let _ = std::fs::remove_file(d.join(REACH));
         }
         Self {
             dir,
-            loaded: bound.keys().cloned().collect(),
+            loaded: bound.keys().chain(declined.keys()).cloned().collect(),
             bound,
+            declined,
             ..Self::default()
         }
     }
@@ -299,7 +321,7 @@ impl Standby {
     /// Whether a look has anything to do: a binding to keep or drop, or a requests folder that changed since it was last read (one
     /// `stat`). When it has not, the caller need not ask the supervisor anything.
     pub fn wanted(&self) -> bool {
-        !self.bound.is_empty() || self.requests_changed().is_some()
+        !self.bound.is_empty() || !self.declined.is_empty() || self.requests_changed().is_some()
     }
 
     /// The requests folder's time, when it changed since the last read or changed only moments ago; `None` otherwise (or with no
@@ -318,6 +340,11 @@ impl Standby {
     /// Whether `id`'s run `run` is enrolled.
     pub fn enrolled(&self, id: &AgentId, run: Option<[u8; 16]>) -> bool {
         run.is_some() && self.bound.get(id).copied() == run
+    }
+
+    /// ADR-0167 Amendment A: whether the owner turned standby off for `id`'s run `run`.
+    pub fn declined(&self, id: &AgentId, run: Option<[u8; 16]>) -> bool {
+        run.is_some() && self.declined.get(id).copied() == run
     }
 
     /// The enrolled agents and their runs.
@@ -340,15 +367,15 @@ impl Standby {
         let loading = now_ms < loaded_until;
         let loaded = &mut self.loaded;
         loaded.retain(|id| loading && !live.contains_key(id));
-        let before = self.bound.len();
-        self.bound.retain(|id, run| {
-            allowed
-                && match live.get(id) {
-                    Some(l) => l.run == *run && l.structured,
-                    None => loaded.contains(id),
-                }
-        });
-        self.dirty |= self.bound.len() != before;
+        let before = (self.bound.len(), self.declined.len());
+        let keep = |id: &AgentId, run: &[u8; 16]| match live.get(id) {
+            Some(l) => l.run == *run && l.wakeable(),
+            None => loaded.contains(id),
+        };
+        self.bound.retain(|id, run| allowed && keep(id, run));
+        // A decline outlives `mesh.standby = off`: it only ever narrows.
+        self.declined.retain(|id, run| keep(id, run));
+        self.dirty |= (self.bound.len(), self.declined.len()) != before;
         let requests = self.read_requests();
         let mut done = Vec::with_capacity(requests.len());
         for (id, request) in requests {
@@ -375,6 +402,12 @@ impl Standby {
             None => return Outcome::Refused(Refusal::Unreadable),
             Some(Request::Off(_)) => {
                 self.dirty |= self.bound.remove(id).is_some();
+                // Amendment A: the live run is kept from the machine's line too, until it ends or the owner turns it on again.
+                if let Some(l) = live.get(id).filter(|l| l.wakeable()) {
+                    if self.declined.insert(id.clone(), l.run) != Some(l.run) {
+                        self.dirty = true;
+                    }
+                }
                 return Outcome::Off;
             }
             Some(Request::On(at)) => at,
@@ -385,7 +418,7 @@ impl Standby {
         let Some(l) = live.get(id) else {
             return Outcome::Refused(Refusal::NotRunning);
         };
-        if !l.structured {
+        if !l.wakeable() {
             return Outcome::Refused(Refusal::Unsupported);
         }
         let first = self.first_seen.get(&l.run).copied().unwrap_or(now_ms);
@@ -395,6 +428,7 @@ impl Standby {
         if self.bound.insert(id.clone(), l.run) != Some(l.run) {
             self.dirty = true;
         }
+        self.dirty |= self.declined.remove(id).is_some();
         Outcome::Bound(l.run)
     }
 
@@ -453,14 +487,26 @@ impl Standby {
         let Some(dir) = &self.dir else {
             return;
         };
-        let text: String = self
-            .bound
-            .iter()
-            .map(|(id, run)| format!("{} {}\n", id.as_str(), hex(run)))
-            .collect();
-        if agora_platform::ensure_private_dir(dir).is_err()
-            || agora_platform::write_private(&dir.join(BOUND), text.as_bytes()).is_err()
-        {
+        let text = |m: &BTreeMap<AgentId, [u8; 16]>| -> String {
+            m.iter()
+                .map(|(id, run)| format!("{} {}\n", id.as_str(), hex(run)))
+                .collect()
+        };
+        if agora_platform::ensure_private_dir(dir).is_err() {
+            // Tried again at the next look.
+            self.dirty = true;
+            return;
+        }
+        let bound_written =
+            agora_platform::write_private(&dir.join(BOUND), text(&self.bound).as_bytes()).is_ok();
+        let declined = dir.join(DECLINED);
+        // No declined run: no file.
+        let declined_written = if self.declined.is_empty() {
+            std::fs::remove_file(&declined).is_ok() || !declined.exists()
+        } else {
+            agora_platform::write_private(&declined, text(&self.declined).as_bytes()).is_ok()
+        };
+        if !(bound_written && declined_written) {
             // Tried again at the next look.
             self.dirty = true;
         }
@@ -510,6 +556,7 @@ mod tests {
                     Live {
                         run: *run,
                         structured: *structured,
+                        terminal: false,
                     },
                 )
             })
@@ -573,6 +620,55 @@ mod tests {
         let _ = Standby::open(Some(&tmp));
         assert!(read_reach(&tmp).is_empty());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// ADR-0167 Amendment A: a terminal agent the node can type a notice into is bound like a structured one; the owner's `off`
+    /// for a live run declines it (the machine's line then does not cover it) until an `on`, and the decline ends with its run and
+    /// is read back at the node's next start. One that cannot be woken is not declined either.
+    #[test]
+    fn a_terminal_run_is_bound_and_an_off_declines_the_run_until_it_ends() {
+        let dir = std::env::temp_dir().join(format!("standby-declined-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        prepare(&dir).unwrap();
+        let mut s = Standby::open(Some(&dir));
+        let mut l = live(&[("agent-1", RUN, false), ("agent-2", OTHER, false)]);
+        l.get_mut(&id("agent-1")).unwrap().terminal = true;
+        s.look(true, &l, 1_000);
+        assert_eq!(
+            s.decide(true, &l, &id("agent-1"), Some(Request::On(1_000)), 1_500),
+            Outcome::Bound(RUN)
+        );
+        assert!(s.enrolled(&id("agent-1"), Some(RUN)));
+        assert_eq!(
+            s.decide(true, &l, &id("agent-1"), Some(Request::Off(1_600)), 1_600),
+            Outcome::Off
+        );
+        assert!(!s.enrolled(&id("agent-1"), Some(RUN)));
+        assert!(s.declined(&id("agent-1"), Some(RUN)));
+        assert!(!s.declined(&id("agent-1"), Some(OTHER)));
+        // An agent that cannot be woken: off as before, nothing declined.
+        s.decide(true, &l, &id("agent-2"), Some(Request::Off(1_600)), 1_600);
+        assert!(!s.declined(&id("agent-2"), Some(OTHER)));
+        s.look(true, &l, 1_700);
+        assert_eq!(
+            std::fs::read_to_string(dir.join(DIR).join(DECLINED)).unwrap(),
+            format!("agent-1 {}\n", hex(&RUN))
+        );
+        // Kept through a restart and through `mesh.standby = off` (a decline only narrows).
+        let mut s = Standby::open(Some(&dir));
+        s.look(false, &l, 2_000);
+        assert!(s.declined(&id("agent-1"), Some(RUN)));
+        // An `on` takes it back.
+        s.decide(true, &l, &id("agent-1"), Some(Request::On(2_100)), 2_100);
+        assert!(!s.declined(&id("agent-1"), Some(RUN)));
+        s.decide(true, &l, &id("agent-1"), Some(Request::Off(2_200)), 2_200);
+        // Its run ends: the decline goes, and so does the file.
+        let mut ended = l.clone();
+        ended.get_mut(&id("agent-1")).unwrap().run = OTHER;
+        s.look(true, &ended, 40_000);
+        assert!(!s.declined(&id("agent-1"), Some(RUN)));
+        assert!(!dir.join(DIR).join(DECLINED).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

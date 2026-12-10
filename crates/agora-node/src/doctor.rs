@@ -637,7 +637,9 @@ fn now_ms() -> u64 {
 /// - `mesh-tell-idle` (detail: `on`, `off`, or the kinds it is limited to; ADR-0147): whether an agent between turns is told when mesh
 ///   messages wait for it, which types the node's fixed notice into it.
 /// - `mesh-standby-off`, `mesh-standby-none` or `mesh-standby` (detail: the enrolled agents; ADR-0167), and `mesh-standby-budget` (a
-///   warning; detail: the agents whose standby wakes stopped at the hour's budget, arg `limit`).
+///   warning; detail: the agents whose standby wakes stopped at the hour's budget, arg `limit`). With standby allowed,
+///   `mesh-wake-terminal-off`, `-leader` or `-any` (ADR-0167 Amendment A): which terminal agents are woken without a per-run
+///   enrollment.
 /// - `signed-commands-misspelled` (a warning; detail: the key as written): a line the node did not understand whose key reads as `signed_commands`
 ///   misspelled (`signed_command`, `Signed_Commands`, `signed-commands`); as written it gates nothing.
 /// - `policy-problems` (detail: how many lines the node did not understand; any of them forbids skipping permissions).
@@ -760,6 +762,16 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
         } else {
             out.push(check("mesh-standby", Status::Ok, enrolled.join(", ")));
         }
+        // ADR-0167 Amendment A: whether this machine's terminal agents are woken without a per-run enrollment.
+        out.push(check(
+            match policy.wake_terminal {
+                crate::mesh_notice::WakeTerminal::Off => "mesh-wake-terminal-off",
+                crate::mesh_notice::WakeTerminal::Leader => "mesh-wake-terminal-leader",
+                crate::mesh_notice::WakeTerminal::Any => "mesh-wake-terminal-any",
+            },
+            Status::Ok,
+            String::new(),
+        ));
         // Runs whose standby wakes stopped at the hour's budget (two agents answering each other, say): nothing wakes them until it rolls.
         let held = crate::mesh_notice::over_budget(data_dir, now_ms);
         if !held.is_empty() {
@@ -2507,6 +2519,38 @@ mod tests {
                 "{policy}"
             );
         }
+    }
+
+    /// ADR-0167 Amendment A: the doctor says which terminal agents are woken without a per-run enrollment: by the leader's messages
+    /// by default, any, or none (a typo too); nothing while `mesh.standby` is off, whose own line says so.
+    #[test]
+    fn the_wake_of_terminal_agents_is_shown_while_standby_is_allowed() {
+        for (name, policy, id) in [
+            ("wake-default", "", "mesh-wake-terminal-leader"),
+            (
+                "wake-any",
+                "mesh.wake_terminal = any\n",
+                "mesh-wake-terminal-any",
+            ),
+            (
+                "wake-off",
+                "mesh.wake_terminal = off\n",
+                "mesh-wake-terminal-off",
+            ),
+            (
+                "wake-typo",
+                "mesh.wake_terminal = all\n",
+                "mesh-wake-terminal-off",
+            ),
+        ] {
+            let c = authority_of(name, policy, "");
+            assert_eq!(find(&c, id).len(), 1, "{policy}: {c:?}");
+        }
+        let c = authority_of("wake-standby-off", "mesh.standby = off\n", "");
+        assert!(
+            c.iter().all(|c| !c.id.starts_with("mesh-wake-terminal")),
+            "{c:?}"
+        );
     }
 
     #[test]

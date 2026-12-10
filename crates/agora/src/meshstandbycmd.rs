@@ -200,6 +200,7 @@ mod tests {
                         Live {
                             run: [1; 16],
                             structured: true,
+                            terminal: false,
                         },
                     ),
                     (
@@ -207,6 +208,8 @@ mod tests {
                         Live {
                             run: [2; 16],
                             structured: false,
+                            // A terminal agent Agora cannot type its note into.
+                            terminal: false,
                         },
                     ),
                 ]

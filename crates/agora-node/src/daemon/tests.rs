@@ -1313,6 +1313,23 @@ mod announce_tests {
         assert!(!reg("mesh.standby = off\n").mesh_standby);
         let standby_typo = reg("mesh.standby = onn\n");
         assert!(!standby_typo.mesh_standby && !standby_typo.problems.is_empty());
+        // ADR-0167 Amendment A: `mesh.wake_terminal` is `leader` unless it says off or any; a word it does not know turns it off and
+        // is a problem.
+        use crate::mesh_notice::WakeTerminal;
+        assert_eq!(
+            read_policy(&dir.join("absent")).wake_terminal,
+            WakeTerminal::Leader
+        );
+        assert_eq!(
+            reg("mesh.wake_terminal = off\n").wake_terminal,
+            WakeTerminal::Off
+        );
+        assert_eq!(
+            reg("mesh.wake_terminal = \"any\"\n").wake_terminal,
+            WakeTerminal::Any
+        );
+        let wake_typo = reg("mesh.wake_terminal = on\n");
+        assert!(wake_typo.wake_terminal == WakeTerminal::Off && !wake_typo.problems.is_empty());
         let fleet_typo = reg("mesh.fleet = flase\n");
         assert!(!fleet_typo.mesh_fleet && fleet_typo.problems.is_empty());
         assert!(reg("agents.registry = off\n").registry.off);
@@ -1394,6 +1411,8 @@ mod announce_tests {
         );
         // ...and no agent starts (ADR-0047 decision 1); one that got past would be held to the strictest level, never to none.
         assert!(p.sandbox.is_unreadable());
+        // ...and no terminal agent is woken by the machine's line (ADR-0167 Amendment A).
+        assert_eq!(p.wake_terminal, crate::mesh_notice::WakeTerminal::Off);
         assert_eq!(
             p.sandbox.for_agent("p", "k").level,
             crate::sandbox::Level::WorktreeOffline
@@ -2312,8 +2331,9 @@ mod inside_tests {
     }
 }
 
-/// ADR-0167 (review of t-5711 S3a): the notice look runs every second on every node. With `mesh.tell_idle` off (the default) and no
-/// standby binding or request, it never takes the supervisor's lock, which the input path shares; a request makes it look.
+/// ADR-0167 (review of t-5711 S3a): the notice look runs every second on every node. With `mesh.tell_idle` off (the default), no
+/// standby binding or request and (Amendment A) nothing the machine's `mesh.wake_terminal` could wake, it never takes the supervisor's
+/// lock, which the input path shares; a request makes it look.
 #[allow(clippy::unwrap_used)]
 mod standby_look_tests {
     use std::sync::{mpsc, Arc, Mutex};
@@ -2341,6 +2361,10 @@ mod standby_look_tests {
         let data = dir.join("data");
         prepare(&data).unwrap();
         mesh.notices().set_standby(true, Some(&data));
+        // ADR-0167 Amendment A: the machine's line on (the policy's default): with no unread item addressed to a running agent and
+        // no new run it asks the broker only.
+        mesh.notices()
+            .set_wake_terminal(crate::mesh_notice::WakeTerminal::Leader);
         let sup = Arc::new(Mutex::new(Supervisor::new(SupervisorConfig {
             node: agora_core::NodeId::new("n1"),
             restart: RestartPolicy::default(),

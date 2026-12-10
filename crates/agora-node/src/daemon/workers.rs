@@ -631,29 +631,44 @@ pub(super) fn look_for_notices(
         views.iter().filter(|v| v.running).filter_map(|v| v.run_id),
         now_ms(),
     );
-    // The cheap question first: with the notices off (the default) and no standby binding or new request, the supervisor (whose lock
-    // the input path shares) is not asked anything.
-    if !tell && !notices.standby_wanted() {
+    let running: Vec<&crate::supervisor::AgentView> = views.iter().filter(|v| v.running).collect();
+    // ADR-0167 Amendment A: the machine's `mesh.wake_terminal`. Its cheap question asks the broker only: with no unread item addressed
+    // to any running agent, and no new or ended run since the last full look (the reach the window shows), it has nothing to do.
+    let wake = notices.wake_terminal();
+    let machine_wants = wake != crate::mesh_notice::WakeTerminal::Off && {
+        let ids: Vec<AgentId> = running.iter().map(|v| v.id.clone()).collect();
+        notices.runs_changed(running.iter().map(|v| (v.id.clone(), v.run_id)))
+            || mesh.any_direct_unread(&ids)
+    };
+    // The cheap question first: with the notices off (the default), no standby binding or new request and nothing for the machine's
+    // line, the supervisor (whose lock the input path shares) is not asked anything.
+    if !tell && !notices.standby_wanted() && !machine_wants {
         return;
     }
-    let running: Vec<&crate::supervisor::AgentView> = views.iter().filter(|v| v.running).collect();
     let routes: Vec<_> = {
         let s = sup.lock().unwrap_or_else(|e| e.into_inner());
         running
             .iter()
-            .map(|v| (s.notice_route(&v.id), s.first_prompt_entered(&v.id)))
+            .map(|v| {
+                (
+                    s.notice_route(&v.id),
+                    s.first_prompt_entered(&v.id),
+                    s.terminal_last_input(&v.id),
+                )
+            })
             .collect()
     };
     // ADR-0167: the owner's standby requests are taken up, and bindings of runs that ended dropped, whatever `mesh.tell_idle` says.
     let live: std::collections::BTreeMap<AgentId, crate::mesh_standby::Live> = running
         .iter()
         .zip(&routes)
-        .filter_map(|(v, (route, _))| {
+        .filter_map(|(v, (route, _, _))| {
             Some((
                 v.id.clone(),
                 crate::mesh_standby::Live {
                     run: v.run_id?,
                     structured: matches!(route, Some((crate::mesh_notice::Route::Structured, _))),
+                    terminal: matches!(route, Some((crate::mesh_notice::Route::Terminal, _))),
                 },
             ))
         })
@@ -661,12 +676,27 @@ pub(super) fn look_for_notices(
     for (id, outcome) in notices.standby_look(&live, now_ms()) {
         crate::log_line!("mesh standby: {} {}", id.as_str(), outcome.words());
     }
+    // Amendment A: the terminal runs the machine's line covers now (not declined by the owner).
+    let covered: std::collections::BTreeSet<AgentId> =
+        if wake == crate::mesh_notice::WakeTerminal::Off {
+            std::collections::BTreeSet::new()
+        } else {
+            running
+                .iter()
+                .zip(&routes)
+                .filter(|(v, (route, _, _))| {
+                    matches!(route, Some((crate::mesh_notice::Route::Terminal, _)))
+                        && !notices.standby_declined(&v.id, v.run_id)
+                })
+                .map(|(v, _)| v.id.clone())
+                .collect()
+        };
     // ADR-0167 point 4: the broker says how each agent is reached (`agents_list`, `workspace_status`), and while any run is enrolled
-    // the owner's reach file and the log say it too.
-    if let Some(enrolled) = notices.standby_changed() {
+    // (or covered by the machine's line) the owner's reach file and the log say it too.
+    if let Some(enrolled) = notices.standby_changed(&covered) {
         mesh.set_standby(enrolled);
     }
-    let reach = if notices.standby_any() {
+    let reach = if notices.standby_any() || !covered.is_empty() {
         let ids: Vec<AgentId> = running.iter().map(|v| v.id.clone()).collect();
         mesh.reach_of(&ids)
     } else {
@@ -675,19 +705,44 @@ pub(super) fn look_for_notices(
     for (id, word) in notices.standby_reach(reach) {
         crate::log_line!("mesh standby: {} reach {word}", id.as_str());
     }
-    // ADR-0167: a run enrolled in standby is looked at whatever `mesh.tell_idle` says.
-    if !(tell || notices.standby_any()) || running.is_empty() {
+    // ADR-0167: a run enrolled in standby (or, Amendment A, covered by the machine's line) is looked at whatever `mesh.tell_idle`
+    // says.
+    if !(tell || notices.standby_any() || !covered.is_empty()) || running.is_empty() {
         return;
     }
     let now = Instant::now();
     let ids: Vec<AgentId> = running.iter().map(|v| v.id.clone()).collect();
-    let facts = mesh.unread_of(&ids);
+    let mut facts = mesh.unread_of(&ids);
+    // Amendment A, `leader`: a run the machine's line covers (and the owner did not enroll) is woken only for its project's leader's
+    // items. The leader is read before the broker's lock is taken again.
+    if wake == crate::mesh_notice::WakeTerminal::Leader {
+        let only_line: Vec<usize> = running
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| covered.contains(&v.id) && !notices.standby_enrolled(&v.id, v.run_id))
+            .map(|(i, _)| i)
+            .collect();
+        if !only_line.is_empty() {
+            let asked: Vec<AgentId> = only_line.iter().map(|&i| running[i].id.clone()).collect();
+            let leaders = mesh.leaders_of(&asked);
+            for (&i, leader) in only_line.iter().zip(leaders) {
+                if let Some((_, Some(u))) = facts.get_mut(i) {
+                    let (direct, newest, oldest) = leader
+                        .as_ref()
+                        .map_or((0, 0, 0), |l| mesh.unread_from_leader(&running[i].id, l));
+                    u.direct = direct;
+                    u.direct_newest = newest;
+                    u.direct_oldest_at_ms = oldest;
+                }
+            }
+        }
+    }
     let seen: Vec<crate::mesh_notice::Seen> = running
         .iter()
         .zip(routes)
         .zip(facts)
         .map(
-            |((v, (route, entered)), (waiting, unread))| crate::mesh_notice::Seen {
+            |((v, (route, entered, input_at)), (waiting, unread))| crate::mesh_notice::Seen {
                 id: v.id.clone(),
                 run: v.run_id,
                 kind: v.kind.clone(),
@@ -703,6 +758,8 @@ pub(super) fn look_for_notices(
                 helper: v.parent.is_some() || mesh.dispatches().runs_dispatched(&v.id),
                 turned: entered,
                 enrolled: notices.standby_enrolled(&v.id, v.run_id),
+                machine: covered.contains(&v.id),
+                input_at,
             },
         )
         .collect();

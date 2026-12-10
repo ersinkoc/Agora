@@ -444,6 +444,15 @@ impl Supervisor {
         Some((state, detects))
     }
 
+    /// ADR-0167 Amendment A: when input last reached `id`'s terminal (`None`: no terminal agent, or no input since the node took
+    /// it up).
+    pub(crate) fn terminal_last_input(&self, id: &AgentId) -> Option<std::time::Instant> {
+        self.agents
+            .get(id)
+            .and_then(|e| e.terminal.as_ref())
+            .and_then(|t| t.last_input())
+    }
+
     pub(crate) fn live_run_id(&self, id: &AgentId) -> Option<[u8; 16]> {
         self.agents
             .get(id)

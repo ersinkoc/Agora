@@ -81,7 +81,8 @@ opened.
    direct item arrives. A window does not tell the node which pane has focus; that signal would be a schema step.
 6. **Bounds.** Unchanged from decision 3: a 20 s grace that coalesces items, one try in flight and at most one a minute, 20 wakes a
    run an hour (`skipped reason=budget`, `agora doctor`), a consent re-check under the supervisor lock right before the notice is
-   typed (the policy line read again; `skipped reason=consent`), and read marks never moved by the node.
+   typed (the run's enrollment, or the machine's line as the node holds it and the run not declined; `skipped reason=consent`; the
+   node reads its policy when it starts, as for every line), and read marks never moved by the node.
 
 **Status and audit.** Decision 4's report says which route a run has: `inbox_wait`, a wake (per run or by the machine line), or only
 the unread count. `agora doctor` names the machine line's value. Every try is on the existing audit line.

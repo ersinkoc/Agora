@@ -119,6 +119,7 @@ impl Node {
         mesh.set_take_next_allowed(policy.take_next);
         // ADR-0147: whether idle agents here are told of waiting messages, and the record of each notice.
         mesh.notices().set_policy(policy.tell_idle.clone());
+        mesh.notices().set_wake_terminal(policy.wake_terminal);
         mesh.notices().set_audit_dir(&cfg.data_dir);
         // ADR-0167: whether the owner may enroll agents here in standby, and where the requests and bound runs are kept.
         mesh.notices()
