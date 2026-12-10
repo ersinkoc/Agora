@@ -178,6 +178,7 @@ mod tests {
 
     /// A repository with one commit; returns (folder, its common Git folder, the commit's id).
     fn repo(tag: &str) -> (PathBuf, PathBuf, String) {
+        crate::git::test_slots::enter();
         let dir = std::env::temp_dir().join(format!("agora-pref-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

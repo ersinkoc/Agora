@@ -12,6 +12,8 @@ use agora_core::{ProjectId, Worktree, WorktreeError};
 mod checkpoint_fetch;
 mod private_ref;
 mod ref_paths;
+#[cfg(test)]
+mod test_slots;
 pub mod trusted_alternates;
 mod utf16;
 
@@ -3144,6 +3146,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
 
         /// A temporary repository on `main` with no commit yet.
         fn unborn() -> Self {
+            super::test_slots::enter();
             static N: AtomicU32 = AtomicU32::new(0);
             let dir = std::env::temp_dir().join(format!(
                 "agora-git-{}-{}",
@@ -4174,6 +4177,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
 
     #[test]
     fn new_file_diffs_match_git() {
+        super::test_slots::enter();
         let d = std::env::temp_dir().join(format!("agora-newfile-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).expect("dir");

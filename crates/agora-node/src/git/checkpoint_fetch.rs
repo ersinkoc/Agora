@@ -608,6 +608,7 @@ mod tests {
     /// A remote (`up`, with a branch `feat` the clone has not fetched yet) and its clone (`down`, with `origin` its only remote). The
     /// branch's tip, which the clone lacks.
     fn remote_and_clone(name: &str) -> (std::path::PathBuf, String) {
+        crate::git::test_slots::enter();
         let root = std::env::temp_dir().join(format!("agora-cpf-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -1707,6 +1708,13 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
     fn window_control(down: &Path, file: &str, config: &str, url: &str) {
         let before = window_append(down, file, config);
         let mut control = Command::new("git");
+        // The loopback fixture CA has no revocation service. Use Git for Windows' bundled OpenSSL
+        // backend for this control so Schannel's revocation lookup cannot mask the CA assertion.
+        if url.starts_with("https://")
+            && agora_platform::platform_key().is_some_and(|key| key.starts_with("windows-"))
+        {
+            control.args(["-c", "http.sslBackend=openssl"]);
+        }
         control.arg("-C").arg(down).args(["ls-remote", url]);
         let _ = away_from_the_person(&mut control).output().unwrap();
         window_restore(down, before);
