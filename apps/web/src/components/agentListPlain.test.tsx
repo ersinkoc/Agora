@@ -119,12 +119,16 @@ describe("a group's head", () => {
 });
 
 describe("a card's second line is one plain fact", () => {
-  it('is the state and for how long, or what it does; branch, machine, model, the shared folder and ±N are in the tooltip only', () => {
+  it('shows model/kind on line two (while needs-you keeps its ask), moves doing, branch, machine, shared folder and ±N to the tooltip, and keeps state words for screen readers', () => {
     render(true);
-    expect(seen(lineTwo('laptop/a3'))).toMatch(/^Idle · \d+ sec$/);
-    expect(seen(lineTwo('laptop/a2'))).toBe('Write the release notes');
+    expect(seen(lineTwo('laptop/a3'))).toBe('Shell');
+    expect(lineTwo('laptop/a3').querySelector('[data-agent-state-words]')?.textContent).toMatch(/^Idle · \d+ sec$/);
+    expect(lineTwo('laptop/a3').querySelector('[data-agent-state-words]')?.className).toContain('sr-only');
+    expect(seen(lineTwo('laptop/a2'))).toBe('Codex');
+    expect(row('laptop/a2').title).toContain('Write the release notes');
     expect(lineTwo('laptop/a2').querySelector('[data-agent-state-words]')?.className).toContain('sr-only');
-    expect(seen(lineTwo('laptop/a1'))).toBe('Working');
+    expect(seen(lineTwo('laptop/a1'))).toBe('Claude');
+    expect(lineTwo('laptop/a1').querySelector('[data-agent-state-words]')?.textContent).toBe('Working');
     for (const id of ['laptop/a1', 'laptop/a2', 'laptop/a3']) {
       const facts = lineTwo(id);
       for (const gone of ['[data-agent-branch]', '[data-agent-machine]', '[data-model-words]', '[data-shared-mark]', '[data-files-changed]']) expect(facts.querySelector(gone)).toBeNull();
