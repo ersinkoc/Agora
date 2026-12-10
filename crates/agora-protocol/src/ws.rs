@@ -232,6 +232,16 @@ where
         let bytes = frame
             .encode(DEFAULT_MAX_PAYLOAD)
             .map_err(|_| TransportError::BadFrame)?;
+        self.send_bytes(bytes).await
+    }
+
+    /// Sends a frame that [`Frame::encode`] already made, so one encoding can go to many connections (t-5298: a hub's board refresh,
+    /// 114–256 KiB, was encoded again for each window). The bytes are taken as they are: only a caller that encoded them sends them.
+    pub async fn send_encoded(&mut self, frame: &[u8]) -> Result<(), TransportError> {
+        self.send_bytes(frame.to_vec()).await
+    }
+
+    async fn send_bytes(&mut self, bytes: Vec<u8>) -> Result<(), TransportError> {
         if self.corked {
             // Waits only when the write buffer is full: then what it holds is written first (the peer's pace still holds back).
             self.corked_bytes += bytes.len();

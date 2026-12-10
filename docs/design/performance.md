@@ -372,7 +372,7 @@ The legacy rows' extra over modern at 50 windows:
   `BTreeMap`/`BTreeSet`. Measured with a counting allocator over the same std types and the rows' ids: **53.5 bytes per card** requested,
   before malloc's rounding. That is 0.21 MiB per window at 4,095 cards, and 10.5 MiB for 50 windows: about a fifth of the extra.
 - **The once-a-second refresh, copied per window.** The refresh is built once and shared (`Hub::keep_legacy_refresh`), but each window
-  sends `refresh.snapshot.clone()`. The snapshot was 114 KiB at 2,000 cards and 237–256 KiB at 4,095, and a legacy window got 15–18 of
+  sent `refresh.snapshot.clone()` (since t-5298 it sends the refresh's one encoded frame; [below](#a-refresh-encoded-once-for-every-window-t-5298-2026-12-10)). The snapshot was 114 KiB at 2,000 cards and 237–256 KiB at 4,095, and a legacy window got 15–18 of
   them during the load. That is 5.6 and 12 MiB of copies per round of 50 windows; they are freed, but the peak stays in the process.
 - **The rest is not attributed**: about 30–40 MiB at 4,095 cards. It is probably send queues of windows behind on those snapshots,
   and the allocator's fragmentation. The two measured parts are bounded per window and per card. Nothing grew after the load.
@@ -543,6 +543,42 @@ Tests:
 - Below the commits' bound a commit does not checkpoint, and a stop empties the log.
 - The thread checkpoints on its own.
 - An export, a backup and a standby's snapshot taken with the events only in the log hold all of them.
+
+### A refresh encoded once for every window (t-5298, 2026-12-10)
+
+**What changed.** A legacy window's once-a-second refresh (`LegacyRefresh`, shared through `Hub::keep_legacy_refresh`) now holds the
+snapshot as the frame every window sends, encoded once (`frame`; `None` past a frame's limit, which ends the window as an unsendable
+frame did). Each window sends those bytes with `Conn::send_encoded`. Before, each window cloned the 114–256 KiB snapshot, built a
+`Frame` of it and encoded that again. One copy per window is left, and it is not the hub's to remove: tungstenite 0.24's
+`Message::Binary` owns its `Vec<u8>`, and tungstenite copies the payload again into each connection's write buffer. The test
+`windows_sent_one_refresh_send_one_encoding_of_it` checks that two windows of one refresh send the same allocation (`Arc::ptr_eq`, the
+same bytes), which decode to the snapshot.
+
+**Measured** (gmktec, `perf-hub-fanout.mjs` rows 2, 4 and 6 with `AGORA_FANOUT_LEGACY_HALF=1`: 50 windows, the odd 25 legacy; release
+`agora` of `a487b0b2c` before and the same with the change after; 13 runs in turns). gmktec was not quiet: other work came in bursts.
+Only rows where the cores outside the run were under 15 % busy are counted: 4 runs before, and 2–3 after, by row. Load 4–13.
+
+| Row | Build | Hub peak RSS | Hub CPU | Catch-up p50 / p95, modern windows | The same, legacy windows | Drops |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2: 2,000 cards, 50 ms | before | 68.5–73.5 MiB | 7.9–8.1 s | 31.7–32.3 / 59.3–60.8 ms | 31.9–32.7 / 60.4–62.1 ms | 0 |
+| | after | 69.4–71.9 MiB | 8.3 s | 32.6–32.9 / 58.6–60.9 ms | 33.0–33.3 / 58.8–60.8 ms | 0 |
+| 4: 4,095 cards, 10 ms | before | 113–125 MiB | 9.2–9.5 s | 17.9–18.1 / 40.7–43.6 ms | 18.2–18.7 / 46.2–47.9 ms | 0 |
+| | after | 118–126 MiB | 9.3–9.5 s | 17.5–18.1 / 39.7–42.8 ms | 18.0–18.6 / 45.4–48.7 ms | 0 |
+| 6: 100 nodes, raw, 10 ms | before | 97–104 MiB | 11.0–11.5 s | — | — | 0 |
+| | after | 99–101 MiB | 10.9–11.3 s | — | — | 0 |
+
+Every counted run applied 5,183–5,194 events/s of the 5,199 offered, and every window ended on the same board. A legacy window got 14
+snapshots in each row.
+
+**No change outside the noise**, in memory, CPU or delay. The copies were freed at once, so they never set the peak, and
+copying and encoding 6 MB a second (25 windows × 237 KiB) is a few milliseconds of a core. The legacy windows' p95 stays 4–6 ms
+above the modern ones' in row 4. That tail is what each window is sent, not how it is built: every legacy window still gets the
+whole board, encrypted and written for it alone. The lever is still the one in `follow-ups.md`: legacy windows going away.
+
+Runs at load 13–19, when the other cores were 55–88 % busy, put either build's p95 at 93–552 ms. Those runs are not counted.
+
+`perf-hub-fanout.mjs`: `AGORA_FANOUT_LEGACY_HALF=1` subscribes every odd window as a legacy one, and reports their delays apart as
+`legacyHalf`.
 
 ### Measured on macOS and Windows (2026-11-25, `0b7295d1`)
 

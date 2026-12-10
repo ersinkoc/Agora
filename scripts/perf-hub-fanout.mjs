@@ -18,7 +18,8 @@
 // t-5189: AGORA_FANOUT_SECONDS offers the rate for that long instead (a soak); AGORA_FANOUT_TIMELINE_S (default 10) is how often the
 // hub's RSS, drops, WAL frames and file sizes are sampled during the load, and the span of each catch-up bucket; AGORA_FANOUT_SLOW
 // windows (the first ones) read at most AGORA_FANOUT_SLOW_KIBPS (default 256) KiB/s, their socket paused in between, and are
-// reported apart.
+// reported apart. t-5298: AGORA_FANOUT_LEGACY_HALF=1 subscribes every odd window as a legacy one (no `local_review_boards`) and reports
+// their delays apart (`legacyHalf`).
 
 import { spawn, execFileSync } from 'node:child_process';
 import { X509Certificate, createHash, randomBytes } from 'node:crypto';
@@ -48,6 +49,9 @@ const OFFERED = SECONDS > 0 ? RATE * SECONDS : Number(process.env.AGORA_FANOUT_O
 const TIMELINE_MS = Number(process.env.AGORA_FANOUT_TIMELINE_S ?? 10) * 1000;
 const SLOW = Number(process.env.AGORA_FANOUT_SLOW ?? 0);
 const SLOW_KIBPS = Number(process.env.AGORA_FANOUT_SLOW_KIBPS ?? 256);
+// t-5298: with AGORA_FANOUT_LEGACY_HALF=1, every odd window subscribes as a legacy one (no `local_review_boards`); a raw row's still
+// reads positions only. Their delays are reported apart.
+const LEGACY_HALF = process.env.AGORA_FANOUT_LEGACY_HALF === '1';
 // The rows use 50; AGORA_FANOUT_WINDOWS (0 to 50) is for telling the hub's ingest apart from its delivery.
 const WINDOWS = Number(process.env.AGORA_FANOUT_WINDOWS ?? 50);
 const READER_PROCESSES = 10;
@@ -470,13 +474,13 @@ function addDelay(acc, kind, bucket, d) {
   const bin = delayBin(d);
   acc[kind][bin] = (acc[kind][bin] ?? 0) + 1;
   acc.max[kind] = Math.max(acc.max[kind] ?? -Infinity, d);
-  const into = (acc.buckets[bucket] ??= { normal: {}, slow: {} })[kind];
+  const into = (acc.buckets[bucket] ??= { normal: {}, slow: {}, legacy: {} })[kind];
   into[bin] = (into[bin] ?? 0) + 1;
 }
 
 // Each batch's delay to the first moment the window showed it (or a later batch), from when the producer sent it.
 function foldDelays(acc, w, sentAt, start, bucketMs) {
-  const kind = w.slow ? 'slow' : 'normal';
+  const kind = w.slow ? 'slow' : w.half ? 'legacy' : 'normal';
   let k = 0;
   for (let b = 1; b <= sentAt.length; b++) {
     while (k < w.tb.length && w.tb[k] < b) k++;
@@ -528,13 +532,13 @@ function rawPos(payload) {
   return getVarint(payload, { pos: 1 });
 }
 
-function subscribeFrame(mode, afterPos) {
-  return v1.Subscribe.encode({ ...(afterPos !== undefined ? { afterPos } : {}), localReviewBoards: mode !== 'legacy' }).finish();
+function subscribeFrame(mode, afterPos, legacySub = mode === 'legacy') {
+  return v1.Subscribe.encode({ ...(afterPos !== undefined ? { afterPos } : {}), localReviewBoards: !legacySub }).finish();
 }
 
-async function openWindow({ port, ca, token }, mode, afterPos) {
+async function openWindow({ port, ca, token }, mode, afterPos, legacySub) {
   const ws = await wsConnect({ port, ca, protocols: ['agora.v1', `agora.bearer.${token}`] });
-  ws.frame(STREAM_EVENTS, EVENTS.SUBSCRIBE, subscribeFrame(mode, afterPos));
+  ws.frame(STREAM_EVENTS, EVENTS.SUBSCRIBE, subscribeFrame(mode, afterPos, legacySub));
   return ws;
 }
 
@@ -604,8 +608,10 @@ async function readers(config) {
   const { hub, mode, indices, cards, slow, slowBytesPerSecond } = config;
   const windows = [];
   await Promise.all(indices.map(async (index) => {
-    const w = windowState(index, mode);
-    const ws = await openWindow(hub, mode);
+    const half = LEGACY_HALF && index % 2 === 1;
+    const w = windowState(index, half && mode === 'modern' ? 'legacy' : mode);
+    w.half = half;
+    const ws = await openWindow(hub, w.mode, undefined, half || w.mode === 'legacy');
     w.slow = slow.includes(index);
     if (w.slow) throttle(ws.socket, slowBytesPerSecond);
     follow(w, ws);
@@ -632,7 +638,7 @@ async function readers(config) {
   await tell({ type: 'ready', short: short.map((w) => [w.index, w.cards.size]) });
 
   const final = await new Promise((r) => process.once('message', r));
-  const delays = { normal: {}, slow: {}, max: { normal: null, slow: null }, buckets: {} };
+  const delays = { normal: {}, slow: {}, legacy: {}, max: { normal: null, slow: null, legacy: null }, buckets: {} };
   for (const w of windows) foldDelays(delays, w, final.sentAt, final.start, final.bucketMs);
   // Windows still open: wait until they reach the final position.
   const reach = async (w, end) => {
@@ -640,7 +646,7 @@ async function readers(config) {
     return w.pos >= final.pos;
   };
   const results = await Promise.all(windows.map(async (w) => {
-    const out = { index: w.index, slow: w.slow, frames: w.frames, bytes: w.bytes, snapshots: w.snapshots, largestSnapshot: w.largestSnapshot, closed: w.closed, closedAt: w.closedAt, posAtClose: w.closed ? w.pos : null };
+    const out = { index: w.index, slow: w.slow, half: !!w.half, frames: w.frames, bytes: w.bytes, snapshots: w.snapshots, largestSnapshot: w.largestSnapshot, closed: w.closed, closedAt: w.closedAt, posAtClose: w.closed ? w.pos : null };
     if (!w.closed) {
       out.reached = await reach(w, now() + 30_000);
       out.endedAt = now();
@@ -662,7 +668,7 @@ async function readers(config) {
     rw.cards = w.cards;
     rw.pos = w.pos;
     rw.seen = w.seen;
-    const ws = await openWindow(hub, w.mode, w.pos);
+    const ws = await openWindow(hub, w.mode, w.pos, w.half || w.mode === 'legacy');
     rw.ws = ws;
     follow(rw, ws);
     out.reached = await reach(rw, now() + 30_000);
@@ -1004,16 +1010,17 @@ async function runRow(bin, number, row) {
     say('final board read');
     const answers = await Promise.all(readerProcs.map((c) => c.next('results')));
     const results = answers.flatMap((r) => r.results);
-    const delays = { normal: {}, slow: {}, max: { normal: null, slow: null }, buckets: {} };
+    const delays = { normal: {}, slow: {}, legacy: {}, max: { normal: null, slow: null, legacy: null }, buckets: {} };
     for (const { delays: d } of answers) {
-      for (const kind of ['normal', 'slow']) {
+      for (const kind of ['normal', 'slow', 'legacy']) {
         mergeHist(delays[kind], d[kind]);
         if (d.max[kind] !== null) delays.max[kind] = Math.max(delays.max[kind] ?? -Infinity, d.max[kind]);
       }
       for (const [bucket, b] of Object.entries(d.buckets)) {
-        const into = (delays.buckets[bucket] ??= { normal: {}, slow: {} });
+        const into = (delays.buckets[bucket] ??= { normal: {}, slow: {}, legacy: {} });
         mergeHist(into.normal, b.normal);
         mergeHist(into.slow, b.slow);
+        mergeHist(into.legacy, b.legacy ?? {});
       }
     }
     say('windows checked');
@@ -1047,6 +1054,8 @@ async function runRow(bin, number, row) {
       finalCards: reference.cards,
       // The windows that read at full speed; with AGORA_FANOUT_SLOW, the slow ones apart (t-5189).
       delayMs: histStats(delays.normal, delays.max.normal),
+      // t-5298: with AGORA_FANOUT_LEGACY_HALF, the odd windows subscribed as legacy ones; `delayMs` is then the even, modern ones.
+      ...(LEGACY_HALF ? { legacyHalf: { windows: results.filter((r) => r.half).length, delayMs: histStats(delays.legacy, delays.max.legacy), dropped: dropped.filter((r) => r.half).length, snapshotsPerWindow: +(results.filter((r) => r.half).reduce((a, r) => a + r.snapshots, 0) / Math.max(1, results.filter((r) => r.half).length)).toFixed(1) } } : {}),
       ...(SLOW ? { slow: { windows: SLOW, kibps: SLOW_KIBPS, dropped: dropped.filter((r) => r.slow).length, droppedOthers: dropped.filter((r) => !r.slow).length, delayMs: histStats(delays.slow, delays.max.slow) } } : {}),
       eventFrames: results.reduce((a, r) => a + r.frames, 0),
       // t-5189: what a window read off its socket per second of load, the full-speed ones and the slow ones apart.

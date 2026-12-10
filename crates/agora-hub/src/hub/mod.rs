@@ -144,8 +144,9 @@ pub(crate) struct LegacyRefresh {
     pub(crate) owner: bool,
     /// The machine the snapshot marks as the hub's own.
     pub(crate) hub_local: Option<String>,
-    /// The encoded snapshot.
-    pub(crate) snapshot: Vec<u8>,
+    /// The snapshot as the frame every window it goes to sends, encoded once (t-5298: each window cloned and framed its 114–256 KiB
+    /// again); `None` when it is over a frame's limit, which ends the window's connection as a frame it could not send would.
+    pub(crate) frame: Option<Vec<u8>>,
     /// The events that follow the snapshot at its position, in order.
     pub(crate) after: Vec<Event>,
     /// The local board cards it shows: writer, then project, then task.

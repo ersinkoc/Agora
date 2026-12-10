@@ -1141,6 +1141,29 @@ where
     Ok(())
 }
 
+/// t-5298: a kept refresh's snapshot and the events after it, sent from the one encoding every window it goes to shares.
+async fn send_legacy_refresh<S>(
+    conn: &mut Conn<S>,
+    refresh: &crate::hub::LegacyRefresh,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    conn.send_encoded(legacy_snapshot_frame(refresh)?).await?;
+    for event in &refresh.after {
+        send_event_at(conn, refresh.pos, event).await?;
+    }
+    Ok(())
+}
+
+/// t-5298: the snapshot frame of a kept refresh: the refresh's own bytes, the same for every window that sends it.
+fn legacy_snapshot_frame(refresh: &crate::hub::LegacyRefresh) -> Result<&[u8], ServeError> {
+    refresh
+        .frame
+        .as_deref()
+        .ok_or(ServeError::Transport(TransportError::BadFrame))
+}
+
 /// t-2887: the refresh of an unscoped legacy window at `pos`, as every such window like it gets it ([`crate::hub::LegacyRefresh`]).
 fn legacy_refresh(
     view: &View,
@@ -1162,7 +1185,9 @@ fn legacy_refresh(
         pos,
         owner,
         hub_local,
-        snapshot,
+        frame: frame(STREAM_EVENTS, kinds::SNAPSHOT, snapshot)
+            .encode(DEFAULT_MAX_PAYLOAD)
+            .ok(),
         after,
         cards: tasks.review,
         raw: tasks.raw,
@@ -1682,13 +1707,7 @@ where
                 legacy_tasks.follow(&refresh);
                 // ADR-0161: a kept refresh may be older than the lines: every line and clear is sent again.
                 activity_feed = crate::activity::Feed::default();
-                send_snapshot(
-                    &mut conn,
-                    refresh.pos,
-                    refresh.snapshot.clone(),
-                    &refresh.after,
-                )
-                .await?;
+                send_legacy_refresh(&mut conn, &refresh).await?;
                 scope = None;
                 refresh.pos
             } else {
@@ -2580,7 +2599,10 @@ mod local_board_snapshot_tests {
         }
         let refresh = legacy_refresh(&view, 9, true, None);
         let (snapshot, after) = fitted_window_snapshot(&view, 9, true, None, false);
-        assert_eq!(refresh.snapshot, snapshot.encode_to_vec());
+        let sent = frame(STREAM_EVENTS, kinds::SNAPSHOT, snapshot.encode_to_vec())
+            .encode(DEFAULT_MAX_PAYLOAD)
+            .unwrap();
+        assert_eq!(refresh.frame.as_deref(), Some(sent.as_slice()));
         assert_eq!(refresh.after, after);
         let mut built = LegacyTasks::default();
         built.reset_review(&view);
@@ -2590,6 +2612,35 @@ mod local_board_snapshot_tests {
         followed.follow(&refresh);
         assert_eq!(followed.review, built.review);
         assert_eq!(followed.review["a"]["p"].len(), 2);
+    }
+
+    /// t-5298: every window a kept refresh goes to sends the refresh's one encoding of its snapshot, not a copy of its own, and that
+    /// encoding is the snapshot's frame.
+    #[test]
+    fn windows_sent_one_refresh_send_one_encoding_of_it() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let view = View::default();
+        hub.keep_legacy_refresh(Arc::new(legacy_refresh(&view, 4, true, None)));
+        let first = hub.legacy_refresh(0, true, None).unwrap();
+        let second = hub.legacy_refresh(3, true, None).unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        let a = legacy_snapshot_frame(&first).unwrap();
+        let b = legacy_snapshot_frame(&second).unwrap();
+        assert!(
+            std::ptr::eq(a.as_ptr(), b.as_ptr()),
+            "both windows send the refresh's own bytes"
+        );
+        assert_eq!(a, b);
+        let mut decoder = agora_protocol::frame::Decoder::new(DEFAULT_MAX_PAYLOAD);
+        decoder.push(a);
+        let sent = decoder.next_frame().unwrap().unwrap();
+        assert_eq!(decoder.buffered(), 0);
+        assert_eq!(
+            (sent.stream_id, sent.kind),
+            (STREAM_EVENTS, kinds::SNAPSHOT)
+        );
+        let (snapshot, _) = fitted_window_snapshot(&view, 4, true, None, false);
+        assert_eq!(sent.payload, snapshot.encode_to_vec());
     }
 
     /// t-2887: a window encodes the hub's shared event by reference, to the very bytes the derived encoder makes of a copy.

@@ -156,8 +156,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - Legacy windows (no `local_review_boards`) reach the edge of the 100 ms catch-up budget: a p95 of 87–112 ms against 49–84 ms for
     modern ones, the same median. The tail is the whole board each one gets again, at most once a second. They also cost the hub about
     1.2 MiB each at 4,095 cards against 0.7 MiB for a modern one. 53.5 B per card of that is `LegacyTasks.review`. The rest is mostly
-    the refresh snapshot, which each window copies (`refresh.snapshot.clone()`, 114–256 KiB). Both end when legacy windows are gone;
-    sharing the encoded snapshot instead of copying it is the lever if they stay.
+    the refresh snapshot each window is sent (114–256 KiB). Since t-5298 that snapshot is encoded once for every window. This
+    measured no change in RSS, CPU or delay
+    ([numbers](../design/performance.md#a-refresh-encoded-once-for-every-window-t-5298-2026-12-10)): the tail is the whole board
+    sent and encrypted for each window. Both end when legacy windows are gone.
   - A window that reads slower than the stream is dropped only once the kernel's socket buffers in front of its 1,024-event queue are
     full (about 5.3 MB on Linux), so before that it can be up to that much ÷ its read rate stale: 13–21 s at 256 KiB/s, and for
     minutes when it is only a little slower. Bounding it (a smaller send buffer for windows, or a rule on the age of what is queued)
