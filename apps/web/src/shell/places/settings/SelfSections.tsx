@@ -14,6 +14,7 @@ import type { SettingsSection } from './sections';
 import { NotificationsSection } from './NotificationsSection';
 import { PreferenceRow, ResetSection } from '../../../settings/PreferenceRow';
 import { MoreRows } from '../../../settings/MoreRows';
+import { SettingsFile } from '../../../settings/SettingsFile';
 import { bindSetting, SETTINGS } from '../../../settings/register';
 import { setShowCommandNames, useShowCommandNames } from '../../../keys/commandNames';
 
@@ -69,6 +70,8 @@ export function AdvancedSection() {
       <PreferenceRow setting={names}>
         {(labelId, hintId) => <Toggle labelledBy={labelId} describedBy={hintId} checked={names.value} onChange={names.write} />}
       </PreferenceRow>
+      {/* t-5516 step 8: everything above in Settings that this browser keeps, to a file and back. */}
+      <SettingsFile />
       {/* Your packs (regroup §2): the imported theme packs, here and on your devices; nothing is drawn while there are none. */}
       <div className="set-card__block shell-settings__packs"><SyncedItems /></div>
     </SettingsCard>

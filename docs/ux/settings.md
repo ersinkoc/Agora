@@ -87,7 +87,12 @@ the same entries when you search from elsewhere in the window.
   build of the machine Machines marks **Hub**; left out when no machine of this window runs it) and on each machine, by name, with
   "Offline" or "Version not known". A machine's row opens it in Machines, which offers its update (ADR-0019 Amendment A). "Up to date" /
   "An update is ready" waits for ADR-0019 Amendment C (t-5509).
-- **Advanced:** diagnostics (`agora doctor` download), backups, telemetry opt-in.
+- **Advanced:** diagnostics (`agora doctor` download), backups, telemetry opt-in. In the web window today it also has the **Settings
+  file** (t-5516 step 8): **Export settings** saves this browser's choices in Settings to `agora-settings.json`
+  (`{"kind": "agora-settings", "version": 1, "settings": {<row id>: <value>}}`, every row of the register this browser keeps;
+  rows kept in your Agora, such as theme sync, are left out, so it holds no key and no secret), and **Import settings** applies a chosen
+  file (at most 64 KiB): each row it holds with a value this version knows, the rest left out and counted; the browser's notifications
+  only where the browser already allowed them. A status line says what it came to (`settings/transfer.ts`).
 
 ## Interface language
 

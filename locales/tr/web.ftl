@@ -4329,6 +4329,17 @@ about-machines-desc = Her makine kendi sürümünü çalıştırır. Güncelleme
 about-version-unknown = Sürüm bilinmiyor
 shell-settings-command-names = Komut adlarını göster
 shell-settings-command-names-hint = Tuş atama dosyasındaki komut adlarını gösterir.
+settings-file = Ayarlar dosyası
+settings-file-hint = Bu tarayıcının Ayarlar'daki seçimlerini bir dosyaya kaydedin ya da başka bir tarayıcıda kaydedilmiş bir dosyayı uygulayın. Agora'nızda tutulan hiçbir şey içinde yoktur.
+settings-file-export = Ayarları dışa aktar
+settings-file-import = Ayarları içe aktar
+settings-file-applied = { $count ->
+    [one] 1 ayar uygulandı.
+   *[other] { $count } ayar uygulandı.
+}
+settings-file-not-now = Bu tarayıcının önce izin vermesi gerektiği için uygulanmadı: { $names }.
+settings-file-skipped = Bu sürümün tanımadığı { $count } ayar dışarıda bırakıldı.
+settings-file-bad = Bu, Agora'nın bu sürümünün okuyabileceği bir ayarlar dosyası değil. Hiçbir şey değiştirilmedi.
 shell-settings-gpu = Daha keskin blok ve çizgi çizimi
 shell-settings-gpu-hint = Deneyin; yazı bozuk görünürse kapatın
 shell-settings-plugins-manage = Eklentileri yönet…

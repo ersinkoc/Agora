@@ -1,0 +1,91 @@
+// t-5516 step 8 (docs/reviews/2026-12-09-settings-audit.md, "Export and import of settings"): this browser's choices in Settings as one
+// file, and that file applied in another browser. It holds every row of the register (settings/register.ts) that this browser keeps, by its
+// id; a row kept in your Agora (`usesHub`) is not in it, so nothing of the hub, no key and no secret is ever written. Each row reads and
+// writes the store that owns it, so Settings, the palette and a pane's menu agree afterwards. Reading a file is strict: an unknown id or
+// a value this version does not know is left out and counted, never guessed.
+import { chooseLanguage, getLanguagePreference, type LanguagePreference } from '../i18n';
+import { attentionPrefs, NOTIFY_MODES, REMIND_CHOICES, type NotifyMode, type RemindEvery } from '../net/attention';
+import { desktopNotifyPrefs } from '../net/desktopNotify';
+import { IDLE_CHOICES, idleMinutes, setIdleMinutes, type IdleMinutes } from '../net/idle';
+import { soundPrefs } from '../net/sounds';
+import { setShowCommandNames } from '../keys/commandNames';
+import { LINE_HEIGHTS, SCROLLBACKS, setTerminalPrefs, terminalPrefs } from '../terminal/prefs';
+import { themeStore, type Mode } from '../themes/store';
+
+export const SETTINGS_FILE_KIND = 'agora-settings';
+export const SETTINGS_FILE_VERSION = 1;
+/** The largest file read: a settings file is well under a kilobyte. */
+export const SETTINGS_FILE_MAX = 64 * 1024;
+
+const COMMAND_NAMES_KEY = 'ui.keys.showCommandNames';
+const commandNamesShown = (): boolean => { try { return localStorage.getItem(COMMAND_NAMES_KEY) === 'true'; } catch { return false; } };
+
+/** How one row is read and applied. `apply` gets a value already checked by `valid`; it returns false when this browser cannot take it
+ *  now (notifications the browser has not allowed yet). */
+interface Transfer<V> {
+  read: () => V;
+  valid: (raw: unknown) => raw is V;
+  apply: (value: V) => boolean;
+}
+const oneOf = <V,>(values: readonly V[]) => (raw: unknown): raw is V => (values as readonly unknown[]).includes(raw);
+const bool = (raw: unknown): raw is boolean => typeof raw === 'boolean';
+const row = <V,>(t: Transfer<V>): Transfer<unknown> => t as Transfer<unknown>;
+const notificationsAllowed = () => typeof Notification !== 'undefined' && Notification.permission === 'granted';
+
+interface Triggers { needsYou: boolean; finished: boolean }
+
+/** Every register row this browser keeps, by its id (a test holds this list to the register). */
+export const TRANSFERS: Readonly<Record<string, Transfer<unknown>>> = {
+  'color-scheme': row<Mode>({ read: () => themeStore.state().mode, valid: oneOf<Mode>(['system', 'dark', 'light']), apply: (v) => { themeStore.setMode(v); return true; } }),
+  language: row<LanguagePreference>({ read: getLanguagePreference, valid: oneOf<LanguagePreference>(['system', 'en', 'tr']), apply: (v) => { chooseLanguage(v); return true; } }),
+  // The browser's notifications need its permission, which only a press in Settings asks for: a file turns them on only where it was given.
+  'background-notifications': row<NotifyMode>({
+    read: () => attentionPrefs.notify(), valid: oneOf(NOTIFY_MODES),
+    apply: (v) => { if (v !== 'off' && !notificationsAllowed()) return false; attentionPrefs.setNotify(v); return true; },
+  }),
+  sounds: row<boolean>({ read: () => soundPrefs.get().on, valid: bool, apply: (v) => { soundPrefs.set({ on: v }); return true; } }),
+  'tell-when': row<Triggers>({
+    read: () => ({ needsYou: soundPrefs.get().needsYou, finished: soundPrefs.get().finished }),
+    valid: (raw): raw is Triggers => !!raw && typeof raw === 'object' && bool((raw as Triggers).needsYou) && bool((raw as Triggers).finished),
+    apply: (v) => { const c = { needsYou: v.needsYou, finished: v.finished }; soundPrefs.set(c); desktopNotifyPrefs.set(c); return true; },
+  }),
+  'remind-waiting': row<RemindEvery>({ read: () => attentionPrefs.remind(), valid: oneOf(REMIND_CHOICES), apply: (v) => { attentionPrefs.setRemind(v); return true; } }),
+  'line-spacing': row({ read: () => terminalPrefs().lineHeight, valid: oneOf(LINE_HEIGHTS), apply: (v) => { setTerminalPrefs({ lineHeight: v }); return true; } }),
+  'terminal-history': row({ read: () => terminalPrefs().scrollback, valid: oneOf(SCROLLBACKS), apply: (v) => { setTerminalPrefs({ scrollback: v }); return true; } }),
+  'copy-on-select': row<boolean>({ read: () => terminalPrefs().copyOnSelect, valid: bool, apply: (v) => { setTerminalPrefs({ copyOnSelect: v }); return true; } }),
+  'readable-colors': row<boolean>({ read: () => terminalPrefs().readable, valid: bool, apply: (v) => { setTerminalPrefs({ readable: v }); return true; } }),
+  'idle-lock': row<IdleMinutes>({ read: () => idleMinutes(), valid: oneOf(IDLE_CHOICES), apply: (v) => { setIdleMinutes(v); return true; } }),
+  'terminal-gpu': row<boolean>({ read: () => terminalPrefs().gpu, valid: bool, apply: (v) => { setTerminalPrefs({ gpu: v }); return true; } }),
+  'show-command-names': row<boolean>({ read: commandNamesShown, valid: bool, apply: (v) => { setShowCommandNames(v); return true; } }),
+};
+
+/** The file's text: this browser's value of every row, in the register's order. */
+export function exportSettings(): string {
+  const settings: Record<string, unknown> = {};
+  for (const [id, t] of Object.entries(TRANSFERS)) settings[id] = t.read();
+  return `${JSON.stringify({ kind: SETTINGS_FILE_KIND, version: SETTINGS_FILE_VERSION, settings }, null, 2)}\n`;
+}
+
+/** What reading a file came to: `bad` when it is not a settings file this version reads (nothing was applied then). */
+export type ImportResult =
+  | { readonly bad: true }
+  | { readonly bad: false; readonly applied: number; readonly skipped: number; readonly notNow: readonly string[] };
+
+/** Applies a settings file: every row it holds that this version knows with a value it knows. `notNow`: rows this browser cannot take now. */
+export function importSettings(text: string): ImportResult {
+  if (text.length > SETTINGS_FILE_MAX) return { bad: true };
+  let file: unknown;
+  try { file = JSON.parse(text); } catch { return { bad: true }; }
+  if (!file || typeof file !== 'object') return { bad: true };
+  const f = file as { kind?: unknown; version?: unknown; settings?: unknown };
+  if (f.kind !== SETTINGS_FILE_KIND || f.version !== SETTINGS_FILE_VERSION || !f.settings || typeof f.settings !== 'object' || Array.isArray(f.settings)) return { bad: true };
+  let applied = 0;
+  let skipped = 0;
+  const notNow: string[] = [];
+  for (const [id, value] of Object.entries(f.settings as Record<string, unknown>)) {
+    const t = Object.prototype.hasOwnProperty.call(TRANSFERS, id) ? TRANSFERS[id] : undefined;
+    if (!t || !t.valid(value)) { skipped += 1; continue; }
+    if (t.apply(value)) applied += 1; else notNow.push(id);
+  }
+  return { bad: false, applied, skipped, notNow };
+}

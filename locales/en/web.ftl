@@ -4543,6 +4543,21 @@ about-machines-desc = Each machine runs its own version. Open one to update it.
 about-version-unknown = Version not known
 shell-settings-command-names = Show command names
 shell-settings-command-names-hint = Show the names used in the keybindings file.
+# t-5516 step 8: Settings → Advanced → Settings file.
+settings-file = Settings file
+settings-file-hint = Save this browser's choices in Settings to a file, or apply a file saved in another browser. Nothing kept in your Agora is in it.
+settings-file-export = Export settings
+settings-file-import = Import settings
+settings-file-applied = { $count ->
+    [one] Applied 1 setting.
+   *[other] Applied { $count } settings.
+}
+settings-file-not-now = Not applied, as this browser has to allow it first: { $names }.
+settings-file-skipped = { $count ->
+    [one] 1 setting this version does not know was left out.
+   *[other] { $count } settings this version does not know were left out.
+}
+settings-file-bad = This is not a settings file this version of Agora can read. Nothing was changed.
 shell-settings-gpu = Sharper block and line drawing
 shell-settings-gpu-hint = Try it; turn it off if text looks wrong
 shell-settings-plugins-manage = Manage plugins…
