@@ -53,8 +53,8 @@ export interface ParsedMailboxMessage {
 const CACHE = new WeakMap<MessageModel, ParsedMailboxMessage>();
 
 const CHANNEL_PREFIX = /^\[(#[^\]]+)\]\s*/;
-const ACTIVITY_START_RE = /\b(starting a cargo run|one cargo run on|a cargo run on|perf window on|browser slot on)\b/i;
-const ACTIVITY_DONE_RE = /(?:^(?:\[[^\]]+\]\s*)?(?:(?:blackview|gmktec-ubuntu|mac|white)\/)?(?:agent-\d+[:\s]+)?done\b|\b(?:cargo (?:run )?done|gate on \w+(?: \w+)* ended|browser slot done|perf window done)\b)/i;
+const ACTIVITY_START_RE = /(?:\b(?:starting a cargo run|one cargo run on|a cargo run on|cargo run on|perf window on|browser slot on)\b|I'll post ["']done["'])/i;
+const ACTIVITY_DONE_RE = /(?:^(?:\[[^\]]+\]\s*)?(?:(?:blackview|gmktec-ubuntu|mac|white)\/)?(?:agent-\d+[:\s]+)?done\b|\b(?:cargo (?:run )?done|gate on \w+(?: \w+)* ended|browser slot done|perf window (?:on \w+ )?(?:is clear|done))\b)/i;
 const HOST_RE = /\b(blackview|gmktec-ubuntu|mac|white)\b/i;
 const PART_HEADER_RE = /^---\s*PIECE\s+(.+?)\s+BEGIN(?:\s+\(([^)]+)\))?\s*---$/i;
 const PART_END_RE = /^---\s*PIECE\s+.+?\s+END\s*---$/i;
@@ -207,8 +207,10 @@ export function parseMailboxMessage(m: MessageModel): ParsedMailboxMessage {
   const preview = restPreview.length > 120 ? `${restPreview.slice(0, 119)}…` : restPreview;
 
   const trimmed = bodyNoChan.trim();
-  const isStart = ACTIVITY_START_RE.test(trimmed);
-  const isDone = !isStart && (ACTIVITY_DONE_RE.test(trimmed) || /^done[.!]?$/i.test(trimmed));
+  const explicitDone = ACTIVITY_DONE_RE.test(trimmed) || /^done[.!]?$/i.test(trimmed);
+  const willPostDone = /I'll post ["']done["']/i.test(trimmed);
+  const isStart = willPostDone || (!explicitDone && ACTIVITY_START_RE.test(trimmed));
+  const isDone = !isStart && explicitDone;
   const isActivity = (isStart || isDone) && trimmed.length < 480;
   const activityKind = isStart ? 'start' : isDone ? 'done' : undefined;
   const hostMatch = HOST_RE.exec(trimmed);
@@ -247,10 +249,29 @@ export function parseMailboxMessage(m: MessageModel): ParsedMailboxMessage {
     hashes: [...hashes],
     tasks: [...tasks],
     paths: [...paths],
-    searchText: `${visible(m.from)} ${visible(m.to)} ${cleanBody}`.toLowerCase(),
+    searchText: `${visible(m.from)} ${visible(m.to)} ${visible(m.toMachine ?? '')} ${[...tasks, ...hashes, ...paths].join(' ')} ${cleanBody}`.toLowerCase(),
   };
   CACHE.set(m, parsed);
   return parsed;
+}
+
+const EXACT_TASK_RE = /^t-\d{3,6}$/;
+const EXACT_HASH_RE = /^[0-9a-f]{7,40}$/;
+
+/** Matches space-separated search terms; task ids (`t-5967`) and commit hashes match extracted tokens cleanly. */
+export function matchesMailboxSearch(p: ParsedMailboxMessage, query: string): boolean {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return true;
+  for (const term of trimmed.split(/\s+/)) {
+    if (EXACT_TASK_RE.test(term)) {
+      if (!p.tasks.some((id) => id.toLowerCase() === term)) return false;
+    } else if (EXACT_HASH_RE.test(term) && /[a-f]/.test(term) && /\d/.test(term)) {
+      if (!p.hashes.some((h) => h.toLowerCase().startsWith(term) || term.startsWith(h.toLowerCase()))) return false;
+    } else if (!p.searchText.includes(term)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export interface FoldedActivityItem {

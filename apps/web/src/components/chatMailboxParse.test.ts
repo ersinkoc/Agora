@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MessageModel } from '../net/view';
-import { foldActivityPairs, groupPatchParts, parseMailboxMessage } from './chatMailboxParse';
+import { foldActivityPairs, groupPatchParts, matchesMailboxSearch, parseMailboxMessage } from './chatMailboxParse';
 
 const msg = (body: string, overrides: Partial<MessageModel> = {}): MessageModel => ({
   from: 'agent-216',
@@ -80,5 +80,24 @@ describe('chatMailboxParse', () => {
     expect(grouped[0]?.name).toBe('chat-place.patch');
     expect(grouped[0]?.partCount).toBe(2);
     expect(grouped[0]?.partTotal).toBe(2);
+  });
+
+  it('matches task ids and commit hashes cleanly in search and folds real #project traffic', () => {
+    const post = parseMailboxMessage(msg('[#project] **94ae49d1d is on main**: t-5993 Team chat mailbox.'));
+    expect(matchesMailboxSearch(post, 't-5993')).toBe(true);
+    expect(matchesMailboxSearch(post, 't-599')).toBe(false);
+    expect(matchesMailboxSearch(post, '94ae49d')).toBe(true);
+    expect(matchesMailboxSearch(post, '94ae49d1d mailbox')).toBe(true);
+
+    const perfStart = msg('[#project] agent-231: perf window on blackview now (pgrep 0): t-5963 ~1 min.', { from: 'blackview/agent-231', atMs: 1_000_000 });
+    const perfDone = msg('[#project] agent-231: done. Perf window on blackview is clear.', { from: 'blackview/agent-231', atMs: 1_050_000 });
+    const stepStart = msg('[#project] agent-225: the schema check on 784cb29d9 is done (green). Continuing on blackview, I\'ll post "done".', { from: 'blackview/agent-225', atMs: 2_000_000 });
+    expect(parseMailboxMessage(perfStart).activityKind).toBe('start');
+    expect(parseMailboxMessage(perfDone).activityKind).toBe('done');
+    expect(parseMailboxMessage(stepStart).activityKind).toBe('start');
+
+    const folded = foldActivityPairs([perfDone, perfStart]);
+    expect(folded).toHaveLength(1);
+    expect(folded[0]?.durationMs).toBe(50_000);
   });
 });

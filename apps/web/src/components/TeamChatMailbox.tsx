@@ -12,7 +12,7 @@ import { EmptyState } from './EmptyState';
 import { TeamChatComposer } from './TeamChatComposer';
 import { fromLabel, When } from './TeamChat';
 import { useAgentRoles } from './useAgentRole';
-import { foldActivityPairs, groupPatchParts, parseMailboxMessage, tokenizeInline, type BodyBlock, type GroupedAttachment, type InlineToken } from './chatMailboxParse';
+import { foldActivityPairs, groupPatchParts, matchesMailboxSearch, parseMailboxMessage, tokenizeInline, type BodyBlock, type GroupedAttachment, type InlineToken } from './chatMailboxParse';
 
 export function msgKey(m: MessageModel): string {
   return m.person?.messageId ? `p:${m.person.messageId}` : `${m.atMs}:${m.from}:${m.to}`;
@@ -120,7 +120,7 @@ export function TeamChatMailbox({
       if (archivedIds.has(k)) return false;
       const p = parseMailboxMessage(m);
       if (folderKey === 'all' && !showActivity && p.isActivity) return false;
-      if (q && !p.searchText.includes(q)) return false;
+      if (q && !matchesMailboxSearch(p, q)) return false;
       return true;
     });
     const folded = folderKey === 'activity' ? foldActivityPairs(filtered) : filtered.map((m) => ({ m, p: parseMailboxMessage(m), durationMs: undefined }));
@@ -163,7 +163,10 @@ export function TeamChatMailbox({
   };
 
   const archive = (key: string) => {
+    const idx = parsed.findIndex((x) => x.key === key);
+    const next = parsed[idx + 1] ?? parsed[idx - 1];
     setArchivedIds((prev) => new Set(prev).add(key));
+    if (next) setSelectedKey(next.key);
     setMobileReading(false);
   };
 
@@ -179,7 +182,17 @@ export function TeamChatMailbox({
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const tag = (e.target as HTMLElement | null)?.tagName;
+    if (e.key === 'Escape' && (tag === 'INPUT' || tag === 'TEXTAREA')) {
+      e.preventDefault();
+      rootRef.current?.focus();
+      return;
+    }
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.key === '/') {
+      e.preventDefault();
+      rootRef.current?.querySelector<HTMLInputElement>('.chat-mailbox__search input')?.focus();
+      return;
+    }
     if (!parsed.length) return;
     const idx = Math.max(0, parsed.findIndex((x) => x.key === active?.key));
     if (e.key === 'j') {
@@ -199,7 +212,7 @@ export function TeamChatMailbox({
       archive(active.key);
     } else if (e.key === 'r') {
       e.preventDefault();
-      rootRef.current?.querySelector<HTMLTextAreaElement>('.team-composer textarea')?.focus();
+      setReplyNonce((n) => n + 1);
     }
   };
 

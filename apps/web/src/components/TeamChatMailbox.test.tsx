@@ -52,10 +52,14 @@ describe('TeamChatMailbox', () => {
     expect(onOpenBoard).toHaveBeenCalledWith('t-5967');
     expect(onOpenFiles).toHaveBeenCalledWith('apps/web/src/App.tsx');
 
-    // Keyboard j moves selection to second row
+    // Keyboard j moves selection to second row, k moves back to first, Enter focuses reader
     const box = host.querySelector<HTMLElement>('.chat-mailbox');
     act(() => { box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true })); });
     expect(rows()[1]?.classList.contains('is-selected')).toBe(true);
+    act(() => { box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true })); });
+    expect(rows()[0]?.classList.contains('is-selected')).toBe(true);
+    act(() => { box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(document.activeElement).toBe(host.querySelector('.chat-mailbox__reader-pane'));
 
     // Toggle Show activity
     const actBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Show activity');
@@ -69,9 +73,8 @@ describe('TeamChatMailbox', () => {
     expect(rows()).toHaveLength(1);
     expect(rows()[0]?.textContent).toContain('Second message');
 
-    // Archive removes it from view
-    const archBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Archive');
-    act(() => { archBtn?.click(); });
+    // Archive with keyboard 'e' removes it from view
+    act(() => { box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true })); });
     expect(rows()).toHaveLength(0);
   });
 });
