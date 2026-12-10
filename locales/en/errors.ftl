@@ -204,6 +204,31 @@ files-not_found = { $path } was not found.
 files-too_large = { $path } is too large (limit: { $limit }).
 files-outside_root = { $path } is outside the project folder.
 files-secret = { $path } is a secret file and is not shown.
+files-folder_exists = There is already something called { $path }, so no new folder was made.
+files-folder_name = { $reason ->
+    [empty] Give the new folder a name.
+    [too_long] { $name } is too long for a folder name.
+    [separator] A folder name cannot contain / or \.
+    [dot] { $name } cannot be used as a folder name.
+   *[other] This machine does not allow { $name } as a folder name.
+}
+git-clone_address = { $reason ->
+    [empty] Enter the address of the repository.
+    [option] A repository address cannot start with -.
+    [userinfo] Remove the user name and password from the address. The machine signs in to the host with its own credentials.
+   *[other] Use an https:// or ssh:// address, git@host:owner/repo, or owner/repo for GitHub.
+}
+git-clone_auth = This machine could not sign in to { $host }. Sign this machine in to { $host }, then clone again.
+git-clone_failed = { $detail ->
+    [timeout] The clone took longer than 30 minutes and was stopped.
+    [cancelled] The clone was cancelled.
+    [start] git could not be started on this machine.
+   *[other] The clone failed (exit code { $exit_code }).
+}
+git-clone_target = { $reason ->
+    [not_folder] { $path } is a file, so nothing was cloned there.
+   *[other] { $path } is not empty, so nothing was cloned there.
+}
 adapter-signature_invalid = Package { $package } could not be verified.
 adapter-crashed = { $kind } stopped unexpectedly (exit code { $exit_code }).
 adapter-agent_exited = { $stage ->

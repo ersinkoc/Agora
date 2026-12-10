@@ -1,0 +1,32 @@
+{
+ "about": "ADR-0171 folder-create-v1: what a trusted device signs for a FolderCreate sent over the hub, in DirectoryAuthorization.signature. The bytes: the domain `folder-create-v1`, one NUL byte, then F(node_id) F(parent) F(name) F(nonce) F(expires_at_ms) (F(x) = decimal byte length, `:`, x; strings as UTF-8; the expiry as a canonical decimal). `folder` here is FolderCreate.name. Written from the ADR by a separate implementation; checked by crates/agora-protocol/tests/repo_clone_signing.rs, the node and the web window.",
+ "cases": [
+  {
+   "name": "a folder in the home folder on Linux",
+   "node_id": "laptop",
+   "parent": "/home/a",
+   "folder": "new-project",
+   "nonce": "0123456789abcdef0123456789abcdef",
+   "expires_at_ms": 1796900000000,
+   "signed_hex": "666f6c6465722d6372656174652d763100363a6c6170746f70373a2f686f6d652f6131313a6e65772d70726f6a65637433323a303132333435363738396162636465663031323334353637383961626364656631333a31373936393030303030303030"
+  },
+  {
+   "name": "a Windows folder with a non-ASCII name",
+   "node_id": "white",
+   "parent": "D:\\Codebox\\PROJECTS",
+   "folder": "çalışma",
+   "nonce": "fedcba9876543210fedcba9876543210",
+   "expires_at_ms": 1796900120000,
+   "signed_hex": "666f6c6465722d6372656174652d763100353a776869746531393a443a5c436f6465626f785c50524f4a4543545331303ac3a7616cc4b1c59f6d6133323a666564636261393837363534333231306665646362613938373635343332313031333a31373936393030313230303030"
+  },
+  {
+   "name": "a name with a space",
+   "node_id": "mac",
+   "parent": "/Users/a/src",
+   "folder": "my app",
+   "nonce": "00000000000000000000000000000001",
+   "expires_at_ms": 1796900240000,
+   "signed_hex": "666f6c6465722d6372656174652d763100333a6d616331323a2f55736572732f612f737263363a6d792061707033323a303030303030303030303030303030303030303030303030303030303030303131333a31373936393030323430303030"
+  }
+ ]
+}

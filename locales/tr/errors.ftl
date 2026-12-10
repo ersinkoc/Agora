@@ -212,6 +212,31 @@ files-not_found = { $path } bulunamadı.
 files-too_large = { $path } çok büyük (sınır: { $limit }).
 files-outside_root = { $path } proje klasörünün dışında.
 files-secret = { $path } gizli bir dosya ve gösterilmez.
+files-folder_exists = { $path } adında bir şey zaten var, bu yüzden yeni klasör oluşturulmadı.
+files-folder_name = { $reason ->
+    [empty] Yeni klasöre bir ad verin.
+    [too_long] { $name } bir klasör adı için çok uzun.
+    [separator] Klasör adında / ya da \ olamaz.
+    [dot] { $name } klasör adı olarak kullanılamaz.
+   *[other] Bu makine { $name } adını klasör adı olarak kabul etmiyor.
+}
+git-clone_address = { $reason ->
+    [empty] Deponun adresini girin.
+    [option] Depo adresi - ile başlayamaz.
+    [userinfo] Adresten kullanıcı adını ve parolayı çıkarın. Makine sunucuya kendi kimlik bilgileriyle bağlanır.
+   *[other] https:// ya da ssh:// ile başlayan bir adres, git@sunucu:sahip/depo ya da GitHub için sahip/depo kullanın.
+}
+git-clone_auth = Bu makine { $host } sunucusuna giriş yapamadı. Bu makinede { $host } için giriş yapın, sonra yeniden klonlayın.
+git-clone_failed = { $detail ->
+    [timeout] Klonlama 30 dakikadan uzun sürdü ve durduruldu.
+    [cancelled] Klonlama iptal edildi.
+    [start] Bu makinede git başlatılamadı.
+   *[other] Klonlama başarısız oldu (çıkış kodu { $exit_code }).
+}
+git-clone_target = { $reason ->
+    [not_folder] { $path } bir dosya, bu yüzden oraya klonlanmadı.
+   *[other] { $path } boş değil, bu yüzden oraya klonlanmadı.
+}
 adapter-signature_invalid = { $package } paketi doğrulanamadı.
 adapter-crashed = { $kind } beklenmedik şekilde durdu (çıkış kodu { $exit_code }).
 adapter-agent_exited = { $stage ->

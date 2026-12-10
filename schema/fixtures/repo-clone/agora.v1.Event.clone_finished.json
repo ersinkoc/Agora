@@ -1,0 +1,11 @@
+{
+  "producerId": "laptop",
+  "seq": "120",
+  "atMs": "1796900100000",
+  "repoCloneFinished": {
+    "cloneId": "cl-4",
+    "nodeId": "laptop",
+    "address": "https://github.com/owner/repo.git",
+    "path": "/home/a/src/repo"
+  }
+}

@@ -94,6 +94,13 @@ pub const AGENT_SELF_UPDATE_V1: &str = "agent.self_update.v1";
 /// `StartGrantEnd`, `StartedAgentsStop`, `GrantListResult.start_grants`, `AgentStarted.start_grant_id`). Named in the schema step; offered
 /// by nobody until the node and hub steps.
 pub const AGENT_START_GRANT_V1: &str = "agent.start_grant.v1";
+/// ADR-0171 (t-5890): a node makes one folder from the Start an agent dialog (`FolderCreate`). Named in the schema step; offered by
+/// nobody until the node and hub steps, and then only while the node's policy `files.folder_create` is on.
+pub const FILES_FOLDER_CREATE_V1: &str = "files.folder_create.v1";
+/// ADR-0171 (t-5890): a node clones a repository with its own git (`RepoClone`, `RepoCloneCancel`, `RepoCloneFinished`, the memory-only
+/// `RepoCloneProgress` frames, kind `REPO_CLONE_PROGRESS`). Named in the schema step; offered by nobody until the node and hub steps,
+/// and then only while the node's policy `git.clone` is on.
+pub const GIT_CLONE_V1: &str = "git.clone.v1";
 /// ADR-0041 Amendment C: the node sends `NodeTyping` (how it gates typing into its terminals) only on a link that negotiated this; the
 /// hub keeps the newest in `NodeSnapshot.typing`, the reason for the owner's full window only.
 pub const NODE_TYPING_V1: &str = "node.typing.v1";
@@ -227,6 +234,8 @@ pub const NAMED: &[&str] = &[
     CLIPBOARD_V1,
     AGENT_SELF_UPDATE_V1,
     AGENT_START_GRANT_V1,
+    FILES_FOLDER_CREATE_V1,
+    GIT_CLONE_V1,
     NODE_TYPING_V1,
     SHARE_ITEMS,
     SHARE_ITEMS_NOT_GIVEN,

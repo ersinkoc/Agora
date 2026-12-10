@@ -126,6 +126,7 @@ message Event {
     // producer; no node id). The owner's full window gets it whole; any other window that sees the machine gets `mode` alone.
     NodeTyping node_typing = 129;
     AgentSelfUpdateFinished agent_self_update_finished = 130; // ADR-0166, recorded by the node, the owner's only.
+    RepoCloneFinished repo_clone_finished = 131; // ADR-0171, recorded by the node (the audit), the owner's only until the hub step.
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -887,6 +888,17 @@ message AgentSelfUpdateFinished {
   string error_code = 7;            // empty: ran and exited 0; else an agent.update.* code
   string detail = 8;                // the code's stable detail word, never text
   int32 exit_code = 9;              // the updater's exit status when it exited; 0 otherwise
+}
+
+// ADR-0171: how a clone the node started (`RepoCloneStarted`) ended. On an error what it cloned so far is removed.
+message RepoCloneFinished {
+  string clone_id = 1;
+  string node_id = 2;
+  string address = 3;               // the normalized address, never with credentials
+  string path = 4;                  // the folder it cloned into
+  string error_code = 5;            // empty: cloned; else a git.clone_* code
+  string detail = 6;                // the code's stable detail word (`timeout`, `cancelled`, `exit`, ...), never text
+  int32 exit_code = 7;              // git's exit status when it exited; 0 otherwise
 }
 
 // ADR-0092 decision 4, option A (t-606): a start the node refused as `agent.sign_in_required` and keeps, in memory only, as a pending

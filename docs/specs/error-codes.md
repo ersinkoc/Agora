@@ -151,6 +151,12 @@ would read cut short, is shown as its code. The code is the tooltip, and an unkn
 | `files.too_large` | `path`, `limit` | |
 | `files.outside_root` | `path` | Path escapes the worktree (`..`, absolute, or a symlink leading out), or a symlink never resolves (its target is missing, it points to itself, or a ring of links) |
 | `files.secret` | `path` | ADR-0080: the node treats the file as secret by its name (`.env`, a private key, ...) and does not show it; the node's owner can switch this off (`files.show_secret`) |
+| `files.folder_exists` | `path` | ADR-0171: `FolderCreate` found a file or folder of that name in the parent; it is never reused |
+| `files.folder_name` | `name`, `reason` | ADR-0171: not a name for one new folder; `reason` is `empty`, `too_long` (over 255 bytes), `separator` (a `/` or `\`), `dot` (`.` or `..`) or `refused` (a name the machine's file system does not take) |
+| `git.clone_address` | `reason` | ADR-0171: an address the node does not clone from; `reason` is `empty`, `scheme` (not `https://`, `ssh://`, scp-like `user@host:path` or `owner/repo`; `file://`, `ext::` and local paths included), `option` (it starts with `-`) or `userinfo` (it carries a user:password part). The address itself is not repeated |
+| `git.clone_auth` | `host` | ADR-0171: the host refused the machine's own credentials, or the machine has none for it; the person signs that machine in to the host |
+| `git.clone_failed` | `exit_code`, `detail` | ADR-0171: the clone did not finish and what it cloned so far was removed; `detail` is `exit` (git exited non-zero, `exit_code` says how), `timeout` (30 minutes), `cancelled` (`RepoCloneCancel`) or `start` (git could not be started; `exit_code` is `0`) |
+| `git.clone_target` | `path`, `reason` | ADR-0171: the folder to clone into is not new or empty; `reason` is `not_empty` or `not_folder` |
 | `adapter.signature_invalid` | `package` | |
 | `adapter.crashed` | `kind`, `exit_code` | |
 | `adapter.agent_exited` | `stage`, `exit_code`, `stderr_tail` | ADR-0058: the agent behind an adapter (an ACP agent behind the bridge) exited before it was ready. `stage` is `initialize` or `session`; `exit_code` is its exit code, `?` when it had none; `stderr_tail` the last lines of its error output with secrets removed (docs/specs/adapter-protocol.md), possibly empty. ADR-0110: also the answer to a prompt or an approval answer the adapter refused with this reason (`stage` as the adapter sent it, for example `turn`); the person starts the agent again |

@@ -1,0 +1,13 @@
+{
+  "producerId": "laptop",
+  "seq": "122",
+  "atMs": "1796900300000",
+  "repoCloneFinished": {
+    "cloneId": "cl-6",
+    "nodeId": "laptop",
+    "address": "https://git.example.com/big.git",
+    "path": "/home/a/src/big",
+    "errorCode": "git.clone_failed",
+    "detail": "cancelled"
+  }
+}

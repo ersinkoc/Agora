@@ -991,6 +991,14 @@ impl Router {
                 | command_request::Command::StartGrantEnd(_)
                 | command_request::Command::StartedAgentsStop(_),
             ) => Some(agora_protocol::handshake::AGENT_START_GRANT_V1),
+            // ADR-0171: a new folder and a clone go only to a node that makes them (its policy allows it).
+            Some(command_request::Command::FolderCreate(_)) => {
+                Some(agora_protocol::handshake::FILES_FOLDER_CREATE_V1)
+            }
+            Some(
+                command_request::Command::RepoClone(_)
+                | command_request::Command::RepoCloneCancel(_),
+            ) => Some(agora_protocol::handshake::GIT_CLONE_V1),
             // t-606: a sign-in goes only to a node that keeps pending sign-ins.
             Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
             Some(command_request::Command::AgentDefaultLogin(_)) => {
@@ -1657,6 +1665,54 @@ mod tests {
             assert!(r.send("new", request).is_ok());
             assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
         }
+    }
+
+    /// ADR-0171: a new folder goes only to a node that offers `files.folder_create.v1`, a clone and its cancel only to one that offers
+    /// `git.clone.v1`; neither capability stands in for the other.
+    #[test]
+    fn a_new_folder_and_a_clone_go_only_to_a_node_that_offers_them() {
+        use agora_protocol::handshake::{FILES_FOLDER_CREATE_V1, GIT_CLONE_V1};
+        let r = Router::new();
+        let (_folders, mut folders_rx) =
+            r.register_with_capabilities("folders", vec![FILES_FOLDER_CREATE_V1.into()]);
+        let (_clones, mut clones_rx) =
+            r.register_with_capabilities("clones", vec![GIT_CLONE_V1.into()]);
+        for (c, needs, offers) in [
+            (
+                command_request::Command::FolderCreate(v1::FolderCreate::default()),
+                FILES_FOLDER_CREATE_V1,
+                "folders",
+            ),
+            (
+                command_request::Command::RepoClone(v1::RepoClone::default()),
+                GIT_CLONE_V1,
+                "clones",
+            ),
+            (
+                command_request::Command::RepoCloneCancel(v1::RepoCloneCancel::default()),
+                GIT_CLONE_V1,
+                "clones",
+            ),
+        ] {
+            let other = if offers == "folders" {
+                "clones"
+            } else {
+                "folders"
+            };
+            let mut request = req(other);
+            request.command = Some(c.clone());
+            let refused = r.send(other, request).err().unwrap();
+            assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+            assert!(format!("{refused:?}").contains(needs), "{refused:?}");
+            let mut request = req(offers);
+            request.command = Some(c);
+            assert!(r.send(offers, request).is_ok());
+        }
+        assert!(matches!(folders_rx.try_recv(), Ok(ToNode::Command { .. })));
+        assert!(folders_rx.try_recv().is_err());
+        assert!(matches!(clones_rx.try_recv(), Ok(ToNode::Command { .. })));
+        assert!(matches!(clones_rx.try_recv(), Ok(ToNode::Command { .. })));
+        assert!(clones_rx.try_recv().is_err());
     }
 
     /// ADR-0166: an agent's own updater goes only to a node that offers `agent.self_update.v1` (a node that runs it), never to one

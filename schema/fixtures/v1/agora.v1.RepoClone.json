@@ -1,0 +1,13 @@
+{
+  "address": "x",
+  "parent": "x",
+  "name": "x",
+  "branch": "x",
+  "submodules": true,
+  "authorization": {
+    "deviceId": "x",
+    "nonce": "x",
+    "expiresAtMs": "1",
+    "signature": "AQID"
+  }
+}

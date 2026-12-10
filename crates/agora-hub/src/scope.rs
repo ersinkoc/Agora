@@ -854,6 +854,8 @@ impl Scope {
             Body::AgentInstallFinished(_) => false,
             // ADR-0166 item 3: running an agent's own updater on a machine is the owner's.
             Body::AgentSelfUpdateFinished(_) => false,
+            // ADR-0171: a clone's outcome names a machine's folder and an address: the owner's until the hub step gives it to the asker.
+            Body::RepoCloneFinished(_) => false,
             // t-606: signing an agent in acts for the machine's account: the owner's only, never a member's, even of the project.
             Body::AgentSignInRequired(_) | Body::AgentSignInEnded(_) => false,
             // ADR-0019 Amendment A: updating a machine's program is the owner's.

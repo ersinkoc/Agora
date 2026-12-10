@@ -203,6 +203,9 @@ pub mod kinds {
     /// ADR-0166: node to hub on a link that agreed `agent.self_update.v1`, and hub to the owner's windows only: an encoded
     /// `AgentSelfUpdateOutput` (one bounded line of a running self-update), memory only. Never an event in the store.
     pub const AGENT_SELF_UPDATE_OUTPUT: u8 = 8;
+    /// ADR-0171: node to hub on a link that agreed `git.clone.v1`, and hub to the session that asked for the clone only: an encoded
+    /// `RepoCloneProgress` (one bounded line of a running clone), memory only. Never an event in the store.
+    pub const REPO_CLONE_PROGRESS: u8 = 9;
     // Dynamic preview streams (ADR-0088, docs/specs/protocol.md "Preview"). 20 raw bytes, 21 an encoded `PreviewCredit`, 22 an encoded `PreviewEnd`.
     pub const PREVIEW_DATA: u8 = 20;
     pub const PREVIEW_CREDIT: u8 = 21;

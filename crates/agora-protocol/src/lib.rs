@@ -20,6 +20,7 @@ pub mod local_review;
 pub mod node_update;
 pub mod quota_share;
 pub mod release;
+pub mod repo_clone;
 pub mod share;
 pub mod sign_in;
 pub mod signing;

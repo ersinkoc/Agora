@@ -54,6 +54,23 @@ terminal on that machine, make the folder or clone the repository, and come back
 5. **Who may.** The same people who may start an agent on that machine in that place. Node policy can turn either off
    (`files.folder_create = off`, `git.clone = off`); both are on by default.
 
+### Step 1 clarifications (t-5890, agent-224's review, 2026-12-10)
+
+These narrow decision 4 and change nothing the maintainer accepted:
+
+- **Signed over the hub.** `FolderCreate` and `RepoClone` carry a `DirectoryAuthorization` signed by a trusted device over their own
+  bytes (`folder-create-v1`: node, parent, name; `repo-clone-v1`: node, address, parent, name, branch, submodules; then nonce and
+  expiry), so a hub cannot make a folder or clone an address the person did not choose (the hub cannot widen node policy). The node's
+  own control socket needs none. `RepoCloneCancel` is unsigned: it can only stop work.
+- **No `node_id` in the bodies.** `CommandRequest.target_node` names the machine, as for `DirectoryList`, and the signed bytes bind it.
+- **Progress is not an event.** `RepoCloneProgress` is a memory-only frame on the events stream (kind 9, like ADR-0166's output lines),
+  to the asking session only, at most two a second and 200 bytes a line. `RepoCloneFinished` is the event (131) and the audit.
+- **Numbers.** `CommandRequest` 209 `FolderCreate`, 210 `RepoClone`, 211 `RepoCloneCancel`; `CommandOk` 98 `FolderCreateResult`,
+  99 `RepoCloneStarted`; `Event` 131 `RepoCloneFinished`; threat model T133. The error codes take a stable `reason` or `detail` word
+  (`docs/specs/error-codes.md`), `userinfo` for an address with a user:password part.
+- **Who, in step 1.** The hub relays the three commands only from the unscoped owner until the node step places folders for the people
+  who may start agents there (fails closed).
+
 ## Consequences
 
 - A person can go from a repository address to a running agent in one dialog, on any of their machines.

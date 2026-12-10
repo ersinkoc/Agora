@@ -643,6 +643,10 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::StartGrantSet(_) => "agent.start_grant_set",
         Cmd::StartGrantEnd(_) => "agent.start_grant_end",
         Cmd::StartedAgentsStop(_) => "agent.started_agents_stop",
+        // ADR-0171: answered once the node makes folders and clones (t-5890 step 2).
+        Cmd::FolderCreate(_) => "files.folder_create",
+        Cmd::RepoClone(_) => "git.clone",
+        Cmd::RepoCloneCancel(_) => "git.clone_cancel",
         // t-606: answered once the node keeps pending sign-ins (the node step).
         Cmd::AgentSignIn(_) => "agent.sign_in",
         // ADR-0019 Amendment A (t-601): answered once the node and hub steps are built.

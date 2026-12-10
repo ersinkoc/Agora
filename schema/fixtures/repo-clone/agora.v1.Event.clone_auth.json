@@ -1,0 +1,13 @@
+{
+  "producerId": "laptop",
+  "seq": "121",
+  "atMs": "1796900200000",
+  "repoCloneFinished": {
+    "cloneId": "cl-5",
+    "nodeId": "laptop",
+    "address": "git@github.com:owner/private.git",
+    "path": "/home/a/src/private",
+    "errorCode": "git.clone_auth",
+    "exitCode": 128
+  }
+}

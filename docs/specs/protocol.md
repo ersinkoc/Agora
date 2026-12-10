@@ -1689,7 +1689,7 @@ and means "speaks these messages"; a hub that cannot pair (it does not know its 
   browser approves or denies with `PairApprove` and `PairDeny`. Enums `PairKind` (machine, browser) and `PairOutcome` (approved, denied,
   expired, closed). The hub sends the two notices to owner sessions only, on the events stream, as frame kinds `PAIR_REQUESTED` (5) and
   `PAIR_DECIDED` (6) (`agora_protocol::frame::kinds`), memory only; other clients never receive them and clients ignore kinds they do not know.
-  Kind 7 on the same stream is ADR-0161's `AGENT_ACTIVITY`, memory only too ("An agent's activity line"); kind 8 is ADR-0166's `AGENT_SELF_UPDATE_OUTPUT`, memory only and the owner's only ("Running an agent's own updater from the window").
+  Kind 7 on the same stream is ADR-0161's `AGENT_ACTIVITY`, memory only too ("An agent's activity line"); kind 8 is ADR-0166's `AGENT_SELF_UPDATE_OUTPUT`, memory only and the owner's only ("Running an agent's own updater from the window"); kind 9 is ADR-0171's `REPO_CLONE_PROGRESS`, memory only and to the session that asked for the clone only ("A new folder or a clone from the Start an agent dialog").
 - **Errors**: `pair.closed`, `pair.limit` (`seconds`), `pair.expired`, `pair.mismatch`, `pair.denied`, `pair.unknown`, `pair.state`
   (`state`), `pair.insecure_transport`, `pair.names_missing` (`reason`, `names`; the hub refuses `PairOpen` when it cannot name its addresses in its certificate), and the machine-local, never-sent `pair.name_unverified` (`name`), `pair.discovery_unconfirmed` and `pair.ca_mismatch`; see `error-codes.md`.
 
@@ -2588,6 +2588,44 @@ only (unscoped, the owner's role), memory only: a line is named after the link's
 again, at most 400 per update and 100 at once then 50 a second per link; a window that reads too slowly loses lines. A link that did
 not agree has its kind-8 frames ignored. `AgentSelfUpdateFinished` is kept in the log and sent to the owner's windows only. The node
 queues at most 256 lines for its link (more are dropped) and sends them after its events, 32 per turn of its loop.
+
+### A new folder or a clone from the Start an agent dialog (ADR-0171; t-5890, schema step)
+
+Three commands, client → hub → node, relayed by the hub only from the unscoped owner's session until the node step places folders for
+the people who may start agents there (refused outright for anyone else), and only to a node with the capability named (else
+`protocol.capability_missing`). Both capabilities are named in this step and offered by no node or hub until their build steps; a node
+will offer each only while its policy key (`files.folder_create`, `git.clone`; `on` by default) is on.
+
+- `FolderCreate` (209: `parent`, `name`, `authorization`), capability `files.folder_create.v1`, makes one folder `name` inside
+  `parent` and answers `FolderCreateResult` (CommandOk 98: the canonical `path`, which the dialog's browser opens). `name` is one path
+  part: not empty, at most 255 bytes, no `/` or `\`, not `.` or `..`, nothing the machine's file system refuses (checked in
+  `agora-platform`; else `files.folder_name` with a `reason`). An existing name is refused (`files.folder_exists`), never reused.
+- `RepoClone` (210: `address`, `parent`, `name`, `branch`, `submodules`, `authorization`), capability `git.clone.v1`, answers
+  `RepoCloneStarted` (CommandOk 99: `clone_id`, the target `path`, the normalized `address`) at once and runs `git clone` on the node
+  with the machine's own credentials. Addresses: `https://…`, `ssh://…`, scp-like `user@host:path`, and `owner/repo`, which means
+  `https://github.com/owner/repo.git`; never `file://`, `ext::`, a local path, one starting with `-`, or one with a user:password part
+  (`git.clone_address` with a `reason`). git runs with `-c protocol.file.allow=never -c protocol.ext.allow=never`,
+  `GIT_TERMINAL_PROMPT=0` and no stdin; submodules only when `submodules` is set; an empty `name` is the repository's name and an
+  empty `branch` the remote's default. The target must not exist yet or be an empty folder (`git.clone_target`). Thirty minutes at most.
+- `RepoCloneCancel` (211: `clone_id`), capability `git.clone.v1`, answers `empty` and stops a running clone. It is not signed: it can
+  only stop work.
+
+Over the hub `FolderCreate` and `RepoClone` carry a `DirectoryAuthorization` (a trusted device, a 32-hex nonce never used, an expiry
+within five minutes, the same nonce cache and device project limits as a directory action), signed over their own bytes, never
+`directory-action-v1`: `folder-create-v1`, one NUL byte, then `F(node_id) F(parent) F(name) F(nonce) F(expires_at_ms)`; and
+`repo-clone-v1`, one NUL byte, then `F(node_id) F(address) F(parent) F(name) F(branch) F(submodules) F(nonce) F(expires_at_ms)`
+(`F(x)` is the decimal byte length, `:`, then `x`; the address exactly as the window sent it; a bool as `1` or `0`;
+`agora_protocol::repo_clone`; vectors in `schema/fixtures/signing/folder-create-v1.json` and `repo-clone-v1.json`). The node's own
+control socket (owner only) needs no signature. While a clone runs, its progress goes as an encoded `RepoCloneProgress` (`clone_id`,
+`node_id`, `seq` from 1 per clone so a gap shows dropped lines, one `line` of at most 200 bytes with any address's userinfo removed and
+control characters dropped, `percent` or 0) on the events stream, frame kind 9 `REPO_CLONE_PROGRESS`, at most two a second, memory
+only and to the session that asked for it only, never an event in the store (ADR-0022). The outcome is the event `RepoCloneFinished`
+(131: `clone_id`, `node_id`, the normalized `address`, `path`, and on failure a `git.clone_*` `error_code`, its stable `detail` and
+git's `exit_code`), recorded by the node as the audit; it reaches the owner's windows only until the hub step also gives it to the
+session that asked. On a failure what the clone wrote so far is removed. A missing or refused credential is `git.clone_auth` (`host`);
+a time-out, a cancel or a non-zero exit is `git.clone_failed` (`detail`: `timeout`, `cancelled`, `exit`, `start`). A clone into a
+project's folder adds no project; starting an agent there does, as before. No mesh tool makes folders or clones, and an agent's message
+never fills a field of these commands. Threat model: T133.
 
 ### Signing an ACP agent in from the window (ADR-0092 decision 4, option A; t-606)
 

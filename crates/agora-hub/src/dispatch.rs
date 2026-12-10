@@ -185,6 +185,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // the grant's signature against its own owner devices.
             && (!matches!(c, C::StartGrantSet(_) | C::StartGrantEnd(_) | C::StartedAgentsStop(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
+            // ADR-0171 (t-5890): making a folder or cloning on a machine is the unscoped owner's until the node step places folders for
+            // the people who may start agents there (said outright, not left to the scope's default).
+            && (!matches!(c, C::FolderCreate(_) | C::RepoClone(_) | C::RepoCloneCancel(_))
+                || (who.role == Role::Owner && who.projects.is_none()))
             // ADR-0019 Amendment A: replacing a machine's program (the one that enforces every limit) is the unscoped owner's, said
             // outright; the node refuses a device limited to projects too.
             && (!matches!(c, C::NodeUpdate(_)) || (who.role == Role::Owner && who.projects.is_none()))
@@ -1714,6 +1718,10 @@ mod tests {
             C::StartGrantSet(v1::StartGrantSet::default()),
             C::StartGrantEnd(v1::StartGrantEnd::default()),
             C::StartedAgentsStop(v1::StartedAgentsStop::default()),
+            // ADR-0171 (t-5890): so are a new folder and a clone, until the node step.
+            C::FolderCreate(v1::FolderCreate::default()),
+            C::RepoClone(v1::RepoClone::default()),
+            C::RepoCloneCancel(v1::RepoCloneCancel::default()),
             // ADR-0019 Amendment A: so is updating a machine.
             C::NodeUpdate(v1::NodeUpdate::default()),
         ] {

@@ -264,6 +264,13 @@ message CommandRequest {
     StartGrantSet start_grant_set = 206;
     StartGrantEnd start_grant_end = 207;
     StartedAgentsStop started_agents_stop = 208;
+    // ADR-0171 (t-5890): make one folder, or clone a repository, on a machine from the Start an agent dialog. Sent only to a node with
+    // the capability `files.folder_create.v1` (FolderCreate) or `git.clone.v1` (RepoClone, RepoCloneCancel); relayed by the hub only from
+    // the unscoped owner's session until the node step places folders for members. Over the hub both are signed by a trusted device over
+    // `folder-create-v1` / `repo-clone-v1` (`agora_protocol::repo_clone`); the node's own control socket needs no signature.
+    FolderCreate folder_create = 209;
+    RepoClone repo_clone = 210;
+    RepoCloneCancel repo_clone_cancel = 211;
     // ADR-0019 Amendment C, C3 (t-5509): the hub keeps a known release; the hub restarts into its machine's updated program.
     ReleaseKeep release_keep = 212;
     HubRestart hub_restart = 213;
@@ -394,6 +401,8 @@ message CommandOk {
     AgentSelfUpdatePlanResult agent_self_update_plan = 95; // ADR-0166.
     AgentSelfUpdateStarted agent_self_update_started = 96; // ADR-0166.
     StartGrantInfo start_grant = 97; // ADR-0170: the grant `StartGrantSet` took.
+    FolderCreateResult folder_create = 98; // ADR-0171.
+    RepoCloneStarted repo_clone_started = 99; // ADR-0171.
     ReleaseKeepResult release_keep = 100; // ADR-0019 Amendment C (t-5509): the release `ReleaseKeep` kept.
     HubRestartResult hub_restart = 101; // ADR-0019 Amendment C (t-5509): the version the hub restarts into.
   }
@@ -2137,6 +2146,57 @@ message AgentSelfUpdateOutput {
   bool stderr = 4;
   string line = 5;
   bool cut = 6;                     // the line was longer and was cut
+}
+
+// ADR-0171 decision 1: make one new folder `name` inside the folder `parent` on the machine `CommandRequest.target_node` names. `name` is
+// one path part (not empty, at most 255 bytes, no separator, not `.` or `..`, nothing the machine's file system refuses); an existing name
+// is refused (`files.folder_exists`), never reused. The parent must be a folder the person may start agents in there.
+message FolderCreate {
+  string parent = 1;
+  string name = 2;
+  // Required over the hub: signed over `folder-create-v1` (node, parent, name, nonce, expiry). The same shape and nonce cache as a
+  // directory action's, never its signed bytes.
+  DirectoryAuthorization authorization = 3;
+}
+
+message FolderCreateResult {
+  string path = 1;                  // the canonical new folder; the dialog's browser opens it
+}
+
+// ADR-0171 decision 2: the node runs `git clone` itself into `parent`/`name` with the machine's own git credentials. Only `https://`,
+// `ssh://` and scp-like `user@host:path` addresses, and the GitHub short form `owner/repo` (https://github.com/owner/repo.git); never
+// `file://`, `ext::`, a local path, an address that starts with `-`, or one with a user:password part (`git.clone_address`). The target
+// must not exist yet or be an empty folder (`git.clone_target`).
+message RepoClone {
+  string address = 1;               // as the person typed it; the node normalizes it
+  string parent = 2;
+  string name = 3;                  // empty: the repository's name
+  string branch = 4;                // empty: the remote's default branch
+  bool submodules = 5;              // clone submodules too (off unless the person ticks it)
+  // Required over the hub: signed over `repo-clone-v1` (node, address, parent, name, branch, submodules, nonce, expiry).
+  DirectoryAuthorization authorization = 6;
+}
+
+message RepoCloneStarted {
+  string clone_id = 1;              // the node's id for this clone
+  string path = 2;                  // the folder it clones into
+  string address = 3;               // the normalized address, never with credentials (what the audit shows)
+}
+
+// ADR-0171: stop a running clone (its process tree is ended and what it cloned so far removed). Unsigned: it can only stop work.
+message RepoCloneCancel {
+  string clone_id = 1;
+}
+
+// ADR-0171: one line of a running clone's progress, as the node bounds it (at most 200 bytes, userinfo removed from any address,
+// control characters dropped, at most two lines a second). Never an event: a memory-only frame on the events stream (kind 9,
+// `REPO_CLONE_PROGRESS`), sent to the session that asked for the clone only.
+message RepoCloneProgress {
+  string clone_id = 1;
+  string node_id = 2;
+  uint64 seq = 3;                   // from 1, per clone; a gap means lines were dropped
+  string line = 4;
+  uint32 percent = 5;               // 0 to 100 as git last said it; 0 when not known
 }
 
 // ADR-0092 decision 4, option A (t-606): sign in a pending sign-in's agent with one of the methods its `AgentSignInRequired` announced.
