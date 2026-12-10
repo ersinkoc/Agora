@@ -1,6 +1,6 @@
 # 0172. Read a project's GitHub through the machine's own `gh` login
 
-Status: Proposed
+Status: Accepted 2026-12-10, with the schema of decision 7 (the maintainer's explicit answer to agent-224, 2026-12-10: "Evet")
 Date: 2026-12-10
 
 Proposed by agent-224 for board task t-6009, at the maintainer's request (2026-12-10: the board's GitHub tab shows nothing for any
@@ -69,7 +69,7 @@ already names its repository in its `origin` remote. These two facts are enough 
   node-local storage, and the person must make one by hand.
 - **Cache the token on disk.** It saves one process start every 5 minutes, at the price of a copy of a broad secret. Rejected.
 
-## Build order (when accepted)
+## Build order
 
 1. Schema (decision 7) with fixtures; protocol.md; error codes with en/tr words.
 2. Node: `gh_bindings` parsing, the gh credential source, the GET-only client, `agora github connect/disconnect`, policy, and

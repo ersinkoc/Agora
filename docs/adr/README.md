@@ -187,4 +187,4 @@ Date: YYYY-MM-DD
 | 0169 | Flows: the person draws how a project's work moves, and the board's writer runs it | Accepted |
 | 0170 | A leader starts agents on any machine and every agent starts helpers, without asking, inside the start grant and plan limits | Accepted |
 | 0171 | Make a folder or clone a repository when starting an agent | Accepted |
-| 0172 | Read a project's GitHub through the machine's own `gh` login | Proposed |
+| 0172 | Read a project's GitHub through the machine's own `gh` login | Accepted |
