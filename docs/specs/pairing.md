@@ -528,7 +528,7 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
   - **Limits.** The same per-source rate limit applies. Like DISCO's, its table of at most 32 sources forgets the ones whose window
     has passed when a new source finds it full, so addresses that asked long ago never shut the record out (t-832).
   - **Vectors:** `schema/fixtures/signing/hub-find-v1.json`.
-- **`AGORA-VOTE1`: a candidate asks the members for votes (ADR-0086 Amendment E, defined; not sent or answered yet).** With automatic
+- **`AGORA-VOTE1`: a candidate asks the members for votes (ADR-0086 Amendment E; answered since t-3558 S5a, not sent yet).** With automatic
   takeover on (a hub record whose takeover part is in force), a listed candidate whose own standby has not heard the hub for 90 s asks
   each listed member for its vote, on the same port as FIND. A standby listens for these requests only, and only while its machine is
   listed in a takeover part in force.
@@ -555,6 +555,15 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
     passes the same certificate checks.
   - **Limits and replays.** The same per-source and per-machine rate limits as FIND and DISCO, counted together; a nonce answered once
     is not answered again (the last 4096).
+  - **The voter as built** (`agora_hub::vote_answer`, run by `agora hub standby run`): it listens on 7446 (IPv4 any, and IPv6 with the
+    group joined) only while its node's kept record has a takeover part in force, signed by one of the owner's devices that node trusts,
+    that lists its machine; it reads those facts again every 5 s, never per datagram. It never votes for its own machine (no answer),
+    keeps its book in `<standby dir>/votes` (`<epoch> <candidate>` per line, written durably before a first vote leaves; a book that
+    exists but cannot be read, or holds a line that is not a vote, keeps it from listening: it never forgets a vote), and logs a first
+    vote, and a vote given again or a refusal at most once a minute per source. Its rate limits and the nonces it answered are kept
+    while it stops and starts listening. A candidate's certificate is checked against the copy's enrollment table (its serial, node
+    and key hash, not revoked); a candidate with a certificate of the CA before a takeover, or with no key hash on record, gets no
+    answer.
   - **Vectors:** `schema/fixtures/signing/takeover-vote-request-v1.json` (the request's signed bytes, and one request and answer
     datagram with its tag) and `schema/fixtures/signing/takeover-vote-v1.json` (the vote's signed bytes). The schema supplement
     (`docs/reviews/2026-12-06-auto-takeover-schema-supplement.md`) named `schema/fixtures/hub-record/` for the takeover vectors; they are

@@ -195,13 +195,17 @@ Each gap below needs new protocol messages (schema, the maintainer's OK), and G1
   (agent-224, 2026-12-10): other machines need 90 s of silence to act, so that second cannot meet a takeover, and the serve paths stay
   on atomics only. Audit rows and log lines on each
   change, `agora status` lines "on" and "paused". Inert until the capability is stated, since no part can be in force before a standby
-  states `hub.auto_takeover.v1`; the hub and the standby state it together (agent-224, 2026-12-10).
+  states `hub.auto_takeover.v1`; the hub and the standby state it together, with S6 (agent-224, 2026-12-10).
   Before S5: `agora hub record` turns a part off from the hub's own machine, also while the hub is paused. **Built** (S4b): agent-224
   chose a file in the hub folder over the local socket (2026-12-10), so the paused hub's serve paths stay closed:
   `agora hub record --takeover-off` writes the owner-signed record to `<hub dir>/record-offer`, the hub takes it within a second only
   when it removes the part and nothing else, from a file no other user can write (docs/specs/protocol.md).
 - **S5, votes.** The standby answers vote requests on 7446 (the HMAC tag, the nonce window, rate limits shared with FIND, one vote per
-  epoch kept on disk). Reviewed (networking).
+  epoch kept on disk). Reviewed (networking). **S5a** builds the voter inert: `agora_hub::vote_answer`, run by `agora hub standby run`,
+  with its sockets open only while its machine is listed in a part in force, which nothing can make before the capability is stated.
+  It never votes for its own machine, and logs a refusal at most once a minute per source (agent-224, 2026-12-10). **The capability
+  `hub.auto_takeover.v1` is stated with S6, not S5** (agent-224, 2026-12-10): stated without a candidate, a hub that lost its majority
+  would pause and nobody would take over, so the window's option appears only once takeover works end to end.
 - **S6, the candidate.** After 90 s of silence, in the record's order with the tie-break of section 2, it asks for votes. With a
   majority it runs the existing `take_over` with the votes as its proof, and audits `hub.takeover_auto[epoch=N]` with the voters.
 - **S7, the window and status lines.** The machine card shows candidate, voter or neither, and the time of the last lease lapse.

@@ -1359,8 +1359,9 @@ node with no record, a refused record or no hub keeps its agents running.
     ADR-0077 signing is live), `auto_takeover_until_ms` (not ahead, or more than 90 days ahead), `takeover_signature` (it does not
     verify). The same serial with another takeover part is `hub.record_conflict`. The hub's draft carries a part that has not ended
     into the next serial (without its signature), so the owner signs it again with any change; an ended part is not carried.
-  - **The capability `hub.auto_takeover.v1`** is named; nobody states it yet. The hub and a standby state it together once the standby's
-    machine answers votes (S5), and the window offers the list only to a hub that states it. Until then no hub takes a part.
+  - **The capability `hub.auto_takeover.v1`** is named; nobody states it yet. The hub and a standby state it together once a standby's
+    machine both answers votes (S5a, built) and asks for them as a candidate (S6), and the window offers the list only to a hub that
+    states it. Until then no hub takes a part.
   - **The hub lease** (S4). While the record in force has a part in force that names this hub's own machine (signed by one of the
     owner's devices that is not revoked, before its end), the hub counts itself and each listed member whose standby's replication
     connection sent it a frame within the last 60 s, on its monotonic clock, every second. Below a majority (`N / 2 + 1` of the members

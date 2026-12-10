@@ -1,7 +1,8 @@
 //! `agora hub standby run` (ADR-0086 step 4, t-947 slice 4c1): this machine keeps a standby copy of the hub its node follows, seconds
 //! behind, while the owner allows it (docs/specs/protocol.md "Replication"). It dials the hub as its node does (the node's link: its
 //! certificate, the pinned CA, the address) on a connection of its own, follows it (`agora_hub::standby_client`), and writes the copy
-//! (`agora_hub::standby_copy`) in `<home>/standby`, a folder only this user can enter. It listens on nothing and serves nothing.
+//! (`agora_hub::standby_copy`) in `<home>/standby`, a folder only this user can enter. It serves nothing. It listens only for a
+//! candidate's vote request (UDP 7446, ADR-0086 Amendment E), and only while its machine is listed in a takeover part in force.
 //!
 //! What ends a conversation decides what comes next:
 //! - the connection closed or went silent: dial again, waiting longer each time as the node does;
@@ -987,6 +988,121 @@ impl Drop for AbortOnDrop {
     }
 }
 
+/// ADR-0086 Amendment E (t-3558 S5a): the vote book, `<epoch> <candidate>` per line, written durably before a first vote leaves.
+pub const VOTES_FILE: &str = "votes";
+/// How often the vote listener reads its facts again (and opens or closes its sockets).
+const VOTE_SYNC: Duration = Duration::from_secs(5);
+
+/// ADR-0086 Amendment E (t-3558 S5a): what this machine's vote rests on, read again every [`VOTE_SYNC`]: the record its node follows,
+/// its takeover part checked against the owner's devices this node trusts (never the hub's word), this machine's certificate and the
+/// hub it follows. `None` without a record with a takeover part (checked first, so a standby without one reads nothing else), a link,
+/// or a part that names this machine.
+fn vote_facts(data: &Path, socket: &Path) -> Option<agora_hub::vote_answer::Facts> {
+    let record =
+        agora_node::hub_record::read(data).filter(agora_hub::hub_record::has_takeover_part)?;
+    let (node_id, link) = crate::hubcli::load_link(socket.to_path_buf()).ok()??;
+    vote_facts_of(
+        &record,
+        &node_id,
+        &link.cert_pem,
+        &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+        now_ms(),
+    )
+}
+
+/// [`vote_facts`] from what it read: the kept `record`, this machine's `node_id` and certificate, and the node's trusted-devices file.
+fn vote_facts_of(
+    record: &v1::HubRecord,
+    node_id: &str,
+    cert_pem: &str,
+    trusted_devices: &Path,
+    now_ms: u64,
+) -> Option<agora_hub::vote_answer::Facts> {
+    let devices = agora_node::device_trust::DeviceTrust::new(node_id, trusted_devices);
+    let signer = devices.owner_signer(&record.signer_device_id, now_ms).ok();
+    let part = agora_hub::hub_record::takeover_part(record, signer.as_deref())?;
+    Some(agora_hub::vote_answer::Facts {
+        group_id: record.group_id.clone(),
+        ca_pem: record.ca_cert_pem.clone(),
+        node_id: node_id.to_string(),
+        cert_der: agora_hub::vote_answer::pem_der(cert_pem)?,
+        hub: agora_core::ids::NodeId::new(&record.takeover_hub_node_id),
+        epoch: record.epoch,
+        record_hash: agora_hub::hub_record::takeover_hash(record),
+        part,
+    })
+}
+
+/// This machine's node key's ES256 signature of `bytes`, read from the link at the moment it signs.
+fn node_sign(socket: &Path, bytes: &[u8]) -> Option<Vec<u8>> {
+    let (_, link) = crate::hubcli::load_link(socket.to_path_buf()).ok()??;
+    sign_with(&link.key_pem, bytes)
+}
+
+/// The ES256 signature of `bytes` with the PKCS#8 P-256 key in `key_pem` (a node's `key.pem`, as `agora join` and a renewal make it).
+fn sign_with(key_pem: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+    use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+    let rng = ring::rand::SystemRandom::new();
+    let key = EcdsaKeyPair::from_pkcs8(
+        &ECDSA_P256_SHA256_FIXED_SIGNING,
+        &agora_hub::vote_answer::pem_der(key_pem)?,
+        &rng,
+    )
+    .ok()?;
+    Some(key.sign(&rng, bytes).ok()?.as_ref().to_vec())
+}
+
+fn vote_log(line: &str) {
+    eprintln!("{line}");
+}
+
+/// ADR-0086 Amendment E (t-3558 S5a): this machine's answers to candidates' vote requests on 7446 (`agora_hub::vote_answer`), with its
+/// sockets open only while it is listed in a takeover part in force. A port it cannot bind or a book it cannot read is said once.
+async fn listen_for_votes(
+    dir: PathBuf,
+    data: PathBuf,
+    socket: PathBuf,
+    base: Instant,
+    heard_at: Arc<AtomicU64>,
+) {
+    let facts = (data.clone(), socket.clone());
+    let sign_socket = socket.clone();
+    let copy = dir.join(standby_copy::COPY_FILE);
+    let listener = agora_hub::vote_answer::Listener::new(agora_hub::vote_answer::Config {
+        port: agora_hub::discovery::DISCOVERY_PORT,
+        bind: std::net::Ipv4Addr::UNSPECIFIED,
+        ipv6: Some(crate::hubcli::discovery_ipv6()),
+        facts: Box::new(move || vote_facts(&facts.0, &facts.1)),
+        silent_for_ms: Box::new(move || {
+            let now = mono_ms(base);
+            match heard_at.load(Ordering::SeqCst) {
+                NOT_HEARD => now,
+                at => now.saturating_sub(at),
+            }
+        }),
+        enrolled: Box::new(move |serial: &str, node: &str, key: &[u8; 32]| {
+            agora_hub::vote_answer::copy_holds(&copy, serial, node, key)
+        }),
+        sign: Box::new(move |bytes: &[u8]| node_sign(&sign_socket, bytes)),
+        book: dir.join(VOTES_FILE),
+        write: agora_platform::write_private_durable,
+        log: vote_log,
+    });
+    let mut said = false;
+    loop {
+        let l = Arc::clone(&listener);
+        match tokio::task::spawn_blocking(move || l.sync()).await {
+            Ok(Err(e)) if !said => {
+                said = true;
+                vote_log(&format!("standby: cannot listen for vote requests: {e}"));
+            }
+            Ok(Ok(())) => said = false,
+            _ => {}
+        }
+        tokio::time::sleep(VOTE_SYNC).await;
+    }
+}
+
 /// ADR-0086 Amendment E (t-3558 S1): every few seconds, how long the hub has been silent; each silence of 90 s or more is counted in
 /// `<standby dir>/silence-observed` (`agora status` says it). Observe only: nothing is asked or changed.
 async fn watch_silences(dir: PathBuf, base: Instant, heard_at: Arc<AtomicU64>) {
@@ -1023,6 +1139,15 @@ async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path) {
     let heard_at = Arc::new(AtomicU64::new(NOT_HEARD));
     let _watch = AbortOnDrop(tokio::spawn(watch_silences(
         dir.to_path_buf(),
+        base,
+        Arc::clone(&heard_at),
+    )));
+    // ADR-0086 Amendment E (t-3558 S5a): this machine's vote, asked by a candidate on 7446, while it is listed in a takeover part in
+    // force; the silence it votes on is the one counted above.
+    let _votes = AbortOnDrop(tokio::spawn(listen_for_votes(
+        dir.to_path_buf(),
+        data.to_path_buf(),
+        socket.to_path_buf(),
         base,
         Arc::clone(&heard_at),
     )));
@@ -1567,6 +1692,91 @@ mod tests {
             ),
             "a copy with no group: nothing to bind it to"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S5a): the vote rests on the node's kept record, its takeover part checked against the owner's device
+    /// this node trusts, and this machine's certificate; the key `agora join` makes (`new_device_request`, PKCS#8 P-256) signs it.
+    #[test]
+    fn the_vote_rests_on_the_kept_record_and_signs_with_the_joined_key() {
+        let dir = scratch("vote-facts");
+        let file = dir.join(agora_node::approvals::TRUSTED_DEVICES_FILE);
+        let rng = ring::rand::SystemRandom::new();
+        let p = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let owner =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, p.as_ref(), &rng).unwrap();
+        let ca = agora_hub::ca::Ca::generate("hub ca").unwrap();
+        let (key_pem, csr_pem) = agora_hub::ca::new_device_request().unwrap();
+        let cert_pem = ca.issue_node("laptop", &csr_pem).unwrap().cert_pem;
+        let now = now_ms();
+        let mut record = v1::HubRecord {
+            group_id: "0123456789abcdef0123456789abcdef".into(),
+            epoch: 3,
+            serial: 4,
+            ca_cert_pem: ca.cert_pem().to_string(),
+            signer_device_id: "tui-owner".into(),
+            takeover_members: ["laptop", "mac", "gmktec"]
+                .iter()
+                .map(|n| v1::TakeoverMember {
+                    node_id: (*n).into(),
+                    candidate: true,
+                })
+                .collect(),
+            auto_takeover_until_ms: now + 86_400_000,
+            takeover_hub_node_id: "hub-box".into(),
+            ..Default::default()
+        };
+        record.takeover_signature = owner
+            .sign(
+                &rng,
+                &agora_protocol::hub_record::takeover_signed_message(&record),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        // The owner's device not trusted here yet: the part reads unsigned, never in force.
+        let unsigned = vote_facts_of(&record, "laptop", &cert_pem, &file, now).unwrap();
+        assert!(!unsigned.part.signature_verified);
+        agora_node::device_trust::confirm(&file, "tui-owner", owner.public_key().as_ref(), true)
+            .unwrap();
+        let facts = vote_facts_of(&record, "laptop", &cert_pem, &file, now).unwrap();
+        assert!(facts.part.signature_verified);
+        assert!(facts
+            .part
+            .in_force(&agora_core::ids::NodeId::new("hub-box"), now));
+        assert_eq!(facts.epoch, 3);
+        assert_eq!(facts.hub, agora_core::ids::NodeId::new("hub-box"));
+        assert_eq!(
+            facts.record_hash,
+            agora_hub::hub_record::takeover_hash(&record)
+        );
+        assert_eq!(facts.node_id, "laptop");
+        // The certificate as the voter states it: it verifies against the record's CA with this machine's name.
+        let c = agora_hub::vote_answer::verify_certificate(
+            &facts.cert_der,
+            &record.ca_cert_pem,
+            i64::try_from(now / 1000).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(c.node_id, "laptop");
+        // The joined key signs, and its signature verifies with the certificate's key.
+        let signature = sign_with(&key_pem, b"vote").unwrap();
+        assert!(agora_hub::devices::verifies(
+            &c.public_key,
+            b"vote",
+            &signature
+        ));
+        assert_eq!(sign_with("not a key", b"vote"), None);
+        // No part, or no certificate: nothing to vote on.
+        let plain = v1::HubRecord {
+            takeover_members: vec![],
+            auto_takeover_until_ms: 0,
+            takeover_signature: vec![],
+            takeover_hub_node_id: String::new(),
+            ..record.clone()
+        };
+        assert!(vote_facts_of(&plain, "laptop", &cert_pem, &file, now).is_none());
+        assert!(vote_facts_of(&record, "laptop", "", &file, now).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

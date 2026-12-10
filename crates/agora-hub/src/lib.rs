@@ -86,4 +86,5 @@ pub mod transport;
 pub mod usage;
 pub mod user_settings;
 pub mod users;
+pub mod vote_answer;
 pub mod web;

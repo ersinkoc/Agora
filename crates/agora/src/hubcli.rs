@@ -29,7 +29,7 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
-/// S3; it leaves with S4 and S5) and ADR-0170's `agent.start_grant.v1` (t-5861 schema step; it leaves with the node step). Earlier
+/// S3; it leaves with S6, the candidate) and ADR-0170's `agent.start_grant.v1` (t-5861 schema step; it leaves with the node step). Earlier
 /// ones left: ADR-0166's
 /// `agent.self_update.v1` with its node step (t-5518 step 2b, a node offers it under its policy), ADR-0100 Amendment A's
 /// `terminal.repaint.v1` with its node step (t-4606), ADR-0147 Amendment B's `mesh.unread_keys.v1` with its hub step (t-3966),
@@ -39,7 +39,8 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// slice 2's `usage.quota_view.v1` with t-2155's build step, ADR-0155 slice 2's `team.leader_give.v1` with t-2128 S5a.
 #[cfg(test)]
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
-    // ADR-0086 Amendment E (t-3558 S3): the hub states it from S4 (the lease), a standby from S5 (votes).
+    // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
+    // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
     // ADR-0170 (t-5861 schema step): a node offers it from step 2 (the grant kept and checked).
     agora_protocol::handshake::AGENT_START_GRANT_V1,
@@ -908,24 +909,7 @@ fn start_discovery(
         version: env!("CARGO_PKG_VERSION"),
         addresses: Box::new(move || leaf.addresses()),
         // ADR-0065 decision 4 (M7.5): IPv6 queries too, on each interface that will join the group.
-        ipv6: Some(agora_hub::discovery::Ipv6 {
-            bind: Box::new(|port| {
-                agora_platform::bind_udp_v6only(std::net::SocketAddrV6::new(
-                    std::net::Ipv6Addr::UNSPECIFIED,
-                    port,
-                    0,
-                    0,
-                ))
-            }),
-            interfaces: Box::new(|| {
-                crate::joincmd::ipv6_interfaces(
-                    &agora_platform::interface_addresses().unwrap_or_default(),
-                )
-                .into_iter()
-                .map(|i| i.index)
-                .collect()
-            }),
-        }),
+        ipv6: Some(discovery_ipv6()),
         // ADR-0086 step 3: a machine of this Agora that lost its hub finds it again (`AGORA-FIND1`, tagged with the group key): answered
         // while this hub serves with a record, never after it stepped down.
         find: Some(Box::new(move || {
@@ -3264,6 +3248,29 @@ pub fn hub_restore(say: &Say, o: &Opts) -> ExitCode {
             say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
             ExitCode::from(1)
         }
+    }
+}
+
+/// IPv6 on 7446 (ADR-0065 decision 4): a socket that carries IPv6 only, joined to the group on each interface that will have it. The
+/// hub's discovery responder and a standby's vote listener (ADR-0086 Amendment E) use it.
+pub(crate) fn discovery_ipv6() -> agora_hub::discovery::Ipv6 {
+    agora_hub::discovery::Ipv6 {
+        bind: Box::new(|port| {
+            agora_platform::bind_udp_v6only(std::net::SocketAddrV6::new(
+                std::net::Ipv6Addr::UNSPECIFIED,
+                port,
+                0,
+                0,
+            ))
+        }),
+        interfaces: Box::new(|| {
+            crate::joincmd::ipv6_interfaces(
+                &agora_platform::interface_addresses().unwrap_or_default(),
+            )
+            .into_iter()
+            .map(|i| i.index)
+            .collect()
+        }),
     }
 }
 
