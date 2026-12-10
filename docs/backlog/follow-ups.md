@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A release download stopped halfway leaves its staging folder** (t-5509 slice 2b, 2026-12-10, found by agent-227). `agora hub
+  releases add`, `agora update` on the hub's machine (C0) and the hub's `ReleaseKeep` download into `<hub>/releases/agora-update-<hex>/`
+  and rename it into place; a stop or a crash in between leaves the folder (up to every target's program). Nothing lists or serves it
+  (`releases::kept` takes only version names), but nothing removes it either, and a sweep at the start of one could remove another's
+  that is still running. A sweep of folders older than the longest download (`KEEP_WAIT`) would do.
 - **The Map's Team tab shrinks the Leader chip to "L" on a phone** (t-5807, agent-227's visual review, 2026-12-10). On a narrow card
   the chip shows only its first letter, which may not read as Leader. Show "Leader" when it fits, otherwise the letter with an
   `aria-label` and a `title` saying Leader (agent-224).
@@ -582,6 +587,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `crates/agora/tests/update.rs`'s `update_on_the_hubs_machine_keeps_the_release_for_its_nodes` failed once with ETXTBSY ("Text
+  file busy") at `Command::new(&program).output()`, right after `fresh_copy` wrote the program (agent-227, 2026-12-10, blackview with
+  a second cargo run beside it, `913faf830` + t-5509 2a/2b, which do not touch the test or `agora update`'s start). It passed 3/3
+  alone. Likely the known race: another test thread forks while the copy's write handle is open, so the child holds it. A fix proves
+  the race, then copies in a child process or retries the spawn on ETXTBSY for a short time (as the `linux.rs` entry above suggests).
 - `crates/agora/tests/hub_dial.rs` `adr_0155_acceptance_flow_runs_across_two_machines` failed at its step 3 (the leader's give to an
   agent of another project) with `board.unavailable` where it expects `mesh.recipient_unknown`: twice in a whole `cargo test -p agora`
   on blackview beside other gates, and once in 40 runs of 8 copies pinned to 2 CPUs (agent-225, 2026-12-10/11, t-5861 2b-2's trees;

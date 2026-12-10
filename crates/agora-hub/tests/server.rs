@@ -2430,6 +2430,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         capabilities.push(agora_protocol::handshake::TEAM_LEADER_GIVE_V1);
         // ADR-0156 slice 3 (t-3205 S11c): and a leader's hand-on when a plan runs out, which the hub carries on the shared board.
         capabilities.push(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1);
+        // ADR-0019 Amendment C (t-5509 slice 2b): the known releases and keeping one.
+        capabilities.push(agora_protocol::handshake::HUB_RELEASES_CHECK_V1);
     }
     assert_eq!(w.capabilities, capabilities);
     assert!(w.server_time_ms > 0);
@@ -6891,4 +6893,111 @@ async fn an_updaters_lines_and_outcome_reach_the_owners_window_only() {
             _ => {}
         }
     }
+}
+
+/// ADR-0019 Amendment C (t-5509 slice 2b): the owner's window keeps a known release through the hub's own path. A version not known
+/// is answered at once; a known one is answered when the keeper is done, while the window's connection goes on serving; a refused
+/// keep comes back as its code. Each is in the audit trail, the started ones `sent` first and then finished with their answer.
+#[tokio::test]
+async fn a_windows_release_keep_is_answered_when_kept_and_audited_both_times() {
+    let st = state(None);
+    let dir = std::env::temp_dir().join(format!("agora-hub-window-keep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let known = agora_hub::releases::known_dir(&dir);
+    let manifest = |at: &std::path::Path, version: &str| {
+        std::fs::create_dir_all(at).unwrap();
+        std::fs::write(
+            at.join("agora-manifest.json"),
+            format!(
+                "{{\"format\":1,\"version\":\"{version}\",\"channel\":\"stable\",\"published_ms\":1,\"targets\":[{{\"target\":\"x86_64-unknown-linux-gnu\",\"file\":\"agora-x86_64-unknown-linux-gnu\",\"size\":3,\"sha256\":\"{}\"}}]}}\n",
+                "b".repeat(64)
+            ),
+        )
+        .unwrap();
+        std::fs::write(at.join("agora-manifest.json.sig"), "sig").unwrap();
+    };
+    manifest(&known.join("999.0.0"), "999.0.0");
+    st.hub
+        .keep_releases_in(dir.clone(), |d, r| std::fs::File::open(d.join(r)));
+    // The keeper waits for the test's word, then keeps the release (here: its folder) or refuses it.
+    let (go, wait) = std::sync::mpsc::channel::<Result<(), agora_protocol::Error>>();
+    let wait = std::sync::Mutex::new(wait);
+    let kept_dir = dir.clone();
+    st.hub.keep_known_releases_with(Arc::new(move |v: &str| {
+        wait.lock().unwrap().recv().unwrap()?;
+        manifest(&kept_dir.join(v), v);
+        Ok(())
+    }));
+    let addr = start(Arc::clone(&st)).await;
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(&mut client, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+    let keep = |id: &str, version: &str| {
+        let req = v1::CommandRequest {
+            request_id: id.into(),
+            command: Some(command_request::Command::ReleaseKeep(v1::ReleaseKeep {
+                version: version.into(),
+            })),
+            ..Default::default()
+        };
+        f(STREAM_COMMANDS, 0, req.encode_to_vec())
+    };
+
+    client.send(&keep("k1", "998.0.0")).await.unwrap();
+    let r = response(&mut client).await;
+    assert_eq!(
+        (r.request_id.as_str(), err_code(&r)),
+        ("k1", "update.not_available")
+    );
+
+    client.send(&keep("k2", "999.0.0")).await.unwrap();
+    // While it downloads, the window is served: a second keep is answered at once.
+    client.send(&keep("k3", "999.0.0")).await.unwrap();
+    let r = response(&mut client).await;
+    assert_eq!((r.request_id.as_str(), err_code(&r)), ("k3", "update.busy"));
+    go.send(Ok(())).unwrap();
+    let r = response(&mut client).await;
+    assert_eq!(r.request_id, "k2");
+    let Some(command_response::Result::Ok(v1::CommandOk {
+        result: Some(command_ok::Result::ReleaseKeep(k)),
+    })) = r.result
+    else {
+        panic!("expected the kept release: {r:?}");
+    };
+    assert_eq!(k.release.unwrap().version, "999.0.0");
+
+    // A refused keep: another known version, the keeper's code in the answer.
+    manifest(&known.join("999.1.0"), "999.1.0");
+    client.send(&keep("k4", "999.1.0")).await.unwrap();
+    go.send(Err(agora_protocol::Error::new(
+        agora_protocol::ErrorCode::UpdateSignature,
+    )
+    .with("what", "manifest")))
+        .unwrap();
+    let r = response(&mut client).await;
+    assert_eq!(
+        (r.request_id.as_str(), err_code(&r)),
+        ("k4", "update.signature")
+    );
+
+    let rows = agora_hub::audit::Audit::new(st.hub.store())
+        .list(0, None, 100)
+        .unwrap();
+    let mut seen: Vec<(&str, &str)> = rows
+        .iter()
+        .filter(|e| e.action == "ReleaseKeep")
+        .map(|e| (e.action.as_str(), e.outcome.as_str()))
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            ("ReleaseKeep", "ok"),
+            ("ReleaseKeep", "update.busy"),
+            ("ReleaseKeep", "update.not_available"),
+            ("ReleaseKeep", "update.signature"),
+        ],
+        "{rows:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -26,6 +26,55 @@ fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// Why a release was not kept, typed for the hub's own `ReleaseKeep` (ADR-0019 Amendment C, C3 step 1), which answers with codes only;
+/// [`add`] words it for the command line as before.
+#[derive(Debug)]
+pub(crate) enum KeepError {
+    /// A file could not be fetched from the release host (`reason`: curl's or this program's words, for the command line only).
+    Unreachable(String),
+    /// It could not be written to the hub's folder (`reason` likewise).
+    Unwritable(String),
+    /// The release was refused: a signature, a manifest or a program that does not check out.
+    Refused(agora_protocol::Error),
+}
+
+impl KeepError {
+    /// The hub's answer to `ReleaseKeep`: a code and its parameters only.
+    pub(crate) fn protocol(self) -> agora_protocol::Error {
+        use agora_protocol::{Error, ErrorCode};
+        match self {
+            Self::Unreachable(_) => {
+                Error::new(ErrorCode::UpdateFeedUnreachable).with("status", "unreachable")
+            }
+            Self::Unwritable(_) => {
+                Error::new(ErrorCode::Internal).with("incident_id", "release-keep-write")
+            }
+            Self::Refused(e) => e,
+        }
+    }
+
+    /// The command line's sentence and reason.
+    fn words(self) -> (&'static str, String) {
+        match self {
+            Self::Unreachable(e) | Self::Unwritable(e) => (key!("cli-hub-releases-failed"), e),
+            Self::Refused(e) => {
+                let detail = e
+                    .params
+                    .values()
+                    .find_map(|v| match v {
+                        agora_protocol::ParamValue::Str(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                (
+                    key!("cli-hub-releases-refused"),
+                    format!("{} {detail}", e.code.as_str()),
+                )
+            }
+        }
+    }
+}
+
 /// `add`: everything checked in a private folder of its own, then put in place in one rename. `key_file` is the pin: for `releases
 /// add`, `--release-key` or `<hub dir>/release-key`; for `agora update` on the hub's machine (ADR-0019 Amendment C, C0), the key that
 /// update checked the release with. Either falls back to the release key this program carries when it is absent.
@@ -35,34 +84,33 @@ pub(crate) fn add(
     version: &str,
     key_file: &Path,
 ) -> Result<release::Manifest, (&'static str, String)> {
-    let fail = |e: String| (key!("cli-hub-releases-failed"), e);
-    let refused = |e: agora_protocol::Error| {
-        let detail = e
-            .params
-            .values()
-            .find_map(|v| match v {
-                agora_protocol::ParamValue::Str(s) => Some(s.clone()),
-                _ => None,
-            })
-            .unwrap_or_default();
-        (
-            key!("cli-hub-releases-refused"),
-            format!("{} {detail}", e.code.as_str()),
-        )
-    };
     let base = o
         .release_url
         .clone()
         .unwrap_or_else(|| RELEASE_BASE.to_string());
+    keep(&base, hub, version, key_file).map_err(KeepError::words)
+}
+
+/// [`add`] from the release host at `base` (`…/releases/download`), with a typed error.
+pub(crate) fn keep(
+    base: &str,
+    hub: &Path,
+    version: &str,
+    key_file: &Path,
+) -> Result<release::Manifest, KeepError> {
+    let fail = KeepError::Unwritable;
+    let unreachable = KeepError::Unreachable;
+    let refused = KeepError::Refused;
     let root = format!("{}/v{version}", base.trim_end_matches('/'));
     let manifest_url = format!("{root}/{}", release::MANIFEST_FILE);
-    let bytes = fetch_small(&manifest_url, release::MAX_MANIFEST_BYTES).map_err(fail)?;
+    let bytes = fetch_small(&manifest_url, release::MAX_MANIFEST_BYTES).map_err(unreachable)?;
     let sig = fetch_small(
         &format!("{manifest_url}.sig"),
         agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
     )
-    .map_err(fail)?;
-    let sig = String::from_utf8(sig).map_err(|_| fail("the signature is not text".into()))?;
+    .map_err(unreachable)?;
+    let sig =
+        String::from_utf8(sig).map_err(|_| unreachable("the signature is not text".into()))?;
     let key = release::pinned_key(key_file).map_err(refused)?;
     let manifest = release::verify_manifest(&bytes, &sig, &key).map_err(refused)?;
     let channel = release::channel_of(version);
@@ -88,7 +136,7 @@ pub(crate) fn add(
                 &file.to_string_lossy(),
                 &format!("{root}/{}", t.file),
             ])
-            .map_err(fail)?;
+            .map_err(unreachable)?;
             agora_platform::close_to_others(&file).map_err(|e| fail(e.to_string()))?;
             release::check_program(&file, t).map_err(refused)?;
         }
@@ -103,7 +151,7 @@ pub(crate) fn add(
         };
         // A list that is there without its signature refuses the release too, never counting as no list.
         let list = release_agent_list(&root).map_err(|reason| match reason {
-            "fetch_failed" => fail(small_fetch_error(&format!(
+            "fetch_failed" => unreachable(small_fetch_error(&format!(
                 "{root}/{}",
                 agora_protocol::release::AGENT_LIST_FILE
             ))),
@@ -139,7 +187,7 @@ pub(crate) fn add(
             )
         };
         let rules = release_rules_list(&root).map_err(|reason| match reason {
-            "fetch_failed" => fail(small_fetch_error(&format!(
+            "fetch_failed" => unreachable(small_fetch_error(&format!(
                 "{root}/{}",
                 agora_protocol::release::RULES_LIST_FILE
             ))),
@@ -174,11 +222,17 @@ pub(crate) fn add(
         .map_err(|e| fail(e.to_string()))?;
         agora_platform::write_private(&staging.join(ADDED_FILE), now_ms().to_string().as_bytes())
             .map_err(|e| fail(e.to_string()))?;
-        std::fs::rename(&staging, releases.join(version)).map_err(|e| fail(e.to_string()))
+        let kept = releases.join(version);
+        match std::fs::rename(&staging, &kept) {
+            Ok(()) => Ok(()),
+            // Another `releases add` or `ReleaseKeep` of this version put its own checked folder in place meanwhile (one rename, so
+            // a manifest there means the whole folder): kept all the same.
+            Err(_) if kept.join(release::MANIFEST_FILE).is_file() => Ok(()),
+            Err(e) => Err(fail(e.to_string())),
+        }
     })();
-    if result.is_err() {
-        let _ = std::fs::remove_dir_all(&staging);
-    }
+    // Gone after the rename; left after a failure or when another one kept the version first.
+    let _ = std::fs::remove_dir_all(&staging);
     result?;
     prune(&releases);
     Ok(manifest)

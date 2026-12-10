@@ -4000,8 +4000,9 @@ mod release_list_tests {
         }
     }
 
-    /// ADR-0019 Amendment C (t-5509 schema step): `ReleaseKeep` and `HubRestart` are the unscoped owner's; until C1 and C3 the hub
-    /// names the capability it does not offer yet, and refuses anyone else (a member, a viewer, an owner limited to projects).
+    /// ADR-0019 Amendment C (t-5509 schema step): `ReleaseKeep` and `HubRestart` are the unscoped owner's; until C3 the hub names the
+    /// capability it does not offer yet for `HubRestart`, and for `ReleaseKeep` on a hub without the keeper (`release_keep` takes it
+    /// when there is one, slice 2b), and refuses anyone else (a member, a viewer, an owner limited to projects).
     #[tokio::test]
     async fn keeping_a_release_and_the_hub_restart_are_the_unscoped_owners_and_not_offered_yet() {
         let hub =
@@ -4152,6 +4153,147 @@ mod release_list_tests {
         let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         node_calls::post_for_node(&hub, "n", ask("stable"), &open, tx, false);
         assert!(available(rx.try_recv().unwrap()).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn keep_req(version: &str) -> v1::CommandRequest {
+        v1::CommandRequest {
+            request_id: "k".into(),
+            command: Some(command_request::Command::ReleaseKeep(v1::ReleaseKeep {
+                version: version.into(),
+            })),
+            ..Default::default()
+        }
+    }
+
+    /// The kept version, or the error code.
+    fn kept(resp: v1::CommandResponse) -> Result<String, String> {
+        match resp.result {
+            Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::ReleaseKeep(k)),
+            })) => Ok(k.release.unwrap().version),
+            Some(command_response::Result::Err(e)) => Err(e.code),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn answered(a: crate::server::replica::Answer) -> v1::CommandResponse {
+        match a {
+            crate::server::replica::Answer::Now(r) => *r,
+            crate::server::replica::Answer::Later(rx) => rx.await.unwrap(),
+        }
+    }
+
+    /// ADR-0019 Amendment C, C3 step 1 (t-5509 slice 2b): the unscoped owner keeps a known release through the hub's keeper and is
+    /// answered when it is kept; asked again, it is answered as kept. Only a release in `available`, one keep at a time, and a refusal
+    /// comes back as its code. Anyone else, a request naming a node or a hub without a keeper is `release_command`'s to refuse.
+    #[tokio::test]
+    async fn the_owner_keeps_a_known_release_once_and_one_at_a_time() {
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        let owner = Access {
+            role: Role::Owner,
+            user: "u".into(),
+            projects: None,
+            session: String::new(),
+        };
+        let dir =
+            std::env::temp_dir().join(format!("agora-hub-release-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let known = crate::releases::known_dir(&dir);
+        for v in ["999.0.0", "998.0.0-preview.1", "0.0.1"] {
+            keep(&known, v);
+        }
+        hub.keep_releases_in(dir.clone(), |d, r| std::fs::File::open(d.join(r)));
+        // No keeper told: not taken here (the capability is missing, `release_command` says so).
+        assert!(release_keep(&hub, &owner, &keep_req("999.0.0"), true).is_none());
+
+        // The keeper waits for the test's word, then keeps it as `releases add` would (here: the folder), or refuses.
+        let (go, wait) = std::sync::mpsc::channel::<Result<(), Error>>();
+        let wait = std::sync::Mutex::new(wait);
+        let kept_dir = dir.clone();
+        hub.keep_known_releases_with(Arc::new(move |v: &str| {
+            wait.lock().unwrap().recv().unwrap()?;
+            keep(&kept_dir, v);
+            Ok(())
+        }));
+        for (w, name) in [
+            (
+                Access {
+                    projects: Some(["n/p".to_string()].into()),
+                    ..owner.clone()
+                },
+                "scoped",
+            ),
+            (
+                Access {
+                    role: Role::Member,
+                    ..owner.clone()
+                },
+                "member",
+            ),
+        ] {
+            assert!(
+                release_keep(&hub, &w, &keep_req("999.0.0"), true).is_none(),
+                "{name}"
+            );
+        }
+        let mut aimed = keep_req("999.0.0");
+        aimed.target_node = "n".into();
+        assert!(release_keep(&hub, &owner, &aimed, true).is_none());
+
+        let ask = |v: &str, room: bool| release_keep(&hub, &owner, &keep_req(v), room).unwrap();
+        // Not newer than the hub, or not known at all: never kept by name.
+        assert_eq!(
+            kept(answered(ask("0.0.1", true)).await),
+            Err("update.not_available".into())
+        );
+        assert_eq!(
+            kept(answered(ask("1000.0.0", true)).await),
+            Err("update.not_available".into())
+        );
+        assert_eq!(
+            kept(answered(ask("999.0.0", false)).await),
+            Err("node.resource_limit".into())
+        );
+
+        let first = ask("999.0.0", true);
+        assert!(matches!(first, crate::server::replica::Answer::Later(_)));
+        // One at a time.
+        assert_eq!(
+            kept(answered(ask("998.0.0-preview.1", true)).await),
+            Err("update.busy".into())
+        );
+        go.send(Ok(())).unwrap();
+        assert_eq!(kept(answered(first).await), Ok("999.0.0".into()));
+        // Asked again after a lost answer: kept already, answered at once.
+        let again = ask("999.0.0", true);
+        assert!(matches!(again, crate::server::replica::Answer::Now(_)));
+        assert_eq!(kept(answered(again).await), Ok("999.0.0".into()));
+
+        // A refused release comes back as its code, and the next keep may start.
+        let preview = ask("998.0.0-preview.1", true);
+        go.send(Err(
+            Error::new(ErrorCode::UpdateSignature).with("what", "manifest")
+        ))
+        .unwrap();
+        assert_eq!(
+            kept(answered(preview).await),
+            Err("update.signature".into())
+        );
+        for _ in 0..100 {
+            if !hub
+                .release_keeping()
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let retry = ask("998.0.0-preview.1", true);
+        go.send(Ok(())).unwrap();
+        assert_eq!(kept(answered(retry).await), Ok("998.0.0-preview.1".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

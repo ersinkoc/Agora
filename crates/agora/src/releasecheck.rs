@@ -76,6 +76,19 @@ pub(crate) fn policy_of(text: &str) -> Policy {
     }
 }
 
+/// ADR-0019 Amendment C (t-5509 slice 2b): `ReleaseKeep` asks the release host too, so the policy that turns the check off refuses it
+/// as well (read now, as each check reads it): `off` means no request at all. `agora hub releases add` still keeps one by hand.
+pub(crate) fn keep_allowed(hub_dir: &Path) -> Result<(), agora_protocol::Error> {
+    if read_policy(&hub_dir.join(POLICY_FILE)).check {
+        return Ok(());
+    }
+    Err(
+        agora_protocol::Error::new(agora_protocol::ErrorCode::NodePolicyDenied)
+            .with("node_id", "")
+            .with("rule", "release_check_off"),
+    )
+}
+
 /// The policy in `path`: the defaults when there is no file; the check off when it is there but is not a regular file of its own (a
 /// link is not followed), is longer than [`MAX_POLICY_BYTES`] or is not text.
 pub(crate) fn read_policy(path: &Path) -> Policy {
@@ -445,6 +458,36 @@ mod tests {
             (1, "hub-policy-problems", "1")
         );
         assert!(doctor_checks(&dir.join("absent")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keeping_a_release_is_refused_while_the_check_is_off() {
+        let dir = std::env::temp_dir().join(format!("agora-keep-allowed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(keep_allowed(&dir).is_ok(), "no file: the defaults, on");
+        let file = dir.join(POLICY_FILE);
+        for (text, allowed) in [
+            ("hub.releases.check = on\n", true),
+            ("hub.releases.check = off\n", false),
+            ("hub.releases.check = maybe\n", false),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            match keep_allowed(&dir) {
+                Ok(()) => assert!(allowed, "{text}"),
+                Err(e) => {
+                    assert!(!allowed, "{text}");
+                    assert_eq!(
+                        e.code,
+                        agora_protocol::ErrorCode::NodePolicyDenied,
+                        "{text}"
+                    );
+                    let rule = format!("{:?}", e.params.get("rule"));
+                    assert!(rule.contains("release_check_off"), "{rule}");
+                }
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

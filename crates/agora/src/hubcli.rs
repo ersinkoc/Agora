@@ -30,9 +30,10 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[agora_protocol::handshake::AGENT_START_GRANT_V1];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
-/// S3; it leaves with S6, the candidate) and ADR-0019 Amendment C's `hub.releases.check.v1` and `hub.restart.v1` (t-5509 schema step;
-/// they leave with C1 and C3) and ADR-0169's `flow.v1`, `flow.give.v1` and `flow.check.v1` (t-6001 schema step; they leave with the
-/// runner and the node's check). Earlier ones left: ADR-0170's `agent.start_grant.v1` with its node step (t-5861 step 2), ADR-0171's
+/// S3; it leaves with S6, the candidate) and ADR-0019 Amendment C's `hub.restart.v1` (t-5509 schema step; it leaves with C3) and
+/// ADR-0169's `flow.v1`, `flow.give.v1` and `flow.check.v1` (t-6001 schema step; they leave with the runner and the node's check).
+/// Earlier ones left: ADR-0019 Amendment C's `hub.releases.check.v1` with C1 and `ReleaseKeep` (t-5509 slice 2b), ADR-0170's
+/// `agent.start_grant.v1` with its node step (t-5861 step 2), ADR-0171's
 /// `files.folder_create.v1` and `git.clone.v1` with their node step (t-5890 step 2a, a node offers them under its policy), ADR-0168's
 /// `chat.transcript.v1` with S2b (t-5520, the node's reader), ADR-0166's
 /// `agent.self_update.v1` with its node step (t-5518 step 2b, a node offers it under its policy), ADR-0100 Amendment A's
@@ -46,9 +47,7 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
-    // ADR-0019 Amendment C (t-5509 schema step): the hub offers them to its owner's window from C1 (the release check) and C3 (the
-    // restart); a node never does.
-    agora_protocol::handshake::HUB_RELEASES_CHECK_V1,
+    // ADR-0019 Amendment C (t-5509 schema step): the hub offers it to its owner's window from C3 (the restart); a node never does.
     agora_protocol::handshake::HUB_RESTART_V1,
     // ADR-0169 (t-6001 schema step): the writer offers `flow.v1` from the runner (S3); a node offers `flow.give.v1` and
     // `flow.check.v1` under its policy `flow = give | give_and_check` from its step (S4).
@@ -245,6 +244,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::SHARE_ITEMS,
     // ADR-0019 Amendment A (t-601): keeps the releases its owner added (`agora hub releases`) and answers `ReleaseList`.
     agora_protocol::handshake::HUB_RELEASES_V1,
+    // ADR-0019 Amendment C, C1 to C3 step 1 (t-5509): checks the release host itself, names the known releases in `ReleaseList`'s
+    // `available` and keeps one on its owner's `ReleaseKeep`.
+    agora_protocol::handshake::HUB_RELEASES_CHECK_V1,
     // ADR-0019 Amendment A: routes a window's `NodeUpdate` to a node that offers it (and none newer than this hub).
     agora_protocol::handshake::NODE_UPDATE_V1,
     // ADR-0088 Amendment A: the hub routes a window's signed `PreviewOpen`, `PreviewClose` and `PreviewList`, and carries the forward's
@@ -588,13 +590,29 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                 );
             // ADR-0019 Amendment C, C1 (t-5509): the hub's own check of the release host (manifest and signature only), unless its
             // `hub-policy.toml` turns it off; the known releases it finds are offered to the owner's window.
+            let release_base = o
+                .release_url
+                .clone()
+                .unwrap_or_else(|| crate::update::RELEASE_BASE.to_string());
             tokio::spawn(crate::releasecheck::watch(
                 Arc::clone(&state.hub),
                 dir.clone(),
-                o.release_url
-                    .clone()
-                    .unwrap_or_else(|| crate::update::RELEASE_BASE.to_string()),
+                release_base.clone(),
             ));
+            // ADR-0019 Amendment C, C3 step 1 (t-5509): the owner's `ReleaseKeep` keeps a known release as `agora hub releases add`
+            // would, under the same pin (`<hub dir>/release-key`, else the key this program carries); the answer has codes only.
+            let keep_dir = dir.clone();
+            state.hub.keep_known_releases_with(Arc::new(move |version: &str| {
+                crate::releasecheck::keep_allowed(&keep_dir)?;
+                crate::releasescmd::keep(
+                    &release_base,
+                    &keep_dir,
+                    version,
+                    &keep_dir.join("release-key"),
+                )
+                .map(|_| ())
+                .map_err(crate::releasescmd::KeepError::protocol)
+            }));
             watch_remote_names(&dir, &leaf);
             keep_certificates_fresh(&state, &leaf);
             // The hub can pair once it knows the hash of the certificate machines will see; the switch is closed until the owner

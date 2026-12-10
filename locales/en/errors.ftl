@@ -18,6 +18,7 @@ node-policy_denied = { $rule ->
         [policy_unreadable] This machine's policy file cannot be read, so { $kind } was not started: a line in it may confine it. agora doctor names the file.
         [folder_create_off] This machine's policy does not allow making a new folder from the window (`files.folder_create` is `off`).
         [git_clone_off] This machine's policy does not allow cloning a repository from the window (`git.clone` is `off`).
+        [release_check_off] Your Agora's hub-policy.toml turns the release check off (`hub.releases.check` is not `on`), so it downloads no release. `agora hub releases add` keeps one by hand.
         [worktrees_not_owned] The folder this machine keeps agents' workspaces in belongs to another user, so no workspace was made there.
        *[other] Machine { $node_id } does not allow this (rule: { $rule }).
     }

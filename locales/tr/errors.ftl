@@ -17,6 +17,7 @@ node-policy_denied = { $rule ->
         [policy_unreadable] Bu makinenin politika dosyası okunamıyor, bu yüzden { $kind } başlatılmadı: içindeki bir satır onu kısıtlıyor olabilir. agora doctor dosyanın adını söyler.
         [folder_create_off] Bu makinenin politikası pencereden yeni klasör açılmasına izin vermiyor (`files.folder_create`: `off`).
         [git_clone_off] Bu makinenin politikası pencereden depo klonlanmasına izin vermiyor (`git.clone`: `off`).
+        [release_check_off] Agora'nın hub-policy.toml dosyası sürüm denetimini kapatıyor (`hub.releases.check` `on` değil), bu yüzden hiçbir sürüm indirilmez. `agora hub releases add` bir sürümü elle saklar.
         [worktrees_not_owned] Bu makinenin ajan çalışma alanlarını tuttuğu klasör başka bir kullanıcıya ait; orada çalışma alanı açılmadı.
        *[other] { $node_id } makinesi buna izin vermiyor (kural: { $rule }).
     }

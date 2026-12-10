@@ -282,6 +282,111 @@ pub(crate) fn release_command(
     })
 }
 
+/// ADR-0019 Amendment C, C3 step 1 (t-5509): `ReleaseKeep` from the unscoped owner of a hub that keeps releases and was told how to keep a
+/// known one; `None` for anything else, which [`release_command`] answers (a request naming a node, anyone else, a hub without the
+/// keeper). Asked again after a lost answer, a release kept already is answered as kept; one keep runs at a time (`update.busy`), and only
+/// a release in `available` is kept (`update.not_available`), never another by name. `room`: the connection can hold one more answer.
+pub(crate) fn release_keep(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+    room: bool,
+) -> Option<super::replica::Answer> {
+    use super::replica::Answer;
+    let Some(command_request::Command::ReleaseKeep(k)) = &req.command else {
+        return None;
+    };
+    if !req.target_node.is_empty()
+        || who.role != crate::users::Role::Owner
+        || who.projects.is_some()
+    {
+        return None;
+    }
+    let keeper = hub.release_keeper()?;
+    let (dir, open) = hub.kept_releases()?;
+    let ok = |release: v1::ReleaseEntry| v1::CommandResponse {
+        request_id: req.request_id.clone(),
+        result: Some(command_response::Result::Ok(v1::CommandOk {
+            result: Some(command_ok::Result::ReleaseKeep(v1::ReleaseKeepResult {
+                release: Some(release),
+            })),
+        })),
+    };
+    let now = |e: Error| Some(Answer::Now(Box::new(error_response(&req.request_id, &e))));
+    let version = k.version.as_str();
+    if let Some(kept) = crate::releases::entry(dir, version, open) {
+        return Some(Answer::Now(Box::new(ok(kept))));
+    }
+    if !crate::releases::available(dir, "", env!("CARGO_PKG_VERSION"), open)
+        .iter()
+        .any(|e| e.version == version)
+    {
+        return now(Error::new(ErrorCode::UpdateNotAvailable).with("version", version));
+    }
+    if !room {
+        return now(Error::new(ErrorCode::NodeResourceLimit)
+            .with("resource", "requests")
+            .with("limit", 256_i64));
+    }
+    let busy = Arc::clone(hub.release_keeping());
+    if busy
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        )
+        .is_err()
+    {
+        return now(Error::new(ErrorCode::UpdateBusy));
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (dir, version, request_id) = (
+        dir.to_path_buf(),
+        version.to_string(),
+        req.request_id.clone(),
+    );
+    tokio::spawn(async move {
+        /// Clears the busy flag when the download ends, however it ends.
+        struct Done(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                self.0.store(false, std::sync::atomic::Ordering::Release);
+            }
+        }
+        let done = Done(busy);
+        let wanted = version.clone();
+        let work = tokio::task::spawn_blocking(move || {
+            let _done = done;
+            keeper(&wanted)
+        });
+        let result = match tokio::time::timeout(crate::releases::KEEP_WAIT, work).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(_)) => Err(Error::new(ErrorCode::Internal).with("incident_id", "release-keep")),
+            Err(_) => {
+                Err(Error::new(ErrorCode::UpdateFeedUnreachable).with("status", "unreachable"))
+            }
+        };
+        let resp = match result.and_then(|()| {
+            crate::releases::entry(&dir, &version, open)
+                .ok_or_else(|| Error::new(ErrorCode::Internal).with("incident_id", "release-keep"))
+        }) {
+            Ok(release) => v1::CommandResponse {
+                request_id: request_id.clone(),
+                result: Some(command_response::Result::Ok(v1::CommandOk {
+                    result: Some(command_ok::Result::ReleaseKeep(v1::ReleaseKeepResult {
+                        release: Some(release),
+                    })),
+                })),
+            },
+            Err(e) => error_response(&request_id, &e),
+        };
+        // A window gone meanwhile: the release is kept all the same, and its next list shows it.
+        let _ = tx.send(resp);
+    });
+    Some(Answer::Later(rx))
+}
+
 /// ADR-0086 step 2 (M3.9): the hub record commands a window sends, answered here; `None` for any other command. Drafting and publishing
 /// are the owner's, from a full (unscoped) window; a window never offers a record to a machine (only the hub does).
 pub(crate) fn hub_record_command(

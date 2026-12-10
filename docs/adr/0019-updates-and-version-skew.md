@@ -375,6 +375,16 @@ Build notes (t-5509, agent-227; agent-224 OK'd them 2026-12-10, none changes a d
   the host; the owner's "Check now" counts from the last check or from the start. `off` means no request at all, the owner's included.
 - C1 and C2 built (t-5509 slice 2a, 2026-12-10): the check, `known/` and `available`. The hub offers no new capability yet:
   `hub.releases.check.v1` comes with `ReleaseKeep` (slice 2b), so a window shows `available` from then on.
+- **`ReleaseKeep` (C3 step 1, slice 2b).** Only a version in `available`, never another by name; one kept already is answered as kept
+  (a window that lost the answer asks again); one at a time (`update.busy`). It runs `agora hub releases add`'s own download and checks
+  (the manifest fetched and verified again, every program against it), whose errors reach the answer as codes only. The answer comes
+  when it is kept, within 45 minutes; the download goes on if the window leaves, and the next keep waits for it to end. A hub whose
+  `hub-policy.toml` turns the check off refuses it too (`node.policy_denied`, `rule` `release_check_off`, read at each request):
+  `off` means no request at all; the person keeps a release by hand with `agora hub releases add` (agent-224, 2026-12-10). An
+  `agora hub releases add` and a `ReleaseKeep` of the same version at once each download into their own staging folder and rename it
+  into place; the second rename fails on the folder the first put in place, which holds its manifest, so it counts as kept and its
+  staging folder is removed: both answer that the version is kept. Its audit row is `sent` when it starts and finished with the
+  answer, even after the window has gone: the connection's end waits for its held answers, as for a node command's.
 
 **Threat model (rows to add with the build).**
 - A compromised release host can show a notice only for a manifest the release key signed.

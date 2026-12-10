@@ -110,6 +110,12 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
         welcome
             .capabilities
             .push(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1.to_owned());
+        // ADR-0019 Amendment C (t-5509 slice 2b): the hub checks the release host itself, names the known releases in `ReleaseList`'s
+        // `available` and keeps one on this window's `ReleaseKeep` (`agora hub run` gives it the keeper; a hub without one, as in
+        // tests, answers `protocol.capability_missing`).
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::HUB_RELEASES_CHECK_V1.to_owned());
     }
     welcome.set_person_role(role);
     welcome

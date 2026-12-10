@@ -233,6 +233,44 @@ where
     if let Some(resp) = plugin_command(hub, who, &req) {
         return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
+    // ADR-0019 Amendment C, C3 step 1 (t-5509): the owner keeps a known release; the hub downloads it off this loop and answers when it
+    // is kept. Audited as sent now, finished with its answer.
+    if let Some(answer) = release_keep(hub, who, &req, inflight.len() < super::client::MAX_INFLIGHT)
+    {
+        let record = |outcome: &str| {
+            crate::audit::Audit::new(hub.store())
+                .record_target(
+                    &who.session,
+                    now_ms(),
+                    &who.user,
+                    "ReleaseKeep",
+                    outcome,
+                    &crate::audit::Target::default(),
+                )
+                .ok()
+        };
+        let resp = match answer {
+            super::replica::Answer::Now(resp) => *resp,
+            super::replica::Answer::Later(reply) => {
+                let mut held = held_answer(client_request_id, reply);
+                // Past the keep's own bound: its task answers first (a timeout too).
+                held.deadline = tokio::time::Instant::now()
+                    + crate::releases::KEEP_WAIT
+                    + Duration::from_secs(30);
+                held.audit = record("sent");
+                inflight.push(held);
+                return Ok(());
+            }
+        };
+        let outcome = match &resp.result {
+            Some(command_response::Result::Err(e)) => e.code.clone(),
+            _ => "ok".to_string(),
+        };
+        let _ = record(&outcome);
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
     // ADR-0019 Amendment A (t-601): the releases the hub keeps, for the owner's window.
     if let Some(resp) = release_command(hub, who, &req) {
         conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))

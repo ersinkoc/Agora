@@ -578,6 +578,15 @@ pub fn available(
     out
 }
 
+/// ADR-0019 Amendment C, C3 step 1 (t-5509): keeps the known release `version` as `agora hub releases add` does (its manifest fetched and
+/// checked again, every program downloaded and checked against it, then put in place in one rename). It blocks; its error is a protocol
+/// error only, with no person's words (a URL or curl's own reason stays out of the answer).
+pub type Keeper = Arc<dyn Fn(&str) -> Result<(), Error> + Send + Sync>;
+
+/// The longest a keep may take before the owner is answered (`update.feed_unreachable`, `status` `timeout`); its download still ends on
+/// its own time (each file is bounded by `curl`'s), and no other keep starts until it has.
+pub const KEEP_WAIT: Duration = Duration::from_secs(45 * 60);
+
 /// ADR-0019 Amendment C, C1: how often the owner's `ReleaseList` may start a check of its own ("Check now"): at most once in 10 minutes.
 pub const REFRESH_AFTER_MS: u64 = 10 * 60 * 1000;
 

@@ -2760,17 +2760,25 @@ Schema `release.proto`, additive; nothing offers the capabilities yet, so a wind
   every kept one and than the hub's own version (a replayed older manifest is never offered), newest first, the newest per channel.
   Owner only, as the rest of the answer; never in a node's answer. Empty from a hub without the check. The owner's `ReleaseList` also
   starts the hub's check when its last one is older than 10 minutes; that answer has what is known already, a later one what it found.
-  Built (slice 2a): the hub fills it from `<hub>/releases/known/`, but offers `hub.releases.check.v1` only with `ReleaseKeep`.
+  Built (slice 2a): the hub fills it from `<hub>/releases/known/`; it offers `hub.releases.check.v1` with `ReleaseKeep` (slice 2b).
 - `ReleaseKeep` (CommandRequest 212: `version`) answers `ReleaseKeepResult` (CommandOk 100: the `release` now kept), capability
-  `hub.releases.check.v1`: the hub downloads and keeps a known release with the same checks as `agora hub releases add`.
+  `hub.releases.check.v1`: the hub downloads and keeps a known release with the same checks as `agora hub releases add`. Built (slice
+  2b): only a version in `available` (`update.not_available` otherwise, never another by name); a version kept already is answered as
+  kept at once, so a window that lost the answer can ask again; one keep at a time (`update.busy`). The download runs off the
+  connection's loop and the answer comes when it is kept, within 45 minutes (`update.feed_unreachable` with `status` `unreachable`
+  when a file could not be fetched or past that time); a hub whose `hub-policy.toml` turns the check off (`hub.releases.check` not
+  `on`, read at each request) answers `node.policy_denied` with `rule` `release_check_off`, since `off` means no request at all
+  (`agora hub releases add` still keeps one by hand); a refused release answers its own code (`update.signature`, `update.manifest`, ...). Audited as `ReleaseKeep`: `sent` when it starts, finished with its answer. The hub offers
+  `hub.releases.check.v1` in the unscoped owner's `Welcome` from this step.
 - `HubRestart` (CommandRequest 213, empty) answers `HubRestartResult` (CommandOk 101: the `version` it restarts into, sent before it
   exits), capability `hub.restart.v1`: the hub exits with the update code 75 to `agora supervise hub`, only when the program on disk is a
   kept, verified release newer than the hub (its SHA-256 equals that manifest's for the hub's target; `update.hub_not_newer` otherwise).
   The supervisor puts the previous program back unless the new hub is up within 60 s (`update.hub_put_back`).
 - Both commands are the hub's own: never forwarded to a node (`protocol.invalid_message`, `field` `command`, from the routing; a
   request that names a node, `field` `target_node`), only from the unscoped owner (`auth.forbidden` with `action` `release.keep` or
-  `hub.restart` otherwise), audited, with no device signature: what a machine runs is still its own signed `NodeUpdate`. Until C1 and
-  C3 are built the hub answers the owner `protocol.capability_missing` with the capability.
+  `hub.restart` otherwise), audited, with no device signature: what a machine runs is still its own signed `NodeUpdate`. Until C3 is
+  built the hub answers the owner's `HubRestart` with `protocol.capability_missing` and the capability (and `ReleaseKeep` on a hub
+  started without the keeper, as in tests).
 - Codes: `update.feed_unreachable` (`status`), `update.hub_not_newer` (`version`), `update.hub_put_back` (`version`).
 - Fixtures: `schema/fixtures/one-click-update/` (the four arms and `available`), and the four new messages in `schema/fixtures/v1/`.
 

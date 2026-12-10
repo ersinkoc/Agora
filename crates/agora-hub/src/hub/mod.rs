@@ -376,6 +376,10 @@ pub struct Hub {
     release_fetches: Arc<crate::releases::Fetching>,
     /// ADR-0019 Amendment C, C1 (t-5509): the hub's own check of the release host, woken by the owner's `ReleaseList`.
     release_check: crate::releases::Check,
+    /// ADR-0019 Amendment C, C3 step 1 (t-5509): how a known release is kept (`ReleaseKeep`), set by the hub's command.
+    release_keeper: std::sync::OnceLock<crate::releases::Keeper>,
+    /// One keep at a time; the keep's own task clears it when its download ends.
+    release_keeping: Arc<std::sync::atomic::AtomicBool>,
     inner: Mutex<Inner>,
 }
 
@@ -657,6 +661,8 @@ impl Hub {
             router,
             releases: std::sync::OnceLock::new(),
             release_check: crate::releases::Check::default(),
+            release_keeper: std::sync::OnceLock::new(),
+            release_keeping: Arc::default(),
             local_node: std::sync::OnceLock::new(),
             record_facts: std::sync::OnceLock::new(),
             superseded: Mutex::new(None),
@@ -924,6 +930,23 @@ impl Hub {
     /// ADR-0019 Amendment C, C1 (t-5509): the hub's own check of the release host (off until the hub's command starts it).
     pub fn release_check(&self) -> &crate::releases::Check {
         &self.release_check
+    }
+
+    /// ADR-0019 Amendment C, C3 step 1 (t-5509): keeps known releases with `keep`, said once at the hub's start (the hub's command
+    /// passes `agora hub releases add`'s own download and checks). A hub never told answers `ReleaseKeep` with
+    /// `protocol.capability_missing`.
+    pub fn keep_known_releases_with(&self, keep: crate::releases::Keeper) {
+        let _ = self.release_keeper.set(keep);
+    }
+
+    /// How a known release is kept, when the hub's command said so.
+    pub fn release_keeper(&self) -> Option<crate::releases::Keeper> {
+        self.release_keeper.get().cloned()
+    }
+
+    /// Whether a keep runs now (one at a time).
+    pub fn release_keeping(&self) -> &Arc<std::sync::atomic::AtomicBool> {
+        &self.release_keeping
     }
 
     /// K16: the count of connections still opening, per address.
