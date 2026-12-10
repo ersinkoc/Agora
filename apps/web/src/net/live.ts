@@ -16,6 +16,7 @@ import { grantFor } from './grant';
 import { TypingHold } from '../terminal/typingHold';
 import { applyEvent, emptyView, fromSnapshot, num, type View } from './view';
 import { applyActivity } from './activity';
+import { addLine, keepRecentRuns, type SelfUpdateLine } from './agentSelfUpdate';
 
 export type LinkState = 'connecting' | 'live' | 'offline';
 
@@ -146,6 +147,8 @@ export function connectLive(o: LiveOptions): Live {
   const open = o.socket ?? browserSocket;
   const backoff = o.backoffMs ?? defaultBackoff;
   let view = emptyView();
+  // ADR-0166: the running updaters' output lines this connection was sent (memory only); a new snapshot keeps them.
+  let selfUpdateLog = new Map<string, SelfUpdateLine[]>();
   let snapshotInProgress = false;
   let synced = false; // false until a snapshot or a first event proves our position is the hub's
   let attempt = 0;
@@ -507,6 +510,18 @@ export function connectLive(o: LiveOptions): Live {
         if (n) o.onPair?.(n);
         return;
       }
+      if (f.kind === EVENT_KIND.AGENT_SELF_UPDATE_OUTPUT) {
+        // ADR-0166: one line of a running updater (the owner's window only); one that cannot be read is dropped.
+        let line: agora.v1.AgentSelfUpdateOutput | undefined;
+        try { line = agora.v1.AgentSelfUpdateOutput.decode(f.payload); } catch { return; }
+        const next = keepRecentRuns(addLine(selfUpdateLog, line));
+        if (next !== selfUpdateLog) {
+          selfUpdateLog = next;
+          view.selfUpdateLog = selfUpdateLog;
+          o.onView(view);
+        }
+        return;
+      }
       if (f.kind === EVENT_KIND.AGENT_ACTIVITY) {
         // ADR-0161: a line is memory only and changes nothing else; one that cannot be read is dropped, never a reason to start over
         // (a window that resumes is sent every line again).
@@ -518,6 +533,7 @@ export function connectLive(o: LiveOptions): Live {
       try {
         if (f.kind === EVENT_KIND.SNAPSHOT) {
           view = fromSnapshot(agora.v1.Snapshot.decode(f.payload));
+          if (selfUpdateLog.size) view.selfUpdateLog = selfUpdateLog;
           snapshotInProgress = true;
           synced = false;
         } else if (f.kind === EVENT_KIND.POSITIONED_EVENT) {

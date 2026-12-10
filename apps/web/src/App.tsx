@@ -42,6 +42,8 @@ import { outcomesOf, workspacesOf } from './net/workspaces';
 import { packagesOf, planOf, signInstall } from './net/agentInstall';
 import { settleInstalls, startInstall } from './net/installing';
 import type { InstallActions } from './components/AgentInstall';
+import type { SelfUpdateActions } from './components/AgentSelfUpdate';
+import { planOf as selfUpdatePlanOf, signSelfUpdate } from './net/agentSelfUpdate';
 import type { WorkspaceActions } from './components/WorkspaceCleanup';
 import { StartAgent, readyName, type KindChoice } from './components/StartAgent';
 import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/presets';
@@ -410,6 +412,22 @@ export function App() {
       if (!id) throw { code: 'protocol.capability_missing' };
       // t-3845: the shell's status bar says it is installing until the machine's finished event for it.
       startInstall({ node, installId: id, name: plan.action.display || plan.action.name, startedMs: Date.now() });
+      return id;
+    },
+  } : undefined), [api, device]);
+  // ADR-0166: a machine's plan for running an agent's own updater, and the run at this device's signature over that plan.
+  const selfUpdateActions = useMemo<SelfUpdateActions | undefined>(() => (api && device ? {
+    plan: async (node, kind, check, allowWhileRunning) => {
+      const ok = await api.command(node, { agentSelfUpdatePlan: { kind, check, allowWhileRunning } });
+      const plan = selfUpdatePlanOf(ok.agentSelfUpdatePlan);
+      if (!plan) throw { code: 'protocol.capability_missing' };
+      return plan;
+    },
+    start: async (node, plan) => {
+      const authorization = await signSelfUpdate(device, node, plan);
+      const ok = await api.command(node, { agentSelfUpdate: { kind: plan.action.kind, check: plan.action.check, actionHash: plan.hash, authorization } });
+      const id = ok.agentSelfUpdateStarted?.updateId ?? '';
+      if (!id) throw { code: 'protocol.capability_missing' };
       return id;
     },
   } : undefined), [api, device]);
@@ -1444,6 +1462,8 @@ export function App() {
     loadKinds: hub && api && live ? loadKinds : undefined,
     installs: hub && changes && ownsMachines(role) ? installActions : undefined,
     installsFinished: live?.installsFinished,
+    selfUpdates: hub && changes && ownsMachines(role) && selfUpdateActions
+      ? { actions: selfUpdateActions, log: live?.selfUpdateLog, finished: live?.selfUpdatesFinished } : undefined,
     shared: sharedSource ? { source: sharedSource, projects: sharedProjects, canSign: true } : undefined,
     asked: asked,
     onAsk: hub && api ? askApproval : undefined,

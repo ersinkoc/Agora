@@ -1,0 +1,194 @@
+import * as Dialog from '@radix-ui/react-dialog';
+import { useEffect, useRef, useState } from 'react';
+import { t } from '../i18n';
+import { planHolds, selfUpdateErrorKey, type SelfUpdateFinished, type SelfUpdateLine, type SelfUpdatePlan } from '../net/agentSelfUpdate';
+import { plainText } from '../net/agentKinds';
+import { Icon } from './Icon';
+import { Button, KeyValue, Tag } from './kit';
+import { isolated } from './pairChoice';
+
+/** What running an agent's own updater asks of a machine: its plan for one kind (a check or the update; with or without its running
+ *  agents), and the run of that plan (signed by this device in the caller; the answer is the machine's id for the run). */
+export interface SelfUpdateActions {
+  plan: (node: string, kind: string, check: boolean, allowWhileRunning: boolean) => Promise<SelfUpdatePlan>;
+  start: (node: string, plan: SelfUpdatePlan) => Promise<string>;
+}
+
+/** What Settings → Agents needs to offer updates: the actions, the lines of runs going on, and how runs ended (the owner's window). */
+export interface SelfUpdates {
+  actions: SelfUpdateActions;
+  log?: ReadonlyMap<string, SelfUpdateLine[]>;
+  finished?: readonly SelfUpdateFinished[];
+}
+
+/** One agent kind the machine has, as the list shows it. */
+export interface SelfUpdateKind { kind: string; name: string }
+
+// ADR-0166: "Update agents" on a machine that runs agents' own updaters (it offers `agent.self_update.v1`). Each agent it has can be
+// checked or updated; either opens the machine's own plan for a person to read and sign. Nothing runs until then, and the machine checks
+// the signed plan again before it does.
+export function SelfUpdateList({ machine, kinds, actions, log, finished }: {
+  machine: { id: string; name: string };
+  kinds: readonly SelfUpdateKind[];
+  actions: SelfUpdateActions;
+  log: ReadonlyMap<string, SelfUpdateLine[]> | undefined;
+  finished: readonly SelfUpdateFinished[];
+}) {
+  const [open, setOpen] = useState<{ kind: SelfUpdateKind; check: boolean }>();
+  if (kinds.length === 0) return null;
+  return (
+    <section className="set-kinds-add" aria-labelledby={`self-update-${machine.id}`}>
+      <div className="set-kinds-add__head">
+        <h4 id={`self-update-${machine.id}`} className="set-kinds-add__title">{t('self-update-list-title')}</h4>
+        <p className="muted m-0">{t('self-update-list-desc')}</p>
+      </div>
+      <ul className="install-list m-0 grid list-none gap-2 p-0">
+        {kinds.map((k) => (
+          <li key={k.kind} className="install-row">
+            <span className="min-w-0 flex-1 truncate font-medium">{plainText(k.name || k.kind, 40)}</span>
+            <Button size="sm" onClick={() => setOpen({ kind: k, check: true })}>{t('self-update-check')}</Button>
+            <Button size="sm" variant="primary" onClick={() => setOpen({ kind: k, check: false })}>{t('self-update-update')}</Button>
+          </li>
+        ))}
+      </ul>
+      {open && <SelfUpdateDialog machine={machine} kind={open.kind} check={open.check} actions={actions} log={log} finished={finished}
+        onClose={() => setOpen(undefined)} />}
+    </section>
+  );
+}
+
+/** The machine's plan for one kind, every field the signature covers, then Check or Update; then the updater's lines and its end. */
+export function SelfUpdateDialog({ machine, kind, check, actions, log, finished, onClose, initial, initialRun }: {
+  machine: { id: string; name: string };
+  kind: SelfUpdateKind;
+  check: boolean;
+  actions: SelfUpdateActions;
+  log: ReadonlyMap<string, SelfUpdateLine[]> | undefined;
+  finished: readonly SelfUpdateFinished[];
+  onClose: () => void;
+  /** The gallery: a plan to show at once, without asking a machine. */
+  initial?: SelfUpdatePlan;
+  /** The gallery: a run already started. */
+  initialRun?: string;
+}) {
+  // "Update even while they run" is a new plan from the machine (its hash names the choice), never a flag flipped here.
+  const [allow, setAllow] = useState(initial?.action.allowWhileRunning ?? false);
+  const [plan, setPlan] = useState<SelfUpdatePlan | undefined>(initial);
+  const [failure, setFailure] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [updateId, setUpdateId] = useState<string | undefined>(initialRun);
+  const busyRef = useRef(false);
+  const mounted = useRef(true);
+  const first = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    if (initial && first.current) { first.current = false; return; }
+    first.current = false;
+    setPlan(undefined);
+    setFailure(undefined);
+    actions.plan(machine.id, kind.kind, check, allow).then(async (p) => {
+      if (!mounted.current) return;
+      // A window signs only a hash it computed itself from the fields it shows, for the kind and choices it asked about.
+      if (p.action.kind !== kind.kind || p.action.check !== check || p.action.allowWhileRunning !== allow || !(await planHolds(machine.id, p))) {
+        setFailure('self-update-err-plan');
+        return;
+      }
+      if (mounted.current) setPlan(p);
+    }, (e: { code?: string }) => { if (mounted.current) setFailure(selfUpdateErrorKey(e?.code)); });
+  }, [actions, machine.id, kind.kind, check, allow, initial]);
+  const done = updateId ? finished.find((f) => f.node === machine.id && f.updateId === updateId) : undefined;
+  const lines = updateId ? log?.get(updateId) ?? [] : [];
+  const run = async () => {
+    if (!plan || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      const id = await actions.start(machine.id, plan);
+      if (mounted.current) setUpdateId(id);
+    } catch (e) {
+      if (mounted.current) setFailure(selfUpdateErrorKey((e as { code?: string })?.code));
+    } finally {
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  };
+  const a = plan?.action;
+  const agent = plainText(kind.name || kind.kind, 40);
+  const facts = a ? [
+    { label: t('self-update-fact-agent'), value: agent },
+    { label: t('self-update-fact-program'), value: <bdi title={a.executable}>{plainText(a.executable, 80)}</bdi>, mono: true },
+    { label: t('self-update-fact-runs'), value: <bdi>{plainText(a.argv.join(' '), 120)}</bdi>, mono: true },
+    { label: t('self-update-fact-version'), value: a.fromVersion ? plainText(a.fromVersion, 24) : t('self-update-fact-version-unknown'), mono: !!a.fromVersion },
+  ] : [];
+  const running = plan?.running.length ?? 0;
+  const ended = done ? (done.code
+    ? t(selfUpdateErrorKey(done.code, done.detail))
+    : done.check ? t('self-update-done-check', { agent, version: plainText(done.to || done.from, 24) })
+    : done.to && done.to === done.from ? t('self-update-done-same', { agent, version: plainText(done.to, 24) })
+    : t('self-update-done', { agent, from: plainText(done.from, 24) || '—', to: plainText(done.to, 24) || '—' })) : '';
+  return (
+    <Dialog.Root open onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
+        <Dialog.Content role="alertdialog" aria-describedby="self-update-explain"
+          onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
+          onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
+          onInteractOutside={(e) => { if (busy) e.preventDefault(); }}
+          onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-keep]')?.focus(); }}
+          className="kit-dialog install-dialog">
+          <div className="flex items-start gap-3">
+            <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="download" /></span>
+            <div className="grid min-w-0 gap-1">
+              <Dialog.Title className="m-0 text-base font-semibold tracking-normal text-ink normal-case">
+                {t(check ? 'self-update-title-check' : 'self-update-title', { agent, name: isolated(machine.name) })}
+              </Dialog.Title>
+              <p id="self-update-explain" className="muted m-0">{t('self-update-explain')}</p>
+            </div>
+          </div>
+          {failure && <p role="alert" className="m-0 text-sm text-danger">{t(failure)}</p>}
+          {updateId ? (
+            <div className="grid gap-2">
+              {lines.length > 0 && (
+                <div className="grid gap-1">
+                  <p className="m-0 text-xs text-muted">{t('self-update-log')}</p>
+                  <pre className="self-update-log m-0 max-h-60 overflow-auto rounded border border-line p-2 text-xs" aria-live="polite">
+                    {lines.map((l) => <span key={l.seq} className={`block whitespace-pre-wrap break-words${l.stderr ? ' text-muted' : ''}`}>{l.text}{l.cut && ` ${t('self-update-log-cut')}`}</span>)}
+                  </pre>
+                </div>
+              )}
+              {done ? (
+                <div className="grid gap-2" data-done role="status">
+                  <p className={`m-0 text-sm ${done.code ? 'text-danger' : ''}`}>{ended}</p>
+                  {done.code && (done.exitCode !== 0 || done.detail) && <p className="m-0"><Tag mono>{done.exitCode !== 0 ? t('self-update-exit', { code: done.exitCode }) : done.detail}</Tag></p>}
+                </div>
+              ) : <p className="m-0 text-sm" role="status">{t('self-update-working', { name: isolated(machine.name) })}</p>}
+              <div className="flex justify-end"><Button data-keep onClick={onClose}>{t('self-update-close')}</Button></div>
+            </div>
+          ) : !plan ? (
+            !failure && <p className="muted m-0 text-sm" role="status">{t('self-update-planning', { name: isolated(machine.name) })}</p>
+          ) : (
+            <>
+              <KeyValue items={facts} />
+              {running > 0 && !check && (
+                <div className="grid gap-1">
+                  <p className="m-0 text-sm">{t('self-update-running-agents', { count: running, agent })}</p>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={allow} disabled={busy} onChange={(e) => setAllow(e.target.checked)} />
+                    {t('self-update-allow-running')}
+                  </label>
+                </div>
+              )}
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button data-keep disabled={busy} onClick={onClose}>{t('self-update-not-now')}</Button>
+                <Button variant="primary" disabled={busy} onClick={() => void run()}>
+                  <Icon name="download" className="size-3.5" />{t(check ? 'self-update-run-check' : 'self-update-run-update')}
+                </Button>
+              </div>
+            </>
+          )}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

@@ -3992,6 +3992,51 @@ install-err-limited = Bu cihaz yalnızca bazı projelerde işlem yapabilir; bu y
 install-err-capability = Bu makine pencereden ajan kuramaz.
 install-err-other = Kurulum yapılamadı.
 
+# ADR-0166: bir ajanın kendi güncelleyicisini bir makinede çalıştırmak (Ayarlar → Ajanlar).
+self-update-list-title = Bu makinedeki ajanları güncelle
+self-update-list-desc = Bir ajanın kendi güncelleyicisini bu makinede, tam onayladığınız gibi çalıştırır. Siz onaylayana kadar hiçbir şey çalışmaz.
+self-update-check = Güncelleme var mı bak
+self-update-update = Güncelle
+self-update-title-check = { $name } üzerinde { $agent } için güncelleme var mı bakılsın mı?
+self-update-title = { $name } üzerinde { $agent } güncellensin mi?
+self-update-explain = Makine bunu bu ajan için kendi ayarlarından planladı. Cihazınız tam olarak bu ayrıntıları imzalar; makine herhangi bir şey çalıştırmadan önce bunları yeniden kontrol eder.
+self-update-planning = { $name } makinesine güncellemeyi nasıl çalıştıracağı soruluyor…
+self-update-fact-agent = Ajan
+self-update-fact-program = Program
+self-update-fact-runs = Çalıştırılan
+self-update-fact-version = Şu anki sürüm
+self-update-fact-version-unknown = bilinmiyor
+self-update-running-agents = { $count ->
+        [one] Bu makinede bir { $agent } ajanı çalışıyor.
+       *[other] Bu makinede { $count } { $agent } ajanı çalışıyor.
+    }
+self-update-allow-running = Onlar çalışırken de güncelle
+self-update-not-now = Şimdi değil
+self-update-close = Kapat
+self-update-run-check = Bak
+self-update-run-update = Güncelle
+self-update-working = { $name } üzerinde çalışıyor. Bunu kapatabilirsiniz; sonuç burada görünür.
+self-update-log = Güncelleyicinin söyledikleri
+self-update-log-cut = (kısaltıldı)
+self-update-exit = çıkış kodu { $code }
+self-update-done-check = { $agent } kontrol edildi. Şu anki sürüm: { $version }.
+self-update-done = { $agent }, { $from } sürümünden { $to } sürümüne güncellendi.
+self-update-done-same = { $agent } güncel ({ $version }).
+self-update-err-plan = Makinenin gönderdiği, kendi özetiyle uyuşmuyor; bu yüzden hiçbir şey imzalanmadı.
+self-update-err-no-updater = Bu ajan bu makinede kendini güncelleyemez.
+self-update-err-policy-off = Bu makinenin sahibi burada ajan güncellemelerini kapattı (agents.self_update = off).
+self-update-err-not-approved = Makine bu cihazın verdiği izni doğrulayamadı. İznin süresi dolmuş, izin kullanılmış veya makine bu cihaza güvenmiyor olabilir.
+self-update-err-approval-mismatch = Siz baktıktan sonra makinede bir şey değişti: yeniden açın ve yeni planı kontrol edin.
+self-update-err-running = Bu türden ajanlar çalışıyor. Önce onları durdurun ya da onlar çalışırken de güncellemeyi seçin.
+self-update-err-in-progress = Bu makinede başka bir kurulum veya güncelleme sürüyor. Bitince yeniden deneyin.
+self-update-err-failed = Güncelleyici bir hatayla bitti.
+self-update-err-timeout = Güncelleyici çok uzun sürdü ve durduruldu.
+self-update-err-probe-failed = Güncelleyici çalıştı, ama makine yeni sürümü okuyamadı.
+self-update-err-interrupted = Güncelleyici çalışırken makine durdu. Devam etmeden önce ajanın sürümünü kontrol edin.
+self-update-err-limited = Bu cihaz yalnızca bazı projelerde işlem yapabilir; bu yüzden bir makinedeki programları güncelleyemez.
+self-update-err-capability = Bu makine ajanları pencereden güncelleyemez.
+self-update-err-other = Güncelleme yapılamadı.
+
 ## t-606 (ADR-0092 decision 4): signing an ACP agent in from the window
 sign-in-title = { $agent } için { $machine } üzerinde oturum açılması gerekiyor
 sign-in-explain = O makinede bu ajana kimse oturum açmadığı için başlayamadı. Nasıl oturum açacağını seçin: o makinedeki hesabınız kullanılır ve ajan oturum açılınca başlar.

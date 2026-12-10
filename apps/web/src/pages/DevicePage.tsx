@@ -1,5 +1,6 @@
 import { AttentionSettings } from '../components/AttentionSettings';
 import type { InstallActions } from '../components/AgentInstall';
+import type { SelfUpdates } from '../components/AgentSelfUpdate';
 import type { InstallFinished } from '../net/agentInstall';
 import { SoundSettings } from '../components/SoundSettings';
 import { AppNotifySettings } from '../components/AppNotifySettings';
@@ -37,7 +38,7 @@ export interface MyDevice { id: string; name: string; fingerprint: string; lastU
 // password is set, so adding a passkey needs it (ADR-0067).
 // Every section is a settings card (an icon, a title, one line and its state, then setting rows). Removing another device asks first, in
 // a dialog whose safe answer comes first.
-export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, shared, now: fixedNow, version }: {
+export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, selfUpdates, shared, now: fixedNow, version }: {
   device: Device | undefined;
   // Opens the theme editor in the window (ADR-0068).
   onTheme?: () => void;
@@ -67,6 +68,8 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   /** ADR-0142: installing agents on the machines that offer it (the owner's window). */
   installs?: InstallActions;
   installsFinished?: readonly InstallFinished[];
+  /** ADR-0166: running agents' own updaters on a machine (the owner's window). */
+  selfUpdates?: SelfUpdates;
   // Settings → Shared (ADR-0122), for the owner of a live hub; without it the section is not offered.
   shared?: { source: SharedSource; projects: readonly SharedProject[]; canSign: boolean };
   // The moment dates are written against (the demo page fixes it, so its screenshots do not move); now by default.
@@ -248,7 +251,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
             )}
           </div>
           <div className="set-group">
-            {loadKinds && on('agents') && <div {...anchor('agents')}><AgentsSettings machines={machines ?? []} loadKinds={loadKinds} installs={installs} installsFinished={installsFinished} /></div>}
+            {loadKinds && on('agents') && <div {...anchor('agents')}><AgentsSettings machines={machines ?? []} loadKinds={loadKinds} installs={installs} installsFinished={installsFinished} selfUpdates={selfUpdates} /></div>}
             {on('helpers') && <ReadyAgentSettings machines={machines ?? []} loadKinds={loadKinds} />}
             {on('about') && <AboutSettings machines={machines ?? []} version={version} />}
             {shared && on('shared') && <SharedSettings source={shared.source} projects={shared.projects} canSign={shared.canSign} machineName={(id) => name(id)} />}

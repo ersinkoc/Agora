@@ -231,7 +231,7 @@ export const galleryPairing: PairingUi = {
 // Times are fixed against `demoSettingsNow`, so the screenshots of this page do not change from one run to the next.
 export const demoSettingsNow = Date.UTC(2026, 10, 22, 21, 40);
 export const demoSettingsMachines = [
-  { id: 'blackview', name: 'blackview', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: demoSettingsNow - 4000, build: '0.3.35', capabilities: ['agents.install'] },
+  { id: 'blackview', name: 'blackview', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: demoSettingsNow - 4000, build: '0.3.35', capabilities: ['agents.install', 'agent.self_update.v1'] },
   { id: 'mac', name: 'mac', os: 'macos', online: true, agentsRunning: 1, lastSeenMs: demoSettingsNow - 9000, build: '0.3.35' },
   { id: 'win', name: 'win', os: 'windows', online: false, agentsRunning: 0, lastSeenMs: demoSettingsNow - 2 * 3_600_000, build: '0.3.34' },
 ];

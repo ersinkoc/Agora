@@ -3,6 +3,8 @@ import type { WorkspaceActions } from './components/WorkspaceCleanup';
 import type { UpdateActions } from './net/nodeUpdate';
 import type { InstallActions } from './components/AgentInstall';
 import { actionBytes, type InstallAction, type InstallFinished } from './net/agentInstall';
+import type { SelfUpdateActions, SelfUpdates } from './components/AgentSelfUpdate';
+import { actionBytes as selfUpdateActionBytes, addLine, type SelfUpdateAction, type SelfUpdateFinished, type SelfUpdateLine } from './net/agentSelfUpdate';
 import { HelperGrants, type HelperGrant } from './components/HelperGrants';
 import { DeviceRequest } from './components/DeviceRequest';
 import { HubRecordCard } from './components/HubRecordCard';
@@ -430,6 +432,34 @@ export function Gallery() {
   );
 }
 
+/** ADR-0166 in the gallery: the machine's plan for an agent's own updater (hashed here as a machine would), a run whose lines arrive one
+ * by one, and its end. Nothing is sent anywhere. */
+function useDemoSelfUpdates(): SelfUpdates {
+  const [finished, setFinished] = useState<SelfUpdateFinished[]>([]);
+  const [log, setLog] = useState(new Map<string, SelfUpdateLine[]>());
+  const actions = useMemo<SelfUpdateActions>(() => ({
+    plan: async (node, kind, check, allowWhileRunning) => {
+      const program = kind === 'codex' ? 'codex' : 'claude';
+      const action: SelfUpdateAction = {
+        nodeId: node, kind, check, executable: `/home/you/.local/bin/${program}`, argv: check ? [program, 'update', '--check'] : [program, 'update'],
+        fromVersion: kind === 'codex' ? '0.9.0' : '2.1.341', allowWhileRunning,
+      };
+      return { action, running: kind === 'claude-code' ? ['agent-4'] : [], hash: new Uint8Array(await crypto.subtle.digest('SHA-256', selfUpdateActionBytes(action) as BufferSource)) };
+    },
+    start: async (node, plan) => {
+      const updateId = `su-${Date.now()}-0`;
+      const words = ['Checking for updates...', 'Current version: 2.1.341', plan.action.check ? 'Update available: 2.1.400' : 'Updated to 2.1.400'];
+      words.forEach((line, i) => setTimeout(() => setLog((l) => addLine(l, { updateId, seq: i + 1, line })), 300 * (i + 1)));
+      setTimeout(() => setFinished((f) => [...f, {
+        node, updateId, kind: plan.action.kind, check: plan.action.check, from: plan.action.fromVersion, to: plan.action.check ? plan.action.fromVersion : '2.1.400',
+        code: '', detail: '', exitCode: 0,
+      }]), 1500);
+      return updateId;
+    },
+  }), []);
+  return { actions, log, finished };
+}
+
 // The Settings page on demo data (#/gallery/settings[/section]): every section filled, nothing sent anywhere. The review surface for the
 // Settings redesign and its visual-regression baseline; a production build serves it like the gallery.
 const demoSettingsDevice = { id: 'web-10a3e055eea9e45f', publicKeyHex: `04${'5be1c09a7d3f42e8'.repeat(8)}`, keys: undefined as unknown as CryptoKeyPair };
@@ -485,12 +515,13 @@ export function SettingsDemo({ path, onBack }: { path: string; onBack: () => voi
   const [idle, setIdle] = useState<IdleMinutes>(0);
   const [shared] = useState(demoSharedSource);
   const installs = useDemoInstalls();
+  const selfUpdates = useDemoSelfUpdates();
   const loadKinds = useCallback(async (node: string) => (node === 'mac' ? demoSettingsKinds.slice(0, 3) : demoSettingsKinds), []);
   const draw = (only: SettingsSection) => (
     <DevicePage only={only} version="0.3.35" shared={{ source: shared, projects: demoSharedProjects, canSign: true }} now={demoSettingsNow} device={demoSettingsDevice} fingerprint="91c2-9a46-6de1-76e1-6bcf-2d47"
       machines={demoSettingsMachines} trustedOn={demoRemoved() ? [] : demoSettingsTrustedOn} others={demoSettingsDevices} onAsk={async () => true} onRemove={async () => true}
       removed={demoRemoved()} onStartAgain={async () => true}
-      onAddPasskey={async () => ({ ok: true })} loadKinds={loadKinds} installs={installs.actions} installsFinished={installs.finished}
+      onAddPasskey={async () => ({ ok: true })} loadKinds={loadKinds} installs={installs.actions} installsFinished={installs.finished} selfUpdates={selfUpdates}
       security={<ScreenPasswordSettings passwordSet={false} idle={idle} onIdle={setIdle} onSet={async () => ({ ok: true })} />} />
   );
   const host: SettingsHost = {

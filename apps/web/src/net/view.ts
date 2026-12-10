@@ -20,6 +20,7 @@ import { leaderOfLine } from './taskTransfer';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
 import { applyForward, type Forward, type PreviewSuggestion } from './preview';
 import type { InstallFinished } from './agentInstall';
+import type { SelfUpdateFinished, SelfUpdateLine } from './agentSelfUpdate';
 import { applyTeamChanged, keepTeam, roleOf, runHex, teamKey, teamOf, type TeamRoleName, type TeamV } from './team';
 export { HIDDEN_RANGES, visible } from './hidden';
 
@@ -418,6 +419,11 @@ export interface View {
   previewSuggestions?: PreviewSuggestion[];
   // ADR-0142: how the latest agent installs ended (the owner's window), newest last; a machine speaks for itself only.
   installsFinished?: InstallFinished[];
+  // ADR-0166: how the latest runs of agents' own updaters ended (the owner's window), newest last; a machine speaks for itself only.
+  selfUpdatesFinished?: SelfUpdateFinished[];
+  // ADR-0166: the output lines of updaters running now, by update id (memory only, the owner's window; `net/live.ts` keeps them across
+  // snapshots of this connection).
+  selfUpdateLog?: Map<string, SelfUpdateLine[]>;
   // ADR-0130: project -> the log position of the hub's last `ProjectNoticesChanged` for it (a content-free hint; the notices themselves
   // are read with `ProjectNoticesPage`, net/notices.ts).
   noticeHints?: Map<string, number>;
@@ -1000,6 +1006,24 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     case 'agentSessionConfig': {
       const a = v.agents.get(q(e.agentSessionConfig.agentId));
       if (a) a.session = { ...(a.session ?? emptySession()), config: configOf(e.agentSessionConfig.options) };
+      break;
+    }
+    // ADR-0166: how a run of an agent's own updater on this machine ended. Bounded, newest last.
+    case 'agentSelfUpdateFinished': {
+      const b = e.agentSelfUpdateFinished;
+      if (!b.updateId) break;
+      const done: SelfUpdateFinished = {
+        node: producer,
+        updateId: visible(String(b.updateId)).slice(0, 64),
+        kind: visible(String(b.kind ?? '')).slice(0, 64),
+        check: !!b.check,
+        from: visible(String(b.fromVersion ?? '')).slice(0, 64),
+        to: visible(String(b.toVersion ?? '')).slice(0, 64),
+        code: visible(String(b.errorCode ?? '')).slice(0, 64),
+        detail: visible(String(b.detail ?? '')).slice(0, 64),
+        exitCode: Number(b.exitCode ?? 0) | 0,
+      };
+      v.selfUpdatesFinished = [...(v.selfUpdatesFinished ?? []).filter((x) => !(x.node === producer && x.updateId === done.updateId)), done].slice(-MAX_INSTALLS_FINISHED);
       break;
     }
     // ADR-0142: how an install a person started on this machine ended. Bounded, newest last.

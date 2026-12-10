@@ -4136,6 +4136,51 @@ install-err-limited = This device may act only in some projects, so it cannot in
 install-err-capability = This machine cannot install agents from the window.
 install-err-other = The install could not be done.
 
+# ADR-0166: running an agent's own updater on a machine (Settings → Agents).
+self-update-list-title = Update agents on this machine
+self-update-list-desc = Runs an agent's own updater on this machine, exactly as you approve it. Nothing runs until you do.
+self-update-check = Check for update
+self-update-update = Update
+self-update-title-check = Check { $agent } for an update on { $name }?
+self-update-title = Update { $agent } on { $name }?
+self-update-explain = The machine planned this from its own settings for this agent. Your device signs exactly these details; the machine checks them again before it runs anything.
+self-update-planning = Asking { $name } how it would run the update…
+self-update-fact-agent = Agent
+self-update-fact-program = Program
+self-update-fact-runs = Runs
+self-update-fact-version = Version now
+self-update-fact-version-unknown = not known
+self-update-running-agents = { $count ->
+        [one] One { $agent } agent is running on this machine.
+       *[other] { $count } { $agent } agents are running on this machine.
+    }
+self-update-allow-running = Update even while they run
+self-update-not-now = Not now
+self-update-close = Close
+self-update-run-check = Check
+self-update-run-update = Update
+self-update-working = Running on { $name }. You can close this; the result shows here.
+self-update-log = What the updater says
+self-update-log-cut = (shortened)
+self-update-exit = exit code { $code }
+self-update-done-check = Checked { $agent }. Version now: { $version }.
+self-update-done = Updated { $agent } from { $from } to { $to }.
+self-update-done-same = { $agent } is up to date ({ $version }).
+self-update-err-plan = What the machine sent does not match its own summary, so nothing was signed.
+self-update-err-no-updater = This agent cannot update itself on this machine.
+self-update-err-policy-off = This machine's owner switched agent updates off here (agents.self_update = off).
+self-update-err-not-approved = The machine could not verify this device’s permission. It may have expired, been used, or come from a device the machine does not trust.
+self-update-err-approval-mismatch = Something changed on the machine since you looked: open it again and check the new plan.
+self-update-err-running = Agents of this kind are running. Stop them first, or choose to update even while they run.
+self-update-err-in-progress = Another install or update is running on this machine. Try again when it ends.
+self-update-err-failed = The updater ended with an error.
+self-update-err-timeout = The updater took too long and was stopped.
+self-update-err-probe-failed = The updater ran, but the machine could not read the new version.
+self-update-err-interrupted = The machine stopped while the updater ran. Check the agent's version before you go on.
+self-update-err-limited = This device may act only in some projects, so it cannot update programs on a machine.
+self-update-err-capability = This machine cannot update agents from the window.
+self-update-err-other = The update could not be done.
+
 ## t-606 (ADR-0092 decision 4): signing an ACP agent in from the window
 sign-in-title = { $agent } needs signing in on { $machine }
 sign-in-explain = It could not start because nobody is signed in to it on that machine. Choose how it signs in: your account on that machine is used, and the agent starts once it is signed in.
