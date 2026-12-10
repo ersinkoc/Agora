@@ -26,7 +26,8 @@ export const badgeText = (n: number): string => (n > 99 ? '99+' : String(n));
 
 // The remembered subject is only used while the rail still offers it (a subject that went away falls back to Needs you).
 export function resolveTab(wanted: RailTab | undefined, items: readonly RailItem[]): RailTab {
-  return wanted && items.some((x) => x.id === wanted) ? wanted : 'needs';
+  // t-5470: the first subject offered when the wanted one is not (Needs you, unless the main area is it).
+  return wanted && items.some((x) => x.id === wanted) ? wanted : items[0]?.id ?? 'needs';
 }
 
 // `cost` is the old name of `usage`: a device that saved it still lands on the same subject.

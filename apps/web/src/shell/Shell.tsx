@@ -44,7 +44,9 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   const place = places.find((p) => p.id === props.nav.place) ?? places[0];
   if (!place) return null;
   const { Main } = place;
-  const Second = side ? place.Second : undefined;
+  // t-5470: a place whose second area would be empty has none (its icon then folds nothing).
+  const second = place.empty?.(props.state) ? undefined : place.Second;
+  const Second = side ? second : undefined;
   // The breadcrumb (t-3845): the place, what its second area chose, the item; every part but the last leads back to its level.
   const itemLabel = props.nav.item !== undefined ? place.itemLabel?.(props.state, props.nav.item) : undefined;
   const trail: readonly Crumb[] = place.trail ? place.trail(props) : itemLabel ? [{ label: itemLabel }] : [];
@@ -68,8 +70,8 @@ export function Shell({ places, props, start, search, end, status, side = true, 
     const here = p.id === place.id;
     return (
       <button key={p.id} type="button" className={`shell-place${p.foot ? ' shell-place--foot' : ''}`} aria-current={here ? 'page' : undefined}
-        aria-label={n > 0 ? `${name}, ${n}` : name} title={name} aria-expanded={here && place.Second ? side : undefined}
-        onClick={() => { if (here && place.Second && onSide) onSide(!side); else { props.nav.go(p.id); if (!side) onSide?.(true); } }}>
+        aria-label={n > 0 ? `${name}, ${n}` : name} title={name} aria-expanded={here && second ? side : undefined}
+        onClick={() => { if (here && second && onSide) onSide(!side); else { props.nav.go(p.id); if (!side && !p.empty?.(props.state)) onSide?.(true); } }}>
         <Icon name={p.icon} className="size-5" />
         <em aria-hidden>{name}</em>
         {n > 0 && <span key={n} aria-hidden className={`shell-badge${p.tone === 'needs' ? ' shell-badge--needs' : ''}${p.tone === 'warn' ? ' shell-badge--warn' : ''}`}>{p.tone === 'warn' ? '!' : badgeText(n)}</span>}

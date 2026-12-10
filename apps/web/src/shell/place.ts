@@ -78,6 +78,9 @@ export interface Place {
   readonly Status?: ComponentType<PlaceProps>;
   /** The second area; a place without one gives the main area the room (Office). */
   readonly Second?: ComponentType<PlaceProps>;
+  /** t-5470: true while its second area would hold nothing (Needs you with nothing waiting): the shell then draws none, as if folded, and
+   *  the saved fold is not touched. */
+  readonly empty?: (state: PanelState) => boolean;
   readonly Main: ComponentType<PlaceProps>;
 }
 

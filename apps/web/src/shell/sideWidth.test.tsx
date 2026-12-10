@@ -37,7 +37,8 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const draw = () => act(() => root.render(<Console agents={[agent('n1/a')]} machines={[]} approvals={[]} messages={[]} terminalFor={() => demoSource('x')}
+// One agent waits in its terminal, so Needs you has a second area too (t-5470: with nothing waiting it has none).
+const draw = () => act(() => root.render(<Console agents={[agent('n1/a'), { ...agent('n1/b'), state: 'needs-you' }]} machines={[]} approvals={[]} messages={[]} terminalFor={() => demoSource('x')}
   onOpen={() => {}} link="live" shell />));
 const wrap = () => host.querySelector<HTMLElement>('.shell-side-wrap');
 const edge = () => wrap()?.querySelector<HTMLElement>('[role="separator"]');

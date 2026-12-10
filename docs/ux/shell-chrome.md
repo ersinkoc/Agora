@@ -84,10 +84,11 @@ For Agents (the others follow the same parts):
 - Group by as four short tabs, **Machine · Project · Agent · State**, with a 2 px accent underline on the chosen one; no word is ever cut.
 - Flat rows (40 px, `radius-s`, the current one in `tint-accent`), group headers with a count, no boxed cards and no double borders.
 
-An empty place's second area (Needs you with nothing waiting, an empty Board or Team chat) is never a blank column: it shows the
-place's calm line and one hint (what will appear there, or the next step), in the muted colour, at the top of the area; it does not
-collapse, so the main area does not jump when something arrives (agent-191, from mac/agent-67's check). Built for Needs you, Board, Team
-chat and Changes (agent-85, t-4126).
+An empty place's second area (an empty Board or Changes) is never a blank column: it shows the place's calm line and one hint (what
+will appear there, or the next step), in the muted colour, at the top of the area; it does not collapse, so the main area does not jump
+when something arrives (agent-191, from mac/agent-67's check; agent-85, t-4126). Team chat lists its rooms by name instead (t-5392).
+Needs you with nothing waiting has no second area at all (t-5470): its main area says so once, with its empty state, and the list
+comes back with the first request (the saved fold is not touched).
 
 Needs you's rows end with how long each request has waited and how long it has left, short (**4 min · 2 min left**): the wait from when
 the agent asked (`requestedAtMs`; left out when unknown), the rest until it expires (left out when it does not). In its last minute the
@@ -108,8 +109,9 @@ The old right rail's five places as tabs, beside the main area, never over it (t
 - Closed, it keeps a 44 px rail of the same five icons with their counts; a click opens it on that tab. The tab is remembered per window;
   open or closed per place, once the person opens or folds it there (t-4267). A place with no choice keeps the default, open.
 - The top bar's sidebar switch opens and closes it. Needs you shows compact request cards with Deny and Allow; the full card stays in
-  the Needs you place. It never repeats a request the main area shows (Home's first; Needs you's chosen one, or all of them when none
-  is chosen): it lists the others, or "Nothing else waits" (t-4267; `screens/sidebar-{home,needs}-{1440,1280}-{dark,light}.png`).
+  the Needs you place. It never repeats a request the main area shows: on Home it leaves out Home's first and lists the others, or
+  "Nothing else waits" (t-4267; `screens/sidebar-{home,needs}-{1440,1280}-{dark,light}.png`). On the Needs you place it has no Needs
+  you tab, as the main area is that place: it opens on the next subject, and the subject this browser chose stays saved (t-5470).
 - Below 1280 px it is closed by default (at 1200 px six panes beside it were too narrow for a chat); at the phone width there is
   none (the phone has its tabs).
 

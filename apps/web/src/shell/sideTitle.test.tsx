@@ -32,7 +32,8 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const state: PanelState = { fleet: demoAgents, machines: demoMachines as MachineModel[], approvals: [], attention: [], changed: [], messages: [], boards: [], projects: [], now: 0, link: 'live' };
+// An agent waits in its terminal, so Needs you has a second area (t-5470: with nothing waiting it has none).
+const state: PanelState = { fleet: demoAgents, machines: demoMachines as MachineModel[], approvals: [], attention: demoAgents.slice(0, 1), changed: [], messages: [], boards: [], projects: [], now: 0, link: 'live' };
 const props = (place: PlaceProps['nav']['place']): PlaceProps => ({
   state, sources: {}, actions: { start: () => {} } as unknown as HostActions, nav: { place, item: undefined, go: () => {} },
   host: { workspace: () => null, panel: () => null, agentList: () => null },

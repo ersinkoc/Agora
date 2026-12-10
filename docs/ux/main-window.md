@@ -53,8 +53,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
     stay folded once the person folds them there. A place with no choice keeps the default, open; a window under 1280 px starts with it
     closed.
   - **Phone:** has none.
-  - **Needs you tab:** never repeats what the main area shows (t-4267, UI round 3). On Home it leaves out Home's first request; in
-    Needs you, the request chosen there, or every request when none is chosen. It lists the others, or says "Nothing else waits".
+  - **Needs you tab:** never repeats what the main area shows (t-4267, UI round 3). On Home it leaves out Home's first request and
+    lists the others, or says "Nothing else waits". On the Needs you place the sidebar has no Needs you tab, as the main area is that
+    place: it opens on the next subject, without changing the one this browser saved (t-5470).
     Its cards follow Home's rule (t-4475): Allow only beside a request read whole there, else **Review**, which opens that request on
     Needs you's page, and **Deny** ([approvals.md](approvals.md)).
   The panes keep at least 480 px (t-4132): while they would not, the sidebar folds to its rail by itself, and the rail's open button

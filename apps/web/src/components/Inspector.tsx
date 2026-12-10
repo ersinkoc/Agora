@@ -30,7 +30,7 @@ type Tab = RailTab;
 // time (at most two panels are ever visible, visual-language.md). On a wide window the subject sits in the layout; from 700 px up to
 // that it takes its own room and pushes the content aside, so it never covers a terminal (t-1149); below 700 px it is a drawer over the
 // content, so the rail never clips (app.css).
-export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, open, onOpenChange, tab, onTab, pairing, tabs = false, foldedNote, calm }: {
+export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, open, onOpenChange, tab, onTab, pairing, tabs = false, foldedNote, calm, without }: {
   // t-4267: what the Needs you tab says when it lists nothing because the main area shows what needs you ("Nothing else waits.").
   calm?: string;
   fleet?: readonly AgentTileModel[];
@@ -69,10 +69,12 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   // The window shell's right sidebar (t-3974, docs/ux/shell-chrome.md): open, the subjects are a row of tabs under the panel's title,
   // with no rail beside it; closed, the rail stays.
   tabs?: boolean;
+  // t-5470: the subject the main area already is (Needs you on its own place), left out of the tabs; the saved choice is not changed.
+  without?: RailTab;
 }) {
   const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0);
   // Usage is offered once there is something to measure or any machine is known: its glance at each machine is always at hand.
-  const items = railItems({ needs, changed: changed.length, messages: messages.length, hasUsage: hasUsage(fleet) || (machines?.length ?? 0) > 0 });
+  const items = railItems({ needs, changed: changed.length, messages: messages.length, hasUsage: hasUsage(fleet) || (machines?.length ?? 0) > 0 }).filter((x) => x.id !== without);
   const active = resolveTab(tab, items);
   const label = t(items.find((x) => x.id === active)?.labelKey ?? 'attention-title');
   // Closing returns focus to the rail icon (the drawer is where focus went when it opened); opening by the person puts focus in the panel.
@@ -84,7 +86,7 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   useEffect(() => { if (open && focusPanel.current) panel.current?.focus(); focusPanel.current = false; }, [open, active]);
   // Something new that needs the user wins over a subject that is quietly open; one that goes away does not pull the user back.
   const seen = useRef(needs);
-  useEffect(() => { if (needs > seen.current) onTab('needs', false); seen.current = needs; }, [needs]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (needs > seen.current && without !== 'needs') onTab('needs', false); seen.current = needs; }, [needs]); // eslint-disable-line react-hooks/exhaustive-deps
   const rail = useRef<HTMLElement>(null);
   // The side panel's commands (docs/ux/keybindings.md): Alt+Shift+1 to 5 by default open the subject at that place of the rail; the
   // same key again closes the panel.

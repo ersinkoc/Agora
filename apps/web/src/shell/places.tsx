@@ -147,6 +147,9 @@ function DetailsMain({ tab, state, sources, actions, head }: PlaceProps & { tab:
 // A request with no deadline (expiresAtMs 0) waits after the ones that expire (agent-191's review of t-4271).
 const deadline = (x: { expiresAtMs: number }) => x.expiresAtMs || Infinity;
 export const needsOrder = (s: Pick<PanelState, 'approvals'>) => [...s.approvals].sort((a, b) => deadline(a) - deadline(b));
+// t-5470: Needs you's second area lists the requests and the agents that wait in their terminals; with neither it is not drawn.
+const needsNothing = (state: PanelState) => state.approvals.length === 0 && state.attention.length === 0;
+
 function NeedsSecond({ state, nav, actions }: PlaceProps) {
   const list = needsOrder(state);
   const waiting = state.attention.filter((a) => !state.approvals.some((x) => x.agentId === a.id));
@@ -384,7 +387,7 @@ function OfficeMain({ host }: PlaceProps) {
 
 export const PLACES: readonly Place[] = [
   { id: 'home', icon: 'home', labelKey: 'home-title', Second: HomeSecond, Main: HomeMain },
-  { id: 'needs', icon: 'bell', labelKey: 'attention-title', count: needsCount, tone: 'needs', itemLabel: (s, id) => { const x = s.approvals.find((y) => y.id === id); return x ? askTitle(x) : undefined; }, Second: NeedsSecond, Main: NeedsMain },
+  { id: 'needs', icon: 'bell', labelKey: 'attention-title', count: needsCount, tone: 'needs', itemLabel: (s, id) => { const x = s.approvals.find((y) => y.id === id); return x ? askTitle(x) : undefined; }, Second: NeedsSecond, empty: needsNothing, Main: NeedsMain },
   { id: 'agents', icon: 'agents', labelKey: 'shell-place-agents', count: running, trail: agentsTrail, leave: ({ host }) => host.project?.choose(''), Second: AgentsSecond, Main: AgentsMain },
   { id: 'board', icon: 'board', labelKey: 'shell-place-board', count: doing, itemLabel: (s, id) => id === ALL_BOARDS ? t('shell-all-projects') : namedBoards(s).find((b) => b.projectId === id)?.project, Second: BoardSecond, Main: BoardMain },
   chatPlace,
