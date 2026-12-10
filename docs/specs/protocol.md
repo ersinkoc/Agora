@@ -698,9 +698,15 @@ kinds as an adapter's, and each id is the entry's position: the bound file's ord
 the record's byte offset in the low 40. So reading the file again gives the same ids, and a page read later never shows one twice.
 A tool result updates its call's entry in place (ADR-0090). `chat.history` for such an agent reads further back in the same file
 (the node keeps no copy of it). When the agent's tool deleted or rotated the file, the page ends with `more = false`. A file the node
-cannot read gives `agent.transcript_unavailable` (`reason`: `gone`, `unreadable`, `too_long`): as the answer to `chat.history`, and
+cannot read gives `agent.transcript_unavailable` (`reason`: `gone`, `unreadable`, `too_long`, `link`): as the answer to `chat.history`, and
 as a `CHAT_KIND_NOTICE` entry with that `code` in the stream, in place of the conversation. A node without the capability answers a
 terminal agent's `chat.subscribe` with an empty snapshot, as before. The window then shows no Chat view.
+The node reads the file only while someone follows the agent's conversation: a subscription first reads back from the file's end
+(8 MiB at a time, at most 64 MiB, until the ring's 500 entries are found) on its own thread, never on the connection's reader; then
+what the tool appends is read every 250 ms, at most 1 MiB an agent each time. A newer file the usage reader binds in the same run
+(the tool started another session) takes the next ordinal and is read from its end. Until t-5520 S2c, `chat.history` for such an
+agent answers an empty page with `more = false` (the window holds what the subscription sent, the ring's last 500 entries); reading
+further back in the file comes with S2c.
 
 Earlier saved session (ADR-0089 decision 5, t-800): `ChatEarlierHistory` (`CommandRequest` 168, capability
 `chat.history.earlier.v1`) uses the same routed agent scope, page budget and redaction as `ChatHistory`. It reads only the

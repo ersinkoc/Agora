@@ -151,6 +151,9 @@ struct Transcript {
     entries: VecDeque<ChatEntry>,
     bytes: usize,
     next_id: u64,
+    /// ADR-0168: the id the next entry added takes (a terminal agent's entry is numbered by its place in the agent's session file).
+    /// Set and taken in one hold of the board's lock ([`Transcript::add`]); an id not above the last one is not taken.
+    pin: Option<u64>,
     followers: Vec<(u64, SyncSender<ChatEntry>)>,
     /// Tool calls by the agent's id of the call; each points at an entry that is still in the ring.
     calls: HashMap<String, Call>,

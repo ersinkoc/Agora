@@ -141,6 +141,7 @@ agent-reply_unsupported = This machine cannot read the replies of { $kind } agen
 agent-transcript_unavailable = { $reason ->
     [gone] This agent's conversation file is gone, so its chat cannot be shown from here on. The terminal still shows everything.
     [too_long] A line in this agent's conversation file is too long to read, so its chat stops here. The terminal still shows everything.
+    [link] This agent's conversation file is a link, or is not in its tool's own folder, so its chat is not shown. The terminal still shows everything.
    *[other] This machine cannot read this agent's conversation file, so its chat cannot be shown. The terminal still shows everything.
 }
 device-unknown = Your Agora has no device of yours named { $device_id }.

@@ -77,6 +77,7 @@ pub mod start_grants;
 pub mod supervisor;
 pub mod task_dispatch;
 pub mod terminal;
+pub mod terminal_chat;
 pub mod transcript;
 pub mod typing;
 pub mod unread_feed;

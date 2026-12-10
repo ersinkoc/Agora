@@ -2,8 +2,8 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.09.4"
-min_engine = 26
+version = "2026.12.10.1"
+min_engine = 27
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{20,}\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 # t-3219: a text of more than 800 UTF-16 code units typed at once shows in the box as one `[Pasted text #N]` (no `+K lines` for a
@@ -199,6 +199,11 @@ parts = "message.content"
 time = "timestamp"
 person_origin = { path = "origin.kind", equals = "human" }
 person_skip_flags = ["isMeta", "isCompactSummary"]
+
+# ADR-0168 (engine 27): the same file is the agent's Chat view, read by the node's Claude Code reader (records by [reply] above; text,
+# thinking, tool calls and their results). Keys checked on 2.1.341, keys only.
+[transcript]
+format = "claude-code.jsonl.v1"
 
 # Screen rules, from screens captured on Claude Code 2.1.319 (manifests/agents/fixtures/claude-code/).
 [[rules]]

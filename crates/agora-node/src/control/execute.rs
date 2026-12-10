@@ -276,8 +276,8 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                         last_reply: k.last_reply,
                         // ADR-0154: this node lists the kind's earlier conversations (`AgentSessions`) and continues a picked one.
                         sessions: keeps.contains(&k.kind),
-                        // ADR-0168: false until the node reads a terminal agent's conversation (t-5520 S2b turns it on).
-                        transcript: false,
+                        // ADR-0168: a terminal agent of the kind has a Chat view, read from its session file.
+                        transcript: k.transcript,
                         provider: k.provider,
                         kind: k.kind,
                         display_name: k.display_name,

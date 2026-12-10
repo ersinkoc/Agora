@@ -477,9 +477,21 @@ impl ChatBoard {
     /// Numbers an entry, keeps it within the ring's bounds and hands it to every follower, noting where its text was cut (`cuts`).
     /// Returns its id.
     pub(super) fn insert_cut(&self, agent: &AgentId, e: ChatEntry, cuts: Vec<usize>) -> u64 {
+        self.insert_cut_at(agent, e, cuts, None)
+    }
+
+    /// [`Self::insert_cut`], numbered `pin` when that is above the last id (ADR-0168).
+    fn insert_cut_at(
+        &self,
+        agent: &AgentId,
+        e: ChatEntry,
+        cuts: Vec<usize>,
+        pin: Option<u64>,
+    ) -> u64 {
         let at = e.at_ms;
         let mut g = self.lock();
         let t = slot(&mut g, agent, self.wake.as_ref());
+        t.pin = pin;
         let id = t.add(e, at);
         if !cuts.is_empty() {
             t.note_cuts(id, |c| c.text = cuts);
@@ -501,6 +513,42 @@ impl ChatBoard {
         item: &ChatItem,
         cuts: &[ReportedCut],
         at_ms: u64,
+    ) {
+        self.push_item_at(agent, item, cuts, at_ms, None);
+    }
+
+    /// ADR-0168: what a line of a terminal agent's session file says, numbered by its place in the file
+    /// ([`agora_adapters::transcript::position`]): the person's message, or what the agent said, kept as an adapter's item is.
+    pub fn push_piece(
+        &self,
+        agent: &AgentId,
+        piece: &agora_adapters::transcript::Piece,
+        now_ms: u64,
+    ) {
+        let at_ms = piece.at_ms.unwrap_or(now_ms);
+        match &piece.said {
+            agora_adapters::transcript::Said::Person(text) => {
+                let (text, end) = cut_at(text.clone());
+                self.insert_cut_at(
+                    agent,
+                    entry(ChatRole::User, ChatKind::Text, text, at_ms),
+                    end.into_iter().collect(),
+                    Some(piece.id),
+                );
+            }
+            agora_adapters::transcript::Said::Agent(item) => {
+                self.push_item_at(agent, item, &[], at_ms, Some(piece.id));
+            }
+        }
+    }
+
+    fn push_item_at(
+        &self,
+        agent: &AgentId,
+        item: &ChatItem,
+        cuts: &[ReportedCut],
+        at_ms: u64,
+        pin: Option<u64>,
     ) {
         match item {
             ChatItem::Notice { code, params } => {
@@ -530,6 +578,7 @@ impl ChatBoard {
                 e.params = params;
                 let mut g = self.lock();
                 let t = slot(&mut g, agent, self.wake.as_ref());
+                t.pin = pin;
                 let id = t.add(e, at_ms);
                 if !cuts.is_empty() {
                     t.note_cuts(id, |c| c.params = cuts);
@@ -540,13 +589,14 @@ impl ChatBoard {
                 let reported = reported(cuts, &CutField::Text);
                 let (text, _, cuts) =
                     tidy_cuts_at(text, MAX_THOUGHT_BYTES, Style::Prose, &reported);
-                self.insert_cut(
+                self.insert_cut_at(
                     agent,
                     entry(ChatRole::Agent, ChatKind::Thought, text, at_ms),
                     cuts,
+                    pin,
                 );
             }
-            ChatItem::Tool(tool) => self.upsert_tool(agent, tool, cuts, at_ms),
+            ChatItem::Tool(tool) => self.upsert_tool(agent, tool, cuts, at_ms, pin),
             ChatItem::PlanSteps(steps) => self.upsert_plan(agent, steps, cuts, at_ms),
             other => {
                 let (kind, mut text, path) = describe(other);
@@ -586,6 +636,7 @@ impl ChatBoard {
                 e.path = path;
                 let mut g = self.lock();
                 let t = slot(&mut g, agent, self.wake.as_ref());
+                t.pin = pin;
                 let id = t.add(e, at_ms);
                 if !text_at.is_empty() || !path_at.is_empty() {
                     t.note_cuts(id, |c| {
@@ -607,6 +658,7 @@ impl ChatBoard {
         item: &ToolItem,
         cuts: &[ReportedCut],
         now_ms: u64,
+        pin: Option<u64>,
     ) {
         // An id that does not fit would, cut, name another call: such an item is dropped.
         if item.call_id.is_empty() || item.call_id.len() > MAX_CALL_ID {
@@ -759,6 +811,7 @@ impl ChatBoard {
                 e.call_id = call_id.clone();
                 e.started_ms = now_ms;
                 apply(&mut e, true, text_new);
+                t.pin = pin;
                 let id = t.add(e, now_ms);
                 t.note_cuts(id, |c| {
                     c.args = args_cuts.unwrap_or_default();
@@ -1111,6 +1164,22 @@ impl ChatBoard {
             .as_ref()
             .ok_or(agora_protocol::error::ErrorCode::ChatHistoryUnavailable)?
             .earlier_page(agent.as_str(), request)
+    }
+
+    /// ADR-0168: a terminal agent's conversation is read from the session file its tool writes, and the node keeps no copy of it on
+    /// its own disk (ADR-0089 decision 8 keeps terminal agents out): its transcript saves nothing, made so before anything of it is
+    /// kept (the subscription of its Chat view calls this before it follows).
+    pub fn keep_off_disk(&self, agent: &AgentId) {
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        t.save = None;
+    }
+
+    /// ADR-0168: whether anyone follows the agent's conversation now (a terminal agent's file is read only while someone does).
+    pub fn followed(&self, agent: &AgentId) -> bool {
+        self.lock()
+            .get(agent)
+            .is_some_and(|t| !t.followers.is_empty())
     }
 
     /// The transcript so far and a channel with every entry from now on, taken together so none is missed or repeated. A version of

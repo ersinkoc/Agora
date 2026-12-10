@@ -300,6 +300,9 @@ impl Transcript {
     pub(super) fn add(&mut self, mut entry: ChatEntry, now_ms: u64) -> u64 {
         // Seeding keeps the id far below the end of the range (`MAX_SEEDED_ID`), so this never saturates in practice; if it did, ids
         // would repeat rather than the node panic or wrap under the board's lock.
+        if let Some(at) = self.pin.take().filter(|&at| at > self.next_id) {
+            self.next_id = at - 1;
+        }
         self.next_id = self.next_id.saturating_add(1);
         entry.entry_id = self.next_id;
         let (id, size) = (entry.entry_id, Self::size(&entry));

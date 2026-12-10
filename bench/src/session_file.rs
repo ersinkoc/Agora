@@ -3,7 +3,9 @@
 //! node's reader will: every line parsed, the pieces made. The figures are the reader's throughput and how long the node's
 //! per-tick budget (1 MiB a tick, 4 MiB a second per watched agent, ADR-0168 decision 6) takes at it.
 //!
-//! The file is made in memory and never written to disk.
+//! Then the node's own reader (`agora_node::terminal_chat`, S2b) on the same file written to a temporary folder: a subscription's
+//! first look (back from the end until the ring's 500 pieces are found) and one tick that reads 1 MiB the tool appended, both into a
+//! chat board. The file is removed when the run ends.
 
 use std::time::Instant;
 
@@ -30,6 +32,10 @@ pub struct Report {
     pub median_mib_s: f64,
     /// One tick's bytes at the median throughput, in milliseconds.
     pub tick_ms: f64,
+    /// The node's reader (S2b), median over the runs: a subscription's first look at the whole file, and one tick of 1 MiB
+    /// appended, in milliseconds.
+    pub node_first_look_ms: f64,
+    pub node_tick_ms: f64,
 }
 
 /// A record of each shape, repeated until the file is [`FILE_BYTES`]: the person's message, the agent's thinking, text and a call,
@@ -111,6 +117,7 @@ pub fn run(commit: &str, runs: usize) -> Result<Report, String> {
         rates.push(file.len() as f64 / (1024.0 * 1024.0) / secs);
         (lines, pieces) = (l, p);
     }
+    let (node_first_look_ms, node_tick_ms) = node_reader(&file, &spec, runs.max(1))?;
     rates.sort_by(f64::total_cmp);
     let median = rates[rates.len() / 2];
     let best = rates[rates.len() - 1];
@@ -123,5 +130,77 @@ pub fn run(commit: &str, runs: usize) -> Result<Report, String> {
         best_mib_s: best,
         median_mib_s: median,
         tick_ms: TICK_BYTES as f64 / (1024.0 * 1024.0) / median * 1000.0,
+        node_first_look_ms,
+        node_tick_ms,
     })
+}
+
+/// A temporary folder removed when it goes, also on an error.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The node's reader on `file` written to disk: the median first look and the median tick of [`TICK_BYTES`] appended, in ms.
+fn node_reader(
+    file: &str,
+    spec: &agora_adapters::manifest::ReplySpec,
+    runs: usize,
+) -> Result<(f64, f64), String> {
+    use std::collections::HashMap;
+    use std::io::Write;
+    use std::sync::Arc;
+
+    use agora_core::AgentId;
+    use agora_node::chat::ChatBoard;
+    use agora_node::last_reply::ReplyFiles;
+    use agora_node::terminal_chat::TerminalChats;
+
+    let dir =
+        Scratch(std::env::temp_dir().join(format!("agora-bench-session-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).map_err(|e| e.to_string())?;
+    let path = dir.0.join("session.jsonl");
+    // Whole lines of the file's own records, about one tick's worth, to append.
+    let mut more = String::new();
+    for line in file.split_inclusive('\n') {
+        if more.len() + line.len() > TICK_BYTES {
+            break;
+        }
+        more.push_str(line);
+    }
+    let (mut looks, mut ticks) = (Vec::with_capacity(runs), Vec::with_capacity(runs));
+    for _ in 0..runs {
+        std::fs::write(&path, file).map_err(|e| e.to_string())?;
+        let agent = AgentId::new("agent-bench");
+        let files = Arc::new(ReplyFiles::default());
+        files.set(HashMap::from([(agent.clone(), vec![path.clone()])]));
+        let board = Arc::new(ChatBoard::new());
+        let chats = TerminalChats::new(Arc::clone(&board), files);
+        let started = Instant::now();
+        chats.open(
+            &agent,
+            agora_node::terminal_chat::Source {
+                format: Format::ClaudeCodeJsonlV1,
+                spec: spec.clone(),
+                glob: format!("{}/*.jsonl", dir.0.to_string_lossy()),
+            },
+            1,
+        );
+        looks.push(started.elapsed().as_secs_f64() * 1000.0);
+        let (_snapshot, _subscription) = board.follow(&agent);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .and_then(|mut f| f.write_all(more.as_bytes()))
+            .map_err(|e| e.to_string())?;
+        let started = Instant::now();
+        chats.tick(2);
+        ticks.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    looks.sort_by(f64::total_cmp);
+    ticks.sort_by(f64::total_cmp);
+    Ok((looks[looks.len() / 2], ticks[ticks.len() / 2]))
 }

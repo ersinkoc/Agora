@@ -315,14 +315,16 @@ fn session_file(args: &[String]) -> ExitCode {
         }
     };
     println!(
-        "session file (Claude Code, {} MiB, {} lines, {} pieces): best {:.0} MiB/s, median {:.0} MiB/s over {} runs; one 1 MiB tick {:.2} ms",
+        "session file (Claude Code, {} MiB, {} lines, {} pieces): best {:.0} MiB/s, median {:.0} MiB/s over {} runs; one 1 MiB tick {:.2} ms; node reader: first look {:.1} ms, one 1 MiB tick {:.2} ms",
         r.file_bytes / (1024 * 1024),
         r.lines,
         r.pieces,
         r.best_mib_s,
         r.median_mib_s,
         r.runs,
-        r.tick_ms
+        r.tick_ms,
+        r.node_first_look_ms,
+        r.node_tick_ms
     );
     if let Some(path) = out {
         let json = match serde_json::to_string_pretty(&r) {

@@ -107,6 +107,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::DEFAULT_LOGIN_V1,
     // ADR-0150: the window offers "Copy last reply" only where the machine answers it.
     agora_protocol::handshake::LAST_REPLY_V1,
+    // ADR-0168: the window shows a terminal agent's Chat view only where the machine reads its conversation.
+    agora_protocol::handshake::CHAT_TRANSCRIPT_V1,
     agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1,
     // ADR-0019 Amendment A (t-645): the window offers "Update to X" only where the machine takes updates from its hub.
     agora_protocol::handshake::NODE_UPDATE_V1,

@@ -112,6 +112,9 @@ pub struct ControlContext {
     bound_receipts: bound_receipts::Receipts,
     /// ADR-0150: each live agent's own session files, for `AgentLastReply`. `None`: the command is a missing capability.
     reply_files: Option<Arc<crate::last_reply::ReplyFiles>>,
+    /// ADR-0168: a terminal agent's conversation, read from the same files for its Chat view. `None`: `chat.subscribe` answers a
+    /// terminal agent with an empty conversation, as before.
+    pub(crate) terminal_chats: Option<Arc<crate::terminal_chat::TerminalChats>>,
     github_actions: Option<crate::github::actions::Preparer>,
     /// ADR-0142: installing agent programs from the node's own signed list. `None`: the three commands are a missing capability.
     installs: Option<Arc<crate::agent_installs::Installs>>,
@@ -228,6 +231,7 @@ impl ControlContext {
             local_review_grants: None,
             bound_receipts: bound_receipts::Receipts::default(),
             reply_files: None,
+            terminal_chats: None,
             chat,
             names: AtomicU64::new(0),
             manifests_dir: None,
@@ -275,6 +279,11 @@ impl ControlContext {
     #[must_use]
     /// ADR-0150: answers `AgentLastReply` from the session files the supervision thread keeps in `files`.
     pub fn with_reply_files(mut self, files: Arc<crate::last_reply::ReplyFiles>) -> Self {
+        // ADR-0168: the Chat view of a terminal agent reads the same files, while someone watches it.
+        let chats =
+            crate::terminal_chat::TerminalChats::new(Arc::clone(&self.chat), Arc::clone(&files));
+        crate::terminal_chat::TerminalChats::spawn_ticker(&chats);
+        self.terminal_chats = Some(chats);
         self.reply_files = Some(files);
         self
     }

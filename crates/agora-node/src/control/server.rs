@@ -350,7 +350,34 @@ pub(super) fn handle_request(
     // A chat transcript: the snapshot, then every new entry, on the stream the request arrived on.
     if let Cmd::ChatSubscribe(sub) = cmd {
         let agent = AgentId::new(sub.agent_id.clone());
-        let known = ctx.sup().list().iter().any(|v| v.id == agent);
+        let (known, transcript) = {
+            let sup = ctx.sup();
+            let view = sup.list().into_iter().find(|v| v.id == agent);
+            let transcript = view
+                .as_ref()
+                .filter(|v| v.terminal)
+                .and_then(|v| sup.transcript_spec(&v.kind));
+            (view.is_some(), transcript)
+        };
+        // ADR-0168: a terminal agent of a kind with `[transcript]` has its conversation read from its session file. The first look
+        // reads a file, so it runs on the subscription's own thread (below), never here on the connection's reader: the keys behind
+        // this command on the connection never wait for it (ADR-0022).
+        if let (true, Some(source), Some(chats)) = (known, transcript, ctx.terminal_chats.as_ref())
+        {
+            let resp = response(&req.request_id, Ok(ok_empty()));
+            let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+            let (writer, alive, stop) = (Arc::clone(writer), Arc::clone(alive), Arc::clone(stop));
+            let (chats, board) = (Arc::clone(chats), Arc::clone(&ctx.chat));
+            let stream_id = frame.stream_id;
+            let _ = std::thread::Builder::new()
+                .name("agora-control-chat".into())
+                .spawn(move || {
+                    chats.open(&agent, source, crate::grants::now_ms());
+                    let (entries, subscription) = board.follow(&agent);
+                    pump_chat(&writer, stream_id, entries, subscription, &alive, &stop);
+                });
+            return true;
+        }
         let outcome = if known {
             Ok(ctx.chat.follow(&agent))
         } else {

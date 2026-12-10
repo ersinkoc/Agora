@@ -147,6 +147,7 @@ agent-reply_unsupported = Bu makine { $kind } ajanlarının yanıtlarını okuya
 agent-transcript_unavailable = { $reason ->
     [gone] Bu ajanın konuşma dosyası artık yok, bu yüzden sohbeti buradan sonra gösterilemiyor. Terminal hâlâ her şeyi gösteriyor.
     [too_long] Bu ajanın konuşma dosyasındaki bir satır okunamayacak kadar uzun, bu yüzden sohbet burada duruyor. Terminal hâlâ her şeyi gösteriyor.
+    [link] Bu ajanın konuşma dosyası bir bağlantı ya da aracının kendi klasöründe değil, bu yüzden sohbeti gösterilmiyor. Terminal hâlâ her şeyi gösteriyor.
    *[other] Bu makine bu ajanın konuşma dosyasını okuyamıyor, bu yüzden sohbeti gösterilemiyor. Terminal hâlâ her şeyi gösteriyor.
 }
 device-unknown = Agora'nızda { $device_id } adlı bir cihazınız yok.

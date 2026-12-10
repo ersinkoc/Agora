@@ -736,6 +736,22 @@ frames grow under load, and 5,000 events at once still commit at about 5,000 a s
 at p99 35 ms. The decision stands: the head stays a file. Keeping it in the copy's database, in the events' own transaction, remains
 the change to make if a standby's frame rate ever nears the cap.
 
+### A terminal agent's session file read for its Chat view (ADR-0168, t-5520 S2b, 2026-12-10, gmktec-ubuntu)
+
+`agora-bench session-file --runs 7`, release build of S2b on `12ad9e46e`, Linux 7.0, 16 threads, on a busy machine (load average
+about 6.3 from other agents' builds). The file is synthetic Claude Code (64 MiB, 16 695 lines, 11 925 pieces, escapes throughout and a
+64 KiB tool result every 16th turn), written to a temporary folder for the node's phase and removed after.
+
+| What | Median |
+| --- | --- |
+| Parsing lines into pieces (`agora_adapters::transcript`) | 476 MiB/s (best 482) |
+| A subscription's first look (`TerminalChats::open`: back from the end until the ring's 500 pieces, into a chat board) | 22.4 ms |
+| One tick that reads 1 MiB appended, into the board | 3.79 ms |
+
+The first look runs on the subscription's own thread, never the connection's reader, so it delays no keystroke. A tick reads only
+the agents someone follows, at most 1 MiB each, on the node's `agora-terminal-chat` thread: a tool that writes faster than 4 MiB/s is
+read later, never all at once. Nothing of this touches the PTY read, the VT parser or the frame fan-out.
+
 ## 2. Tactics
 
 ### Data path

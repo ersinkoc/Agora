@@ -1119,6 +1119,8 @@ pub struct KindInfo {
     pub accounts: bool,
     /// ADR-0150: the manifest has `[reply]`, so the node can answer `AgentLastReply` for an agent of the kind.
     pub last_reply: bool,
+    /// ADR-0168: the manifest's `[transcript]` names a format this node reads, so a terminal agent of the kind has a Chat view.
+    pub transcript: bool,
 }
 
 struct KindEntry {

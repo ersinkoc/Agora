@@ -614,6 +614,7 @@ impl Supervisor {
                         .as_ref()
                         .is_some_and(|a| a.config_dir_env.is_some()),
                     last_reply: m.reply.is_some(),
+                    transcript: transcript_of(m).is_some(),
                 }
             })
             .collect()
@@ -657,6 +658,14 @@ impl Supervisor {
         self.kinds.get(kind).and_then(|k| k.manifest.reply.clone())
     }
 
+    /// ADR-0168: how a terminal agent of `kind` has its conversation read from its session file: the format its manifest names and
+    /// the `[reply]` rules that tell the person's turns. `None` for a kind without `[transcript]`.
+    pub fn transcript_spec(&self, kind: &str) -> Option<crate::terminal_chat::Source> {
+        self.kinds
+            .get(kind)
+            .and_then(|k| transcript_of(&k.manifest))
+    }
+
     /// ADR-0149: discover the node's opted-in kinds without probing their logins.
     pub(crate) fn default_login_tools(&self) -> Vec<agora_protocol::v1::AgentDefaultLoginTool> {
         self.kinds
@@ -685,4 +694,14 @@ impl Supervisor {
     pub fn terminal_size(&self) -> Size {
         self.cfg.terminal.size
     }
+}
+
+/// ADR-0168: the format a manifest's `[transcript]` names, its `[reply]` rules and its `[usage.file]` glob, when this node reads that
+/// format (the manifest's check already refused a format the engine does not know, and a `[transcript]` without the other two).
+fn transcript_of(m: &agora_adapters::manifest::Manifest) -> Option<crate::terminal_chat::Source> {
+    Some(crate::terminal_chat::Source {
+        format: agora_adapters::transcript::Format::named(&m.transcript.as_ref()?.format)?,
+        spec: m.reply.clone()?,
+        glob: m.usage.as_ref()?.file.as_ref()?.glob.clone(),
+    })
 }
