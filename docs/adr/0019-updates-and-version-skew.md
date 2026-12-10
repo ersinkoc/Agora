@@ -385,6 +385,10 @@ Build notes (t-5509, agent-227; agent-224 OK'd them 2026-12-10, none changes a d
   into place; the second rename fails on the folder the first put in place, which holds its manifest, so it counts as kept and its
   staging folder is removed: both answer that the version is kept. Its audit row is `sent` when it starts and finished with the
   answer, even after the window has gone: the connection's end waits for its held answers, as for a node command's.
+- **C2 in the window (slice 3).** The owner of the whole hub sees "Agora X is available" with Get it (`ReleaseKeep`) and Check now
+  (`ReleaseList`) in Settings › About and updates, the same line in Machines' notice area, and a toast once per version on each device
+  (Later is kept on that device; none over Machines or that section, which show the line). A release kept and newer than the hub shows as ready, with the next step until C3: `agora update` on
+  the machine the hub runs on, since decision 9 offers no machine a release newer than the hub (docs/ux/settings.md).
 
 **Threat model (rows to add with the build).**
 - A compromised release host can show a notice only for a manifest the release key signed.

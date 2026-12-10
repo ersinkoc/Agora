@@ -90,8 +90,18 @@ the same entries when you search from elsewhere in the window.
   web window today: Settings → Keyboard (`#/device/keyboard`), and **Keyboard settings** in the command palette.
 - **About and updates** (`#/device/about`, last before Advanced; t-5516 step 8): Agora's version in this window, in your Agora (the
   build of the machine Machines marks **Hub**; left out when no machine of this window runs it) and on each machine, by name, with
-  "Offline" or "Version not known". A machine's row opens it in Machines, which offers its update (ADR-0019 Amendment A). "Up to date" /
-  "An update is ready" waits for ADR-0019 Amendment C (t-5509).
+  "Offline" or "Version not known". A machine's row opens it in Machines, which offers its update (ADR-0019 Amendment A). For the owner
+  of the whole hub (ADR-0019 Amendment C, t-5509 slice 3; the hub offers `hub.releases.check.v1` only there):
+  - **Check now** at the card's end lists again, which wakes the hub's check (at most once in 10 minutes); "Checking…" for 20 s, then
+    the new list, or "No newer version was found."
+  - **"Agora X is available."** with **Get it** for the newest release the hub knows of: the hub downloads it with every check
+    (`ReleaseKeep`), "Downloading…" until it is kept; a refusal in words under the row (the check turned off in `hub-policy.toml`,
+    a download already running, the release site out of reach, the release not passing its checks).
+  - **"Agora X is ready on your Agora."** for a kept release newer than the hub, with the next step: no machine is offered a release
+    newer than your Agora (decision 9), so it says to run `agora update` on the machine your Agora runs on first (named when known).
+    C3's one Update everything replaces this step.
+  - The same line in Machines' notice area, and a toast once per available version on this device, never over Machines or this
+    section, which show the line themselves (**Open** goes here; **Later** keeps it closed for that version on this device). `?demo-release=available|ready|keeping|off|none` shows each for screenshots.
 - **Advanced:** diagnostics (`agora doctor` download), backups, telemetry opt-in. In the web window today it also has the **Settings
   file** (t-5516 step 8): **Export settings** saves this browser's choices in Settings to `agora-settings.json`
   (`{"kind": "agora-settings", "version": 1, "settings": {<row id>: <value>}}`, every row of the register this browser keeps;

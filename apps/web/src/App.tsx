@@ -50,7 +50,7 @@ import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/prese
 import { leftTyped, notSent, readyStarted, settleInstruction, takeDue, type FirstMessage } from './readyAgent/instruction';
 import { quotaObs, approvalList, boards, costByProject, projectChoices, projectChannels, projectLocations, recentMessages, HELD_MESSAGES, machines, machinesOnline, shown, tiles, type ApprovalModel, type View } from './net/view';
 import { signUpdate, type UpdateActions } from './net/nodeUpdate';
-import { demoUpdate, demoUpdateActions, withDemoUpdates } from './demoUpdate';
+import { demoHubRelease, demoRelease, demoUpdate, demoUpdateActions, withDemoUpdates } from './demoUpdate';
 import { approvalFailureKey, indexedDbStore, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type RemoteGrantChoice } from './net/approval';
 import { answerFields, answerPlan } from './net/always';
 import type { StartChoice } from './components/StartApproval';
@@ -79,6 +79,7 @@ import { hubRecordFailureKey, recordToOffer, signHubRecord, type HubRecord } fro
 import { useRegisterTakeOver } from './net/standbyGrant';
 import { AUTO_TAKEOVER_CAPABILITY, useRegisterAutoTakeover } from './net/autoTakeover';
 import { QUOTA_SHARE_CAPABILITY, useRegisterProjectQuota } from './net/projectQuota';
+import { HUB_RELEASES_CHECK_CAPABILITY, releaseShownInline, setHubRelease, useRegisterHubRelease } from './net/hubRelease';
 import { QUOTA_VIEW_CAPABILITY, useRegisterQuotaView } from './net/quotaView';
 import { setTeamChatPostAccess, TEAM_CHAT_POST_CAPABILITY, useRegisterTeamChatPost } from './net/teamChatPost';
 import { canSignIn, opensSignInCard, SIGN_IN_CARD, signSignIn, type PendingSignIn, type SignInMethodV } from './net/signIn';
@@ -125,6 +126,7 @@ import { PhoneAgent, PhoneBar, PhoneDetails, PhoneHome, PhoneOffice, PhonePrevie
 import { PHONE_DETAILS, PHONE_MORE, PHONE_PREVIEW, approvalRedirect, backOf, needsYou, phoneScreen } from './phone/nav';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
+import { ReleaseToast } from './components/ReleaseNotice';
 import { bundleEntry, watchBundle } from './net/bundleUpdate';
 import { clearReloadDrafts } from './net/reloadDrafts';
 import { useShellOn } from './shell/nav';
@@ -729,6 +731,15 @@ export function App() {
     () => hubLocalNode.current, live?.hubRecord ?? undefined);
   // ADR-0156 slice 1 (t-2286): a project's plan limit settings, while the hub offers them to this window (the owner of the whole hub).
   useRegisterProjectQuota(api?.command, device, link === 'live' && role === 'owner' && hubCapabilities.includes(QUOTA_SHARE_CAPABILITY));
+  // ADR-0019 Amendment C (t-5509 slice 3): the newer Agora your Agora knows of, for the owner of the whole hub (the hub offers it only there).
+  useRegisterHubRelease(api?.command, link === 'live' && role === 'owner' && hubCapabilities.includes(HUB_RELEASES_CHECK_CAPABILITY));
+  useEffect(() => {
+    const mode = !hub ? demoRelease() : undefined;
+    if (!mode) return undefined;
+    const { access, view } = demoHubRelease(mode);
+    setHubRelease(access, view);
+    return () => setHubRelease(undefined);
+  }, [hub]);
   // ADR-0156 slice 2 (t-2155): every window may read a project's plan limits; the hub answers the owner and those who hold the project.
   useRegisterQuotaView(api?.command, link === 'live' && hubCapabilities.includes(QUOTA_VIEW_CAPABILITY), role === 'owner');
   // t-3741: Team chat's composer, while the hub offers it to this window (the owner's and members', never a viewer's).
@@ -1577,6 +1588,7 @@ export function App() {
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
       <UpdatedNotice live={!hub || link === 'live'} />
+      {(hub ? link === 'live' : !!demoRelease()) && !releaseShownInline(hash) && <ReleaseToast />}
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />
       <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} quiet={shellDrawn && showsHome} onResolve={answerRequest} onReview={reviewAttention}
         before={floatingPairs.map((request) => ({ key: `pair:${request.id}`, render: (more, done) => <PairRequest request={request} offline={pairing.ui?.offline} moreWaiting={more} onLater={() => done()}

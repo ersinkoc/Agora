@@ -1,9 +1,10 @@
 // Settings → About and updates (t-5516 step 8, audit "What is missing"): Agora's version in this window, on the hub and on each machine.
-// Versions only: "Up to date" / "An update is ready" waits for ADR-0019 Amendment C (t-5509). A machine's row opens it in Machines, which
-// already offers its update (ADR-0019 Amendment A).
+// ADR-0019 Amendment C (t-5509 slice 3): for the owner of the whole hub, a newer Agora your Agora knows of or keeps, "Get it" and "Check
+// now" (`ReleaseRows`, `CheckNow`; nothing for anyone else). A machine's row opens it in Machines, which offers its update (Amendment A).
 import { t } from '../i18n';
 import { SettingsBlock, SettingsCard, SystemTile } from '../components/SettingsCard';
 import { AGORA_VERSION } from '../plugins/store';
+import { CheckNow, ReleaseRows } from '../components/ReleaseNotice';
 import type { MachineModel } from '../net/view';
 
 export function AboutSettings({ machines, version = AGORA_VERSION }: { machines: readonly MachineModel[]; version?: string }) {
@@ -12,7 +13,7 @@ export function AboutSettings({ machines, version = AGORA_VERSION }: { machines:
   const hub = machines.find((m) => m.hubLocal && m.build);
   const sorted = [...machines].sort((a, b) => a.name.localeCompare(b.name));
   return (
-    <SettingsCard id="about" icon="download" title={t('shell-settings-about')} description={t('shell-settings-about-line')}>
+    <SettingsCard id="about" icon="download" title={t('shell-settings-about')} description={t('shell-settings-about-line')} end={<CheckNow />}>
       <ul className="set-list" data-about-versions>
         <li className="set-item" data-about="window">
           <span className="set-item__main">
@@ -28,6 +29,7 @@ export function AboutSettings({ machines, version = AGORA_VERSION }: { machines:
             </span>
           </li>
         )}
+        <ReleaseRows machines={machines} />
       </ul>
       {sorted.length > 0 && <SettingsBlock><p className="muted m-0">{t('about-machines-desc')}</p></SettingsBlock>}
       {sorted.length > 0 && (

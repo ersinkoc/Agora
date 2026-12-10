@@ -1,6 +1,7 @@
 // ADR-0019 Amendment A (t-645), for screenshots (`#/machines` with `?demo-update` in the address): the demo machines run 0.3.49, take
 // updates from the hub and name their release target (the first updates itself, the second is set to but does not); the demo hub keeps
 // 0.3.50. Nothing is sent.
+import type { HubReleaseAccess, HubReleaseView } from './net/hubRelease';
 import type { UpdateActions } from './net/nodeUpdate';
 import type { MachineModel } from './net/view';
 
@@ -44,3 +45,25 @@ export const demoUpdateActions: UpdateActions = {
   }),
   update: async () => { await new Promise((r) => setTimeout(r, 300)); },
 };
+
+/** ADR-0019 Amendment C (t-5509 slice 3), for screenshots: `?demo-release=available|ready|keeping|off|none` gives the release notice the
+ *  owner's window shows (the demo hub runs 0.3.50; 0.3.51 is known or kept). "Get it" takes a second and keeps it. Nothing is sent. */
+export const demoRelease = (): string | undefined => { try { return new URLSearchParams(location.search).get('demo-release') ?? undefined; } catch { return undefined; } };
+
+export function demoHubRelease(mode: string): { access: HubReleaseAccess; view: HubReleaseView } {
+  let kept = mode === 'ready';
+  const entry = { version: '0.3.51', channel: 'stable' };
+  const access: HubReleaseAccess = {
+    list: async () => ({ hubVersion: '0.3.50', releases: kept ? [entry] : [], available: kept || mode === 'none' ? [] : [entry] }),
+    keep: async () => {
+      await new Promise((r) => setTimeout(r, 1000));
+      if (mode === 'off') throw { code: 'node.policy_denied', params: { rule: 'release_check_off' } };
+      kept = true;
+    },
+  };
+  const view: HubReleaseView = mode === 'ready' ? { hubVersion: '0.3.50', ready: '0.3.51', phase: 'idle' }
+    : mode === 'none' ? { hubVersion: '0.3.50', phase: 'idle', none: true }
+    : { hubVersion: '0.3.50', available: '0.3.51', phase: mode === 'keeping' ? 'keeping' : 'idle',
+      failure: mode === 'off' ? 'release-failed-off' : undefined };
+  return { access, view };
+}

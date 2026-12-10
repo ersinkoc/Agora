@@ -23,6 +23,7 @@ import { AgentAvatar, Button, Callout, ListRow, Pill, StatusPill } from './kit';
 import { NoAskBadge } from './NoAskBadge';
 import { PairWindowControl, type PairingUi } from './Pairing';
 import { PairRequest } from './PairRequest';
+import { MachinesReleaseLine } from './ReleaseNotice';
 import { MachineFacts, MachineName, OsTile } from './machineFacts';
 import { MachineGauges } from './MachineGauges';
 import { isolated } from './pairChoice';
@@ -120,6 +121,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
       <Button variant="primary" aria-expanded={adding} aria-controls="machines-add" onClick={() => (adding ? setAdding(false) : add())}><Icon name="plus" />{t('machines-add')}</Button>
     </div>
 
+    {/* ADR-0019 Amendment C, C2 (t-5509 slice 3): a newer Agora your Agora knows of or keeps; the owner of the whole hub only. */}
+    <MachinesReleaseLine machines={all} />
     {/* ADR-0019 Amendment C, C0 (t-5509): with no release kept the update items never show; this says why and what gives one. */}
     {offers?.noneKept && <p className="muted m-0 machines-updates-none">
       {t('machines-updates-none')} <code dir="ltr" className="machines-cmd whitespace-nowrap">{t('machines-updates-none-command')}</code>

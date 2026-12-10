@@ -4701,6 +4701,24 @@ about-hub = Your Agora
 about-hub-on = runs on { $machine }
 about-machines-desc = Each machine runs its own version. Open one to update it.
 about-version-unknown = Version not known
+# ADR-0019 Amendment C (t-5509 slice 3): a newer Agora your Agora knows of or keeps, in Settings › About and updates, Machines and a toast.
+release-available = Agora { $version } is available.
+release-ready = Agora { $version } is ready on your Agora.
+release-ready-next = Update { $machine }, the machine your Agora runs on, first: run { $command } there. Then each machine offers { $version }.
+release-ready-next-unknown = Update the machine your Agora runs on first: run { $command } there. Then each machine offers { $version }.
+release-get = Get it
+release-getting = Downloading…
+release-check = Check now
+release-checking = Checking…
+release-none = No newer version was found.
+release-failed = The new version could not be downloaded.
+release-failed-off = Your Agora does not look for new versions: hub-policy.toml turns that off (hub.releases.check). To get one by hand, run agora hub releases add on its machine.
+release-failed-busy = A download is already running. Try again when it ends.
+release-failed-unreachable = The release site could not be reached. Try again later.
+release-failed-gone = That version is no longer offered. Check again.
+release-failed-check = The new version did not pass its checks, so it was not kept.
+release-toast-open = Open
+release-toast-later = Later
 shell-settings-command-names = Show command names
 shell-settings-command-names-hint = Show the names used in the keybindings file.
 # t-5516 step 8: Settings → Advanced → Settings file.
