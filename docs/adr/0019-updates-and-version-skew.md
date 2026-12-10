@@ -347,6 +347,21 @@ Built (2026-12-09, t-5509 step 0, C0 only; agent-204 OK'd it before the rest was
 - A release that cannot be kept is reported with the command that keeps it, and the update stays done.
 - With no release kept, Machines says so, and that `agora update` on the hub's machine keeps one.
 
+Build notes (t-5509, agent-227; agent-224 OK'd them 2026-12-10, none changes a decision above):
+- **The HubRestart guard is the program's SHA-256, not `update-pending`.** C3 step 3 named the node's `update-pending` record as the
+  proof of a just-applied release, but the node that starts next reads that record once and deletes it
+  (`agora_node::updates::previous_outcome`), so it is gone before a window could send `HubRestart`. The hub instead hashes the program
+  on disk and restarts only when it equals the SHA-256 of its own target in a kept, verified manifest newer than the hub's version
+  (`update.hub_not_newer` otherwise). That checks the bytes against what the release key signed, not a node's note.
+- **"When the owner asks" (C1) is the owner's `ReleaseList`**, which starts a check when the last one is older than 10 minutes: no
+  message of its own, so no schema beyond the list above.
+- **The hub's restart stays under the standby's 90 s.** A standby asks for votes only after 90 s without its hub
+  (`agora_core::auto_takeover::HUB_SILENCE_MS`, ADR-0086 Amendment E), so the restart, including the 60 s wait and a put-back, must end
+  within it; `supervise hub` bounds the put-back accordingly. Right after the restart a hub with a takeover part in force is paused until
+  a majority of standbys reconnect (seconds); the window says "Agora is restarting" until it resumes.
+- Schema step built (2026-12-10): the messages, field, capabilities and codes above; the hub refuses `ReleaseKeep` and `HubRestart` with
+  `protocol.capability_missing` to its unscoped owner until C1 and C3. The machines go after the hub (C3), as accepted.
+
 **Threat model (rows to add with the build).**
 - A compromised release host can show a notice only for a manifest the release key signed.
 - A compromised hub can still not make any node apply anything: each node's own pin and its signed decision still decide.

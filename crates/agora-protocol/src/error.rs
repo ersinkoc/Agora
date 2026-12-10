@@ -259,6 +259,14 @@ pub enum ErrorCode {
     UpdateFailedBefore,
     UpdateNotAvailable,
     UpdateChannel,
+    /// ADR-0019 Amendment C, C1 (t-5509): the hub's last check of the release host failed (`status`: `unreachable`, `http`,
+    /// `signature`, `manifest`); nothing changed, and what the hub kept and knew stays.
+    UpdateFeedUnreachable,
+    /// ADR-0019 Amendment C, C3: the hub does not restart, since the program on disk is not a kept, verified release newer than the hub
+    /// (`version`: the hub's own).
+    UpdateHubNotNewer,
+    /// ADR-0019 Amendment C, C3: the new hub (`version`) was not up within 60 s, so `agora supervise hub` put the previous program back.
+    UpdateHubPutBack,
     // ADR-0086 step 2 (M3.9): a hub record that is malformed, not signed by one of the owner's devices this machine trusts now, not newer
     // than the one kept, a second record of the same (epoch, serial), of another installation; and a hub behind a newer epoch.
     HubRecordInvalid,
@@ -491,6 +499,9 @@ impl ErrorCode {
         ErrorCode::UpdateFailedBefore,
         ErrorCode::UpdateNotAvailable,
         ErrorCode::UpdateChannel,
+        ErrorCode::UpdateFeedUnreachable,
+        ErrorCode::UpdateHubNotNewer,
+        ErrorCode::UpdateHubPutBack,
         ErrorCode::HubRecordInvalid,
         ErrorCode::HubRecordUntrusted,
         ErrorCode::HubRecordStale,
@@ -708,6 +719,9 @@ impl ErrorCode {
             ErrorCode::UpdateFailedBefore => "update.failed_before",
             ErrorCode::UpdateNotAvailable => "update.not_available",
             ErrorCode::UpdateChannel => "update.channel",
+            ErrorCode::UpdateFeedUnreachable => "update.feed_unreachable",
+            ErrorCode::UpdateHubNotNewer => "update.hub_not_newer",
+            ErrorCode::UpdateHubPutBack => "update.hub_put_back",
             ErrorCode::HubRecordInvalid => "hub.record_invalid",
             ErrorCode::HubRecordUntrusted => "hub.record_untrusted",
             ErrorCode::HubRecordStale => "hub.record_stale",
@@ -935,6 +949,9 @@ impl ErrorCode {
             ErrorCode::UpdateFailedBefore => &["version"],
             ErrorCode::UpdateNotAvailable => &["version"],
             ErrorCode::UpdateChannel => &["channel"],
+            ErrorCode::UpdateFeedUnreachable => &["status"],
+            ErrorCode::UpdateHubNotNewer => &["version"],
+            ErrorCode::UpdateHubPutBack => &["version"],
             // ADR-0086 step 2 (M3.9).
             ErrorCode::HubRecordInvalid => &["field"],
             ErrorCode::HubRecordUntrusted => &["device_id"],

@@ -1,0 +1,20 @@
+{
+  "releaseKeep": {
+    "release": {
+      "version": "0.3.70",
+      "channel": "stable",
+      "publishedMs": "1797000000000",
+      "addedMs": "1797000600000",
+      "targets": [
+        {
+          "target": "x86_64-unknown-linux-gnu",
+          "file": "agora-x86_64-unknown-linux-gnu",
+          "size": "38000000",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      ],
+      "manifest": "eyJmb3JtYXQiOjEsInZlcnNpb24iOiIwLjMuNzAiLCJjaGFubmVsIjoic3RhYmxlIiwicHVibGlzaGVkX21zIjoxNzk3MDAwMDAwMDAwLCJ0YXJnZXRzIjpbXX0K",
+      "manifestSig": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n"
+    }
+  }
+}

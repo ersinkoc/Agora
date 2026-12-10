@@ -266,6 +266,14 @@ update-holder_incompatible = This update was not installed: it could not take ov
 update-failed_before = Version { $version } failed on this machine before and was put back, so it is not installed again.
 update-not_available = Your Agora does not have version { $version }.
 update-channel = This update is not from the { $channel } channel this machine follows.
+update-feed_unreachable = Your Agora could not check for a new release { $status ->
+        [signature] (the release list's signature did not check out).
+        [manifest] (the release list could not be read).
+        [http] (the release site answered with an error).
+       *[unreachable] (the release site could not be reached).
+    }
+update-hub_not_newer = Your Agora was not restarted: it runs { $version }, and the program on its machine is not a newer release it keeps.
+update-hub_put_back = Your Agora { $version } did not start in time, so the previous version was put back.
 hub-record_invalid = The saved address for your Agora has an invalid field ({ $field }). Nothing was changed.
 hub-record_untrusted = The saved address for your Agora lacks a signature from an owner's device this machine trusts ({ $device_id }). Nothing was changed.
 hub-record_stale = This machine has a newer saved address for your Agora (the offered epoch is { $epoch }, record { $serial }). Nothing was changed.

@@ -4803,6 +4803,7 @@ mod tests {
                                                         },
                                                     ],
                                                     hub_version: "0.3.50".into(),
+                                                    available: Vec::new(),
                                                 },
                                             )
                                         }

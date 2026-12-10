@@ -229,14 +229,37 @@ pub(crate) fn plugin_command(
 
 /// ADR-0019 Amendment A (t-601): the releases this hub keeps (`ReleaseList`), for its owner only: updating a machine is the owner's
 /// decision, so a member or a viewer is refused. `channel` empty lists every channel. A request that names a node is refused, as for the
-/// device commands. `None` for any other command.
+/// device commands. `ReleaseKeep` and `HubRestart` (ADR-0019 Amendment C) likewise, from
+/// the unscoped owner. `None` for any other command.
 pub(crate) fn release_command(
     hub: &Hub,
     who: &crate::users::Access,
     req: &v1::CommandRequest,
 ) -> Option<v1::CommandResponse> {
-    let Some(command_request::Command::ReleaseList(l)) = &req.command else {
-        return None;
+    let l = match &req.command {
+        Some(command_request::Command::ReleaseList(l)) => l,
+        // ADR-0019 Amendment C (t-5509 schema step): keeping a known release (C1) and the hub's restart (C3) are its unscoped owner's;
+        // until they are built the hub names the capability it does not offer yet.
+        Some(
+            command_request::Command::ReleaseKeep(_) | command_request::Command::HubRestart(_),
+        ) => {
+            let (action, capability) = match &req.command {
+                Some(command_request::Command::ReleaseKeep(_)) => (
+                    "release.keep",
+                    agora_protocol::handshake::HUB_RELEASES_CHECK_V1,
+                ),
+                _ => ("hub.restart", agora_protocol::handshake::HUB_RESTART_V1),
+            };
+            let e = if !req.target_node.is_empty() {
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node")
+            } else if who.role != crate::users::Role::Owner || who.projects.is_some() {
+                Error::new(ErrorCode::AuthForbidden).with("action", action)
+            } else {
+                Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", capability)
+            };
+            return Some(error_response(&req.request_id, &e));
+        }
+        _ => return None,
     };
     let result = if !req.target_node.is_empty() {
         Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"))
@@ -482,6 +505,7 @@ pub(crate) fn release_list(
             crate::releases::list_for_node(dir, channel, open)
         },
         hub_version: env!("CARGO_PKG_VERSION").to_string(),
+        available: Vec::new(), // ADR-0019 Amendment C (C2): the known releases come with the release check (C1).
     }))
 }
 

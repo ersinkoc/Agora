@@ -115,6 +115,12 @@ pub const HUB_RELEASES_V1: &str = "hub.releases.v1";
 /// ADR-0019 Amendment A (t-601): the node applies updates from the hub (`NodeUpdate`), under a supervisor that restarts into one and
 /// puts the previous program back. Offered by the node only then; the hub routes a window's `NodeUpdate` only to a node that offers it.
 pub const NODE_UPDATE_V1: &str = "node.update.v1";
+/// ADR-0019 Amendment C, C1 and C2 (t-5509): the hub checks the release host itself and tells its owner's window of newer releases
+/// (`ReleaseListResult.available`); `ReleaseKeep` downloads and keeps one. Named in the schema step; offered by nobody until C1.
+pub const HUB_RELEASES_CHECK_V1: &str = "hub.releases.check.v1";
+/// ADR-0019 Amendment C, C3 (t-5509): the hub restarts into its machine's updated program on its owner's word (`HubRestart`), under a
+/// `supervise hub` that puts the previous program back. Named in the schema step; offered by nobody until C3.
+pub const HUB_RESTART_V1: &str = "hub.restart.v1";
 
 /// ADR-0089 decision 5: read the saved earlier structured session.
 pub const CHAT_EARLIER_HISTORY_V1: &str = "chat.history.earlier.v1";
@@ -227,6 +233,8 @@ pub const NAMED: &[&str] = &[
     KINDS_FOUND_OUTSIDE,
     HUB_RELEASES_V1,
     NODE_UPDATE_V1,
+    HUB_RELEASES_CHECK_V1,
+    HUB_RESTART_V1,
     CHAT_EARLIER_HISTORY_V1,
     TEAM_V1,
     QUOTA_SHARE_V1,

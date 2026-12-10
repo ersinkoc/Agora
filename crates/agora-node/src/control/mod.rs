@@ -640,6 +640,9 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::ReleaseList(_) => "release.list",
         Cmd::ReleaseFetch(_) => "release.fetch",
         Cmd::NodeUpdate(_) => "node.update",
+        // ADR-0019 Amendment C (t-5509): the hub's own, never forwarded to a node.
+        Cmd::ReleaseKeep(_) => "release.keep",
+        Cmd::HubRestart(_) => "hub.restart",
         // ADR-0134 decision 4 (M3.10): answered once the node keeps its accounts' status for a window (step 2).
         Cmd::AgentAccounts(_) => "agent.accounts",
         Cmd::AgentDefaultLogin(_) => "agent.default_login",

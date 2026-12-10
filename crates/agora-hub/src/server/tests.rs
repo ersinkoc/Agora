@@ -3983,6 +3983,58 @@ mod release_list_tests {
         }
     }
 
+    /// ADR-0019 Amendment C (t-5509 schema step): `ReleaseKeep` and `HubRestart` are the unscoped owner's; until C1 and C3 the hub
+    /// names the capability it does not offer yet, and refuses anyone else (a member, a viewer, an owner limited to projects).
+    #[tokio::test]
+    async fn keeping_a_release_and_the_hub_restart_are_the_unscoped_owners_and_not_offered_yet() {
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        let who = |role, projects: Option<std::collections::BTreeSet<String>>| Access {
+            role,
+            user: "u".into(),
+            projects,
+            session: String::new(),
+        };
+        let err = |who: &Access, command: command_request::Command, node: &str| {
+            let req = v1::CommandRequest {
+                request_id: "r".into(),
+                target_node: node.into(),
+                command: Some(command),
+                ..Default::default()
+            };
+            match release_command(&hub, who, &req).unwrap().result {
+                Some(command_response::Result::Err(e)) => (e.code.clone(), format!("{e:?}")),
+                other => panic!("{other:?}"),
+            }
+        };
+        let keep = || {
+            command_request::Command::ReleaseKeep(v1::ReleaseKeep {
+                version: "0.3.70".into(),
+            })
+        };
+        let restart = || command_request::Command::HubRestart(v1::HubRestart {});
+        let owner = who(Role::Owner, None);
+        let (code, seen) = err(&owner, keep(), "");
+        assert_eq!(code, "protocol.capability_missing");
+        assert!(
+            seen.contains(agora_protocol::handshake::HUB_RELEASES_CHECK_V1),
+            "{seen}"
+        );
+        let (code, seen) = err(&owner, restart(), "");
+        assert_eq!(code, "protocol.capability_missing");
+        assert!(
+            seen.contains(agora_protocol::handshake::HUB_RESTART_V1),
+            "{seen}"
+        );
+        let scoped = who(Role::Owner, Some(["n/p".to_string()].into()));
+        for w in [&scoped, &who(Role::Member, None), &who(Role::Viewer, None)] {
+            assert_eq!(err(w, keep(), "").0, "auth.forbidden");
+            assert_eq!(err(w, restart(), "").0, "auth.forbidden");
+        }
+        assert_eq!(err(&owner, keep(), "n").0, "protocol.invalid_message");
+        assert_eq!(err(&owner, restart(), "n").0, "protocol.invalid_message");
+    }
+
     #[tokio::test]
     async fn the_owner_lists_every_channel_a_node_only_the_one_it_asks_for() {
         let hub =

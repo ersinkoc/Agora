@@ -1435,7 +1435,10 @@ pub fn forwardable(req: &v1::CommandRequest) -> Result<&str, Error> {
             | command_request::Command::ShareItemGet(_)
             // ADR-0019 Amendment A (t-601): the releases are the hub's; a binary is a node's to fetch on its own connection.
             | command_request::Command::ReleaseList(_)
-            | command_request::Command::ReleaseFetch(_),
+            | command_request::Command::ReleaseFetch(_)
+            // ADR-0019 Amendment C (t-5509): keeping a release and restarting are the hub's own.
+            | command_request::Command::ReleaseKeep(_)
+            | command_request::Command::HubRestart(_),
         ) => Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command")),
         Some(_) if req.target_node.is_empty() => {
             Err(Error::new(ErrorCode::NodeUnknown).with("node_id", ""))
@@ -1484,6 +1487,8 @@ mod tests {
         for c in [
             C::ReleaseList(v1::ReleaseList::default()),
             C::ReleaseFetch(v1::ReleaseFetch::default()),
+            C::ReleaseKeep(v1::ReleaseKeep::default()),
+            C::HubRestart(v1::HubRestart {}),
         ] {
             let mut r = req("laptop");
             r.command = Some(c);

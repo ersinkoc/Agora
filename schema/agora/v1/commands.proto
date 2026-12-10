@@ -264,6 +264,9 @@ message CommandRequest {
     StartGrantSet start_grant_set = 206;
     StartGrantEnd start_grant_end = 207;
     StartedAgentsStop started_agents_stop = 208;
+    // ADR-0019 Amendment C, C3 (t-5509): the hub keeps a known release; the hub restarts into its machine's updated program.
+    ReleaseKeep release_keep = 212;
+    HubRestart hub_restart = 213;
   }
 }
 
@@ -391,6 +394,8 @@ message CommandOk {
     AgentSelfUpdatePlanResult agent_self_update_plan = 95; // ADR-0166.
     AgentSelfUpdateStarted agent_self_update_started = 96; // ADR-0166.
     StartGrantInfo start_grant = 97; // ADR-0170: the grant `StartGrantSet` took.
+    ReleaseKeepResult release_keep = 100; // ADR-0019 Amendment C (t-5509): the release `ReleaseKeep` kept.
+    HubRestartResult hub_restart = 101; // ADR-0019 Amendment C (t-5509): the version the hub restarts into.
   }
 }
 

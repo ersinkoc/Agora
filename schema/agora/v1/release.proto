@@ -32,7 +32,10 @@ message ReleaseEntry {
 }
 // client or node -> hub: the releases the hub keeps (a node asks only for its channel).
 message ReleaseList { string channel = 1; }
-message ReleaseListResult { repeated ReleaseEntry releases = 1; string hub_version = 2; }
+// `available` (ADR-0019 Amendment C, C2, t-5509; capability `hub.releases.check.v1`): the releases the hub knows of from its own check of
+// the release host (a manifest and its signature verified under the hub's pin, no programs kept) that are newer than every kept one, newest
+// first, the newest per channel. Owner only, as the rest of the answer; never sent to a node. Empty from a hub without the check.
+message ReleaseListResult { repeated ReleaseEntry releases = 1; string hub_version = 2; repeated ReleaseEntry available = 3; }
 // node -> hub: one binary of a kept release, streamed on a dynamic stream of the hub link with credits (frame kinds
 // RELEASE_DATA = 23, RELEASE_CREDIT = 24, RELEASE_END = 25; docs/specs/protocol.md), never as events.
 message ReleaseFetch { string version = 1; string target = 2; }
@@ -47,3 +50,18 @@ message NodeUpdate {
 // node -> hub (event): how an update goes. Stages: downloading, verifying, restarting, done, refused, put_back.
 // `by_policy` (t-645 step 4): the node's own `update.auto` asked for it, not a person's signed decision.
 message NodeUpdateProgress { string node_id = 1; string version = 2; string stage = 3; string code = 4; uint64 at_ms = 5; bool by_policy = 6; }
+
+// ADR-0019 Amendment C, C3 (t-5509). Both are the hub's own commands (never forwarded to a node), from its owner's unscoped window,
+// audited; neither carries a device signature: what a machine runs is still decided by that machine's own signed `NodeUpdate`.
+// Carriage: `CommandRequest` arms 212 and 213, `CommandOk` arms 100 and 101.
+//
+// client -> hub: download and keep a known release (`ReleaseListResult.available`), with the same checks as `agora hub releases add`
+// (the manifest under the hub's pin, each program's size and SHA-256). Capability `hub.releases.check.v1`. Answers the release now kept.
+message ReleaseKeep { string version = 1; }
+message ReleaseKeepResult { ReleaseEntry release = 1; }
+// client -> hub: restart into the program on disk, with the update exit code (75) to `agora supervise hub`, which puts the previous
+// program back unless the new hub is up within 60 s. Only when that program is a kept, verified release newer than the hub (its SHA-256
+// equals the manifest's for this hub's target), else `update.hub_not_newer`. Capability `hub.restart.v1`. Answers the version it
+// restarts into, before it exits.
+message HubRestart {}
+message HubRestartResult { string version = 1; }

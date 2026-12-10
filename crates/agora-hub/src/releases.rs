@@ -199,6 +199,7 @@ fn node_answer_size(releases: &[v1::ReleaseEntry]) -> usize {
     v1::ReleaseListResult {
         releases: releases.to_vec(),
         hub_version: env!("CARGO_PKG_VERSION").to_string(),
+        available: Vec::new(),
     }
     .encoded_len()
 }

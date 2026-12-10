@@ -275,6 +275,14 @@ update-holder_incompatible = Bu güncelleme kurulmadı: bu makinede çalışmaya
 update-failed_before = { $version } sürümü bu makinede daha önce başarısız oldu ve geri alındı, bu yüzden yeniden kurulmuyor.
 update-not_available = Agora'nızda { $version } sürümü yok.
 update-channel = Bu güncelleme bu makinenin izlediği { $channel } kanalından değil.
+update-feed_unreachable = Agora'nız yeni bir sürümü denetleyemedi { $status ->
+        [signature] (sürüm listesinin imzası doğrulanamadı).
+        [manifest] (sürüm listesi okunamadı).
+        [http] (sürüm sitesi bir hatayla yanıt verdi).
+       *[unreachable] (sürüm sitesine ulaşılamadı).
+    }
+update-hub_not_newer = Agora'nız yeniden başlatılmadı: { $version } sürümünü çalıştırıyor ve makinesindeki program, sakladığı daha yeni bir sürüm değil.
+update-hub_put_back = Agora'nız { $version } zamanında başlamadı, bu yüzden önceki sürüm geri kondu.
 hub-record_invalid = Agora'nız için kayıtlı adreste geçersiz bir alan var ({ $field }). Hiçbir şey değişmedi.
 hub-record_untrusted = Agora'nız için kayıtlı adres, sahibinin bu makinenin güvendiği bir cihazıyla imzalanmamış ({ $device_id }). Hiçbir şey değişmedi.
 hub-record_stale = Bu makinede Agora'nız için daha yeni bir adres kayıtlı (sunulan dönem { $epoch }, kayıt { $serial }). Hiçbir şey değişmedi.

@@ -1439,6 +1439,7 @@ mod tests {
                     ..Default::default()
                 }],
                 hub_version: VERSION.into(),
+                available: Vec::new(),
             })
         }
         fn fetch(
@@ -1527,6 +1528,7 @@ mod tests {
                 },
             ],
             hub_version: "0.3.55".into(),
+            available: Vec::new(),
         };
         let good = answer(key.sign(AGENT_LIST_NAMESPACE, payload.as_bytes()));
         // No folder to keep it in: nothing taken.
@@ -1597,6 +1599,7 @@ mod tests {
                 },
             ],
             hub_version: "0.3.60".into(),
+            available: Vec::new(),
         };
         let newer = list(NOW - DAY);
         let good = answer(&newer, key.sign(RULES_LIST_NAMESPACE, newer.as_bytes()));
@@ -2479,6 +2482,7 @@ mod tests {
         let list = |releases: Vec<v1::ReleaseEntry>, hub: &str| v1::ReleaseListResult {
             releases,
             hub_version: hub.into(),
+            available: Vec::new(),
         };
         let choose = |l: &v1::ReleaseListResult| {
             choose_by_policy(l, &key.public(), "0.3.49", "stable", TARGET, now, &data)

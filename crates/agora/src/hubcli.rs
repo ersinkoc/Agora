@@ -29,7 +29,8 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
-/// S3; it leaves with S6, the candidate) and ADR-0170's `agent.start_grant.v1` (t-5861 schema step; it leaves with the node step). Earlier
+/// S3; it leaves with S6, the candidate) ADR-0170's `agent.start_grant.v1` (t-5861 schema step; it leaves with the node step) and ADR-0019 Amendment C's
+/// `hub.releases.check.v1` and `hub.restart.v1` (t-5509 schema step; they leave with C1 and C3). Earlier
 /// ones left: ADR-0166's
 /// `agent.self_update.v1` with its node step (t-5518 step 2b, a node offers it under its policy), ADR-0100 Amendment A's
 /// `terminal.repaint.v1` with its node step (t-4606), ADR-0147 Amendment B's `mesh.unread_keys.v1` with its hub step (t-3966),
@@ -46,6 +47,10 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::AGENT_START_GRANT_V1,
     // ADR-0168 (t-5520 S1): a node offers it from S2b (the transcript reader), when the hub agrees on it too.
     agora_protocol::handshake::CHAT_TRANSCRIPT_V1,
+    // ADR-0019 Amendment C (t-5509 schema step): the hub offers them to its owner's window from C1 (the release check) and C3 (the
+    // restart); a node never does.
+    agora_protocol::handshake::HUB_RELEASES_CHECK_V1,
+    agora_protocol::handshake::HUB_RESTART_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub

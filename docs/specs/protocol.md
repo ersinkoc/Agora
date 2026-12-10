@@ -2684,6 +2684,26 @@ program back and recorded the release as failed), read once from the node's own 
 a put-back is said only by a program put back that has this, and a window takes a node back online on the new version as done. Errors: the eleven `update.*` codes (error-codes.md).
 What a node checks and when it applies one: ADR-0019 Amendment A.
 
+### The hub finds releases and restarts into a new one (ADR-0019 Amendment C; t-5509, schema step)
+
+Schema `release.proto`, additive; nothing offers the capabilities yet, so a window without them keeps today's behaviour.
+- `ReleaseListResult.available` (3, `repeated ReleaseEntry`), capability `hub.releases.check.v1`: the releases the hub knows of from its
+  own check of the release host (the manifest and its signature verified under the hub's pin, no programs kept) that are newer than
+  every kept one, newest first, the newest per channel. Owner only, as the rest of the answer; never in a node's answer. Empty from a hub
+  without the check.
+- `ReleaseKeep` (CommandRequest 212: `version`) answers `ReleaseKeepResult` (CommandOk 100: the `release` now kept), capability
+  `hub.releases.check.v1`: the hub downloads and keeps a known release with the same checks as `agora hub releases add`.
+- `HubRestart` (CommandRequest 213, empty) answers `HubRestartResult` (CommandOk 101: the `version` it restarts into, sent before it
+  exits), capability `hub.restart.v1`: the hub exits with the update code 75 to `agora supervise hub`, only when the program on disk is a
+  kept, verified release newer than the hub (its SHA-256 equals that manifest's for the hub's target; `update.hub_not_newer` otherwise).
+  The supervisor puts the previous program back unless the new hub is up within 60 s (`update.hub_put_back`).
+- Both commands are the hub's own: never forwarded to a node (`protocol.invalid_message`, `field` `command`, from the routing; a
+  request that names a node, `field` `target_node`), only from the unscoped owner (`auth.forbidden` with `action` `release.keep` or
+  `hub.restart` otherwise), audited, with no device signature: what a machine runs is still its own signed `NodeUpdate`. Until C1 and
+  C3 are built the hub answers the owner `protocol.capability_missing` with the capability.
+- Codes: `update.feed_unreachable` (`status`), `update.hub_not_newer` (`version`), `update.hub_put_back` (`version`).
+- Fixtures: `schema/fixtures/one-click-update/` (the four arms and `available`), and the four new messages in `schema/fixtures/v1/`.
+
 ## Helpers on another machine (ADR-0119)
 
 Capability `mesh.spawn.remote`, named in the schema; no node or hub offers it until ADR-0119's build steps 2 to 4, and both refuse the

@@ -1,0 +1,22 @@
+{
+  "release": {
+    "version": "x",
+    "channel": "x",
+    "publishedMs": "1",
+    "addedMs": "1",
+    "targets": [
+      {
+        "target": "x",
+        "file": "x",
+        "size": "1",
+        "sha256": "x"
+      }
+    ],
+    "manifest": "AQID",
+    "manifestSig": "x",
+    "agentList": "AQID",
+    "agentListSig": "x",
+    "detectionRules": "AQID",
+    "detectionRulesSig": "x"
+  }
+}
