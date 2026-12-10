@@ -585,6 +585,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `scripts/e2e-pane-move-webkit.mjs` step M11 ("the tab docks below the terminal") failed once in agent-224's whole browser run on
+  `494eb227b` (blackview, 2026-12-10), then passed 3 of 3 alone: flaky under load. Unproven; a fix needs the run that fails and a wait
+  on the dock's own state instead of a time.
 - `apps/web`'s `src/themes/sync.test.ts` "reads on sign-in, merges with this browser and writes the union; another device sees the
   same themes and choice" failed once in a whole `npx vitest run` on the Mac (agent-67, 2026-12-09, t-5281's tree, which does not
   touch themes: 4183 passed / 1 failed) with `expected 'user-1' to be 'slate'`, and once in three runs of that file alone. The laptop
