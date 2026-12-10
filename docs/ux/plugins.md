@@ -699,7 +699,7 @@ runs.
   mouse-down and mouse-up events through `NSWindow sendEvent:`. A separate input control observed a trusted active pointer event
   in the desktop page. The driver opened the palette with the visible search button. The fixture seeded the script's plugin and
   layout, reported panel and focus state, and supplied the script's stand-in dialog. The run kept the display awake while the
-  screen was unlocked. The native run with the activation check removed remains open.
+  screen was unlocked.
 
   | Case | WKWebView (desktop app, 2/2 runs) |
   |---|---|
@@ -712,6 +712,14 @@ runs.
   | Open a panel already shown | Taken with no extra pane |
   | Prepared slash command and a window that cannot type | `bad-text` and `unavailable` |
   | Plugin command from the palette | Taken with the main frame inert |
+
+  Red (2026-12-10, t-5301, the same app, webview, macOS and input): with the window's activation check removed (`windowActivated()` out
+  of `inTurn`, checked in the served bundle's compiled `inTurn`), the expired-activation case failed in this webview in two runs out of
+  two: the action was taken (`ok`), and the frame was no longer the focused one in use; the other 23 assertions passed. The unchanged
+  bundle passed all 25 in two runs between them. Two lessons for a native driver on a Mac, both on the driver's side: an app started
+  with `open -n` while another app is in front is not brought forward, so its window is not key and AppKit's clicks are refused (bring
+  it forward with `open -a` once it has loaded; that is window focus, not the page's activation); and after the app panics, its next
+  start waits on AppKit's "reopen windows?" alert until the app's own `ApplePersistenceIgnoreState` is set.
 - The actions script in the desktop app's own webview, Windows (2026-12-09, t-5302): every check of `scripts/e2e-plugin-actions.mjs`
   (25 assertions: its plugin, grants and layout, read from the script itself) inside `apps/desktop` (Tauri 2, WebView2 158.0.4370.61 on
   Windows 11 Pro 10.0.26300) passed in three runs out of three on main `67581ab72`'s window under the hub's page policies, one of them the
