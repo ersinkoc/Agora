@@ -63,6 +63,12 @@ export function plaza(b: Blocks, p: Palette, lots: readonly Vector3[], width: nu
     b.add(x, -0.004, z, 14.89, 0.025, 13.21, p.stone.clone().lerp(p.lane, 0.62));
     b.shade(x + 0.54, 0.014, z + 0.46, 16.3, 14, p.shadow);
     b.add(x, 0.016, z + 5.84, 11.84, 0.023, 1.42, p.slab);
+    // Multi-tone stone pavers along the front promenade (instanced, 0 extra draw calls).
+    const paverA = p.stone.clone().lerp(p.lane, 0.48);
+    const paverB = p.stone.clone().lerp(p.slab, 0.36);
+    for (let i = -5; i <= 5; i++) {
+      b.add(x + i * 1.04, 0.028, z + 5.84, 0.94, 0.014, 1.08, Math.abs(i) % 2 === 0 ? paverA : paverB);
+    }
     for (const edge of [-0.63, 0.63]) b.add(x, 0.038, z + 5.84 + edge, 11.75, 0.038, 0.12, trim);
     for (let i = -4; i <= 4; i++) b.add(x + i * 0.8, 0.035, z + 6.43, 0.47, 0.022, 0.095, p.porcelain);
     b.roundProp(x + LIFT_TREE.x, -0.07, z + LIFT_TREE.z, 1.52, 0.19, 1.52, trim);
@@ -233,13 +239,29 @@ export function buildingCore(b: Blocks, p: Palette, base: Vector3, levels: numbe
       const tall = top + 1.32 + (profile === 2 ? bay * 0.11 : 0);
       b.add(x - 4.9 + bay * 0.91, tall / 2, rear - 0.38, profile === 1 ? 0.32 : 0.12, tall, 0.34, fins);
     }
+    // Window bays between the rear fins: softly lit when the machine is online, dark when offline.
+    for (let level = 0; level < levels; level++) {
+      const wy = 0.42 + level * LEVEL_H + 0.95;
+      for (let bay = 0; bay < 6; bay++) {
+        b.add(x - 4.445 + bay * 0.91, wy, rear - 0.25, 0.54, 1.08, 0.07, online ? p.litGlass : p.back, online);
+      }
+    }
     b.add(x - 1.71, top + 2.48, rear + 0.23, 8.12, 0.32, 1.76, shell);
     b.add(x - 1.71, top + 2.68, rear + 0.23, 8.43, 0.15, 1.98, p.stone);
+    // Rooftop parapet rim and skylight strip for sharper silhouette.
+    for (const dz of [-0.90, 0.90]) {
+      b.add(x - 1.71, top + 2.81, rear + 0.23 + dz, 8.43, 0.12, 0.12, p.muted);
+    }
+    if (profile !== 0) {
+      b.add(x - 1.71, top + 2.79, rear + 0.23, 3.6, 0.08, 0.62, online ? p.litGlass : p.muted, online);
+    }
     if (!online) {
-      // A closed building: a padlock plaque stands at its front, toward the camera, large enough to read from the campus (the
-      // building label sits at the rear and does not cover it). Geometry only, no text.
+      // A closed building: architectural shuttered louvers across the threshold plus the front padlock plaque.
       const front = z + FLOOR_D / 2 + 0.75;
       const face = p.daylight ? p.ink : p.back;
+      for (const sx of [-3.2, -1.6, 1.6, 3.2]) {
+        b.add(x + sx, 0.72, z + FLOOR_D / 2 + 0.06, 1.15, 1.15, 0.08, p.muted);
+      }
       b.add(x, 1.3, front, 2.5, 2.2, 0.2, p.porcelain);
       b.add(x, 0.95, front + 0.13, 1.25, 0.85, 0.08, face);
       for (const side of [-1, 1]) b.add(x + side * 0.4, 1.62, front + 0.13, 0.2, 0.55, 0.08, face);
