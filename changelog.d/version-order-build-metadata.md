@@ -1,0 +1,1 @@
+- A version with build metadata (`0.3.63+abc`, `0.3.50+local`) is now ordered by its numbers, as the release it names: before, `0.3.63+abc` read as older than `0.3.50`, so an update or a hub's release list could offer the wrong version.

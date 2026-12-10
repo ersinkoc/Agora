@@ -90,6 +90,9 @@ pub fn newer(a: &str, b: &str) -> bool {
 /// Older first: by the version's numbers, a preview before the release it leads to, and by its preview number.
 pub fn order(a: &str, b: &str) -> Ordering {
     let key = |v: &str| {
+        // Build metadata (`+local`, `+build.7`) names no other version: semver ignores it in precedence, and a part like `63+abc`
+        // would not read as a number, dropping the part and keying `0.3.63+abc` as `0.3` (older than `0.3.50`).
+        let v = v.split('+').next().unwrap_or(v);
         let (core, pre) = v
             .split_once("-preview.")
             .map_or((v, None), |(c, n)| (c, Some(n)));
@@ -168,5 +171,18 @@ mod tests {
                 "0.4.0"
             ]
         );
+    }
+
+    /// A version's build metadata (`+local`, `+abc`) names no other version: it is left out before the numbers are read, so a
+    /// suffixed version orders as its core does. Before, `63+abc` did not read as a number and was dropped, keying `0.3.63+abc` as
+    /// `0.3`, older than `0.3.50`.
+    #[test]
+    fn build_metadata_never_changes_a_versions_order() {
+        assert_eq!(order("0.3.63+abc", "0.3.50"), Ordering::Greater);
+        assert_eq!(order("1.2.3+build.7", "1.2.3"), Ordering::Equal);
+        assert_eq!(order("0.3.50+local", "0.3.50"), Ordering::Equal);
+        assert_eq!(order("0.3.50-preview.2+x", "0.3.50"), Ordering::Less);
+        assert!(newer("0.3.63+abc", "0.3.50"));
+        assert!(!newer("0.3.50+local", "0.3.50"));
     }
 }
