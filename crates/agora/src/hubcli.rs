@@ -31,7 +31,8 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[agora_protocol::handshake::AGENT_START_GRA
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate) and ADR-0019 Amendment C's `hub.releases.check.v1` and `hub.restart.v1` (t-5509 schema step;
-/// they leave with C1 and C3). Earlier ones left: ADR-0170's `agent.start_grant.v1` with its node step (t-5861 step 2), ADR-0171's
+/// they leave with C1 and C3) and ADR-0169's `flow.v1`, `flow.give.v1` and `flow.check.v1` (t-6001 schema step; they leave with the
+/// runner and the node's check). Earlier ones left: ADR-0170's `agent.start_grant.v1` with its node step (t-5861 step 2), ADR-0171's
 /// `files.folder_create.v1` and `git.clone.v1` with their node step (t-5890 step 2a, a node offers them under its policy), ADR-0168's
 /// `chat.transcript.v1` with S2b (t-5520, the node's reader), ADR-0166's
 /// `agent.self_update.v1` with its node step (t-5518 step 2b, a node offers it under its policy), ADR-0100 Amendment A's
@@ -49,6 +50,11 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // restart); a node never does.
     agora_protocol::handshake::HUB_RELEASES_CHECK_V1,
     agora_protocol::handshake::HUB_RESTART_V1,
+    // ADR-0169 (t-6001 schema step): the writer offers `flow.v1` from the runner (S3); a node offers `flow.give.v1` and
+    // `flow.check.v1` under its policy `flow = give | give_and_check` from its step (S4).
+    agora_protocol::handshake::FLOW_V1,
+    agora_protocol::handshake::FLOW_GIVE_V1,
+    agora_protocol::handshake::FLOW_CHECK_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub

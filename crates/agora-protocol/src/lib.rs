@@ -10,6 +10,7 @@ pub mod bound_prompt;
 pub mod clipboard;
 pub mod dial;
 pub mod error;
+pub mod flow;
 pub mod frame;
 pub mod gated_events;
 pub mod github_action;

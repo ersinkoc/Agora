@@ -312,6 +312,27 @@ update-feed_unreachable = Agora'nız yeni bir sürümü denetleyemedi { $status 
     }
 update-hub_not_newer = Agora'nız yeniden başlatılmadı: { $version } sürümünü çalıştırıyor ve makinesindeki program, sakladığı daha yeni bir sürüm değil.
 update-hub_put_back = Agora'nız { $version } zamanında başlamadı, bu yüzden önceki sürüm geri kondu.
+flow-not_enabled = Bu projede açık bir akış yok.
+flow-budget_spent = Akış duraklatıldı: { $limit ->
+        [tasks] alabileceği kadar görev aldı.
+        [steps] bir görev, geçebileceği kadar adımdan geçti.
+        [checks] proje bu saat çalıştırabileceği kadar denetim çalıştırdı.
+       *[time] süresi doldu.
+    } Devam etmesi için yeniden açın.
+flow-policy_off = { $policy ->
+        [give] Bu makine bir akışın ajanlarına iş vermesine izin veriyor, ama akışın denetimlerini çalıştırmıyor.
+       *[off] Bu makine akışlara katılmıyor.
+    }
+flow-check_refused = Bu makine akışın denetimini çalıştırmadı{ $reason ->
+        [signature] : akışın imzası güvenilen cihazlarınızla doğrulanamadı.
+        [expired] : akış sona erdi.
+        [step] : akışta böyle bir denetim yok.
+        [checkout] : ajan görevin klasöründe çalışmıyor.
+        [busy] : bu ajanın bir denetimi zaten çalışıyor.
+       *[other] .
+    }
+flow-check_timeout = Akışın denetimi { $limit_s } saniyeden uzun sürdü ve durduruldu.
+flow-stale_version = Akış, bu gönderildikten sonra değişti. Yeniden bakın.
 hub-record_invalid = Agora'nız için kayıtlı adreste geçersiz bir alan var ({ $field }). Hiçbir şey değişmedi.
 hub-record_untrusted = Agora'nız için kayıtlı adres, sahibinin bu makinenin güvendiği bir cihazıyla imzalanmamış ({ $device_id }). Hiçbir şey değişmedi.
 hub-record_stale = Bu makinede Agora'nız için daha yeni bir adres kayıtlı (sunulan dönem { $epoch }, kayıt { $serial }). Hiçbir şey değişmedi.

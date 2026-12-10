@@ -175,6 +175,9 @@ proposal):
 ## Build order (when accepted)
 
 1. Schema (decision 8), golden fixtures, error codes; `docs/specs/protocol.md`, a new `docs/specs/flows.md` for the TOML format.
+   Built (t-6001, 2026-12-10): `schema/agora/v1/flow.proto`, CommandRequest 214–216, CommandOk 102–103, Event 132,
+   `TaskSnapshot.flow_run` (18), the signature domain `agora-flow-enable-v1`; the check request carries the signed statement, so the node
+   reads the `argv` from it and never from the request.
 2. The TOML parser and validator (shared crate code, no I/O), with tests for every step kind, loop caps and malformed flows.
 3. The writer's runner on the node's broker (one-machine project) with fake agents; then on the hub for shared projects.
 4. The node's `FlowCheckRun`, policy key, confinement and redaction; threat-model rows.

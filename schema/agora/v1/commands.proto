@@ -9,6 +9,7 @@ import "agora/v1/github.proto";
 import "agora/v1/devices.proto";
 import "agora/v1/enroll.proto";
 import "agora/v1/events.proto";
+import "agora/v1/flow.proto";
 import "agora/v1/pairing.proto";
 import "agora/v1/plugins.proto";
 import "agora/v1/preview.proto";
@@ -274,6 +275,13 @@ message CommandRequest {
     // ADR-0019 Amendment C, C3 (t-5509): the hub keeps a known release; the hub restarts into its machine's updated program.
     ReleaseKeep release_keep = 212;
     HubRestart hub_restart = 213;
+    // ADR-0169 (t-6001), capability `flow.v1` (the writer; offered by nothing yet): the owner enables or stops a flow for a project
+    // (flow.proto). Hub- or broker-handled, from the unscoped owner only; answered `CommandOk.flow`.
+    FlowEnable flow_enable = 214;
+    FlowStop flow_stop = 215;
+    // ADR-0169 decision 4, capability `flow.check.v1` (a node, under its policy `flow = give_and_check`): the writer asks the task
+    // holder's machine to run a check of the flow; answered `CommandOk.flow_check_result`.
+    FlowCheckRun flow_check_run = 216;
   }
 }
 
@@ -405,6 +413,8 @@ message CommandOk {
     RepoCloneStarted repo_clone_started = 99; // ADR-0171.
     ReleaseKeepResult release_keep = 100; // ADR-0019 Amendment C (t-5509): the release `ReleaseKeep` kept.
     HubRestartResult hub_restart = 101; // ADR-0019 Amendment C (t-5509): the version the hub restarts into.
+    FlowInfo flow = 102; // ADR-0169 (t-6001): the flow `FlowEnable` or `FlowStop` left.
+    FlowCheckResult flow_check_result = 103; // ADR-0169 decision 4: a check's outcome.
   }
 }
 

@@ -689,6 +689,8 @@ fn fitted_window_snapshot(
         last_transfer: t.last_transfer.clone(),
         // ADR-0156 slice 3 (t-3205 S6b): a node board's only; the shared board's hand-on comes with S8.
         claim_revision: 0,
+        // ADR-0169 (t-6001): the hub runs no flow yet (its runner is build step 3).
+        flow_run: None,
     }) {
         let size = element_size(8, task.encoded_len());
         if size <= MAX_INLINE_ITEM && size <= remaining {

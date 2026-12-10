@@ -686,6 +686,10 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         // ADR-0019 Amendment C (t-5509): the hub's own, never forwarded to a node.
         Cmd::ReleaseKeep(_) => "release.keep",
         Cmd::HubRestart(_) => "hub.restart",
+        // ADR-0169 (t-6001): answered once a node's broker runs flows (S3) and the node runs their checks (S4).
+        Cmd::FlowEnable(_) => "flow.enable",
+        Cmd::FlowStop(_) => "flow.stop",
+        Cmd::FlowCheckRun(_) => "flow.check_run",
         // ADR-0134 decision 4 (M3.10): answered once the node keeps its accounts' status for a window (step 2).
         Cmd::AgentAccounts(_) => "agent.accounts",
         Cmd::AgentDefaultLogin(_) => "agent.default_login",

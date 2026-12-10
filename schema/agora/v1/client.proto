@@ -5,6 +5,7 @@ package agora.v1;
 import "agora/v1/commands.proto";
 import "agora/v1/common.proto";
 import "agora/v1/devices.proto";
+import "agora/v1/flow.proto";
 import "agora/v1/events.proto";
 import "agora/v1/share.proto";
 import "agora/v1/team.proto";
@@ -237,6 +238,7 @@ message TaskSnapshot {
   TaskCheckpoint checkpoint = 15; // ADR-0156 slice 3: the holder's checkpoint at the current claim; absent when none.
   TaskTransferRecord last_transfer = 16; // ADR-0156 slice 3: the task's last transfer; absent when none.
   uint64 claim_revision = 17; // ADR-0156 slice 3 (t-3205 S6b): a node board's claim revision while the task is claimed; 0 otherwise.
+  TaskFlowRun flow_run = 18; // ADR-0169 (t-6001): the task's place in a flow; absent when it is in none.
 }
 
 message LocalReviewBoardSnapshot {

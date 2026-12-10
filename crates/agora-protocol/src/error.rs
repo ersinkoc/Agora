@@ -279,6 +279,18 @@ pub enum ErrorCode {
     UpdateHubNotNewer,
     /// ADR-0019 Amendment C, C3: the new hub (`version`) was not up within 60 s, so `agora supervise hub` put the previous program back.
     UpdateHubPutBack,
+    /// ADR-0169 (t-6001): no flow is enabled for the project, or the one named is not the one in force.
+    FlowNotEnabled,
+    /// ADR-0169 decision 7: the flow's budget is spent and it is paused (`limit`: `tasks`, `steps`, `checks`, `time`).
+    FlowBudgetSpent,
+    /// ADR-0169 decision 6: this machine's policy does not take part (`policy`: `off`, `give`).
+    FlowPolicyOff,
+    /// ADR-0169 decision 4: the node does not run the check (`reason`: `signature`, `expired`, `step`, `checkout`, `busy`).
+    FlowCheckRefused,
+    /// ADR-0169 decision 4: the check ran past its time limit and was ended (`limit_s`).
+    FlowCheckTimeout,
+    /// ADR-0169 decision 5: the flow or team version the request names is not the one in force.
+    FlowStaleVersion,
     // ADR-0086 step 2 (M3.9): a hub record that is malformed, not signed by one of the owner's devices this machine trusts now, not newer
     // than the one kept, a second record of the same (epoch, serial), of another installation; and a hub behind a newer epoch.
     HubRecordInvalid,
@@ -520,6 +532,12 @@ impl ErrorCode {
         ErrorCode::UpdateFeedUnreachable,
         ErrorCode::UpdateHubNotNewer,
         ErrorCode::UpdateHubPutBack,
+        ErrorCode::FlowNotEnabled,
+        ErrorCode::FlowBudgetSpent,
+        ErrorCode::FlowPolicyOff,
+        ErrorCode::FlowCheckRefused,
+        ErrorCode::FlowCheckTimeout,
+        ErrorCode::FlowStaleVersion,
         ErrorCode::HubRecordInvalid,
         ErrorCode::HubRecordUntrusted,
         ErrorCode::HubRecordStale,
@@ -746,6 +764,12 @@ impl ErrorCode {
             ErrorCode::UpdateFeedUnreachable => "update.feed_unreachable",
             ErrorCode::UpdateHubNotNewer => "update.hub_not_newer",
             ErrorCode::UpdateHubPutBack => "update.hub_put_back",
+            ErrorCode::FlowNotEnabled => "flow.not_enabled",
+            ErrorCode::FlowBudgetSpent => "flow.budget_spent",
+            ErrorCode::FlowPolicyOff => "flow.policy_off",
+            ErrorCode::FlowCheckRefused => "flow.check_refused",
+            ErrorCode::FlowCheckTimeout => "flow.check_timeout",
+            ErrorCode::FlowStaleVersion => "flow.stale_version",
             ErrorCode::HubRecordInvalid => "hub.record_invalid",
             ErrorCode::HubRecordUntrusted => "hub.record_untrusted",
             ErrorCode::HubRecordStale => "hub.record_stale",
@@ -982,6 +1006,13 @@ impl ErrorCode {
             ErrorCode::UpdateFeedUnreachable => &["status"],
             ErrorCode::UpdateHubNotNewer => &["version"],
             ErrorCode::UpdateHubPutBack => &["version"],
+            // ADR-0169 (t-6001).
+            ErrorCode::FlowNotEnabled => &[],
+            ErrorCode::FlowBudgetSpent => &["limit"],
+            ErrorCode::FlowPolicyOff => &["policy"],
+            ErrorCode::FlowCheckRefused => &["reason"],
+            ErrorCode::FlowCheckTimeout => &["limit_s"],
+            ErrorCode::FlowStaleVersion => &[],
             // ADR-0086 step 2 (M3.9).
             ErrorCode::HubRecordInvalid => &["field"],
             ErrorCode::HubRecordUntrusted => &["device_id"],

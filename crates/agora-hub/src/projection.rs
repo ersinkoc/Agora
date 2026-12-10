@@ -903,6 +903,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::AgentSelfUpdateFinished(_)
         // ADR-0171: a clone on the producer's own machine; it names no other node.
         | Body::RepoCloneFinished(_)
+        // ADR-0169: a flow of the producer's own board; it names no other node.
+        | Body::FlowChanged(_)
         // t-606: a pending sign-in of the producer's own machine; it names no other node.
         | Body::AgentSignInRequired(_)
         | Body::AgentSignInEnded(_)
@@ -2276,6 +2278,8 @@ impl View {
             Body::AgentSelfUpdateFinished(_) => {}
             // ADR-0171: the outcome of a clone; the view keeps nothing of it (the window that asked follows it).
             Body::RepoCloneFinished(_) => {}
+            // ADR-0169 (t-6001): the view keeps nothing of a flow until the runner (build step 3).
+            Body::FlowChanged(_) => {}
             // t-606: the view keeps the pending sign-ins from the hub step on; nothing yet.
             // t-606: a pending sign-in of the producer's machine, as it announced it; ended by its outcome or the node's next start.
             // ADR-0019 Amendment A (t-601): the view keeps nothing of an update's progress yet (hub delivery step).

@@ -128,6 +128,15 @@ pub const HUB_RELEASES_CHECK_V1: &str = "hub.releases.check.v1";
 /// ADR-0019 Amendment C, C3 (t-5509): the hub restarts into its machine's updated program on its owner's word (`HubRestart`), under a
 /// `supervise hub` that puts the previous program back. Named in the schema step; offered by nobody until C3.
 pub const HUB_RESTART_V1: &str = "hub.restart.v1";
+/// ADR-0169 (t-6001): the board's writer (the hub for a shared project, a node's broker for its own) runs flows: it takes `FlowEnable`
+/// and `FlowStop` and states `FlowChanged`. Named in the schema step; offered by nobody until the runner (S3).
+pub const FLOW_V1: &str = "flow.v1";
+/// ADR-0169 decision 6: the node lets an enabled flow's gives reach its agents (its policy `flow = give` or `give_and_check`). Named in
+/// the schema step; offered by nobody until the node step.
+pub const FLOW_GIVE_V1: &str = "flow.give.v1";
+/// ADR-0169 decision 4: the node runs an enabled flow's checks (`FlowCheckRun`, its policy `flow = give_and_check`). Named in the schema
+/// step; offered by nobody until the node step (S4).
+pub const FLOW_CHECK_V1: &str = "flow.check.v1";
 
 /// ADR-0089 decision 5: read the saved earlier structured session.
 pub const CHAT_EARLIER_HISTORY_V1: &str = "chat.history.earlier.v1";
@@ -244,6 +253,9 @@ pub const NAMED: &[&str] = &[
     NODE_UPDATE_V1,
     HUB_RELEASES_CHECK_V1,
     HUB_RESTART_V1,
+    FLOW_V1,
+    FLOW_GIVE_V1,
+    FLOW_CHECK_V1,
     CHAT_EARLIER_HISTORY_V1,
     TEAM_V1,
     QUOTA_SHARE_V1,

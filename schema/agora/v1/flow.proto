@@ -1,0 +1,156 @@
+syntax = "proto3";
+
+package agora.v1;
+
+import "agora/v1/team.proto";
+
+// ADR-0169 (Flows, t-6001 schema step): how a project's work moves, drawn once by the person and run by the board's writer (the hub
+// for a shared project, the node's broker for a project on one machine). A flow is TOML data (docs/specs/flows.md); these messages carry
+// the owner's signed enable statement, its stop, the writer's request that a node run a flow's check, the check's answer, and a task's
+// place in a flow. Capabilities: `flow.v1` (the writer), `flow.give.v1` and `flow.check.v1` (a node, under its own policy
+// `flow = give | give_and_check`). Nothing offers them yet.
+
+// ADR-0169 decision 5: the owner's signed statement that enables one flow for one project. Signed by one of the owner's devices over
+// `agora-flow-enable-v1` (docs/specs/protocol.md "Flows"): the writer accepts it only from the owner, and a node checks the signature
+// against its own trusted devices before a give or a check of the flow reaches its agents.
+message FlowStatement {
+  // The project's folded id (ADR-0115), as the writer keeps the board.
+  string project_id = 1;
+  // The flow's `name` from its TOML: 1 to 64 of `a-z 0-9 . _ -`, starting with a letter or digit.
+  string name = 2;
+  // The flow's TOML bytes, exactly as signed, at most 64 KiB. A node reads every step it acts on (a check's `argv`) from these bytes,
+  // never from a request or a file.
+  bytes flow = 3;
+  // SHA-256 of `flow`: exactly 32 bytes. The flow's version: a changed file is a new version that must be enabled again.
+  bytes flow_sha256 = 4;
+  // The flow's role slots bound to the team (sorted by slot, without repeats).
+  repeated FlowRoleBinding bindings = 5;
+  FlowBudget budget = 6;
+  // ADR-0169 decision 3, as ADR-0155's grant: a give to an agent that acts without asking (ADR-0059) is refused unless this is set. It
+  // only narrows: it lets the flow give work to such an agent, never starts one or changes what it may do.
+  bool include_skip_permissions = 7;
+  // The team version this statement makes (the expected version + 1), as TeamGrant.
+  uint64 team_version = 8;
+  // Milliseconds since the Unix epoch, the signing device's clock.
+  uint64 issued_at_ms = 9;
+  // At most 24 h after `issued_at_ms` (ADR-0169 decision 7: the flow's wall time).
+  uint64 expires_at_ms = 10;
+  // 32 lowercase hex characters, fresh for each signature.
+  string nonce = 11;
+  string signer_device_id = 12;
+  // ES256 over the signed bytes, exactly 64 bytes.
+  bytes signature = 13;
+}
+
+// One of the flow's role slots, bound to a team role or to one named agent of the project's team.
+message FlowRoleBinding {
+  // The slot's name in the flow's TOML: 1 to 64 of `a-z 0-9 . _ -`.
+  string slot = 1;
+  oneof to {
+    TeamRole role = 2; // UNSPECIFIED is invalid.
+    TeamAgentIdentity agent = 3;
+  }
+}
+
+// ADR-0169 decision 7: the writer checks these before each step. Zero means the default.
+message FlowBudget {
+  uint32 tasks = 1; // Tasks the flow takes while enabled. Default 10, at most 100.
+  uint32 steps_per_task = 2; // Default 50, at most 500.
+  uint32 checks_per_hour = 3; // Per project. Default 20, at most 120.
+}
+
+// ADR-0169 decision 5: the owner enables a flow (`CommandRequest.flow_enable`). The writer handles it (the hub for a shared project, the
+// node's broker for a project on one machine) and answers `CommandOk.flow`. Enabling a flow while another one runs for the project
+// replaces it.
+message FlowEnable {
+  FlowStatement statement = 1;
+  uint64 expected_team_version = 2; // Exact current version.
+}
+
+// ADR-0169 decision 7: Stop (`CommandRequest.flow_stop`): no new step starts; work already given stays with its agent; a running check
+// is ended and its result dropped. Not signed: it only narrows. Answered `CommandOk.flow`.
+message FlowStop {
+  string project_id = 1;
+  bytes flow_sha256 = 2; // Exactly 32 bytes: the flow in force.
+  string task_id = 3; // One task's run only; empty stops the whole flow.
+}
+
+// A flow's state, as the writer keeps it.
+enum FlowState {
+  FLOW_STATE_UNSPECIFIED = 0;
+  FLOW_STATE_ENABLED = 1;
+  FLOW_STATE_STOPPED = 2;
+  FLOW_STATE_BUDGET_SPENT = 3; // Paused until the owner enables it again.
+  FLOW_STATE_EXPIRED = 4;
+  FLOW_STATE_REPLACED = 5; // Another flow (or version) was enabled for the project.
+}
+
+// The answer to `FlowEnable` and `FlowStop` (`CommandOk.flow`).
+message FlowInfo {
+  string project_id = 1;
+  string name = 2;
+  bytes flow_sha256 = 3;
+  uint64 team_version = 4;
+  FlowState state = 5;
+  uint64 expires_at_ms = 6;
+}
+
+// ADR-0169 decision 7, the writer's audit (`Event.flow_changed`): a flow enabled, stopped, paused at its budget, expired or replaced,
+// with the person and device who did it (empty for the writer's own change: budget, expiry).
+message FlowChanged {
+  string project_id = 1;
+  string name = 2;
+  bytes flow_sha256 = 3;
+  FlowState state = 4;
+  uint64 team_version = 5;
+  string actor_person_id = 6;
+  string actor_device_id = 7;
+  // With ENABLED: the statement in force. Scoped as TeamGrant: its signature, nonce and signer device id go only to the owner's windows.
+  FlowStatement statement = 8;
+}
+
+// ADR-0169 decision 4 (`CommandRequest.flow_check_run`): the writer asks the task holder's machine to run one of the flow's checks. The
+// node runs it only under its own policy (`flow = give_and_check`), after checking `statement` itself (the owner's signature against its
+// own trusted devices, `flow_sha256`, the expiry by its own clock), and only the `argv` of the `check` step `step_id` read from the signed
+// TOML: the writer never sends a command. Answered `CommandOk.flow_check_result`.
+message FlowCheckRun {
+  string project_id = 1;
+  bytes flow_sha256 = 2; // Exactly 32 bytes.
+  string step_id = 3; // A `check` step of the flow.
+  string task_id = 4;
+  string agent_id = 5; // The task's holder on this machine; the check runs in its checkout.
+  // Exactly 16 bytes, fresh for each request: the writer takes one result for it, once.
+  bytes run_id = 6;
+  FlowStatement statement = 7;
+}
+
+// ADR-0169 decision 4: a check's outcome (`CommandOk.flow_check_result`). A refused or timed-out check is an error answer instead
+// (`flow.check_refused`, `flow.check_timeout`).
+message FlowCheckResult {
+  bytes run_id = 1; // The request's.
+  bool outcome = 2; // Exit status 0, or the declared metric within its bound.
+  bool has_metric = 3;
+  double metric = 4; // The declared metric as read from the output, when `has_metric`.
+  sint32 exit_status = 5;
+  // The output's last part, at most 4 KiB, with the node's known secret values replaced (ADR-0089 Amendment A). Untrusted text.
+  string output_tail = 6;
+}
+
+// Where a task's run of a flow is.
+enum TaskFlowRunState {
+  TASK_FLOW_RUN_STATE_UNSPECIFIED = 0;
+  TASK_FLOW_RUN_STATE_RUNNING = 1; // A step is in progress (a give, a check).
+  TASK_FLOW_RUN_STATE_WAITING = 2; // Waiting for a board fact or a person.
+  TASK_FLOW_RUN_STATE_PAUSED = 3; // The flow is stopped, past its budget or expired.
+  TASK_FLOW_RUN_STATE_ENDED = 4;
+}
+
+// ADR-0169 decision 7 (`TaskSnapshot.flow_run`): what a card shows of its flow run. Absent when the task is in none.
+message TaskFlowRun {
+  string name = 1;
+  bytes flow_sha256 = 2;
+  string step_id = 3;
+  uint32 loop_count = 4; // How many times the task went back along a loop edge in this run.
+  string last_note = 5; // The last edge's note, at most 1 KiB; the flow's text (and a check's tail when the edge asks), untrusted.
+  TaskFlowRunState state = 6;
+}

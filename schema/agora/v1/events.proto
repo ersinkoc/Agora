@@ -4,6 +4,7 @@ package agora.v1;
 
 import "agora/v1/common.proto";
 import "agora/v1/devices.proto";
+import "agora/v1/flow.proto";
 import "agora/v1/github.proto";
 import "agora/v1/preview.proto";
 import "agora/v1/quota.proto";
@@ -127,6 +128,8 @@ message Event {
     NodeTyping node_typing = 129;
     AgentSelfUpdateFinished agent_self_update_finished = 130; // ADR-0166, recorded by the node, the owner's only.
     RepoCloneFinished repo_clone_finished = 131; // ADR-0171, recorded by the node (the audit), the owner's only until the hub step.
+    // ADR-0169 decision 7 (t-6001), capability `flow.v1`: the writer's audit of a flow enabled, stopped, paused, expired or replaced.
+    FlowChanged flow_changed = 132;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).

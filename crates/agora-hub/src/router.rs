@@ -999,6 +999,10 @@ impl Router {
                 command_request::Command::RepoClone(_)
                 | command_request::Command::RepoCloneCancel(_),
             ) => Some(agora_protocol::handshake::GIT_CLONE_V1),
+            // ADR-0169 (t-6001): a node's own board's flow goes only to a node whose broker runs flows (S3).
+            Some(
+                command_request::Command::FlowEnable(_) | command_request::Command::FlowStop(_),
+            ) => Some(agora_protocol::handshake::FLOW_V1),
             // t-606: a sign-in goes only to a node that keeps pending sign-ins.
             Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
             Some(command_request::Command::AgentDefaultLogin(_)) => {

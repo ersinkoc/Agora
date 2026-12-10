@@ -1,0 +1,127 @@
+# Flows: the TOML format (ADR-0169)
+
+Status: format 1, defined with the schema step (t-6001). The parser and validator (one shared implementation for the board's writer and
+the node, no I/O) come with build step 2; the runner with step 3; a node's checks with step 4. Until then nothing reads a flow.
+
+A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
+whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language
+(ADR-0169 decision 1). The same TOML is a file in a repository (`.agora/flows/<name>.toml`, for review and history) and the `flow` bytes
+of the owner's signed `FlowStatement` (`docs/specs/protocol.md` "Flows"). **A file is never run as it is**: only the exact bytes the
+owner's device signed run, and a changed file is a new version (a new `flow_sha256`) that must be enabled again.
+
+## The document
+
+UTF-8 TOML, at most 64 KiB. Unknown keys are refused, so a flow written for a later format is never half understood.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `format` | integer | `1`. A later format is a new number; a parser refuses a number it does not know. |
+| `name` | string | 1 to 64 of `a-z 0-9 . _ -`, starting with a letter or digit. Equal to `FlowStatement.name`. |
+| `slots` | array of strings | The role slots the flow gives to, each a name as above, without repeats. The owner binds each to a team role or to one agent when enabling the flow (`FlowStatement.bindings`); every slot must be bound. |
+| `steps` | array of tables | The steps, in order; the first one is where a run starts. 1 to 64 steps. |
+
+Every step has `id` (a name as above, unique in the flow) and `kind`. Where a step goes next is an **edge** (below).
+
+| `kind` | Keys | Does |
+|---|---|---|
+| `take` | `column` (`todo` by default; or `blocked`), `label` (optional), `next` | Picks the next task of the column, with the label when given, by the board's order (rank, priority, creation, ADR-0148). With none to take, the run waits for one. Each take starts a new task's run and counts against the budget's `tasks`. |
+| `give` | `slot`, `next` | Gives the task to a running agent bound to the slot at the current team version, as a leader's give (ADR-0155): the task open and not blocked, the reviewer not an author. |
+| `wait` | `for` (`reported`, `given_back`, `review_decided`), `seconds` (optional), `next`, `given_back` (optional edge), `timeout` (optional edge) | Waits for a board fact the writer committed: the holder reported the task (`done` or Review), gave it back (`blocked`), or a person decided its Review. With `seconds`, after that long it takes `timeout`. A task given back while the step waits for `reported` takes `given_back` (by default: move the card to Blocked and tell the leader). |
+| `check` | `argv`, `dir` (default `.`), `timeout_s` (default 600, at most 3600), `env` (optional table), `metric` (optional), `next` | Runs one command on the task holder's machine, in its checkout (decision 4). `argv` is the program and its arguments (1 to 64 strings, no shell). `dir` is relative to the checkout and never leaves it. `env` adds variables (names `A-Z 0-9 _`) to a clean environment of `PATH` and `HOME`. The outcome is true for exit status 0, or, with `metric = { after = "<text>", at_least = <number> }` (or `at_most`), when the number that follows the last `after` text in the output is within the bound; no such number is false. The next step must be a `branch`. |
+| `branch` | `if_true`, `if_false` | Goes one way on the check before it being true, the other on false. |
+| `move` | `column` (`todo`, `doing`, `blocked`), `next` | Moves the card. A flow never moves a card into Done past a Review or out of Review (ADR-0163). |
+| `message` | `to` (`leader`, `person` or a slot), `text`, `next` | Sends the fixed `text` (1 to 1024 bytes) as the flow's notice: to the project's leader, the person who enabled the flow, or the agents bound to a slot. |
+| `ask` | `for` (`review` or `go_on`), `text` (with `go_on`), `next`, `returned` (optional edge) | Waits for a person: the task's Review decision (ADR-0125: only a person accepts or returns it), or a plain "Go on?" card with `text`. Accepted (or Go on) takes `next`; returned (or Stop) takes `returned`, by default ending the task's run. |
+
+A flow has no step that accepts or returns a Review, answers an approval, starts or stops an agent, changes a role or edits a task's
+text (decision 3).
+
+## Edges
+
+An edge is either a step id (`next = "tests"`) or an inline table:
+
+| Key | Meaning |
+|---|---|
+| `to` | The target step's id. |
+| `note` | Fixed text (at most 1024 bytes) appended to the task's history and to the text given to the next agent, marked as the flow's note. |
+| `tail` | `true` to add the failing check's output tail (at most 4 KiB, redacted by the node) after the note, marked as untrusted output. |
+| `max` | For a back edge: how many times a task may take it in one run, 1 to 10 (default 3). |
+| `exhausted` | For a back edge: where to go once `max` is used up (an edge itself, not a back edge). By default the card moves to Blocked and the leader is told. |
+
+A **back edge** points at the step itself or an earlier one in `steps`, other than a `take`. An edge to a `take` step ends the task's run
+and takes the next task; it is not a loop. Every other edge must point at a later step. A flow whose steps cannot all be reached from the
+first one, or with an edge to a step that is not there, is refused.
+
+## What branches may read
+
+Only a `check`'s exit status or declared metric, and the board facts the writer itself committed. What an agent writes in a message, a
+report or a task never chooses a branch: a report's text is passed on to the next agent as data, marked as the agent's (decision 3).
+
+## The template
+
+One template ships per preset. `lead-dev-review`:
+
+```toml
+format = 1
+name = "lead-dev-review"
+slots = ["developer", "reviewer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+column = "todo"
+next = "give-developer"
+
+[[steps]]
+id = "give-developer"
+kind = "give"
+slot = "developer"
+next = "wait-developer"
+
+[[steps]]
+id = "wait-developer"
+kind = "wait"
+for = "reported"
+next = "tests"
+
+[[steps]]
+id = "tests"
+kind = "check"
+argv = ["cargo", "test"]
+timeout_s = 600
+next = "tests-passed"
+
+[[steps]]
+id = "tests-passed"
+kind = "branch"
+if_true = "give-reviewer"
+if_false = { to = "give-developer", note = "The tests failed. Their output is below.", tail = true, max = 3 }
+
+[[steps]]
+id = "give-reviewer"
+kind = "give"
+slot = "reviewer"
+next = "wait-reviewer"
+
+[[steps]]
+id = "wait-reviewer"
+kind = "wait"
+for = "reported"
+next = "review"
+
+[[steps]]
+id = "review"
+kind = "ask"
+for = "review"
+next = "tell-leader"
+
+[[steps]]
+id = "tell-leader"
+kind = "message"
+to = "leader"
+text = "A task passed its review."
+next = "take"
+```
+
+The person changes the check's `argv` for the project (for example `["npm", "test"]`) before enabling it; the window shows the parsed
+graph and the exact command before the owner signs.

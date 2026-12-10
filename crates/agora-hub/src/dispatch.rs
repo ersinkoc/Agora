@@ -161,6 +161,11 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // leader's give: only the hub fills `TaskDispatch.leader_give` on its own dispatch (S8), so a node never takes a run stamp a
             // client wrote (agora-ac F1).
             && !matches!(c, C::TeamStatement(_))
+            // ADR-0169 (t-6001): enabling and stopping a flow are the unscoped owner's (members do not enable flows in this version). A
+            // check request is the board's writer's own, to the task holder's machine: no client's is ever forwarded, so the writer's
+            // budget counts every check.
+            && (!matches!(c, C::FlowEnable(_) | C::FlowStop(_)) || unscoped_owner)
+            && !matches!(c, C::FlowCheckRun(_))
             && !matches!(c, C::TaskDispatch(d) if d.leader_give.is_some())
             // t-3205 S11: nor a leader's hand-on, which only the hub fills on its own probe and dispatch (S11b).
             && !matches!(c, C::TaskDispatch(d) if d.leader_transfer.is_some())
@@ -266,6 +271,16 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         // ADR-0155 slice 2 supplement (t-2128): refused above for every client; kept so no later arm can forward one.
         Some(C::TeamStatement(_)) => {
             Route::CapabilityMissing(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
+        }
+        // ADR-0169 (t-6001): a flow is enabled and stopped where the project's board is written: a node's own board goes to that node
+        // (which names `flow.enable` as missing until its broker runs flows, S3); the shared board's writer is the hub, which runs none
+        // yet. A client's check request never gets here (refused above); kept so no later arm can forward one.
+        Some(C::FlowEnable(_) | C::FlowStop(_)) if names_a_node => Route::Forward,
+        Some(C::FlowEnable(_) | C::FlowStop(_)) => {
+            Route::CapabilityMissing(agora_protocol::handshake::FLOW_V1)
+        }
+        Some(C::FlowCheckRun(_)) => {
+            Route::CapabilityMissing(agora_protocol::handshake::FLOW_CHECK_V1)
         }
         // t-3741: a person's Team chat post is the hub's to handle, window -> hub only, and never forwarded to a node as itself (the hub
         // hands it on as `MeshPost.from_person`). It names no machine.
@@ -1023,6 +1038,45 @@ mod tests {
             route(&who(Role::Owner), None, &dispatch(false)),
             Route::Forbidden { .. }
         ));
+    }
+
+    /// ADR-0169 (t-6001 schema step): enabling or stopping a flow is the unscoped owner's; the hub runs no flow yet, so a shared
+    /// project's is a missing `flow.v1`, and a node's own board's goes to that node. A client's check request is refused whatever its
+    /// role, with or without a machine named, so none is ever forwarded.
+    #[test]
+    fn flows_are_the_owners_and_a_clients_check_request_is_never_forwarded() {
+        let req = |target_node: &str, command: C| CommandRequest {
+            target_node: target_node.into(),
+            command: Some(command),
+            ..Default::default()
+        };
+        let enable = || C::FlowEnable(v1::FlowEnable::default());
+        let stop = || C::FlowStop(v1::FlowStop::default());
+        for c in [enable(), stop()] {
+            for role in [Role::Member, Role::Viewer] {
+                assert!(matches!(
+                    route(&who(role), None, &req("", c.clone())),
+                    Route::Forbidden { .. }
+                ));
+            }
+            assert!(matches!(
+                route(&who(Role::Owner), None, &req("", c.clone())),
+                Route::CapabilityMissing(agora_protocol::handshake::FLOW_V1)
+            ));
+            assert!(matches!(
+                route(&who(Role::Owner), None, &req("laptop", c)),
+                Route::Forward
+            ));
+        }
+        for target_node in ["", "laptop"] {
+            for role in [Role::Owner, Role::Member, Role::Viewer] {
+                let check = req(target_node, C::FlowCheckRun(v1::FlowCheckRun::default()));
+                assert!(
+                    matches!(route(&who(role), None, &check), Route::Forbidden { .. }),
+                    "{role:?} {target_node:?}"
+                );
+            }
+        }
     }
 
     /// t-3205 S11 (schema step): a leader's hand-on is the hub's own to fill (S11b): a client's dispatch carrying one is refused

@@ -3772,6 +3772,57 @@ from its own step (t-5861 step 3): until then no grant reaches a node.
 - **Error codes**: `agent.start_not_granted` (`reason`), `agent.start_policy` (`policy`), `agent.start_quota` (`limit`, `retry_in_s`);
   `docs/specs/error-codes.md`.
 
+### Flows (ADR-0169, t-6001)
+
+Schema step, inert: nothing offers `flow.v1` (the board's writer, from the runner, build step 3), `flow.give.v1` or `flow.check.v1` (a
+node under its policy `flow = give | give_and_check`, from build step 4). The hub refuses `FlowEnable` and `FlowStop` from anyone but the
+unscoped owner (`auth.forbidden`); a shared project's is `protocol.capability_missing` `capability` `flow.v1` (the hub runs no flow yet),
+and a node's own board's goes only to a node that offers `flow.v1`. A client's `FlowCheckRun` is never forwarded, whoever sends it: it
+is the writer's own request. The TOML format of a flow is `docs/specs/flows.md`.
+
+- **`FlowStatement`** (flow.proto): the owner's signed statement that enables one flow for one project (decision 5). `project_id`
+  (folded, ADR-0115), `name` (the flow's `name`), `flow` (its TOML bytes exactly as signed, at most 64 KiB), `flow_sha256` (32 bytes: the
+  flow's version), `bindings` (`FlowRoleBinding`: each `slot` of the flow bound to a team `role` or to one `agent` by its identity with
+  its first run; sorted by slot, without repeats), `budget` (`FlowBudget`: `tasks` 10, `steps_per_task` 50, `checks_per_hour` 20 by
+  default, zero meaning the default; at most 100, 500 and 120), `include_skip_permissions` (decision 3, as ADR-0155's grant: without it
+  the flow never gives work to an agent that acts without asking; it only narrows), `team_version` (the version the statement makes, the
+  expected one + 1), `issued_at_ms`, `expires_at_ms` (the flow's wall time: at most 24 hours later), `nonce` (32 lowercase hex, fresh),
+  `signer_device_id`, `signature` (64 bytes).
+- **Signed bytes** (`agora-flow-enable-v1`, `agora_protocol::flow`): `agora-flow-enable-v1`, one NUL byte, then `F(project_id) F(name)
+  F(hex flow_sha256) F(bindings) F(tasks) F(steps_per_task) F(checks_per_hour) F("1"|"0" include_skip_permissions) F(team_version)
+  F(issued_at_ms) F(expires_at_ms) F(nonce) F(signer_device_id)`, where `F(bindings)` frames each binding in order as `F(F(slot)
+  F("role") F(role word))` or `F(F(slot) F("agent") F(node_id) F(agent_id) F(hex first_run_id))` (role words `leader`, `developer`,
+  `reviewer`, `communications`, `board_keeper`), a budget limit of zero is signed as its default, and `F(x)` is as for the start grant.
+  The flow's bytes are signed through their hash: a checker hashes `flow` itself and compares it with `flow_sha256`. ES256 over those
+  bytes. Vectors: `schema/fixtures/signing/flow-enable-v1.json` (written by a separate implementation).
+- **Shape** (`agora_protocol::flow::shape`, before any signature): the names and project as above, a flow of 1 byte to 64 KiB, a 32-byte
+  hash, bindings sorted and each bound (a role other than unspecified; an agent with ids and a 16-byte run), at most 32 bindings, the
+  budget within its caps, a team version, and a lifetime of at most 24 hours (`protocol.invalid_message` `field` `flow`); not past its
+  end (`flow.not_enabled`); a signer, a nonce of 32 lowercase hex characters, a 64-byte signature and an `issued_at_ms` within 15 minutes
+  of the checker's clock (`approval.signature_invalid` `approval_id` `flow`).
+- **`FlowEnable`** (`CommandRequest` 214: `statement`, `expected_team_version`) enables the flow at the next team version; it replaces a
+  flow in force for the project (`FlowChanged` `REPLACED` for the old one). **`FlowStop`** (215: `project_id`, `flow_sha256`, `task_id`)
+  stops the flow, or with a task id that task's run only: no new step starts; work already given stays with its agent; a running check is
+  ended and its result dropped. Not signed: it only narrows. Both are answered with `CommandOk.flow` (102, `FlowInfo`: the flow's name,
+  hash, team version, `FlowState` and end).
+- **`FlowCheckRun`** (216, the writer to the task holder's machine: `project_id`, `flow_sha256`, `step_id`, `task_id`, `agent_id`,
+  `run_id` 16 bytes fresh per request, and the `statement` in force). The node runs the check only under its own policy
+  (`flow = give_and_check`, else `flow.policy_off` `policy`), after checking the statement itself: the shape, the hash of `flow`, the
+  owner's signature against its own trusted devices, and that it is the flow in force at the team version it keeps (`flow.stale_version`
+  otherwise). It runs only the `argv` of the `check` step `step_id` read from the signed TOML, never a command from the request, in the
+  agent's checkout (`flow.check_refused` `reason` `signature`, `expired`, `step`, `checkout`, `busy`), and answers
+  **`FlowCheckResult`** (`CommandOk` 103: `run_id`, `outcome`, `has_metric`, `metric`, `exit_status`, `output_tail` of at most 4 KiB with
+  the node's known secret values replaced, untrusted text), or `flow.check_timeout` `limit_s`. The writer takes one result per `run_id`,
+  from the machine it asked, once.
+- **`FlowChanged`** (`Event` 132): the writer's audit of a flow `ENABLED`, `STOPPED`, `BUDGET_SPENT`, `EXPIRED` or `REPLACED`, with the
+  person and device who did it (empty for the writer's own change) and, when enabled, the statement in force. As for the leader's grant,
+  the statement's signature, nonce and signer device id go only to the owner's windows.
+- **`TaskSnapshot.flow_run`** (18, `TaskFlowRun`): a card's place in a flow: the flow's `name` and `flow_sha256`, the current `step_id`,
+  `loop_count` (how many times the task went back along a loop edge in this run), `last_note` (the last edge's note, at most 1 KiB,
+  untrusted) and `state` (`RUNNING`, `WAITING`, `PAUSED`, `ENDED`). Absent when the task is in no flow.
+- **Error codes**: `flow.not_enabled`, `flow.budget_spent` (`limit`), `flow.policy_off` (`policy`), `flow.check_refused` (`reason`),
+  `flow.check_timeout` (`limit_s`), `flow.stale_version`; `docs/specs/error-codes.md`.
+
 ### A task handed on at a checkpoint (ADR-0156 slice 3, t-3205)
 
 Capability `task.transfer.v1`, offered by the hub and by a node that writes a board of its own (S5). Built so far: the owner's

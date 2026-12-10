@@ -1,0 +1,10 @@
+{
+  "flow": {
+    "projectId": "github.com/acme/shop",
+    "name": "lead-dev-review",
+    "flowSha256": "RmUyFH12DJHkA21nkuG08oD3wcFMTs1f0L0IEQbVBhM=",
+    "teamVersion": "7",
+    "state": "FLOW_STATE_ENABLED",
+    "expiresAtMs": "1796914400000"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "projectId": "x",
+  "flowSha256": "AQID",
+  "stepId": "x",
+  "taskId": "x",
+  "agentId": "x",
+  "runId": "AQID",
+  "statement": {
+    "projectId": "x",
+    "name": "x",
+    "flow": "AQID",
+    "flowSha256": "AQID",
+    "bindings": [
+      {
+        "slot": "x",
+        "role": "TEAM_ROLE_LEADER"
+      }
+    ],
+    "budget": {
+      "tasks": 1,
+      "stepsPerTask": 1,
+      "checksPerHour": 1
+    },
+    "includeSkipPermissions": true,
+    "teamVersion": "1",
+    "issuedAtMs": "1",
+    "expiresAtMs": "1",
+    "nonce": "x",
+    "signerDeviceId": "x",
+    "signature": "AQID"
+  }
+}

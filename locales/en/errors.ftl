@@ -303,6 +303,27 @@ update-feed_unreachable = Your Agora could not check for a new release { $status
     }
 update-hub_not_newer = Your Agora was not restarted: it runs { $version }, and the program on its machine is not a newer release it keeps.
 update-hub_put_back = Your Agora { $version } did not start in time, so the previous version was put back.
+flow-not_enabled = No flow is turned on for this project.
+flow-budget_spent = The flow is paused: { $limit ->
+        [tasks] it has taken as many tasks as it may.
+        [steps] a task has gone through as many steps as it may.
+        [checks] the project has run as many checks this hour as it may.
+       *[time] its time is up.
+    } Turn it on again to go on.
+flow-policy_off = { $policy ->
+        [give] This machine lets a flow give work to its agents, but does not run a flow's checks.
+       *[off] This machine does not take part in flows.
+    }
+flow-check_refused = This machine did not run the flow's check{ $reason ->
+        [signature] : the flow's signature could not be checked against your trusted devices.
+        [expired] : the flow has ended.
+        [step] : the flow has no such check.
+        [checkout] : the agent does not work in the task's folder.
+        [busy] : a check of this agent is already running.
+       *[other] .
+    }
+flow-check_timeout = The flow's check ran longer than { $limit_s } seconds and was stopped.
+flow-stale_version = The flow has changed since this was sent. Look at it again.
 hub-record_invalid = The saved address for your Agora has an invalid field ({ $field }). Nothing was changed.
 hub-record_untrusted = The saved address for your Agora lacks a signature from an owner's device this machine trusts ({ $device_id }). Nothing was changed.
 hub-record_stale = This machine has a newer saved address for your Agora (the offered epoch is { $epoch }, record { $serial }). Nothing was changed.

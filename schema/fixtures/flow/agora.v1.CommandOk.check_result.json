@@ -1,0 +1,10 @@
+{
+  "flowCheckResult": {
+    "runId": "EBESExQVFhcYGRobHB0eHw==",
+    "outcome": false,
+    "hasMetric": true,
+    "metric": 71.5,
+    "exitStatus": 1,
+    "outputTail": "test result: FAILED. 41 passed; 1 failed\ncoverage: 71.5%\n"
+  }
+}

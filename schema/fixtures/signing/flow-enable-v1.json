@@ -1,0 +1,102 @@
+{
+  "about": "ADR-0169 agora-flow-enable-v1: what the project owner's device signs to enable a flow. The bytes: agora-flow-enable-v1, one NUL byte, then F(project_id) F(name) F(hex flow_sha256) F(F(binding) for each binding, in order) F(tasks) F(steps_per_task) F(checks_per_hour) F(1|0 include_skip_permissions) F(team_version) F(issued_at_ms) F(expires_at_ms) F(nonce) F(signer_device_id), where a binding is F(slot) F(role) F(role word) or F(slot) F(agent) F(node_id) F(agent_id) F(hex first_run_id), a budget limit of 0 (or no budget) signs as its default (10, 50, 20), F(x) = decimal byte length of the UTF-8 text, `:`, x; numbers as canonical decimals. Written from the layout by a separate implementation (Python); checked by crates/agora-protocol/tests/flow_signing.rs.",
+  "cases": [
+    {
+      "project_id": "github.com/acme/shop",
+      "name": "lead-dev-review",
+      "flow_sha256_hex": "466532147d760c91e4036d6792e1b4f280f7c1c14c4ecd5fd0bd081106d50613",
+      "bindings": [
+        {
+          "slot": "developer",
+          "role": "TEAM_ROLE_DEVELOPER"
+        },
+        {
+          "slot": "reviewer",
+          "role": "TEAM_ROLE_REVIEWER"
+        }
+      ],
+      "include_skip_permissions": false,
+      "team_version": 7,
+      "issued_at_ms": 1796900000000,
+      "expires_at_ms": 1796914400000,
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signer_device_id": "web-0011223344556677",
+      "case": "the template, its slots bound to team roles, the default budget, 4 hours",
+      "signed_hex": "61676f72612d666c6f772d656e61626c652d76310032303a6769746875622e636f6d2f61636d652f73686f7031353a6c6561642d6465762d72657669657736343a3436363533323134376437363063393165343033366436373932653162346632383066376331633134633465636435666430626430383131303664353036313336303a32383a393a646576656c6f706572343a726f6c65393a646576656c6f70657232363a383a7265766965776572343a726f6c65383a7265766965776572323a3130323a3530323a3230313a30313a3731333a3137393639303030303030303031333a3137393639313434303030303033323a303031313232333334343535363637373838393961616262636364646565666632303a7765622d30303131323233333434353536363737"
+    },
+    {
+      "project_id": "github.com/acme/shop",
+      "name": "lead-dev-review",
+      "flow_sha256_hex": "466532147d760c91e4036d6792e1b4f280f7c1c14c4ecd5fd0bd081106d50613",
+      "bindings": [
+        {
+          "slot": "developer",
+          "agent": {
+            "node_id": "blackview",
+            "agent_id": "agent-3",
+            "first_run_hex": "000102030405060708090a0b0c0d0e0f"
+          }
+        },
+        {
+          "slot": "reviewer",
+          "role": "TEAM_ROLE_REVIEWER"
+        }
+      ],
+      "include_skip_permissions": true,
+      "team_version": 12,
+      "issued_at_ms": 1796900000000,
+      "expires_at_ms": 1796986400000,
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signer_device_id": "web-0011223344556677",
+      "budget": {
+        "tasks": 5,
+        "steps_per_task": 20,
+        "checks_per_hour": 10
+      },
+      "case": "a slot bound to one agent, a budget of its own, agents that skip permissions, 24 hours",
+      "signed_hex": "61676f72612d666c6f772d656e61626c652d76310032303a6769746875622e636f6d2f61636d652f73686f7031353a6c6561642d6465762d72657669657736343a343636353332313437643736306339316534303336643637393265316234663238306637633163313463346563643566643062643038313130366435303631333130353a37333a393a646576656c6f706572353a6167656e74393a626c61636b76696577373a6167656e742d3333323a303030313032303330343035303630373038303930613062306330643065306632363a383a7265766965776572343a726f6c65383a7265766965776572313a35323a3230323a3130313a31323a313231333a3137393639303030303030303031333a3137393639383634303030303033323a303031313232333334343535363637373838393961616262636364646565666632303a7765622d30303131323233333434353536363737"
+    },
+    {
+      "project_id": "github.com/acme/şop",
+      "name": "lead-dev-review",
+      "flow_sha256_hex": "466532147d760c91e4036d6792e1b4f280f7c1c14c4ecd5fd0bd081106d50613",
+      "bindings": [
+        {
+          "slot": "developer",
+          "role": "TEAM_ROLE_DEVELOPER"
+        },
+        {
+          "slot": "reviewer",
+          "role": "TEAM_ROLE_REVIEWER"
+        }
+      ],
+      "include_skip_permissions": false,
+      "team_version": 7,
+      "issued_at_ms": 1796900000000,
+      "expires_at_ms": 1796914400000,
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signer_device_id": "web-0011223344556677",
+      "budget": {
+        "tasks": 0,
+        "steps_per_task": 0,
+        "checks_per_hour": 30
+      },
+      "case": "a non-ASCII project, a budget whose zeros sign as the defaults",
+      "signed_hex": "61676f72612d666c6f772d656e61626c652d76310032303a6769746875622e636f6d2f61636d652fc59f6f7031353a6c6561642d6465762d72657669657736343a3436363533323134376437363063393165343033366436373932653162346632383066376331633134633465636435666430626430383131303664353036313336303a32383a393a646576656c6f706572343a726f6c65393a646576656c6f70657232363a383a7265766965776572343a726f6c65383a7265766965776572323a3130323a3530323a3330313a30313a3731333a3137393639303030303030303031333a3137393639313434303030303033323a303031313232333334343535363637373838393961616262636364646565666632303a7765622d30303131323233333434353536363737"
+    },
+    {
+      "project_id": "github.com/acme/shop",
+      "name": "lead-dev-review",
+      "flow_sha256_hex": "466532147d760c91e4036d6792e1b4f280f7c1c14c4ecd5fd0bd081106d50613",
+      "bindings": [],
+      "include_skip_permissions": false,
+      "team_version": 7,
+      "issued_at_ms": 1796900000000,
+      "expires_at_ms": 1796914400000,
+      "nonce": "ffeeddccbbaa99887766554433221100",
+      "signer_device_id": "web-0011223344556677",
+      "case": "no bindings",
+      "signed_hex": "61676f72612d666c6f772d656e61626c652d76310032303a6769746875622e636f6d2f61636d652f73686f7031353a6c6561642d6465762d72657669657736343a34363635333231343764373630633931653430333664363739326531623466323830663763316331346334656364356664306264303831313036643530363133303a323a3130323a3530323a3230313a30313a3731333a3137393639303030303030303031333a3137393639313434303030303033323a666665656464636362626161393938383737363635353434333332323131303032303a7765622d30303131323233333434353536363737"
+    }
+  ]
+}
