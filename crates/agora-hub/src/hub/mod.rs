@@ -426,6 +426,21 @@ fn reported_decision(
     ))
 }
 
+/// t-5916: a refusal's audit outcome, `code` or `code:detail`. The detail is the node's word for a code's param, so only a word of
+/// `a-z`, `0-9` and `_`, 1 to 32 bytes, is kept.
+fn refusal_outcome(r: &v1::AgentStartRefused) -> String {
+    let word = |d: &str| {
+        (1..=32).contains(&d.len())
+            && d.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    };
+    if word(&r.detail) {
+        format!("{}:{}", r.code, r.detail)
+    } else {
+        r.code.clone()
+    }
+}
+
 /// ADR-0057: the audit row an event about agents starting agents makes, as `(who, action, node, outcome, at_ms)`. `who` is the asking
 /// agent as `<node>/<agent>`. A start is recorded once (an `AgentStarted` said again for an agent the hub knows is not a new start).
 fn spawn_audit(
@@ -460,7 +475,8 @@ fn spawn_audit(
             // The view keeps the asking agent by its hub-wide key already.
             row(asked.agent_id.clone(), "agent.start.decided", outcome)
         }
-        Body::AgentStartRefused(r) => row(q(&r.agent_id), "agent.start", r.code.clone()),
+        // t-5916: with the param that decided it, when it is a word (a code's param, at most 32 bytes); anything else is left out.
+        Body::AgentStartRefused(r) => row(q(&r.agent_id), "agent.start", refusal_outcome(r)),
         Body::AgentStarted(s)
             if !s.parent_agent_id.is_empty() && !view.agents.contains_key(&q(&s.agent_id)) =>
         {

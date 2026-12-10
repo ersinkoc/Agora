@@ -1014,6 +1014,7 @@ impl Spawner {
                 cut(kind, MAX_FIELD),
                 cut(folder, MAX_FIELD),
                 e.code.as_str(),
+                deciding_param(&e),
             );
         }
         e
@@ -1261,12 +1262,15 @@ impl Spawner {
         may_start: bool,
         remote: Option<&crate::daemon::RemoteParent>,
     ) -> StartOutcome {
+        // t-5916: the run that asked, said in the helper's `AgentStarted`; not known for an asker on another machine.
+        let mut asker_run = None;
         if remote.is_none() {
             let views = self.sup().list();
             // The asker may have ended while the user read: a helper is never started for an agent that is gone.
             let Some(asker) = views.iter().find(|v| v.id == r.caller && v.running) else {
                 return Err(not_found(r.caller.as_str()));
             };
+            asker_run = asker.run_id;
             // ADR-0047 decision 1: judged again on the folder as it is now (below), never less confined than its asker.
             let (_, project) = crate::directory::inspect(&r.folder, &self.node_id, false)?;
             let sandboxes = self.sup().sandboxes().clone();
@@ -1390,6 +1394,7 @@ impl Spawner {
             };
             let launch = crate::launch_options::LaunchChoice {
                 start_grant: r.grant_id.clone(),
+                parent_run: asker_run.map(Vec::from).unwrap_or_default(),
                 ids: view
                     .as_ref()
                     .map(|v| v.launch_options.clone())
@@ -1780,6 +1785,7 @@ impl Spawner {
                     cut(&kind, MAX_FIELD),
                     helper.as_str(),
                     ErrorCode::AgentBlocked.as_str(),
+                    "",
                 );
             }
         }
@@ -1792,6 +1798,24 @@ impl Spawner {
             // Another agent's helper, or no agent at all: the same answer, so a caller learns nothing about agents it did not start.
             _ => Err(not_found(cut(helper, MAX_FIELD))),
         }
+    }
+}
+
+/// t-5916: the longest deciding param an `AgentStartRefused` event carries (`detail`).
+const MAX_DETAIL: usize = 32;
+
+/// t-5916: the param that decided a start grant's refusal, as the asking agent received it (`reason`, `limit` or `policy`), for the
+/// log; empty for every other code.
+fn deciding_param(e: &Error) -> &str {
+    let key = match e.code {
+        ErrorCode::AgentStartNotGranted => "reason",
+        ErrorCode::AgentStartQuota => "limit",
+        ErrorCode::AgentStartPolicy => "policy",
+        _ => return "",
+    };
+    match e.params.get(key) {
+        Some(agora_protocol::ParamValue::Str(s)) => cut(s, MAX_DETAIL),
+        _ => "",
     }
 }
 

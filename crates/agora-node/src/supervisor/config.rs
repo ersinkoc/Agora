@@ -470,6 +470,7 @@ impl Supervisor {
             confinement_on_restart: String::new(),
             account: String::new(),
             start_grant: String::new(),
+            parent_run: Vec::new(),
         };
         if let Some(e) = self.agents.get_mut(id) {
             e.launch = launch;

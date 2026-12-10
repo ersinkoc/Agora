@@ -3760,10 +3760,12 @@ otherwise), and a node answers them only from its node step (t-5861 step 2).
   advisory: the owner-signed machine, project, kinds, folders, limits and end are the boundary (threat model T130). The log says each
   start (`AgentStarted` with the grant, and the prompt as every helper's first prompt is recorded, by its SHA-256 when long), each refusal
   (`AgentStartRefused` with its code; the `reason` or `limit` goes to the asking agent, and with t-5916 to the log too).
-  **t-5916** (schema step; a node and hub step fill and show them): `AgentStartRefused.detail` (5) carries the deciding param (the
-  `reason`, `limit` or `policy` above; at most 32 bytes); `AgentStarted.parent_run_id` (42) carries the asking agent's run (16 bytes) when an
-  agent started it, so the log names the run that asked without deriving it. The hub sends `parent_run_id` only to the owner's full
-  window, as `first_run_id`. An asking agent's refused starts are bounded to
+  **t-5916**: `AgentStartRefused.detail` (5) carries the deciding param (the `reason`, `limit` or `policy` above; at most 32 bytes),
+  and the hub's audit row of the refusal says `code:detail` when the detail is a word (`a-z 0-9 _`, at most 32 bytes), else `code`.
+  `AgentStarted.parent_run_id` (42) carries the asking agent's run (16 bytes) when an agent on the same machine started it (granted or
+  through a card), so the log names the run that asked without deriving it; the node's ledger keeps it across a restart, as
+  `start_grant_id`, and a later `AgentStarted` of the agent (a restart, a resume, a take-up) states it again. An asker on another machine
+  has no run here: empty. The hub sends `parent_run_id` only to the owner's full window, as `first_run_id`. An asking agent's refused starts are bounded to
   six a minute: past that it is answered `mesh.rate_limited` without the grant being checked, recorded once a minute. A grant that ends
   or is dropped is said in the machine's own log. Without `parent_run_id` (an older node), the asking agent's run is the one its own latest `AgentStarted` names.
 - **Error codes**: `agent.start_not_granted` (`reason`), `agent.start_policy` (`policy`), `agent.start_quota` (`limit`, `retry_in_s`);

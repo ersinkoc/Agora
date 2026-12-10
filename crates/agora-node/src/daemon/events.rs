@@ -561,7 +561,14 @@ impl EventSink {
             run_id: view.run_id.map(Vec::from).unwrap_or_default(),
             first_run_id: Vec::new(),
             // ADR-0170: a re-stated agent keeps the grant it was started under, as the ledger kept it.
-            parent_run_id: Vec::new(),
+            // t-5916: as the ledger kept it from the start an agent asked for.
+            parent_run_id: self
+                .ledger
+                .get()
+                .and_then(|l| l.get(agent))
+                .and_then(|e| e.parent_run)
+                .map(Vec::from)
+                .unwrap_or_default(),
             start_grant_id: self
                 .ledger
                 .get()
@@ -796,7 +803,7 @@ impl EventSink {
             run_id: run_id.map(Vec::from).unwrap_or_default(),
             first_run_id: Vec::new(),
             start_grant_id: launch.start_grant.clone(),
-            parent_run_id: Vec::new(),
+            parent_run_id: launch.parent_run.clone(),
             agent_id: agent.as_str().to_string(),
             project_id: project.to_string(),
             node_id: node.to_string(),
@@ -1102,14 +1109,22 @@ impl EventSink {
         self.record(Body::AgentInterrupted(e.interrupted_event(resumable)));
     }
 
-    /// The node refused an agent's `agent_start` before asking anyone (ADR-0057).
-    pub fn agent_start_refused(&self, agent: &AgentId, kind: &str, folder: &str, code: &str) {
+    /// The node refused an agent's `agent_start` before asking anyone (ADR-0057). `detail`: the param that decided it (t-5916), empty
+    /// when none.
+    pub fn agent_start_refused(
+        &self,
+        agent: &AgentId,
+        kind: &str,
+        folder: &str,
+        code: &str,
+        detail: &str,
+    ) {
         self.record(Body::AgentStartRefused(v1::AgentStartRefused {
             agent_id: agent.as_str().to_string(),
             kind: kind.to_string(),
             folder: folder.to_string(),
             code: code.to_string(),
-            detail: String::new(),
+            detail: detail.to_string(),
         }));
     }
 

@@ -585,6 +585,7 @@ pub(super) fn launch_of(v: &crate::supervisor::AgentView) -> crate::launch_optio
         account: v.account.clone().unwrap_or_default(),
         // Said once, by the start; the ledger keeps it (an `AgentStarted` without it changes nothing there).
         start_grant: String::new(),
+        parent_run: Vec::new(),
     }
 }
 

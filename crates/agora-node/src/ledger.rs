@@ -73,6 +73,9 @@ pub struct Entry {
     /// later `AgentStarted` that does not say it (a restart, a resume, a take-up) keeps it, so the stop and the grant's count still find
     /// the agent after the node restarts. Read back as empty from a file written before it.
     pub start_grant_id: String,
+    /// ADR-0170 (t-5916): the asking agent's run when an agent on this node started it, from the `AgentStarted` that started it, kept
+    /// as `start_grant_id` is (a later `AgentStarted` that does not say it keeps it). `None` for any other start or a file from before.
+    pub parent_run: Option<[u8; 16]>,
     /// The agent's own session id (`claude --resume`, `codex resume`, an ACP session), empty until one is reported.
     pub session_id: String,
     /// ADR-0059's launch options, when that lands; kept for the record and never applied by a resume (a resumed agent asks again).
@@ -530,6 +533,10 @@ impl Entry {
         if let (false, Some(o)) = (self.start_grant_id.is_empty(), v.as_object_mut()) {
             o.insert("start_grant_id".into(), json!(self.start_grant_id));
         }
+        // t-5916: only for an agent another agent started, for the same reason.
+        if let (Some(r), Some(o)) = (self.parent_run, v.as_object_mut()) {
+            o.insert("parent_run".into(), json!(run_hex(&r)));
+        }
         v
     }
 
@@ -591,6 +598,10 @@ impl Entry {
             parent_node_id: field(v, "parent_node_id"),
             parent_node_agent_id: field(v, "parent_node_agent_id"),
             start_grant_id: field(v, "start_grant_id"),
+            parent_run: v
+                .get("parent_run")
+                .and_then(Value::as_str)
+                .and_then(hex_run),
             // A file someone else wrote must not put an option on the agent's command line: such an id is dropped and the agent
             // is offered Start again only.
             session_id: Some(field(v, "session_id"))
@@ -1490,6 +1501,9 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             if !a.start_grant_id.is_empty() {
                 e.start_grant_id = bounded(&a.start_grant_id);
             }
+            if let Ok(run) = <[u8; 16]>::try_from(a.parent_run_id.as_slice()) {
+                e.parent_run = Some(run);
+            }
             // ADR-0059: kept for the record only; a resume never applies them (a resumed agent asks before acting again).
             e.launch_options = a
                 .launch_options
@@ -2020,6 +2034,32 @@ mod tests {
         assert_eq!(e.start_grant_id, "0123456789abcdef0123456789abcdef");
         l.observe(&started("agent-3", "/wt/b", ""), 21);
         assert_eq!(l.get("agent-3").unwrap().start_grant_id, "");
+    }
+
+    /// t-5916: the run that asked for an agent survives a restart of the node and a later `AgentStarted` that does not say it; a
+    /// start no agent asked for keeps none.
+    #[test]
+    fn the_run_that_asked_for_an_agent_is_kept_through_a_restart() {
+        let dir = temp("parent-run");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-2".into(),
+                project_id: "p".into(),
+                node_id: "n".into(),
+                kind: "fake".into(),
+                parent_agent_id: "agent-1".into(),
+                parent_run_id: vec![0x5a; 16],
+                ..Default::default()
+            }),
+            1,
+        );
+        l.observe(&started("agent-2", "/wt/a", ""), 2);
+        drop(l);
+        let l = Ledger::open(&dir, 20).unwrap();
+        assert_eq!(l.get("agent-2").unwrap().parent_run, Some([0x5a; 16]));
+        l.observe(&started("agent-3", "/wt/b", ""), 21);
+        assert_eq!(l.get("agent-3").unwrap().parent_run, None);
     }
 
     /// ADR-0119 decision 10: a helper another machine asked for names it in its `AgentInterrupted`, through the ledger's file, and a

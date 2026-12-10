@@ -2050,6 +2050,7 @@ mod event_redaction_tests {
             "k",
             &format!("/tmp/{value}/x"),
             "mesh.folder_not_allowed",
+            "",
         );
         let text = format!(
             "{:?}",

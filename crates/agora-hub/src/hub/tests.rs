@@ -113,6 +113,22 @@ mod hub_tests {
             detail: String::new(),
         }));
         assert_eq!(spawn_audit(&view, &refused).unwrap().3, "mesh.helper_limit");
+        // t-5916: a start grant's refusal names the param that decided it; a detail that is not a word is left out.
+        for (detail, outcome) in [
+            ("project_hour", "agent.start_quota:project_hour"),
+            ("", "agent.start_quota"),
+            ("Plan Hour", "agent.start_quota"),
+            (&"x".repeat(33)[..], "agent.start_quota"),
+        ] {
+            let refused = at(Body::AgentStartRefused(AgentStartRefused {
+                agent_id: "a".into(),
+                kind: "codex".into(),
+                folder: "/w".into(),
+                code: "agent.start_quota".into(),
+                detail: detail.into(),
+            }));
+            assert_eq!(spawn_audit(&view, &refused).unwrap().3, outcome, "{detail}");
+        }
         let started = at(Body::AgentStarted(AgentStarted {
             first_run_id: Vec::new(),
             start_grant_id: String::new(),

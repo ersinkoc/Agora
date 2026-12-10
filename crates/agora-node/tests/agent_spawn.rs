@@ -786,6 +786,14 @@ fn a_start_grant_starts_agents_at_once_inside_its_bounds() {
         ),
         (parent.as_str(), grant.as_str())
     );
+    // t-5916: and the run that asked, as the asker's own announcement named it.
+    let asker_run = started_events(&e)
+        .into_iter()
+        .find(|s| s.agent_id == parent)
+        .expect("asker announced")
+        .run_id;
+    assert_eq!(asker_run.len(), 16);
+    assert_eq!(started.parent_run_id, asker_run);
     // The same asker again at once: held back (the machine is full, and it started one less than 10 s ago).
     let call = m.call("agent_start", json!({"kind": "probe"}));
     let (v, _) = m.result(call);
@@ -802,6 +810,17 @@ fn a_start_grant_starts_agents_at_once_inside_its_bounds() {
     // Refusals are on record with their codes; no card was ever raised.
     assert_eq!(refusals(&e, &parent, "agent.start_not_granted"), 2);
     assert_eq!(refusals(&e, &helper, "agent.start_quota"), 1);
+    // t-5916: each with the param that decided it, as the asking agent received it.
+    assert_eq!(
+        refusal_details(&e, &parent, "agent.start_not_granted"),
+        ["kind", "option"]
+    );
+    let held = refusal_details(&e, &parent, "agent.start_quota");
+    assert!(held.len() == 1 && !held[0].is_empty(), "{held:?}");
+    assert_eq!(
+        refusal_details(&e, &helper, "agent.start_quota"),
+        ["machine"]
+    );
     assert!(e.node().approvals.waiting().is_empty());
 
     // A looping asker: six refused starts a minute (three so far), then it is answered as too fast without the grant being checked,
@@ -1094,6 +1113,21 @@ fn refusals(e: &Env, parent: &str, code: &str) -> usize {
         .iter()
         .filter(|ev| matches!(&ev.body, Some(Body::AgentStartRefused(r)) if r.agent_id == parent && r.code == code))
         .count()
+}
+
+/// t-5916: the deciding params of `parent`'s refusals with `code`, oldest first.
+fn refusal_details(e: &Env, parent: &str, code: &str) -> Vec<String> {
+    e.node()
+        .events
+        .events_after(0)
+        .iter()
+        .filter_map(|ev| match &ev.body {
+            Some(Body::AgentStartRefused(r)) if r.agent_id == parent && r.code == code => {
+                Some(r.detail.clone())
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// #1119 item 3 (review of #1132): a decision that was already being handled when the node began to stop (its command was admitted

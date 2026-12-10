@@ -64,6 +64,9 @@ pub struct LaunchChoice {
     pub account: String,
     /// ADR-0170: the start grant a granted start was let through by (`AgentStarted.start_grant_id`), empty for every other start.
     pub start_grant: String,
+    /// t-5916: the asking agent's run when an agent on this node started it (`AgentStarted.parent_run_id`), empty for every other
+    /// start.
+    pub parent_run: Vec<u8>,
 }
 
 /// t-577: the two confinement words an announcement carries: the level the run was launched with (`launched`, `None` when not known)
