@@ -3632,16 +3632,30 @@ otherwise), and a node answers them only from its node step (t-5861 step 2).
   running agent stops. **`StartedAgentsStop`** (208): "Stop the agents started by agents", every agent a start grant started on the
   machine for the project, and the agents they started; not signed. `GrantList` lists the machine's grants in
   `GrantListResult.start_grants` (3).
-- **A start under it** (node step): the machine checks, in this order, its own policy (ADR-0059: `forbid` or `confined_only` refuses a
-  start that would skip permissions: `agent.start_policy`), then the grant (`who`, the kind, the folder, the end, the signer:
-  `agent.start_not_granted`), then the limits (`agent.start_quota` `limit` `plan`, `plan_unknown`, `machine`, `project_hour`, `rate`, with
-  `retry_in_s`). A covered start launches the kind with the prompt exactly as given as its first turn, with its option that skips
-  permissions when the grant says so and the kind has one (a kind without one starts without it, and the result says it does not skip),
-  and announces `AgentStarted` with `parent_agent_id` (who asked) and `start_grant_id` (41). A carried start answers
-  `HelperStartAccepted` with `granted` and the start grant's id. `HelperStart.from_project_id` (17) is the asking machine's word for the
-  asking agent's project; `who` checks it and the team's bound leader run, and against a hostile hub it is advisory: the owner-signed
-  machine, project, kinds, folders, limits and end are the boundary (threat model T130). Every start, refusal and grant change is audited
-  with the asking agent, the machine and the prompt's SHA-256.
+- **A start under it** (node step): a project with a grant in force on the machine decides its agents' starts by the grant alone, never
+  by a card. The project is the asking agent's own: a plain folder's subfolder is its own project, while a git checkout's subfolders
+  share it, so a helper started in a plain folder's subfolder has no grant for its own starts. The machine checks, in this order, the grant (`who`, the kind, the folder, the end, the signer: `agent.start_not_granted`;
+  an asked option that skips permissions while the grant does not skip: `reason` `option`), then its own policy (ADR-0059: `forbid`, or
+  `confined_only` when that agent would not be confined, refuses a start the grant lets skip permissions: `agent.start_policy`, with
+  `policy` the machine's policy, exactly as an ordinary start of that agent would be refused), then the limits (`agent.start_quota`
+  `limit` `plan`, `plan_unknown`, `machine`, `project_hour`, `rate`, with `retry_in_s`). The grant's limits replace the helper limits of
+  ADR-0057 for its starts (depth, helpers per agent, starts a minute); the one start at a time per asking agent, the prompt's checks and
+  the folder rules stand. `machine` counts every agent running on the machine and the granted starts still launching. **The plan**: the
+  machine's own newest reading of the kind's plan windows (its usage file's `[quota]` lines and its status line, as bounded for the hub),
+  the highest share over windows that have not reset: none when the kind's manifest reads no plan; `plan_unknown` while an agent of the
+  kind has been working on the machine for 10 minutes with no new reading (an idle agent writes none, so idle time never makes a reading
+  stale); otherwise the newest reading while its window has not reset (a reading without a reset time only for 10 minutes), and with
+  none, no plan limit (the machine and hour limits still hold). A
+  covered start launches the kind with the prompt exactly as given as its first turn, with its option that skips permissions when the
+  grant says so and the kind has one (a kind without one starts without it), answers the asking agent `{ agent_id, skips_permissions }`,
+  and announces `AgentStarted` with `parent_agent_id` (who asked) and `start_grant_id` (41), which the node's ledger keeps across a restart.
+  A carried start answers `HelperStartAccepted` with `granted` and the start grant's id. `HelperStart.from_project_id` (17) is the asking
+  machine's word for the asking agent's project; `who` checks it and the team's bound leader run, and against a hostile hub it is
+  advisory: the owner-signed machine, project, kinds, folders, limits and end are the boundary (threat model T130). The log says each
+  start (`AgentStarted` with the grant, and the prompt as every helper's first prompt is recorded, by its SHA-256 when long), each refusal
+  (`AgentStartRefused` with its code; the `reason` or `limit` goes to the asking agent). An asking agent's refused starts are bounded to
+  six a minute: past that it is answered `mesh.rate_limited` without the grant being checked, recorded once a minute. A grant that ends
+  or is dropped is said in the machine's own log. The asking agent's run is the one its own latest `AgentStarted` names.
 - **Error codes**: `agent.start_not_granted` (`reason`), `agent.start_policy` (`policy`), `agent.start_quota` (`limit`, `retry_in_s`);
   `docs/specs/error-codes.md`.
 

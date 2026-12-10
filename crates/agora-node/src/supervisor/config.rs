@@ -469,6 +469,7 @@ impl Supervisor {
             confinement: String::new(),
             confinement_on_restart: String::new(),
             account: String::new(),
+            start_grant: String::new(),
         };
         if let Some(e) = self.agents.get_mut(id) {
             e.launch = launch;
@@ -748,6 +749,77 @@ impl Supervisor {
     /// ADR-0057: `child` was started by `parent` (an agent's `agent_start`). Carried in every view of `child`.
     pub fn set_parent(&mut self, child: &AgentId, parent: &AgentId) {
         self.parents.insert(child.clone(), parent.clone());
+    }
+
+    /// ADR-0170: `agent` was started under the start grant `grant` (a granted start, or the ledger's record of one on a take-up).
+    pub fn set_start_grant(&mut self, agent: &AgentId, grant: &str) {
+        if !grant.is_empty() {
+            self.start_grants.insert(agent.clone(), grant.to_string());
+        }
+    }
+
+    /// ADR-0170: the start grant `agent` was started under, if any.
+    pub fn start_grant_of(&self, agent: &AgentId) -> Option<&str> {
+        self.start_grants.get(agent).map(String::as_str)
+    }
+
+    /// ADR-0170 decision 6: the running agents `grant` started, and every running agent they started in turn (by the parent links),
+    /// each once: what "Stop the agents started by agents" stops and what the grant's `running` counts.
+    pub fn started_under(&self, grant: &str) -> Vec<AgentId> {
+        let running: Vec<AgentId> = self
+            .list()
+            .into_iter()
+            .filter(|v| v.running)
+            .map(|v| v.id)
+            .collect();
+        let mut out: Vec<AgentId> = running
+            .iter()
+            .filter(|id| self.start_grants.get(*id).is_some_and(|g| g == grant))
+            .cloned()
+            .collect();
+        let mut i = 0;
+        while i < out.len() {
+            let parent = out[i].clone();
+            for id in &running {
+                if self.parents.get(id) == Some(&parent) && !out.contains(id) {
+                    out.push(id.clone());
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// ADR-0170 decision 4: the kind's launch option that skips permissions (its id and label), if its manifest has one, and why the
+    /// owner's policy would refuse it for an agent of `kind` in `project` (`forbid`, or `confined_only` when that agent would not be
+    /// confined), as a start would choose it (D2: the policy exactly, never wider and never stricter).
+    pub fn skip_option(
+        &self,
+        project: &str,
+        kind: &str,
+    ) -> Option<(String, String, Option<&'static str>)> {
+        let k = self.kinds.get(kind)?;
+        let o = k
+            .manifest
+            .launch
+            .option
+            .iter()
+            .find(|o| o.skips_permissions)?;
+        let sb = self.sandbox.for_agent(project, kind);
+        let confined = sb.level != crate::sandbox::Level::Off && sb.enforceable();
+        Some((
+            o.id.clone(),
+            o.label.clone(),
+            self.skip_permissions.refusal(confined),
+        ))
+    }
+
+    /// ADR-0170 decision 5: the kind's manifest reads a plan (ADR-0091's `[quota]` or a status line), so its plan can hold a granted
+    /// start back.
+    pub fn reads_plan(&self, kind: &str) -> bool {
+        self.kinds
+            .get(kind)
+            .is_some_and(|k| k.manifest.quota.is_some() || k.manifest.status_line.is_some())
     }
 
     /// ADR-0147 (review F2): how many characters a kind whose `input_box` reads one line only can show in its box now, measured from

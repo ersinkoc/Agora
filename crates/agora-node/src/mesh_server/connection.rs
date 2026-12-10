@@ -544,7 +544,12 @@ pub(super) fn poll_spawn(
                 Some(outcome) => {
                     starts.tickets.remove(&ticket);
                     let result = match outcome {
-                        Ok(agent) => agora_mesh::mcp::ok_tool_result(&json!({"agent_id": agent})),
+                        Ok(agent) => match helpers.skips_permissions(&agent) {
+                            Some(skips) => agora_mesh::mcp::ok_tool_result(
+                                &json!({"agent_id": agent, "skips_permissions": skips}),
+                            ),
+                            None => agora_mesh::mcp::ok_tool_result(&json!({"agent_id": agent})),
+                        },
                         Err(e) => agora_mesh::mcp::protocol_error_result(&e),
                     };
                     reply(&tool_reply(&request_id, result))?;

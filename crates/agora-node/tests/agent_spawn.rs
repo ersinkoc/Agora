@@ -657,6 +657,238 @@ fn a_refusal_a_grant_and_the_limits() {
     assert!(e.node().approvals.helper_grants().is_empty());
 }
 
+/// The project the node gives `folder` (as a start in it would have).
+fn project_of(e: &Env, folder: &Path) -> String {
+    match e
+        .client()
+        .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+            path: folder.to_string_lossy().into_owned(),
+            create_project_id: false,
+            authorization: None,
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    {
+        Some(Ok_::DirectoryInfo(i)) => i.project_id,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// ADR-0170 (t-5861): the owner's start grant for the project, signed by the test's trusted device, kept in the node's data folder
+/// while the node is stopped, so the node reads it back (and checks it again) when it starts.
+fn keep_start_grant(
+    e: &mut Env,
+    project: &str,
+    folders: &[&Path],
+    max_running: u32,
+    who: &str,
+    skip_permissions: bool,
+) -> String {
+    let now = wall_ms();
+    let grant_id = format!("{:032x}", u128::from(now) * 7919);
+    let mut folders: Vec<String> = folders
+        .iter()
+        .map(|f| {
+            std::fs::canonicalize(f)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    folders.sort();
+    let mut g = v1::StartGrant {
+        node_id: NODE.into(),
+        project_id: project.into(),
+        grant_id: grant_id.clone(),
+        who: vec![who.into()],
+        kinds: vec!["probe".into()],
+        folders,
+        skip_permissions,
+        max_running,
+        starts_per_hour: 20,
+        quota_percent: 80,
+        issued_at_ms: now,
+        expires_at_ms: now + 3_600_000,
+        signer_device_id: DEVICE.into(),
+        signature: Vec::new(),
+    };
+    g.signature = e.sign(&agora_protocol::start_grant::message_of(&g));
+    e.node = None;
+    let data = e.root.join("data");
+    // A grant is the owner's: its signer is marked as one of the owner's own devices (ADR-0086 step 2), as `agora node trust` does.
+    let key: String = e
+        .key
+        .public_key()
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    std::fs::write(
+        data.join("trusted-devices.owners"),
+        format!("{DEVICE} {key}\n"),
+    )
+    .unwrap();
+    let ok = |_: &v1::StartGrant, _: u64| Ok::<(), agora_protocol::ErrorCode>(());
+    let (mut kept, dropped) = agora_node::start_grants::StartGrants::load(NODE, &data, now, &ok);
+    assert!(dropped.is_empty());
+    kept.set(g, now, &ok, &|_, _| true).unwrap();
+    e.restart();
+    grant_id
+}
+
+/// ADR-0170 (t-5861): under the owner's start grant an agent's start begins at once, with no card, inside the grant's folders, kinds
+/// and limits; a helper it started may start one in turn; what the grant does not cover is refused with the grant's codes, never asked.
+#[test]
+fn a_start_grant_starts_agents_at_once_inside_its_bounds() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("start-grant");
+    // A plain folder's subfolder is a project of its own, so every start here stays in the project's folder (the grant's folder rule
+    // is `start_grants`' unit tests').
+    let folder = e.folder.clone();
+    let project = project_of(&e, &folder);
+    // Two agents may run at once on the machine: the asker and one helper. The helper's own start then finds the machine full.
+    let grant = keep_start_grant(&mut e, &project, &[&folder], 2, "any", false);
+    let parent = e.launch(&folder, "probe");
+    let mut m = e.mcp(&parent);
+
+    // A kind the grant does not list: refused, and nobody is asked.
+    let call = m.call("agent_start", json!({"kind": "screen"}));
+    let (v, is_error) = m.result(call);
+    assert!(is_error, "{v}");
+    assert_eq!(v["error"]["code"], "agent.start_not_granted", "{v}");
+    assert_eq!(v["error"]["params"]["reason"], "kind", "{v}");
+    // An option that skips permissions, which this grant does not give.
+    let call = m.call(
+        "agent_start",
+        json!({"kind": "probe", "options": ["skip-permissions"]}),
+    );
+    let (v, _) = m.result(call);
+    assert_eq!(v["error"]["code"], "agent.start_not_granted", "{v}");
+    assert_eq!(v["error"]["params"]["reason"], "option", "{v}");
+
+    // Covered: started at once, no card; the reply says it does not skip permissions.
+    let call = m.call("agent_start", json!({"kind": "probe", "prompt": "b"}));
+    let (v, is_error) = m.result(call);
+    assert!(!is_error, "{v}");
+    assert_eq!(v["skips_permissions"], false, "{v}");
+    let helper = v["agent_id"].as_str().unwrap().to_string();
+    let started = started_events(&e)
+        .into_iter()
+        .find(|s| s.agent_id == helper)
+        .expect("announced");
+    assert_eq!(
+        (
+            started.parent_agent_id.as_str(),
+            started.start_grant_id.as_str()
+        ),
+        (parent.as_str(), grant.as_str())
+    );
+    // The same asker again at once: held back (the machine is full, and it started one less than 10 s ago).
+    let call = m.call("agent_start", json!({"kind": "probe"}));
+    let (v, _) = m.result(call);
+    assert_eq!(v["error"]["code"], "agent.start_quota", "{v}");
+
+    // The helper may ask in turn (no depth or helper limit under a grant), and the machine's limit answers: two agents run.
+    e.wait_running(&helper);
+    let mut h = e.mcp(&helper);
+    let call = h.call("agent_start", json!({"kind": "probe"}));
+    let (v, _) = h.result(call);
+    assert_eq!(v["error"]["code"], "agent.start_quota", "{v}");
+    assert_eq!(v["error"]["params"]["limit"], "machine", "{v}");
+    assert_eq!(v["error"]["params"]["retry_in_s"], "unknown", "{v}");
+    // Refusals are on record with their codes; no card was ever raised.
+    assert_eq!(refusals(&e, &parent, "agent.start_not_granted"), 2);
+    assert_eq!(refusals(&e, &helper, "agent.start_quota"), 1);
+    assert!(e.node().approvals.waiting().is_empty());
+
+    // A looping asker: six refused starts a minute (three so far), then it is answered as too fast without the grant being checked,
+    // and that is on record once.
+    for _ in 0..3 {
+        let call = m.call("agent_start", json!({"kind": "screen"}));
+        assert_eq!(m.error_code(call), "agent.start_not_granted");
+    }
+    for _ in 0..2 {
+        let call = m.call("agent_start", json!({"kind": "screen"}));
+        assert_eq!(m.error_code(call), "mesh.rate_limited");
+    }
+    assert_eq!(refusals(&e, &parent, "agent.start_not_granted"), 5);
+    assert_eq!(refusals(&e, &parent, "mesh.rate_limited"), 1);
+}
+
+/// ADR-0170 decision 4: a grant that lets agents skip permissions starts the kind with its option that does, no card asked, and says
+/// so; the machine's own policy still refuses it (`agent.start_policy`, naming the policy), exactly as it refuses an ordinary start.
+#[test]
+fn a_start_grant_that_skips_permissions_follows_the_machines_policy() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("start-grant-skip");
+    let folder = e.folder.clone();
+    let project = project_of(&e, &folder);
+    keep_start_grant(&mut e, &project, &[&folder], 3, "any", true);
+    let parent = e.launch(&folder, "probe");
+    let mut m = e.mcp(&parent);
+    let call = m.call("agent_start", json!({"kind": "probe", "prompt": "go"}));
+    let (v, is_error) = m.result(call);
+    assert!(!is_error, "{v}");
+    assert_eq!(v["skips_permissions"], true, "{v}");
+    let helper = v["agent_id"].as_str().unwrap().to_string();
+    e.wait_running(&helper);
+    // Only the helper runs with the flag: the asker was started without it, and nothing was asked.
+    let flagged = probe_args(&e.root)
+        .iter()
+        .filter(|a| a.iter().any(|x| x == "--fake-skip-permissions"))
+        .count();
+    assert_eq!(flagged, 1);
+    assert!(e.node().approvals.waiting().is_empty());
+    let view = e
+        .node()
+        .supervisor
+        .lock()
+        .unwrap()
+        .list()
+        .into_iter()
+        .find(|v| v.id.as_str() == helper)
+        .unwrap();
+    assert!(view.skips_permissions);
+
+    // The owner's policy forbids it now: the helper's own start is refused, naming the policy, and nothing starts.
+    e.node()
+        .supervisor
+        .lock()
+        .unwrap()
+        .set_skip_permissions(agora_node::launch_options::SkipPermissions::Forbid);
+    let mut h = e.mcp(&helper);
+    let call = h.call("agent_start", json!({"kind": "probe"}));
+    let (v, _) = h.result(call);
+    assert_eq!(v["error"]["code"], "agent.start_policy", "{v}");
+    assert_eq!(v["error"]["params"]["policy"], "forbid", "{v}");
+    assert!(e.node().approvals.waiting().is_empty());
+}
+
+/// ADR-0170: a grant for the project's leader only refuses every other agent (`reason` `who`), never asking; a node that knows no bound
+/// leader for the project knows none (fail-closed).
+#[test]
+fn a_start_grant_for_the_leader_refuses_any_other_agent() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("start-grant-who");
+    let folder = e.folder.clone();
+    let project = project_of(&e, &folder);
+    keep_start_grant(&mut e, &project, &[&folder], 3, "leader", false);
+    let parent = e.launch(&folder, "probe");
+    let mut m = e.mcp(&parent);
+    let call = m.call("agent_start", json!({"kind": "probe"}));
+    let (v, _) = m.result(call);
+    assert_eq!(v["error"]["code"], "agent.start_not_granted", "{v}");
+    assert_eq!(v["error"]["params"]["reason"], "who", "{v}");
+    assert!(e.node().approvals.waiting().is_empty());
+}
+
 /// #1119 item 3: a node that is stopping starts no helper, even one a grant covers (it would launch under the lock the stop takes to
 /// let its agents go, and nothing counts it): the agent is told `node.offline`, as a command is.
 #[test]

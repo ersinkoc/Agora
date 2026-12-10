@@ -65,6 +65,28 @@ impl MeshServer {
             .unwrap_or_default()
     }
 
+    /// ADR-0170 (t-5861): whether `agent` of this node (`node`), running as `run`, is `project`'s leader bound to that run (ADR-0155): by the
+    /// team this node's board writes, else by the hub's newest statement this node kept. No team known: no leader.
+    pub(crate) fn is_bound_leader(
+        &self,
+        project: &str,
+        node: &str,
+        agent: &agora_core::AgentId,
+        run: [u8; 16],
+    ) -> bool {
+        let local = self.local_team(project);
+        if local.version() > 0 {
+            return local.leader().is_some_and(|(id, m)| {
+                id.node.as_str() == node
+                    && id.agent == *agent
+                    && m.binding.as_ref().map(|r| *r.as_bytes()) == Some(run)
+            });
+        }
+        self.hub_statements()
+            .and_then(|t| t.bound_leader(project))
+            .is_some_and(|(n, a, r)| n == node && a == agent.as_str() && r == run)
+    }
+
     /// ADR-0155 slice 2 (t-2128 S3, agora-ac's F1): whether this node's board writes the project's team now and may take a leader's action
     /// on it: on the board, writable (not frozen or promoted by a hand-over), and not shared. Otherwise a leader action answers
     /// `team.joining` (ADR-0155 point 8).

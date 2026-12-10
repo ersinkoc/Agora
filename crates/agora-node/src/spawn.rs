@@ -94,6 +94,8 @@ struct Request {
     /// A scoped grant may cover this kind (not a shell or a plain terminal program, see `Supervisor::grantable`).
     grantable: bool,
     ticket: u64,
+    /// ADR-0170: the start grant that let this start through without a card; empty for every other start.
+    grant_id: String,
 }
 
 struct Prompt {
@@ -465,8 +467,14 @@ struct State {
     next_ticket: u64,
     lineage: HashMap<AgentId, Lineage>,
     attempts: HashMap<AgentId, VecDeque<Instant>>,
+    /// ADR-0170: an asker's refused starts under a start grant in the last minute, which [`STARTS_PER_MINUTE`] bounds (a covered start
+    /// is bounded by the grant's own rate): a looping agent neither fills the log nor has the grant checked again on every call.
+    granted_refused: HashMap<AgentId, VecDeque<Instant>>,
     /// When a rate refusal of each agent was last recorded.
     rate_noted: HashMap<AgentId, Instant>,
+    /// ADR-0170: helpers a grant started, and whether they skip permissions, until the asker's `agent_start` reply says so
+    /// (agent-224's note 3; [`Helpers::skips_permissions`]).
+    granted_skips: HashMap<String, bool>,
     /// Agents with a start in progress or waiting for the user: the slot is reserved before the limits are checked and kept until
     /// the start ends, so two calls cannot both pass them.
     busy: HashSet<AgentId>,
@@ -496,7 +504,26 @@ pub struct Spawner {
     from_link: Arc<Mutex<Vec<remote::FromLink>>>,
     /// ADR-0119: `agent_output` calls for helpers on other machines, waiting for the answer ([`Self::remote_output_begin`]).
     outputs: Arc<Mutex<remote::Outputs>>,
+    /// ADR-0170 (t-5861): this machine's start grants, set by the node ([`Self::with_start_grants`]); `None` keeps every start as it
+    /// was (a card).
+    granting: Option<Granting>,
 }
+
+/// ADR-0170: what a granted start needs besides the spawner's own state.
+///
+/// Lock order: `grants` before the supervisor, never the reverse (a granted start, `StartGrantSet` and `GrantList` read the running
+/// agents while holding `grants`; nothing holds the supervisor and then takes `grants`). `plans` is taken alone.
+pub struct Granting {
+    pub grants: Arc<Mutex<crate::start_grants::StartGrants>>,
+    /// The owner's signature check (`Grants::owner_signed`), done again before every start a grant covers.
+    pub owner: Arc<crate::grants::Grants>,
+    pub plans: Arc<Mutex<crate::start_grants::PlanReadings>>,
+    /// Whether an agent, running as a run, is its project's bound leader run (ADR-0155), for a grant's `who = leader`.
+    pub leader: LeaderCheck,
+}
+
+/// `(project, agent, run)` → the agent is the project's leader, bound to that run now.
+pub type LeaderCheck = Box<dyn Fn(&str, &AgentId, [u8; 16]) -> bool + Send + Sync>;
 
 /// See [`Spawner::pause_next_filing`].
 type FilingPause = (
@@ -720,7 +747,20 @@ impl Spawner {
             pause_launch: Mutex::new(None),
             from_link: Arc::new(Mutex::new(Vec::new())),
             outputs: Arc::new(Mutex::new(HashMap::new())),
+            granting: None,
         }
+    }
+
+    /// ADR-0170: starts covered by this machine's start grants need no card; one not covered while its project has a grant is refused.
+    #[must_use]
+    pub fn with_start_grants(mut self, granting: Granting) -> Self {
+        self.granting = Some(granting);
+        self
+    }
+
+    /// ADR-0170: the grants this spawner checks, for the control commands and the node's tick.
+    pub fn granting(&self) -> Option<&Granting> {
+        self.granting.as_ref()
     }
 
     /// Test hook (#1150): the next start that asks the user stops just after its request enters the approval queue, sends the
@@ -790,6 +830,183 @@ impl Spawner {
     }
 
     /// Records a refusal (agent-written fields cut short) and hands it back.
+    /// ADR-0170: the project of `caller`'s run, and the run, when a start grant is in force there.
+    fn granted_project(&self, caller: &AgentId) -> Option<(String, Option<[u8; 16]>)> {
+        let g = self.granting.as_ref()?;
+        let view = self
+            .sup()
+            .list()
+            .into_iter()
+            .find(|v| v.id == *caller && v.running)?;
+        g.grants
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .in_force(&view.project, crate::daemon::now_ms())
+            .then_some((view.project, view.run_id))
+    }
+
+    /// ADR-0170: a start the project's grant decides. Covered: started at once, no card, with the kind's skip-permissions option when
+    /// the grant says so and the machine's policy allows it (decision 4). Not covered: refused with the grant's code, never a card.
+    fn start_granted(
+        &self,
+        caller: &AgentId,
+        a: &StartArgs,
+        project: &str,
+        run: Option<[u8; 16]>,
+    ) -> Result<u64, Error> {
+        let folder_shown = a.folder.clone().unwrap_or_default();
+        let Some(g) = self.granting.as_ref() else {
+            return Err(Error::new(ErrorCode::Internal).with("incident_id", "start-grant"));
+        };
+        // The grant's own rate replaces the attempts a minute (agent-224's Q4), which bound only refused starts here; then the
+        // one-start-at-a-time slot of `reserve`.
+        {
+            let mut st = self.st();
+            let now = Instant::now();
+            let seen = st.granted_refused.entry(caller.clone()).or_default();
+            while seen
+                .front()
+                .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60))
+            {
+                seen.pop_front();
+            }
+            if seen.len() >= STARTS_PER_MINUTE {
+                // One record per minute, as for the attempts of `reserve`.
+                let record = st
+                    .rate_noted
+                    .get(caller)
+                    .is_none_or(|t| now.duration_since(*t) >= Duration::from_secs(60));
+                drop(st);
+                let e = Error::new(ErrorCode::MeshRateLimited);
+                if !record {
+                    return Err(e);
+                }
+                self.st().rate_noted.insert(caller.clone(), now);
+                return Err(self.refused(caller, &a.kind, &folder_shown, e));
+            }
+            if !st.busy.insert(caller.clone()) {
+                drop(st);
+                return Err(self.granted_refusal(
+                    caller,
+                    &a.kind,
+                    &folder_shown,
+                    helper_limit("pending", 1),
+                ));
+            }
+        }
+        let slot = Slot {
+            spawner: self,
+            caller: caller.clone(),
+            kept: false,
+        };
+        let refuse = |e: Error| self.granted_refusal(caller, &a.kind, &folder_shown, e);
+        let mut req = check_prompt(&a.prompt)
+            .and_then(|()| self.check(caller, a, true))
+            .map_err(refuse)?;
+        let (_, helper_project) =
+            crate::directory::inspect(&req.folder, &self.node_id, false).map_err(refuse)?;
+        let (skip, reads_plan) = {
+            let sup = self.sup();
+            (
+                sup.skip_option(&helper_project.to_string(), &req.kind),
+                sup.reads_plan(&req.kind),
+            )
+        };
+        let now = crate::daemon::now_ms();
+        let grant_skips = g
+            .grants
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .skips(project)
+            .unwrap_or(false);
+        // agent-224's Q3: an asked option that skips permissions is the grant's to give; a grant that does not skip refuses it.
+        if !grant_skips && req.options.iter().any(|(_, _, skips)| *skips) {
+            return Err(refuse(
+                Error::new(ErrorCode::AgentStartNotGranted).with("reason", "option"),
+            ));
+        }
+        let plan = g
+            .plans
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .plan(&req.kind, reads_plan, now);
+        let skip_refused_by = skip.as_ref().and_then(|(_, _, refused)| *refused);
+        // A run not known yet (its first report not in) is no leader's.
+        let leader = run.is_some_and(|run| (g.leader)(project, caller, run));
+        let ask = crate::start_grants::Ask {
+            asker: caller.as_str(),
+            leader,
+            kind: &req.kind,
+            folder: Path::new(&req.folder),
+        };
+        let owner = Arc::clone(&g.owner);
+        let verify = move |gr: &v1::StartGrant, at: u64| {
+            owner.owner_signed(
+                &gr.signer_device_id,
+                &agora_protocol::start_grant::message_of(gr),
+                &gr.signature,
+                at,
+            )
+        };
+        let granted = {
+            // Every agent running on the machine counts (agent-224's note 2), read under the grants' lock, so a start counted as
+            // launching by another asker (`inflight`) or already running is never missed (lock order: grants, then supervisor).
+            let mut grants = g.grants.lock().unwrap_or_else(|e| e.into_inner());
+            let running = self.sup().list().iter().filter(|v| v.running).count();
+            let machine = crate::start_grants::Machine {
+                running: u32::try_from(running).unwrap_or(u32::MAX),
+                kind_skips: skip.is_some(),
+                skip_refused_by,
+            };
+            grants.decide(project, &ask, plan, machine, now, &verify)
+        }
+        .map_err(refuse)?;
+        req.grant_id = granted.grant_id.clone();
+        if granted.skip_permissions {
+            if let Some((id, label, _)) = skip {
+                if !req.options.iter().any(|(o, _, _)| *o == id) {
+                    req.options.push((id, label, true));
+                }
+            }
+        }
+        // Not `may_start`: once the grant ends, a helper it started asks under the old rules, as a helper with no such decision.
+        let outcome = self.launch(&req, false);
+        g.grants
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .launched();
+        match &outcome {
+            Ok(agent) => {
+                self.st()
+                    .granted_skips
+                    .insert(agent.clone(), granted.skip_permissions);
+            }
+            Err(e) => {
+                self.refused(caller, &req.kind, &req.folder, e.clone());
+            }
+        }
+        drop(slot);
+        Ok(Self::new_ticket(&mut self.st(), Some(outcome)))
+    }
+
+    /// [`Self::refused`] for a granted start's refusal, counted against the asker's refused starts a minute.
+    fn granted_refusal(&self, caller: &AgentId, kind: &str, folder: &str, e: Error) -> Error {
+        self.st()
+            .granted_refused
+            .entry(caller.clone())
+            .or_default()
+            .push_back(Instant::now());
+        if e.code == ErrorCode::AgentStartNotGranted
+            && e.params.get("reason") == Some(&agora_protocol::ParamValue::Str("ended".into()))
+        {
+            crate::log_line!(
+                "start grants: {}'s project's grant ended at a start",
+                caller.as_str()
+            );
+        }
+        self.refused(caller, kind, folder, e)
+    }
+
     fn refused(&self, caller: &AgentId, kind: &str, folder: &str, e: Error) -> Error {
         if let Some(ev) = &self.events {
             ev.agent_start_refused(
@@ -843,7 +1060,11 @@ impl Spawner {
     }
 
     /// Everything decided before the user is asked, with the caller's slot reserved. Returns the request (without its ticket).
-    fn check(&self, caller: &AgentId, a: &StartArgs) -> Result<Request, Error> {
+    ///
+    /// `granted`: a start a start grant decides (ADR-0170): the grant's limits replace the helper limits here (the depth, what the
+    /// decision that started the asker allowed, the helpers per agent, and the folder outside the asker's for a helper's helper; agent-224's
+    /// Q4); every other rule stands.
+    fn check(&self, caller: &AgentId, a: &StartArgs, granted: bool) -> Result<Request, Error> {
         let (views, kinds, sandboxes, grantable, markers) = {
             let sup = self.sup();
             (
@@ -866,7 +1087,9 @@ impl Spawner {
         let depth = {
             let st = self.st();
             let mine = st.lineage.get(caller);
-            if let Some(l) = mine {
+            if granted {
+                // No depth limit under a grant (decision 5): counted only, never past its top.
+            } else if let Some(l) = mine {
                 // A helper asks only if the decision that started it allowed it, and a helper's helper never does.
                 if !l.may_start || l.depth >= MAX_DEPTH {
                     return Err(helper_limit("depth", usize::from(MAX_DEPTH)));
@@ -876,10 +1099,10 @@ impl Spawner {
                 return Err(helper_limit("depth", usize::from(MAX_DEPTH)));
             }
             // The slot is held, so no other start of this caller can add a helper before this one ends.
-            if Self::running_children(&st, &views, caller) >= MAX_HELPERS {
+            if !granted && Self::running_children(&st, &views, caller) >= MAX_HELPERS {
                 return Err(helper_limit("helpers", MAX_HELPERS));
             }
-            mine.map_or(1, |l| l.depth + 1)
+            mine.map_or(1, |l| l.depth.saturating_add(1))
         };
         if !kinds.iter().any(|k| k.kind == a.kind) {
             return Err(
@@ -948,7 +1171,7 @@ impl Spawner {
         let inside = placed_inside(&info.path, &mine);
         // A helper below the user's agent may go outside the asker's folder only by a decision naming it; a helper's helper, whose
         // decision the user gave to its parent's chain, stays inside.
-        if !inside && depth > 1 {
+        if !granted && !inside && depth > 1 {
             return Err(folder_refused(&info.path));
         }
         Ok(Request {
@@ -963,6 +1186,7 @@ impl Spawner {
             depth,
             grantable,
             ticket: 0,
+            grant_id: String::new(),
         })
     }
 
@@ -1050,7 +1274,10 @@ impl Spawner {
             if below_asker(&sandboxes, asker_level, &project.to_string(), &r.kind) {
                 return Err(sandbox_denied(&self.node_id));
             }
-            if Self::running_children(&self.st(), &views, &r.caller) >= MAX_HELPERS {
+            // ADR-0170: a granted start's limits are the grant's (checked by `StartGrants::decide`).
+            if r.grant_id.is_empty()
+                && Self::running_children(&self.st(), &views, &r.caller) >= MAX_HELPERS
+            {
                 return Err(helper_limit("helpers", MAX_HELPERS));
             }
         }
@@ -1107,6 +1334,9 @@ impl Spawner {
         if remote.is_none() {
             sup.set_parent(&id, &r.caller);
         }
+        // ADR-0170: the grant it started under, for the grant's `running` and the stop (decision 6); its `AgentStarted` says it too
+        // (`LaunchChoice::start_grant`, below), which the ledger keeps across a restart.
+        sup.set_start_grant(&id, &r.grant_id);
         let view = sup.list().into_iter().find(|v| v.id == id);
         let has_terminal = sup.terminal(&id).is_some();
         let session = sup.session_of(&id);
@@ -1125,6 +1355,8 @@ impl Spawner {
             Lineage {
                 parent: r.caller.clone(),
                 depth: r.depth,
+                // ADR-0170: a granted helper is kept as any helper is: while the grant is in force it decides every start (`check`
+                // skips this), and once the grant ends the old rules hold again.
                 may_start: may_start && r.depth < MAX_DEPTH,
             },
         );
@@ -1157,6 +1389,7 @@ impl Spawner {
                 files_changed: 0,
             };
             let launch = crate::launch_options::LaunchChoice {
+                start_grant: r.grant_id.clone(),
                 ids: view
                     .as_ref()
                     .map(|v| v.launch_options.clone())
@@ -1590,6 +1823,11 @@ impl Helpers for Spawner {
             // ADR-0119: another machine decides (its own card, or a standing grant there); the hub carries the ask.
             return self.remote_ask(caller, a, target).map_err(refuse);
         }
+        // ADR-0170: a project with a start grant in force decides its agents' starts by the grant alone, never by a card (agent-224's
+        // note 1); chosen once, before any check (the advisor's review).
+        if let Some((project, run)) = self.granted_project(caller) {
+            return self.start_granted(caller, a, &project, run);
+        }
         if let Err((e, record)) = self.reserve(caller) {
             return Err(if record { refuse(e) } else { e });
         }
@@ -1599,7 +1837,7 @@ impl Helpers for Spawner {
             caller: caller.clone(),
             kept: false,
         };
-        let mut req = match check_prompt(&a.prompt).and_then(|()| self.check(caller, a)) {
+        let mut req = match check_prompt(&a.prompt).and_then(|()| self.check(caller, a, false)) {
             Ok(r) => r,
             Err(e) => return Err(refuse(e)),
         };
@@ -1686,6 +1924,10 @@ impl Helpers for Spawner {
                 Error::new(ErrorCode::MeshStartDenied).with("approval_id", "")
             )),
         }
+    }
+
+    fn skips_permissions(&self, agent: &str) -> Option<bool> {
+        self.st().granted_skips.remove(agent)
     }
 
     fn abandon(&self, ticket: u64) {

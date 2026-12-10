@@ -51,6 +51,10 @@ pub(crate) struct Kept {
     /// The grant in force: the owner's signed `TeamGrant`, hex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<String>,
+    /// ADR-0170 (t-5861): the statement's leader while its role is bound to a run, for a start grant's `who = leader`: `(node, agent,
+    /// run hex)`. Absent from a file written before it: no leader is known until the next statement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leader: Option<(String, String, String)>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -185,6 +189,13 @@ impl HubTeams {
             .cloned()
     }
 
+    /// ADR-0170: the leader the newest statement of `project` named bound, `(node, agent, run)`.
+    pub(crate) fn bound_leader(&self, project: &str) -> Option<(String, String, [u8; 16])> {
+        let (node, agent, run) = self.kept(project)?.leader?;
+        let run: [u8; 16] = unhex(&run)?.try_into().ok()?;
+        Some((node, agent, run))
+    }
+
     /// The grant in force for `project` as kept, with the team version of the statement it came with (expired or not: the caller
     /// checks its expiry by this machine's clock).
     pub(crate) fn grant_in_force(&self, project: &str) -> Option<(u64, LeaderGrant)> {
@@ -253,7 +264,8 @@ impl HubTeams {
             return Err(invalid("removed"));
         }
         let members = members_of(change).ok_or_else(|| invalid("upserted"))?;
-        TeamState::restore(change.team_version, members).map_err(|_| invalid("upserted"))?;
+        TeamState::restore(change.team_version, members.clone())
+            .map_err(|_| invalid("upserted"))?;
         let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
         let Some(projects) = guard.as_mut() else {
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.unreadable"));
@@ -267,8 +279,20 @@ impl HubTeams {
                 .with("project_id", project.as_str())
                 .with("reason", "version"));
         }
+        let leader = members
+            .iter()
+            .find(|(_, m)| m.role == agora_core::team::Role::Leader)
+            .and_then(|(id, m)| {
+                let run = m.binding.as_ref()?;
+                Some((
+                    id.node.as_str().to_string(),
+                    id.agent.as_str().to_string(),
+                    hex(run.as_bytes()),
+                ))
+            });
         let mut after = Kept {
             team_version: change.team_version,
+            leader,
             ..before.clone()
         };
         match change.grant.as_deref() {
@@ -515,6 +539,39 @@ mod tests {
         assert_eq!(numbers(&teams(&d.0)), (5, 5, 4, Some(5)));
     }
 
+    /// ADR-0170 (t-5861, agent-224): the leader a start grant's `who = leader` checks is the newest statement's, kept across a restart; an
+    /// older statement never replaces it, an unbound leader is no leader, and a file written before the field knows none.
+    #[test]
+    fn the_bound_leader_follows_the_newest_statement_only() {
+        let d = dir("leader");
+        let t = teams(&d.0);
+        assert_eq!(t.bound_leader("p"), None);
+        t.take(&statement(3, None), NOW).unwrap();
+        let bound = Some(("n2".to_string(), "lead".to_string(), [2u8; 16]));
+        assert_eq!(t.bound_leader("p"), bound);
+        // An older statement binding another run is refused and changes nothing, also after a restart.
+        let mut stale = statement(2, None);
+        stale.upserted[0].bound_run_id = vec![9; 16];
+        let e = t.take(&stale, NOW).unwrap_err();
+        assert_eq!(e.code, ErrorCode::TeamGrantRefused);
+        assert_eq!(t.bound_leader("p"), bound);
+        assert_eq!(teams(&d.0).bound_leader("p"), bound);
+        // A newer statement with the leader unbound: no leader.
+        let mut unbound = statement(4, None);
+        unbound.upserted[0].bound_run_id.clear();
+        t.take(&unbound, NOW).unwrap();
+        assert_eq!(t.bound_leader("p"), None);
+        // A file kept before the field: its statement stands, and no leader is known.
+        std::fs::write(
+            d.0.join(FILE),
+            br#"{"projects":{"p":{"team_version":5,"newest_grant":0,"last_end":5}}}"#,
+        )
+        .unwrap();
+        let old = teams(&d.0);
+        assert_eq!(old.kept("p").map(|k| k.team_version), Some(5));
+        assert_eq!(old.bound_leader("p"), None);
+    }
+
     /// A grant is not taken when it names another project, a run the leader is not bound to, a version past its statement's, another
     /// grant at the kept grant's version, or bytes changed after the signature; the statement is.
     #[test]
@@ -654,6 +711,26 @@ mod tests {
         assert_eq!(kept.kept("elsewhere"), None);
         mesh.take_team_statement(&statement(3, None)).unwrap();
         assert_eq!(kept.kept("p").map(|k| k.team_version), Some(3));
+    }
+
+    /// ADR-0170 (t-5861): a start grant's `who = leader` holds for the agent the newest statement binds, on this node, as the run it is
+    /// bound to; any other run, agent or node, or no statement, is no leader.
+    #[test]
+    fn the_bound_leader_is_that_agent_on_this_node_as_its_bound_run() {
+        let d = dir("leader-check");
+        let mesh =
+            super::super::MeshServer::new(&d.0.join("m"), agora_mesh::broker::Limits::default())
+                .unwrap();
+        let lead = agora_core::AgentId::new("lead");
+        assert!(!mesh.is_bound_leader("p", "n2", &lead, [2; 16]));
+        mesh.set_hub_statements(Arc::new(teams(&d.0)));
+        assert!(!mesh.is_bound_leader("p", "n2", &lead, [2; 16]));
+        mesh.take_team_statement(&statement(3, None)).unwrap();
+        assert!(mesh.is_bound_leader("p", "n2", &lead, [2; 16]));
+        assert!(!mesh.is_bound_leader("p", "n2", &lead, [3; 16]));
+        assert!(!mesh.is_bound_leader("p", "n2", &agora_core::AgentId::new("other"), [2; 16]));
+        assert!(!mesh.is_bound_leader("p", "n1", &lead, [2; 16]));
+        assert!(!mesh.is_bound_leader("q", "n2", &lead, [2; 16]));
     }
 
     /// t-2128 S8: a statement that ends the grant in force (no grant now, or another) tells whoever carries out gives here, so the gives

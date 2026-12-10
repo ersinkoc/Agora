@@ -330,6 +330,7 @@ impl Spawner {
             depth: u8::try_from(asker.depth + 1).unwrap_or(u8::MAX),
             grantable,
             ticket: 0,
+            grant_id: String::new(),
         })
     }
 

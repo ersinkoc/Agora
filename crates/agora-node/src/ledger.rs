@@ -69,6 +69,10 @@ pub struct Entry {
     /// that a restart, a resume or an interruption still names whose helper it is.
     pub parent_node_id: String,
     pub parent_node_agent_id: String,
+    /// ADR-0170 (t-5861): the start grant it was started under, from the `AgentStarted` that started it; empty for any other start. A
+    /// later `AgentStarted` that does not say it (a restart, a resume, a take-up) keeps it, so the stop and the grant's count still find
+    /// the agent after the node restarts. Read back as empty from a file written before it.
+    pub start_grant_id: String,
     /// The agent's own session id (`claude --resume`, `codex resume`, an ACP session), empty until one is reported.
     pub session_id: String,
     /// ADR-0059's launch options, when that lands; kept for the record and never applied by a resume (a resumed agent asks again).
@@ -521,6 +525,15 @@ impl Entry {
     }
 
     fn to_json(&self) -> Value {
+        let mut v = self.to_json_base();
+        // ADR-0170: only for an agent a start grant started, so every other entry stays as long as before (the file's budget).
+        if let (false, Some(o)) = (self.start_grant_id.is_empty(), v.as_object_mut()) {
+            o.insert("start_grant_id".into(), json!(self.start_grant_id));
+        }
+        v
+    }
+
+    fn to_json_base(&self) -> Value {
         json!({
             "agent_id": self.agent_id,
             "kind": self.kind,
@@ -577,6 +590,7 @@ impl Entry {
             parent_agent_id: field(v, "parent_agent_id"),
             parent_node_id: field(v, "parent_node_id"),
             parent_node_agent_id: field(v, "parent_node_agent_id"),
+            start_grant_id: field(v, "start_grant_id"),
             // A file someone else wrote must not put an option on the agent's command line: such an id is dropped and the agent
             // is offered Start again only.
             session_id: Some(field(v, "session_id"))
@@ -1473,6 +1487,9 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                 e.parent_node_id = bounded(&a.parent_node_id);
                 e.parent_node_agent_id = bounded(&a.parent_node_agent_id);
             }
+            if !a.start_grant_id.is_empty() {
+                e.start_grant_id = bounded(&a.start_grant_id);
+            }
             // ADR-0059: kept for the record only; a resume never applies them (a resumed agent asks before acting again).
             e.launch_options = a
                 .launch_options
@@ -1976,6 +1993,33 @@ mod tests {
         let offered: Vec<String> = l.interrupted().into_iter().map(|e| e.agent_id).collect();
         assert_eq!(offered, vec!["agent-4".to_string()]);
         assert_eq!(l.next_id(), 6, "agent-5 is never given again");
+    }
+
+    /// ADR-0170 (t-5861): the start grant an agent was started under survives a restart of the node and a later `AgentStarted` that
+    /// does not say it; a file written before the field reads it as empty.
+    #[test]
+    fn the_start_grant_an_agent_started_under_is_kept_through_a_restart() {
+        let dir = temp("start-grant");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-2".into(),
+                project_id: "p".into(),
+                node_id: "n".into(),
+                kind: "fake".into(),
+                parent_agent_id: "agent-1".into(),
+                start_grant_id: "0123456789abcdef0123456789abcdef".into(),
+                ..Default::default()
+            }),
+            1,
+        );
+        l.observe(&started("agent-2", "/wt/a", ""), 2);
+        drop(l);
+        let l = Ledger::open(&dir, 20).unwrap();
+        let e = l.get("agent-2").unwrap();
+        assert_eq!(e.start_grant_id, "0123456789abcdef0123456789abcdef");
+        l.observe(&started("agent-3", "/wt/b", ""), 21);
+        assert_eq!(l.get("agent-3").unwrap().start_grant_id, "");
     }
 
     /// ADR-0119 decision 10: a helper another machine asked for names it in its `AgentInterrupted`, through the ledger's file, and a

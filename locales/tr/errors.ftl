@@ -108,6 +108,7 @@ agent-start_not_granted = Hiçbir şey başlatılmadı: bu makinenin ajanların 
         [who] {" "}(bu ajan, ajan başlatabileceklerden biri değil).
         [kind] {" "}(bu ajan türü izinde yok).
         [folder] {" "}(bu klasör izinde yok).
+        [option] {" "}(izin, ajanların sormadan çalışan ajan başlatmasına izin vermiyor).
        *[ended] {" "}(izin sona erdi).
     }
 agent-start_policy = Hiçbir şey başlatılmadı: bu makine sormadan çalışan ajanlar için { $policy } olarak ayarlı ve bir ajanın başlatması bunu değiştiremez.

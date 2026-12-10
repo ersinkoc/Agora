@@ -83,6 +83,8 @@ blackview locked up on 2026-11-22 with about ten agents running at once.
 
 1. Schema and signed bytes; error codes; threat-model row.
 2. Node: grant storage and check, limits, quota check through the hub's `quota_status`, start without a card, audit.
+   The plan check reads the machine's own newest readings of the kind's plan, not the hub's `quota_status` (agent-224's D1, 2026-12-10):
+   a node must decide a start while the hub is away; `protocol.md` "The start grant" says the rule.
 3. Hub: relay the grant and the start to the target node; keep no secrets.
 4. Window: Settings section (sign, end), "started by" mark, stop action; TUI mark.
 5. End to end with `agora-fake-agent` on two nodes: granted start, refused start for each limit, policy `forbid` kept.

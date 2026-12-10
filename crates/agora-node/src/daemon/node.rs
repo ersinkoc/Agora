@@ -504,7 +504,40 @@ impl Node {
         // The node's stop flag: its threads end on it, and its control commands and helper starts are refused once it is set (ADR-0104
         // O2).
         let stop = Arc::new(AtomicBool::new(false));
-        // ADR-0057: agents may ask to start helpers; every start needs a decision a trusted device signed.
+        // ADR-0170 (t-5861): this machine's start grants, read back and checked again (fail-closed: a file that does not read drops
+        // them all), and the plan readings a granted start is held to.
+        let start_grants = {
+            let owner = Arc::clone(&grants);
+            let verify = move |g: &agora_protocol::v1::StartGrant, at: u64| {
+                owner.owner_signed(
+                    &g.signer_device_id,
+                    &agora_protocol::start_grant::message_of(g),
+                    &g.signature,
+                    at,
+                )
+            };
+            let (kept, dropped) = crate::start_grants::StartGrants::load(
+                &cfg.node_id,
+                &cfg.data_dir,
+                now_ms(),
+                &verify,
+            );
+            for d in dropped {
+                crate::log_line!(
+                    "start grants: dropped {}: {}",
+                    if d.project_id.is_empty() {
+                        "every grant"
+                    } else {
+                        d.project_id.as_str()
+                    },
+                    d.reason
+                );
+            }
+            Arc::new(Mutex::new(kept))
+        };
+        let plan_readings = Arc::new(Mutex::new(crate::start_grants::PlanReadings::default()));
+        // ADR-0057: agents may ask to start helpers; every start needs a decision a trusted device signed, or (ADR-0170) the owner's
+        // start grant for the asker's project.
         let spawner = Arc::new(
             crate::spawn::Spawner::new(
                 &cfg.node_id,
@@ -515,7 +548,21 @@ impl Node {
                 Arc::clone(&chat),
             )
             .with_git_wake(Arc::clone(&git_wake))
-            .with_stopping(Arc::clone(&stop)),
+            .with_stopping(Arc::clone(&stop))
+            .with_start_grants(crate::spawn::Granting {
+                grants: Arc::clone(&start_grants),
+                owner: Arc::clone(&grants),
+                plans: Arc::clone(&plan_readings),
+                // The mesh server holds the spawner (`set_helpers`), so the spawner holds it weakly.
+                leader: {
+                    let mesh = Arc::downgrade(&mesh);
+                    let node = cfg.node_id.clone();
+                    Box::new(move |project: &str, agent: &AgentId, run: [u8; 16]| {
+                        mesh.upgrade()
+                            .is_some_and(|m| m.is_bound_leader(project, &node, agent, run))
+                    })
+                },
+            }),
         );
         // ADR-0119: starts other machines ask for, as the owner's policy allows.
         spawner.set_remote_helpers(policy.remote_helpers && policy.mesh_remote);
@@ -860,6 +907,7 @@ impl Node {
             // ADR-0156 slice 1: route rows only while the machine's key is on (the groups exist only then) and the hub agreed.
             let route_groups = quota_groups.clone();
             let route_hub = Arc::clone(&quota_routes_hub);
+            let plans_tick = Arc::clone(&plan_readings);
             std::thread::Builder::new()
                 .name("agora-supervise".into())
                 .spawn(move || {
@@ -1023,6 +1071,26 @@ impl Node {
                         }
                         let (at, at_ms) = (Instant::now(), now_ms());
                         let file_quota = usage.take_quota();
+                        // ADR-0170 decision 5 (D1): what a granted start's plan check reads, from the same readings.
+                        {
+                            let mut plans = plans_tick.lock().unwrap_or_else(|e| e.into_inner());
+                            for (kind, raw) in &file_quota {
+                                plans.offer_raw(kind, raw, at_ms);
+                            }
+                            for r in &status_quota {
+                                plans.offer_raw(&r.kind, &r.raw, at_ms);
+                            }
+                            // agent-224: only working time makes a reading stale (an idle agent writes none).
+                            plans.working_now(
+                                views
+                                    .iter()
+                                    .filter(|v| {
+                                        v.running && v.state == agora_core::AgentState::Working
+                                    })
+                                    .map(|v| v.kind.as_str()),
+                                at_ms,
+                            );
+                        }
                         let mut limits: Vec<_> = file_quota
                             .iter()
                             .filter_map(|(tool, raw)| quota.offer(at, at_ms, tool, raw))

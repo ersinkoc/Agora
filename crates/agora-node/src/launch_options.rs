@@ -62,6 +62,8 @@ pub struct LaunchChoice {
     pub confinement_on_restart: String,
     /// ADR-0134 decision 4 (M3.10): the account the run started with (`AgentStarted.account_id`), empty for none or not known.
     pub account: String,
+    /// ADR-0170: the start grant a granted start was let through by (`AgentStarted.start_grant_id`), empty for every other start.
+    pub start_grant: String,
 }
 
 /// t-577: the two confinement words an announcement carries: the level the run was launched with (`launched`, `None` when not known)

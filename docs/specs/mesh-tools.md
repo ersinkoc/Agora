@@ -30,7 +30,7 @@ the node per MCP connection; agents cannot impersonate each other.
 | `lease_acquire` | `{ paths: [path], ttl_s: number, reason }` (relative to the project root; a folder covers everything below it; a glob, `*` or `?`, is `lease.invalid_path`) | `{ lease_id, expires_at }` or `lease.held` |
 | `lease_release` | `{ lease_id }` | `{ ok }` |
 | `handoff` | `{ to, task_id?, summary, refs }` | `{ handoff_id }` |
-| `agent_start` | `{ kind, prompt?, folder?, worktree?: bool, node?, settings?: { id: value }, options?: [id] }` | `{ agent_id }` after the user's decision (ADR-0057) |
+| `agent_start` | `{ kind, prompt?, folder?, worktree?: bool, node?, settings?: { id: value }, options?: [id] }` | `{ agent_id }` after the user's decision (ADR-0057); `{ agent_id, skips_permissions }` at once under a start grant (ADR-0170) |
 | `agent_wait` | `{ agent_id, state: "idle"\|"working"\|"blocked"\|"done"\|"exited", timeout_s?: number (default 600, at most 3600) }` | `{ agent_id, state }` or `mesh.timeout` |
 | `agent_output` | `{ agent_id, lines?: number (default 40, at most 200) }` | `{ agent_id, source: "screen"\|"transcript", lines }` |
 
@@ -512,6 +512,11 @@ the node answers them itself (`agora-node::spawn`), not the broker. The caller i
   `ruby`, `node`, `deno`, `bun`, `npx`, `uvx`, `bunx`, `php`, `lua`), whatever screen rules it has: there it would mean "run any N programs
   without asking". The
   request's `grant_allowed` says whether one may be given.
+- **A start grant (ADR-0170).** While the owner's start grant for the asking agent's project is in force on the machine, that grant decides
+  every `agent_start` of the project's agents there, and no card is ever raised: a covered start begins at once and answers
+  `{ agent_id, skips_permissions }` (whether the helper acts without asking, as the grant and the machine's policy allowed); one it does not
+  cover is refused (`agent.start_not_granted`, `agent.start_policy`, `agent.start_quota`; `protocol.md` "The start grant"). Its limits
+  replace the helper limits below (depth, helpers per agent, starts a minute); one start at a time per agent and the folder rules stand.
 - **Never wider than the asker.** The folder defaults to the asker's own; one below it is allowed (a relative `folder` is taken below
   the asker's own); `worktree: true` makes the helper its own worktree of it. Another folder is asked about with `inside: false`
   shown to the user, never covered by a grant, and a helper started there cannot ask for helpers. A helper's helper must stay

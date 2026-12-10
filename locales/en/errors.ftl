@@ -107,6 +107,7 @@ agent-start_not_granted = Nothing was started: this machine's permission for age
         [who] {" "}(this agent is not one it lets start agents).
         [kind] {" "}(that kind of agent is not in it).
         [folder] {" "}(that folder is not in it).
+        [option] {" "}(it does not let agents start agents that act without asking).
        *[ended] {" "}(it has ended).
     }
 agent-start_policy = Nothing was started: this machine is set to { $policy } for agents that act without asking, and a start by an agent cannot change that.

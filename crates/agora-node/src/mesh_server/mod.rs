@@ -422,6 +422,11 @@ pub trait Helpers: Send + Sync {
     fn started(&self, ticket: u64) -> Option<StartOutcome>;
     /// The connection that asked went away: the ticket is dropped and its request, if still waiting, withdrawn.
     fn abandon(&self, ticket: u64);
+    /// ADR-0170 (agent-224's note 3): for a helper a start grant just started, whether it skips permissions (said once, in the
+    /// asker's reply); `None` for any other start.
+    fn skips_permissions(&self, _agent: &str) -> Option<bool> {
+        None
+    }
     /// The state words of helpers `caller` started (`idle`, `working`, `blocked`, `done`, `unknown`, or `exited` once it ended), one
     /// per name, read from one view of the node.
     fn states(
