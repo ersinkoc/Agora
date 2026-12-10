@@ -200,6 +200,9 @@ All additions are append-only; no published message changes meaning.
    tasks' fields or refuse the rows.
 3. **To do, Blocked and Reopen in the window**, and the six-column row. The agents' workflow line, `task_list`'s stage, and
    docs/ux/task-board.md.
+   **Built in part** 2026-12-10 (t-5512, mac/agent-75): `task_list` rows carry `stage` `todo`, and the agents' instructions, the
+   tool's description and the agents' skill say to take To do before the other open tasks (`docs/specs/mesh-tools.md`). The
+   window is next.
 
 ## Open questions (recommended answers stand; accepted 2026-12-09)
 

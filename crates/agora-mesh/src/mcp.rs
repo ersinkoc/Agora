@@ -27,7 +27,8 @@ project. Use `send_message` for a note and `ask` when you need an answer (it wai
 Read what others sent you with `inbox`. Only if the person or your task asked you to stay reachable for other agents, wait on \
 `inbox_wait` between tasks and call it again with the last `message_id` after handling what it returns; a person's prompt always \
 comes first. Share work through the project's board. `task_list` shows its tasks, their status (open, claimed, review, \
-done) and who holds each. Claim a task with `task_claim` before you start it, so nobody does it twice, and hold only what you \
+done) and who holds each. An open task with `stage` `todo` is one the person marked as next: take those before the other open \
+tasks. Claim a task with `task_claim` before you start it, so nobody does it twice, and hold only what you \
 work on now. When it is done, call `task_complete` with a short summary and refs (commits, paths): on a board with Review the \
 task then waits for the person, who accepts it or returns it to the board as open again (claim it again to go on); otherwise it is done. Add work you found but will not do \
 now with `task_create` (`depends_on` for order). If you cannot finish a task, give it back with `task_release` and a short reason, or pass it on with \
@@ -358,8 +359,8 @@ pub fn tools() -> Vec<Value> {
           schema(&[("since", string("Wait for messages after this message_id; default: messages that arrive from now on")),
                    ("limit", number("Most messages to return")),
                    ("timeout_s", number("Seconds to wait (default 600, at least 5, at most 3600)"))], &[])),
-        t("task_list", "List the project's tasks: status (open, claimed, review, done), who holds each, what it depends on. Look here before \
-           you create a task, so you do not add one that exists. A big board is answered in part, with a second item saying what was left out.",
+        t("task_list", "List the project's tasks: status (open, claimed, review, done), who holds each, what it depends on, and stage \
+           todo for an open task the person marked as next (take those first). Look here before you create a task, so you do not add one that exists. A big board is answered in part, with a second item saying what was left out.",
           schema(&[("status", json!({"type": "string", "enum": ["open", "claimed", "review", "done"],
                                       "description": "Only tasks in this status; review: done by an agent, waiting for the person"})),
                    ("task_id", string("Only this task (an empty list when there is none)")),
@@ -684,6 +685,10 @@ fn task_row(t: &TaskEntry, whole: bool) -> Value {
         }
         if fields.waits_on_archived {
             row["waits_on_archived"] = json!(true);
+        }
+        // ADR-0163: the person's To do. Unset is the Backlog, and a list row says nothing for it.
+        if fields.stage == agora_protocol::v1::TaskStage::Todo as i32 {
+            row["stage"] = json!("todo");
         }
     }
     row
@@ -3255,6 +3260,58 @@ mod tests {
         assert_eq!(listed[0]["labels"], json!(["QA"]));
         assert!(listed[0].get("created_by").is_none());
         assert!(listed[0].get("rank").is_none());
+        assert!(listed[0].get("stage").is_none());
+    }
+
+    /// ADR-0163 step 3: a task the person put in To do says `stage: todo` in `task_list`; back in the Backlog it says nothing.
+    #[test]
+    fn task_list_says_which_open_tasks_the_person_put_in_to_do() {
+        use agora_protocol::v1::{board_edit::Edit, BoardTaskChange, BoardTaskCreate, TaskStage};
+        let (mut mesh, mut a, _) = setup();
+        let next = mesh
+            .edit_board(
+                "p",
+                "owner",
+                Edit::Create(BoardTaskCreate {
+                    title: "next".into(),
+                    stage: TaskStage::Todo as i32,
+                    ..Default::default()
+                }),
+                0,
+            )
+            .unwrap();
+        let later = mesh
+            .edit_board(
+                "p",
+                "owner",
+                Edit::Create(BoardTaskCreate {
+                    title: "later".into(),
+                    ..Default::default()
+                }),
+                0,
+            )
+            .unwrap();
+        let stage_of = |mesh: &mut Mesh, a: &mut McpConnection, id: &str| {
+            let (listed, _) = payload(call(a, mesh, 0, "task_list", json!({"task_id": id})));
+            listed[0].get("stage").cloned()
+        };
+        assert_eq!(
+            stage_of(&mut mesh, &mut a, next.as_str()),
+            Some(json!("todo"))
+        );
+        assert_eq!(stage_of(&mut mesh, &mut a, later.as_str()), None);
+        mesh.edit_board(
+            "p",
+            "owner",
+            Edit::Change(BoardTaskChange {
+                task_id: next.as_str().to_owned(),
+                stage: Some(TaskStage::Unspecified as i32),
+                ..Default::default()
+            }),
+            1,
+        )
+        .unwrap();
+        assert_eq!(stage_of(&mut mesh, &mut a, next.as_str()), None);
     }
 
     /// t-568 (1): `status: "done"` keeps detail and summary and pages back with `before` (content[1]'s `next_before`), newest first,

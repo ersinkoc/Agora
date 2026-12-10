@@ -381,7 +381,9 @@ offers it to the hub nor asks the hub for it, and `mesh.remote = false` does the
 
 An agent can supply `priority` (`none`, `low`, `normal`, `high`, `urgent`) and `labels` when creating a task or a
 subtask. Creation titles are limited to 512 bytes on both local and shared boards. Both paths use the same label checks as owner edits. Rank, creator and archive state are controlled by the board.
-A list row can carry `created_by`, `priority`, `labels`, `rank`, `release_reason`, `released_by` and `waits_on_archived`.
+A list row can carry `created_by`, `priority`, `labels`, `rank`, `release_reason`, `released_by`, `waits_on_archived`, and
+`stage` `todo` for a task a person put in To do (ADR-0163; unset is the Backlog). The tool's description and the agents'
+instructions say to take To do before the other open tasks. That is advice, like priority: a claim is judged as before.
 An unfinished archived dependency still blocks a claim.
 
 `task_release` reopens a task the caller currently holds. The reason is required and limited to 512 bytes. A node-local

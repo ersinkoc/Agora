@@ -39,7 +39,8 @@ Hold only what you will change. On a project shared with other machines your nod
 ## Work from the board
 
 - `task_list` (`status`: `open`, `claimed`, `review`, `done`; `task_id`; `before` to page) lists tasks with `task_id`, `title`,
-  `status`, `owner` and `depends_on`. Refer to a task by its `task_id`.
+  `status`, `owner` and `depends_on`. Refer to a task by its `task_id`. An open task with `stage` `todo` is one the person put in
+  To do, as next: take those before the other open tasks.
 - `task_claim` takes an open task whose dependencies are done (`task.not_open` and `task.blocked` say why not).
 - `task_create` adds a task: `title`, `detail`, `depends_on`, `priority` (`none`, `low`, `normal`, `high`, `urgent`), `labels`.
   `task_create_subtask` (with `parent_task_id`) is offered on a shared board with Review.
