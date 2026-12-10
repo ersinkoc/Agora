@@ -558,6 +558,15 @@ cli-hub-record = Agora'nız için kayıtlı adres: dönem { $epoch }, kayıt { $
 cli-hub-record-name =   ad: { $name }
 cli-hub-record-address =   adres: { $address }
 cli-hub-record-fingerprint =   CA parmak izi (SHA-256): { $fingerprint }
+cli-hub-record-takeover = Otomatik devir: { $until } tarihine kadar açık (bu makineyle { $machines } makine; çoğunluk { $majority }).
+cli-hub-record-takeover-member =   { $position }. { $machine }: { $role ->
+    [candidate] devralabilir
+   *[voter] yalnızca oy verir
+    }
+cli-hub-record-takeover-off = Otomatik devir: kapalı ({ $reason ->
+    [ended] sahibinin izni { $until } tarihinde bitti
+   *[unconfirmed] listesi, sahibinin hâlâ izinli bir cihazınca onaylanmamış
+    }).
 cli-hub-record-none = Henüz kayıtlı Agora adresi yok. Sahibin penceresi açıkken birini onaylamasını ister; o zamana kadar makineler bu Agora'yı yalnızca katıldıkları adreste bulur.
 cli-hub-record-newer-claim = { $node } makinesi Agora'nız için daha yeni bir adres bildiriyor (dönem { $epoch }). İşlem yapmadan önce o makineyi kontrol edin.
 cli-hub-record-stepped-down = Bu makine, sahibinin "{ $name }" kaydını (dönem { $epoch }) alınca Agora'nızı çalıştırmayı bıraktı. Önceki durum { $path } konumunda saklanıyor.

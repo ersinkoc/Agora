@@ -155,6 +155,9 @@ pub(crate) struct Replication {
     /// ADR-0086 Amendment E (t-3558 S1): by machine, when its replication connection last sent a frame (an acknowledgement or a ping),
     /// for the lease the hub watches ([`crate::lease_watch`]). One entry per machine that ever replicated, so a handful.
     heard: std::sync::Mutex<HashMap<String, Instant>>,
+    /// ADR-0086 Amendment E (t-3558 S3): by machine, whether its standby's last replication `Hello` stated `hub.auto_takeover.v1`.
+    /// In memory only: after this hub starts, a takeover part listing a machine is refused until its standby has connected again.
+    stated: std::sync::Mutex<HashMap<String, bool>>,
 }
 
 /// A machine's snapshot owed for a row no frame can carry (t-3446).
@@ -174,6 +177,7 @@ impl Default for Replication {
             snapshot_turn: std::sync::Mutex::new(()),
             resnapshots: std::sync::Mutex::new(HashMap::new()),
             heard: std::sync::Mutex::new(HashMap::new()),
+            stated: std::sync::Mutex::new(HashMap::new()),
         }
     }
 }
@@ -198,6 +202,27 @@ impl Replication {
     /// When each machine's replication connection last sent a frame.
     pub(crate) fn last_heard(&self) -> HashMap<String, Instant> {
         self.heard.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S3): what `node`'s standby stated in its replication `Hello`, kept until its next one.
+    pub(crate) fn hello_from(&self, node: &str, capabilities: &[String]) {
+        let takes_part = capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1);
+        self.stated
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(node.to_string(), takes_part);
+    }
+
+    /// Whether `node`'s standby stated `hub.auto_takeover.v1` in its last replication `Hello` since this hub started.
+    pub(crate) fn stated_auto_takeover(&self, node: &str) -> bool {
+        self.stated
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(node)
+            .copied()
+            .unwrap_or(false)
     }
 
     /// Whether a standby is attached now.
@@ -688,6 +713,7 @@ where
     if hello.role != v1::Role::Standby as i32 {
         return Err(invalid("role"));
     }
+    hub.replication().hello_from(node_id, &hello.capabilities);
     if let Some(record) = hub.superseded() {
         return Err(ServeError::Protocol(
             Error::new(ErrorCode::HubSuperseded).with("epoch", record.epoch.to_string().as_str()),

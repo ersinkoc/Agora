@@ -24,6 +24,10 @@ pub const HUB_REPLICA_V1: &str = "hub.replica.v1";
 /// head in `ReplicaEvents.head_pos`; the standby records that its run's head came on the stream. Offered by a standby and agreed by the
 /// hub; only when both did. Named in the schema step; neither side offers it until the build steps.
 pub const HUB_REPLICA_HEAD_V1: &str = "hub.replica.head.v1";
+/// ADR-0086 Amendment E (t-3558): automatic takeover. A standby states it in its replication `Hello` when its machine answers votes
+/// (`AGORA-VOTE1`) and watches its hub; the hub states it when it keeps the lease and takes a record with a takeover part, and takes a
+/// part only listing machines whose standby stated it. Named in S3; the standby states it from S5, the hub from S4.
+pub const HUB_AUTO_TAKEOVER_V1: &str = "hub.auto_takeover.v1";
 
 /// ADR-0039 Amendment E: the hub answers `BoardRecover` (EXPORT, RESET, STATUS) for the owner of the whole hub; offered to that owner's
 /// windows only, which show no recovery buttons without it. Hub only.
@@ -186,6 +190,7 @@ pub const NAMED: &[&str] = &[
     HUB_STANDBY_V1,
     HUB_REPLICA_V1,
     HUB_REPLICA_HEAD_V1,
+    HUB_AUTO_TAKEOVER_V1,
     BOARD_RECOVER_V1,
     TASK_HANDOFF_V1,
     FLEET_STATUS_V1,

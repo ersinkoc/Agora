@@ -592,6 +592,15 @@ cli-hub-record = Saved address for your Agora: epoch { $epoch }, record { $seria
 cli-hub-record-name =   name: { $name }
 cli-hub-record-address =   address: { $address }
 cli-hub-record-fingerprint =   CA fingerprint (SHA-256): { $fingerprint }
+cli-hub-record-takeover = Automatic takeover: on until { $until } ({ $machines } machines with this one; { $majority } make a majority).
+cli-hub-record-takeover-member =   { $position }. { $machine }: { $role ->
+    [candidate] may take over
+   *[voter] only votes
+    }
+cli-hub-record-takeover-off = Automatic takeover: off ({ $reason ->
+    [ended] the owner's permission ended { $until }
+   *[unconfirmed] its list is not confirmed by one of the owner's devices that is still allowed
+    }).
 cli-hub-record-none = No saved address yet. The owner's window asks to confirm one when it is open; until then machines find this Agora only at the address they joined.
 cli-hub-record-newer-claim = Machine { $node } reports a newer address for your Agora (epoch { $epoch }). Check that machine before acting.
 cli-hub-record-stepped-down = This machine stopped running your Agora after it received the owner’s record for "{ $name }" (epoch { $epoch }). The previous state is kept in { $path }.

@@ -173,6 +173,13 @@ Each gap below needs new protocol messages (schema, the maintainer's OK), and G1
   `hub.lease_lapsed`, and the capability `hub.auto_takeover.v1`. Golden fixtures, `scripts/check-schema.sh`, and the web suite.
 - **S3, the grant end to end.** The owner's card and `agora hub standby allow --auto`. The hub keeps it as an event. The candidate keeps
   it, and withdrawal and expiry are checked.
+
+  Since Amendment E the grant is the record's takeover part, signed in the owner's window (supplement section 4), so there is no
+  `--auto` flag. **The hub's half is built** (2026-12-10, S3a): `agora_hub::hub_record::takeover_in_force` reads a part as in force or
+  off; a publish with a part is checked whole against this hub's machine, the standby grants in force, what each standby stated
+  (`hub.auto_takeover.v1`, kept in memory since the hub started), Windows (only a voter) and an end at most 90 days ahead; one serial
+  with another part is a conflict; the draft carries a part that has not ended. `agora hub record` shows the part. The window's card
+  is S3b. A command-line way to sign a part is a follow-up.
 - **S4, the lease.** The hub counts itself plus the attached candidates of the record's list, on its monotonic clock, re-checks after a
   suspend, and stops and resumes serving with `hub.lease_lapsed`. Reviewed (hot path: the serve loop).
 - **S5, votes.** The standby answers vote requests on 7446 (the HMAC tag, the nonce window, rate limits shared with FIND, one vote per

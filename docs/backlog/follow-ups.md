@@ -103,6 +103,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   not. Left: antigravity-acp from `agora mesh stdio` up to `agora acp-bridge` on Linux, macOS and Windows, and on Windows any ACP
   kind (none measured there), opencode-acp on Linux.
 
+- **A command-line way to sign a record's takeover part** (ADR-0086 Amendment E, t-3558 S3, agent-226, 2026-12-10). Only the owner's
+  window signs the list and its end (S3b). A terminal on the hub's machine could do it as `agora hub standby allow` signs a grant
+  (`tui-device.p8`), for an owner without a window open there.
 - **`agora hub takeover --accept-unknown-lag` goes once every supported hub sends its head** (ADR-0086 Amendment D item 5, t-2320,
   2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
   kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest

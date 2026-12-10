@@ -28,7 +28,8 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 #[cfg(test)]
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
-/// Named by the protocol ahead of its writer, and offered by neither side yet. None now. Earlier ones left: ADR-0166's
+/// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
+/// S3; it leaves with S4 and S5). Earlier ones left: ADR-0166's
 /// `agent.self_update.v1` with its node step (t-5518 step 2b, a node offers it under its policy), ADR-0100 Amendment A's
 /// `terminal.repaint.v1` with its node step (t-4606), ADR-0147 Amendment B's `mesh.unread_keys.v1` with its hub step (t-3966),
 /// ADR-0156 slice 3's `team.move_on_quota.target.v1` with t-3205 S11a (a node offers it under its policy), t-3741's
@@ -36,7 +37,10 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// ADR-0156 slice 3's `task.transfer.v1` with t-3205 S5 (a node with local boards takes the owner's transfer of their cards), ADR-0156
 /// slice 2's `usage.quota_view.v1` with t-2155's build step, ADR-0155 slice 2's `team.leader_give.v1` with t-2128 S5a.
 #[cfg(test)]
-const RESERVED_ON_BOTH_SIDES: &[&str] = &[];
+const RESERVED_ON_BOTH_SIDES: &[&str] = &[
+    // ADR-0086 Amendment E (t-3558 S3): the hub states it from S4 (the lease), a standby from S5 (votes).
+    agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
+];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
 /// yet: ADR-0166's `agent.self_update.v1` (t-5518 step 2b; the hub agrees on it, relays its output and keeps its outcome in step 3).
@@ -1930,6 +1934,69 @@ pub fn hub_metrics_token(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
+/// ADR-0086 Amendment E (t-3558 S3): the record's takeover part under `agora hub record`.
+fn takeover_lines(
+    say: &Say,
+    r: &agora_protocol::v1::HubRecord,
+    signer_key: Option<&[u8]>,
+    now_ms: u64,
+) {
+    for line in takeover_text(say, r, signer_key, now_ms) {
+        crate::out_line(&line);
+    }
+}
+
+/// [`takeover_lines`]' text: on until its end, with the owner's list in order, or off and why; nothing for a record without a part.
+fn takeover_text(
+    say: &Say,
+    r: &agora_protocol::v1::HubRecord,
+    signer_key: Option<&[u8]>,
+    now_ms: u64,
+) -> Vec<String> {
+    use agora_hub::hub_record::{has_takeover_part, takeover_in_force};
+    if !has_takeover_part(r) {
+        return Vec::new();
+    }
+    let until: agora_i18n::Arg = utc(r.auto_takeover_until_ms).into();
+    let Some(part) = takeover_in_force(r, signer_key, now_ms) else {
+        let reason = if r.auto_takeover_until_ms <= now_ms {
+            "ended"
+        } else {
+            "unconfirmed"
+        };
+        return vec![say.text(
+            key!("cli-hub-record-takeover-off"),
+            &[("reason", reason.into()), ("until", until)],
+        )];
+    };
+    let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
+    let mut lines = vec![say.text(
+        key!("cli-hub-record-takeover"),
+        &[
+            ("until", until),
+            ("machines", count(part.machines()).into()),
+            ("majority", count(part.majority()).into()),
+        ],
+    )];
+    for (i, m) in r.takeover_members.iter().enumerate() {
+        lines.push(say.text(
+            key!("cli-hub-record-takeover-member"),
+            &[
+                ("position", count(i + 1).into()),
+                (
+                    "machine",
+                    agora_node::device_trust::shown(&m.node_id, 128).into(),
+                ),
+                (
+                    "role",
+                    if m.candidate { "candidate" } else { "voter" }.into(),
+                ),
+            ],
+        ));
+    }
+    lines
+}
+
 /// A moment as people read it in a terminal: `2026-11-13 14:02 UTC` (the hub's and the node's clocks are both UTC-agnostic).
 pub(crate) fn utc(ms: u64) -> String {
     let secs = ms / 1000;
@@ -3205,9 +3272,18 @@ pub fn hub_record(say: &Say, o: &Opts) -> ExitCode {
         let (view, _) = agora_hub::projection::View::rebuild(&store)?;
         let claim = store.setting(agora_hub::hub_record::NEWER_EPOCH_CLAIM_KEY)?;
         let superseded = store.setting(agora_hub::hub_record::SUPERSEDED_KEY)?;
-        Ok((view.hub_record, claim, superseded))
+        // ADR-0086 Amendment E: the record's signer as the hub knows it (one of the owner's devices, not removed), for its takeover part.
+        let signer_key = view.hub_record.as_ref().and_then(|r| {
+            agora_hub::devices::Devices::new(&store)
+                .list_for("owner")
+                .ok()?
+                .into_iter()
+                .find(|d| d.device_id == r.signer_device_id && d.revoked_ms == 0)
+                .map(|d| d.public_key)
+        });
+        Ok((view.hub_record, claim, superseded, signer_key))
     });
-    let (record, claim, superseded) = match read {
+    let (record, claim, superseded, signer_key) = match read {
         Ok(read) => read,
         Err(e) => {
             say.err(
@@ -3243,6 +3319,7 @@ pub fn hub_record(say: &Say, o: &Opts) -> ExitCode {
                 key!("cli-hub-record-fingerprint"),
                 &[("fingerprint", fingerprint_text(&r.ca_fingerprint).into())],
             );
+            takeover_lines(say, &r, signer_key.as_deref(), agora_node::grants::now_ms());
         }
     }
     // ADR-0086 step 3: the record this hub stepped down for, and where its state was kept.
@@ -4677,6 +4754,72 @@ mod tests {
     /// Every capability the protocol names (`agora_protocol::handshake::NAMED`) is one this hub agrees on, or one held back on purpose:
     /// a node offers some only under its policy (`board.take_next.v1`), which the check above cannot see (it was missing once, as
     /// `preview.v1` was; agora-ac's read of 97f5b01b).
+    /// ADR-0086 Amendment E (t-3558 S3): `agora hub record` shows the takeover part in force with the owner's list in order, or off
+    /// and why (ended, or not confirmed by a device of the owner's still allowed); nothing for a record without one.
+    #[test]
+    fn the_record_shows_its_takeover_part_on_or_off() {
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+        const NOW: u64 = 1_800_000_000_000;
+        let rng = ring::rand::SystemRandom::new();
+        let pk8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let k =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pk8.as_ref(), &rng).unwrap();
+        let member = |node: &str, candidate: bool| agora_protocol::v1::TakeoverMember {
+            node_id: node.into(),
+            candidate,
+        };
+        let mut r = agora_protocol::v1::HubRecord {
+            signer_device_id: "browser-1".into(),
+            takeover_hub_node_id: "blackview".into(),
+            takeover_members: vec![member("gmktec", true), member("white", false)],
+            auto_takeover_until_ms: NOW + 86_400_000,
+            ..Default::default()
+        };
+        r.takeover_signature = k
+            .sign(
+                &rng,
+                &agora_protocol::hub_record::takeover_signed_message(&r),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        let say = Say(agora_i18n::Catalog::for_locale("en"));
+        let key = k.public_key().as_ref();
+        let lines = takeover_text(&say, &r, Some(key), NOW);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(
+            lines[0].contains("on until")
+                && lines[0].contains("3 machines with this one; 2 make a majority"),
+            "{lines:?}"
+        );
+        assert!(lines[1].contains("1. gmktec: may take over"), "{lines:?}");
+        assert!(lines[2].contains("2. white: only votes"), "{lines:?}");
+        let off = takeover_text(&say, &r, Some(key), NOW + 86_400_000);
+        assert!(
+            off[0].contains("off (the owner's permission ended"),
+            "{off:?}"
+        );
+        let off = takeover_text(&say, &r, None, NOW);
+        assert!(off[0].contains("not confirmed"), "{off:?}");
+        let tr = takeover_text(
+            &Say(agora_i18n::Catalog::for_locale("tr")),
+            &r,
+            Some(key),
+            NOW,
+        );
+        assert!(
+            tr[1].contains("devralabilir") && tr[2].contains("yalnızca oy verir"),
+            "{tr:?}"
+        );
+        assert!(takeover_text(
+            &say,
+            &agora_protocol::v1::HubRecord::default(),
+            Some(key),
+            NOW
+        )
+        .is_empty());
+    }
+
     #[test]
     fn the_hub_agrees_on_every_named_capability() {
         for c in agora_protocol::handshake::NAMED {

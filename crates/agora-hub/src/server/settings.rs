@@ -332,12 +332,14 @@ fn hub_record_publish(
     // The signer: one of the owner's own devices, not revoked (the same set a step down is proven with, ADR-0086 step 3).
     let key = hub.owner_device_key(&record.signer_device_id);
     let current = hub.hub_record();
-    match crate::hub_record::check_publish(
+    let takeover = takeover_facts(hub, record, now_ms());
+    match crate::hub_record::check_publish_with_takeover(
         record,
         &group,
         &facts,
         current.as_ref(),
         key.as_deref(),
+        &takeover,
     )? {
         crate::hub_record::Publish::Same => {}
         crate::hub_record::Publish::New => {
@@ -347,6 +349,42 @@ fn hub_record_publish(
         }
     }
     Ok(command_ok::Result::Empty(v1::Empty {}))
+}
+
+/// ADR-0086 Amendment E (t-3558 S3): what this hub knows of the machines a record's takeover part lists (none read without a part): its
+/// own machine, each one's standby grant, whether its standby stated `hub.auto_takeover.v1` since this hub started, and whether it runs
+/// Windows (a machine whose system this hub never heard is taken as Windows: only a voter).
+pub(super) fn takeover_facts(
+    hub: &Hub,
+    record: &v1::HubRecord,
+    now: u64,
+) -> crate::hub_record::TakeoverFacts {
+    if !crate::hub_record::has_takeover_part(record) {
+        return crate::hub_record::TakeoverFacts::default();
+    }
+    let (view, _) = hub.view();
+    let members = record
+        .takeover_members
+        .iter()
+        .take(crate::hub_record::MAX_TAKEOVER_MEMBERS + 1)
+        .map(|m| {
+            let os = view.nodes.get(&m.node_id).map(|n| n.os.as_str());
+            (
+                m.node_id.clone(),
+                crate::hub_record::MemberFacts {
+                    grant_in_force: hub.standby_in_force(&m.node_id, now),
+                    stated: hub.replication().stated_auto_takeover(&m.node_id),
+                    windows: os
+                        .is_none_or(|os| os.is_empty() || os.eq_ignore_ascii_case("windows")),
+                },
+            )
+        })
+        .collect();
+    crate::hub_record::TakeoverFacts {
+        hub_node: hub.local_node(),
+        members,
+        now_ms: now,
+    }
 }
 
 /// ADR-0086 step 2: the record in force to the nodes that take one (`hub.record`): every one, or only `node` (just connected). Each answer

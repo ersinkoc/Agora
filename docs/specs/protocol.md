@@ -1338,6 +1338,31 @@ node with no record, a refused record or no hub keeps its agents running.
   F(issued_at_ms) F(signer_device_id)`, where `F(x)` is the decimal byte length of `x`, `:`, then `x`, and numbers are canonical
   decimals. The PEM and the signature are not signed. **The record's hash** is SHA-256 of these bytes. Vectors:
   `schema/fixtures/signing/hub-record-v1.json`.
+- **The takeover part** (ADR-0086 Amendment E, t-3558). Four additive fields turn automatic takeover on for three or more machines:
+  `takeover_members` (12, `TakeoverMember`: `node_id` 1, `candidate` 2; the hub-capable machines other than the hub, in the owner's
+  order; a candidate may take over, the others only vote and count toward the hub's lease), `auto_takeover_until_ms` (13, when the
+  owner's permission ends, on each machine's own clock), `takeover_signature` (14, ES256 by the same `signer_device_id`) and
+  `takeover_hub_node_id` (15, the hub's own machine, never a member). `takeover_signature` is over `agora-hub-record-takeover-v1`, one
+  NUL byte, then `F(the record's agora-hub-record-v1 signed bytes)` as one field, `F(takeover_hub_node_id) F(count of members)`,
+  `F(node_id) F(1 or 0)` for each member in order, and `F(auto_takeover_until_ms)`
+  (`agora_protocol::hub_record::takeover_signed_message`; vectors `schema/fixtures/signing/hub-record-takeover-v1.json`). The record
+  hash a vote names is SHA-256 of these bytes, so two records of one serial with another list or end never share it. `signature` stays
+  over the v1 bytes, unchanged: a machine of an older build follows the record as before, and stripping the part only turns automatic
+  takeover off. The part is in force only with a hub machine, at least two members, none repeated and none the hub machine, an end in
+  the future and a takeover signature that verifies by the signer, one of the owner's devices not removed; otherwise it is off, which is
+  never an error for the record (`agora_hub::hub_record::takeover_in_force`). A takeover's own record carries no takeover part.
+  - **At the hub** (S3). A publish with any of the four fields is checked whole, else refused with `hub.record_invalid` and its `field`:
+    `takeover_hub_node_id` (not this hub's own machine, or the hub has none), `takeover_members` (fewer than 2 or more than 16, none
+    that may take over, one twice, the hub's machine, or a machine without a standby grant in force), `takeover_member_standby` (a listed machine's standby has
+    not stated `hub.auto_takeover.v1` in its replication `Hello` since this hub started: refused until it connects again),
+    `takeover_member_windows` (a Windows machine, or one whose system the hub never heard, listed as a candidate: it may only vote until
+    ADR-0077 signing is live), `auto_takeover_until_ms` (not ahead, or more than 90 days ahead), `takeover_signature` (it does not
+    verify). The same serial with another takeover part is `hub.record_conflict`. The hub's draft carries a part that has not ended
+    into the next serial (without its signature), so the owner signs it again with any change; an ended part is not carried.
+  - **The capability `hub.auto_takeover.v1`** is named; nobody states it yet. The hub states it once it keeps the lease (S4), a standby
+    once its machine answers votes (S5), and the window offers the list only to a hub that states it. Until then no hub takes a part.
+  - The votes travel over UDP (`AGORA-VOTE1`, docs/specs/pairing.md), and a hub whose part is in force and that has not heard from a
+    majority within 60 s refuses windows and machines with `hub.lease_lapsed` (S4).
 - **Who signs: one of the owner's own devices**, never the hub (its CA key is on the hub; a record the hub could sign would let a
   stolen hub machine or a copied database claim to be the hub). At the node the signer must, at the moment the record arrives:
   be in the node's trusted-devices file **as the owner's**: marked in `trusted-devices.owners` beside it (`<id> <key>`, counted only while

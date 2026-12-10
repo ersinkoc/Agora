@@ -55,6 +55,18 @@ async fn connect_offering(
     timing: ReplicaTiming,
     head: bool,
 ) -> Standby {
+    connect_stating(hub, node, serial, timing, head, &[]).await
+}
+
+/// [`connect_offering`], its `Hello` also stating `more` (which this hub agrees on or not).
+async fn connect_stating(
+    hub: &Arc<Hub>,
+    node: &'static str,
+    serial: &'static str,
+    timing: ReplicaTiming,
+    head: bool,
+    more: &[&str],
+) -> Standby {
     let (client, server) = tokio::io::duplex(4 << 20);
     let hub = Arc::clone(hub);
     let serving = tokio::spawn(async move {
@@ -69,6 +81,7 @@ async fn connect_offering(
     if head {
         capabilities.push(agora_protocol::handshake::HUB_REPLICA_HEAD_V1.to_string());
     }
+    capabilities.extend(more.iter().map(|c| c.to_string()));
     let hello = v1::Hello {
         role: v1::Role::Standby as i32,
         protocol_generations: vec![1],
@@ -2099,4 +2112,69 @@ async fn the_watched_lease_counts_the_machines_whose_standby_sends_frames() {
     assert_eq!(observer.observed().lapses, 2);
     s.end().await;
     std::fs::remove_file(copy).unwrap();
+}
+
+/// ADR-0086 Amendment E (t-3558 S3): the hub remembers what each standby stated in its last replication `Hello`, and reads a takeover
+/// list against it, the standby grants in force and its own machine; nothing is read for a record without a part.
+#[tokio::test]
+async fn the_hub_reads_a_takeover_list_against_what_each_standby_stated() {
+    use agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1;
+    let dir = Scratch::new("takeover-facts");
+    let (hub, owner) = hub_with_standby(&dir.0);
+    enrol(hub.store(), "desk", "s-2", 1);
+    grant(&hub, &owner, "desk", true, 20);
+    enrol(hub.store(), "phone", "s-3", 1);
+    let hub = Arc::new(hub);
+    let member = |node: &str, candidate: bool| v1::TakeoverMember {
+        node_id: node.into(),
+        candidate,
+    };
+    let record = v1::HubRecord {
+        takeover_hub_node_id: "hub-machine".into(),
+        takeover_members: vec![
+            member("laptop", true),
+            member("desk", false),
+            member("phone", false),
+        ],
+        auto_takeover_until_ms: now_ms() + 86_400_000,
+        ..Default::default()
+    };
+    let facts = |hub: &Arc<Hub>| crate::server::settings::takeover_facts(hub, &record, now_ms());
+    // Nothing connected since this hub started: nobody stated it. No machine of its own here: it takes no part.
+    let f = facts(&hub);
+    assert_eq!(f.hub_node, None);
+    let got = |f: &crate::hub_record::TakeoverFacts, n: &str| f.members[n];
+    assert!(got(&f, "laptop").grant_in_force && !got(&f, "laptop").stated);
+    assert!(got(&f, "desk").grant_in_force && !got(&f, "desk").stated);
+    assert!(!got(&f, "phone").grant_in_force, "no standby grant");
+    // A machine whose system this hub never heard counts as Windows: only a voter.
+    assert!(got(&f, "laptop").windows);
+
+    // The laptop's standby states it, the desk's does not (an older build): only the laptop's counts.
+    let s = connect_stating(
+        &hub,
+        "laptop",
+        "s-1",
+        quick(),
+        false,
+        &[HUB_AUTO_TAKEOVER_V1],
+    )
+    .await;
+    let d = connect_as(&hub, "desk", "s-2", quick()).await;
+    let f = facts(&hub);
+    assert!(got(&f, "laptop").stated);
+    assert!(!got(&f, "desk").stated);
+    // Kept after the connection ends, until its next Hello says otherwise.
+    s.end().await;
+    d.end().await;
+    assert!(hub.replication().stated_auto_takeover("laptop"));
+    let again = connect_as(&hub, "laptop", "s-1", quick()).await;
+    assert!(!hub.replication().stated_auto_takeover("laptop"));
+    again.end().await;
+
+    let plain = v1::HubRecord::default();
+    assert_eq!(
+        crate::server::settings::takeover_facts(&hub, &plain, now_ms()),
+        crate::hub_record::TakeoverFacts::default()
+    );
 }
