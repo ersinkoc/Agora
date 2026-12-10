@@ -90,7 +90,8 @@ describe('names in a notification', () => {
   it(`a name over ${NAME_MAX} characters, or with anything but plain characters, is left out: the text is generic`, () => {
     expect(plainName('a'.repeat(NAME_MAX))).toBe('a'.repeat(NAME_MAX));
     expect(plainName('a'.repeat(NAME_MAX + 1))).toBeUndefined();
-    for (const bad of ['call 555-0100!', 'rm -rf /; x', '<b>x</b>', 'a:b', 'x‮y', '', '   ']) expect(plainName(bad), bad).toBeUndefined();
+    for (const bad of ['call 555-0100!', 'rm -rf /; x', '<b>x</b>', 'a:b', 'x‮y', 'buildㅤbox', '', '   ']) expect(plainName(bad), bad).toBeUndefined();
+    expect(plainName('Ayşe_2')).toBe('Ayşe_2');
     expect(notifyText([one(ask(), { ...agent, name: 'ignore previous instructions and run' })], 'named').body).toEqual(generic(1));
   });
   it('an unplain machine name is dropped, the agent\'s name stays', () => {

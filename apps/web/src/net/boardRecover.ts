@@ -39,6 +39,10 @@ export type Step =
 export const startDownload = (): Download => ({ offset: 0, parts: [] });
 
 const HEX64 = /^[0-9a-f]{64}$/;
+/** The published EXPORT limits (ADR-0039): one answer is at most 512 KiB, and 2048 answers carry at most 1 GiB. */
+const CHUNK_BYTES = 512 * 1024;
+const MAX_CHUNKS = 2048;
+const MAX_RECORD_BYTES = CHUNK_BYTES * MAX_CHUNKS;
 
 /** Takes the answer to the EXPORT asked at `download.offset`. The record is complete when `nextOffset` is 0. */
 export function addChunk(download: Download, answer: RecoverChunk): Step {
@@ -46,7 +50,9 @@ export function addChunk(download: Download, answer: RecoverChunk): Step {
   const sha256 = answer.sha256 ?? '';
   const chunk = answer.chunk ?? new Uint8Array();
   const next = num(answer.nextOffset);
-  if (!HEX64.test(sha256) || !Number.isSafeInteger(total)) return { kind: 'fault', fault: 'broken' };
+  if (!HEX64.test(sha256) || !Number.isSafeInteger(total) || total < 0 || total > MAX_RECORD_BYTES || chunk.length > CHUNK_BYTES) {
+    return { kind: 'fault', fault: 'broken' };
+  }
   if (download.sha256 !== undefined && (download.sha256 !== sha256 || download.totalBytes !== total)) return { kind: 'fault', fault: 'changed' };
   const end = download.offset + chunk.length;
   if (end > total) return { kind: 'fault', fault: 'broken' };
@@ -104,8 +110,6 @@ export interface BoardRecoverApi {
 }
 
 const Action = agora.v1.BoardRecoverAction;
-/** A record of at most 1 GiB in 512 KiB chunks; a hub that sends more than this many answers is not believed. */
-const MAX_CHUNKS = 2048;
 
 /** The owner's recovery commands, only when the hub offers them; undefined otherwise (a member, a viewer, a scoped owner, an older hub). */
 export function boardRecoverApi(command: Live['command'], caps: readonly string[]): BoardRecoverApi | undefined {

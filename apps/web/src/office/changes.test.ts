@@ -46,6 +46,16 @@ describe('the Office change feed', () => {
     expect(mergeChanges([one], [one], 5)).toEqual([one]);
   });
 
+  it('keeps two distinct messages that have the same time and route', () => {
+    const message = (body: string): MessageModel =>
+      ({ from: 'alpha', to: 'beta', body, atMs: 1_000, crossMachine: false, fromId: 'm/a', toId: 'm/b' });
+    const rows = messageChanges([message('first'), message('second')], 2_000);
+    expect(rows).toHaveLength(2);
+    const merged = mergeChanges([], rows);
+    expect(merged).toHaveLength(2);
+    expect(new Set(merged.map((row) => row.text))).toEqual(new Set(['first', 'second']));
+  });
+
   // t-2949: the round-2 audit saw every pending request as "Needs you · 0 sec" right after the window opened.
   it('dates a pending request by when its agent began to need you, never by when the window opened', () => {
     const now = 1_000_000;
@@ -92,7 +102,7 @@ describe('the Office change feed', () => {
     const message = (atMs: number, body: string): MessageModel =>
       ({ from: 'alpha', to: 'beta', body, atMs, crossMachine: false, fromId: 'm/a', toId: 'm/b' });
     const rows = messageChanges([message(now - 120_000, 'first line\nsecond'), message(now - CHANGE_WINDOW_MS - 1, 'old')], now);
-    expect(rows).toEqual([{ key: `message:${now - 120_000}:m/a:m/b`, kind: 'message', atMs: now - 120_000, agentId: 'm/a',
+    expect(rows).toEqual([{ key: `message:${now - 120_000}:${JSON.stringify(['m/a', 'm/b', 'first line\nsecond'])}`, kind: 'message', atMs: now - 120_000, agentId: 'm/a',
       from: 'alpha', to: 'beta', text: 'first line' }]);
     const state = { key: 'state:m/c:idle:5', kind: 'state' as const, atMs: now - 60_000, agentId: 'm/c', state: 'idle' as const };
     expect(campusChanges([state], [message(now - 120_000, 'hi')], now).map((change) => change.kind)).toEqual(['state', 'message']);
@@ -133,5 +143,9 @@ describe('clipText', () => {
   it('never splits a surrogate pair', () => {
     const cut = clipText('🙂'.repeat(20), 10);
     expect(cut).toBe(`${'🙂'.repeat(9)}…`);
+  });
+  it('counts the last word in code points, not UTF-16 units', () => {
+    // Twelve kept code points (7 emoji, a space, 4 letters); the word ends before the last third begins.
+    expect(clipText(`${'🙂'.repeat(7)} abcdefgh`, 13)).toBe(`${'🙂'.repeat(7)} abcd…`);
   });
 });

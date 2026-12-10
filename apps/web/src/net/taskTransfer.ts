@@ -15,6 +15,8 @@ export const TASK_TRANSFER_SHARED_CAPABILITY = 'task.transfer.shared.v1';
  *  `task.transfer.target.v1` (step 2e), not a node board's `task.transfer.v1`, which a machine offers only while it writes a board. */
 export const TASK_TRANSFER_TARGET_CAPABILITY = 'task.transfer.target.v1';
 export const TRANSFER_TARGET_CAPABILITIES = [TASK_TRANSFER_TARGET_CAPABILITY, 'task.dispatch', 'task.dispatch_ref.v1', 'board.history.v1'] as const;
+/** The hub keeps no local agent id longer than this (ADR-0124), and refuses a leader line that names one. */
+const MAX_AGENT_ID_BYTES = 256;
 
 /** t-3205 S11b: the leader a hub's TRANSFERRED line names (its `text`, `leader:` and a hub-wide agent key `machine/agent`), read as
  *  strictly as the hub reads it; anything else is the owner's own line. */
@@ -25,7 +27,7 @@ export function leaderOfLine(text: string | null | undefined): string | undefine
   if (slash <= 0 || slash === key.length - 1) return undefined;
   const agent = key.slice(slash + 1);
   // eslint-disable-next-line no-control-regex
-  return agent.includes('/') || /[\u0000-\u001f\u007f-\u009f]/.test(key) ? undefined : key;
+  return agent.includes('/') || new TextEncoder().encode(agent).length > MAX_AGENT_ID_BYTES || /[\u0000-\u001f\u007f-\u009f]/.test(key) ? undefined : key;
 }
 
 export type Checkpoint = agora.v1.TaskCheckpoint.$Properties;

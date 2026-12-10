@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { languageOf, markRanges, splitHighlighted } from './highlight';
+import { languageOf, languageOfTag, markRanges, splitHighlighted } from './highlight';
 
 describe('the language of a file', () => {
   it('comes from a known name or the extension', () => {
@@ -13,6 +13,14 @@ describe('the language of a file', () => {
 
   it('is unknown for names that are Object members', () => {
     for (const p of ['constructor', 'a/__proto__', 'x.constructor', 'y.toString', 'z.hasOwnProperty']) expect(languageOf(p), p).toBeUndefined();
+  });
+
+  it('resolves code-fence tags to any language the highlighter registers', () => {
+    expect(languageOfTag('ts')).toBe('typescript');
+    expect(languageOfTag('  SH ')).toBe('bash');
+    expect(languageOfTag('dockerfile')).toBe('dockerfile');
+    expect(languageOfTag('makefile')).toBe('makefile');
+    expect(languageOfTag('not-a-language')).toBeUndefined();
   });
 });
 

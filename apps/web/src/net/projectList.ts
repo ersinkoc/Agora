@@ -56,7 +56,7 @@ const bytes = (s: string) => new TextEncoder().encode(s).length;
 const pathOk = (p: unknown): p is string => typeof p === 'string' && p.length > 0 && bytes(p) <= MAX_PATH_BYTES && !/[\u0000-\u001f\u007f-\u009f]/.test(p) && !hasHidden(p);
 /** A project id the list keeps: the machine's id for the folder as it gave it (spaces included), one line, within the bound. */
 // eslint-disable-next-line no-control-regex
-export const projectIdOk = (id: string) => id.length > 0 && bytes(id) <= MAX_ID_BYTES && !/[\u0000-\u001f\u007f-\u009f]/.test(id);
+export const projectIdOk = (id: string) => id.length > 0 && bytes(id) <= MAX_ID_BYTES && !/[\u0000-\u001f\u007f-\u009f]/.test(id) && !hasHidden(id);
 const idOk = projectIdOk;
 
 function entryOf(e: unknown): ProjectEntry | undefined {

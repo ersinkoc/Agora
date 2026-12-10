@@ -198,30 +198,32 @@ export function parseHunks(text: string): Pick<DiffFile, 'added' | 'removed' | '
   let oldLeft = 0;
   let newLeft = 0;
   for (const raw of text.split('\n')) {
-    if (raw.startsWith('@@')) {
+    const cr = raw.endsWith('\r');
+    const line = cr ? raw.slice(0, -1) : raw;
+    if (line.startsWith('@@')) {
       inHunk = true;
-      out.lines.push({ kind: 'hunk', text: raw });
-      const m = HUNK.exec(raw);
+      out.lines.push({ kind: 'hunk', text: line });
+      const m = HUNK.exec(line);
       oldNo = m ? Number(m[1]) : undefined;
       newNo = m ? Number(m[3]) : undefined;
       oldLeft = m ? Number(m[2] ?? 1) : Infinity;
       newLeft = m ? Number(m[4] ?? 1) : Infinity;
-    } else if (raw.startsWith('diff --git ')) {
+    } else if (line.startsWith('diff --git ')) {
       inHunk = false;
     } else if (!inHunk) {
       continue;
-    } else if (newLeft > 0 && raw.startsWith('+')) {
+    } else if (newLeft > 0 && line.startsWith('+')) {
       out.added++;
       newLeft--;
-      out.lines.push({ kind: 'add', text: raw.slice(1), ...(newNo !== undefined ? { newNo: newNo++ } : {}) });
-    } else if (oldLeft > 0 && raw.startsWith('-')) {
+      out.lines.push({ kind: 'add', text: line.slice(1), ...(cr ? { cr } : {}), ...(newNo !== undefined ? { newNo: newNo++ } : {}) });
+    } else if (oldLeft > 0 && line.startsWith('-')) {
       out.removed++;
       oldLeft--;
-      out.lines.push({ kind: 'del', text: raw.slice(1), ...(oldNo !== undefined ? { oldNo: oldNo++ } : {}) });
-    } else if (oldLeft > 0 && newLeft > 0 && raw.startsWith(' ')) {
+      out.lines.push({ kind: 'del', text: line.slice(1), ...(cr ? { cr } : {}), ...(oldNo !== undefined ? { oldNo: oldNo++ } : {}) });
+    } else if (oldLeft > 0 && newLeft > 0 && line.startsWith(' ')) {
       oldLeft--;
       newLeft--;
-      out.lines.push({ kind: 'ctx', text: raw.slice(1), ...(oldNo !== undefined ? { oldNo: oldNo++ } : {}), ...(newNo !== undefined ? { newNo: newNo++ } : {}) });
+      out.lines.push({ kind: 'ctx', text: line.slice(1), ...(cr ? { cr } : {}), ...(oldNo !== undefined ? { oldNo: oldNo++ } : {}), ...(newNo !== undefined ? { newNo: newNo++ } : {}) });
     }
   }
   return out;

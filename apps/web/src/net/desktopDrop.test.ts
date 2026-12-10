@@ -53,8 +53,9 @@ describe('quoting on macOS and Linux, one form for sh, bash, zsh, fish and pwsh 
   it('refuses a name with a line break or any other control character', () => {
     for (const p of ['/tmp/a\nb', '/tmp/a\rb', '/tmp/a\tb', '/tmp/a\u001b[201~b', '/tmp/a\u007fb', '/tmp/a\u0085b', '']) expect(quotePath(p, false)).toBeUndefined();
   });
-  it('refuses a bidi control, a zero-width or other format character, and a line or paragraph separator', () => {
-    for (const p of ['/tmp/a\u202egnp.exe', '/tmp/a\u2066b\u2069', '/tmp/a\u200bb', '/tmp/a\ufeffb', '/tmp/a\u2028b', '/tmp/a\u2029b']) {
+  it('refuses a bidi control, a zero-width or other format character, a line or paragraph separator, and every hidden character', () => {
+    for (const p of ['/tmp/a\u202egnp.exe', '/tmp/a\u2066b\u2069', '/tmp/a\u200bb', '/tmp/a\ufeffb', '/tmp/a\u2028b', '/tmp/a\u2029b',
+      '/tmp/a\ue000b', '/tmp/a\u2800b', '/tmp/a\ufe0fb']) {
       expect(quotePath(p, false)).toBeUndefined();
       expect(quotePath(p.replace('/tmp/', 'C:\\'), true)).toBeUndefined();
     }

@@ -356,6 +356,14 @@ describe('parseHunks', () => {
     expect(h.lines.map((l) => [l.kind, l.oldNo, l.newNo])).toEqual([['hunk', undefined, undefined], ['ctx', 39, 39], ['del', 40, undefined], ['add', undefined, 40], ['ctx', 41, 41]]);
     expect(parseHunks('@@ odd @@\n+a\n').lines[1]?.newNo).toBeUndefined();
   });
+  it('keeps the CR out of CRLF lines and marks them', () => {
+    const h = parseHunks('@@ -1,1 +1,2 @@\r\n-old\r\n+new\r\n+more\r\n');
+    expect([h.added, h.removed]).toEqual([2, 1]);
+    expect(h.lines[1]).toMatchObject({ kind: 'del', text: 'old', cr: true });
+    expect(h.lines[2]).toMatchObject({ kind: 'add', text: 'new', cr: true });
+    expect(h.lines[3]).toMatchObject({ kind: 'add', text: 'more', cr: true });
+  });
+
   it('reads git\'s output too, and nothing without a hunk', () => {
     expect(parseHunks(SAMPLE).added).toBe(2);
     expect(parseHunks('just text')).toEqual({ added: 0, removed: 0, lines: [] });

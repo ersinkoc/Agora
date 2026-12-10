@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import { meets } from '../office/labelPlace';
+import { boards, fromSnapshot } from './view';
 import { AGENTS_PER_MACHINE, EXTENT, along, fleetMap, fromHub, mapLabels, route, taskSignals, type MapLabel } from './fleetMap';
 
 const machine = (id: string, online = true) => ({ id, name: id, os: 'linux', online, agentsRunning: 0, lastSeenMs: 1 });
@@ -117,5 +118,16 @@ describe('the fleet map', () => {
     const s = taskSignals(boards);
     expect(s.map((x) => x.key.split('\u0000')[0])).toEqual(['task', 'handoff']);
     expect(s.every((x) => x.to === 'a/1' && x.words === 'Fix login')).toBe(true);
+  });
+
+  it('does not signal a finished task whose last owner is still on the board', () => {
+    const snapshot = (done: boolean) => ({
+      tasks: [{ projectId: 'p', taskId: 't1', title: 'Fix login', claimedByAgentId: 'a/1', done }],
+    });
+    const signals = (done: boolean) => taskSignals(boards(fromSnapshot(snapshot(done))));
+    expect(signals(false)).toEqual([{ key: 'task\u0000p/t1\u0000a/1', to: 'a/1', words: 'Fix login' }]);
+    const board = boards(fromSnapshot(snapshot(true)))[0]!;
+    expect(board.tasks[0]).toMatchObject({ id: 'p/t1', status: 'done', ownerId: 'a/1' });
+    expect(taskSignals([board])).toEqual([]);
   });
 });

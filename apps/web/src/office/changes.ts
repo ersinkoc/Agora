@@ -131,7 +131,7 @@ export function diffChanges(previous: OfficeSnapshot, next: OfficeSnapshot, atMs
 /** The messages of the last `windowMs` as feed rows, dated by the message itself, so a reload keeps them (Campus, t-2949). */
 export function messageChanges(messages: readonly MessageModel[], now: number, windowMs = CHANGE_WINDOW_MS): OfficeChange[] {
   return messages.filter((message) => message.atMs > 0 && now - message.atMs >= 0 && now - message.atMs <= windowMs).map((message) => ({
-    key: `message:${message.atMs}:${message.fromId ?? message.from}:${message.toId ?? message.to}`,
+    key: `message:${message.atMs}:${JSON.stringify([message.fromId ?? message.from, message.toId ?? message.to, message.body])}`,
     kind: 'message' as const, atMs: message.atMs, agentId: message.fromId,
     from: message.from, to: message.to, text: message.body.split('\n', 1)[0] ?? '',
   }));
@@ -162,8 +162,12 @@ export function mergeChanges(feed: readonly OfficeChange[], fresh: readonly Offi
 export function clipText(text: string, max: number): string {
   const chars = [...text];
   if (chars.length <= max) return text;
-  const head = chars.slice(0, Math.max(0, max - 1)).join('');
-  const space = head.search(/\s\S*$/);
-  const cut = space >= Math.floor((head.length * 2) / 3) ? head.slice(0, space) : head;
+  const kept = chars.slice(0, Math.max(0, max - 1));
+  const head = kept.join('');
+  // The bound and the last word are both counted in code points, so a surrogate pair before a space cannot move the word into
+  // (or out of) the last third the way a UTF-16 index would.
+  let space = -1;
+  for (let i = kept.length - 1; i >= 0; i--) if (/\s/.test(kept[i] ?? '')) { space = i; break; }
+  const cut = space >= Math.floor((kept.length * 2) / 3) ? kept.slice(0, space).join('') : head;
   return `${cut.trimEnd()}…`;
 }

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import {
-  MAX_FOLDERS, MAX_PROJECTS, STORAGE_KEY, addProject, mergeProjectLists, pinProject, projectListSnapshot, projectListValue, readProjectList,
+  MAX_FOLDERS, MAX_PROJECTS, STORAGE_KEY, addProject, mergeProjectLists, pinProject, projectIdOk, projectListSnapshot, projectListValue, readProjectList,
   putBackProject, removeProject, resetProjectList, restoreProject, type ProjectEntry,
 } from './projectList';
 import { sidebarProjects } from './sidebarProjects';
@@ -42,6 +42,21 @@ describe('ADR-0157 the person\'s project list', () => {
     const read = readProjectList(JSON.stringify({ 'agora-projects': 1, projects: { kept: { name: 'Kept', folders: [{ node: 'n', path: '/bad\u{202e}' }], at: 30 } } }));
     if (!read.ok) throw new Error('read');
     expect(read.list.projects.get('kept')?.folders).toEqual([]);
+  });
+
+  it('refuses hidden characters in project ids', () => {
+    for (const id of ['bad\u200bid', 'bad\u202eid', 'bad\u2028id', 'bad\u2029id']) {
+      expect(projectIdOk(id), JSON.stringify(id)).toBe(false);
+    }
+    const value = JSON.stringify({ 'agora-projects': 1, projects: {
+      plain: { name: 'Plain', at: 1 },
+      'bad\u200bid': { name: 'Zero width', at: 2 },
+      'bad\u2028id': { name: 'Line separator', at: 3 },
+    } });
+    const read = readProjectList(value);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect([...read.list.projects.keys()]).toEqual(['plain']);
   });
 
   it('checks every entry again on read and keeps what it does not know', () => {

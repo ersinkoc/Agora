@@ -34,6 +34,8 @@ describe('docs/ux/sidebar-projects.md: the project\'s usual agent', () => {
       c: { node: 'n', kind: 'codex', path: '' },
       d: 'codex',
       'e\n': { node: 'n', kind: 'codex', path: '/x' },
+      f: { node: 'n\u2028m', kind: 'codex', path: '/x' },
+      g: { node: 'n', kind: 'codex', path: '/x\u2029y' },
       ok: { node: 'n', kind: 'codex', path: '/x', at: 'soon' },
     };
     expect([...readStarts(JSON.stringify(bad))]).toEqual([['ok', { node: 'n', kind: 'codex', path: '/x', at: 0 }]]);

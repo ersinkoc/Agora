@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
+import { childPath } from './directory';
 import type { FileItem } from './files';
 import { filterEntries, folderChoices, folderKey, kindOf, nextSort, parentOf, soleTarget, sortEntries, toolTarget } from './paneTools';
 
@@ -67,6 +68,9 @@ describe('filtering by name', () => {
     expect(parentOf('a/b/c.rs')).toBe('a/b');
     expect(parentOf('a')).toBe('');
     expect(parentOf('')).toBe('');
+    expect(parentOf(childPath('/home/dev', 'code'))).toBe('/home/dev');
+    expect(parentOf(childPath('C:\\Users\\dev', 'code'))).toBe('C:\\Users\\dev');
+    expect(parentOf(childPath('C:\\', 'Users'))).toBe('C:\\');
   });
 });
 

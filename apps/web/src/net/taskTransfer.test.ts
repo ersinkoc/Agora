@@ -81,5 +81,8 @@ describe('the leader a hand-on line names', () => {
       'leader:gamma/lead\n', 'Leader:gamma/lead', ' leader:gamma/lead', 'owner']) {
       expect(leaderOfLine(text)).toBeUndefined();
     }
+    const longest = 'a'.repeat(256);
+    expect(leaderOfLine(`leader:gamma/${longest}`)).toBe(`gamma/${longest}`);
+    expect(leaderOfLine(`leader:gamma/${longest}a`)).toBeUndefined();
   });
 });

@@ -28,7 +28,7 @@ export function languageOf(path: string): string | undefined {
   return dot > 0 && Object.hasOwn(BY_EXT, ext) ? BY_EXT[ext] : undefined;
 }
 
-const KNOWN = new Set(Object.values(BY_EXT));
+const KNOWN = new Set([...Object.values(BY_NAME), ...Object.values(BY_EXT)]);
 
 /** The language a code block's fence names (```ts, ```rust, ```sh), or undefined for a tag the highlighter does not have. */
 export function languageOfTag(tag: string): string | undefined {

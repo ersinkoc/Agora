@@ -52,6 +52,13 @@ describe('the pairing notices (ADR-0065)', () => {
     // And a session that is not the owner's keeps nothing that arrives later either.
     expect(applyPairNote(no, { type: 'requested', card: card('b') }).cards).toEqual([]);
     expect(applyPairNote(applyPairNote(held, { type: 'owner', owner: 'unavailable' }), { type: 'requested', card: card('b') }).cards).toEqual([]);
+    // A recent line is part of what it held: it must not reappear if this session becomes the owner's again.
+    const decided = applyPairNote(owner(held), { type: 'decided', id: 'a', outcome: 'approved', at: 1000 });
+    expect(shownRecent(decided, 2000)).toHaveLength(1);
+    for (const notOwner of ['no', 'unavailable'] as const) {
+      const later = applyPairNote(applyPairNote(decided, { type: 'owner', owner: notOwner }), { type: 'owner', owner: 'yes' });
+      expect(shownRecent(later, 2000), notOwner).toEqual([]);
+    }
   });
 
   it('keeps at most four cards, one per request, and the newest wins', () => {

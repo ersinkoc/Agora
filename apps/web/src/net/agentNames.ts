@@ -78,8 +78,9 @@ export function setAgentName(id: string, raw: string, kv: Pick<Storage, 'getItem
   const name = cleanAgentName(raw);
   const next = new Map(load(kv));
   const had = next.get(id);
-  if (!name && !had?.name) return;
-  if (name && had?.name === name) return;
+  // Every set refreshes `at`, including a repeat of the same word or clear: `at` is when it was set, and an older remote entry
+  // must not win. An agent with no name and no mark has nothing to repeat.
+  if (!name && !had) return;
   next.delete(id);
   next.set(id, { name, at: now });
   save(next, kv);

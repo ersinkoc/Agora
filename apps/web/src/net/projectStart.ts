@@ -8,6 +8,7 @@
 // none, + is off and the row says which machine is offline.
 import { useSyncExternalStore } from 'react';
 import { projectIdOk, type ProjectFolderRef } from './projectList';
+import { hasHidden } from './hidden';
 
 export const STORAGE_KEY = 'agora.project-starts.v1';
 /** The most projects remembered; the oldest go first. */
@@ -26,7 +27,7 @@ const storage = (): KV | undefined => {
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 // eslint-disable-next-line no-control-regex
-const oneLine = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && bytes(s) <= max && !/[\u0000-\u001f\u007f-\u009f]/.test(s);
+const oneLine = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && bytes(s) <= max && !/[\u0000-\u001f\u007f-\u009f]/.test(s) && !hasHidden(s);
 // A kind is the machine's id for it, a plain token (as the start window signs it).
 const kindOk = (k: unknown): k is string => typeof k === 'string' && k.length <= MAX_KIND && /^[a-z0-9][a-z0-9._-]*$/.test(k);
 

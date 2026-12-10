@@ -146,11 +146,18 @@ export function heldFiles(boards: readonly BoardModel[], agent: { id: string; pr
   return (board?.leases ?? []).filter((l) => l.holderId !== agent.id).map((l) => ({ path: l.path, holder: l.holder, untilMs: l.expiresAtMs }));
 }
 
+// Match agora-core's NFC normalization and per-character lease folding (docs/specs/mesh-tools.md), as the view's lease key does.
+const leasePathKey = (p: string): string => {
+  const normalized = p.replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/+$/, '').normalize('NFC');
+  return Array.from(normalized, (c) => Array.from(c.toUpperCase(), (upper) => upper.toLowerCase()).join('')).join('');
+};
+
 /** The lease that covers `path`: one on the path itself or on a folder above it (a lease on a folder covers everything below it). */
 export function holderOf(path: string, held: readonly HeldFile[]): HeldFile | undefined {
+  const atPath = leasePathKey(path);
   for (const h of held) {
-    const at = h.path.replace(/^(\.\/)+/, '').replace(/\/+$/, '');
-    if (at !== '' && (path === at || path.startsWith(`${at}/`))) return h;
+    const at = leasePathKey(h.path);
+    if (at !== '' && (atPath === at || atPath.startsWith(`${at}/`))) return h;
   }
   return undefined;
 }

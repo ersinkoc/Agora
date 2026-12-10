@@ -86,7 +86,7 @@ export function applyPairNote(s: PairState, n: PairNote): PairState {
   switch (n.type) {
     case 'owner':
       // A session that is not the owner's holds nothing: whatever arrived before the answer is forgotten.
-      return n.owner === 'yes' ? { ...s, owner: n.owner } : { ...s, owner: n.owner, cards: [], window: undefined };
+      return n.owner === 'yes' ? { ...s, owner: n.owner } : { ...s, owner: n.owner, cards: [], recent: [], window: undefined };
     case 'window':
       return { ...s, window: n.window };
     case 'reset':

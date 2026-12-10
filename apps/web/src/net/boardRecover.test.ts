@@ -65,6 +65,15 @@ describe('board recovery download', () => {
     expect(run(o => ({ ...answer(o), sha256: 'ABC' }))).toEqual({ kind: 'fault', fault: 'broken' });
   });
 
+  it('refuses answers past the published chunk and record limits', () => {
+    const chunkBytes = 512 * 1024;
+    const sha256 = 'a'.repeat(64);
+    const answer = (totalBytes: number, length = chunkBytes) => ({ totalBytes, sha256, chunk: new Uint8Array(length), nextOffset: 0 });
+    expect(addChunk(startDownload(), answer(chunkBytes)).kind).toBe('done');
+    expect(addChunk(startDownload(), answer(chunkBytes + 1, chunkBytes + 1))).toEqual({ kind: 'fault', fault: 'broken' });
+    expect(addChunk(startDownload(), answer(chunkBytes * 2048 + 1))).toEqual({ kind: 'fault', fault: 'broken' });
+  });
+
   it('names the file after the project and the record', () => {
     const sha = 'a'.repeat(64);
     expect(downloadName('github.com/acme/app', sha)).toBe('github.com-acme-app-board-aaaaaaaaaaaa.bin');

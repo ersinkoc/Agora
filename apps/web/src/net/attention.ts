@@ -4,6 +4,7 @@
 // notification, and never an answer that a stray click or key can give.
 import { decidableInline } from './fleet';
 import type { AttentionItem } from './fleet';
+import { hasHidden } from './hidden';
 import { visible } from './view';
 
 // How the window gets the person's attention. `modal`: a card over the window for a request that can be answered or reviewed; `banner`:
@@ -115,7 +116,7 @@ export const NAME_MAX = 24;
 export function plainName(s: string | undefined): string | undefined {
   const v = (s ?? '').replace(/\s+/g, ' ').trim();
   const length = Array.from(v).length;
-  return length > 0 && length <= NAME_MAX && /^[\p{L}\p{N} ._@·-]+$/u.test(v) ? v : undefined;
+  return length > 0 && length <= NAME_MAX && !hasHidden(v) && /^[\p{L}\p{N} ._@·-]+$/u.test(v) ? v : undefined;
 }
 export function notifyText(items: readonly AttentionItem[], how: NotifyMode): NotifyText {
   const tag = 'agora-needs-you'; // one at a time: a newer one replaces the older

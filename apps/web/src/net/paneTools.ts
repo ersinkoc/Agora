@@ -104,7 +104,13 @@ export function filterEntries(items: readonly FileItem[], query: string): FileIt
   return q ? items.filter((i) => i.name.toLowerCase().includes(q)) : [...items];
 }
 
-export const parentOf = (path: string): string => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+export function parentOf(path: string): string {
+  const sep = path.includes('\\') && !path.includes('/') ? '\\' : '/';
+  const at = path.lastIndexOf(sep);
+  if (at <= 0) return '';
+  // `C:\Users`: the parent is the drive root, `C:\`, not the drive-relative `C:`.
+  return sep === '\\' && at === 2 && path[1] === ':' ? path.slice(0, 3) : path.slice(0, at);
+}
 
 // A folder's path for a narrow row, in two parts: what leads to the folder, which gives way first (it ends in an ellipsis), and the
 // folder's own name with its separator, which stays in view (`/home/someone/Co…/login-fix`) at any width. The row's tooltip has it whole.

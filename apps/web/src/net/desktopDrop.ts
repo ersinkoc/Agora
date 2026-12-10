@@ -9,6 +9,7 @@
 // - anywhere else nothing happens.
 // A browser gets nothing new: nothing calls the function there, and it is only installed inside the desktop app.
 import { inDesktopApp } from './desktopNotify';
+import { hasHidden } from './hidden';
 
 export interface DropEvent {
   paths: string[];
@@ -74,7 +75,7 @@ const WINDOWS_REFUSED = /["%!$`\u2018-\u201e]/;
 
 // One path quoted for the pane's shell, or undefined when it cannot be pasted safely.
 export function quotePath(path: string, windows: boolean): string | undefined {
-  if (!path || CONTROL.test(path)) return undefined;
+  if (!path || CONTROL.test(path) || hasHidden(path)) return undefined;
   if (windows) {
     if (WINDOWS_REFUSED.test(path)) return undefined;
     if (WINDOWS_PLAIN.test(path)) return path;
