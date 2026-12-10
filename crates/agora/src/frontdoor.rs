@@ -1632,6 +1632,55 @@ fn hub_record_stranded_line(say: &Say, data: &std::path::Path) -> Option<String>
 }
 
 /// `agora status`'s line about the hub record this machine keeps (ADR-0086 step 2), or nothing without one.
+/// ADR-0086 Amendment E (t-3558 S1): the hub's watch of the lease it would keep, from `<hub dir>/lease-observed`; `None` with fewer
+/// than three machines, or without the file.
+fn takeover_watch_line(say: &Say, hub_dir: &std::path::Path, now_ms: u64) -> Option<String> {
+    let text = std::fs::read_to_string(hub_dir.join(agora_hub::lease_watch::FILE)).ok()?;
+    takeover_watch_text(
+        say,
+        &agora_hub::lease_watch::Observed::parse(&text)?,
+        now_ms,
+    )
+}
+
+fn takeover_watch_text(
+    say: &Say,
+    o: &agora_hub::lease_watch::Observed,
+    now_ms: u64,
+) -> Option<String> {
+    if !o.applies {
+        return None;
+    }
+    let n = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+    let minutes = n(now_ms.saturating_sub(o.since_ms) / 60_000);
+    let (machines, heard) = (n(o.machines), n(o.heard));
+    Some(if o.lapses == 0 {
+        say.text(
+            key!("status-hub-takeover-watch-none"),
+            &[
+                ("machines", machines.into()),
+                ("minutes", minutes.into()),
+                ("heard", heard.into()),
+            ],
+        )
+    } else {
+        say.text(
+            key!("status-hub-takeover-watch"),
+            &[
+                ("machines", machines.into()),
+                ("lapses", n(o.lapses).into()),
+                ("minutes", minutes.into()),
+                ("longest", n(o.longest_lapse_ms / 1000).into()),
+                (
+                    "ago",
+                    n(now_ms.saturating_sub(o.last_lapse_ms) / 60_000).into(),
+                ),
+                ("heard", heard.into()),
+            ],
+        )
+    })
+}
+
 fn hub_record_line(say: &Say, data: &std::path::Path) -> Option<String> {
     let r = agora_node::hub_record::read(data)?;
     Some(say.text(
@@ -1743,14 +1792,23 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
             (None, false) => say.out(key!("status-stopped"), &[("role", label)]),
         }
         match role {
-            Role::Hub => detail(
-                say,
-                key!("status-hub"),
-                &[
-                    ("addr", m.hub_listen.clone().into()),
-                    ("dir", m.hub_dir.display().to_string().into()),
-                ],
-            ),
+            Role::Hub => {
+                detail(
+                    say,
+                    key!("status-hub"),
+                    &[
+                        ("addr", m.hub_listen.clone().into()),
+                        ("dir", m.hub_dir.display().to_string().into()),
+                    ],
+                );
+                // ADR-0086 Amendment E (t-3558 S1): what automatic takeover would have done, while it is off; only with three
+                // machines or more, and only from a running hub's file.
+                if let Some(line) = held.as_ref().and_then(|_| {
+                    takeover_watch_line(say, &m.hub_dir, agora_node::grants::now_ms())
+                }) {
+                    detail_text(&line);
+                }
+            }
             Role::Node => {
                 let link = crate::hubcli::link_dir();
                 let read = |n: &str| {
@@ -1817,6 +1875,16 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                     held.is_some(),
                     agora_node::grants::now_ms(),
                 ));
+                // ADR-0086 Amendment E (t-3558 S1): how often the hub went silent for 90 s or more, only while the standby runs.
+                if let Some(line) = held.as_ref().and_then(|_| {
+                    crate::standbyrun::silences_line(
+                        say,
+                        &crate::standbyrun::standby_dir(),
+                        agora_node::grants::now_ms(),
+                    )
+                }) {
+                    detail_text(&line);
+                }
             }
         }
         for line in crate::supervise::status_lines(say, &h, role, held.is_some(), answers) {
@@ -2026,6 +2094,68 @@ mod tests {
 
     fn say() -> Say {
         Say(Catalog::for_locale("en"))
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S1): the hub's watch says what automatic takeover would have done, never that the hub paused, and
+    /// nothing with fewer than three machines.
+    #[test]
+    fn the_takeover_watch_line_says_would_and_only_with_three_machines() {
+        use agora_hub::lease_watch::Observed;
+        const NOW: u64 = 1_800_000_000_000;
+        let calm = Observed {
+            since_ms: NOW - 30 * 60_000,
+            applies: true,
+            machines: 3,
+            heard: 3,
+            would_serve: true,
+            ..Observed::default()
+        };
+        let line = takeover_watch_text(&say(), &calm, NOW).unwrap();
+        assert!(
+            line.contains("would not have paused in the last 30 min"),
+            "{line}"
+        );
+        assert!(line.contains("it hears 3 of 3 now"), "{line}");
+        let once = Observed {
+            lapses: 1,
+            last_lapse_ms: NOW - 5 * 60_000,
+            longest_lapse_ms: 75_000,
+            heard: 2,
+            ..calm.clone()
+        };
+        let line = takeover_watch_text(&say(), &once, NOW).unwrap();
+        assert!(
+            line.contains("would have paused once in the last 30 min"),
+            "{line}"
+        );
+        assert!(
+            line.contains("the longest for 75 s, the last 5 min ago"),
+            "{line}"
+        );
+        let twice = Observed {
+            lapses: 2,
+            ..once.clone()
+        };
+        let line = takeover_watch_text(&say(), &twice, NOW).unwrap();
+        assert!(line.contains("would have paused 2 times"), "{line}");
+        let tr = takeover_watch_text(&Say(Catalog::for_locale("tr")), &twice, NOW).unwrap();
+        assert!(tr.contains("2 kez") && tr.contains("duraklardı"), "{tr}");
+        let two = Observed {
+            applies: false,
+            machines: 0,
+            ..once
+        };
+        assert_eq!(takeover_watch_text(&say(), &two, NOW), None);
+        // From the file, which a hub not running never shows (the caller asks only while it holds its lock).
+        let dir = std::env::temp_dir().join(format!("agora-takeover-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(agora_hub::lease_watch::FILE), twice.render()).unwrap();
+        assert!(takeover_watch_line(&say(), &dir, NOW)
+            .unwrap()
+            .contains("2 times"));
+        std::fs::write(dir.join(agora_hub::lease_watch::FILE), "garbage").unwrap();
+        assert_eq!(takeover_watch_line(&say(), &dir, NOW), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// ADR-0086 step 2: `agora status` names the hub record the machine keeps, and says nothing without one (or for a file that is not

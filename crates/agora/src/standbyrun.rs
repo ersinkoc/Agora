@@ -15,6 +15,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agora_hub::standby_client::{self, Ended, FollowError};
@@ -221,6 +223,45 @@ impl Files {
 
 fn seconds_since(at_ms: u64, now_ms: u64) -> i64 {
     i64::try_from(now_ms.saturating_sub(at_ms) / 1000).unwrap_or(i64::MAX)
+}
+
+/// ADR-0086 Amendment E (t-3558 S1): the standby's watch of its hub's silences in `agora status`, from `<standby dir>/silence-observed`;
+/// `None` without the file.
+pub fn silences_line(say: &Say, dir: &Path, now_ms: u64) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join(agora_hub::lease_watch::SILENCE_FILE)).ok()?;
+    Some(silences_text(
+        say,
+        &agora_hub::lease_watch::Silences::parse(&text)?,
+        now_ms,
+    ))
+}
+
+fn silences_text(say: &Say, s: &agora_hub::lease_watch::Silences, now_ms: u64) -> String {
+    let n = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+    let minutes = n(now_ms.saturating_sub(s.since_ms) / 60_000);
+    if s.count == 0 {
+        return say.text(
+            key!("status-standby-silences-none"),
+            &[("minutes", minutes.into())],
+        );
+    }
+    let common = [
+        ("count", n(s.count).into()),
+        ("minutes", minutes.into()),
+        ("longest", n(s.longest_ms / 1000).into()),
+    ];
+    if s.ongoing {
+        let mut args = common.to_vec();
+        args.push(("seconds", seconds_since(s.last_start_ms, now_ms).into()));
+        say.text(key!("status-standby-silences-ongoing"), &args)
+    } else {
+        let mut args = common.to_vec();
+        args.push((
+            "ago",
+            n(now_ms.saturating_sub(s.last_end_ms) / 60_000).into(),
+        ));
+        say.text(key!("status-standby-silences"), &args)
+    }
 }
 
 /// The standby's line in `agora status`, from its files. Its words come from the hub only as a code (`detail`), cleaned of anything
@@ -929,6 +970,44 @@ pub fn run(say: &Say, o: &Opts) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// [`follow_forever`]'s mark for "no frame from the hub yet".
+const NOT_HEARD: u64 = u64::MAX;
+
+/// Monotonic ms since `base`, never [`NOT_HEARD`].
+fn mono_ms(base: Instant) -> u64 {
+    u64::try_from(base.elapsed().as_millis()).map_or(NOT_HEARD - 1, |ms| ms.min(NOT_HEARD - 1))
+}
+
+/// A task that ends with the value holding it.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// ADR-0086 Amendment E (t-3558 S1): every few seconds, how long the hub has been silent; each silence of 90 s or more is counted in
+/// `<standby dir>/silence-observed` (`agora status` says it). Observe only: nothing is asked or changed.
+async fn watch_silences(dir: PathBuf, base: Instant, heard_at: Arc<AtomicU64>) {
+    use agora_hub::lease_watch::{SilenceWatch, SILENCE_FILE, TICK_MS};
+    let mut watch = SilenceWatch::new(mono_ms(base), now_ms());
+    loop {
+        let at = heard_at.load(Ordering::Relaxed);
+        let heard = (at != NOT_HEARD).then_some(at);
+        if watch.look(heard, mono_ms(base), now_ms())
+            && agora_platform::write_private(
+                &dir.join(SILENCE_FILE),
+                watch.silences().render().as_bytes(),
+            )
+            .is_err()
+        {
+            watch.unwritten();
+        }
+        tokio::time::sleep(Duration::from_millis(TICK_MS)).await;
+    }
+}
+
 async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path) {
     let replace: fn() -> Box<standby_copy::Replace> =
         || Box::new(|from: &Path, to: &Path| agora_platform::rename_replace_durable(from, to));
@@ -938,6 +1017,15 @@ async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path) {
     // A fence mark that could not be written: until it is, the standby dials no hub and says `copy_unwritable`, so no later word
     // (`connecting`, `down`) makes the copy look promotable.
     let mut unfenced: Option<String> = None;
+    // ADR-0086 Amendment E (t-3558 S1): when the hub last sent a frame, in monotonic ms from `base` (`NOT_HEARD` before the first), for
+    // the watch of its silences, which only writes them down.
+    let base = Instant::now();
+    let heard_at = Arc::new(AtomicU64::new(NOT_HEARD));
+    let _watch = AbortOnDrop(tokio::spawn(watch_silences(
+        dir.to_path_buf(),
+        base,
+        Arc::clone(&heard_at),
+    )));
     loop {
         if agora_platform::stop_requested() {
             return;
@@ -1021,8 +1109,16 @@ async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path) {
             );
         };
         let session = Instant::now();
+        let stamp = Arc::clone(&heard_at);
+        let mut on_heard = move || stamp.store(mono_ms(base), Ordering::Relaxed);
         let ended = tokio::select! {
-            r = standby_client::follow(&mut conn, &mut copy, standby_client::Timing::default(), &mut on_ack) => r,
+            r = standby_client::follow_heard(
+                &mut conn,
+                &mut copy,
+                standby_client::Timing::default(),
+                &mut on_ack,
+                &mut on_heard,
+            ) => r,
             () = stopped() => return,
         };
         let group = copy.group().unwrap_or_default();
@@ -1176,6 +1272,53 @@ mod tests {
 
     fn say(lang: &str) -> Say {
         Say(agora_i18n::Catalog::for_locale(lang))
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S1): the standby's watch of its hub's silences in `agora status`.
+    #[test]
+    fn the_silences_line_counts_and_says_an_ongoing_one() {
+        use agora_hub::lease_watch::Silences;
+        const NOW: u64 = 1_800_000_000_000;
+        let none = Silences {
+            since_ms: NOW - 60 * 60_000,
+            ..Silences::default()
+        };
+        let line = silences_text(&say("en"), &none, NOW);
+        assert!(line.contains("none in the last 60 min"), "{line}");
+        let ended = Silences {
+            count: 2,
+            last_start_ms: NOW - 20 * 60_000,
+            last_end_ms: NOW - 18 * 60_000,
+            longest_ms: 140_000,
+            ..none.clone()
+        };
+        let line = silences_text(&say("en"), &ended, NOW);
+        assert!(
+            line.contains(": 2 in the last 60 min (the longest 140 s, the last ended 18 min ago)"),
+            "{line}"
+        );
+        let ongoing = Silences {
+            ongoing: true,
+            last_start_ms: NOW - 95_000,
+            last_end_ms: 0,
+            ..ended.clone()
+        };
+        let line = silences_text(&say("en"), &ongoing, NOW);
+        assert!(line.contains("one has gone on for 95 s now"), "{line}");
+        let tr = silences_text(&say("tr"), &ongoing, NOW);
+        assert!(tr.contains("95 sn'dir sürüyor"), "{tr}");
+        let dir = std::env::temp_dir().join(format!("agora-silences-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(silences_line(&say("en"), &dir, NOW), None);
+        std::fs::write(
+            dir.join(agora_hub::lease_watch::SILENCE_FILE),
+            ended.render(),
+        )
+        .unwrap();
+        assert!(silences_line(&say("en"), &dir, NOW)
+            .unwrap()
+            .contains("18 min ago"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// `agora status`'s standby line, from its files only, for each state it can be in; the hub's code is cleaned before it is shown.

@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agora_core::auto_takeover::{HubLease, LeaseChange, TakeoverMember, TakeoverPart, MIN_MEMBERS};
+use agora_core::auto_takeover::{
+    HubLease, LeaseChange, TakeoverMember, TakeoverPart, HUB_SILENCE_MS, MIN_MEMBERS,
+};
 use agora_core::ids::NodeId;
 
 use crate::hub::Hub;
@@ -88,14 +90,7 @@ impl Observed {
 
     /// The file read back; `None` for another version or a file that is not one (a missing key reads as 0).
     pub fn parse(text: &str) -> Option<Self> {
-        let mut values: HashMap<&str, u64> = HashMap::new();
-        for line in text.lines() {
-            let (k, v) = line.split_once('=')?;
-            values.insert(k, v.parse().ok()?);
-        }
-        if values.get("version") != Some(&VERSION) {
-            return None;
-        }
+        let values = key_values(text)?;
         let n = |k: &str| values.get(k).copied().unwrap_or(0);
         Some(Self {
             since_ms: n("since_ms"),
@@ -263,6 +258,152 @@ pub fn look(hub: &Hub, observer: &mut Observer, base: Instant, now_wall_ms: u64)
         .map(|(node, at)| (node, mono(at)))
         .collect();
     observer.look(&members, &heard, mono(now), now_wall_ms)
+}
+
+/// The standby's file, in its standby folder.
+pub const SILENCE_FILE: &str = "silence-observed";
+
+/// What a standby watched: how often its hub went silent for [`HUB_SILENCE_MS`] or more, as the file holds it. A standby that may
+/// ask for votes after that silence (Amendment E) would have asked this often.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Silences {
+    /// When the watch began (this standby run), wall ms.
+    pub since_ms: u64,
+    /// When the file was written, wall ms.
+    pub updated_ms: u64,
+    /// The silences of [`HUB_SILENCE_MS`] or more since `since_ms`.
+    pub count: u64,
+    /// The last one began then (wall ms: the hub's last frame before it, or the run's start); 0 for none.
+    pub last_start_ms: u64,
+    /// The last one ended then (wall ms, a frame came again); 0 while it goes on or for none.
+    pub last_end_ms: u64,
+    /// The longest one (monotonic ms; an ongoing one counts up to the last look).
+    pub longest_ms: u64,
+    /// One goes on now.
+    pub ongoing: bool,
+}
+
+impl Silences {
+    /// The file's text: one `key=value` per line.
+    pub fn render(&self) -> String {
+        [
+            ("version", VERSION),
+            ("since_ms", self.since_ms),
+            ("updated_ms", self.updated_ms),
+            ("count", self.count),
+            ("last_start_ms", self.last_start_ms),
+            ("last_end_ms", self.last_end_ms),
+            ("longest_ms", self.longest_ms),
+            ("ongoing", u64::from(self.ongoing)),
+        ]
+        .iter()
+        .map(|(k, v)| format!("{k}={v}\n"))
+        .collect()
+    }
+
+    /// The file read back; `None` for another version or a file that is not one (a missing key reads as 0).
+    pub fn parse(text: &str) -> Option<Self> {
+        let values = key_values(text)?;
+        let n = |k: &str| values.get(k).copied().unwrap_or(0);
+        Some(Self {
+            since_ms: n("since_ms"),
+            updated_ms: n("updated_ms"),
+            count: n("count"),
+            last_start_ms: n("last_start_ms"),
+            last_end_ms: n("last_end_ms"),
+            longest_ms: n("longest_ms"),
+            ongoing: n("ongoing") == 1,
+        })
+    }
+}
+
+/// A standby's watch of its hub's silences: plain data, fed the time and when the hub last sent a frame.
+#[derive(Debug, Clone)]
+pub struct SilenceWatch {
+    seen: Silences,
+    /// The monotonic ms the watch began: a silence counts from it until the first frame.
+    start_mono_ms: u64,
+    /// An ongoing silence counts from this monotonic ms (the last frame before it, or the start).
+    silent_from: Option<u64>,
+    ended_longest_ms: u64,
+    written_ms: Option<u64>,
+}
+
+impl SilenceWatch {
+    pub fn new(now_mono_ms: u64, now_wall_ms: u64) -> Self {
+        Self {
+            seen: Silences {
+                since_ms: now_wall_ms,
+                ..Silences::default()
+            },
+            start_mono_ms: now_mono_ms,
+            silent_from: None,
+            ended_longest_ms: 0,
+            written_ms: None,
+        }
+    }
+
+    /// One look. `heard_mono_ms`: when the hub last sent a frame on this standby's replication connection (monotonic), `None` before
+    /// the first. Returns whether the file is due now: something changed, or [`WRITE_EVERY_MS`] passed.
+    pub fn look(&mut self, heard_mono_ms: Option<u64>, now_mono_ms: u64, now_wall_ms: u64) -> bool {
+        let before = self.seen.clone();
+        let last = heard_mono_ms
+            .unwrap_or(self.start_mono_ms)
+            .max(self.start_mono_ms);
+        let silent_ms = now_mono_ms.saturating_sub(last);
+        // Heard again since the silence began: it ended at that frame.
+        if let Some(from) = self.silent_from.filter(|&from| last > from) {
+            self.ended_longest_ms = self.ended_longest_ms.max(last - from);
+            self.seen.last_end_ms = now_wall_ms.saturating_sub(silent_ms);
+            self.seen.ongoing = false;
+            self.silent_from = None;
+        }
+        // Silent for 90 s or more since the last frame (or the start): a silence began then.
+        if self.silent_from.is_none() && silent_ms >= HUB_SILENCE_MS {
+            self.silent_from = Some(last);
+            self.seen.count += 1;
+            self.seen.last_start_ms = now_wall_ms.saturating_sub(silent_ms);
+            self.seen.last_end_ms = 0;
+            self.seen.ongoing = true;
+        }
+        let ongoing = self
+            .silent_from
+            .map_or(0, |from| now_mono_ms.saturating_sub(from));
+        self.seen.longest_ms = self.ended_longest_ms.max(ongoing);
+        let changed = Silences {
+            longest_ms: before.longest_ms,
+            ..self.seen.clone()
+        } != before;
+        let due = changed
+            || self
+                .written_ms
+                .is_none_or(|w| now_wall_ms.saturating_sub(w) >= WRITE_EVERY_MS);
+        if due {
+            self.written_ms = Some(now_wall_ms);
+            self.seen.updated_ms = now_wall_ms;
+        }
+        due
+    }
+
+    /// The file is due again at the next look (the last write failed).
+    pub fn unwritten(&mut self) {
+        self.written_ms = None;
+    }
+
+    /// What the file holds after the last look.
+    pub fn silences(&self) -> &Silences {
+        &self.seen
+    }
+}
+
+/// `key=value` lines with this file format's version; `None` for anything else.
+fn key_values(text: &str) -> Option<HashMap<&str, u64>> {
+    let mut values: HashMap<&str, u64> = HashMap::new();
+    for line in text.lines() {
+        let (k, v) = line.split_once('=')?;
+        values.insert(k, v.parse().ok()?);
+    }
+    (values.get("version") == Some(&VERSION)).then_some(values)
 }
 
 /// How the file is written: the caller's private, atomic write (`agora_platform::write_private`; this crate has no platform code).
@@ -441,5 +582,62 @@ mod tests {
         );
         assert_eq!(Observed::parse("version=2\n"), None);
         assert_eq!(Observed::parse("garbage"), None);
+    }
+
+    #[test]
+    fn a_standby_counts_each_silence_of_90_s_once_and_its_length() {
+        let mut w = SilenceWatch::new(0, WALL);
+        assert!(w.look(None, 0, WALL), "the first look writes");
+        // No frame yet: the silence counts from the start.
+        w.look(None, 89 * S, WALL + 89 * S);
+        assert_eq!(w.silences().count, 0);
+        assert!(w.look(None, 90 * S, WALL + 90 * S));
+        let seen = w.silences().clone();
+        assert!(seen.ongoing);
+        assert_eq!(
+            (seen.count, seen.last_start_ms, seen.longest_ms),
+            (1, WALL, 90 * S)
+        );
+        // Still silent: no second count, the length grows.
+        w.look(None, 120 * S, WALL + 120 * S);
+        assert_eq!((w.silences().count, w.silences().longest_ms), (1, 120 * S));
+        // A frame at 130 s: it ended there, after 130 s.
+        assert!(w.look(Some(130 * S), 131 * S, WALL + 131 * S));
+        let seen = w.silences().clone();
+        assert!(!seen.ongoing);
+        assert_eq!(
+            (seen.count, seen.longest_ms, seen.last_end_ms),
+            (1, 130 * S, WALL + 130 * S)
+        );
+        // Frames every few seconds: nothing.
+        w.look(Some(200 * S), 205 * S, WALL + 205 * S);
+        assert_eq!(w.silences().count, 1);
+        // Silent again from 200 s: a second one at 290 s, shorter than the first.
+        w.look(Some(200 * S), 290 * S, WALL + 290 * S);
+        let seen = w.silences().clone();
+        assert_eq!(
+            (seen.count, seen.last_start_ms, seen.longest_ms),
+            (2, WALL + 200 * S, 130 * S)
+        );
+        let text = seen.render();
+        assert_eq!(Silences::parse(&text), Some(seen));
+        assert_eq!(
+            text.lines().count(),
+            8,
+            "a fixed set of lines, never a list"
+        );
+    }
+
+    #[test]
+    fn a_frame_that_ends_a_silence_may_start_the_next_one() {
+        let mut w = SilenceWatch::new(0, WALL);
+        w.look(None, 100 * S, WALL + 100 * S);
+        assert_eq!(w.silences().count, 1);
+        // One frame at 101 s, then nothing until 200 s: the first ended, the second began at that frame.
+        w.look(Some(101 * S), 200 * S, WALL + 200 * S);
+        let seen = w.silences();
+        assert!(seen.ongoing);
+        assert_eq!((seen.count, seen.last_start_ms), (2, WALL + 101 * S));
+        assert_eq!(seen.longest_ms, 101 * S);
     }
 }

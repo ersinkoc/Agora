@@ -911,6 +911,15 @@ status-standby-diverged = Yedek kopya: { $seconds } sn önce Agora'nın gönderd
 status-standby-copy-broken = Yedek kopya: { $seconds } sn önce { $dir } içinde okunamadı ya da yazılamadı.
 status-stopped = { $role } çalışmıyor
 status-hub = dinlediği adres { $addr }; veri klasörü { $dir }
+# ADR-0086 Amendment E (t-3558 S1): otomatik devir yalnızca izleniyor, hiçbir şey yapılmıyor. Hep "olurdu": hiçbir şey duraklamadı.
+status-hub-takeover-watch-none = Otomatik devir kapalı. Bu { $machines } makineyle açık olsaydı Agora'nız son { $minutes } dakikada hiç duraklamazdı; şu an { $machines } makineden { $heard } tanesini duyuyor.
+status-hub-takeover-watch = Otomatik devir kapalı. Bu { $machines } makineyle açık olsaydı Agora'nız son { $minutes } dakikada { $lapses ->
+    [one] bir kez
+   *[other] { $lapses } kez
+    } duraklardı (en uzunu { $longest } sn, sonuncusu { $ago } dakika önce); şu an { $machines } makineden { $heard } tanesini duyuyor.
+status-standby-silences-none = Agora'nızdan 90 sn ya da daha uzun sessizlik: son { $minutes } dakikada hiç yok.
+status-standby-silences = Agora'nızdan 90 sn ya da daha uzun sessizlik: son { $minutes } dakikada { $count } (en uzunu { $longest } sn, sonuncusu { $ago } dakika önce bitti).
+status-standby-silences-ongoing = Agora'nızdan 90 sn ya da daha uzun sessizlik: son { $minutes } dakikada { $count } (en uzunu { $longest } sn); biri { $seconds } sn'dir sürüyor.
 status-node-linked = { $hub } adresine { $id } olarak bağlı
 status-node-not-linked = bir Agora'ya bağlı değil
 status-node-connecting = { $hub } adresine henüz bağlı değil: yerel hizmet başladı ve bağlanmayı deniyor

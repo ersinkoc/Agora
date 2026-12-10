@@ -163,6 +163,12 @@ Each gap below needs new protocol messages (schema, the maintainer's OK), and G1
   counts again after a suspend (the wall clock running 10 s or more ahead of the monotonic one). It writes `<hub dir>/lease-observed`
   on each change and at least each minute: counters and the last lapse only, never a list. It refuses nothing and records no event
   or audit row.
+
+  **The standby's half and the status lines are built too.** A standby stamps each frame its hub sends
+  (`standby_client::follow_heard`). Every 5 s it counts each silence of 90 s or more once, from the last frame or from the run's
+  start, and writes `<standby dir>/silence-observed`: the count, the longest silence, the last one's start and end, and whether one
+  is going on. `agora status` shows, under a running hub and only with three machines or more, what automatic takeover would have
+  done ("would have paused", never "paused"), and under a running standby, its silences.
 - **S2, schema (one step, maintainer's OK).** The grant (G1 a), the record's candidate list (G2 a), the vote request and answer (G3 ii),
   `hub.lease_lapsed`, and the capability `hub.auto_takeover.v1`. Golden fixtures, `scripts/check-schema.sh`, and the web suite.
 - **S3, the grant end to end.** The owner's card and `agora hub standby allow --auto`. The hub keeps it as an event. The candidate keeps

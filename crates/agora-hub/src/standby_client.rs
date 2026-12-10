@@ -120,6 +120,21 @@ pub async fn follow<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    follow_heard(conn, copy, timing, acked, &mut || {}).await
+}
+
+/// [`follow`], and `heard` is told each frame the hub sends (ADR-0086 Amendment E, t-3558 S1: the standby watches its hub's silences
+/// on its monotonic clock, [`crate::lease_watch::SilenceWatch`]).
+pub async fn follow_heard<S>(
+    conn: &mut Conn<S>,
+    copy: &mut Copy,
+    timing: Timing,
+    acked: &mut (dyn FnMut(&v1::ReplicaAck) + Send),
+    heard: &mut (dyn FnMut() + Send),
+) -> Result<Ended, FollowError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let hello = v1::Hello {
         role: v1::Role::Standby as i32,
         protocol_generations: vec![GENERATION],
@@ -135,6 +150,7 @@ where
         None => return Ok(Ended::Silent),
         Some(Next::Ended(e)) => return Ok(e),
         Some(Next::Frame(f)) if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::WELCOME) => {
+            heard();
             v1::Welcome::decode(f.payload.as_slice()).unwrap_or_default()
         }
         Some(Next::Frame(_)) => return Ok(Ended::Closed),
@@ -171,6 +187,7 @@ where
             }
         };
         pinged = None;
+        heard();
         let committed = match (f.stream_id, f.kind) {
             (STREAM_CONTROL, kinds::PONG) => false,
             (STREAM_CONTROL, kinds::PING) => {

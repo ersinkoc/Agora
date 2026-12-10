@@ -945,6 +945,15 @@ status-standby-diverged = Standby copy: it did not take what your Agora sent { $
 status-standby-copy-broken = Standby copy: it could not be read or written { $seconds } s ago, in { $dir }.
 status-stopped = The { $role } is not running
 status-hub = listens on { $addr }; data folder { $dir }
+# ADR-0086 Amendment E (t-3558 S1): automatic takeover is only watched, never acted on. "Would have" throughout: nothing paused.
+status-hub-takeover-watch-none = Automatic takeover is off. Had it been on with these { $machines } machines, your Agora would not have paused in the last { $minutes } min; it hears { $heard } of { $machines } now.
+status-hub-takeover-watch = Automatic takeover is off. Had it been on with these { $machines } machines, your Agora would have paused { $lapses ->
+    [one] once
+   *[other] { $lapses } times
+    } in the last { $minutes } min (the longest for { $longest } s, the last { $ago } min ago); it hears { $heard } of { $machines } now.
+status-standby-silences-none = Silences of 90 s or more from your Agora: none in the last { $minutes } min.
+status-standby-silences = Silences of 90 s or more from your Agora: { $count } in the last { $minutes } min (the longest { $longest } s, the last ended { $ago } min ago).
+status-standby-silences-ongoing = Silences of 90 s or more from your Agora: { $count } in the last { $minutes } min (the longest { $longest } s); one has gone on for { $seconds } s now.
 status-node-linked = connected to { $hub } as { $id }
 status-node-not-linked = not connected to an Agora
 status-node-connecting = not connected to { $hub } yet: the local service started and is still trying
