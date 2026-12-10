@@ -159,13 +159,9 @@ helper-grant-any-kind = agents of any kind
 helper-grant-held-line = { $from } may start up to { $count } { $kind } here at a time without asking ({ $n } free) in
 helper-grant-from = { $agent } on { $machine }
 helper-grants-failed = Could not read or change the helper permissions.
-device-title = This device
 device-name = Device name
-device-key = Device key
 device-link = Settings
 device-fingerprint = Fingerprint
-device-trusted-here = trusts this browser
-device-not-trusted-here = does not trust this browser yet
 device-add-title = Add this browser: approve it on another device of yours
 device-add-intro = If one of your machines already trusts another device of yours (a browser or the terminal client), that device can approve this one. It sees a card with this browser's fingerprint, { $fingerprint }: check it is the same.
 device-ask = Ask another device to approve
@@ -2992,7 +2988,6 @@ pane-more-chips = { $count ->
    *[other] { $count } more details about this agent
 }
 pane-more-chips-short = +{ $count }
-pane-open-beside = Open beside
 pane-open-beside-named = Open the changes of { $name } beside
 pane-open-changes = Open the changes in a pane
 pane-switch-folder = Show another folder

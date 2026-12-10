@@ -69,20 +69,35 @@ try {
   await page.keyboard.press('Escape');
 
   const screenshots = process.env.AGORA_SCREENSHOTS;
-  const shoot = async name => {
+  // What each shot waits for after its reload: the phone's frame with the agent in its list, the shell's Home place (named `home`, in
+  // the language shown) with its agent card, or the old frame's terminal. The shell never draws a terminal on Home, and a reload opens
+  // the place the window last showed (Settings, after the other tab's #/device above), so each shot goes to Home itself.
+  const homeReady = async home => {
+    const shellNow = await shellShown(page);
+    if (await page.locator('.phone').count()) {
+      await page.locator('.phone').getByText(/^shell · /).first().waitFor();
+    } else if (shellNow) {
+      await goPlace(page, home);
+      await page.waitForFunction(({ sel, want }) => document.querySelector(sel)?.textContent === want, { sel: heading, want: home });
+      await page.locator('main').getByText(/^shell · /).first().waitFor();
+    } else {
+      await page.locator('.xterm').first().waitFor();
+    }
+  };
+  const shoot = async (name, home) => {
     if (!screenshots) return;
     mkdirSync(screenshots, { recursive: true });
     for (const theme of ['dark', 'light']) {
-      // Mount xterm with this theme too; changing only the page's tokens leaves its existing canvas unchanged.
+      // A reload mounts every part, a terminal's canvas included, with this theme; changing only the page's tokens would leave it as it was.
       await page.emulateMedia({ colorScheme: theme });
       await page.reload();
-      await page.locator('.xterm').first().waitFor();
+      await homeReady(home);
       await page.screenshot({ path: join(screenshots, `${name}-${theme}.png`), fullPage: true, animations: 'disabled' });
     }
   };
-  await shoot('home-tr-desktop');
+  await shoot('home-tr-desktop', 'Ana sayfa');
   await page.setViewportSize({ width: 390, height: 844 });
-  await shoot('home-tr-phone');
+  await shoot('home-tr-phone', 'Ana sayfa');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Home must fit on a phone');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
@@ -112,7 +127,7 @@ try {
   }
   // Home is drawn: until then the first h1 is still the agent's name, which the timing below would wait on for ever (macOS).
   await page.waitForFunction((sel) => document.querySelector(sel)?.textContent === 'Home', heading);
-  await shoot('home-en-desktop');
+  await shoot('home-en-desktop', 'Home');
   await choose('system');
   assert.equal(await page.evaluate(() => localStorage.getItem('ui.language')), null);
   assert.equal(await page.locator('html').getAttribute('lang'), 'en');

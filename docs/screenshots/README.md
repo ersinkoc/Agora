@@ -172,13 +172,14 @@ block of full-block characters drawn by the page, at row height 1.1 and 1.0, and
 ![](terminal-fidelity/blocks-page-1.1.png) ![](terminal-fidelity/blocks-page-1.png) ![](terminal-fidelity/blocks-gpu-1.png)
 
 ## Needs you, loudly
-The card for a plain request (Allow, Deny, Later), the card for one that is only reviewed, the banner after Later, and the settings in This device
-(`needs-you-modal/`, `scripts/screenshots-needs-you-modal.mjs`):
+As the window shell draws it, from the demo window: Home's card for the first request (Review, Deny), the Needs you place with that
+request open (Allow, Deny), and Settings > Notifications (`needs-you-modal/`, `scripts/screenshots-needs-you-modal.mjs`; with `REVIEW=1`
+the script takes Home's card for a request that is only reviewed instead, as `card-review-*`). The floating card and the banner after
+Later are quiet on the shell's places; the gallery draws them, and the visual check covers them.
 
 ![](needs-you-modal/card-answer-dark.png) ![](needs-you-modal/card-answer-light.png)
-![](needs-you-modal/card-review-dark.png) ![](needs-you-modal/card-review-light.png)
-![](needs-you-modal/banner-dark.png) ![](needs-you-modal/banner-light.png)
-![](needs-you-modal/this-device-dark.png) ![](needs-you-modal/this-device-light.png)
+![](needs-you-modal/needs-you-dark.png) ![](needs-you-modal/needs-you-light.png)
+![](needs-you-modal/settings-notifications-dark.png) ![](needs-you-modal/settings-notifications-light.png)
 
 ## Home, terminal and command palette
 
