@@ -610,6 +610,9 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::AgentPackageList(_) => "agent.package_list",
         Cmd::AgentInstallPlan(_) => "agent.install_plan",
         Cmd::AgentInstall(_) => "agent.install",
+        // ADR-0166: answered once the node runs a kind's own updater (t-5518 step 2).
+        Cmd::AgentSelfUpdatePlan(_) => "agent.self_update_plan",
+        Cmd::AgentSelfUpdate(_) => "agent.self_update",
         // t-606: answered once the node keeps pending sign-ins (the node step).
         Cmd::AgentSignIn(_) => "agent.sign_in",
         // ADR-0019 Amendment A (t-601): answered once the node and hub steps are built.

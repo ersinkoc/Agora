@@ -1,0 +1,9 @@
+{
+  "requestId": "self-update-2",
+  "targetNode": "blackview",
+  "agentSelfUpdatePlan": {
+    "kind": "wrongstack",
+    "check": true,
+    "allowWhileRunning": true
+  }
+}

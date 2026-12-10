@@ -1,0 +1,15 @@
+{
+  "nodeId": "x",
+  "kind": "x",
+  "check": true,
+  "executable": "x",
+  "argv": [
+    "x"
+  ],
+  "fromVersion": "x",
+  "allowWhileRunning": true,
+  "runningAgentIds": [
+    "x"
+  ],
+  "actionHash": "AQID"
+}

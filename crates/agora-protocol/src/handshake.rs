@@ -79,6 +79,10 @@ pub const AGENT_ACTIVITY_V1: &str = "agent.activity.v1";
 pub const TEAM_CHAT_POST_V1: &str = "team_chat.post.v1";
 /// The hub supports the encrypted clipboard for signed-in devices (ADR-0164).
 pub const CLIPBOARD_V1: &str = "clipboard.v1";
+/// ADR-0166 (t-5518): a node runs an agent kind's own updater (`AgentSelfUpdatePlan`, `AgentSelfUpdate`, `AgentSelfUpdateFinished`,
+/// the memory-only `AgentSelfUpdateOutput` frames, kind `AGENT_SELF_UPDATE_OUTPUT`). Named in the schema step; offered by nobody until
+/// the node and hub steps.
+pub const AGENT_SELF_UPDATE_V1: &str = "agent.self_update.v1";
 /// ADR-0041 Amendment C: the node sends `NodeTyping` (how it gates typing into its terminals) only on a link that negotiated this; the
 /// hub keeps the newest in `NodeSnapshot.typing`, the reason for the owner's full window only.
 pub const NODE_TYPING_V1: &str = "node.typing.v1";
@@ -202,6 +206,7 @@ pub const NAMED: &[&str] = &[
     AGENT_ACTIVITY_V1,
     TEAM_CHAT_POST_V1,
     CLIPBOARD_V1,
+    AGENT_SELF_UPDATE_V1,
     NODE_TYPING_V1,
     SHARE_ITEMS,
     SHARE_ITEMS_NOT_GIVEN,

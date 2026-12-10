@@ -1,0 +1,13 @@
+{
+  "producerId": "laptop",
+  "seq": "91",
+  "atMs": "1796888200000",
+  "agentSelfUpdateFinished": {
+    "updateId": "su-8",
+    "nodeId": "laptop",
+    "kind": "codex",
+    "fromVersion": "codex-cli 0.175.0",
+    "errorCode": "agent.update.failed",
+    "exitCode": 2
+  }
+}

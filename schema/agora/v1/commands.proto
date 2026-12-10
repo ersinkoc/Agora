@@ -252,6 +252,11 @@ message CommandRequest {
     // in a project's Team chat, to everyone in it or to one agent.
     TeamChatPost team_chat_post = 202;
     ClipboardCommand clipboard = 203; // ADR-0164, hub only, capability clipboard.v1.
+    // ADR-0166 (t-5518): an agent kind's own updater (`[update]` in the node's manifest), for a program the owner installed outside
+    // `<AGORA_HOME>/agents/`. Sent only to a node with the capability `agent.self_update.v1`, relayed by the hub only from the owner's
+    // session. `AgentSelfUpdate` is signed by the owner's device over `agent-self-update-v1` (`agora_protocol::agent_self_update`).
+    AgentSelfUpdatePlan agent_self_update_plan = 204;
+    AgentSelfUpdate agent_self_update = 205;
   }
 }
 
@@ -376,6 +381,8 @@ message CommandOk {
     TaskCheckpointCheck task_checkpoint_check = 92; // ADR-0156 slice 3.
     TeamChatPosted team_chat_posted = 93; // t-3741.
     ClipboardResult clipboard = 94; // ADR-0164.
+    AgentSelfUpdatePlanResult agent_self_update_plan = 95; // ADR-0166.
+    AgentSelfUpdateStarted agent_self_update_started = 96; // ADR-0166.
   }
 }
 
@@ -2004,6 +2011,51 @@ message AgentInstallAuthorization {   // the shape of DirectoryAuthorization
 
 message AgentInstallStarted {
   string install_id = 1;              // the node's id for this attempt
+}
+
+// ADR-0166: what running a kind's own updater (or its check) would do, planned by the node from its own manifest and its own program
+// lookup (never from anything the hub sent), with every field the owner will sign and their hash; no signature.
+message AgentSelfUpdatePlan {
+  string kind = 1;
+  bool check = 2;                   // the manifest's non-mutating `[update].check` instead of `[update].command`
+  bool allow_while_running = 3;     // the owner's choice to run while agents of the kind run (the mid-turn guard)
+}
+
+message AgentSelfUpdatePlanResult {
+  string node_id = 1;
+  string kind = 2;
+  bool check = 3;
+  string executable = 4;            // the program the node resolved (PATH or the manifest's install_dirs, never a project folder)
+  repeated string argv = 5;         // exactly `[update].command` or `[update].check` from the node's manifest
+  string from_version = 6;          // read by the manifest's version probe; empty when none could be read
+  bool allow_while_running = 7;
+  repeated string running_agent_ids = 8; // agents of the kind running now (shown, not signed; the guard checks again at the start)
+  bytes action_hash = 9;            // SHA-256 of agent_self_update::action_bytes over fields 1 to 7
+}
+
+// ADR-0166: the self-update, signed by the owner's device over `agent-self-update-v1` (the node plans again under its install lock and
+// refuses a plan whose hash differs by one byte, `agent.update.approval_mismatch`).
+message AgentSelfUpdate {
+  string kind = 1;
+  bool check = 2;
+  bytes action_hash = 3;            // the hash the window was shown
+  AgentInstallAuthorization authorization = 4; // the same shape; signed over `agent-self-update-v1`, never `agent-install-v1`
+}
+
+message AgentSelfUpdateStarted {
+  string update_id = 1;             // the node's id for this run
+}
+
+// ADR-0166: one line of a running self-update's output, as the node bounds it (at most 512 bytes, the node's known secret values
+// replaced, control characters other than tabs removed). Never an event: a memory-only frame on the events stream (kind 8,
+// `AGENT_SELF_UPDATE_OUTPUT`), sent to the owner's sessions only.
+message AgentSelfUpdateOutput {
+  string update_id = 1;
+  string node_id = 2;
+  uint64 seq = 3;                   // from 1, per run; a gap means lines were dropped
+  bool stderr = 4;
+  string line = 5;
+  bool cut = 6;                     // the line was longer and was cut
 }
 
 // ADR-0092 decision 4, option A (t-606): sign in a pending sign-in's agent with one of the methods its `AgentSignInRequired` announced.

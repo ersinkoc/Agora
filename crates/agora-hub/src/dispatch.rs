@@ -178,6 +178,9 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
                 || (who.role == Role::Owner && who.projects.is_none()))
             && (!matches!(c, C::AgentPackageList(_) | C::AgentInstallPlan(_) | C::AgentInstall(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
+            // ADR-0166 item 3: so is running an agent's own updater, planned or started.
+            && (!matches!(c, C::AgentSelfUpdatePlan(_) | C::AgentSelfUpdate(_))
+                || (who.role == Role::Owner && who.projects.is_none()))
             // ADR-0019 Amendment A: replacing a machine's program (the one that enforces every limit) is the unscoped owner's, said
             // outright; the node refuses a device limited to projects too.
             && (!matches!(c, C::NodeUpdate(_)) || (who.role == Role::Owner && who.projects.is_none()))
@@ -1681,6 +1684,9 @@ mod tests {
             C::AgentPackageList(v1::AgentPackageList::default()),
             C::AgentInstallPlan(v1::AgentInstallPlan::default()),
             C::AgentInstall(v1::AgentInstall::default()),
+            // ADR-0166: so is an agent's own updater.
+            C::AgentSelfUpdatePlan(v1::AgentSelfUpdatePlan::default()),
+            C::AgentSelfUpdate(v1::AgentSelfUpdate::default()),
             // ADR-0019 Amendment A: so is updating a machine.
             C::NodeUpdate(v1::NodeUpdate::default()),
         ] {

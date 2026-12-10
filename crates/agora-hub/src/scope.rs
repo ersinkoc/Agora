@@ -847,6 +847,8 @@ impl Scope {
             Body::ShareItemChanged(_) | Body::ShareItemRefused(_) => false,
             // ADR-0142 item 9: installing a program on a machine is the owner's.
             Body::AgentInstallFinished(_) => false,
+            // ADR-0166 item 3: running an agent's own updater on a machine is the owner's.
+            Body::AgentSelfUpdateFinished(_) => false,
             // t-606: signing an agent in acts for the machine's account: the owner's only, never a member's, even of the project.
             Body::AgentSignInRequired(_) | Body::AgentSignInEnded(_) => false,
             // ADR-0019 Amendment A: updating a machine's program is the owner's.

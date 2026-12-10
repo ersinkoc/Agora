@@ -1,0 +1,16 @@
+{
+  "agentSelfUpdatePlan": {
+    "nodeId": "laptop",
+    "kind": "claude-code",
+    "executable": "/home/a/.local/bin/claude",
+    "argv": [
+      "claude",
+      "update"
+    ],
+    "fromVersion": "2.1.341",
+    "runningAgentIds": [
+      "agent-4"
+    ],
+    "actionHash": "+HV9DD6ctSKZeT4TYD14l/RZLqUcKdrAfKtPJed1doo="
+  }
+}

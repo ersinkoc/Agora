@@ -897,6 +897,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::GithubDeliveryObserved(_)
         // ADR-0142: an install on the producer's own machine; it names no other node.
         | Body::AgentInstallFinished(_)
+        // ADR-0166: a self-update on the producer's own machine; it names no other node.
+        | Body::AgentSelfUpdateFinished(_)
         // t-606: a pending sign-in of the producer's own machine; it names no other node.
         | Body::AgentSignInRequired(_)
         | Body::AgentSignInEnded(_)
@@ -2266,6 +2268,8 @@ impl View {
             Body::TeamChanged(change) => teams::apply(self, producer, change),
             // ADR-0142: the outcome of an install; the view keeps nothing of it yet (t-397 step 2).
             Body::AgentInstallFinished(_) => {}
+            // ADR-0166: the outcome of a self-update; the view keeps nothing of it yet (t-5518 hub step).
+            Body::AgentSelfUpdateFinished(_) => {}
             // t-606: the view keeps the pending sign-ins from the hub step on; nothing yet.
             // t-606: a pending sign-in of the producer's machine, as it announced it; ended by its outcome or the node's next start.
             // ADR-0019 Amendment A (t-601): the view keeps nothing of an update's progress yet (hub delivery step).

@@ -43,6 +43,15 @@ agent-install-not_offered = { $name } is not on this machine's list of agents to
 agent-install-in_progress = { $name } is already being installed on this machine ({ $detail }).
 agent-install-revoked = This version of { $name } was withdrawn by its publisher, so it was not installed ({ $detail }).
 agent-install-downgrade = Going back to this version of { $name } is not allowed here ({ $detail }).
+agent-update-no_updater = { $kind } has no updater Agora can run on this machine.
+agent-update-policy_off = This machine's settings do not allow updating { $kind } from the window.
+agent-update-not_approved = The OK to update { $kind } is not valid ({ $detail }).
+agent-update-approval_mismatch = The update of { $kind } changed since you approved it, so nothing ran ({ $detail }).
+agent-update-running = { $kind } is running ({ $agents }), so the update did not start.
+agent-update-in_progress = Another install or update is running on this machine; try { $kind } again when it ends.
+agent-update-failed = Updating { $kind } failed (exit code { $exit_code }).
+agent-update-timeout = Updating { $kind } took too long and was stopped.
+agent-update-probe_failed = { $kind } was updated, but its version could not be read ({ $detail }).
 agent-publisher_revoked = The adapter for { $kind } comes from { $publisher }, which the registry has revoked. Remove it or install it from another publisher.
 agent-sandbox_unavailable = This machine is set to confine agents ({ $level }), but { $kind } cannot be confined here, so it was not started.{ $reason ->
         [broad_write_grant] {" "}A folder it would use lets every user write to it.

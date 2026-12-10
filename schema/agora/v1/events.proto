@@ -125,6 +125,7 @@ message Event {
     // ADR-0041 Amendment C, capability `node.typing.v1`: how typing into this machine's terminals is gated, from its node (the
     // producer; no node id). The owner's full window gets it whole; any other window that sees the machine gets `mode` alone.
     NodeTyping node_typing = 129;
+    AgentSelfUpdateFinished agent_self_update_finished = 130; // ADR-0166, recorded by the node, the owner's only.
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -863,6 +864,19 @@ message AgentInstallFinished {
   string previous_version = 4;      // empty: there was none
   string error_code = 5;            // empty: installed and switched; else an agent.install.* code
   string detail = 6;                // the code's stable detail word (`sha256`, `archive_unsafe_path`, ...), never text
+}
+
+// ADR-0166: how a self-update the node started (`AgentSelfUpdateStarted`) ended. Agents already running keep their program.
+message AgentSelfUpdateFinished {
+  string update_id = 1;
+  string node_id = 2;
+  string kind = 3;
+  bool check = 4;
+  string from_version = 5;
+  string to_version = 6;            // empty: no version read after it
+  string error_code = 7;            // empty: ran and exited 0; else an agent.update.* code
+  string detail = 8;                // the code's stable detail word, never text
+  int32 exit_code = 9;              // the updater's exit status when it exited; 0 otherwise
 }
 
 // ADR-0092 decision 4, option A (t-606): a start the node refused as `agent.sign_in_required` and keeps, in memory only, as a pending

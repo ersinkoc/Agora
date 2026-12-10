@@ -1,0 +1,15 @@
+{
+  "agentSelfUpdatePlan": {
+    "nodeId": "blackview",
+    "kind": "wrongstack",
+    "check": true,
+    "executable": "/usr/local/bin/wstack",
+    "argv": [
+      "wstack",
+      "update",
+      "--check-only"
+    ],
+    "fromVersion": "WrongStack 1.8.5",
+    "actionHash": "6ljEfiDH3Gth0nzN5cGHQ+bwEe36QtfY+cyXVLXfrhE="
+  }
+}

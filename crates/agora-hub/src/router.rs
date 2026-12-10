@@ -980,6 +980,11 @@ impl Router {
                 | command_request::Command::AgentInstallPlan(_)
                 | command_request::Command::AgentInstall(_),
             ) => Some("agents.install"),
+            // ADR-0166: an agent's own updater goes only to a node that runs it (its manifest and policy allow it).
+            Some(
+                command_request::Command::AgentSelfUpdatePlan(_)
+                | command_request::Command::AgentSelfUpdate(_),
+            ) => Some(agora_protocol::handshake::AGENT_SELF_UPDATE_V1),
             // t-606: a sign-in goes only to a node that keeps pending sign-ins.
             Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
             Some(command_request::Command::AgentDefaultLogin(_)) => {
@@ -1633,6 +1638,36 @@ mod tests {
             assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
             assert!(
                 format!("{refused:?}").contains("agents.install"),
+                "{refused:?}"
+            );
+            assert!(old_rx.try_recv().is_err());
+            let mut request = req("new");
+            request.command = Some(c);
+            assert!(r.send("new", request).is_ok());
+            assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+        }
+    }
+
+    /// ADR-0166: an agent's own updater goes only to a node that offers `agent.self_update.v1` (a node that runs it), never to one
+    /// that only installs from its list.
+    #[test]
+    fn a_self_update_goes_only_to_a_node_that_offers_it() {
+        let r = Router::new();
+        let (_old, mut old_rx) = r.register_with_capabilities("old", vec!["agents.install".into()]);
+        let (_new, mut new_rx) = r.register_with_capabilities(
+            "new",
+            vec![agora_protocol::handshake::AGENT_SELF_UPDATE_V1.into()],
+        );
+        for c in [
+            command_request::Command::AgentSelfUpdatePlan(v1::AgentSelfUpdatePlan::default()),
+            command_request::Command::AgentSelfUpdate(v1::AgentSelfUpdate::default()),
+        ] {
+            let mut request = req("old");
+            request.command = Some(c.clone());
+            let refused = r.send("old", request).err().unwrap();
+            assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+            assert!(
+                format!("{refused:?}").contains("agent.self_update.v1"),
                 "{refused:?}"
             );
             assert!(old_rx.try_recv().is_err());

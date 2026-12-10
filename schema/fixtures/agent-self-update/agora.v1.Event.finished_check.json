@@ -1,0 +1,13 @@
+{
+  "producerId": "blackview",
+  "seq": "12",
+  "atMs": "1796888300000",
+  "agentSelfUpdateFinished": {
+    "updateId": "su-9",
+    "nodeId": "blackview",
+    "kind": "wrongstack",
+    "check": true,
+    "fromVersion": "WrongStack 1.8.5",
+    "toVersion": "WrongStack 1.8.5"
+  }
+}

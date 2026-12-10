@@ -1,0 +1,11 @@
+{
+  "updateId": "x",
+  "nodeId": "x",
+  "kind": "x",
+  "check": true,
+  "fromVersion": "x",
+  "toVersion": "x",
+  "errorCode": "x",
+  "detail": "x",
+  "exitCode": 1
+}

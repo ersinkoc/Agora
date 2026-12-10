@@ -42,6 +42,15 @@ agent-install-not_offered = { $name } bu makinenin kurulabilir ajan listesinde y
 agent-install-in_progress = { $name } bu makinede zaten kuruluyor ({ $detail }).
 agent-install-revoked = { $name } adlı ajanın bu sürümü yayıncısı tarafından geri çekildi, bu yüzden kurulmadı ({ $detail }).
 agent-install-downgrade = { $name } adlı ajanın bu sürümüne geri dönmeye burada izin verilmiyor ({ $detail }).
+agent-update-no_updater = { $kind } için bu makinede Agora'nın çalıştırabileceği bir güncelleyici yok.
+agent-update-policy_off = Bu makinenin ayarları { $kind } ajanının pencereden güncellenmesine izin vermiyor.
+agent-update-not_approved = { $kind } güncelleme onayı geçerli değil ({ $detail }).
+agent-update-approval_mismatch = { $kind } güncellemesi onayladığınızdan beri değişti, bu yüzden hiçbir şey çalıştırılmadı ({ $detail }).
+agent-update-running = { $kind } çalışıyor ({ $agents }), bu yüzden güncelleme başlamadı.
+agent-update-in_progress = Bu makinede başka bir kurulum ya da güncelleme sürüyor; bitince { $kind } için yeniden deneyin.
+agent-update-failed = { $kind } güncellemesi başarısız oldu (çıkış kodu { $exit_code }).
+agent-update-timeout = { $kind } güncellemesi çok uzun sürdü ve durduruldu.
+agent-update-probe_failed = { $kind } güncellendi ama sürümü okunamadı ({ $detail }).
 agent-publisher_revoked = { $kind } bağdaştırıcısı, kayıt defterinin iptal ettiği { $publisher } yayımcısından geliyor. Kaldırın ya da başka bir yayımcıdan kurun.
 agent-sandbox_unavailable = Bu makine ajanları kısıtlayacak şekilde ayarlı ({ $level }), ancak { $kind } burada kısıtlanamıyor; bu yüzden başlatılmadı.{ $reason ->
         [broad_write_grant] {" "}Kullanacağı bir klasöre her kullanıcı yazabiliyor.

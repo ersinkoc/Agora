@@ -1,0 +1,7 @@
+{
+  "requestId": "self-update-1",
+  "targetNode": "laptop",
+  "agentSelfUpdatePlan": {
+    "kind": "claude-code"
+  }
+}

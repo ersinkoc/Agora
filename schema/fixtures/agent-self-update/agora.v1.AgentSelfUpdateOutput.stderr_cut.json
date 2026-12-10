@@ -1,0 +1,8 @@
+{
+  "updateId": "su-7",
+  "nodeId": "laptop",
+  "seq": "4",
+  "stderr": true,
+  "line": "warning: the download took longer than expected",
+  "cut": true
+}

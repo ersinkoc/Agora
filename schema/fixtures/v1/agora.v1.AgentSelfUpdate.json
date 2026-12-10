@@ -1,0 +1,11 @@
+{
+  "kind": "x",
+  "check": true,
+  "actionHash": "AQID",
+  "authorization": {
+    "deviceId": "x",
+    "nonce": "x",
+    "expiresAtMs": "1",
+    "signature": "AQID"
+  }
+}

@@ -1625,7 +1625,7 @@ and means "speaks these messages"; a hub that cannot pair (it does not know its 
   browser approves or denies with `PairApprove` and `PairDeny`. Enums `PairKind` (machine, browser) and `PairOutcome` (approved, denied,
   expired, closed). The hub sends the two notices to owner sessions only, on the events stream, as frame kinds `PAIR_REQUESTED` (5) and
   `PAIR_DECIDED` (6) (`agora_protocol::frame::kinds`), memory only; other clients never receive them and clients ignore kinds they do not know.
-  Kind 7 on the same stream is ADR-0161's `AGENT_ACTIVITY`, memory only too ("An agent's activity line").
+  Kind 7 on the same stream is ADR-0161's `AGENT_ACTIVITY`, memory only too ("An agent's activity line"); kind 8 is ADR-0166's `AGENT_SELF_UPDATE_OUTPUT`, memory only and the owner's only ("Running an agent's own updater from the window").
 - **Errors**: `pair.closed`, `pair.limit` (`seconds`), `pair.expired`, `pair.mismatch`, `pair.denied`, `pair.unknown`, `pair.state`
   (`state`), `pair.insecure_transport`, `pair.names_missing` (`reason`, `names`; the hub refuses `PairOpen` when it cannot name its addresses in its certificate), and the machine-local, never-sent `pair.name_unverified` (`name`), `pair.discovery_unconfirmed` and `pair.ca_mismatch`; see `error-codes.md`.
 
@@ -2490,6 +2490,31 @@ are carried by the nearest one with their word first in `detail`: a launcher nam
 refused for want of rights as `needs_admin`, any other as `internal` (`incident_id = agent_install_<io kind>`). The outcome is the event `AgentInstallFinished` (111), recorded by
 the node; agents already running keep the old program. Errors: the sixteen `agent.install.*` codes (error-codes.md), each with `name` and
 a stable `detail` word. No mesh tool installs, and an agent's message never fills a field of these commands.
+
+### Running an agent's own updater from the window (ADR-0166; t-5518, schema step)
+
+For a program the owner installed outside `<AGORA_HOME>/agents/` (`yours = true`), whose kind's manifest on the node declares
+`[update]`. Two commands, client → hub → node, relayed by the hub only from the unscoped owner's session (refused outright for anyone
+else) and only to a node with the capability `agent.self_update.v1` (else `protocol.capability_missing`); named in this step, offered by
+no node or hub until their build steps. `AgentSelfUpdatePlan` (204: `kind`, `check` for the manifest's non-mutating `[update].check`,
+`allow_while_running`) answers `AgentSelfUpdatePlanResult` (CommandOk 95): the node's own plan from its own manifest and program lookup
+(never from anything the hub sent): `node_id`, `kind`, `check`, the resolved `executable`, the exact `argv`, `from_version` from the
+manifest's version probe, `allow_while_running`, the kind's running agents (`running_agent_ids`, shown, not signed) and `action_hash`,
+SHA-256 over `agora_protocol::agent_self_update::action_bytes` (`agent-self-update-action-v1`, then `F(node_id) F(kind) F(check)
+F(executable) F(count) F(arg)… F(from_version) F(allow_while_running)`, a bool as `1` or `0`). `AgentSelfUpdate` (205: `kind`, `check`,
+`action_hash`, and an `AgentInstallAuthorization`-shaped authorization) is signed by the owner's device over `agent-self-update-v1`
+(`F(node_id) F(kind) F(check) F(hex(action_hash)) F(nonce) F(expires_at_ms)`; vectors in
+`schema/fixtures/signing/agent-self-update-v1.json`; never valid as `agent-install-v1` or the other way round) and answers
+`AgentSelfUpdateStarted` (CommandOk 96, `update_id`) at once. The node checks the device, the expiry (at most 10 minutes) and a nonce
+never used, plans again under its install lock and refuses a plan whose hash differs (`agent.update.approval_mismatch`: the manifest's
+argv, the resolved program or the version drifted), refuses while agents of the kind run unless the signed plan allowed it
+(`agent.update.running`), and refuses under `agents.install = off` or `agents.self_update = off` (`agent.update.policy_off`). While it
+runs, each bounded output line (at most 512 bytes, the node's known secret values replaced, controls other than tabs removed) goes as an
+encoded `AgentSelfUpdateOutput` on the events stream, frame kind 8 `AGENT_SELF_UPDATE_OUTPUT`, memory only and to the owner's windows
+only, never an event in the store (ADR-0022); `seq` counts from 1 per run, so a gap shows dropped lines. The outcome is the event
+`AgentSelfUpdateFinished` (130, the owner's only), recorded by the node: `from_version`, `to_version` read by the probe after a
+successful run, or an `agent.update.*` code with a stable `detail` and the updater's `exit_code`. Agents already running keep their
+program. No mesh tool runs an updater, and an agent's message never fills a field of these commands.
 
 ### Signing an ACP agent in from the window (ADR-0092 decision 4, option A; t-606)
 

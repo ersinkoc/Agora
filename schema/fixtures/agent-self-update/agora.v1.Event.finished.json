@@ -1,0 +1,12 @@
+{
+  "producerId": "laptop",
+  "seq": "90",
+  "atMs": "1796888100000",
+  "agentSelfUpdateFinished": {
+    "updateId": "su-7",
+    "nodeId": "laptop",
+    "kind": "claude-code",
+    "fromVersion": "2.1.341",
+    "toVersion": "2.1.350"
+  }
+}

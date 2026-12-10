@@ -1,0 +1,66 @@
+{
+ "about": "ADR-0166 agent-self-update-v1: what a device signs for an AgentSelfUpdate. action_hash is SHA-256 over the plan's bytes: the domain `agent-self-update-action-v1`, one NUL byte, then F(node_id) F(kind) F(check) F(executable) F(count of argv) F(arg)... F(from_version) F(allow_while_running) (F(x) = decimal byte length, `:`, x; a bool as `1` or `0`; the count as a canonical decimal; strings as UTF-8). The signed bytes: the domain `agent-self-update-v1`, one NUL byte, then F(node_id) F(kind) F(check) F(hex(action_hash)) F(nonce) F(expires_at_ms), the hash in lowercase hex. Written from the ADR by a separate implementation; checked by crates/agora-protocol/tests/agent_self_update_signing.rs, the node and the web window.",
+ "cases": [
+  {
+   "name": "an update on Linux",
+   "action": {
+    "node_id": "laptop",
+    "kind": "claude-code",
+    "check": false,
+    "executable": "/home/a/.local/bin/claude",
+    "argv": [
+     "claude",
+     "update"
+    ],
+    "from_version": "2.1.341",
+    "allow_while_running": false
+   },
+   "action_bytes_hex": "6167656e742d73656c662d7570646174652d616374696f6e2d763100363a6c6170746f7031313a636c617564652d636f6465313a3032353a2f686f6d652f612f2e6c6f63616c2f62696e2f636c61756465313a32363a636c61756465363a757064617465373a322e312e333431313a30",
+   "action_hash": "f8757d0c3e9cb52299793e13603d7897f4592ea51c29dac07cab4f25e775768a",
+   "nonce": "n-0001",
+   "expires_at_ms": 1796888000000,
+   "signed_hex": "6167656e742d73656c662d7570646174652d763100363a6c6170746f7031313a636c617564652d636f6465313a3036343a66383735376430633365396362353232393937393365313336303364373839376634353932656135316332396461633037636162346632356537373537363861363a6e2d3030303131333a31373936383838303030303030"
+  },
+  {
+   "name": "a check only",
+   "action": {
+    "node_id": "blackview",
+    "kind": "wrongstack",
+    "check": true,
+    "executable": "/usr/local/bin/wstack",
+    "argv": [
+     "wstack",
+     "update",
+     "--check-only"
+    ],
+    "from_version": "WrongStack 1.8.5",
+    "allow_while_running": false
+   },
+   "action_bytes_hex": "6167656e742d73656c662d7570646174652d616374696f6e2d763100393a626c61636b7669657731303a77726f6e67737461636b313a3132313a2f7573722f6c6f63616c2f62696e2f77737461636b313a33363a77737461636b363a75706461746531323a2d2d636865636b2d6f6e6c7931363a57726f6e67537461636b20312e382e35313a30",
+   "action_hash": "ea58c47e20c7dc6b61d27ccde5c18743e6f011edfa42d7d8f9cc9754b5dfae11",
+   "nonce": "n-0002",
+   "expires_at_ms": 1796888600000,
+   "signed_hex": "6167656e742d73656c662d7570646174652d763100393a626c61636b7669657731303a77726f6e67737461636b313a3136343a65613538633437653230633764633662363164323763636465356331383734336536663031316564666134326437643866396363393735346235646661653131363a6e2d3030303231333a31373936383838363030303030"
+  },
+  {
+   "name": "Windows, while running, no version read",
+   "action": {
+    "node_id": "white",
+    "kind": "codex",
+    "check": false,
+    "executable": "C:\\Users\\Ö\\AppData\\Roaming\\npm\\codex.cmd",
+    "argv": [
+     "codex",
+     "update"
+    ],
+    "from_version": "",
+    "allow_while_running": true
+   },
+   "action_bytes_hex": "6167656e742d73656c662d7570646174652d616374696f6e2d763100353a7768697465353a636f646578313a3034313a433a5c55736572735cc3965c417070446174615c526f616d696e675c6e706d5c636f6465782e636d64313a32353a636f646578363a757064617465303a313a31",
+   "action_hash": "ec9432e0791450f64a3b3cb419d40b75cae528cbf66c79d5738f3be5513340f3",
+   "nonce": "n-0003",
+   "expires_at_ms": 1796889200000,
+   "signed_hex": "6167656e742d73656c662d7570646174652d763100353a7768697465353a636f646578313a3036343a65633934333265303739313435306636346133623363623431396434306237356361653532386362663636633739643537333866336265353531333334306633363a6e2d3030303331333a31373936383839323030303030"
+  }
+ ]
+}

@@ -28,14 +28,15 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 #[cfg(test)]
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
-/// Named by the protocol ahead of its writer, and offered by neither side yet. None now. Earlier ones left: ADR-0100 Amendment A's
+/// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0166's `agent.self_update.v1` (t-5518 schema step;
+/// it leaves with the node and hub steps). Earlier ones left: ADR-0100 Amendment A's
 /// `terminal.repaint.v1` with its node step (t-4606), ADR-0147 Amendment B's `mesh.unread_keys.v1` with its hub step (t-3966),
 /// ADR-0156 slice 3's `team.move_on_quota.target.v1` with t-3205 S11a (a node offers it under its policy), t-3741's
 /// `team_chat.post.v1` with its node step, ADR-0041 Amendment C's `node.typing.v1` with its node step (t-3922), ADR-0161's `agent.activity.v1` with its node step,
 /// ADR-0156 slice 3's `task.transfer.v1` with t-3205 S5 (a node with local boards takes the owner's transfer of their cards), ADR-0156
 /// slice 2's `usage.quota_view.v1` with t-2155's build step, ADR-0155 slice 2's `team.leader_give.v1` with t-2128 S5a.
 #[cfg(test)]
-const RESERVED_ON_BOTH_SIDES: &[&str] = &[];
+const RESERVED_ON_BOTH_SIDES: &[&str] = &[agora_protocol::handshake::AGENT_SELF_UPDATE_V1];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
 /// yet. None now. Earlier: ADR-0156 slice 1's `usage.quota_routes.v1`, agreed on since t-2809; ADR-0155 slice 2's
