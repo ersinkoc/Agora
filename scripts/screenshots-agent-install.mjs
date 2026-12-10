@@ -44,6 +44,9 @@ for (const scheme of ['dark', 'light']) {
   await dialog.getByRole('button', { name: 'Not now' }).click();
   // M2.9: an ACP registry agent the machine does not have, on its list: its card under "Add an agent" offers Install, the same plan.
   const goose = page.locator('.set-kind', { has: page.locator('.set-kind__title', { hasText: /^goose$/ }) });
+  // t-5516: "Add an agent" is folded until opened.
+  const add = page.locator('details.set-kinds-add', { has: goose });
+  if (await add.count() > 0 && await add.evaluate((d) => !d.open)) await add.locator('xpath=./summary').click();
   await goose.locator('summary').click();
   await goose.scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);

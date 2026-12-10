@@ -18,6 +18,10 @@ try {
   await page.reload();
   const section = page.locator('#settings-agents');
   await section.getByText('Present Agent').waitFor();
+  // t-5516: the agents not tried in Agora yet and the ones this machine cannot find ("Add an agent") wait folded; opened, their cards are read.
+  for (const fold of await section.locator('details.set-kinds-fold').all()) {
+    if (await fold.evaluate((d) => !d.open)) await fold.locator('xpath=./summary').click();
+  }
   const text = await section.innerText();
   assert.match(text, /installed/i);
   assert.match(text, /not installed/i);

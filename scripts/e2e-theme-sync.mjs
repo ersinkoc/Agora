@@ -73,6 +73,10 @@ try {
 
   // Settings > This device says it is on.
   await phone.goto(`${origin}/#/device/appearance`);
+  // t-5516: a rare row waits under Appearance's "More" while it is as it came.
+  const more = phone.locator('details[data-settings-more]', { has: phone.getByText('Keep my themes the same on my devices') });
+  await more.waitFor({ state: 'attached' });
+  if (await more.evaluate((d) => !d.open)) await more.locator('xpath=./summary').click();
   const toggle = phone.getByRole('switch', { name: 'Keep my themes the same on my devices' });
   await toggle.waitFor();
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');

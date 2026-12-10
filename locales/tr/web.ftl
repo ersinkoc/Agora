@@ -2976,13 +2976,8 @@ map-link = Harita ve 3D Ofis
 map-window-back = Pencereye dön
 header-links = Ayarlar ve makineler
 settings-title = Ayarlar
-settings-sections = Ayar bölümleri
-settings-group-device = Bu cihaz
-settings-group-machines = Makinelerim
 settings-device = Ad ve parmak izi
 settings-passkeys = Geçiş anahtarı
-settings-machines = Makineler
-settings-machines-manage = Makineleri yönet
 
 # Çalışan bir ajanı kapatma (ajan menüsü, komut paleti, sohbet ajanının mesaj kutusunda /exit ve /quit)
 close-agent = Ajanı kapat
@@ -3049,7 +3044,6 @@ last-reply-failed = Yanıt okunamadı. Yeniden deneyin.
 
 # Ayarlar → Ajanlar: her makinenin başlatabildiği ajanlar, hangilerinin kurulu olduğu ve başlatırken ne seçilebildiği.
 settings-agents = Ajanlar
-settings-subtitle = Aksi belirtilmedikçe bu tarayıcıda tutulur.
 device-desc = Makineler yalnızca güvendikleri bir cihazdan gelen yanıtları kabul eder.
 device-fingerprint-hint = Bir makine sorduğunda bunu karşılaştırın.
 device-trust-on = { $count ->
@@ -3074,8 +3068,6 @@ password-desc = Diğer makinelerdeki tarayıcılardan, kodlarıyla birlikte iste
 password-desc-set = Diğer makinelerdeki tarayıcılardan istenir. Değiştirmek diğer tüm pencerelerin oturumunu kapatır.
 password-state-set = Ayarlı
 password-state-unset = Ayarlı değil
-settings-machines-desc = Agora'nıza bağlı her makine ve bu tarayıcıya güvenip güvenmediği.
-settings-machines-online = { $online } / { $total } çevrimiçi
 settings-shared = Ajanlarla paylaşılanlar
 shared-desc = Ajanlarınızın başlarken aldığı MCP sunucuları ve beceriler; bu cihaza güvenen her makinede. Bu cihaz imzalar.
 shared-add = Ekle

@@ -3113,13 +3113,8 @@ map-link = Map and 3D Office
 map-window-back = Back to the window
 header-links = Settings and machines
 settings-title = Settings
-settings-sections = Settings sections
-settings-group-device = This device
-settings-group-machines = My machines
 settings-device = Name and fingerprint
 settings-passkeys = Passkey
-settings-machines = Machines
-settings-machines-manage = Manage machines
 
 # Closing a running agent (the agent menu, the command palette, /exit and /quit in a chat agent's message box)
 close-agent = Close agent
@@ -3185,7 +3180,6 @@ last-reply-failed = The reply could not be read. Try again.
 
 # Settings → Agents: the agents each machine can start, which are installed, and what each takes when started.
 settings-agents = Agents
-settings-subtitle = Kept in this browser unless it says otherwise.
 device-desc = Machines accept answers only from a device they trust.
 device-fingerprint-hint = Compare it when a machine asks.
 device-trust-on = { $count ->
@@ -3210,8 +3204,6 @@ password-desc = Asked from browsers on other machines, with their code. This mac
 password-desc-set = Asked from browsers on other machines. Changing it signs out every other window.
 password-state-set = Set
 password-state-unset = Not set
-settings-machines-desc = Every machine connected to your Agora, and whether it trusts this browser.
-settings-machines-online = { $online } of { $total } online
 settings-shared = Shared with agents
 shared-desc = MCP servers and skills your agents get when they start, on every machine that trusts this device. Signed by this device.
 shared-add = Add

@@ -84,7 +84,10 @@ try {
   await card.locator('[data-sessions="1"]').waitFor();
   assert.equal(await sessionsStatus(phone, phoneToken), 401, 'the phone\'s session is refused at once');
   assert.equal(await sessionsStatus(page, laptopToken), 200, 'the laptop\'s own session goes on');
-  assert.match(await card.innerText(), /You're signed in only here\./);
+  // t-5516: one session is said by its count ("1 session") and its row, "This window"; the sentence under it went.
+  const left = await card.innerText();
+  assert.match(left, /This window/);
+  assert.doesNotMatch(left, /Safari on iOS/);
   console.log('ok   Sign out ends the phone\'s session at once and keeps this one');
 
   run(['remote', 'off', '--hub-dir', hubDir]);

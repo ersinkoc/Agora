@@ -16,10 +16,10 @@ try {
   const { page, run, hubDir, origin, errors } = stack;
   page.setDefaultTimeout(15000);
   const code = () => run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1];
-  // The window was open before any password: Settings offers to set one.
+  // The window was open before any password: Settings offers to set one (its fields wait behind "Set password…", t-5516).
   await page.goto(`${origin}/#/device/lock`);
   const section = page.locator('#settings-lock');
-  await section.getByRole('button', { name: 'Set password', exact: true }).waitFor();
+  await section.getByRole('button', { name: 'Set password…', exact: true }).waitFor();
 
   // A second window on this machine sets the password; every other session ends.
   const otherContext = await page.context().browser().newContext({ ignoreHTTPSErrors: true });
@@ -44,6 +44,8 @@ try {
   // Signed in again: the old frame's window, or the window shell (still on its Settings place, which the address opened).
   await page.locator('text=Start an agent').or(page.locator('nav.shell-bar')).first().waitFor();
   await page.evaluate(() => { window.location.hash = '#/device/lock'; });
+  // A password is set now: Settings offers to change it, and its fields open on that press.
+  await section.getByRole('button', { name: 'Change password…', exact: true }).click();
   const change = section.getByRole('button', { name: 'Change password', exact: true });
   await change.waitFor();
   const current = section.locator('input[name=current]');
