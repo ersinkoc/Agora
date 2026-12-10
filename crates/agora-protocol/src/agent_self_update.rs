@@ -6,12 +6,7 @@
 //! node's own manifest gives, the version before, and whether it may run while agents of the kind run. The nonce and expiry are in the
 //! signed bytes.
 
-/// `F(x)`: the decimal byte length of `x`, `:`, then `x` (the same framing as `agent_install`).
-fn field(out: &mut Vec<u8>, x: &[u8]) {
-    out.extend_from_slice(x.len().to_string().as_bytes());
-    out.push(b':');
-    out.extend_from_slice(x);
-}
+use crate::signing::field;
 
 fn flag(b: bool) -> &'static [u8] {
     if b {

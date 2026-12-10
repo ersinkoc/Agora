@@ -4,6 +4,7 @@
 
 use std::net::Ipv6Addr;
 
+use crate::signing::field;
 use crate::v1::{McpServerDef, ShareItem, ShareItemKind, ShareScope, SkillDef};
 
 /// The most items a hub keeps (live names).
@@ -43,13 +44,6 @@ impl Action {
             Action::Remove => "remove",
         }
     }
-}
-
-/// F(x): the decimal byte length, `:`, then x.
-fn field(out: &mut Vec<u8>, x: &[u8]) {
-    out.extend_from_slice(x.len().to_string().as_bytes());
-    out.push(b':');
-    out.extend_from_slice(x);
 }
 
 /// ADR-0059's list: the count, then `:<len>:<id>` per id in the order given.

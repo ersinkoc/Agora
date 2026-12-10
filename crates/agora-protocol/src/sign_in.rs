@@ -2,14 +2,8 @@
 //! hashed by the caller with SHA-256) and of the person's signed choice (`agora-agent-sign-in-v1`). One place for the node; the web
 //! window builds the same bytes (vectors: `schema/fixtures/signing/agent-sign-in-v1.json`). Pure: no hashing, no I/O.
 
+use crate::signing::field;
 use crate::v1::SignInMethod;
-
-/// `F(x)`: the decimal byte length of `x`, `:`, then `x`.
-fn field(out: &mut Vec<u8>, x: &[u8]) {
-    out.extend_from_slice(x.len().to_string().as_bytes());
-    out.push(b':');
-    out.extend_from_slice(x);
-}
 
 /// The bytes a method's hash is taken over: `agora-agent-sign-in-method-v1`, one NUL byte, then `F(id) F(name) F(description) F(kind)`
 /// (the enum by its number), `F(count of args)` and each `F(arg)`, `F(count of env names)` and each `F(name)`. Env values are never in

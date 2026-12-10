@@ -2,17 +2,11 @@
 //! node; the window builds the same bytes (vectors: `schema/fixtures/signing/hub-record-v1.json`). Pure: no hashing, no I/O; the
 //! record's hash is SHA-256 of these bytes, taken by whoever has a hash at hand.
 
+use crate::signing::field;
 use crate::v1::{HubRecord, TakeoverVote, TakeoverVoteRequest};
 
 /// The longest address list a record may carry.
 pub const MAX_ADDRESSES: usize = 8;
-
-/// `F(x)`: the decimal byte length of `x`, `:`, then `x`.
-fn field(out: &mut Vec<u8>, x: &[u8]) {
-    out.extend_from_slice(x.len().to_string().as_bytes());
-    out.push(b':');
-    out.extend_from_slice(x);
-}
 
 /// The signed bytes of a `HubRecord`: `agora-hub-record-v1`, one NUL byte, then `F(group_id) F(epoch) F(serial) F(hub_name)
 /// F(count of addresses)`, `F(address)` for each in order, then `F(ca_fingerprint) F(previous_record_hash) F(issued_at_ms)

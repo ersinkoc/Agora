@@ -22,6 +22,7 @@ pub mod quota_share;
 pub mod release;
 pub mod share;
 pub mod sign_in;
+pub mod signing;
 #[cfg(feature = "sshsig")]
 pub mod sshsig;
 pub mod standby_grant;

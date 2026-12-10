@@ -1,12 +1,7 @@
 //! ADR-0019 Amendment A (t-601): the bytes a person's device signs to update a node from the hub (`agora-node-update-v1`). One place for
 //! the node; the window builds the same bytes (vectors: `schema/fixtures/signing/node-update-v1.json`). Pure: no hashing, no I/O.
 
-/// `F(x)`: the decimal byte length of `x`, `:`, then `x`.
-fn field(out: &mut Vec<u8>, x: &[u8]) {
-    out.extend_from_slice(x.len().to_string().as_bytes());
-    out.push(b':');
-    out.extend_from_slice(x);
-}
+use crate::signing::field;
 
 /// The signed bytes of a `NodeUpdate`: `agora-node-update-v1`, one NUL byte, then `F(node_id) F(version) F(channel) F(target)
 /// F(manifest_sha256) F(binary_sha256) F(expires_at_ms) F(nonce)`, the hashes as the message carries them (64 lowercase hex), the expiry

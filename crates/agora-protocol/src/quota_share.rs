@@ -2,14 +2,9 @@
 //! implementation note 1). One place for the node and the hub; the window builds the same bytes (vectors:
 //! `schema/fixtures/signing/quota-share-v1.json`). Pure: no hashing, no I/O.
 
-const DOMAIN: &[u8] = b"agora-quota-share-v1\0";
+use crate::signing::field;
 
-/// `F(x)`: the decimal byte length of `x`, `:`, then `x`.
-fn field(out: &mut Vec<u8>, x: &[u8]) {
-    out.extend_from_slice(x.len().to_string().as_bytes());
-    out.push(b':');
-    out.extend_from_slice(x);
-}
+const DOMAIN: &[u8] = b"agora-quota-share-v1\0";
 
 fn signed(parts: &[&[u8]]) -> Vec<u8> {
     let mut out = DOMAIN.to_vec();

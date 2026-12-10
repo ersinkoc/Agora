@@ -2,6 +2,8 @@
 //! One place for the node and the hub; the window builds the same bytes (vectors: `schema/fixtures/signing/team-grant-v1.json`). Pure:
 //! no hashing, no I/O.
 
+use crate::signing::field;
+
 const DOMAIN: &[u8] = b"agora-team-grant-v1\0";
 
 /// The actions a grant may carry (ADR-0155 decision 3, and ADR-0156 decision 10's `move_on_quota`), in the order the signed bytes list
@@ -14,13 +16,6 @@ pub const DEFAULT_ACTIONS: [&str; 2] = ["create", "give"];
 /// How long a grant lasts unless the owner chooses otherwise, and the longest it may.
 pub const DEFAULT_GRANT_MS: u64 = 4 * 60 * 60 * 1000;
 pub const MAX_GRANT_MS: u64 = 24 * 60 * 60 * 1000;
-
-/// `F(x)`: the decimal byte length of `x`, `:`, then `x`.
-fn field(out: &mut Vec<u8>, x: &[u8]) {
-    out.extend_from_slice(x.len().to_string().as_bytes());
-    out.push(b':');
-    out.extend_from_slice(x);
-}
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -135,11 +130,7 @@ pub fn shape(g: &crate::v1::TeamGrant, now_ms: u64) -> Result<(), GrantShape> {
     if device.is_empty()
         || device.len() > 4096
         || device.contains('\0')
-        || g.nonce.len() != 32
-        || !g
-            .nonce
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || !crate::signing::nonce_ok(&g.nonce)
         || g.signature.len() != 64
         || g.issued_at_ms.abs_diff(now_ms) > ISSUE_WINDOW_MS
     {

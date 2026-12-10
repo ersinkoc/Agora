@@ -2,14 +2,8 @@
 //! word on it (`agent-install-v1`). One place for the node; the web window builds the same bytes (vectors:
 //! `schema/fixtures/signing/agent-install-v1.json`). Pure: no hashing, no I/O.
 
+use crate::signing::field;
 use crate::v1::AgentInstallAction;
-
-/// `F(x)`: the decimal byte length of `x`, `:`, then `x`.
-fn field(out: &mut Vec<u8>, x: &[u8]) {
-    out.extend_from_slice(x.len().to_string().as_bytes());
-    out.push(b':');
-    out.extend_from_slice(x);
-}
 
 /// The bytes the plan's hash is taken over: `agent-install-action-v1`, one NUL byte, then every field of [`AgentInstallAction`] in
 /// field-number order as `F(x)`: an enum by its number, `list_version` as a canonical decimal, `verify_args` as `F(count)` then each

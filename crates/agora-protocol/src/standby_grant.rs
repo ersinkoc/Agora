@@ -2,14 +2,8 @@
 //! place for the hub, the command line and later the standby; the window builds the same bytes (vectors:
 //! `schema/fixtures/standby-grant/signing-v1.json`). Pure: no hashing, no I/O.
 
+use crate::signing::field;
 use crate::v1::StandbyGrant;
-
-/// `F(x)`: the decimal byte length of `x`, `:`, then `x`.
-fn field(out: &mut Vec<u8>, x: &[u8]) {
-    out.extend_from_slice(x.len().to_string().as_bytes());
-    out.push(b':');
-    out.extend_from_slice(x);
-}
 
 /// The signed bytes of a `StandbyGrant`: `agora-standby-grant-v1`, one NUL byte, then `F(group_id) F(node_id) F(allowed) F(serial)
 /// F(issued_at_ms) F(signer_device_id)`, with `allowed` as `1` or `0` and numbers as canonical decimals. The signature itself is not part
