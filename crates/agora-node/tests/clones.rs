@@ -95,7 +95,8 @@ fn bed(limit: Duration) -> Bed {
     if std::fs::hard_link(fake_agent_bin::path_buf(), &git).is_err() {
         std::fs::copy(fake_agent_bin::path_buf(), &git).unwrap();
     }
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    // Spelled as the node answers paths and a window shows them: without Windows' verbatim `\\?\` prefix.
+    let dir = agora_platform::canonicalize_plain(&dir).unwrap();
     let lines = Arc::new(Mutex::new(Vec::new()));
     let (tx, finished) = mpsc::channel();
     let tx = Mutex::new(tx);
