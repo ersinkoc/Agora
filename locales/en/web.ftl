@@ -2708,6 +2708,28 @@ notify-body = { $count ->
 }
 notify-body-named = { $name } needs you
 notify-body-named-on = { $name } on { $machine } needs you
+# t-5810: reminding again about requests that stay unanswered. $time is remind-time (or remind-time-short in the tab title).
+remind-body = A request has been waiting for { $time }
+remind-body-named = { $name } has been waiting for { $time }
+remind-body-named-on = { $name } on { $machine } has been waiting for { $time }
+remind-body-many = { $count } requests are waiting, the oldest for { $time }
+remind-time = { $hours ->
+    [0] { $minutes ->
+        [one] { $minutes } minute
+       *[other] { $minutes } minutes
+    }
+   *[other] { $hours } h { $minutes } min
+}
+remind-time-short = { $hours ->
+    [0] { $minutes } min
+   *[other] { $hours } h { $minutes } min
+}
+attention-title-waiting = ({ $count } · { $time }) { $title }
+attention-remind-title = Remind me about waiting requests
+attention-remind-hint = A request still unanswered after this long is told about again, then after twice as long each time, four times at most.
+attention-remind-off = Off
+attention-remind-minutes = { $minutes } min
+settings-search-remind-waiting = remind again repeat alarm waiting unanswered later snooze
 attention-sent = Answer sent. If this card stays, open it with Review.
 # A request card in the side panel or a pane, after its answer went (it has no Review button: the card is the request).
 approval-sent = Answer sent.

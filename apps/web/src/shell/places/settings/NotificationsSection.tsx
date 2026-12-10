@@ -6,7 +6,7 @@
 // desktop app the app's own notifications are the way (net/desktopNotify.ts): the browser's give the page no permission there.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../../../i18n';
-import { attentionPrefs, type NotifyMode } from '../../../net/attention';
+import { attentionPrefs, REMIND_CHOICES, type NotifyMode, type RemindEvery } from '../../../net/attention';
 import { DESKTOP_NOTIFY_DEFAULTS, desktopNotifyPrefs, type DesktopNotifyPrefs } from '../../../net/desktopNotify';
 import { soundPrefs, type SoundKind } from '../../../net/sounds';
 import { SAFE } from '../../../plugins/safe';
@@ -88,6 +88,8 @@ export function NotificationsSection({ inApp, safe = SAFE, selectedRow }: { inAp
     },
     write: (value) => { soundPrefs.set(value); desktopNotifyPrefs.set(value); },
   });
+  const remindEvery = useSyncExternalStore(attentionPrefs.subscribe, () => attentionPrefs.remind(), () => attentionPrefs.remind());
+  const remind = bindSetting(SETTINGS.remindWaiting, { value: remindEvery, write: (m) => attentionPrefs.setRemind(m) });
   const tryIt = (kind: SoundKind) => { unlockSounds(); playSound(kind, sound.volume); };
   const item = (kind: SoundKind, key: 'finished' | 'needsYou') => {
     const label = t(`shell-settings-tell-${kind}`);
@@ -100,7 +102,7 @@ export function NotificationsSection({ inApp, safe = SAFE, selectedRow }: { inAp
   };
   return (
     <SettingsCard id="notifications" icon="bell" title={t('shell-settings-notifications')} description={t(app ? 'shell-settings-notifications-line-app' : 'shell-settings-notifications-line')}
-      end={<ResetSection settings={showTriggers ? [background, sounds, triggers] : [background, sounds]} />}>
+      end={<ResetSection settings={showTriggers ? [background, sounds, triggers, remind] : [background, sounds, remind]} />}>
       {app
         ? <PreferenceRow setting={background} hint={t(safe ? 'app-notify-safe-mode' : appOn ? 'app-notify-on-hint' : 'app-notify-hint')}>
             {(labelId, hintId) => <Toggle checked={appOn} disabled={safe} labelledBy={labelId}
@@ -119,6 +121,12 @@ export function NotificationsSection({ inApp, safe = SAFE, selectedRow }: { inAp
           {() => <span className="shell-settings__checks">{item('needs-you', 'needsYou')}{item('finished', 'finished')}</span>}
         </PreferenceRow>
       )}
+      {/* t-5810: a request that stays unanswered is told about again: the sound, a notification in the background, the card. */}
+      <PreferenceRow setting={remind}>
+        {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={String(remind.value)}
+          onChange={(v) => remind.write(Number(v) as RemindEvery)}
+          items={REMIND_CHOICES.map((m) => ({ value: String(m), label: m === 0 ? t('attention-remind-off') : t('attention-remind-minutes', { minutes: m }) }))} />}
+      </PreferenceRow>
     </SettingsCard>
   );
 }

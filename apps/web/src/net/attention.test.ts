@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
-import { ATTENTION_DWELL_MS, NAME_MAX, TYPING_QUIET_MS, isTypingTarget, mayInterrupt, modalKind, notifyDelay, notifyText, plainName, shorten, shownKey, WHO_MAX, whoOf } from './attention';
+import { ATTENTION_DWELL_MS, NAME_MAX, REMIND_BATCH_MS, parseRemind, remindDue, remindStep, remindText, snoozeWaiting, trackWaiting, waitedFor, type RemindBook, TYPING_QUIET_MS, isTypingTarget, mayInterrupt, modalKind, notifyDelay, notifyText, plainName, shorten, shownKey, WHO_MAX, whoOf } from './attention';
 import { attentionList } from './fleet';
 import type { ApprovalModel } from './view';
 
@@ -117,5 +117,102 @@ describe('the who line', () => {
     expect(shorten('x'.repeat(500), WHO_MAX)).toBe(`${'x'.repeat(WHO_MAX)}…`);
     expect(shorten('ab‮cd', 10)).not.toContain('‮');
     expect(shorten('  a   b ', 10)).toBe('a b');
+  });
+});
+
+// t-5810: reminding again about requests that stay unanswered.
+describe('reminders about waiting requests', () => {
+  const MIN = 60_000;
+  const item = (key: string, sinceMs?: number) => ({ ...one(ask({ id: key, localId: key })), key, sinceMs });
+  // Every reminder that goes out between `from` and `to`, stepping the clock as the window would (to each `nextAt`).
+  const run = (book: RemindBook, every: number, from: number, to: number) => {
+    const fired: number[] = [];
+    let at = from; let last: number | undefined; let b = book;
+    for (let guard = 0; guard < 50; guard++) {
+      const s = remindStep(b, every, at, last);
+      b = s.book;
+      if (s.fire) { fired.push(at); last = at; }
+      if (s.nextAt === undefined || s.nextAt > to) break;
+      at = s.nextAt;
+    }
+    return { fired, book: b };
+  };
+
+  it('reads the setting, 10 minutes unless one of its choices is kept', () => {
+    expect([null, '', 'x', '7', '0', '5', '30'].map(parseRemind)).toEqual([10, 10, 10, 10, 0, 5, 30]);
+  });
+
+  it('doubles the gap after each reminder and stops after four', () => {
+    const book = trackWaiting(new Map(), [item('a', 1)], 1);
+    expect(run(book, 10, 1, 1000 * MIN).fired.map((t) => (t - 1) / MIN)).toEqual([10, 30, 70, 150]);
+    expect(remindDue({ start: 0, done: 4 }, 10)).toBe(Infinity);
+    expect(run(book, 0, 1, 1000 * MIN).fired).toEqual([]);
+  });
+
+  it('starts a request when the machine says it started, else when the window saw it, and never moves it while it waits', () => {
+    const book = trackWaiting(new Map(), [item('a', 5 * MIN), item('b')], 8 * MIN);
+    expect(book.get('a')?.start).toBe(5 * MIN);
+    expect(book.get('b')?.start).toBe(8 * MIN);
+    expect(trackWaiting(book, [item('a', 5 * MIN), item('b')], 30 * MIN)).toBe(book);
+    expect(trackWaiting(new Map(), [item('c', 99 * MIN)], 10 * MIN).get('c')?.start).toBe(10 * MIN);
+  });
+
+  it('drops an answered request at once, so the reminder it alone made due never goes out', () => {
+    let book = trackWaiting(new Map(), [item('a', 0)], 0);
+    book = trackWaiting(book, [], 9 * MIN);
+    expect(remindStep(book, 10, 10 * MIN, undefined)).toEqual({ fire: false, book });
+  });
+
+  it('sends one reminder for every request due within a minute, and keeps two reminders a minute apart', () => {
+    // sinceMs 0 means "not known", so a starts at 1 ms.
+    const book = trackWaiting(new Map(), [item('a', 1), item('b', 30_000), item('c', 5 * MIN)], 5 * MIN);
+    const first = remindStep(book, 10, 10 * MIN + 1, undefined);
+    expect(first.fire).toBe(true);
+    expect([...first.book.values()].map((w) => w.done)).toEqual([1, 1, 0]);
+    // c is due at 15 min: its own clock, not a's.
+    expect(first.nextAt).toBe(15 * MIN);
+    const close = remindStep(first.book, 10, 15 * MIN, 14.5 * MIN);
+    expect(close).toMatchObject({ fire: false, nextAt: 14.5 * MIN + REMIND_BATCH_MS });
+  });
+
+  it('a new request does not wait for an old one\'s interval', () => {
+    const old = run(trackWaiting(new Map(), [item('a', 0)], 0), 10, 0, 12 * MIN).book;
+    const both = trackWaiting(old, [item('a', 0), item('b', 12 * MIN)], 12 * MIN);
+    expect(run(both, 10, 12 * MIN, 40 * MIN).fired).toEqual([22 * MIN, 30 * MIN]);
+  });
+
+  it('Later waits for the next slot: the ones that have come count as used', () => {
+    const book = trackWaiting(new Map(), [item('a', 0)], 0);
+    expect(snoozeWaiting(book, 'a', 10, 5 * MIN)).toBe(book);
+    const later = snoozeWaiting(book, 'a', 10, 12 * MIN);
+    expect(later.get('a')?.done).toBe(1);
+    expect(remindStep(later, 10, 12 * MIN, undefined)).toMatchObject({ fire: false, nextAt: 30 * MIN });
+    expect(snoozeWaiting(book, 'nope', 10, 12 * MIN)).toBe(book);
+  });
+
+  it('after a long sleep, one reminder covers the slots it missed', () => {
+    const book = trackWaiting(new Map(), [item('a', 0)], 0);
+    const s = remindStep(book, 10, 100 * MIN, undefined);
+    expect(s.fire).toBe(true);
+    expect(s.book.get('a')?.done).toBe(3);
+    expect(s.nextAt).toBe(150 * MIN);
+  });
+
+  it('says how long the oldest has waited: minutes below two hours, then hours and minutes', () => {
+    const book = trackWaiting(new Map(), [item('a', 1), item('b', 50 * MIN)], 60 * MIN);
+    expect(waitedFor(book, 20.9 * MIN)).toEqual({ hours: 0, minutes: 20 });
+    expect(waitedFor(book, 119 * MIN + 1)).toEqual({ hours: 0, minutes: 119 });
+    expect(waitedFor(book, 130 * MIN + 1)).toEqual({ hours: 2, minutes: 10 });
+    expect(waitedFor(new Map(), 0)).toBeUndefined();
+  });
+
+  it('words one reminder for all, never with what the agent wrote, and names the agent only for one', () => {
+    const items = [item('a', 0), item('b', 0), item('c', 0)];
+    const book = trackWaiting(new Map(), items, 0);
+    const many = remindText(items, book, 'named', 20 * MIN);
+    expect(many).toMatchObject({ title: { id: 'notify-title' }, body: { id: 'remind-body-many', params: { count: 3 } }, waited: { hours: 0, minutes: 20 }, tag: 'agora-needs-you' });
+    expect(remindText([items[0]!], book, 'generic', 15 * MIN).body).toEqual({ id: 'remind-body', params: {} });
+    expect(remindText([items[0]!], book, 'named', 15 * MIN).body).toEqual({ id: 'remind-body-named-on', params: { name: 'claude · amber', machine: 'laptop' } });
+    expect(JSON.stringify(many)).not.toContain('Edit a.rs');
   });
 });

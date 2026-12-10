@@ -75,6 +75,8 @@ the same entries when you search from elsewhere in the window.
 - **Notifications:** per trigger and channel, quiet hours. In the web window today: This device → **Needs you** (a card, a banner or
   nothing extra, and system notifications) and This device → **Sounds** (off by default; a volume, each sound on or off, also while the
   window is in front; a muted agent from its menu), both kept in this browser only ([main-window.md](main-window.md#sounds-and-a-finished-mark-that-lasts-until-seen)).
+  Settings → Notifications also has **Remind me about waiting requests** (Off / 5 / 10 / 15 / 30 min, default 10; t-5810,
+  [main-window.md](main-window.md#needs-you-loudly)).
   In the terminal client: `tui-settings` in the Agora folder, `sound` (the bell, on by default; also the palette's **Turn the bell
   off**) and `desktop_notify` (a notification through the terminal, off by default) (same section of main-window.md).
 - **Appearance:** theme (`themes.md`: a theme for light and one for dark, the theme editor), density, terminal font. In

@@ -527,9 +527,21 @@ only, default **A card over the window**): a card, a small banner only, or nothi
   window was in front and is still waiting when it goes to the background is told about then. It
   never carries what is asked (a request's text, a command, a path, a prompt). A burst is one notification, plus one more with the final
   count when 15 s have passed; a new one replaces the old. Pressing it brings the window forward and opens the card (or, with Banner
-  only, the list). **Nothing extra** sends none. The tab title shows `(n)` and the app badge the count, whatever the choice.
+  only, the list). **Nothing extra** sends none. The tab title shows `(n)` and the app badge the count, whatever the choice; once the
+  oldest has waited a minute the title also says for how long, `(3 · 20 min) Agora` (the badge takes a number only, so it stays the count).
+- **Reminders** (t-5810; Settings → Notifications → **Remind me about waiting requests**: Off, 5, 10, 15 or 30 min, default 10, kept in
+  this browser). A request still unanswered after that long is told about again, and again after twice as long each time: with 10 min at
+  10, 30, 70 and 150 minutes, then no more. Each request has its own clock from when it started (the machine's time, else when this window
+  first saw it; going away and coming back resets nothing), so a new request never waits for an old one's. One reminder covers every
+  request due then or within a minute, never one per request, and two reminders are at least a minute apart. A reminder plays the needs
+  you sound (by the sounds' own rules), sends a notification while the window is in the background (fixed words only: "A request has been
+  waiting for 15 minutes", with the agent's and machine's names in named mode, or "3 requests are waiting, the oldest for 20 minutes";
+  inside the desktop app the app's own "… needs you" notification for the agents that wait), and brings the card back for a request put
+  off with Later, by the card's own rules (only in front and not while typing, a fresh dwell). Later on the card makes that request wait
+  for its next reminder. An answered or gone request stops at once. The rules are pure and tested with a clock: `net/attention.ts`
+  (`remindStep`), the timer `components/useReminders.ts`.
 
-Screenshots in both themes: `docs/screenshots/needs-you-modal/`. Tests: `apps/web/src/components/AttentionLayer.test.tsx`.
+Screenshots in both themes: `docs/screenshots/needs-you-modal/`. Tests: `apps/web/src/components/AttentionLayer.test.tsx`, `apps/web/src/components/reminders.test.tsx`.
 
 ## Sounds, and a finished mark that lasts until seen
 

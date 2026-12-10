@@ -1,7 +1,7 @@
 import { getLanguage, t, type LanguagePreference } from '../i18n';
 import { DESKTOP_NOTIFY_DEFAULTS } from '../net/desktopNotify';
 import type { IdleMinutes } from '../net/idle';
-import type { NotifyMode } from '../net/attention';
+import { REMIND_DEFAULT, type NotifyMode, type RemindEvery } from '../net/attention';
 import { SOUND_DEFAULTS } from '../net/sounds';
 import { SETTINGS_SECTIONS, type SettingsSection } from '../shell/places/settings/sections';
 import { DEFAULT_PREFS, setTerminalPrefs, type TerminalPrefs } from '../terminal/prefs';
@@ -108,6 +108,12 @@ export const SETTINGS = {
     id: 'tell-when', section: 'notifications', labelKey: 'shell-settings-tell-when', descKey: 'shell-settings-tell-when-hint',
     default: defaultTriggers, defaultName: word('settings-value-both'),
     isDefault: (value) => value.needsYou === defaultTriggers.needsYou && value.finished === defaultTriggers.finished,
+  }),
+  // t-5810: how long a request waits before the window reminds again (0: never).
+  remindWaiting: control<RemindEvery>({
+    id: 'remind-waiting', section: 'notifications', labelKey: 'attention-remind-title', descKey: 'attention-remind-hint',
+    keywords: ['settings-search-remind-waiting'],
+    default: REMIND_DEFAULT, defaultName: () => t('attention-remind-minutes', { minutes: REMIND_DEFAULT }),
   }),
   lineHeight: terminal('lineHeight', {
     id: 'line-spacing', section: 'terminal', labelKey: 'terminal-line-height', descKey: 'shell-settings-row-height-hint',

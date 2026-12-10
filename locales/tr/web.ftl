@@ -2622,6 +2622,24 @@ notify-body = { $count ->
 }
 notify-body-named = { $name } sana ihtiyaç duyuyor
 notify-body-named-on = { $machine } üzerinde { $name } sana ihtiyaç duyuyor
+remind-body = Bir istek { $time } bekliyor
+remind-body-named = { $name } { $time } bekliyor
+remind-body-named-on = { $machine } üzerindeki { $name } { $time } bekliyor
+remind-body-many = { $count } istek bekliyor, en eskisi { $time }
+remind-time = { $hours ->
+    [0] { $minutes } dakikadır
+   *[other] { $hours } sa { $minutes } dk'dır
+}
+remind-time-short = { $hours ->
+    [0] { $minutes } dk
+   *[other] { $hours } sa { $minutes } dk
+}
+attention-title-waiting = ({ $count } · { $time }) { $title }
+attention-remind-title = Bekleyen istekleri yeniden hatırlat
+attention-remind-hint = Bu süre sonunda hâlâ yanıtlanmamış bir istek yeniden hatırlatılır; sonra her seferinde iki katı süre sonra, en fazla dört kez.
+attention-remind-off = Kapalı
+attention-remind-minutes = { $minutes } dk
+settings-search-remind-waiting = yeniden hatırlat tekrar alarm bekleyen yanıtsız sonra ertele
 attention-sent = Yanıt gönderildi. Bu kart kalırsa İncele ile aç.
 # A request card in the side panel or a pane, after its answer went (it has no Review button: the card is the request).
 approval-sent = Yanıt gönderildi.

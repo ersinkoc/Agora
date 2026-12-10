@@ -1,9 +1,14 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n';
-import { type AttentionMode, attentionPrefs, isTypingTarget, mayInterrupt, modalKind, notifyDelay, notifyText, shorten, shownKey, WHO_MAX, whoOf, type NotifyMode, type Presence } from '../net/attention';
-import { appNotify } from '../net/desktopNotify';
+import { type AttentionMode, attentionPrefs, isTypingTarget, mayInterrupt, modalKind, notifyDelay, notifyText, remindText, shorten, shownKey, waitedFor, WHO_MAX, whoOf, type NotifyMode, type Presence, type RemindEvery } from '../net/attention';
+import { appNotify, desktopNotifyPrefs, notifiable, sendToApp, shellEvents } from '../net/desktopNotify';
 import { titleWithCount } from '../net/alert';
+import { onScreen } from '../net/onScreen';
+import { audible, soundPrefs, type SoundEvent } from '../net/sounds';
+import { SAFE } from '../plugins/safe';
+import { playSound } from './chime';
+import { useReminders, type Reminder } from './useReminders';
 import { type AttentionItem, askLine } from '../net/fleet';
 import { approvalName } from '../net/approvalText';
 import { pairTitle } from './pairChoice';
@@ -66,8 +71,11 @@ export interface QueuedDialog {
 }
 const NO_DIALOGS: readonly QueuedDialog[] = [];
 
-export function AttentionLayer({ items, stale = false, phone = false, quiet = false, before = NO_DIALOGS, after, onResolve, onReview }: {
+export function AttentionLayer({ items, stale = false, phone = false, quiet = false, before = NO_DIALOGS, after, onResolve, onReview, clock = Date.now, play = playSound }: {
   items: readonly AttentionItem[];
+  // t-5810: the clock the reminders read and how a sound is played (tests replace both).
+  clock?: () => number;
+  play?: typeof playSound;
   stale?: boolean;
   phone?: boolean;
   // The window shell (t-3703, ADR-0024 Amendment A): a request has one home there (Home's card and the Needs you place), so this layer opens
@@ -82,6 +90,7 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
 }) {
   const mode = useSyncExternalStore(attentionPrefs.subscribe, () => attentionPrefs.mode(), () => 'modal' as AttentionMode);
   const notifyMode = useSyncExternalStore(attentionPrefs.subscribe, () => attentionPrefs.notify(), () => 'off' as NotifyMode);
+  const remindEvery = useSyncExternalStore(attentionPrefs.subscribe, () => attentionPrefs.remind(), () => 0 as RemindEvery);
   const [later, setLater] = useState<ReadonlyMap<string, 'later' | 'answered'>>(new Map());
   const [openKey, setOpenKey] = useState<string | undefined>();
   // The start or switch whose Review this layer opened, by request id: drawn from the list as it is now, so a request that leaves the list
@@ -103,13 +112,51 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
   const advance = useRef(false);
   const { read, tick } = usePresence(modalOn && !active && candidates.length > 0);
 
-  // The tab title and the app badge carry the count whatever the choice: they are the quietest way and they are never taken away.
+  // t-5810: a request that stays unanswered is told about again, on the rules of net/attention.ts (remindStep): the Needs you sound, a
+  // notification while the window is in the background, and the card again (put off with Later or not, once it may interrupt).
+  const remindLive = useRef({ items, mode, notifyMode, play });
+  remindLive.current = { items, mode, notifyMode, play };
+  const reminders = useReminders(items, remindEvery, (r: Reminder) => {
+    const l = remindLive.current;
+    const dueItems = r.due.map((k) => l.items.find((i) => i.key === k)).filter((i): i is AttentionItem => !!i);
+    const agentOf = (i: AttentionItem) => (i.kind === 'approval' ? i.approval.agentId : i.kind === 'agent' ? i.agent.id : undefined);
+    const ev: SoundEvent = { kind: 'needs-you', agent: dueItems.length === 1 && dueItems[0] ? agentOf(dueItems[0]) : undefined };
+    const where = { visible: document.visibilityState === 'visible', focused: document.hasFocus(), viewing: onScreen.get().focused };
+    if (audible(ev, soundPrefs.get(), soundPrefs.muted(), where, SAFE)) l.play('needs-you', soundPrefs.get().volume);
+    if (!inFront()) {
+      if (appNotify.supported()) {
+        // The app words its own notification ("… needs you"): it is told which agents still wait.
+        if (notifiable(ev, desktopNotifyPrefs.get(), where, SAFE)) {
+          const evs = l.items.map(agentOf).filter((a): a is string => !!a).map((agent): SoundEvent => ({ kind: 'needs-you', agent }));
+          const named = shellEvents(evs, (id) => { const it = l.items.find((i) => agentOf(i) === id); return it ? whoOf(it).name : undefined; });
+          if (named.length > 0) sendToApp(named);
+        }
+      } else if (l.mode !== 'off' && l.notifyMode !== 'off' && canNotify()) {
+        showReminder(remindText(l.items, r.book, l.notifyMode, r.now), () => { window.focus(); reveal(); });
+      }
+    }
+    // The card comes back for what was put off with Later; an answered one stays answered until it leaves the list.
+    setLater((m) => (r.due.some((k) => m.get(k) === 'later') ? new Map([...m].filter(([k, state]) => state === 'answered' || !r.due.includes(k))) : m));
+  }, clock);
+
+  // The tab title and the app badge carry the count whatever the choice: they are the quietest way and they are never taken away. The
+  // title also says how long the oldest has waited (t-5810), looked at again each minute; the badge takes a number only, so it stays the count.
   const baseTitle = useRef(document.title);
+  const [minute, setMinute] = useState(0);
+  useEffect(() => {
+    if (items.length === 0) return;
+    const h = setInterval(() => setMinute((n) => n + 1), 60_000);
+    return () => clearInterval(h);
+  }, [items.length]);
   useEffect(() => () => { document.title = baseTitle.current; }, []);
   useEffect(() => {
-    document.title = titleWithCount(baseTitle.current, items.length);
+    const waited = waitedFor(reminders.waiting(), clock());
+    document.title = waited && (waited.hours > 0 || waited.minutes > 0)
+      ? t('attention-title-waiting', { count: items.length, time: t('remind-time-short', waited), title: baseTitle.current })
+      : titleWithCount(baseTitle.current, items.length);
     try { const nav = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> }; void (items.length > 0 ? nav.setAppBadge?.(items.length) : nav.clearAppBadge?.())?.catch(() => {}); } catch { /* no badge here */ }
-  }, [items.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, minute]);
 
   // Later can be revealed again; an answered request stays suppressed until it leaves the source list. Neither removes source data.
   useEffect(() => {
@@ -181,7 +228,7 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
   }, [items, mode, notifyMode, tick]);
   useEffect(() => () => { if (timer.current !== undefined) clearTimeout(timer.current); }, []);
 
-  const putOff = (key: string, answered = false) => { if (activeKey.current === key) advance.current = true; setLater((l) => new Map(l).set(key, answered ? 'answered' : l.get(key) ?? 'later')); setOpenKey((current) => current === key ? undefined : current); };
+  const putOff = (key: string, answered = false) => { if (!answered) reminders.snooze(key); if (activeKey.current === key) advance.current = true; setLater((l) => new Map(l).set(key, answered ? 'answered' : l.get(key) ?? 'later')); setOpenKey((current) => current === key ? undefined : current); };
 
   // The banner: not modal, in a corner, never over what is typed into. Banner mode shows it whenever something needs the person; modal
   // mode shows it for what the card is holding back (waiting for focus, or put off).
@@ -226,6 +273,14 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
 const canNotify = () => !appNotify.supported() && typeof Notification !== 'undefined' && Notification.permission === 'granted';
 
 // Generic by default; the names only when asked for. Never the request: see `notifyText`.
+// A reminder (t-5810): fixed words and the waiting time only, under the same tag, so it replaces the last notification.
+function showReminder(text: ReturnType<typeof remindText>, onClick: () => void) {
+  try {
+    const n = new Notification(t(text.title.id), { body: t(text.body.id, { ...text.body.params, time: t('remind-time', text.waited) }), tag: text.tag });
+    n.onclick = () => { try { n.close(); } catch { /* already gone */ } onClick(); };
+  } catch { /* not allowed here */ }
+}
+
 function show(items: readonly AttentionItem[], how: NotifyMode, onClick: () => void) {
   const text = notifyText(items, how);
   try {

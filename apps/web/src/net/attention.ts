@@ -21,6 +21,7 @@ export const parseNotify = (raw: unknown): NotifyMode => (raw === 'generic' || r
 // Both choices belong to this browser only, like the idle lock and the theme: storage that is blocked or full means they hold for this visit.
 const MODE_KEY = 'agora.attention.mode';
 const NOTIFY_KEY = 'agora.attention.notify';
+const REMIND_KEY = 'agora.attention.remind';
 type Kv = Pick<Storage, 'getItem' | 'setItem'>;
 const local = (): Kv | undefined => { try { return typeof window !== 'undefined' ? window.localStorage : undefined; } catch { return undefined; } };
 const read = (key: string, kv: Kv | undefined): string | undefined => { try { return kv?.getItem(key) ?? undefined; } catch { return undefined; } };
@@ -28,6 +29,7 @@ const write = (key: string, value: string, kv: Kv | undefined) => { try { kv?.se
 
 let mode: AttentionMode | undefined;
 let notify: NotifyMode | undefined;
+let remind: RemindEvery | undefined;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 export const attentionPrefs = {
@@ -35,9 +37,12 @@ export const attentionPrefs = {
   notify: (kv: Kv | undefined = local()): NotifyMode => (notify ??= parseNotify(read(NOTIFY_KEY, kv))),
   setMode(m: AttentionMode, kv: Kv | undefined = local()) { mode = m; write(MODE_KEY, m, kv); emit(); },
   setNotify(n: NotifyMode, kv: Kv | undefined = local()) { notify = n; write(NOTIFY_KEY, n, kv); emit(); },
+  // t-5810: minutes before a waiting request is reminded about again (0: never).
+  remind: (kv: Kv | undefined = local()): RemindEvery => (remind ??= parseRemind(read(REMIND_KEY, kv) ?? null)),
+  setRemind(m: RemindEvery, kv: Kv | undefined = local()) { remind = m; write(REMIND_KEY, String(m), kv); emit(); },
   subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },
   // For tests: forget what this visit held.
-  reset() { mode = undefined; notify = undefined; emit(); },
+  reset() { mode = undefined; notify = undefined; remind = undefined; emit(); },
 };
 
 // What the modal can do for an item. `answer`: a plain yes or no that is shown whole (the fleet console's `decidableInline`): Allow and
@@ -122,4 +127,95 @@ export function notifyText(items: readonly AttentionItem[], how: NotifyMode): No
   if (!name) return generic;
   const machine = plainName(who.machine);
   return { title: { id: 'notify-title' }, body: { id: machine ? 'notify-body-named-on' : 'notify-body-named', params: { name, machine: machine ?? '' } }, tag };
+}
+
+// t-5810: reminding again about requests that stay unanswered. Each waiting request keeps its own schedule from when it started (the
+// machine's `sinceMs`, else when this window first saw it): reminder k (1..REMIND_MAX) is due at start + every·(2^k − 1), so with every =
+// 10 min at 10, 30, 70 and 150 minutes, then nothing more. One reminder covers every request that is due then or within REMIND_BATCH_MS,
+// never one per request, and two reminders are at least REMIND_BATCH_MS apart. Kept in memory for the visit only.
+export const REMIND_CHOICES = [0, 5, 10, 15, 30] as const;
+export type RemindEvery = (typeof REMIND_CHOICES)[number];
+export const REMIND_DEFAULT: RemindEvery = 10;
+export const REMIND_MAX = 4;
+export const REMIND_BATCH_MS = 60_000;
+export const parseRemind = (raw: unknown): RemindEvery => {
+  const n = Number(raw);
+  return raw !== null && raw !== '' && (REMIND_CHOICES as readonly number[]).includes(n) ? (n as RemindEvery) : REMIND_DEFAULT;
+};
+
+export interface Waiting { readonly start: number; readonly done: number }
+export type RemindBook = ReadonlyMap<string, Waiting>;
+const MINUTE = 60_000;
+
+/** When `w`'s next reminder is due, or Infinity once it had them all (or reminders are off). */
+export function remindDue(w: Waiting, everyMin: number): number {
+  return everyMin <= 0 || w.done >= REMIND_MAX ? Infinity : w.start + everyMin * MINUTE * (2 ** (w.done + 1) - 1);
+}
+// How many of `w`'s reminder slots have come by `at`.
+const slotsBy = (w: Waiting, everyMin: number, at: number): number => {
+  let k = w.done;
+  while (k < REMIND_MAX && remindDue({ start: w.start, done: k }, everyMin) <= at) k += 1;
+  return k;
+};
+
+/** The book for the requests waiting now: a new one starts at its `sinceMs` (never later than now), else now; one that left is dropped
+ *  at once, so an answered request never reminds again. A request's start never moves while it waits. */
+export function trackWaiting(book: RemindBook, items: readonly AttentionItem[], now: number): RemindBook {
+  const next = new Map<string, Waiting>();
+  for (const it of items) {
+    const had = book.get(it.key);
+    const since = 'sinceMs' in it && typeof it.sinceMs === 'number' && it.sinceMs > 0 ? Math.min(it.sinceMs, now) : now;
+    next.set(it.key, had ?? { start: since, done: 0 });
+  }
+  return next.size === book.size && [...next].every(([k, w]) => book.get(k) === w) ? book : next;
+}
+
+/** Later on a request: the slots that have come by now count as used, so it waits for its next one. */
+export function snoozeWaiting(book: RemindBook, key: string, everyMin: number, now: number): RemindBook {
+  const w = book.get(key);
+  if (!w) return book;
+  const done = slotsBy(w, everyMin, now);
+  return done === w.done ? book : new Map([...book, [key, { ...w, done }]]);
+}
+
+export interface RemindStep {
+  /** Whether a reminder goes out now. */
+  readonly fire: boolean;
+  readonly book: RemindBook;
+  /** When to look again, or undefined when nothing will be due. */
+  readonly nextAt?: number;
+}
+
+/** One look at the clock: whether a reminder goes out now (`lastMs`: when the last one did), the book after it, and when to look again. */
+export function remindStep(book: RemindBook, everyMin: number, now: number, lastMs: number | undefined): RemindStep {
+  const firstDue = Math.min(...[...book.values()].map((w) => remindDue(w, everyMin)));
+  const floor = lastMs === undefined ? -Infinity : lastMs + REMIND_BATCH_MS;
+  if (!Number.isFinite(firstDue)) return { fire: false, book };
+  if (firstDue > now || floor > now) return { fire: false, book, nextAt: Math.max(firstDue, floor) };
+  const next = new Map<string, Waiting>();
+  for (const [k, w] of book) next.set(k, { ...w, done: slotsBy(w, everyMin, now + REMIND_BATCH_MS) });
+  const after = Math.min(...[...next.values()].map((w) => remindDue(w, everyMin)));
+  return { fire: true, book: next, nextAt: Number.isFinite(after) ? Math.max(after, now + REMIND_BATCH_MS) : undefined };
+}
+
+/** How long the oldest waiting request has waited, whole minutes, as the window says it: minutes below two hours, then hours and minutes. */
+export function waitedFor(book: RemindBook, now: number): { hours: number; minutes: number } | undefined {
+  if (book.size === 0) return undefined;
+  const oldest = Math.min(...[...book.values()].map((w) => w.start));
+  const all = Math.max(0, Math.floor((now - oldest) / MINUTE));
+  return all < 120 ? { hours: 0, minutes: all } : { hours: Math.floor(all / 60), minutes: all % 60 };
+}
+
+/** What a reminder says (message ids and parameters only, as notifyText): one request, or how many wait and for how long the oldest has;
+ *  `named` adds the agent's and machine's plain names for one request. The waiting time goes in as `waited`, for the caller to word. */
+export interface RemindText extends NotifyText { waited: { hours: number; minutes: number } }
+export function remindText(items: readonly AttentionItem[], book: RemindBook, how: NotifyMode, now: number): RemindText {
+  const waited = waitedFor(book, now) ?? { hours: 0, minutes: 0 };
+  const tag = 'agora-needs-you';
+  const title = { id: 'notify-title' };
+  if (items.length !== 1) return { title, body: { id: 'remind-body-many', params: { count: items.length } }, tag, waited };
+  const named = notifyText(items, how).body;
+  const id = named.id === 'notify-body-named-on' ? 'remind-body-named-on' : named.id === 'notify-body-named' ? 'remind-body-named' : 'remind-body';
+  const params: Record<string, string> = id === 'remind-body' ? {} : { name: String(named.params.name), machine: String(named.params.machine) };
+  return { title, body: { id, params }, tag, waited };
 }
