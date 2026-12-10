@@ -51,6 +51,12 @@ describe('the Settings place', () => {
     expect(renderToStaticMarkup(<Main {...props('sign-in', host({ reach: { hub: false, agents: false, shared: false } }))} />)).toContain('data-drawn="appearance"');
   });
 
+  it('preserves the section and marks selectable rows with the register ID', () => {
+    const markup = renderToStaticMarkup(<Main {...props('terminal/terminal-history', host())} />);
+    expect(markup).toContain('data-settings-section="terminal"');
+    expect(markup).toContain('data-setting-row="terminal-history"');
+  });
+
   it('leads to the Settings page while the window offers no drawing', () => {
     expect(renderToStaticMarkup(<Main {...props('keyboard')} />)).toContain('href="#/device/keyboard"');
   });

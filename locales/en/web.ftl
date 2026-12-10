@@ -4617,3 +4617,17 @@ settings-reset-item = { $name } — { $value }
 settings-reset-theme-sync = Turning on theme sync reconnects this window to the themes and packs kept in your Agora.
 settings-reset-cancel = Keep my settings
 settings-reset-confirm = Reset settings
+
+# Settings search shares the labels, descriptions and these search terms with the command palette.
+settings-find = Find a setting
+settings-find-open-section = Open { $name }
+settings-find-empty = No settings match your search.
+settings-palette-item = Settings: { $name }
+settings-search-color-scheme = theme color dark light system
+settings-search-language = browser default English Turkish
+settings-search-theme-sync = same theme across devices
+settings-search-background-notifications = alerts system notifications without names with names
+settings-search-line-spacing = line spacing row height text
+settings-search-terminal-history = scrollback previous lines output
+settings-search-idle-lock = inactivity timeout screen password
+settings-search-show-command-names = shortcuts keybindings command identifiers

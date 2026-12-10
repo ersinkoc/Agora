@@ -12,3 +12,36 @@
 .shell-settings__packs:empty { display: none; }
 /* One section of This device's page: its other groups render empty, and an empty group would still take a gap of the grid. */
 .set-only .set-group:empty { display: none; }
+
+.shell-side .settings-find { flex: none; margin: 0 var(--space-3) var(--space-2); }
+.shell-side .settings-find-results { flex: 1; padding-inline: var(--space-2); padding-block-end: var(--space-3); }
+
+.set-nav.set-nav--find { display: grid; min-width: 0; gap: var(--space-2); overflow: visible; }
+.set-nav__links { display: flex; min-width: 0; gap: var(--space-1); overflow-x: auto; }
+@media (min-width: 48rem) {
+  .set-nav__links { display: grid; gap: calc(var(--space-1) / 2); overflow: visible; }
+}
+@media (width < 48rem) {
+  .set-page :is(.set-card, .set-anchor) { scroll-margin-block-start: 9rem; }
+}
+.settings-find {
+  display: flex; align-items: center; gap: var(--space-2); min-width: 0;
+  padding-inline: calc(var(--space-2) + var(--space-1) / 2);
+  border: 1px solid var(--inputs-line, var(--border)); border-radius: var(--radius-s);
+  background: var(--surface-0); color: var(--text-muted);
+}
+.settings-find:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.settings-find > svg { flex: none; }
+.settings-find > input {
+  flex: 1; min-width: 0; padding-block: var(--space-2); padding-inline: 0; border: 0;
+  background: transparent; color: var(--text); outline: none; font-size: var(--text-body);
+}
+.settings-find > input:focus-visible { outline: none; box-shadow: none; }
+.settings-find-results {
+  display: grid; align-content: start; gap: var(--space-2); min-height: 0; overflow: auto; color: var(--text-muted);
+}
+.settings-find-results h3, .settings-find-results > p {
+  margin: 0; padding: var(--space-1) var(--space-2); font-size: var(--text-caption);
+}
+.set-nav .settings-find-results { max-block-size: min(45vh, 22rem); }
+[data-setting-revealed] { background: var(--tint-accent); outline: 2px solid var(--accent); outline-offset: -2px; }

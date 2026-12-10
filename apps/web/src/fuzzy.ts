@@ -21,9 +21,18 @@ export function fuzzyScore(query: string, text: string): number | null {
   return score - t.length * 0.01; // shorter text wins ties
 }
 
-export function rank<T>(items: readonly T[], query: string, textOf: (item: T) => string): T[] {
+export function rank<T>(
+  items: readonly T[], query: string, textOf: (item: T) => string, requireTerms?: (item: T) => boolean,
+): T[] {
+  const terms = requireTerms ? query.trim().toLowerCase().split(/\s+/) : [];
   return items
-    .map((item, i) => ({ item, i, s: fuzzyScore(query, textOf(item)) }))
+    .map((item, i) => {
+      const text = textOf(item);
+      const score = fuzzyScore(query, text);
+      if (!requireTerms?.(item)) return { item, i, s: score };
+      const words = text.toLowerCase();
+      return { item, i, s: terms.every((term) => words.includes(term)) ? score ?? 0 : null };
+    })
     .filter((x): x is { item: T; i: number; s: number } => x.s !== null)
     .sort((a, b) => b.s - a.s || a.i - b.i)
     .map((x) => x.item);

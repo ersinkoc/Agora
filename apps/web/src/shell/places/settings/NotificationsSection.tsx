@@ -62,7 +62,7 @@ function useBrowserNotify() {
   };
 }
 
-export function NotificationsSection({ inApp, safe = SAFE }: { inApp?: boolean; safe?: boolean }) {
+export function NotificationsSection({ inApp, safe = SAFE, selectedRow }: { inApp?: boolean; safe?: boolean; selectedRow?: string }) {
   const hasApp = useAppNotify();
   const app = inApp ?? hasApp;
   const sound = useSoundPrefs();
@@ -76,6 +76,7 @@ export function NotificationsSection({ inApp, safe = SAFE }: { inApp?: boolean; 
     write: (value) => desktopNotifyPrefs.set({ on: value === 'on' }),
   }, !safe);
   const background = app ? appSetting : browser.setting;
+  const showTriggers = soundsOn || appOn || (selectedRow === SETTINGS.tellWhen.id && (can || (app && !safe)));
   const sounds = bindSetting(SETTINGS.sounds, {
     value: sound.on,
     write: (next) => { if (next) unlockSounds(); soundPrefs.set({ on: next }); },
@@ -99,7 +100,7 @@ export function NotificationsSection({ inApp, safe = SAFE }: { inApp?: boolean; 
   };
   return (
     <SettingsCard id="notifications" icon="bell" title={t('shell-settings-notifications')} description={t(app ? 'shell-settings-notifications-line-app' : 'shell-settings-notifications-line')}
-      end={<ResetSection settings={soundsOn || appOn ? [background, sounds, triggers] : [background, sounds]} />}>
+      end={<ResetSection settings={showTriggers ? [background, sounds, triggers] : [background, sounds]} />}>
       {app
         ? <PreferenceRow setting={background} hint={t(safe ? 'app-notify-safe-mode' : appOn ? 'app-notify-on-hint' : 'app-notify-hint')}>
             {(labelId, hintId) => <Toggle checked={appOn} disabled={safe} labelledBy={labelId}
@@ -113,7 +114,7 @@ export function NotificationsSection({ inApp, safe = SAFE }: { inApp?: boolean; 
       <PreferenceRow setting={sounds} hint={t(safe ? 'sounds-safe-mode' : !can ? 'sounds-unsupported' : soundsOn ? 'sounds-on-hint' : 'sounds-hint')}>
         {(labelId, hintId) => <Toggle checked={soundsOn} disabled={!can} labelledBy={labelId} describedBy={hintId} onChange={sounds.write} />}
       </PreferenceRow>
-      {(soundsOn || appOn) && (
+      {showTriggers && (
         <PreferenceRow setting={triggers} hint={t(app ? 'shell-settings-tell-when-hint' : 'shell-settings-tell-when-hint-browser')}>
           {() => <span className="shell-settings__checks">{item('needs-you', 'needsYou')}{item('finished', 'finished')}</span>}
         </PreferenceRow>

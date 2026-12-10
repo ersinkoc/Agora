@@ -14,6 +14,7 @@ import { clipboardTransport } from './net/clipboardTransport';
 import { useOwnFrame, WindowFrame } from './net/desktopFrame';
 import { approvalName } from './net/approvalText';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
+import { settingsPaletteEntries, settingsSelection } from './settings/search';
 import { ContextMenuHost } from './layout/ContextMenu';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
 import { demoAccounts, demoAgents, demoApprovals, demoBoards, demoMessages, demoLastReply, demoList, demoMachines, demoPreviewActions, demoPreviewState, demoProjects, demoQuota, demoSessions, demoTeamChatPost, demoTeamPost } from './fixtures';
@@ -1276,9 +1277,10 @@ export function App() {
   const settingsPage = isSettingsHash(hash) && !shellDrawn;
   useEffect(() => {
     if (!shellDrawn || !isSettingsHash(hash)) return;
-    const to = settingsTarget(settingsSectionOf(hash));
+    const to = settingsSelection(hash.split('/').slice(2).join('/'));
     window.location.replace('#/');
-    if (to && 'place' in to) requestPlace(to.place); else requestPlace('settings', to?.section);
+    if (to && 'place' in to) requestPlace(to.place);
+    else requestPlace('settings', to?.row ? `${to.section}/${to.row}` : to?.section);
   }, [hash, shellDrawn]);
   const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !settingsPage && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails && !phonePreview && !phoneOffice;
   // Away from Home and My machines, requests to join share the floating card slot (below).
@@ -1513,8 +1515,8 @@ export function App() {
     <TeamContext.Provider value={teamSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
-      {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo section={hash.split('/')[3] || undefined} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go('#/')} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined}
-        pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : settingsPage ? <DevicePage section={settingsSectionOf(hash)} {...deviceProps} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
+      {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo section={hash.split('/')[3] || undefined} settingRow={hash.split('/').slice(4).join('/') || undefined} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go('#/')} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined}
+        pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : settingsPage ? <DevicePage section={settingsSectionOf(hash)} settingRow={hash.split('/').slice(3).join('/') || undefined} {...deviceProps} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demoMessages} onOpen={open} onBack={() => go(backOf(screenNow) ?? '#/')}
           // t-4269: the board is a place of the phone's bottom bar; More is a page of its own (t-4421).
           bottom={phoneDetails === 'board' ? <PhoneBar current="board" needs={needsYou(approvalsNow, agents).length + (pairing.ui?.cards.length ?? 0)} /> : undefined} />
@@ -1558,7 +1560,10 @@ export function App() {
           setClipboardDenied(true);
           setClipboardOpening({ owner: clipboardOwnerNow });
         }} close={() => { clipboardTarget.current = undefined; setClipboardOpening(undefined); }} />}
-      {palette && <CommandPalette items={items} onClose={(chosen) => {
+      {palette && <CommandPalette items={needsSignIn ? items : [...items, ...settingsPaletteEntries({
+        reach: settingsHost.reach,
+        ...(shellDrawn ? {} : { legacy: { devices: deviceProps.device ? 'device' : deviceProps.others?.length ? 'devices' : undefined } }),
+      }, (path) => go(`#/device/${path}`))]} onClose={(chosen) => {
         if (chosen?.id !== 'clipboard.open') paletteOrigin.current = undefined;
         setPalette(false);
       }} />}

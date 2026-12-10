@@ -12,7 +12,7 @@ interface RowProps {
 
 export function PreferenceRow({ setting, hint, children }: RowProps) {
   return (
-    <SettingRow label={<>{t(setting.labelKey)}{setting.changed && <span className="settings-changed-dot" aria-hidden />}</>}
+    <SettingRow label={<span data-setting-row={setting.id}>{t(setting.labelKey)}{setting.changed && <span className="settings-changed-dot" aria-hidden />}</span>}
       hint={hint ?? (setting.descKey ? t(setting.descKey) : undefined)}>
       {(labelId, hintId) => <>
         {children(labelId, hintId)}

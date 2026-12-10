@@ -96,8 +96,8 @@ export function PluginsSection() {
 }
 
 /** The sections this folder draws itself; the window draws the rest (host.settings). */
-export const SELF_SECTIONS: Partial<Record<SettingsSection, () => ReactNode>> = {
-  notifications: () => <NotificationsSection />,
+export const SELF_SECTIONS: Partial<Record<SettingsSection, (row?: string) => ReactNode>> = {
+  notifications: (row) => <NotificationsSection selectedRow={row} />,
   terminal: () => <TerminalSection />,
   plugins: () => <PluginsSection />,
   advanced: () => <AdvancedSection />,

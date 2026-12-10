@@ -1,0 +1,122 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CommandPalette } from '../components/CommandPalette';
+import { setLanguage, t } from '../i18n';
+import { FindSettings, revealSetting } from './FindSettings';
+import { findSettings, settingsPaletteEntries, settingsSearchEntries, settingsSelection } from './search';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const reach = { hub: true, agents: true, shared: true };
+let host: HTMLElement;
+let root: Root;
+
+beforeEach(() => {
+  setLanguage('en');
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+});
+
+function type(input: HTMLInputElement, text: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+function key(target: EventTarget, name: string, extra: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: name, ...extra });
+  act(() => { target.dispatchEvent(event); });
+  return event;
+}
+
+describe('Settings search', () => {
+  it('finds labels, descriptions and aliases in the window’s language', () => {
+    const entries = settingsSearchEntries({ reach });
+    expect(findSettings(entries, 'scrollback').map((entry) => entry.row)).toContain('terminal-history');
+    expect(findSettings(entries, 'memory per pane').map((entry) => entry.row)).toContain('terminal-history');
+    expect(findSettings(entries, 'colour scheme')[0]?.row).toBe('color-scheme');
+    expect(findSettings(entries, 'language').map((entry) => entry.row)).toEqual(['language']);
+    expect(findSettings(entries, 'terminal history').map((entry) => entry.row)).toContain('terminal-history');
+    expect(findSettings(entries, '    ')).toEqual([]);
+    setLanguage('tr');
+    expect(findSettings(settingsSearchEntries({ reach }), 'KAYDIRMA GEÇMİŞİ')[0]?.row).toBe('terminal-history');
+  });
+
+  it('offers the same reachable rows to the palette and suppresses shell-only results on the legacy page', () => {
+    const scope = { reach, legacy: { devices: 'device' as const } };
+    const opens = vi.fn();
+    const entries = settingsSearchEntries(scope);
+    const palette = settingsPaletteEntries(scope, opens);
+    expect(palette).toHaveLength(entries.length);
+    expect(entries.some((entry) => entry.section === 'terminal')).toBe(false);
+    expect(entries.find((entry) => entry.row === 'idle-lock')?.anchor).toBe('lock');
+    palette.find((item) => item.id === 'settings-idle-lock')?.run();
+    expect(opens).toHaveBeenCalledWith('lock/idle-lock');
+    expect(settingsSearchEntries({ reach: { hub: false, agents: false, shared: false } })
+      .some((entry) => ['sign-in', 'devices', 'agents', 'shared'].includes(entry.section))).toBe(false);
+  });
+
+  it('accepts known rows under existing anchors and falls back for malformed or mismatched paths', () => {
+    expect(settingsSelection('lock/idle-lock')).toEqual({ section: 'sign-in', row: 'idle-lock' });
+    expect(settingsSelection('terminal/language')).toEqual({ section: 'terminal' });
+    expect(settingsSelection('appearance/language//extra')).toEqual({ section: 'appearance' });
+    expect(settingsSelection('devices/%')).toEqual({ section: 'devices' });
+    expect(settingsSelection('passkeys')).toEqual({ section: 'sign-in' });
+    expect(settingsSelection('machines')).toEqual({ place: 'machines' });
+  });
+
+  it('focuses Find only while Settings is present and navigates to a result with Enter', () => {
+    const onChoose = vi.fn();
+    act(() => root.render(<FindSettings entries={settingsSearchEntries({ reach })} onChoose={onChoose}><nav>Sections</nav></FindSettings>));
+    const input = host.querySelector('input')!;
+    expect(key(document.body, 'f', { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(input);
+    type(input, 'scrollback');
+    expect(host.querySelector('h3')?.textContent).toBe('Terminal');
+    expect(host.textContent).toContain(t('terminal-history'));
+    key(input, 'Enter');
+    expect(onChoose).toHaveBeenCalledWith(expect.objectContaining({ row: 'terminal-history', section: 'terminal' }));
+    expect(host.textContent).toContain('Sections');
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    host.append(dialog);
+    expect(key(document.body, 'f', { ctrlKey: true }).defaultPrevented).toBe(false);
+    dialog.remove();
+    act(() => root.render(null));
+    expect(key(document.body, 'f', { ctrlKey: true }).defaultPrevented).toBe(false);
+  });
+
+  it('finds the same alias in the palette but keeps Settings results out of the empty query', () => {
+    const go = vi.fn();
+    act(() => root.render(<CommandPalette items={[
+      { id: 'existing', label: 'Existing command', run: () => {} }, ...settingsPaletteEntries({ reach }, go),
+    ]} onClose={() => {}} />));
+    const input = document.querySelector<HTMLInputElement>('.palette__input')!;
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+    type(input, 'scrollback');
+    const result = document.getElementById('palette-settings-terminal-history')!;
+    expect(result.textContent).toContain('Settings: Lines of history kept');
+    act(() => result.click());
+    expect(go).toHaveBeenCalledWith('terminal/terminal-history');
+  });
+
+  it('marks and focuses a rendered row, then removes the mark', () => {
+    vi.useFakeTimers();
+    host.innerHTML = '<div class="kit-setting"><span data-setting-row="language">Language</span><select><option>English</option></select></div>';
+    const row = host.querySelector<HTMLElement>('.kit-setting')!;
+    expect(revealSetting(host, 'not-a-row')).toBe(false);
+    expect(revealSetting(host, 'language')).toBe(true);
+    expect(row.hasAttribute('data-setting-revealed')).toBe(true);
+    expect(document.activeElement).toBe(row.querySelector('select'));
+    vi.advanceTimersByTime(1800);
+    expect(row.hasAttribute('data-setting-revealed')).toBe(false);
+  });
+});

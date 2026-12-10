@@ -4405,3 +4405,17 @@ settings-reset-item = { $name } — { $value }
 settings-reset-theme-sync = Tema eşitlemesini açtığınızda bu pencere, Agora’nızda tutulan temalara ve paketlere yeniden bağlanır.
 settings-reset-cancel = Ayarlarımı koru
 settings-reset-confirm = Ayarları sıfırla
+
+# Ayar araması etiketleri, açıklamaları ve arama sözcüklerini komut paletiyle paylaşır.
+settings-find = Ayar bul
+settings-find-open-section = { $name } bölümünü aç
+settings-find-empty = Aramanızla eşleşen ayar yok.
+settings-palette-item = Ayarlar: { $name }
+settings-search-color-scheme = tema renk koyu açık sistem
+settings-search-language = tarayıcı varsayılanı İngilizce Türkçe
+settings-search-theme-sync = cihazlar arasında aynı tema eşitleme
+settings-search-background-notifications = uyarı sistem bildirimi isimli isimsiz arka plan
+settings-search-line-spacing = satır aralığı satır yüksekliği metin
+settings-search-terminal-history = kaydırma geçmişi önceki satırlar çıktı
+settings-search-idle-lock = hareketsizlik zaman aşımı ekran parolası
+settings-search-show-command-names = kısayollar tuş atamaları komut tanımlayıcıları

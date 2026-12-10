@@ -5,6 +5,8 @@ import { SoundSettings } from '../components/SoundSettings';
 import { AppNotifySettings } from '../components/AppNotifySettings';
 import { useAppNotify } from '../components/useAppNotify';
 import { KeyboardSettings } from '../keys/KeyboardSettings';
+import { FindSettings, revealSetting, useSettingsReveal } from '../settings/FindSettings';
+import { settingsEntryPath, settingsSearchEntries, settingsSelection } from '../settings/search';
 import { AppearanceSettings } from '../settings/AppearanceSettings';
 import type { PasskeyResult } from '../net/passkey';
 import { type KindChoice } from '../components/StartAgent';
@@ -12,6 +14,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { ago, when } from '../net/time';
 import { Mark } from '../components/StateBadge';
 import { Button, ConfirmDialog, Pill, SettingRow, Tag } from '../components/kit';
+import '../shell/places/settings/settings.css';
 import { SettingsBlock, SettingsCard, SystemTile } from '../components/SettingsCard';
 import { isolated, peerText, systemName } from '../components/pairChoice';
 import type { MachineModel } from '../net/view';
@@ -36,13 +39,14 @@ export interface MyDevice { id: string; name: string; fingerprint: string; lastU
 // password is set, so adding a passkey needs it (ADR-0067).
 // Every section is a settings card (an icon, a title, one line and its state, then setting rows); a side index on a wide screen, a row
 // of links above the content on a narrow one. Removing another device asks first, in a dialog whose safe answer comes first.
-export function DevicePage({ device, onBack, onTheme, section, only, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, shared, now: fixedNow, base = '#/device' }: {
+export function DevicePage({ device, onBack, onTheme, section, settingRow, only, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, shared, now: fixedNow, base = '#/device' }: {
   device: Device | undefined;
   onBack: () => void;
   // Opens the theme editor in the window (ADR-0068).
   onTheme?: () => void;
   // The section of the page to bring into view (#/device/<section>).
   section?: string;
+  settingRow?: string;
   /** The shell's Settings place draws one section at a time (t-3703): only its cards, without the page's frame, menu or group titles.
    *  Terminal, Plugins and Advanced are drawn by the place itself; Machines is a place of its own. */
   only?: SettingsSection;
@@ -116,7 +120,10 @@ export function DevicePage({ device, onBack, onTheme, section, only, onAddPasske
     ] },
   ];
   // A deep link (#/device/passkeys) brings its section to the top; the page's own links change the hash, which lands here.
-  useEffect(() => { if (section && !only) document.getElementById(`settings-${section}`)?.scrollIntoView?.({ block: 'start' }); }, [section]);
+  useEffect(() => { if (section && !only) document.getElementById(`settings-${section}`)?.scrollIntoView?.({ block: 'start' }); }, [section, only]);
+  const settingsPage = useRef<HTMLDivElement>(null);
+  const target = settingRow ? settingsSelection(`${section}/${settingRow}`) : undefined;
+  useSettingsReveal(settingsPage, !only && target && 'section' in target ? target.row : undefined);
   const now = fixedNow ?? Date.now();
   const anchor = (id: string) => ({ id: `settings-${id}`, className: 'set-anchor' });
   const [passkeyBusy, setPasskeyBusy] = useState(false);
@@ -175,21 +182,33 @@ export function DevicePage({ device, onBack, onTheme, section, only, onAddPasske
     : <PageFrame wide title={t('settings-title')} onBack={onBack} plainTitle>{children}</PageFrame>;
   return frame(
     <>
-      <div className={only ? 'set-only__body' : 'set-page'} data-settings={only ? undefined : ''}>
-        {!only && <nav aria-label={t('settings-sections')} className="set-nav">
-          {sections.map((g) => (
-            <div key={g.group} className="set-nav__group">
-              <span className="set-nav__overline">{t(g.group)}</span>
-              {g.items.filter((i) => i.show).map((i) => (
-                <a key={i.id} href={`${base}/${i.id}`} aria-current={section === i.id ? 'true' : undefined} className="kit-row set-nav__row">
-                  <Icon name={i.icon} className="set-nav__icon size-4" />
-                  <span className="kit-row__label">{t(i.label)}</span>
-                  {i.count ? <span className="set-nav__count">{i.count}</span> : null}
-                </a>
+      <div ref={settingsPage} className={only ? 'set-only__body' : 'set-page'} data-settings={only ? undefined : ''}>
+        {!only && <div className="set-nav set-nav--find">
+          <FindSettings entries={settingsSearchEntries({
+            reach: { hub: !!(security || device || others?.length), agents: !!loadKinds, shared: !!shared },
+            legacy: { devices: device ? 'device' : others?.length ? 'devices' : undefined },
+          })} onChoose={(entry) => {
+            window.location.hash = `${base}/${settingsEntryPath(entry)}`;
+            if (entry.row) {
+              if (section === entry.anchor && settingRow === entry.row && settingsPage.current) revealSetting(settingsPage.current, entry.row);
+            } else document.getElementById(`settings-${entry.anchor}`)?.scrollIntoView?.({ block: 'start' });
+          }}>
+            <nav aria-label={t('settings-sections')} className="set-nav__links">
+              {sections.map((g) => (
+                <div key={g.group} className="set-nav__group">
+                  <span className="set-nav__overline">{t(g.group)}</span>
+                  {g.items.filter((i) => i.show).map((i) => (
+                    <a key={i.id} href={`${base}/${i.id}`} aria-current={section === i.id ? 'true' : undefined} className="kit-row set-nav__row">
+                      <Icon name={i.icon} className="set-nav__icon size-4" />
+                      <span className="kit-row__label">{t(i.label)}</span>
+                      {i.count ? <span className="set-nav__count">{i.count}</span> : null}
+                    </a>
+                  ))}
+                </div>
               ))}
-            </div>
-          ))}
-        </nav>}
+            </nav>
+          </FindSettings>
+        </div>}
         <div className="set-content">
           {!only && <div className="set-head">
             <h1 className="set-head__title">{t('settings-title')}</h1>

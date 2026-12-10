@@ -12,6 +12,10 @@ button and the name of the default. On touch screens the button is visible on th
 changed settings for confirmation. In Appearance, turning theme sync back on reconnects this window to the themes and packs kept
 on the hub. In Sign-in and lock, Reset applies to the idle timer. Keyboard still offers **Reset all** for keybindings.
 
+Use **Find a setting** above the section links to search names and descriptions in the window’s language. Choosing a result opens
+its section and briefly marks the matching row. Press **Ctrl+F** or **⌘F** in Settings to focus the field. The command palette uses
+the same entries when you search from elsewhere in the window.
+
 - **This device, removed.** The hub refuses to register the removed browser with its old key. The owner can still trust that key
   by hand on an individual machine. **Start again with a new key** lets the browser ask for approval again. Other open tabs of the
   same browser keep the old key until they are reloaded. Screens are in `screens/settings-device-removed-{dark,light}.png`.

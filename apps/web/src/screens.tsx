@@ -474,12 +474,12 @@ function useDemoInstalls(): { actions: InstallActions; finished: InstallFinished
 // Audit F493 follow-up, for screenshots (`?demo-removed` in the address): this browser as one its owner removed.
 const demoRemoved = () => { try { return new URLSearchParams(location.search).has('demo-removed'); } catch { return false; } };
 
-export function SettingsDemo({ section, onBack }: { section?: string; onBack: () => void }) {
+export function SettingsDemo({ section, settingRow, onBack }: { section?: string; settingRow?: string; onBack: () => void }) {
   const [idle, setIdle] = useState<IdleMinutes>(0);
   const [shared] = useState(demoSharedSource);
   const installs = useDemoInstalls();
   return (
-    <DevicePage base="#/gallery/settings" shared={{ source: shared, projects: demoSharedProjects, canSign: true }} section={section} onBack={onBack} now={demoSettingsNow} device={demoSettingsDevice} fingerprint="91c2-9a46-6de1-76e1-6bcf-2d47"
+    <DevicePage base="#/gallery/settings" shared={{ source: shared, projects: demoSharedProjects, canSign: true }} section={section} settingRow={settingRow} onBack={onBack} now={demoSettingsNow} device={demoSettingsDevice} fingerprint="91c2-9a46-6de1-76e1-6bcf-2d47"
       machines={demoSettingsMachines} trustedOn={demoRemoved() ? [] : demoSettingsTrustedOn} others={demoSettingsDevices} onAsk={async () => true} onRemove={async () => true}
       removed={demoRemoved()} onStartAgain={async () => true}
       onAddPasskey={async () => ({ ok: true })} loadKinds={async (node) => (node === 'mac' ? demoSettingsKinds.slice(0, 3) : demoSettingsKinds)} installs={installs.actions} installsFinished={installs.finished}

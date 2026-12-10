@@ -1,6 +1,6 @@
 // The window shell (t-3703): the top bar (search, Tools, the theme and Lock), the icon bar of places, the place's second area and its
 // main area. Everything comes in as props; the shell keeps no state of its own beyond what nav.ts remembers.
-import { useContext, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { badgeText } from '../components/rail';
@@ -14,6 +14,7 @@ import { WindowFrame } from '../net/desktopFrame';
 import { WindowButtons } from './WindowButtons';
 import { TopFold, useTopFit } from './topFit';
 import { WorkStatus } from './WorkStatus';
+import { SETTINGS_FIND_INPUT, useSettingsFindShortcut } from '../settings/FindSettings';
 import './shell.css';
 
 // `start`, `search`, `end`: the header's mark (before where you are), its search field (centred in the window) and what follows it at
@@ -42,6 +43,17 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   // Every place's badge, a hook's in the same order on every render (the list of places is fixed).
   const counts = new Map(places.map((p) => [p.id, (p.useCount ? p.useCount(props.state) : p.count?.(props.state)) ?? 0]));
   const place = places.find((p) => p.id === props.nav.place) ?? places[0];
+  const focusFind = useRef(false);
+  useSettingsFindShortcut(place?.id === 'settings' && !side && !!onSide, () => {
+    focusFind.current = true;
+    onSide?.(true);
+  });
+  useEffect(() => {
+    if (side && focusFind.current) {
+      focusFind.current = false;
+      if (place?.id === 'settings') document.querySelector<HTMLInputElement>(SETTINGS_FIND_INPUT)?.focus();
+    }
+  }, [side, place?.id]);
   if (!place) return null;
   const { Main } = place;
   // t-5470: a place whose second area would be empty has none (its icon then folds nothing).

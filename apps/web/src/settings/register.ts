@@ -81,19 +81,23 @@ const defaultTriggers: NotificationTriggers = { needsYou: SOUND_DEFAULTS.needsYo
 export const SETTINGS = {
   colorScheme: setting<Mode, Mode>({
     id: 'color-scheme', section: 'appearance', labelKey: 'theme-label',
+    keywords: ['settings-search-color-scheme'],
     default: 'system', defaultName: word('theme-system-short'),
     read: (mode) => mode, write: (_mode, next) => themeStore.setMode(next),
   }),
   language: control<LanguagePreference>({
     id: 'language', section: 'appearance', labelKey: 'language-label',
+    keywords: ['settings-search-language'],
     default: 'system', defaultName: word('language-system'),
   }),
   themeSync: setting<boolean, ThemeSync>({
     id: 'theme-sync', section: 'appearance', labelKey: 'theme-sync-label', usesHub: true,
+    keywords: ['settings-search-theme-sync'],
     default: true, defaultName: onOff(true), read: (sync) => sync.enabled(), write: (sync, value) => sync.setEnabled(value),
   }),
   backgroundNotifications: control<BackgroundNotification>({
     id: 'background-notifications', section: 'notifications', labelKey: 'attention-notify-title',
+    keywords: ['settings-search-background-notifications'],
     default: DESKTOP_NOTIFY_DEFAULTS.on ? 'on' : 'off', defaultName: onOff(DESKTOP_NOTIFY_DEFAULTS.on),
   }),
   sounds: control<boolean>({
@@ -107,10 +111,12 @@ export const SETTINGS = {
   }),
   lineHeight: terminal('lineHeight', {
     id: 'line-spacing', section: 'terminal', labelKey: 'terminal-line-height', descKey: 'shell-settings-row-height-hint',
+    keywords: ['settings-search-line-spacing'],
     defaultName: () => new Intl.NumberFormat(getLanguage(), { minimumFractionDigits: 1 }).format(DEFAULT_PREFS.lineHeight),
   }),
   scrollback: terminal('scrollback', {
     id: 'terminal-history', section: 'terminal', labelKey: 'terminal-history', descKey: 'shell-settings-history-hint', advanced: true,
+    keywords: ['settings-search-terminal-history'],
     defaultName: () => new Intl.NumberFormat(getLanguage()).format(DEFAULT_PREFS.scrollback),
   }),
   copyOnSelect: terminal('copyOnSelect', {
@@ -122,6 +128,7 @@ export const SETTINGS = {
   }),
   idleLock: control<IdleMinutes>({
     id: 'idle-lock', section: 'sign-in', labelKey: 'idle-lock', descKey: 'idle-lock-hint',
+    keywords: ['settings-search-idle-lock'],
     default: 0, defaultName: word('idle-lock-off'),
   }),
   gpu: terminal('gpu', {
@@ -130,6 +137,7 @@ export const SETTINGS = {
   }),
   commandNames: control<boolean>({
     id: 'show-command-names', section: 'advanced', labelKey: 'shell-settings-command-names', descKey: 'shell-settings-command-names-hint',
+    keywords: ['settings-search-show-command-names'],
     default: false, defaultName: onOff(false), advanced: true,
   }),
 } as const;

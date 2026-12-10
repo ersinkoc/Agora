@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { rank } from '../fuzzy';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import { visible } from '../net/hidden';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, EmptyState } from './kit';
@@ -13,6 +13,9 @@ export interface PaletteItem {
   id: string;
   label: string;
   run: () => void;
+  /** Optional words beyond the visible label, and entries that only appear after a query. */
+  searchText?: string;
+  queryOnly?: boolean;
   /** The heading it is listed under; without one it is an action. */
   group?: PaletteGroup;
   icon?: IconName;
@@ -49,7 +52,13 @@ export function CommandPalette({ items, onClose }: { items: readonly PaletteItem
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const groups = useMemo(() => groupPalette(rank(items, query, (i) => visible(i.label)), query.trim() === ''), [items, query]);
+  const language = getLanguage();
+  const groups = useMemo(() => {
+    const empty = query.trim() === '';
+    const offered = empty ? items.filter((item) => !item.queryOnly) : items;
+    return groupPalette(rank(offered, query.toLocaleLowerCase(language), (item) =>
+      visible(item.searchText ? `${item.label} ${item.searchText}` : item.label).toLocaleLowerCase(language), (item) => !!item.searchText), empty);
+  }, [items, language, query]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   const last = Math.max(flat.length - 1, 0);
   const shown = Math.min(active, last);
