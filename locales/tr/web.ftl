@@ -3161,6 +3161,7 @@ agents-machine = Makine
 agents-runs-short-terminal = Terminal
 agents-runs-short-chat = Sohbet
 agents-runs-short-adapter = Sohbet
+agents-kind-named = { $name } · { $what }
 agents-kind = Kimlik
 agents-runs = Çalışma biçimi
 agents-offers-skip = "Sorma" seçeneği sunar: izin sorularını atlayacak şekilde başlatılabilir. Asla sizin yerinize seçilmez.

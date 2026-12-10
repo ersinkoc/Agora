@@ -3285,6 +3285,8 @@ agents-machine = Machine
 agents-runs-short-terminal = Terminal
 agents-runs-short-chat = Chat
 agents-runs-short-adapter = Chat
+# An agent's name where two listed kinds share it, with how it runs ("Antigravity · Chat").
+agents-kind-named = { $name } · { $what }
 agents-kind = Id
 agents-runs = Runs
 agents-offers-skip = Offers "Don't ask": it can start so that it skips permission questions. Never chosen for you.

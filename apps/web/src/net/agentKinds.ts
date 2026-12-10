@@ -16,6 +16,16 @@ export interface KindInfo { kind: string; name: string; installed: boolean; leve
 export type RunsAs = 'terminal' | 'chat' | 'adapter';
 export const runsAs = (level: number): RunsAs => (level === 3 ? 'chat' : level === 4 ? 'adapter' : 'terminal');
 
+/** The names to show for kinds listed together (t-5516 step 7): a manifest names the program ("Antigravity"), not how it runs, so where
+ *  two listed kinds share a name each gets its run mode in the window's language ("Antigravity · Chat"); a name no other kind has stays
+ *  as it is. `runs` is the run mode's word (`agents-runs-short-*`). */
+export function kindLabels(kinds: readonly { kind: string; name: string; level?: number }[], runs: (how: RunsAs) => string, named: (name: string, how: string) => string): Map<string, string> {
+  const shown = (k: { kind: string; name: string }) => plainText(k.name || k.kind);
+  const count = new Map<string, number>();
+  for (const k of kinds) count.set(shown(k), (count.get(shown(k)) ?? 0) + 1);
+  return new Map(kinds.map((k) => [k.kind, (count.get(shown(k)) ?? 0) > 1 ? named(shown(k), runs(runsAs(k.level ?? 0))) : shown(k)]));
+}
+
 /** Text that came from a machine or a manifest (a third party may have written it): plain, one line, no control or hidden
  * characters, at most `max` characters. It is only ever rendered as text, never as markup. */
 export function plainText(s: string, max = 48): string {

@@ -1,6 +1,6 @@
-import { useEffect, useId, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
-import { plainText, readKnown } from '../net/agentKinds';
+import { kindLabels, plainText, readKnown } from '../net/agentKinds';
 import type { MachineModel } from '../net/view';
 import {
   INSTRUCTION_MAX, MAX_KINDS, MAX_PRESETS, NAME_MAX, cleanInstruction, cleanName, kindOk, newPresetId, presetStore,
@@ -17,14 +17,17 @@ const storage = (): Storage | undefined => { try { return window.localStorage; }
 // The kinds a preset may name (ADR-0096: only kinds a machine knows, installed or listed, never a command line): what the machines list
 // now, what this browser heard from them before (Settings → Agents), and the kinds the presets already name.
 // `installed`: some machine has it installed (those are offered first; the rest under "More agents").
-type Known = Map<string, { name: string; installed: boolean }>;
-const learn = (into: Known, kinds: readonly { kind: string; name: string; installed: boolean }[]) => {
+type Known = Map<string, { name: string; installed: boolean; level?: number }>;
+const learn = (into: Known, kinds: readonly { kind: string; name: string; installed: boolean; level?: number }[]) => {
   for (const k of kinds) {
     if (!kindOk(k.kind)) continue;
     const was = into.get(k.kind);
-    into.set(k.kind, { name: was?.name ?? plainText(k.name || k.kind, 48), installed: !!was?.installed || k.installed });
+    into.set(k.kind, { name: was?.name ?? plainText(k.name || k.kind, 48), installed: !!was?.installed || k.installed, level: was?.level ?? k.level });
   }
 };
+// t-5516 step 7: a kind's name as the chips and the summary show it, with how it runs where two known kinds share the name.
+const useLabels = (known: Known) => useMemo(() => kindLabels([...known].map(([kind, k]) => ({ kind, name: k.name, level: k.level })),
+  (how) => t(`agents-runs-short-${how}`), (name, what) => t('agents-kind-named', { name, what })), [known]);
 function useKnownKinds(machines: readonly MachineModel[], loadKinds?: (node: string) => Promise<KindChoice[]>): Known {
   const [known, setKnown] = useState<Known>(() => {
     const out: Known = new Map();
@@ -74,6 +77,7 @@ function Editor({ draft, known, suggested, onSave, onCancel }: { draft: Draft; k
   const [d, setD] = useState(draft);
   const [tried, setTried] = useState(false);
   const id = useId();
+  const labels = useLabels(known);
   const problem = draftProblem(d);
   // First the agents a machine has installed, the ones chosen and the ones Helper suggests; every other kind a machine lists (the ACP
   // registry's among them) under "More agents", so the list stays short.
@@ -84,7 +88,7 @@ function Editor({ draft, known, suggested, onSave, onCancel }: { draft: Draft; k
     const at = d.kinds.indexOf(k);
     return <button key={k} type="button" aria-pressed={at >= 0} data-kind={k} title={k} onClick={() => toggle(k)}
       className={`kit-btn min-h-11 ${at >= 0 ? 'kit-btn--primary' : ''}`}>
-      {at >= 0 && <span aria-hidden className="tabular-nums">{at + 1}.</span>}<span dir="auto">{known.get(k)?.name ?? k}</span>
+      {at >= 0 && <span aria-hidden className="tabular-nums">{at + 1}.</span>}<span dir="auto">{labels.get(k) ?? k}</span>
     </button>;
   };
   const toggle = (k: string) => setD((x) => ({ ...x, kinds: x.kinds.includes(k) ? x.kinds.filter((y) => y !== k) : x.kinds.length < MAX_KINDS ? [...x.kinds, k] : x.kinds }));
@@ -142,7 +146,8 @@ export function ReadyAgentSettings({ machines = [], loadKinds }: { machines?: re
   const own = state.presets.filter((p) => !p.bundled).length;
   const save = (next: PresetState) => setUnsaved(!presetStore.set(next));
   const add = (from?: ReadyPreset) => setEditing({ draft: from ? draftOf(from, newPresetId(state.presets), cleanName(t('ready-copy-name', { name: readyName(from) }))) : { id: newPresetId(state.presets), name: '', kinds: [], folder: 'project', model: '', effort: '', instruction: '' } });
-  const kindNames = (p: ReadyPreset) => p.kinds.map((k) => known.get(k)?.name ?? k).join(' → ');
+  const labels = useLabels(known);
+  const kindNames = (p: ReadyPreset) => p.kinds.map((k) => labels.get(k) ?? k).join(' → ');
   const suggested = state.presets.find((p) => p.bundled)?.kinds ?? [];
   return (
     <SettingsCard id="helper" icon="plus" title={t('ready-settings-title')} description={t('ready-settings-desc')}

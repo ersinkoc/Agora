@@ -1,5 +1,5 @@
 kind = "opencode-acp"
-display_name = "opencode (structured)"
+display_name = "OpenCode"
 version = "2026.12.4.1"
 min_engine = 17
 

@@ -1,5 +1,5 @@
 kind = "wrongstack-acp"
-display_name = "WrongStack (structured)"
+display_name = "WrongStack"
 version = "2026.12.08.1"
 min_engine = 24
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a

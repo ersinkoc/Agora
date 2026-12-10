@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupKinds, kindChoices, plainText, readKnown, runsAs, writeKnown, type KindInfo } from './agentKinds';
+import { groupKinds, kindChoices, kindLabels, plainText, readKnown, runsAs, writeKnown, type KindInfo } from './agentKinds';
 
 const kind = (over: Partial<KindInfo>): KindInfo => ({ kind: 'a', name: 'A', installed: true, level: 2, program: '', settings: [], options: [], ...over });
 
@@ -8,6 +8,11 @@ describe('agent kinds for Settings → Agents', () => {
     const g = groupKinds([kind({ kind: 'z', name: 'Zed' }), kind({ kind: 'b', name: 'Beta', installed: false }), kind({ kind: 'shell', name: 'Terminal' }), kind({ kind: 'a', name: 'Alpha' }), kind({ kind: 'a', name: 'Again' })]);
     expect(g.installed.map((k) => k.kind)).toEqual(['a', 'z']);
     expect(g.missing.map((k) => k.kind)).toEqual(['b']);
+  });
+  it('adds the run mode only to names two listed kinds share', () => {
+    const labels = kindLabels([kind({ kind: 'agy', name: 'Antigravity', level: 2 }), kind({ kind: 'agy-acp', name: 'Antigravity', level: 3 }), kind({ kind: 'claude', name: 'Claude Code' })],
+      (how) => (how === 'terminal' ? 'Terminal' : 'Chat'), (name, how) => `${name} · ${how}`);
+    expect([...labels]).toEqual([['agy', 'Antigravity · Terminal'], ['agy-acp', 'Antigravity · Chat'], ['claude', 'Claude Code']]);
   });
   it('says how an agent runs from its level', () => {
     expect([1, 2, 3, 4, 0].map(runsAs)).toEqual(['terminal', 'terminal', 'chat', 'adapter', 'terminal']);

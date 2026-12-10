@@ -1956,21 +1956,46 @@ pub(super) fn split_kinds(
     all: Vec<agora_tui::client::Kind>,
 ) -> (Vec<(String, String)>, Option<String>) {
     let groups = agora_tui::client::start_kinds(all);
+    // t-5516 step 7: a manifest names the program ("Antigravity"); where two listed kinds share a name, each says how it runs.
+    let mut count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for k in groups
+        .installed
+        .iter()
+        .chain(&groups.untested)
+        .chain(&groups.missing)
+    {
+        *count.entry(k.name.clone()).or_default() += 1;
+    }
+    let named = |k: &agora_tui::client::Kind| -> String {
+        if count.get(&k.name).copied().unwrap_or(0) < 2 {
+            return k.name.clone();
+        }
+        // The wire's integration levels 3 (ACP) and 4 (adapter) have a conversation; the rest run in a terminal.
+        let runs = if matches!(k.level, 3 | 4) {
+            say.text(key!("tui-kind-runs-chat"), &[])
+        } else {
+            say.text(key!("tui-kind-runs-terminal"), &[])
+        };
+        say.text(
+            key!("tui-kind-named"),
+            &[("name", Arg::Str(plain(&k.name))), ("runs", Arg::Str(runs))],
+        )
+    };
     let installed = groups
         .installed
-        .into_iter()
-        .chain(groups.untested)
-        .map(|k| (k.kind, k.name))
+        .iter()
+        .chain(&groups.untested)
+        .map(|k| (k.kind.clone(), named(k)))
         .collect();
     let mut missing = Vec::new();
-    for k in groups.missing {
+    for k in &groups.missing {
         if k.program.is_empty() {
-            missing.push(plain(&k.name));
+            missing.push(plain(&named(k)));
         } else {
             missing.push(say.text(
                 key!("tui-start-missing-item"),
                 &[
-                    ("name", Arg::Str(plain(&k.name))),
+                    ("name", Arg::Str(plain(&named(k)))),
                     ("program", Arg::Str(plain(&k.program))),
                 ],
             ));

@@ -840,6 +840,37 @@ mod adr0069_tests {
         );
     }
 
+    // t-5516 step 7: two kinds of one program (a terminal one and a chat one) share the manifest's brand name; each says how it runs.
+    #[test]
+    fn kinds_that_share_a_name_say_how_they_run() {
+        let say = Say(Catalog::english());
+        let mut chat = kind("Antigravity", true, "agy");
+        chat.kind = "antigravity-acp".into();
+        chat.level = 3;
+        let (ok, _) = split_kinds(
+            &say,
+            vec![
+                kind("Antigravity", true, "agy"),
+                chat,
+                kind("Claude Code", true, "claude"),
+            ],
+        );
+        assert_eq!(
+            ok,
+            vec![
+                (
+                    "antigravity".to_string(),
+                    "Antigravity · terminal".to_string()
+                ),
+                (
+                    "antigravity-acp".to_string(),
+                    "Antigravity · chat".to_string()
+                ),
+                ("claude code".to_string(), "Claude Code".to_string()),
+            ]
+        );
+    }
+
     #[test]
     fn the_trust_hint_names_the_folder_of_agora_when_the_machine_said_it() {
         let say = Say(Catalog::english());

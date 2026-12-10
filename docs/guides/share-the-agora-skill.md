@@ -36,8 +36,8 @@ To share the text of another release, or for one project only, choose **Add** in
 | Agent | Gets the skill at its start |
 | --- | --- |
 | Claude Code | Yes (the node gives it as a plugin folder) |
-| opencode (structured) | Yes (the node gives it in the agent's configuration folder) |
-| Codex, WrongStack, Antigravity (structured) | Not yet |
+| OpenCode (chat) | Yes (the node gives it in the agent's configuration folder) |
+| Codex, WrongStack, Antigravity (terminal and chat) | Not yet |
 
 For an agent of a kind that does not load shared skills, put the same instructions in the project's own instruction file yourself,
 the file that agent reads in the project folder (for Codex, `AGENTS.md`). Agora does not write that file for you. Keep the text the

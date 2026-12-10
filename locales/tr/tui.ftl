@@ -123,6 +123,9 @@ tui-start-signed-only = { $name } başlarken programını indirir; bu yüzden ma
 tui-start-missing-item = { $name } (`{ $program }`)
 # t-935: changed with the English text; needs a native read.
 tui-start-missing = Bu makinede bulunamadı: { $names }. Makine bu programları PATH içinde bulamıyor. Onları oraya kurun ya da o makinedeki Agora'yı bu programların çalıştığı bir terminalden başlatın.
+tui-kind-named = { $name } · { $runs }
+tui-kind-runs-terminal = terminal
+tui-kind-runs-chat = sohbet
 tui-start-nowhere = Projesi olan çevrimiçi bir makine yok.
 tui-started = { $agent } başlatıldı.
 tui-helper-started = Yardımcı başlatıldı: { $agent }.
