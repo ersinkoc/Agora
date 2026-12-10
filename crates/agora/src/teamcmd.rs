@@ -259,10 +259,10 @@ pub(crate) fn refusal(e: &v1::ErrorInfo) -> Option<&'static str> {
             Some(key!("cli-team-refused-agent"))
         }
         ("protocol.invalid_message", "change") => Some(key!("cli-team-refused-unchanged")),
-        // The machine does not write this project's board: it became the hub's to write (shared) meanwhile.
-        ("protocol.invalid_message", "project_id") | ("team.joining", _) => {
-            Some(key!("cli-team-refused-moving"))
-        }
+        // The machine does not keep this project's team: the project is not one of its, or its board became the hub's to write
+        // (shared) meanwhile; the code does not say which (t-6016).
+        ("protocol.invalid_message", "project_id") => Some(key!("cli-team-refused-project")),
+        ("team.joining", _) => Some(key!("cli-team-refused-moving")),
         _ => None,
     }
 }
@@ -514,7 +514,7 @@ mod tests {
         assert_eq!(invalid("agent"), Some("cli-team-refused-agent"));
         assert_eq!(invalid("first_run_id"), Some("cli-team-refused-agent"));
         assert_eq!(invalid("change"), Some("cli-team-refused-unchanged"));
-        assert_eq!(invalid("project_id"), Some("cli-team-refused-moving"));
+        assert_eq!(invalid("project_id"), Some("cli-team-refused-project"));
         assert_eq!(
             refused("team.joining", None),
             Some("cli-team-refused-moving")

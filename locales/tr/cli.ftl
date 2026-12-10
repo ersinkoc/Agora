@@ -200,6 +200,7 @@ cli-team-refused-run = { $agent } ajanının çalışması bu arada değişti ya
 cli-team-refused-agent = Agora { $agent } ajanının hangisi olduğunu kanıtlayamıyor ya da ajan { $project } projesinde çalışmıyor. Hiçbir şey değiştirilmedi.
 cli-team-refused-unchanged = Bu hiçbir şeyi değiştirmez: { $project } projesinin takımı zaten böyle.
 cli-team-refused-moving = { $project } projesinin panosu paylaşılmaya taşınıyor. Biraz sonra yeniden deneyin. Hiçbir şey değiştirilmedi.
+cli-team-refused-project = O makine { $project } projesinin ekibini artık tutmuyor ya da panosu paylaşılmaya taşındı. `agora team show { $project }` ile yeniden okuyup yeniden seçin. Hiçbir şey değiştirilmedi.
 cli-error = Hata { $code }: { $message }
 cli-invalid-directory-identity_changed = Bu klasörün proje kimliği, burada son kez ajan başlatıldığından beri değişti. Yine de başlatmak için --accept-project-id-change ekleyin.
 

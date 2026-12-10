@@ -65,6 +65,16 @@ impl MeshServer {
             .unwrap_or_default()
     }
 
+    /// t-6016: whether this node's board has `project` (its tasks or its team), as given or folded (ADR-0115).
+    pub(crate) fn board_writes_project(&self, project: &str) -> bool {
+        let folded = agora_core::fold_project_id(project);
+        self.local_boards
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|b| b.has_project(project) || b.has_project(&folded))
+    }
+
     /// ADR-0167 Amendment A: `project`'s leader bound to a run, `(node, agent)` (ADR-0155): by the team this node's board writes, else
     /// by the hub's newest statement this node kept. No team known, or a leader not bound: none.
     pub(crate) fn bound_leader_of(&self, project: &str) -> Option<(String, String)> {

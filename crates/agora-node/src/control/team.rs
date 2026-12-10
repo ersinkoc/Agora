@@ -123,7 +123,7 @@ fn grant_set(
     now: u64,
 ) -> Result<TeamRequest, Error> {
     use v1::team_grant_set::Change;
-    if !ctx.projects.iter().any(|p| p.id == set.project_id) {
+    if !ctx.has_project(&set.project_id) {
         return Err(invalid("project_id"));
     }
     let g = match &set.change {
@@ -304,7 +304,7 @@ fn named(
     project: &str,
     agent: Option<&v1::TeamAgentIdentity>,
 ) -> Result<AgentIdentity, Error> {
-    if !ctx.projects.iter().any(|p| p.id == project) {
+    if !ctx.has_project(project) {
         return Err(invalid("project_id"));
     }
     let wire = agent.ok_or_else(|| invalid("agent"))?;
@@ -382,9 +382,23 @@ mod tests {
 
     /// [`node`], with `review` the projects whose board has Review on (a board the hub can take in a hand-over).
     fn node_with(tag: &str, review: &BTreeSet<String>) -> Node {
+        node_from(tag, review, true, false)
+    }
+
+    /// [`node_with`]; `configured`: `p` and `q` are the node's own projects (`node_projects`); `bound`: the owner confirmed a folder of
+    /// each here instead, as for agents launched from a chosen folder (t-6016).
+    fn node_from(tag: &str, review: &BTreeSet<String>, configured: bool, bound: bool) -> Node {
         let dir = std::env::temp_dir().join(format!("agora-team-cmd-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("data")).unwrap();
+        if bound {
+            std::fs::create_dir_all(dir.join("worktrees")).unwrap();
+            std::fs::write(
+                dir.join("worktrees").join(crate::directory::BINDINGS_FILE),
+                serde_json::json!({ "/f/p": P, "/f/q": "q" }).to_string(),
+            )
+            .unwrap();
+        }
         let mesh = Arc::new(
             crate::mesh_server::MeshServer::new(&dir.join("m"), Limits::default()).unwrap(),
         );
@@ -415,6 +429,7 @@ mod tests {
         }
         let projects = [P, "q"]
             .into_iter()
+            .filter(|_| configured)
             .map(|id| ProjectEntry {
                 id: id.into(),
                 name: id.into(),
@@ -662,6 +677,58 @@ mod tests {
         }
         assert_eq!(refused(n.run(unknown)), invalid("project_id"));
         assert_eq!(n.store(), None);
+    }
+
+    /// t-6016: on a node with no `node_projects`, a project the owner confirmed a folder of (its agents were launched from it) takes
+    /// every team command: a leader bound to its run, another role, unbind, binding again, and the owner's grant. A project only on
+    /// the board takes them too. The other checks hold: an agent of another project is still `agent`, and a project the node neither
+    /// has nor writes is still `project_id`.
+    #[test]
+    fn a_folder_launched_project_takes_every_team_command_and_the_other_checks_hold() {
+        let n = node_from("folders", &BTreeSet::new(), false, true);
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        n.run(set(1, who("b", 2), &[], v1::TeamRole::Developer))
+            .unwrap();
+        n.run(unbind(2, who("a", 1), &RUN_A)).unwrap();
+        n.run(set(3, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        let team = n
+            .run(grant_with(
+                &n.owner,
+                "dev-1",
+                P,
+                4,
+                who("a", 1),
+                &RUN_A,
+                NONCE,
+                crate::grants::now_ms(),
+            ))
+            .unwrap();
+        assert_eq!(team.team_version, 5);
+        assert_eq!(
+            refused(n.run(set(5, who("c", 3), &[], v1::TeamRole::Developer))),
+            invalid("agent"),
+            "c is in q"
+        );
+        let mut unknown = set(5, who("a", 1), &RUN_A, v1::TeamRole::Developer);
+        if let Cmd::TeamRoleSet(s) = &mut unknown {
+            s.project_id = "elsewhere".into();
+        }
+        assert_eq!(refused(n.run(unknown)), invalid("project_id"));
+        // Neither configured nor confirmed: only a project the board has is the node's.
+        let n = node_from("board-only", &[P.to_owned()].into(), false, false);
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        let mut q = set(0, who("c", 3), &[], v1::TeamRole::Developer);
+        if let Cmd::TeamRoleSet(s) = &mut q {
+            s.project_id = "q".into();
+        }
+        assert_eq!(
+            refused(n.run(q)),
+            invalid("project_id"),
+            "q is not on the board"
+        );
     }
 
     #[test]

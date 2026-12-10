@@ -380,6 +380,7 @@ team-refused-changed = Ekibi önce başka biri değiştirdi. Ekibe yeniden bakı
 team-refused-run = O ajanın çalışması bu arada değişti ya da onu başka bir rol tutuyor. Yeniden bakıp yeniden seçin.
 team-refused-agent = Agora o ajanın hangisi olduğunu kanıtlayamıyor ya da ajan bu projede değil. Sayfayı yeniden yükleyip yeniden seçin.
 team-refused-joining = Bu pano paylaşılmaya taşınıyor. Biraz sonra yeniden deneyin.
+team-refused-project = O makine bu projenin ekibini artık tutmuyor ya da panosu paylaşılmaya taşındı. Sayfayı yeniden yükleyip yeniden deneyin.
 team-refused-forbidden = Projenin ekibini yalnızca sahibi değiştirebilir.
 team-refused-unchanged = Bu hiçbir şeyi değiştirmez: ekip zaten böyle.
 team-refused-offline = Bu projenin panosunu tutan makine çevrimdışı. Bağlandığında yeniden deneyin.

@@ -3453,6 +3453,10 @@ Routing (t-2125 slice 2b-1): the hub sends `TeamRoleSet` and `TeamUnbind` to the
 is an identity whose machine is not the writer of a node-local board of that project the hub has seen (an agent that moved). A
 machine that has not agreed `team.v1` gets nothing: `protocol.capability_missing` for `team.v1`. The node refuses a project the
 hub's shared board writes (`field = project_id`): the hub answers those itself.
+The node also refuses a project that is not its own (`field = project_id`). Its own projects are those it was started with
+(`node_projects`), those its node-local board has, and those whose folder the owner confirmed on it (agents launched from a chosen
+folder), compared folded (ADR-0115; t-6016). The same check applies to `TeamGrantSet`, `TaskTransfer`, `TaskTakeBack` and
+`TaskCheckpointProbe`.
 
 The hub's shared board's team (t-2931, ADR-0155 slice 3): the owner's `TeamRoleSet` and `TeamUnbind` for a project the hub's
 board writes (one loaded, or stored under `board.<project>`) are answered by the hub and never forwarded. The hub proves from its

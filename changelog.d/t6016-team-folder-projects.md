@@ -1,0 +1,1 @@
+- Choosing a leader or a role, unbinding a run, allowing a leader and moving a card now work on a machine whose agents were launched from a chosen folder. Before, a machine with no projects set in its own configuration refused them all. In the window and in `agora team`, a refusal now says that the machine does not keep the project's team, not that its board is moving (t-6016).

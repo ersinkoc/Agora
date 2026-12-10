@@ -276,6 +276,13 @@ impl Bindings {
         };
         Self { path, ids, valid }
     }
+    /// t-6016: whether the owner confirmed a folder of `project` here (a folder-launched project); compared folded, as the ids are
+    /// kept. A file that could not be read confirms nothing.
+    pub fn has_project(&self, project: &str) -> bool {
+        let project = agora_core::fold_project_id(project);
+        self.valid && self.ids.values().any(|id| *id == *project)
+    }
+
     pub fn previous(&self, info: &v1::DirectoryInfo) -> String {
         self.ids
             .get(&info.path)

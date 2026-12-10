@@ -280,6 +280,26 @@ impl ControlContext {
 
     /// t-606: keeps the starts of ACP agents nobody signed in as pending sign-ins ([`crate::sign_ins`]).
     #[must_use]
+    /// t-6016: whether `project` is this node's, for the owner's team and transfer commands: a project it was started with
+    /// (`node_projects`), one its own board has, or one the owner confirmed a folder of here (a project its agents were launched in from
+    /// a chosen folder, ADR-0052, whose node has no `node_projects`). Compared folded (ADR-0115). The commands' other checks (the
+    /// ledger's project for the agent, its first run, its live run) are unchanged.
+    pub(crate) fn has_project(&self, project: &str) -> bool {
+        let folded = agora_core::fold_project_id(project);
+        self.projects
+            .iter()
+            .any(|p| agora_core::fold_project_id(&p.id) == folded)
+            || self
+                .mesh
+                .as_ref()
+                .is_some_and(|m| m.board_writes_project(project))
+            || self
+                .directories
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .has_project(&folded)
+    }
+
     /// ADR-0150: answers `AgentLastReply` from the session files the supervision thread keeps in `files`.
     pub fn with_reply_files(mut self, files: Arc<crate::last_reply::ReplyFiles>) -> Self {
         // ADR-0168: the Chat view of a terminal agent reads the same files, while someone watches it.

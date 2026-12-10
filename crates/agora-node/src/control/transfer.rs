@@ -60,7 +60,7 @@ fn task_transfer_with(
     // The hub's shared board takes transfers in a later step, and a node with no board of its own does not offer them (as its uplink's
     // capabilities say); another node's board is that node's.
     let mesh = own_board(ctx, &t.local_board_node_id, &t.project_id)?;
-    if !ctx.projects.iter().any(|p| p.id == t.project_id) {
+    if !ctx.has_project(&t.project_id) {
         return Err(invalid("project_id"));
     }
     let id: [u8; 16] = t
@@ -385,7 +385,7 @@ pub(super) fn task_take_back(
     t: &v1::TaskTakeBack,
 ) -> Result<v1::CommandOk, Error> {
     let mesh = own_board(ctx, &t.local_board_node_id, &t.project_id)?;
-    if !ctx.projects.iter().any(|p| p.id == t.project_id) {
+    if !ctx.has_project(&t.project_id) {
         return Err(invalid("project_id"));
     }
     let holder = mesh.take_back_bound(&t.project_id, &t.task_id, t.claim_revision)?;
@@ -484,7 +484,7 @@ fn task_checkpoint_probe_with(
     checkout: impl Fn(&AgentId) -> Option<PathBuf>,
     reach: impl Fn(&Path, &[String], &str) -> Result<CheckpointReach, ()>,
 ) -> Result<v1::CommandOk, Error> {
-    if !ctx.projects.iter().any(|e| e.id == p.project_id) {
+    if !ctx.has_project(&p.project_id) {
         return Err(invalid("project_id"));
     }
     let checkpoint = p.checkpoint.as_ref().ok_or_else(|| invalid("checkpoint"))?;
@@ -610,6 +610,12 @@ mod tests {
     /// A node `n` with project `p` on its own board, a ledger showing a (first run 1) and b (first run 2) started in `p`, both
     /// registered with the broker.
     fn node(tag: &str) -> Node {
+        node_with(tag, true)
+    }
+
+    /// [`node`]; `configured`: `p` is also one of the node's own projects (`node_projects`). Without it `p` is only on the board, as a
+    /// project whose agents were launched from a chosen folder is (t-6016).
+    fn node_with(tag: &str, configured: bool) -> Node {
         let dir = std::env::temp_dir().join(format!("agora-xfer-cmd-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("data")).unwrap();
@@ -649,11 +655,15 @@ mod tests {
                     limits: crate::supervisor::NodeLimits::default(),
                 },
             ))),
-            vec![ProjectEntry {
-                id: "p".into(),
-                name: "p".into(),
-                root: dir.join("p"),
-            }],
+            if configured {
+                vec![ProjectEntry {
+                    id: "p".into(),
+                    name: "p".into(),
+                    root: dir.join("p"),
+                }]
+            } else {
+                Vec::new()
+            },
             dir.join("worktrees"),
             "n".into(),
             None,
@@ -705,7 +715,15 @@ mod tests {
     /// node names no agent it does not run there, and a failed look is `NOT_REACHABLE` with nothing named.
     #[test]
     fn a_probe_looks_in_the_checkout_of_an_agent_this_node_runs() {
-        let node = node("probe");
+        a_probe_looks_in_the_checkout_of_an_agent_this_node_runs_on(node("probe"));
+        // t-6016: and in a project only on the board (launched from a chosen folder).
+        a_probe_looks_in_the_checkout_of_an_agent_this_node_runs_on(node_with(
+            "probe-folder",
+            false,
+        ));
+    }
+
+    fn a_probe_looks_in_the_checkout_of_an_agent_this_node_runs_on(node: Node) {
         let probe = |agent: &str| v1::TaskCheckpointProbe {
             leader_transfer: None,
             project_id: "p".into(),
@@ -843,7 +861,15 @@ mod tests {
     /// that project, run under the named run now, with a checkout the supervisor shows; a refused transfer moves nothing.
     #[test]
     fn a_transfer_names_this_nodes_board_and_an_agent_it_runs_now() {
-        let node = node("refuse");
+        a_transfer_names_this_nodes_board_and_an_agent_it_runs_now_on(node("refuse"));
+        // t-6016: a project only on the board (its agents launched from a chosen folder, no `node_projects`) is the node's too.
+        a_transfer_names_this_nodes_board_and_an_agent_it_runs_now_on(node_with(
+            "refuse-folder",
+            false,
+        ));
+    }
+
+    fn a_transfer_names_this_nodes_board_and_an_agent_it_runs_now_on(node: Node) {
         let (task, revision) = node.mesh.checkpointed_card_for_test("a");
         let invalid = |field: &str| (ErrorCode::ProtocolInvalidMessage, field.to_owned());
         let with = |f: &dyn Fn(&mut v1::TaskTransfer)| {
@@ -893,7 +919,15 @@ mod tests {
     /// checkpoint needed (the holder could not yield), and the old holder gets the fixed notice. A refused one moves nothing.
     #[test]
     fn a_take_back_names_this_nodes_board_and_the_cards_claim_revision() {
-        let node = node("take-back");
+        a_take_back_names_this_nodes_board_and_the_cards_claim_revision_on(node("take-back"));
+        // t-6016: and of a project only on the board (launched from a chosen folder).
+        a_take_back_names_this_nodes_board_and_the_cards_claim_revision_on(node_with(
+            "take-back-folder",
+            false,
+        ));
+    }
+
+    fn a_take_back_names_this_nodes_board_and_the_cards_claim_revision_on(node: Node) {
         let (task, revision) = node.mesh.claimed_card_for_test("a");
         let take = |f: &dyn Fn(&mut v1::TaskTakeBack)| {
             let mut t = v1::TaskTakeBack {

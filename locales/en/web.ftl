@@ -399,6 +399,7 @@ team-refused-changed = Someone changed the team first. Look at it again, then ch
 team-refused-run = That agent's run changed meanwhile, or another role already has it. Look at it again, then choose again.
 team-refused-agent = Agora cannot prove which agent that is, or it is not in this project. Reload the page and choose again.
 team-refused-joining = This board is moving to be shared. Try again in a moment.
+team-refused-project = That machine does not keep this project's team now, or its board has moved to be shared. Reload the page and try again.
 team-refused-forbidden = Only the project's owner can change its team.
 team-refused-unchanged = That would change nothing: the team already is so.
 team-refused-offline = The machine that keeps this project's board is offline. Try again when it is connected.
