@@ -51,7 +51,12 @@ fn bed(extra: &[&str], limit: Duration) -> Bed {
 fn bed_with(extra: &[&str], limit: Duration, shim: Option<&MakeShim>, off: bool) -> Bed {
     set_vars();
     static N: AtomicU32 = AtomicU32::new(0);
-    let dir = std::env::temp_dir().join(format!(
+    // Beside the fake agent's binary (its build folder), so the link below is on the same volume.
+    let base = fake_agent_bin::path_buf()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join(format!(
         "agora-self-update-{}-{}",
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
@@ -62,7 +67,11 @@ fn bed_with(extra: &[&str], limit: Duration, shim: Option<&MakeShim>, off: bool)
     let real = dir
         .join("bin")
         .join(format!("kk{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(fake_agent_bin::path_buf(), &real).unwrap();
+    // A hard link, not a copy: a copy is a file this process just wrote, and on Linux another test's fork can still hold it open for
+    // writing when it is run ("text file busy"). A link opens nothing for writing; a copy only where links are not possible.
+    if std::fs::hard_link(fake_agent_bin::path_buf(), &real).is_err() {
+        std::fs::copy(fake_agent_bin::path_buf(), &real).unwrap();
+    }
     let exe = match shim {
         Some(make) => make(&dir, &real),
         None => real,
