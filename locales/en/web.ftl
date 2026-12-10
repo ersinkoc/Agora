@@ -198,6 +198,10 @@ hub-record-why-first = Your machines will use this to find your Agora again if i
 hub-record-why-changed = Your Agora's address changed. Confirm it so your machines follow it. Confirming signs it with this device.
 hub-record-ca-changed = Its certificate changed too. Confirm only if you moved or renewed your Agora, and only if the fingerprint below matches what "agora hub fingerprint" prints there.
 hub-record-epoch-changed = This starts a new chain of records.
+hub-record-takeover-stays = { $count ->
+    [one] One machine on its list
+   *[other] { $count } machines on its list
+    } can still take over by themselves until { $when }. Confirming signs that too.
 hub-record-fingerprint-changed = Certificate fingerprint (changed)
 hub-record-name = Name
 hub-record-addresses = { $count ->
@@ -1216,6 +1220,39 @@ take-over-failed-untrusted = It was not changed: this browser is not one of your
 take-over-failed-changed = It was not changed: it was changed from somewhere else meanwhile. Look again and try once more.
 take-over-failed-unknown = It was not changed: this machine is no longer part of this Agora.
 take-over-failed-forbidden = Only the owner can change this.
+# ADR-0086 Amendment E (t-3558 S3b): automatic take-over, on the owner's Machines place.
+auto-takeover-title = Automatic take-over
+auto-takeover-off = Off. { $count } machines here may take over this Agora. Set them up to do it by themselves when the machine it runs on is lost.
+auto-takeover-on = On until { $when }. If the machine this Agora runs on is gone for about two minutes and most machines agree, the first machine on the list that can reach the others takes over.
+auto-takeover-member = { $n }. { $name }: { $role ->
+    [candidate] can take over
+   *[voter] only votes
+    }
+auto-takeover-set-up = Set up…
+auto-takeover-change = Change…
+auto-takeover-turn-off = Turn off…
+auto-takeover-set-title = Take over by themselves?
+auto-takeover-set-body = Choose the machines and their order. One takes over only when most of them, with this Agora's own machine, cannot reach it. After one take-over this is off again until you set it up. This browser signs it.
+auto-takeover-list = Machines, in order
+auto-takeover-role = Role of { $name }
+auto-takeover-role-candidate = Can take over
+auto-takeover-role-voter = Only votes
+auto-takeover-up = Move { $name } up
+auto-takeover-down = Move { $name } down
+auto-takeover-windows = Windows machines only vote for now.
+auto-takeover-for = For
+auto-takeover-days = { $count } days
+auto-takeover-need = Choose at least two machines, one of them able to take over.
+auto-takeover-set-confirm = Turn on
+auto-takeover-off-title = Turn off automatic take-over?
+auto-takeover-off-body = Machines then take over only when you do it by hand. Each one keeps its permission and its copy.
+auto-takeover-off-confirm = Turn off
+auto-takeover-cancel = Cancel
+auto-takeover-failed = It was not changed. Try again.
+auto-takeover-failed-standby = It was not changed: a machine on the list has not connected its copy since this Agora started, or runs an older version. Try again once it shows as up to date.
+auto-takeover-failed-windows = It was not changed: a Windows machine can only vote for now.
+auto-takeover-failed-members = It was not changed: a machine on the list may no longer take over. Look again and try once more.
+auto-takeover-failed-hub = It was not changed: this Agora does not know which machine it runs on yet. Try again in a moment.
 audit-action-hub-record-draft = Drafted your Agora's address
 audit-action-hub-record-publish = Confirmed your Agora's address
 audit-action-hub-record-offer = Offered your Agora's address to a machine

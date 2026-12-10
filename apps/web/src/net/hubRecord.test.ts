@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import vectors from '../../../../schema/fixtures/signing/hub-record-v1.json';
+import takeoverVectors from '../../../../schema/fixtures/signing/hub-record-takeover-v1.json';
 import { thisDevice, toHex, type KeyStore } from './approval';
 import { applyEvent, emptyView, fromSnapshot } from './view';
-import { caFingerprintText, hubRecordFailureKey, hubRecordHash, hubRecordMessage, recordToOffer, sameRecord, signHubRecord, type HubRecord } from './hubRecord';
+import { caFingerprintText, hasTakeoverPart, hubRecordFailureKey, hubRecordHash, hubRecordMessage, hubRecordTakeoverHash, hubRecordTakeoverMessage, recordToOffer, sameRecord, signHubRecord, takeoverUntil, type HubRecord } from './hubRecord';
 
 function memoryStore(): KeyStore {
   let saved: Awaited<ReturnType<KeyStore['load']>>;
@@ -32,6 +33,42 @@ describe('the hub record (ADR-0086 step 2)', () => {
     expect(signed.signature?.length).toBe(64);
     const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, me.keys.publicKey, signed.signature as BufferSource, hubRecordMessage(signed) as BufferSource);
     expect(ok).toBe(true);
+  });
+
+  it('signs the takeover part\'s bytes the hub and the machines check, and hashes them as a vote names them (ADR-0086 Amendment E)', async () => {
+    for (const c of takeoverVectors.cases) {
+      const r: HubRecord = {
+        groupId: c.group_id, epoch: c.epoch, serial: c.serial, hubName: c.hub_name, addresses: c.addresses, caFingerprint: c.ca_fingerprint,
+        previousRecordHash: c.previous_record_hash, issuedAtMs: c.issued_at_ms, signerDeviceId: c.signer_device_id,
+        takeoverHubNodeId: c.takeover_hub_node_id, takeoverMembers: c.takeover_members.map((m) => ({ nodeId: m.node_id, candidate: m.candidate })),
+        autoTakeoverUntilMs: c.auto_takeover_until_ms,
+      };
+      expect(toHex(hubRecordMessage(r)), c.name).toBe(c.v1_signed_hex);
+      expect(toHex(hubRecordTakeoverMessage(r)), c.name).toBe(c.signed_hex);
+      expect(await hubRecordTakeoverHash(r), c.name).toBe(c.record_hash);
+    }
+  });
+
+  it('signs a takeover part the draft carries with the same device, and leaves a record without one unsigned for it', async () => {
+    const me = await thisDevice(memoryStore());
+    const verify = (sig: Uint8Array | null | undefined, bytes: Uint8Array) => crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, me.keys.publicKey, sig as BufferSource, bytes as BufferSource);
+    const plain = await signHubRecord(me, record(vectors.cases[0]!), 5);
+    expect(hasTakeoverPart(plain)).toBe(false);
+    expect(takeoverUntil(plain)).toBeUndefined();
+    expect(plain.takeoverSignature?.length ?? 0).toBe(0);
+    const carried: HubRecord = {
+      ...record(vectors.cases[0]!), takeoverHubNodeId: 'node-blackview', autoTakeoverUntilMs: 1_800_000_000_000,
+      takeoverMembers: [{ nodeId: 'node-gmktec', candidate: true }, { nodeId: 'node-white', candidate: false }],
+      // A signature of an earlier record is never kept.
+      takeoverSignature: new Uint8Array(64),
+    };
+    expect(takeoverUntil(carried)).toBe(1_800_000_000_000);
+    const signed = await signHubRecord(me, carried, 6);
+    expect(signed.takeoverSignature?.length).toBe(64);
+    expect(await verify(signed.signature, hubRecordMessage(signed))).toBe(true);
+    expect(await verify(signed.takeoverSignature, hubRecordTakeoverMessage(signed))).toBe(true);
+    // The part covers the record's own bytes: the same list under another record does not verify.
+    expect(await verify(signed.takeoverSignature, hubRecordTakeoverMessage({ ...signed, serial: 9 }))).toBe(false);
   });
 
   it('refuses to sign a draft whose CA fingerprint is not 64 hex digits', async () => {

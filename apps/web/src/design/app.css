@@ -1146,6 +1146,8 @@
   .machines-add__steps > li { @apply grid gap-2 ps-1; }
   .machines-cmd { @apply w-max max-w-full rounded-xs border border-line bg-surface-2 px-2 py-1 font-mono text-ink; font-size: var(--text-caption); }
   .hub-strip { @apply flex flex-wrap items-center gap-x-4 gap-y-3; padding: 0.75rem 1rem; }
+  /* ADR-0086 Amendment E (t-3558 S3b): automatic take-over under the summary. */
+  .auto-takeover { @apply flex flex-wrap items-start gap-x-3 gap-y-2; padding: 0.75rem 1rem; }
   .hub-strip__mark { @apply grid size-8 flex-none place-items-center rounded-s bg-accent font-bold text-on-accent; }
   .hub-strip__name { @apply m-0 font-semibold text-ink normal-case tracking-normal; font-size: var(--text-body); }
   .hub-strip__stats { @apply m-0 ms-auto flex flex-wrap gap-y-2; }

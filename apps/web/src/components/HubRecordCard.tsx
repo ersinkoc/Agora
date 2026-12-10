@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { Icon } from './Icon';
 import { visible } from '../net/hidden';
-import { caFingerprintText, type HubRecord } from '../net/hubRecord';
+import { caFingerprintText, takeoverUntil, type HubRecord } from '../net/hubRecord';
+import { when } from '../net/time';
 import { RequestWaiting } from './RequestWaiting';
 
 // ADR-0086 step 2 (M3.9): the owner's window shows the address of their Agora as the hub would state it next (its name, the addresses
@@ -46,6 +47,9 @@ export function HubRecordCard({ draft, current, onConfirm, onLater, inline, more
     }
   };
   const addresses = draft.addresses ?? [];
+  // ADR-0086 Amendment E: a list for automatic takeover the record in force carries comes into this one, and Confirm signs it again:
+  // said plainly, with its end, so it is never carried unseen.
+  const takeoverEnd = takeoverUntil(draft);
   return (
     <section role="dialog" aria-labelledby={`hub-record-${key}`}
       className={`${inline ? 'w-full max-w-[24rem] ' : 'fixed bottom-4 end-4 z-40 w-[min(24rem,calc(100vw-2rem))] '}grid gap-3 rounded-m border border-line bg-surface-1 p-4 shadow-card`}>
@@ -56,6 +60,7 @@ export function HubRecordCard({ draft, current, onConfirm, onLater, inline, more
       <p className="m-0 text-[0.8125rem] text-muted">{t(current ? 'hub-record-why-changed' : 'hub-record-why-first')}</p>
       {caChanged && <p data-ca-changed className="m-0 text-[0.8125rem] font-semibold text-danger">{t('hub-record-ca-changed')}</p>}
       {epochChanged && <p data-epoch-changed className="m-0 text-[0.8125rem] text-danger">{t('hub-record-epoch-changed')}</p>}
+      {takeoverEnd !== undefined && <p data-takeover-stays className="m-0 text-[0.8125rem] text-ink">{t('hub-record-takeover-stays', { when: when(takeoverEnd, Date.now()), count: (draft.takeoverMembers ?? []).length })}</p>}
       <dl className="m-0 grid gap-2">
         <div className="grid gap-0.5">
           <dt className="text-xs text-muted">{t('hub-record-name')}</dt>

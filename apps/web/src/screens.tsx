@@ -27,6 +27,8 @@ import { StartAgent, type KindChoice } from './components/StartAgent';
 import { AttentionStrip } from './components/AttentionStrip';
 import { when } from './net/time';
 import { NetworkView } from './components/NetworkView';
+import { AutoTakeoverDialog, AutoTakeoverStrip } from './components/AutoTakeover';
+import type { AutoTakeoverHost } from './net/autoTakeover';
 import type { PairingUi } from './components/Pairing';
 import { StateBadge } from './components/StateBadge';
 import { KitGallery } from './components/kit/KitGallery';
@@ -393,6 +395,8 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
           onForget={async (ids) => new Map(ids.map((id) => [id, undefined]))} onStart={() => {}} onNewTerminal={() => {}}
           workspaces={{ list: async () => galleryWorkspaces, clean: async (_n, paths, buildOnly) => paths.map((path) => ({ path, action: buildOnly ? 'build-output-removed' : 'removed', state: '', reason: '', removed: buildOnly ? ['target'] : [], freedBytes: galleryWorkspaces.find((w) => w.path === path)?.[buildOnly ? 'buildOutputBytes' : 'sizeBytes'] ?? 0 })) }} />
       </div>
+      {/* ADR-0086 Amendment E (t-3558 S3b): automatic take-over off and on; Set up… and Turn off… open their dialogs (nothing is sent). */}
+      <GalleryAutoTakeover />
       {/* The sign-in card while it waits for the owner's approval and once refused (ADR-0065 decision 6), and Home's first run. */}
       <div className="gallery__row items-start" data-gallery="signin">
         <SignInCard onSubmit={() => {}} onPasskey={() => {}} approval={{ number: '731004', state: 'waiting' }} />
@@ -495,6 +499,31 @@ export function SettingsDemo({ path, onBack }: { path: string; onBack: () => voi
     draw: (section) => { const to = settingsTarget(section); return to && 'section' in to ? draw(to.section) : undefined; },
   };
   return <SettingsSheet path={path} host={host} onBack={onBack} />;
+}
+
+// ADR-0086 Amendment E (t-3558 S3b): the gallery's automatic take-over, off and on, with machines of its own (the hub's, two that may
+// take over, one on Windows that only votes); its dialogs answer after a moment and send nothing.
+const takeoverMachines: MachineModel[] = [
+  { id: 'blackview', name: 'blackview', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: MACHINES_NOW, hubLocal: true },
+  ...['gmktec', 'mac'].map((id) => ({ id, name: id, os: id === 'mac' ? 'macos' : 'linux', online: true, agentsRunning: 0, lastSeenMs: MACHINES_NOW, takeOver: { allowed: true, serial: 1, signer: 'browser-1' } })),
+  { id: 'white', name: 'white', os: 'windows', online: true, agentsRunning: 0, lastSeenMs: MACHINES_NOW, takeOver: { allowed: true, serial: 1, signer: 'browser-1' } },
+];
+const takeoverAccess: AutoTakeoverHost['access'] = { set: () => new Promise((done) => { setTimeout(() => done(undefined), 300); }) };
+const takeoverOff: AutoTakeoverHost = { access: takeoverAccess };
+const takeoverOn: AutoTakeoverHost = {
+  access: takeoverAccess,
+  record: {
+    takeoverHubNodeId: 'blackview', autoTakeoverUntilMs: MACHINES_NOW + 30 * 86_400_000, takeoverSignature: new Uint8Array(64),
+    takeoverMembers: [{ nodeId: 'gmktec', candidate: true }, { nodeId: 'mac', candidate: true }, { nodeId: 'white', candidate: false }],
+  },
+};
+function GalleryAutoTakeover() {
+  const [open, setOpen] = useState<{ host: AutoTakeoverHost; off: boolean }>();
+  return <div className="gallery__row items-start max-w-5xl" data-auto-takeover-gallery>
+    {[takeoverOff, takeoverOn].map((host, i) => <AutoTakeoverStrip key={i} host={host} machines={takeoverMachines} now={MACHINES_NOW}
+      onSet={() => setOpen({ host, off: false })} onOff={() => setOpen({ host, off: true })} />)}
+    {open && <AutoTakeoverDialog host={open.host} machines={takeoverMachines} now={MACHINES_NOW} off={open.off} onClose={() => setOpen(undefined)} />}
+  </div>;
 }
 
 // `pairing`: an owner's session (requests to join are shown here in full, not floating); `onStart` / `onNewTerminal`: a live link.

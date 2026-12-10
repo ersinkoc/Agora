@@ -2,6 +2,7 @@ import { writeClipboardText } from '../net/clipboard';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { StandbyFollowingLine, StandbyWarning, takeOverItems, TakeOverConfirm, TakeOverLine, type TakeOverAsk } from './StandbyGrant';
 import { useTakeOverAccess } from '../net/standbyGrant';
+import { AutoTakeoverDialog, AutoTakeoverStrip } from './AutoTakeover';
 import { shownState } from './StateBadge';
 import { assignMachineColours, chooseMachineColour, knownMachineIds, machineColourVar, MACHINE_COLOURS, useMachineColours, type MachineColour } from '../net/machineColour';
 import { canCleanWorkspaces } from '../net/workspaces';
@@ -65,6 +66,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   // ADR-0086 Amendment B (t-947): a machine's permission to take over this Agora, being changed (the owner's window with this device's key).
   const takeOver = useTakeOverAccess();
   const [takingOver, setTakingOver] = useState<TakeOverAsk>();
+  // ADR-0086 Amendment E (t-3558 S3b): automatic take-over being set up or turned off.
+  const [autoTakeover, setAutoTakeover] = useState<'set' | 'off'>();
   // The whole fleet (t-645 step 3): the machines with an offer, frozen when the dialog opens.
   const [fleet, setFleet] = useState<{ entries: { machine: MachineModel; offer: UpdateOffer }[]; hubVersion: string }>();
   const updateKey = all.filter(updatable).map((m) => `${m.id}:${m.build}:${m.releaseTarget}:${m.updateChannel}`).join('|');
@@ -147,6 +150,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
     </section>
     {/* ADR-0086 step 4 (t-947 4d-4): under the summary, only when no standby machine is up to date. */}
     <StandbyWarning machines={machines} />
+    <AutoTakeoverStrip machines={machines} now={now} onSet={() => setAutoTakeover('set')} onOff={() => setAutoTakeover('off')} />
 
     <ul className="machines__grid">
       {machines.map((m) => <li key={m.id}>
@@ -183,6 +187,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
     {fleet && updates && <FleetUpdate machines={all} entries={fleet.entries} hubVersion={fleet.hubVersion} hubMachine={hubHome} actions={updates} onClose={() => setFleet(undefined)} />}
     {cleaning && workspaces && <WorkspaceCleanup machine={cleaning} actions={workspaces} onClose={() => setCleaning(undefined)} />}
     {takingOver && <TakeOverConfirm ask={takingOver} onClose={() => setTakingOver(undefined)} />}
+    {autoTakeover && <AutoTakeoverDialog machines={machines} now={now} off={autoTakeover === 'off'} onClose={() => setAutoTakeover(undefined)} />}
     {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget} onClose={() => setForgetting(undefined)} />}
   </div>;
 }

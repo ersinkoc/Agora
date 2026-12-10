@@ -35,6 +35,41 @@ export function hubRecordMessage(r: HubRecord): Uint8Array {
   return Uint8Array.from(out);
 }
 
+/**
+ * ADR-0086 Amendment E (t-3558): the bytes the same device signs a second time for the record's takeover part:
+ * `agora-hub-record-takeover-v1\0`, the record's own signed bytes as one field, the hub's machine, the count of members, each member's
+ * machine and 1 (may take over) or 0 (only votes) in the owner's order, and the end. Vectors: schema/fixtures/signing/hub-record-takeover-v1.json.
+ */
+export function hubRecordTakeoverMessage(r: HubRecord): Uint8Array {
+  const out = [...enc.encode('agora-hub-record-takeover-v1'), 0];
+  const v1 = hubRecordMessage(r);
+  out.push(...enc.encode(`${v1.length}:`), ...v1);
+  field(out, r.takeoverHubNodeId ?? '');
+  const members = r.takeoverMembers ?? [];
+  field(out, String(members.length));
+  for (const m of members) {
+    field(out, m.nodeId ?? '');
+    field(out, m.candidate ? '1' : '0');
+  }
+  field(out, decimal(r.autoTakeoverUntilMs));
+  return Uint8Array.from(out);
+}
+
+/** The hash a vote names: SHA-256 of the takeover part's signed bytes, lowercase hex. */
+export async function hubRecordTakeoverHash(r: HubRecord, subtle: SubtleCrypto = crypto.subtle): Promise<string> {
+  return toHex(new Uint8Array(await subtle.digest('SHA-256', hubRecordTakeoverMessage(r) as BufferSource)));
+}
+
+/** Whether the record carries a takeover part to sign (the hub's draft carries one in force into the next record). */
+export function hasTakeoverPart(r: HubRecord): boolean {
+  return (r.takeoverMembers ?? []).length > 0 || !!r.takeoverHubNodeId || Number(r.autoTakeoverUntilMs ?? 0) > 0;
+}
+
+/** When a draft's takeover part ends (ms), for the words; `undefined` without one. */
+export function takeoverUntil(r: HubRecord): number | undefined {
+  return hasTakeoverPart(r) ? Number(r.autoTakeoverUntilMs ?? 0) : undefined;
+}
+
 /** The record's hash, which the next record names as its `previous_record_hash`: SHA-256 of the signed bytes, lowercase hex. */
 export async function hubRecordHash(r: HubRecord, subtle: SubtleCrypto = crypto.subtle): Promise<string> {
   return toHex(new Uint8Array(await subtle.digest('SHA-256', hubRecordMessage(r) as BufferSource)));
@@ -75,9 +110,13 @@ export function caFingerprintText(hex: string | null | undefined): string | unde
 /** The draft signed by this device: its id and the time of signing set, then the ES256 signature (64 bytes) over the bytes. */
 export async function signHubRecord(device: Device, draft: HubRecord, nowMs: number, subtle: SubtleCrypto = crypto.subtle): Promise<HubRecord> {
   if (!validCaFingerprint(draft.caFingerprint)) throw new TypeError('invalid CA fingerprint');
-  const r: HubRecord = { ...draft, issuedAtMs: nowMs, signerDeviceId: device.id, signature: new Uint8Array() };
-  const signature = new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.privateKey, hubRecordMessage(r) as BufferSource));
-  return { ...r, signature };
+  const r: HubRecord = { ...draft, issuedAtMs: nowMs, signerDeviceId: device.id, signature: new Uint8Array(), takeoverSignature: new Uint8Array() };
+  const sign = async (bytes: Uint8Array) => new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.privateKey, bytes as BufferSource));
+  const signature = await sign(hubRecordMessage(r));
+  // ADR-0086 Amendment E: a takeover part the record carries is signed by the same device over the same record, never left unsigned
+  // (the hub refuses a part without its signature).
+  if (!hasTakeoverPart(r)) return { ...r, signature };
+  return { ...r, signature, takeoverSignature: await sign(hubRecordTakeoverMessage(r)) };
 }
 
 /** The words for a publish the hub refused, by its code. */

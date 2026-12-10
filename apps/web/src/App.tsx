@@ -75,6 +75,7 @@ import { hubNow } from './net/hubClock';
 import { HubRecordCard } from './components/HubRecordCard';
 import { hubRecordFailureKey, recordToOffer, signHubRecord, type HubRecord } from './net/hubRecord';
 import { useRegisterTakeOver } from './net/standbyGrant';
+import { AUTO_TAKEOVER_CAPABILITY, useRegisterAutoTakeover } from './net/autoTakeover';
 import { QUOTA_SHARE_CAPABILITY, useRegisterProjectQuota } from './net/projectQuota';
 import { QUOTA_VIEW_CAPABILITY, useRegisterQuotaView } from './net/quotaView';
 import { setTeamChatPostAccess, TEAM_CHAT_POST_CAPABILITY, useRegisterTeamChatPost } from './net/teamChatPost';
@@ -692,6 +693,7 @@ export function App() {
   const trustedOn = device ? trustedBy(live?.trusted, device.id) : [];
   const waiting = device && trustedOn.length ? waitingForApproval(mine, device.id).filter((d) => !later.has(d.deviceId ?? '') && proven.has(d.deviceId ?? '')) : [];
   // t-606: an ACP agent waiting to be signed in on a machine that signs agents in from the window; the owner's, with this device.
+  const hubLocalNode = useRef<string | undefined>(undefined);
   const signInMachines = live ? machines(live) : [];
   const nextSignIn = hub && live && changes && device && ownsMachines(role)
     ? [...(live.signIns?.values() ?? [])].find((p) => !signInLater.has(`${p.node}/${p.agentId}`) && canSignIn(signInMachines.find((m) => m.id === p.node)))
@@ -701,6 +703,10 @@ export function App() {
   // record in force changes and now and then (the hub's addresses can change), and shows it to confirm when it says something new.
   const recordOwner = !!(hub && api && device && ownsMachines(role) && live !== undefined);
   useRegisterTakeOver(recordOwner ? api?.command : undefined, device, recordOwner, !hub); // ADR-0086 Amendment B (t-947): "Let this machine take over"
+  // ADR-0086 Amendment E (t-3558 S3b): automatic take-over, while the hub states it; the hub's own machine is read when the owner presses.
+  hubLocalNode.current = signInMachines.find((m) => m.hubLocal)?.id;
+  useRegisterAutoTakeover(recordOwner ? api?.command : undefined, device, recordOwner && hubCapabilities.includes(AUTO_TAKEOVER_CAPABILITY),
+    () => hubLocalNode.current, live?.hubRecord ?? undefined);
   // ADR-0156 slice 1 (t-2286): a project's plan limit settings, while the hub offers them to this window (the owner of the whole hub).
   useRegisterProjectQuota(api?.command, device, link === 'live' && role === 'owner' && hubCapabilities.includes(QUOTA_SHARE_CAPABILITY));
   // ADR-0156 slice 2 (t-2155): every window may read a project's plan limits; the hub answers the owner and those who hold the project.

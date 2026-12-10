@@ -376,6 +376,31 @@ tone: "No standby machine is up to date: if the machine this Agora runs on is lo
 ![A machine that may take over](screens/take-over-card-dark.png)
 ![The confirm, light](screens/take-over-confirm-light.png)
 
+### Automatic take-over
+
+ADR-0086 Amendment E (t-3558 S3b). In the owner's window, with this browser's key, and only while the hub says it can do it (it says so
+from S4 on), the machines page has an **Automatic take-over** card under the standby warning. It is not shown with fewer than two machines
+allowed to take over, and never to a member, a viewer or the demo. Off, it says how many machines here may take over and has
+**Set up…**; on, it says until when, what happens ("If the machine this Agora runs on is gone for about two minutes and most machines
+agree, the first machine on the list that can reach the others takes over") and the list in order, each "can take over" or "only votes",
+with **Turn off…** and **Change…**.
+
+**Set up…** and **Change…** open "Take over by themselves?": the machines allowed to take over, each with a box, a role (**Can take
+over** or **Only votes**; a Windows machine only votes for now, said under it) and up and down buttons for the order, then **For** 7 or
+30 days. **Turn on** needs two machines, one of which can take over. **Turn off…** asks "Turn off automatic take-over?" (machines keep
+their permission and their copy). **Cancel** comes first with the focus; nothing is sent before the second button. Then the hub drafts
+the next record, this browser signs it and its take-over part with the record's device key, and the hub checks and publishes it; a
+refusal says why in words (a machine that has not connected its copy since this Agora started, a Windows machine set to take over, the
+list changed meanwhile) and the dialog stays open. After one take-over it is off until the owner sets it up again.
+
+The "Confirm your Agora's address" card says, when the next record keeps a list in force, that its machines can
+still take over until its end and that confirming signs that too. The words never say lease, vote, candidate, grant or record hash.
+Screens: `screens/auto-takeover-strip-{dark,light}.png`, `auto-takeover-set-{dark,light}.png`, `auto-takeover-off-{dark,light}.png`
+(`scripts/screenshots-auto-takeover.mjs`, from the gallery).
+
+![Automatic take-over off and on](screens/auto-takeover-strip-light.png)
+![Choosing the machines](screens/auto-takeover-set-dark.png)
+
 ## Earlier saved session
 
 After **Start again**, an agent's conversation can offer **Earlier saved session** on its latest fresh-start notice when

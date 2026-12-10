@@ -178,8 +178,11 @@ Each gap below needs new protocol messages (schema, the maintainer's OK), and G1
   `--auto` flag. **The hub's half is built** (2026-12-10, S3a): `agora_hub::hub_record::takeover_in_force` reads a part as in force or
   off; a publish with a part is checked whole against this hub's machine, the standby grants in force, what each standby stated
   (`hub.auto_takeover.v1`, kept in memory since the hub started), Windows (only a voter) and an end at most 90 days ahead; one serial
-  with another part is a conflict; the draft carries a part that has not ended. `agora hub record` shows the part. The window's card
-  is S3b. A command-line way to sign a part is a follow-up.
+  with another part is a conflict; the draft carries a part that has not ended. `agora hub record` shows the part. A command-line way to sign a part is a
+  follow-up. **The window's half is built** (S3b): the owner's window signs a part with the record's own device key whenever the draft
+  carries one (the record card says so, with the end); the machines page has an "Automatic take-over" card, only while the hub states
+  `hub.auto_takeover.v1` (S4), to set up, change or turn off the list (machines allowed to take over, their order, Windows only voting,
+  7 or 30 days), docs/ux/main-window.md "Automatic take-over".
 - **S4, the lease.** The hub counts itself plus the attached candidates of the record's list, on its monotonic clock, re-checks after a
   suspend, and stops and resumes serving with `hub.lease_lapsed`. Reviewed (hot path: the serve loop).
 - **S5, votes.** The standby answers vote requests on 7446 (the HMAC tag, the nonce window, rate limits shared with FIND, one vote per

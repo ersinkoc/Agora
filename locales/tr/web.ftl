@@ -191,6 +191,7 @@ hub-record-why-first = Makineleriniz, adresi değişirse Agora'nızı yeniden bu
 hub-record-why-changed = Agora'nızın adresi değişti. Makineleriniz onu izlesin diye onaylayın. Onaylamak bunu bu cihazla imzalar.
 hub-record-ca-changed = Sertifikası da değişti. Yalnızca Agora'nızı taşıdıysanız ya da yenilediyseniz ve aşağıdaki parmak izi oradaki "agora hub fingerprint" çıktısıyla aynıysa onaylayın.
 hub-record-epoch-changed = Bu, yeni bir kayıt zinciri başlatır.
+hub-record-takeover-stays = Listesindeki { $count } makine { $when } tarihine kadar kendiliğinden devralabilir. Onaylamak bunu da imzalar.
 hub-record-fingerprint-changed = Sertifika parmak izi (değişti)
 hub-record-name = Ad
 hub-record-addresses = { $count ->
@@ -1158,6 +1159,39 @@ take-over-failed-untrusted = Değiştirilmedi: bu tarayıcı artık bu Agora'da 
 take-over-failed-changed = Değiştirilmedi: bu arada başka bir yerden değiştirildi. Yeniden bakıp bir kez daha deneyin.
 take-over-failed-unknown = Değiştirilmedi: bu makine artık bu Agora'nın parçası değil.
 take-over-failed-forbidden = Bunu yalnızca sahip değiştirebilir.
+# ADR-0086 Amendment E (t-3558 S3b): sahibin Makineler sayfasında otomatik devralma.
+auto-takeover-title = Otomatik devralma
+auto-takeover-off = Kapalı. Buradaki { $count } makine bu Agora'yı devralabilir. Çalıştığı makine kaybolunca bunu kendiliğinden yapmaları için kurun.
+auto-takeover-on = { $when } tarihine kadar açık. Bu Agora'nın çalıştığı makine yaklaşık iki dakika ortadan kaybolur ve makinelerin çoğu bunda anlaşırsa, listede diğerlerine ulaşabilen ilk makine devralır.
+auto-takeover-member = { $n }. { $name }: { $role ->
+    [candidate] devralabilir
+   *[voter] yalnızca oy verir
+    }
+auto-takeover-set-up = Kur…
+auto-takeover-change = Değiştir…
+auto-takeover-turn-off = Kapat…
+auto-takeover-set-title = Kendiliğinden devralsınlar mı?
+auto-takeover-set-body = Makineleri ve sıralarını seçin. Biri ancak çoğunluk, bu Agora'nın kendi makinesiyle birlikte, ona ulaşamadığında devralır. Bir devralmadan sonra siz yeniden kurana kadar kapalıdır. Bu tarayıcı onu imzalar.
+auto-takeover-list = Sırayla makineler
+auto-takeover-role = { $name } makinesinin rolü
+auto-takeover-role-candidate = Devralabilir
+auto-takeover-role-voter = Yalnızca oy verir
+auto-takeover-up = { $name } makinesini yukarı taşı
+auto-takeover-down = { $name } makinesini aşağı taşı
+auto-takeover-windows = Windows makineleri şimdilik yalnızca oy verir.
+auto-takeover-for = Süre
+auto-takeover-days = { $count } gün
+auto-takeover-need = En az iki makine seçin; biri devralabilmeli.
+auto-takeover-set-confirm = Aç
+auto-takeover-off-title = Otomatik devralma kapatılsın mı?
+auto-takeover-off-body = Makineler o zaman yalnızca siz elle yaptığınızda devralır. Her biri iznini ve kopyasını korur.
+auto-takeover-off-confirm = Kapat
+auto-takeover-cancel = Vazgeç
+auto-takeover-failed = Değiştirilmedi. Yeniden deneyin.
+auto-takeover-failed-standby = Değiştirilmedi: listedeki bir makine bu Agora başladığından beri kopyasını bağlamadı ya da eski bir sürüm çalıştırıyor. Güncel görününce yeniden deneyin.
+auto-takeover-failed-windows = Değiştirilmedi: bir Windows makinesi şimdilik yalnızca oy verebilir.
+auto-takeover-failed-members = Değiştirilmedi: listedeki bir makine artık devralamıyor. Yeniden bakıp bir kez daha deneyin.
+auto-takeover-failed-hub = Değiştirilmedi: bu Agora hangi makinede çalıştığını henüz bilmiyor. Biraz sonra yeniden deneyin.
 audit-action-hub-record-draft = Agora'nızın adresini taslak olarak hazırladı
 audit-action-hub-record-publish = Agora'nızın adresini onayladı
 audit-action-hub-record-offer = Agora'nızın adresini bir makineye sundu

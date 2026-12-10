@@ -57,6 +57,19 @@ describe('operational dialog labels', () => {
     expect(dialogText()).toContain('9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08');
   });
 
+  it('says plainly that automatic take-over stays on, with its end, when the record carries a list (ADR-0086 Amendment E)', () => {
+    const fp = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+    act(() => root.render(<HubRecordCard inline draft={{ epoch: 1, serial: 2, hubName: 'blackview', addresses: ['a:1'], caFingerprint: fp }}
+      onConfirm={async () => undefined} onLater={() => {}} />));
+    expect(document.querySelector('[data-takeover-stays]')).toBeNull();
+    act(() => root.render(<HubRecordCard inline draft={{ epoch: 1, serial: 2, hubName: 'blackview', addresses: ['a:1'], caFingerprint: fp,
+      takeoverHubNodeId: 'blackview', autoTakeoverUntilMs: Date.now() + 7 * 86_400_000, takeoverMembers: [{ nodeId: 'gmktec', candidate: true }, { nodeId: 'white' }] }}
+      onConfirm={async () => undefined} onLater={() => {}} />));
+    const line = document.querySelector('[data-takeover-stays]')?.textContent ?? '';
+    expect(line).toContain('2 machines on its list can still take over by themselves until');
+    expect(line).toContain('Confirming signs that too.');
+  });
+
   it('says plainly when the certificate or the epoch changed, and only then', () => {
     const current = { groupId: 'g', epoch: 1, serial: 3, hubName: 'blackview', addresses: ['a:1'], caFingerprint: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08' };
     const shows = (draft: typeof current) => {
