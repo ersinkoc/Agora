@@ -4,7 +4,8 @@
 /// Whether `name`, one component already free of `/`, `\` and NUL, means only itself on Windows: no `:` stream (`a.rs::$DATA` is
 /// `a.rs`), no trailing dot or space (dropped when a path is opened: `a.rs.` is `a.rs`), no `~digit` short-name shape (`LONGFI~1.TXT`
 /// opens `LongFileName.txt` where short names are made), no wildcard or other character Windows refuses or treats specially, and no
-/// reserved device name (`CON`, `aux.rs`). Measured on NTFS (t-581): each of the first three opens the same file as the plain name.
+/// reserved device name (`CON`, `aux.rs`, `com¹`). Measured on NTFS (t-581): each of the first three opens the same file as the plain
+/// name; Windows also treats the ISO-8859-1 superscript digits ¹ ² ³ as device-number digits.
 pub fn windows_plain(name: &str) -> bool {
     if name.contains([':', '<', '>', '"', '|', '?', '*']) || name.chars().any(|c| c < ' ') {
         return false;
@@ -24,8 +25,11 @@ pub fn windows_plain(name: &str) -> bool {
     let reserved = matches!(
         stem.as_str(),
         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || (stem.len() == 4
+    ) || (stem.chars().count() == 4
         && (stem.starts_with("COM") || stem.starts_with("LPT"))
-        && stem.as_bytes()[3].is_ascii_digit());
+        && matches!(
+            stem.chars().last(),
+            Some('0'..='9' | '\u{00b9}' | '\u{00b2}' | '\u{00b3}')
+        ));
     !reserved
 }

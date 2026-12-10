@@ -403,6 +403,10 @@ mod tests {
             "src/aux.rs",
             "logs/12:00.log",
             "notes~2.md",
+            // Windows also treats the ISO-8859-1 superscript digits as COM/LPT device numbers; the lease check must see them.
+            "src/COM\u{00b9}",
+            "src/com\u{00b2}.log",
+            "src/LPT\u{00b3}",
         ] {
             assert!(names_windows_alias(alias), "{alias}");
         }
@@ -412,6 +416,8 @@ mod tests {
             "a~b/c.rs",
             "v1.2/x",
             "pages/[id].tsx",
+            "src/COMms.rs",
+            "src/LPTools.rs",
         ] {
             assert!(!names_windows_alias(plain), "{plain}");
         }
