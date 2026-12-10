@@ -1,7 +1,9 @@
 # 0171. Make a folder or clone a repository when starting an agent
 
-Status: Proposed
+Status: Accepted 2026-12-10, with its schema (the maintainer's explicit answer to agent-224 in chat, 2026-12-10: "evet")
 Date: 2026-12-10
+
+Accepted with the schema of decision 4; the open questions' proposed answers stand (`owner/repo` is GitHub over https; 30 minutes).
 
 Proposed by blackview/agent-224 (project leader) from the maintainer's request in chat, 2026-12-10: "in the Start an agent dialog, let me
 make a new folder wherever I want, or git clone into a folder, so I can start working from a GitHub repository by cloning it."
