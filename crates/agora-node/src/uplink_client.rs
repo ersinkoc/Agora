@@ -124,6 +124,8 @@ pub const CAPABILITIES: &[&str] = &[
 /// The hub answers within its own 30 s command deadline (`node.timeout`, or `node.offline` when the target's link ends first), so this
 /// only fires when no answer is coming at all; the sender learns that its message was not delivered instead of never hearing.
 pub const POST_DEADLINE: Duration = Duration::from_secs(40);
+/// ADR-0166 step 3: at most this many updater output lines leave per turn of the link's loop.
+const SELF_UPDATE_LINES_PER_TICK: usize = 32;
 /// Events sent per step; the hub acknowledges after each batch.
 const BATCH: usize = 64;
 const TICK: Duration = Duration::from_millis(50);
@@ -1688,6 +1690,11 @@ where
             rx
         });
     let mut pacer = crate::activity::Pacer::default();
+    // ADR-0166 step 3: a running updater's output lines go only to a hub that agreed; for any other they are dropped as they come.
+    let self_update_lines = welcome
+        .capabilities
+        .iter()
+        .any(|c| c == agora_protocol::handshake::AGENT_SELF_UPDATE_V1);
     conn.send(&frame(
         STREAM_CONTROL,
         kinds::RESUME,
@@ -1749,6 +1756,23 @@ where
                 )
                 .await?;
             }
+        }
+        // After the events and the activity lines, a few at a time: a long updater never holds the loop up.
+        if self_update_lines {
+            for line in sink.self_update_lines().take(SELF_UPDATE_LINES_PER_TICK) {
+                put(
+                    &mut conn,
+                    &frame(
+                        STREAM_EVENTS,
+                        kinds::AGENT_SELF_UPDATE_OUTPUT,
+                        line.encode_to_vec(),
+                    ),
+                    limit,
+                )
+                .await?;
+            }
+        } else {
+            sink.self_update_lines().clear();
         }
         if last_retake.elapsed() >= RETAKE_EVERY && !retaking.swap(true, Ordering::AcqRel) {
             last_retake = tokio::time::Instant::now();

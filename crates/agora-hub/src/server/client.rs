@@ -1565,10 +1565,18 @@ where
         }
         pair_feed = Some(feed);
     }
+    // ADR-0166 step 3: a running updater's output lines go to the owner's own windows only (unscoped, the owner's role), memory only.
+    let mut self_update_feed =
+        (owner && current.projects.is_none()).then(|| hub.self_update_lines().feed());
     loop {
         answer_ready(&mut conn, inflight, hub, scope.as_ref(), access).await?;
         if let Some(feed) = pair_feed.as_mut() {
             for f in feed.poll(hub) {
+                conn.send(&f).await?;
+            }
+        }
+        if let Some(feed) = self_update_feed.as_mut() {
+            for f in feed.poll() {
                 conn.send(&f).await?;
             }
         }

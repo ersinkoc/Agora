@@ -755,10 +755,11 @@ impl Node {
             )
             .with_policy_file(cfg.data_dir.join(POLICY_FILE)),
         );
-        // ADR-0166: an agent's own updater, sharing the installs' one slot and the machine's install lock. Its output lines go nowhere
-        // until the hub agrees on the capability (its own step).
+        // ADR-0166: an agent's own updater, sharing the installs' one slot and the machine's install lock. Its output lines wait in the
+        // event sink for a hub link that agreed `agent.self_update.v1` (step 3).
         let self_updates = {
             let sup = Arc::clone(&supervisor);
+            let lines = Arc::clone(&events);
             let board = Arc::clone(&chat);
             let store = crate::credentials::SecretStore::in_data(&cfg.data_dir);
             Arc::new(
@@ -776,7 +777,8 @@ impl Node {
                     Arc::new(move |text: &str| board.redact_text(text)),
                     Arc::new(move || store.list()),
                 )
-                .with_policy_file(cfg.data_dir.join(POLICY_FILE)),
+                .with_policy_file(cfg.data_dir.join(POLICY_FILE))
+                .with_output(Arc::new(move |line| lines.self_update_lines().push(line))),
             )
         };
         self_updates.finish_interrupted();

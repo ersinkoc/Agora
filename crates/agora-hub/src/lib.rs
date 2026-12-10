@@ -65,6 +65,7 @@ pub mod replica;
 mod route_advice;
 pub mod router;
 pub mod scope;
+pub mod self_update_lines;
 pub mod server;
 pub mod session;
 pub mod shares;

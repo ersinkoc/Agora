@@ -79,6 +79,11 @@ async fn recv(c: &mut Conn<TcpStream>) -> Frame {
 
 /// A connected machine `node`, announced online.
 async fn node(st: &Arc<ServerState>, node: &'static str) -> Conn<TcpStream> {
+    node_with(st, node, &[]).await
+}
+
+/// A machine that offers `caps`.
+async fn node_with(st: &Arc<ServerState>, node: &'static str, caps: &[&str]) -> Conn<TcpStream> {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     let s2 = Arc::clone(st);
@@ -92,6 +97,7 @@ async fn node(st: &Arc<ServerState>, node: &'static str) -> Conn<TcpStream> {
     let hello = v1::Hello {
         role: v1::Role::Node as i32,
         protocol_generations: vec![1],
+        capabilities: caps.iter().map(|c| c.to_string()).collect(),
         ..Default::default()
     };
     c.send(&f(STREAM_CONTROL, kinds::HELLO, hello.encode_to_vec()))
@@ -658,4 +664,123 @@ async fn a_paced_window_is_sent_no_more_than_its_credit() {
         "{capped} after a credit of 10 MiB"
     );
     stop.store(true, Ordering::Relaxed);
+}
+
+/// ADR-0166 step 3: one machine's updater floods output lines (`AGENT_SELF_UPDATE_OUTPUT`) at the hub while another machine's terminal
+/// writes to the same owner window. The terminal's frames reach the window as quickly as without the flood: the lines are paced per
+/// link and sent to the window a few per pass of its loop, after its terminal frames, which wake the loop at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_updaters_flood_does_not_delay_another_machines_terminal() {
+    let self_update = agora_protocol::handshake::AGENT_SELF_UPDATE_V1;
+    let st = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![self_update.into()],
+            required: vec![],
+        },
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(Tokens),
+        assets: None,
+        sessions: None,
+    });
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(server::run(l, Arc::clone(&st), None));
+    let mut a = node_with(&st, "a", &[self_update]).await;
+    let mut b = node(&st, "b").await;
+    let stop = Arc::new(AtomicBool::new(false));
+    // Machine a: updater lines as fast as the hub takes them, a new update every 100 lines.
+    let flooding = Arc::clone(&stop);
+    let flooded = Arc::new(AtomicU64::new(0));
+    let count = Arc::clone(&flooded);
+    tokio::spawn(async move {
+        let mut i: u64 = 0;
+        while !flooding.load(Ordering::Relaxed) {
+            let line = v1::AgentSelfUpdateOutput {
+                update_id: format!("su-{}-0", i / 100),
+                seq: i % 100 + 1,
+                line: "x".repeat(200),
+                ..Default::default()
+            };
+            if a.send(&f(
+                STREAM_EVENTS,
+                kinds::AGENT_SELF_UPDATE_OUTPUT,
+                line.encode_to_vec(),
+            ))
+            .await
+            .is_err()
+            {
+                return;
+            }
+            count.fetch_add(1, Ordering::Relaxed);
+            i += 1;
+        }
+    });
+    // Machine b: after the window subscribes, a small numbered frame every 2 ms, each send time kept.
+    let sent: Arc<std::sync::Mutex<Vec<Instant>>> = Arc::default();
+    let times = Arc::clone(&sent);
+    let writing = Arc::clone(&stop);
+    tokio::spawn(async move {
+        let stream = loop {
+            let fr = b.recv().await.unwrap().unwrap();
+            if fr.stream_id >= FIRST_DYNAMIC_STREAM && fr.kind == 0 {
+                let req = v1::CommandRequest::decode(fr.payload.as_slice()).unwrap();
+                let body = ok(req.request_id, command_ok::Result::Empty(v1::Empty {}));
+                b.send(&f(STREAM_COMMANDS, 1, body)).await.unwrap();
+                break fr.stream_id;
+            }
+        };
+        let mut n: u64 = 0;
+        while !writing.load(Ordering::Relaxed) {
+            times.lock().unwrap().push(Instant::now());
+            if b.send(&f(stream, 0, n.to_le_bytes().to_vec()))
+                .await
+                .is_err()
+            {
+                return;
+            }
+            n += 1;
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    });
+    let mut me = window(addr).await;
+    let sub = v1::CommandRequest {
+        request_id: "sub".into(),
+        target_node: "b".into(),
+        command: Some(command_request::Command::TerminalSubscribe(
+            v1::TerminalSubscribe {
+                terminal_id: "t1".into(),
+                ..Default::default()
+            },
+        )),
+        ..Default::default()
+    };
+    me.send(&f(FIRST_DYNAMIC_STREAM + 7, 0, sub.encode_to_vec()))
+        .await
+        .unwrap();
+    let mut delays = Vec::new();
+    let mut lines = 0usize;
+    while delays.len() < 400 {
+        let fr = recv(&mut me).await;
+        if (fr.stream_id, fr.kind) == (STREAM_EVENTS, kinds::AGENT_SELF_UPDATE_OUTPUT) {
+            lines += 1;
+        } else if fr.stream_id == FIRST_DYNAMIC_STREAM + 7 && fr.kind == 0 && fr.payload.len() == 8
+        {
+            let n = u64::from_le_bytes(fr.payload.as_slice().try_into().unwrap());
+            let at = sent.lock().unwrap()[usize::try_from(n).unwrap()];
+            delays.push(at.elapsed());
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    delays.sort();
+    let median = delays[delays.len() / 2];
+    println!(
+        "terminal frames under an updater flood: median {median:?}, p95 {:?}; {} lines flooded, {lines} reached the window",
+        delays[delays.len() * 95 / 100],
+        flooded.load(Ordering::Relaxed)
+    );
+    assert!(lines > 0, "the updater's lines reach the owner's window");
+    assert!(median < Duration::from_millis(10), "{delays:?}");
 }

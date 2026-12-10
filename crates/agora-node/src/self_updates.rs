@@ -59,6 +59,48 @@ pub type LocateFn = dyn Fn(&str, &[PathBuf]) -> Option<PathBuf> + Send + Sync;
 pub type TextFn = dyn Fn(&str) -> String + Send + Sync;
 pub type NamesFn = dyn Fn() -> Vec<String> + Send + Sync;
 pub type OutputFn = dyn Fn(v1::AgentSelfUpdateOutput) + Send + Sync;
+
+/// Lines waiting for the hub link (step 3): at most this many; a line past it is dropped, never waited for.
+pub const QUEUED_LINES: usize = 256;
+
+/// ADR-0166 step 3: the running updaters' output lines on their way to the hub link. The runner's reader threads push without
+/// waiting (a full queue drops the line); the link takes them on its own loop, after events, so they never delay a keystroke's
+/// answer. Memory only: a line no link takes is lost, the run's outcome (`AgentSelfUpdateFinished`) is an event.
+#[derive(Default)]
+pub struct OutputQueue {
+    lines: std::sync::Mutex<std::collections::VecDeque<v1::AgentSelfUpdateOutput>>,
+}
+
+impl OutputQueue {
+    /// Adds a line, or drops it when [`QUEUED_LINES`] are waiting already.
+    pub fn push(&self, line: v1::AgentSelfUpdateOutput) {
+        let mut q = self
+            .lines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if q.len() < QUEUED_LINES {
+            q.push_back(line);
+        }
+    }
+
+    /// Takes up to `max` lines, oldest first.
+    pub fn take(&self, max: usize) -> Vec<v1::AgentSelfUpdateOutput> {
+        let mut q = self
+            .lines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let n = q.len().min(max);
+        q.drain(..n).collect()
+    }
+
+    /// Drops every waiting line (a link that did not agree).
+    pub fn clear(&self) {
+        self.lines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+}
 pub type FinishedFn = dyn Fn(&v1::AgentSelfUpdateFinished) + Send + Sync;
 
 /// Whether this machine offers self-updates now: its policy allows installs and self-updates. Read again at each dial.
@@ -828,6 +870,25 @@ mod tests {
         }
         assert!(!offered_for(None));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_output_queue_drops_past_its_bound_and_hands_out_oldest_first() {
+        let q = OutputQueue::default();
+        for seq in 1..=(QUEUED_LINES as u64 + 10) {
+            q.push(v1::AgentSelfUpdateOutput {
+                seq,
+                ..Default::default()
+            });
+        }
+        let first = q.take(3);
+        assert_eq!(first.iter().map(|l| l.seq).collect::<Vec<_>>(), [1, 2, 3]);
+        let rest = q.take(usize::MAX);
+        assert_eq!(rest.len(), QUEUED_LINES - 3);
+        assert_eq!(rest.last().map(|l| l.seq), Some(QUEUED_LINES as u64));
+        q.push(v1::AgentSelfUpdateOutput::default());
+        q.clear();
+        assert!(q.take(10).is_empty());
     }
 
     #[test]

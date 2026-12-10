@@ -258,6 +258,8 @@ pub struct EventSink {
     unread_keys_link: AtomicBool,
     /// ADR-0161: the agents' activity lines the hub link sends (`None` until the node sets its chat board).
     activity: std::sync::OnceLock<Arc<crate::activity::Activity>>,
+    /// ADR-0166 step 3: the running updaters' output lines the hub link sends where it agreed `agent.self_update.v1`.
+    self_update_lines: crate::self_updates::OutputQueue,
 }
 
 impl Drop for EventSink {

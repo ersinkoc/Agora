@@ -6722,3 +6722,171 @@ async fn a_members_team_chat_post_reaches_only_the_agents_they_could_give_a_task
         ]
     );
 }
+
+/// ADR-0166 step 3, through a real hub: a running updater's output lines reach the owner's window only, named after the link's node
+/// whatever the frame says; a member's window is sent none of them, nor the stored outcome. A node link that did not agree on
+/// `agent.self_update.v1` has its lines dropped.
+#[tokio::test]
+async fn an_updaters_lines_and_outcome_reach_the_owners_window_only() {
+    let self_update = agora_protocol::handshake::AGENT_SELF_UPDATE_V1;
+    let st = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![self_update.into()],
+            required: vec![],
+        },
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(OwnerAndMember),
+        assets: None,
+        sessions: None,
+    });
+    let addr = start(Arc::clone(&st)).await;
+    async fn link(
+        st: &Arc<ServerState>,
+        name: &'static str,
+        caps: &[&str],
+    ) -> (Conn<TcpStream>, tokio::task::JoinHandle<()>) {
+        let (mut node, t) = node_conn(st, name).await;
+        node.send(&f(
+            STREAM_CONTROL,
+            kinds::HELLO,
+            v1::Hello {
+                role: v1::Role::Node as i32,
+                protocol_generations: vec![1],
+                capabilities: caps.iter().map(|c| c.to_string()).collect(),
+                build: "t".into(),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+        let w = recv(&mut node).await;
+        assert_eq!((w.stream_id, w.kind), (STREAM_CONTROL, kinds::WELCOME));
+        node.send(&f(
+            STREAM_CONTROL,
+            kinds::RESUME,
+            v1::Resume::default().encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(recv(&mut node).await.kind, kinds::RESUME_OK);
+        node.send(&f(
+            STREAM_EVENTS,
+            kinds::EVENT,
+            event(name, 1, online(name)),
+        ))
+        .await
+        .unwrap();
+        next_ack(&mut node).await;
+        (node, t)
+    }
+    let line = |id: &str, seq: u64, text: &str| {
+        f(
+            STREAM_EVENTS,
+            kinds::AGENT_SELF_UPDATE_OUTPUT,
+            v1::AgentSelfUpdateOutput {
+                update_id: id.into(),
+                node_id: "someone-else".into(),
+                seq,
+                stderr: false,
+                line: text.into(),
+                cut: false,
+            }
+            .encode_to_vec(),
+        )
+    };
+    let (mut n1, _t1) = link(&st, "n1", &[self_update]).await;
+    let (mut n2, _t2) = link(&st, "n2", &[]).await;
+    let mut owner = dial(addr, Some("owner-token")).await;
+    subscribe(&mut owner, v1::Subscribe::default().encode_to_vec()).await;
+    while recv(&mut owner).await.kind != kinds::SNAPSHOT {}
+    let mut member = dial(addr, Some("good-token")).await;
+    subscribe(&mut member, v1::Subscribe::default().encode_to_vec()).await;
+    while recv(&mut member).await.kind != kinds::SNAPSHOT {}
+
+    // n2 did not agree: its line is dropped. n1's two lines reach the owner, named after n1.
+    n2.send(&line("su-1-0", 1, "from n2")).await.unwrap();
+    n1.send(&line("su-1-0", 1, "Checking for updates..."))
+        .await
+        .unwrap();
+    n1.send(&line("su-1-0", 2, "Updated to 2.0.0"))
+        .await
+        .unwrap();
+    let is_line =
+        |fr: &Frame| (fr.stream_id, fr.kind) == (STREAM_EVENTS, kinds::AGENT_SELF_UPDATE_OUTPUT);
+    let mut got = Vec::new();
+    while got.len() < 2 {
+        let fr = recv(&mut owner).await;
+        if is_line(&fr) {
+            got.push(v1::AgentSelfUpdateOutput::decode(fr.payload.as_slice()).unwrap());
+        }
+    }
+    assert!(got.iter().all(|l| l.node_id == "n1"), "{got:?}");
+    assert_eq!(
+        got.iter().map(|l| l.line.as_str()).collect::<Vec<_>>(),
+        ["Checking for updates...", "Updated to 2.0.0"]
+    );
+
+    // The outcome is stored: the owner is sent it, the member is not (the next event it is sent is n1's later one).
+    n1.send(&f(
+        STREAM_EVENTS,
+        kinds::EVENT,
+        event(
+            "n1",
+            2,
+            Body::AgentSelfUpdateFinished(v1::AgentSelfUpdateFinished {
+                update_id: "su-1-0".into(),
+                node_id: "n1".into(),
+                kind: "claude-code".into(),
+                from_version: "1.0.0".into(),
+                to_version: "2.0.0".into(),
+                ..Default::default()
+            }),
+        ),
+    ))
+    .await
+    .unwrap();
+    next_ack(&mut n1).await;
+    n1.send(&f(
+        STREAM_EVENTS,
+        kinds::EVENT,
+        event("n1", 3, started("a1", "mine")),
+    ))
+    .await
+    .unwrap();
+    next_ack(&mut n1).await;
+    let body_of = |fr: &Frame| {
+        (fr.kind == kinds::POSITIONED_EVENT)
+            .then(|| v1::PositionedEvent::decode(fr.payload.as_slice()).unwrap())
+            .and_then(|pe| pe.event)
+            .and_then(|e| e.body)
+    };
+    loop {
+        let fr = recv(&mut owner).await;
+        assert!(
+            !is_line(&fr)
+                || v1::AgentSelfUpdateOutput::decode(fr.payload.as_slice())
+                    .unwrap()
+                    .node_id
+                    == "n1"
+        );
+        if let Some(Body::AgentSelfUpdateFinished(done)) = body_of(&fr) {
+            assert_eq!(done.to_version, "2.0.0");
+            break;
+        }
+    }
+    loop {
+        let fr = recv(&mut member).await;
+        assert!(!is_line(&fr), "a member's window is sent an updater's line");
+        match body_of(&fr) {
+            Some(Body::AgentSelfUpdateFinished(_)) => {
+                panic!("a member's window is sent the outcome")
+            }
+            Some(Body::AgentStarted(a)) if a.agent_id == "a1" => break,
+            _ => {}
+        }
+    }
+}

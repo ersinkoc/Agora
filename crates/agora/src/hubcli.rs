@@ -49,13 +49,11 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
-/// yet: ADR-0166's `agent.self_update.v1` (t-5518 step 2b; the hub agrees on it, relays its output and keeps its outcome in step 3).
-/// Earlier: ADR-0156 slice 1's `usage.quota_routes.v1`, agreed on since t-2809; ADR-0155 slice 2's
-/// `team.leader_give.target.v1`, agreed on since t-2128 S7c; ADR-0156 slice 3's `team.move_on_quota.target.v1`, agreed on since
-/// t-3205 S11b.
+/// yet. None now: ADR-0166's `agent.self_update.v1` is agreed on since t-5518 step 3a; ADR-0156 slice 1's `usage.quota_routes.v1`
+/// since t-2809; ADR-0155 slice 2's `team.leader_give.target.v1` since t-2128 S7c; ADR-0156 slice 3's
+/// `team.move_on_quota.target.v1` since t-3205 S11b.
 #[cfg(test)]
-const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] =
-    &[agora_protocol::handshake::AGENT_SELF_UPDATE_V1];
+const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's
@@ -83,6 +81,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0142: installing an agent program from the node's own list (`AgentPackageList`, `AgentInstallPlan`, `AgentInstall`); a node
     // offers it only while it holds a list and its policy allows installs, so it is not in the node's fixed list.
     agora_node::agent_installs::CAPABILITY,
+    // ADR-0166 (t-5518 step 3a): running an agent's own updater (`AgentSelfUpdatePlan`, `AgentSelfUpdate`, owner only), its output
+    // lines relayed memory-only to the owner's windows; a node offers it only under its policy (`agents.self_update`).
+    agora_node::self_updates::CAPABILITY,
     // t-606: the hub relays the owner's sign-ins to a node that keeps pending sign-ins (owner only, `dispatch`).
     agora_node::sign_ins::CAPABILITY,
     // ADR-0089 decision 4 (M3.3): older pages of a conversation, read from the node's transcripts (`ChatHistory`).

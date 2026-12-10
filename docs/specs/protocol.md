@@ -2576,8 +2576,11 @@ the manifest's `[update]` (`docs/specs/agent-manifest.md`) and the node (t-5518 
 offers `agent.self_update.v1` under `agents.self_update` (`on` by default; `off`, a typo, an unreadable policy file or
 `agents.install = off` switch it off), verifies the signature where the hub's command enters, plans and runs as above (10 minutes,
 then its process tree is ended; the version probe 5 seconds), and records a run its own stop cut off as `agent.update.failed`
-(`interrupted`) at its next start. The hub agrees on the capability, relays kind 8 to the owner's windows and keeps the outcome in
-its own step, so until then a window reaches none of this.
+(`interrupted`) at its next start. The hub (t-5518 step 3a) agrees on the capability and relays kind 8 to the owner's own windows
+only (unscoped, the owner's role), memory only: a line is named after the link's node whatever it says, cleaned and cut to 512 bytes
+again, at most 400 per update and 100 at once then 50 a second per link; a window that reads too slowly loses lines. A link that did
+not agree has its kind-8 frames ignored. `AgentSelfUpdateFinished` is kept in the log and sent to the owner's windows only. The node
+queues at most 256 lines for its link (more are dropped) and sends them after its events, 32 per turn of its loop.
 
 ### Signing an ACP agent in from the window (ADR-0092 decision 4, option A; t-606)
 

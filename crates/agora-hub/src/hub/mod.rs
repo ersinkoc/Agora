@@ -345,6 +345,8 @@ pub struct Hub {
     team_chat_pruned_ms: std::sync::atomic::AtomicU64,
     /// ADR-0065: pairing sessions, in memory only.
     pairing: crate::pairing_net::Shared,
+    /// ADR-0166 step 3: running updaters' output lines on their way to the owner's windows, in memory only.
+    self_update_lines: crate::self_update_lines::Relay,
     /// ADR-0161: [`View::activity_version`] as the projection last moved it, read without the lock ([`crate::activity::Feed`]).
     activity_bell: Arc<std::sync::atomic::AtomicU64>,
     /// t-4538: [`View::local_board_adopted_at`] as the projection last moved it, read without the lock by every window for every
@@ -622,6 +624,7 @@ impl Hub {
             ),
             team_chat_pruned_ms: std::sync::atomic::AtomicU64::new(0),
             pairing: crate::pairing_net::Shared::new(),
+            self_update_lines: crate::self_update_lines::Relay::default(),
             activity_bell: Arc::clone(&activity_bell),
             local_board_adopted_at: Arc::clone(&local_board_adopted_at),
             prices: std::sync::RwLock::new((crate::usage::Catalog::bundled(), 0)),
@@ -759,6 +762,11 @@ impl Hub {
     /// The pairing state (ADR-0065): the switch, the sessions, the limits. Memory only.
     pub fn pairing(&self) -> &crate::pairing_net::Shared {
         &self.pairing
+    }
+
+    /// ADR-0166 step 3: the relay of running updaters' output lines to the owner's windows. Memory only.
+    pub fn self_update_lines(&self) -> &crate::self_update_lines::Relay {
+        &self.self_update_lines
     }
 
     /// ADR-0095: the per-person dispatch counts (`task.dispatch_limited`).

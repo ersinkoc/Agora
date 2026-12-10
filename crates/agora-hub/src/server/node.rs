@@ -223,6 +223,11 @@ where
         .capabilities
         .iter()
         .any(|c| c == agora_protocol::handshake::AGENT_ACTIVITY_V1);
+    // ADR-0166 step 3: a node that agreed sends its running updaters' output lines on this link, each let through by the link's gate.
+    let self_updates_agreed = welcome
+        .capabilities
+        .iter()
+        .any(|c| c == agora_protocol::handshake::AGENT_SELF_UPDATE_V1);
     // #957: a connection whose opening the hub cannot record is ended (the node dials again and is recorded then), never kept live
     // while every view shows the machine offline.
     let (registration, commands, generation) =
@@ -267,7 +272,7 @@ where
     // A certificate revoked while the connection is open ends it here, inside the conversation, so the end below still records the
     // node offline (it used to be cancelled from outside, and a revoked machine stayed online in every view).
     let result = tokio::select! {
-        r = stream_events(conn, &mut events, hub, node_id, (commands, &load, subtasks_agreed, previews, activity), silence, &mut last_heard) => r,
+        r = stream_events(conn, &mut events, hub, node_id, (commands, &load, subtasks_agreed, previews, activity, self_updates_agreed), silence, &mut last_heard) => r,
         () = still(valid) => Err(revoked()),
         // ADR-0086 step 3: a hub that stepped down ends every machine's connection once the record had time to reach it. Amendment
         // E (S4): so does one whose enforced lease lapsed (one recheck for both), unless it stepped down meanwhile: then the step
@@ -596,20 +601,26 @@ impl NodeFrames {
     }
 }
 
+/// What [`stream_events`] is given of its link: the commands queued for the node, the link's load, whether it agreed on board
+/// subtasks, its preview frames, its activity generation and whether it agreed on `agent.self_update.v1`.
+type LinkParts<'a> = (
+    tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
+    &'a crate::router::LinkLoad,
+    bool,
+    Option<tokio::sync::mpsc::Receiver<crate::router::PreviewOut>>,
+    Option<u64>,
+    bool,
+);
+
 pub(super) async fn stream_events<S>(
     conn: &mut Conn<S>,
     events: &mut NodeEvents,
     hub: &Arc<Hub>,
     node_id: &str,
     // The commands queued for this node, and the connection's count of them (`GET /api/metrics`).
-    // `activity`: the link's generation when it agreed on `agent.activity.v1` (ADR-0161).
-    (mut commands, load, subtasks_agreed, mut previews, activity): (
-        tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
-        &crate::router::LinkLoad,
-        bool,
-        Option<tokio::sync::mpsc::Receiver<crate::router::PreviewOut>>,
-        Option<u64>,
-    ),
+    // `activity`: the link's generation when it agreed on `agent.activity.v1` (ADR-0161). `self_updates`: it agreed on
+    // `agent.self_update.v1` (ADR-0166 step 3).
+    (mut commands, load, subtasks_agreed, mut previews, activity, self_updates): LinkParts<'_>,
     silence: Duration,
     last_heard: &mut tokio::time::Instant,
 ) -> Result<(), ServeError>
@@ -634,6 +645,9 @@ where
     let posts_open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     // ADR-0161: this link's pace of the agents' activity lines, on its own clock (never set back).
     let mut lines = crate::activity::LinkLines::default();
+    // ADR-0166 step 3: this link's allowance of updater output lines.
+    let mut self_update_gate =
+        self_updates.then(|| crate::self_update_lines::LinkGate::new(now_ms()));
     let link_start = tokio::time::Instant::now();
     let link_ms = || u64::try_from(link_start.elapsed().as_millis()).unwrap_or(u64::MAX);
     loop {
@@ -796,6 +810,19 @@ where
                             if let Some(line) = line.and_then(|l| lines.take(l, now)) {
                                 let unkept = hub.take_activity(node_id, link, vec![line]);
                                 lines.retry(unkept, now);
+                            }
+                        }
+                    }
+                    // ADR-0166 step 3: a line of an updater this node runs, memory only, to the owner's windows; on a link that did not
+                    // agree it is ignored, as an unknown frame. It is named after this link's node whatever it says, bounded again and
+                    // paced; a garbled or excess line is dropped and the link goes on.
+                    (STREAM_EVENTS, kinds::AGENT_SELF_UPDATE_OUTPUT) => {
+                        if let Some(gate) = self_update_gate.as_mut() {
+                            let line = v1::AgentSelfUpdateOutput::decode(f.payload.as_slice())
+                                .ok()
+                                .and_then(|l| crate::self_update_lines::bounded(l, node_id));
+                            if let Some(line) = line.filter(|l| gate.admit(l, now_ms())) {
+                                hub.self_update_lines().publish(&line);
                             }
                         }
                     }

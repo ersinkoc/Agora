@@ -116,6 +116,7 @@ impl EventSink {
             usage: Mutex::new(crate::usage_merge::UsageMerge::default()),
             secrets: std::sync::OnceLock::new(),
             activity: std::sync::OnceLock::new(),
+            self_update_lines: crate::self_updates::OutputQueue::default(),
             trusted: Mutex::new(None),
             typing: Mutex::new(None),
             update_channel: Mutex::new(String::new()),
@@ -358,6 +359,11 @@ impl EventSink {
     /// ADR-0161: what the hub link sends as the agents' activity lines, once the node set it.
     pub fn activity(&self) -> Option<Arc<crate::activity::Activity>> {
         self.activity.get().cloned()
+    }
+
+    /// ADR-0166 step 3: the running updaters' output lines waiting for the hub link (memory only, bounded, never blocking).
+    pub fn self_update_lines(&self) -> &crate::self_updates::OutputQueue {
+        &self.self_update_lines
     }
 
     /// ADR-0147 Amendment A: the hub link's welcome said whether both sides agreed on `mesh.unread.v1` (see `unread_link`).
