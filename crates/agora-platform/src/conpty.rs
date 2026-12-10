@@ -411,15 +411,23 @@ pub(crate) fn spawn(config: &PtyConfig) -> io::Result<Box<dyn Pty>> {
 /// node under its supervisor, the front door's node, the holder), so a `ping` or a build in an agent's terminal never stopped at the
 /// Ctrl-C typed into it (measured on Windows 11: `0x03` into the pseudo-console stopped `ping -t` only after this). A detached process
 /// has no console of its own, so this changes nothing for it; asked before every start (one cheap call), so nothing that turned it
-/// off again in between can keep it from an agent.
+/// off again in between can keep it from an agent. Called with [`ctrl_c_flag`] held, up to the process's creation.
 fn let_ctrl_c_reach_agents() {
     // SAFETY: plain call; with no handler, FALSE restores normal Ctrl-C processing for this process and what it starts.
     unsafe { SetConsoleCtrlHandler(None, 0) };
 }
 
+/// The process's Ctrl-C setting is one for all its threads, and a new process takes it as it is at its creation. Held from
+/// [`let_ctrl_c_reach_agents`] until the process exists, so nothing that turns it off on another thread can do so in between and leave
+/// an agent deaf to Ctrl-C (t-5962: a test that turned it off made a parallel start's `ping` outlast its Interrupt, 3 runs in 20).
+fn ctrl_c_flag() -> std::sync::MutexGuard<'static, ()> {
+    static FLAG: Mutex<()> = Mutex::new(());
+    FLAG.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Starts `config` on a new pseudo-console; `clear_env`: the program gets exactly `config.env` (see [`environment`]).
 fn start_terminal(config: &PtyConfig, clear_env: bool) -> io::Result<(Arc<Inner>, Handle)> {
-    let_ctrl_c_reach_agents();
     let (in_read, in_write) = pipe()?;
     let (out_read, out_write) = pipe()?;
     let size = COORD {
@@ -1005,9 +1013,12 @@ fn start_process(
     si.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
     // SAFETY: an all-zero PROCESS_INFORMATION is a valid out-buffer.
     let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: every pointer is valid for the call; `cmdline` is mutable as the API requires.
     // Suspended: the caller puts it in its job before it runs (W2, t-582 review).
     let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED;
+    // Held for the console-mode change and the process's creation only, never a wait (t-5962).
+    let flag = ctrl_c_flag();
+    let_ctrl_c_reach_agents();
+    // SAFETY: every pointer is valid for the call; `cmdline` is mutable as the API requires.
     let created = unsafe {
         match &confinement {
             Some(c) => CreateProcessAsUserW(
@@ -1038,6 +1049,7 @@ fn start_process(
         }
     };
     let error = (created == 0).then(last_error);
+    drop(flag);
     // SAFETY: initialised above; the child has its copy by now.
     unsafe { DeleteProcThreadAttributeList(list) };
     if let Some(e) = error {
@@ -2300,8 +2312,13 @@ mod held_tests {
     /// agent anyway. The test turns it off for its own process first, as such a start would have.
     #[test]
     fn interrupt_reaches_the_agent_even_from_a_starter_that_ignores_ctrl_c() {
-        // SAFETY: plain call; ignore Ctrl-C in this process, as a process in a new process group does.
-        unsafe { SetConsoleCtrlHandler(None, 1) };
+        // Under the starts' lock, so a terminal another test starts meanwhile is never created between its own turning Ctrl-C on and
+        // its creation (t-5962). This test's own start below turns it on again, as every start does.
+        {
+            let _flag = ctrl_c_flag();
+            // SAFETY: plain call; ignore Ctrl-C in this process, as a process in a new process group does.
+            unsafe { SetConsoleCtrlHandler(None, 1) };
+        }
         let mut term = HeldTerminal::start(&config(&["cmd.exe"])).unwrap();
         // Reads with a holder's reader, ended and started again, until `needle` was read or 20 s passed.
         let read_until = |seen: &mut String, needle: &str| {

@@ -14,10 +14,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   PLAN row (`plan_steps`) and the DIFF row (`path` and the hunk).
 - **The Office's Campus › Needs you row "1 in the sidebar" reads oddly** (t-5495/t-5498 polish, agent-204, 2026-12-09). Where the
   side panel already lists the requests, the row could name the agent (or say who waits) instead of a count pointing elsewhere.
-- **A held ConPTY program sometimes outlasts its Interrupt on Windows** (t-5326 gate, white/agent-85, 2026-12-09; flake).
-  `conpty::held_tests::each_signal_ends_the_program_and_none_reaches_an_ended_one` failed once on WHITE in a full `agora-platform`
-  run ("Interrupt did not end it", conpty.rs:2352; 191 passed, 1 failed), then passed 5 of 5 alone and 192 of 192 in a full rerun.
-  Likely the Ctrl-C's wait is too short under load; if it fails again, widen that wait or say how long the end took.
 - **win: the node's refusal of a file symlink in a Git folder's logs and refs is untested on Windows** (t-5315/t-4618, 2026-12-09).
   `git::ref_paths::refuse_linked` refuses a symlinked or hard-linked log or ref file, but its symlink tests use
   `agora_platform::symlink`, which is Unix-only, so they never run on Windows; WHITE measured (agent-85) that git there follows a
