@@ -138,6 +138,11 @@ approval-adapter_outdated = This agent was started by an older Agora, which coul
 approval-signature_required = This machine needs the answer to name what you read, and this device signed it the older way. Update this app or the terminal client, then answer again ({ $domain }).
 agent-no_reply = { $agent_id } has no reply to copy yet, or this machine cannot find its conversation.
 agent-reply_unsupported = This machine cannot read the replies of { $kind } agents, so it cannot copy one.
+agent-transcript_unavailable = { $reason ->
+    [gone] This agent's conversation file is gone, so its chat cannot be shown from here on. The terminal still shows everything.
+    [too_long] A line in this agent's conversation file is too long to read, so its chat stops here. The terminal still shows everything.
+   *[other] This machine cannot read this agent's conversation file, so its chat cannot be shown. The terminal still shows everything.
+}
 device-unknown = Your Agora has no device of yours named { $device_id }.
 device-key_mismatch = The device { $device_id } is known with another key.
 device-untrusted = The device { $device_id } is not trusted on the machine { $node_id }.

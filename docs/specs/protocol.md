@@ -691,6 +691,17 @@ than 200: 200) and 256 KiB of their JSON together (the newest one always sent), 
 remain. An agent the node does not know is `agent.not_found`; one with no file gives an empty page. A window asks for the page before
 the oldest entry it holds when the reader asks ("Load earlier messages").
 
+A terminal agent's conversation (ADR-0168, t-5520): for an agent of a kind whose `AgentKind.transcript` (13) is true, on a node that
+offers `chat.transcript.v1`, `chat.subscribe` and `chat.history` serve the conversation read from the session file the node's usage
+reader bound to the agent's run, by the format its manifest's `[transcript]` names. The messages are unchanged. Entries are the same
+kinds as an adapter's, and each id is the entry's position: the bound file's ordinal for the run (from 1) in the bits above 40, and
+the record's byte offset in the low 40. So reading the file again gives the same ids, and a page read later never shows one twice.
+A tool result updates its call's entry in place (ADR-0090). `chat.history` for such an agent reads further back in the same file
+(the node keeps no copy of it). When the agent's tool deleted or rotated the file, the page ends with `more = false`. A file the node
+cannot read gives `agent.transcript_unavailable` (`reason`: `gone`, `unreadable`, `too_long`): as the answer to `chat.history`, and
+as a `CHAT_KIND_NOTICE` entry with that `code` in the stream, in place of the conversation. A node without the capability answers a
+terminal agent's `chat.subscribe` with an empty snapshot, as before. The window then shows no Chat view.
+
 Earlier saved session (ADR-0089 decision 5, t-800): `ChatEarlierHistory` (`CommandRequest` 168, capability
 `chat.history.earlier.v1`) uses the same routed agent scope, page budget and redaction as `ChatHistory`. It reads only the
 node's saved predecessor file. Open with `before_entry_id = 0` and an empty `archive_version` (request field 4). For subsequent

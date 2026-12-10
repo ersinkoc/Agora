@@ -1,0 +1,10 @@
+{
+  "entryId": "1099511627776",
+  "atMs": "1700000020000",
+  "role": "CHAT_ROLE_AGENT",
+  "kind": "CHAT_KIND_NOTICE",
+  "code": "agent.transcript_unavailable",
+  "params": {
+    "reason": "gone"
+  }
+}

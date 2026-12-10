@@ -44,6 +44,8 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
     // ADR-0170 (t-5861 schema step): a node offers it from step 2 (the grant kept and checked).
     agora_protocol::handshake::AGENT_START_GRANT_V1,
+    // ADR-0168 (t-5520 S1): a node offers it from S2b (the transcript reader), when the hub agrees on it too.
+    agora_protocol::handshake::CHAT_TRANSCRIPT_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub

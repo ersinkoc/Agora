@@ -1,0 +1,9 @@
+{
+  "kind": "claude-code",
+  "displayName": "Claude Code",
+  "level": "INTEGRATION_LEVEL_L1_MANIFEST",
+  "installed": true,
+  "program": "claude",
+  "lastReply": true,
+  "transcript": true
+}

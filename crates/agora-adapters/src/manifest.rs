@@ -22,7 +22,8 @@ use serde::Deserialize;
 /// 24: `[skills] env = "WRONGSTACK_SKILLS_DIRS"`, a variable that names the `skills/` folder below the node's folder (M8.4, t-4539).
 /// 25: `[accounts] credential_fd_env`, a login given on a pipe the agent inherits (ADR-0162 (b), t-5251).
 /// 26: `[hooks] windows_shell = "git_bash"`, a hooks file on Windows whose commands the tool runs in Git Bash (ADR-0118, t-5183).
-pub const ENGINE_VERSION: u32 = 26;
+/// 27: `[transcript]`, the format of the session file a terminal agent's Chat view is read from (ADR-0168, t-5520).
+pub const ENGINE_VERSION: u32 = 27;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -778,7 +779,23 @@ pub struct Manifest {
     pub sessions: Option<SessionsSpec>,
     /// ADR-0166: the kind's own updater (`[update]`). Older engines ignore it, and a kind without it offers no self-update.
     pub update: Option<UpdateSpec>,
+    /// ADR-0168: the format of the session file the agent's Chat view is read from (`min_engine` 27). Older engines ignore it, and a
+    /// kind without it shows no Chat view for a terminal agent.
+    pub transcript: Option<TranscriptSpec>,
 }
+
+/// ADR-0168 `[transcript]`: a terminal agent's conversation is read for its Chat view from the session file its `[usage.file]` binds to
+/// the run, telling the person's turns by `[reply]` (both are needed). `format` names the one parser in the node that reads the file's
+/// records ([`TRANSCRIPT_FORMATS`]): no code is written per agent, only per file format, and a format this engine does not know refuses
+/// the manifest. A later engine that adds a format adds its name here.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TranscriptSpec {
+    pub format: String,
+}
+
+/// ADR-0168: the session file formats this engine reads (engine 27: Claude Code's JSON lines).
+pub const TRANSCRIPT_FORMATS: &[&str] = &["claude-code.jsonl.v1"];
 
 /// The largest `[paste_fold] over` a manifest may set.
 pub const MAX_PASTE_FOLD_OVER: usize = 1_000_000;
@@ -1460,6 +1477,15 @@ impl Manifest {
                 || r.person == r.agent
             {
                 return Err(invalid("reply"));
+            }
+        }
+        if let Some(t) = &self.transcript {
+            if self.min_engine < 27
+                || !TRANSCRIPT_FORMATS.contains(&t.format.as_str())
+                || !self.usage.as_ref().is_some_and(|u| u.file.is_some())
+                || self.reply.is_none()
+            {
+                return Err(invalid("transcript"));
             }
         }
         if let Some(u) = &self.update {
@@ -2304,6 +2330,55 @@ mod launch_tests {
         assert!(at(13, &long).is_err());
         // An engine before 13 cannot name them.
         assert!(at(12, r#"["~/.wrongstack/bin"]"#).is_err());
+    }
+
+    /// ADR-0168: `[transcript]` needs engine 27, a format this engine reads, and the `[usage.file]` and `[reply]` it reads by.
+    #[test]
+    fn a_transcript_section_names_a_known_format_and_needs_the_file_and_the_person() {
+        let usage = "[usage]\nsource = \"file\"\n[usage.file]\nglob = \"{home}/.t/*.jsonl\"\ncwd = \"cwd\"\nmodel = \"m\"\ninput = \"i\"\noutput = \"o\"\nmode = \"delta\"\n";
+        let reply = "[reply]\nselect = { path = \"type\", equals = \"message\" }\nrole = \"role\"\nperson = \"user\"\nagent = \"assistant\"\nparts = \"content\"\n";
+        let transcript = "[transcript]\nformat = \"claude-code.jsonl.v1\"\n";
+        let at = |engine: u32, body: &str| {
+            Manifest::parse(&format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {engine}\n[process]\nlaunch = [\"k\"]\n{body}"))
+        };
+        let m = at(27, &format!("{usage}{reply}{transcript}")).unwrap();
+        assert_eq!(m.transcript.unwrap().format, "claude-code.jsonl.v1");
+        assert!(at(27, &format!("{usage}{reply}"))
+            .unwrap()
+            .transcript
+            .is_none());
+        assert!(
+            at(26, &format!("{usage}{reply}{transcript}")).is_err(),
+            "engine 27"
+        );
+        assert!(
+            at(27, &format!("{reply}{transcript}")).is_err(),
+            "no usage file"
+        );
+        assert!(
+            at(27, &format!("{usage}{transcript}")).is_err(),
+            "no person's turns"
+        );
+        for bad in [
+            "codex.rollout.v1",
+            "claude-code.jsonl.v2",
+            "",
+            "CLAUDE-CODE.JSONL.V1",
+        ] {
+            let section = format!("[transcript]\nformat = \"{bad}\"\n");
+            assert!(
+                at(27, &format!("{usage}{reply}{section}")).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(
+            at(27, &format!("{usage}{reply}{transcript}path = \"x\"\n")).is_err(),
+            "an unknown key"
+        );
+        assert!(
+            at(27, &format!("{usage}{reply}[transcript]\n")).is_err(),
+            "no format"
+        );
     }
 
     /// ADR-0150: `[reply]` needs engine 14 and a `[usage.file]` (it reads that file), names every path, and tells the person from the

@@ -1305,6 +1305,10 @@ message AgentKind {
   // ADR-0154: the node can list this kind's earlier sessions (`AgentSessions`, its manifest has `[sessions]`) and start a picked one
   // (`AgentLaunch.resume_session_id`). Old nodes send false.
   bool sessions = 12;
+  // ADR-0168: the node shows a terminal agent of this kind as a conversation too (`chat.subscribe`, `chat.history`), read from the
+  // session file its run is bound to (its manifest has `[transcript]`), and offers `chat.transcript.v1`. Old nodes send false, and a
+  // window then shows no Chat view for the kind.
+  bool transcript = 13;
 }
 
 // ADR-0066: one `[[launch.setting]]` of a kind, as clients show it. The arguments it adds stay on the node.

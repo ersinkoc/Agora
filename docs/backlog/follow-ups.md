@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Claude Code's todo tool and edit hunks are not yet in its Chat view** (t-5520, ADR-0168, 2026-12-10). The `claude-code.jsonl.v1`
+  parser shows them as plain tool calls. No session file on gmktec (Claude Code 2.1.341) uses a todo tool or holds a non-empty
+  `structuredPatch` hunk, so their keys are unknown. Capture one session that uses each (keys only, as ADR-0150 did). Then add the
+  PLAN row (`plan_steps`) and the DIFF row (`path` and the hunk).
 - **The Office's Campus › Needs you row "1 in the sidebar" reads oddly** (t-5495/t-5498 polish, agent-204, 2026-12-09). Where the
   side panel already lists the requests, the row could name the agent (or say who waits) instead of a count pointing elsewhere.
 - **A held ConPTY program sometimes outlasts its Interrupt on Windows** (t-5326 gate, white/agent-85, 2026-12-09; flake).

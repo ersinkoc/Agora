@@ -143,6 +143,12 @@ approval-signature_required = Bu makine yanıtın okuduğunuz şeyi adlandırmas
 agent-no_reply = { $agent_id } için kopyalanacak bir yanıt yok ya da bu makine konuşmasını bulamıyor.
 # t-946: needs a native read.
 agent-reply_unsupported = Bu makine { $kind } ajanlarının yanıtlarını okuyamıyor, bu yüzden birini kopyalayamaz.
+# t-5520: needs a native read.
+agent-transcript_unavailable = { $reason ->
+    [gone] Bu ajanın konuşma dosyası artık yok, bu yüzden sohbeti buradan sonra gösterilemiyor. Terminal hâlâ her şeyi gösteriyor.
+    [too_long] Bu ajanın konuşma dosyasındaki bir satır okunamayacak kadar uzun, bu yüzden sohbet burada duruyor. Terminal hâlâ her şeyi gösteriyor.
+   *[other] Bu makine bu ajanın konuşma dosyasını okuyamıyor, bu yüzden sohbeti gösterilemiyor. Terminal hâlâ her şeyi gösteriyor.
+}
 device-unknown = Agora'nızda { $device_id } adlı bir cihazınız yok.
 device-key_mismatch = { $device_id } cihazı başka bir anahtarla biliniyor.
 device-untrusted = { $device_id } cihazına { $node_id } makinesinde güvenilmiyor.

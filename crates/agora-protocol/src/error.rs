@@ -117,6 +117,9 @@ pub enum ErrorCode {
     AgentNoReply,
     /// ADR-0150: the agent's kind does not say how to read its replies (no `[reply]` in its manifest).
     AgentReplyUnsupported,
+    /// ADR-0168: a terminal agent's conversation cannot be read from its session file (`reason`: `gone`, `unreadable` or `too_long`):
+    /// the answer to `chat.history`, and the code of the notice its Chat view shows in place of the conversation.
+    AgentTranscriptUnavailable,
     /// ADR-0061: devices and the trust machines give them.
     DeviceUnknown,
     DeviceKeyMismatch,
@@ -382,6 +385,7 @@ impl ErrorCode {
         ErrorCode::ApprovalSignatureRequired,
         ErrorCode::AgentNoReply,
         ErrorCode::AgentReplyUnsupported,
+        ErrorCode::AgentTranscriptUnavailable,
         ErrorCode::DeviceUnknown,
         ErrorCode::DeviceKeyMismatch,
         ErrorCode::DeviceUntrusted,
@@ -598,6 +602,7 @@ impl ErrorCode {
             ErrorCode::ApprovalSignatureRequired => "approval.signature_required",
             ErrorCode::AgentNoReply => "agent.no_reply",
             ErrorCode::AgentReplyUnsupported => "agent.reply_unsupported",
+            ErrorCode::AgentTranscriptUnavailable => "agent.transcript_unavailable",
             ErrorCode::DeviceUnknown => "device.unknown",
             ErrorCode::DeviceKeyMismatch => "device.key_mismatch",
             ErrorCode::DeviceUntrusted => "device.untrusted",
@@ -826,6 +831,7 @@ impl ErrorCode {
             ErrorCode::ApprovalSignatureRequired => &["domain"],
             ErrorCode::AgentNoReply => &["agent_id"],
             ErrorCode::AgentReplyUnsupported => &["kind"],
+            ErrorCode::AgentTranscriptUnavailable => &["reason"],
             ErrorCode::DeviceUnknown => &["device_id"],
             ErrorCode::DeviceKeyMismatch => &["device_id"],
             ErrorCode::DeviceUntrusted => &["device_id", "node_id"],
