@@ -55,7 +55,8 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
 /// ADR-0134 decision 4 (M3.10): `AgentStarted.account_id` is shown to the owner's full window only; everyone else (members, viewers,
 /// scoped windows) gets it empty. ADR-0155 (t-2980): so is `AgentStarted.first_run_id`, the identity a team names, as the owner's
 /// snapshot shows it (`AgentSnapshot.first_run_id`, 61): without it that window could not choose an agent started, or give a role to
-/// a run resumed, after its snapshot. ADR-0155 slice 2 supplement (t-2128, agora-ac F2): so is the grant a team change carries
+/// a run resumed, after its snapshot. ADR-0170 (t-5916): so is `AgentStarted.parent_run_id`, the run that asked, which is that
+/// agent's ledger identity when it asked in its first run. ADR-0155 slice 2 supplement (t-2128, agora-ac F2): so is the grant a team change carries
 /// (`TeamChanged.grant`: its signature, nonce and signer device id are the owner's alone). ADR-0157 Amendment A (agora-ac F1): so are
 /// the folders a machine could not open (`NodeOnline.missing_projects`), as the snapshot holds them for the owner's full window only:
 /// they can name the machine's user and projects outside a scoped window's grant, and have no short form; the owner's full window
@@ -105,12 +106,16 @@ pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
             Some(shown)
         }
         Some(Body::AgentStarted(s))
-            if !owner_window && (!s.first_run_id.is_empty() || !s.account_id.is_empty()) =>
+            if !owner_window
+                && (!s.first_run_id.is_empty()
+                    || !s.account_id.is_empty()
+                    || !s.parent_run_id.is_empty()) =>
         {
             let mut shown = ev.clone();
             if let Some(Body::AgentStarted(s)) = &mut shown.body {
                 s.first_run_id.clear();
                 s.account_id.clear();
+                s.parent_run_id.clear();
             }
             Some(shown)
         }
@@ -1325,6 +1330,7 @@ mod tests {
             Body::AgentStarted(v1::AgentStarted {
                 first_run_id: Vec::new(),
                 start_grant_id: String::new(),
+                parent_run_id: Vec::new(),
                 account_id: String::new(),
                 confinement: String::new(),
                 confinement_on_restart: String::new(),

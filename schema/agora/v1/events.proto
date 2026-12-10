@@ -389,6 +389,10 @@ message AgentStarted {
   // ADR-0170: the start grant it was started under (`StartGrant.grant_id`), with no card; empty otherwise. `parent_agent_id` names who
   // asked.
   string start_grant_id = 41;
+  // ADR-0170 (t-5916): the asking agent's run (16 bytes) when an agent started this one (`parent_agent_id` set): the run that asked,
+  // as the asking agent's own `AgentStarted.run_id` named it then; empty when a person started it or from an older node. The hub
+  // sends it only to owner windows, as `first_run_id`.
+  bytes parent_run_id = 42;
 }
 
 message AgentStateChanged {
@@ -686,6 +690,9 @@ message AgentStartRefused {
   string kind = 2;
   string folder = 3;
   string code = 4;
+  // ADR-0170 (t-5916): the param that decided the refusal, as the asking agent received it: `reason` of `agent.start_not_granted`,
+  // `limit` of `agent.start_quota`, `policy` of `agent.start_policy`; at most 32 bytes, empty for other codes or an older node.
+  string detail = 5;
 }
 
 message FilesChanged {

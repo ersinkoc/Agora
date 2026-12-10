@@ -1,0 +1,12 @@
+{
+  "producerId": "blackview",
+  "seq": "42",
+  "atMs": "1796900061000",
+  "agentStartRefused": {
+    "agentId": "agent-3",
+    "kind": "codex",
+    "folder": "/home/dev/shop",
+    "code": "agent.start_quota",
+    "detail": "project_hour"
+  }
+}

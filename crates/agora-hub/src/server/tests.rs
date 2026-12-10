@@ -1413,6 +1413,23 @@ mod snapshot_budget_tests {
             panic!("a bare ledger identity was sent to a window that is not the owner's full one");
         };
         assert!(shown.first_run_id.is_empty());
+        // t-5916: so is the run that asked for a start, alone; the owner's full window gets it as stated.
+        let asked = v1::Event {
+            body: Some(Body::AgentStarted(v1::AgentStarted {
+                parent_agent_id: "agent-3".into(),
+                parent_run_id: vec![5; 16],
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        assert!(crate::scope::redact_account(&asked, true).is_none());
+        let Some(Body::AgentStarted(shown)) =
+            crate::scope::redact_account(&asked, false).and_then(|event| event.body)
+        else {
+            panic!("the run that asked was sent to a window that is not the owner's full one");
+        };
+        assert!(shown.parent_run_id.is_empty());
+        assert_eq!(shown.parent_agent_id, "agent-3");
     }
 
     #[test]

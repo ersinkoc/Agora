@@ -1,6 +1,6 @@
 //! ADR-0170's schema step (t-5861): golden fixtures for `StartGrantSet` / `StartGrantEnd` / `StartedAgentsStop` (CommandRequest 206 /
 //! 207 / 208), the answer `StartGrantInfo` (CommandOk 97), `GrantListResult.start_grants`, `AgentStarted.start_grant_id` and
-//! `HelperStart.from_project_id` in `schema/fixtures/start-grant/` as `agora.v1.<Message>.<case>.json` plus `.bin`, and the grant's shape.
+//! `HelperStart.from_project_id`, and t-5916's `AgentStartRefused.detail` and `AgentStarted.parent_run_id`, in `schema/fixtures/start-grant/` as `agora.v1.<Message>.<case>.json` plus `.bin`, and the grant's shape.
 //! A fixture is never edited, only added. To create the `.bin` of a new JSON fixture:
 //! `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test start_grant`.
 #![allow(clippy::expect_used)] // expect is allowed in tests
@@ -83,7 +83,9 @@ fn the_start_grant_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "agora.v1.CommandRequest.helper_start.json",
             "agora.v1.CommandRequest.set.json",
             "agora.v1.CommandRequest.stop.json",
+            "agora.v1.Event.refused_detail.json",
             "agora.v1.Event.started_granted.json",
+            "agora.v1.Event.started_parent_run.json",
             "agora.v1.GrantListResult.with_start_grant.json",
         ]
     );
@@ -155,6 +157,38 @@ fn the_commands_answers_and_events_read_as_the_start_grant_arms() {
         Some(command_request::Command::HelperStart(h)) => {
             assert_eq!(h.from_project_id, "github.com/acme/shop")
         }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// t-5916: a refusal names the param that decided it, and a start under a grant the run that asked; an event without them reads
+/// both empty, as an older node's does.
+#[test]
+fn a_refusal_carries_its_deciding_param_and_a_started_agent_the_run_that_asked() {
+    let ev = v1::Event::decode(fixture("agora.v1.Event.refused_detail.bin").as_slice())
+        .expect("refused");
+    match ev.body {
+        Some(event::Body::AgentStartRefused(r)) => {
+            assert_eq!(
+                (r.code.as_str(), r.detail.as_str()),
+                ("agent.start_quota", "project_hour")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    let ev = v1::Event::decode(fixture("agora.v1.Event.started_parent_run.bin").as_slice())
+        .expect("started");
+    match ev.body {
+        Some(event::Body::AgentStarted(s)) => {
+            assert_eq!(s.parent_agent_id, "agent-3");
+            assert_eq!(s.parent_run_id, (0u8..16).collect::<Vec<_>>());
+        }
+        other => panic!("{other:?}"),
+    }
+    let older =
+        v1::Event::decode(fixture("agora.v1.Event.started_granted.bin").as_slice()).expect("event");
+    match older.body {
+        Some(event::Body::AgentStarted(s)) => assert!(s.parent_run_id.is_empty()),
         other => panic!("{other:?}"),
     }
 }

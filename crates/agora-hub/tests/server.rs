@@ -87,6 +87,7 @@ fn agent(node: &str, id: &str) -> Body {
     Body::AgentStarted(v1::AgentStarted {
         first_run_id: Vec::new(),
         start_grant_id: String::new(),
+        parent_run_id: Vec::new(),
         account_id: String::new(),
         confinement: String::new(),
         confinement_on_restart: String::new(),
@@ -2526,6 +2527,7 @@ fn started(id: &str, project: &str) -> Body {
     Body::AgentStarted(v1::AgentStarted {
         first_run_id: Vec::new(),
         start_grant_id: String::new(),
+        parent_run_id: Vec::new(),
         account_id: String::new(),
         confinement: String::new(),
         confinement_on_restart: String::new(),

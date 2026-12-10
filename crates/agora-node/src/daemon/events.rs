@@ -561,6 +561,7 @@ impl EventSink {
             run_id: view.run_id.map(Vec::from).unwrap_or_default(),
             first_run_id: Vec::new(),
             // ADR-0170: a re-stated agent keeps the grant it was started under, as the ledger kept it.
+            parent_run_id: Vec::new(),
             start_grant_id: self
                 .ledger
                 .get()
@@ -795,6 +796,7 @@ impl EventSink {
             run_id: run_id.map(Vec::from).unwrap_or_default(),
             first_run_id: Vec::new(),
             start_grant_id: launch.start_grant.clone(),
+            parent_run_id: Vec::new(),
             agent_id: agent.as_str().to_string(),
             project_id: project.to_string(),
             node_id: node.to_string(),
@@ -1107,6 +1109,7 @@ impl EventSink {
             kind: kind.to_string(),
             folder: folder.to_string(),
             code: code.to_string(),
+            detail: String::new(),
         }));
     }
 

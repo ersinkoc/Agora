@@ -110,11 +110,13 @@ mod hub_tests {
             kind: "codex".into(),
             folder: "/w".into(),
             code: "mesh.helper_limit".into(),
+            detail: String::new(),
         }));
         assert_eq!(spawn_audit(&view, &refused).unwrap().3, "mesh.helper_limit");
         let started = at(Body::AgentStarted(AgentStarted {
             first_run_id: Vec::new(),
             start_grant_id: String::new(),
+            parent_run_id: Vec::new(),
             account_id: String::new(),
             confinement: String::new(),
             confinement_on_restart: String::new(),
@@ -155,6 +157,7 @@ mod hub_tests {
             at(Body::AgentStarted(AgentStarted {
                 first_run_id: Vec::new(),
                 start_grant_id: String::new(),
+                parent_run_id: Vec::new(),
                 account_id: String::new(),
                 confinement: String::new(),
                 confinement_on_restart: String::new(),
@@ -254,6 +257,7 @@ mod hub_tests {
             body: Some(Body::AgentStarted(AgentStarted {
                 first_run_id: Vec::new(),
                 start_grant_id: String::new(),
+                parent_run_id: Vec::new(),
                 account_id: String::new(),
                 confinement: String::new(),
                 confinement_on_restart: String::new(),
