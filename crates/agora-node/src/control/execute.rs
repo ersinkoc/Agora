@@ -994,9 +994,9 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             Ok(ok_empty())
         }
         Cmd::TerminalInput(t) => {
-            // The write happens after the supervisor lock is let go: a program that does not read its input blocks this
-            // call, and nothing else (ticks, stop and shutdown keep going).
-            let control = with_terminal(ctx, &t.terminal_id, |h| h.input_handle())?;
+            // The terminal is found without the supervisor's lock (t-5867), and the write happens with no lock held: a program that
+            // does not read its input blocks this call, and nothing else (ticks, stop and shutdown keep going).
+            let control = with_terminal(ctx, &t.terminal_id, |h| Ok(h.input_handle()))?;
             control.write_input(&t.data).map_err(|_| {
                 Error::new(ErrorCode::AgentNotFound).with("agent_id", t.terminal_id.as_str())
             })?;
@@ -1838,18 +1838,23 @@ pub(super) fn person_input(ctx: &ControlContext, agent: &AgentId) {
 pub(super) fn with_terminal<R>(
     ctx: &ControlContext,
     terminal_id: &str,
-    f: impl FnOnce(&crate::terminal::TerminalHandle) -> io::Result<R>,
+    f: impl FnOnce(&crate::terminal::TerminalLink) -> io::Result<R>,
 ) -> Result<R, Error> {
+    use crate::terminal::TerminalKey;
     let not_found = || Error::new(ErrorCode::AgentNotFound).with("agent_id", terminal_id);
     let id = agent_of_terminal(terminal_id).ok_or_else(not_found)?;
-    let sup = ctx.sup();
-    // t-606 step B: a person's typing and size reach a terminal sign-in's terminal too (an agent's prompt never does: it asks for the
-    // agent's own terminal only).
-    let h = sup
-        .terminal(&id)
-        .or_else(|| sup.sign_in_terminal(&id))
+    // t-5867: from the node's list of terminals, never under the supervisor's lock: an agent's start or stop holds that for tens of
+    // milliseconds, and a key waited for it (`agora-bench pipeline`). t-606 step B: a person's typing and size reach a terminal
+    // sign-in's terminal too (an agent's prompt never does: it asks for the agent's own terminal only).
+    let link = ctx
+        .terminals
+        .get(&TerminalKey::Agent(id.as_str().to_string()))
+        .or_else(|| {
+            ctx.terminals
+                .get(&TerminalKey::SignIn(id.as_str().to_string()))
+        })
         .ok_or_else(not_found)?;
-    f(h).map_err(|_| not_found())
+    f(&link).map_err(|_| not_found())
 }
 
 /// ADR-0064 decision 3: the listing and a person's clean-up of the worktrees the node made (docs/specs/protocol.md, "Workspace

@@ -709,7 +709,8 @@ impl Supervisor {
             .transpose()
             .and_then(|f| {
                 self.launch_in(id, &project, &kind, &argv, &worktree, &extras, f.as_ref())
-            });
+            })
+            .map(|t| self.listed(id, t));
         let Some(entry) = self.agents.get_mut(id) else {
             return;
         };
@@ -1317,6 +1318,7 @@ impl Supervisor {
                 return Err(e);
             }
         };
+        let terminal = self.listed(id, terminal);
         let Some(entry) = self.agents.get_mut(id) else {
             return Err(SupervisorError::NotFound(id.clone()));
         };

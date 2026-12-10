@@ -2504,3 +2504,94 @@ mod adapter_take_up_skills {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod listed_terminal_tests {
+    use super::*;
+
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok, "git {args:?}");
+    }
+
+    /// t-5867: the list input and size go through ([`Supervisor::terminals`]) holds exactly the terminal the supervisor holds for an
+    /// agent, through an exit, the restart that follows and a stop: never the ended process's, never one the supervisor let go.
+    #[test]
+    fn the_listed_terminal_is_the_agents_own_through_a_restart_and_a_stop() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("agora-sup-listed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy {
+                max_restarts: 5,
+                // Long enough that a tick sees it without a terminal between the exit and the restart.
+                base_delay: Duration::from_millis(400),
+                max_delay: Duration::from_millis(400),
+            },
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"brief\"\ndisplay_name = \"B\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\", \"-c\", \"sleep 0.3; exit 3\"]\n",
+            )
+            .unwrap(),
+        );
+        let id = sup
+            .start(
+                &StartRequest {
+                    kind: "brief".into(),
+                    checkout: repo,
+                    worktree_root: root.join("wt"),
+                    name: "brief".into(),
+                    base: None,
+                },
+                Instant::now(),
+            )
+            .unwrap();
+        let listed = sup.terminals();
+        let key = crate::terminal::TerminalKey::Agent(id.as_str().to_string());
+        let first = sup.terminal(&id).unwrap().launch();
+        let (mut gone, mut again) = (false, false);
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end && !again {
+            let _ = sup.tick(Instant::now());
+            let held = sup.terminal(&id).map(TerminalHandle::launch);
+            assert_eq!(
+                held.is_some(),
+                listed.get(&key).is_some(),
+                "listed exactly while the supervisor holds a terminal"
+            );
+            gone |= held.is_none();
+            again = gone && held.is_some_and(|l| l != first);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(gone && again, "the agent ended and was started again");
+        sup.stop(&id).unwrap();
+        assert!(
+            listed.get(&key).is_none(),
+            "a stopped agent's terminal is not listed"
+        );
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

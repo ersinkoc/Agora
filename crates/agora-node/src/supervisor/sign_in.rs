@@ -125,7 +125,12 @@ impl Supervisor {
             not_held: true,
             ..Extras::default()
         };
-        let terminal = self.spawn_terminal(agent, project, kind, &argv, folder, &extras, None)?;
+        let mut terminal =
+            self.spawn_terminal(agent, project, kind, &argv, folder, &extras, None)?;
+        terminal.list_in(
+            &self.terminals,
+            crate::terminal::TerminalKey::SignIn(id.as_str().to_string()),
+        );
         self.sign_in_terminals.insert(id.clone(), terminal);
         Ok(id)
     }

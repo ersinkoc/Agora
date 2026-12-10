@@ -412,6 +412,7 @@ impl Supervisor {
             let _ = ctl.resize(size.cols, size.rows.saturating_sub(1).max(1));
             let _ = ctl.resize(size.cols, size.rows);
         }
+        let terminal = self.listed(&id, terminal);
         if let Some(e) = self.agents.get_mut(&id) {
             if let Some(extras) = extras {
                 e.extras = extras;

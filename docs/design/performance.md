@@ -1199,9 +1199,24 @@ phase adds load to the one before:
 **The node breaks the 16 ms budget while agents start or stop, and the startup rule is not the cause.** `agent.start` took 139–161 ms
 and `agent.stop` 83–88 ms. A start holds the supervisor's lock across the agent's worktree and its spawn (`control/execute.rs`,
 `start_with_options`). A stop holds it while it drops the terminal, which kills the process and joins its thread. A key took the
-same lock only to find the terminal's input, so a key typed while any agent on the machine started or stopped waited for it. The
-fix is in the next commit of t-5867. Everything else stays far inside the budget: the floods, the attach and resize churn, and the
-startup rule's own looks.
+same lock only to find the terminal's input, so a key typed while any agent on the machine started or stopped waited for it.
+Everything else stays far inside the budget: the floods, the attach and resize churn, and the startup rule's own looks.
+
+**The fix: keys and sizes find their terminal without the supervisor.** The node keeps a list from terminal to its input and its size
+(`terminal::Terminals`). An agent's terminal is put on it when the supervisor takes the terminal (a start, a restart, a resume, an
+adapter taken up, a sign-in), and taken off first when the terminal is dropped, before its process is killed. `terminal.input` and
+`terminal.resize` look there and take no other lock than the terminal's own. A key for a stopped agent is refused with
+`agent.not_found`, as before. Before and after on gmktec, run in the order before, after, after, before (load 4–6, 6, 10, 18):
+
+| Phase | Echo p95 before | after | max before | after |
+| --- | ---: | ---: | ---: | ---: |
+| 4. + resize churn | 1.9–7.2 ms | 0.4–3.3 ms | 5.4–19.0 ms | 2.3–9.0 ms |
+| 5. + agents started and stopped | **69.7–145.0 ms** | **2.6–9.0 ms** | 157–222 ms | 11.5–25.9 ms |
+| 6. + the startup rule instead | 57.1–120.5 ms | 3.2–5.0 ms | 140–274 ms | 19.0–20.7 ms |
+| 7. the startup rule alone | 52.5–82.4 ms | 1.3–4.0 ms | 116–148 ms | 12.0–22.0 ms |
+
+The budget is met in every phase. `agent.start` (170–241 ms) and `agent.stop` (83–95 ms) are as slow as before and still hold the
+supervisor's lock for every other command; that is a follow-up.
 
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 

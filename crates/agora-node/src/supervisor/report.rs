@@ -303,6 +303,21 @@ impl Supervisor {
         self.agents.get(id)?.terminal.as_ref()
     }
 
+    /// t-5867: this node's terminals, agents' and sign-ins', for input and size without this supervisor's lock. The same terminals as
+    /// [`Self::terminal`] and [`Self::sign_in_terminal`] give: each is listed when it is kept and taken out when it is dropped.
+    pub fn terminals(&self) -> std::sync::Arc<crate::terminal::Terminals> {
+        std::sync::Arc::clone(&self.terminals)
+    }
+
+    /// t-5867: `t`, listed in [`Self::terminals`] as `id`'s, before it is kept as that agent's terminal.
+    pub(super) fn listed(&self, id: &AgentId, mut t: TerminalHandle) -> TerminalHandle {
+        t.list_in(
+            &self.terminals,
+            crate::terminal::TerminalKey::Agent(id.as_str().to_string()),
+        );
+        t
+    }
+
     /// ADR-0050: the node stops and keeps its agents in the holder (ADR-0104 O2), which never runs a confined one: an agent confined on
     /// Windows runs in the node and ends with its process, which then takes nothing back. Its terminal is ended here instead, so the
     /// permissions it was given are taken back now and not left for the next start's recovery. Nothing is restarted; elsewhere (no

@@ -222,6 +222,7 @@ impl Supervisor {
                     return Err(e);
                 }
             };
+        let terminal = self.listed(&id, terminal);
         self.agents.insert(
             id.clone(),
             Entry {
@@ -582,6 +583,7 @@ impl Supervisor {
                     return Err(e);
                 }
             };
+            let terminal = self.listed(&id, terminal);
             let mut agent = Agent::new(
                 id.clone(),
                 project,

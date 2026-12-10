@@ -597,6 +597,8 @@ pub struct TerminalHandle {
     line: Arc<InputLine>,
     /// ADR-0118 decision 2: the token this process was given to report its own state with (`AGORA_REPORT_TOKEN`), when it was.
     report_token: Option<String>,
+    /// t-5867: where this terminal is listed for its input and size ([`Self::list_in`]); taken out of the list first when dropped.
+    listed: Option<(Arc<Terminals>, TerminalKey)>,
 }
 
 /// ADR-0117: how many writes of input reached a terminal's process, and when the last one did (milliseconds since [`input_epoch`], plus
@@ -947,6 +949,7 @@ impl TerminalHandle {
             inputs: Arc::default(),
             line: Arc::default(),
             report_token: None,
+            listed: None,
         })
     }
 
@@ -1080,23 +1083,109 @@ impl TerminalHandle {
 
     /// Resize the terminal. The PTY and the screen change together, between two output chunks.
     pub fn resize(&self, size: Size) -> io::Result<()> {
-        let control = self.control()?;
-        let mut g = self.inner.lock();
-        // The size the screen will really have (it keeps a minimum width): the process's terminal and the clients get that one, so a
-        // request for one column leaves the screen, the process and the broadcast in agreement, not the process at one column.
-        let size = g.term.clamp_size(size);
-        // The same size again changes nothing; a console that is resized needlessly can drop input typed at that moment (Git `sh`
-        // on Windows lost the first key this way).
-        if g.term.size() == size {
-            return Ok(());
-        }
-        control.resize(size.cols, size.rows)?;
-        g.term.resize(size);
-        broadcast(&mut g, &Output::Resize(size));
-        self.inner.advance(g);
-        Ok(())
+        resize_in(&self.inner, self.control()?, size)
     }
 
+    /// t-5867: lists this terminal in `terminals` under `key` until the handle is dropped, so its input and size are reached through the
+    /// list ([`Terminals::get`]) without the lock that holds the handle (the supervisor's, which an agent's start or stop holds for
+    /// tens of milliseconds). Listing it again under another key moves it.
+    pub fn list_in(&mut self, terminals: &Arc<Terminals>, key: TerminalKey) {
+        if let Some((old, old_key)) = self.listed.take() {
+            old.remove(&old_key, self.launch);
+        }
+        if let Ok(input) = self.input_handle() {
+            terminals.insert(
+                key.clone(),
+                self.launch,
+                TerminalLink {
+                    inner: Arc::clone(&self.inner),
+                    input,
+                },
+            );
+            self.listed = Some((Arc::clone(terminals), key));
+        }
+    }
+}
+
+/// The size change of [`TerminalHandle::resize`], for the handle and for its listing ([`TerminalLink::resize`]).
+fn resize_in(inner: &Inner, control: &PtyControl, size: Size) -> io::Result<()> {
+    let mut g = inner.lock();
+    // The size the screen will really have (it keeps a minimum width): the process's terminal and the clients get that one, so a
+    // request for one column leaves the screen, the process and the broadcast in agreement, not the process at one column.
+    let size = g.term.clamp_size(size);
+    // The same size again changes nothing; a console that is resized needlessly can drop input typed at that moment (Git `sh`
+    // on Windows lost the first key this way).
+    if g.term.size() == size {
+        return Ok(());
+    }
+    control.resize(size.cols, size.rows)?;
+    g.term.resize(size);
+    broadcast(&mut g, &Output::Resize(size));
+    inner.advance(g);
+    Ok(())
+}
+
+/// t-5867: which of a node's terminals a listing is: an agent's, or a terminal sign-in's (both by the agent id the terminal id names).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TerminalKey {
+    Agent(String),
+    SignIn(String),
+}
+
+/// t-5867: what input and a size change need of a listed terminal, without its handle: its screen and a way to write to it.
+#[derive(Clone)]
+pub struct TerminalLink {
+    inner: Arc<Inner>,
+    input: InputHandle,
+}
+
+impl TerminalLink {
+    /// The terminal's input, as [`TerminalHandle::input_handle`] gives it.
+    pub fn input_handle(&self) -> InputHandle {
+        self.input.clone()
+    }
+
+    /// [`TerminalHandle::resize`].
+    pub fn resize(&self, size: Size) -> io::Result<()> {
+        resize_in(&self.inner, &self.input.control, size)
+    }
+}
+
+/// t-5867: the node's live terminals by [`TerminalKey`], under a lock of their own held only to look one up, so a person's keys and size
+/// never wait for the supervisor's lock (an agent's start holds it across its worktree and its spawn, a stop across the kill and join:
+/// 80–160 ms each, measured by `agora-bench pipeline`). A handle lists itself ([`TerminalHandle::list_in`]) and takes itself out when
+/// dropped, before its process is killed: what is listed is exactly what the supervisor holds.
+#[derive(Default)]
+pub struct Terminals {
+    listed: Mutex<std::collections::HashMap<TerminalKey, (u64, TerminalLink)>>,
+}
+
+impl Terminals {
+    fn map(&self) -> MutexGuard<'_, std::collections::HashMap<TerminalKey, (u64, TerminalLink)>> {
+        self.listed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn insert(&self, key: TerminalKey, launch: u64, link: TerminalLink) {
+        self.map().insert(key, (launch, link));
+    }
+
+    /// Takes out `key` if it still lists the process `launch`: a restart lists its new process before the old handle is dropped.
+    fn remove(&self, key: &TerminalKey, launch: u64) {
+        let mut map = self.map();
+        if map.get(key).is_some_and(|(l, _)| *l == launch) {
+            map.remove(key);
+        }
+    }
+
+    /// The terminal listed under `key`; `None` when the node holds none there.
+    pub fn get(&self, key: &TerminalKey) -> Option<TerminalLink> {
+        self.map().get(key).map(|(_, link)| link.clone())
+    }
+}
+
+impl TerminalHandle {
     /// Kill the process and its group.
     pub fn kill(&self) -> io::Result<()> {
         self.control()?.kill()
@@ -1232,6 +1321,11 @@ impl TerminalWatch {
 
 impl Drop for TerminalHandle {
     fn drop(&mut self) {
+        // t-5867: out of the list first, so a key that comes now is told the terminal is gone, as it would be without the list, and
+        // the list's copy of the PTY is not one more holding the child up below.
+        if let Some((terminals, key)) = self.listed.take() {
+            terminals.remove(&key, self.launch);
+        }
         // Kill first, then release our copy of the PTY before waiting for the actor: a child blocked
         // writing into a full terminal can only finish dying once every copy of the master is closed.
         if let Some(c) = self.control.take() {
@@ -2021,6 +2115,7 @@ mod tests {
             inputs: Arc::default(),
             line: Arc::default(),
             report_token: None,
+            listed: None,
         };
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
@@ -2063,6 +2158,7 @@ mod tests {
             inputs: Arc::default(),
             line: Arc::default(),
             report_token: None,
+            listed: None,
         };
         let inner = &handle.inner;
         settle_quiet(inner);

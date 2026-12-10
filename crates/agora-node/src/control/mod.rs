@@ -99,6 +99,8 @@ pub struct ProjectEntry {
 /// Everything a connection handler needs.
 pub struct ControlContext {
     pub supervisor: Arc<Mutex<Supervisor>>,
+    /// t-5867: the supervisor's terminals, so input and size never take its lock ([`Supervisor::terminals`]).
+    terminals: Arc<crate::terminal::Terminals>,
     pub projects: Vec<ProjectEntry>,
     pub worktree_root: PathBuf,
     pub node_id: String,
@@ -206,8 +208,13 @@ impl ControlContext {
         approvals: Option<Arc<crate::approvals::NodeApprovals>>,
         chat: Arc<crate::chat::ChatBoard>,
     ) -> Self {
+        let terminals = supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .terminals();
         Self {
             supervisor,
+            terminals,
             projects,
             directories: Mutex::new(crate::directory::Bindings::load(
                 worktree_root.join(crate::directory::BINDINGS_FILE),

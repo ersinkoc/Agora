@@ -1459,3 +1459,148 @@ fn local_review_routing_checks_the_grant_and_the_persisted_task_revision() {
     drop(mesh);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod listed_terminal_tests {
+    use super::idempotency_tests::{agent_of, git, sh_on_path};
+    use super::*;
+
+    /// t-5867: a person's keys and size reach a terminal while the supervisor's lock is held (an agent's start or stop holds it for
+    /// 80–160 ms), and once the agent is stopped they are refused as before: `agent.not_found`.
+    #[test]
+    fn input_and_size_reach_a_terminal_while_the_supervisor_is_busy() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        if !sh_on_path() {
+            crate::log_line!("skipped: no `sh` on PATH (on Windows, add Git's usr\\bin to PATH)");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-ctl-listed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let mut sup = Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        });
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let ctx = Arc::new(ControlContext::new(
+            Arc::new(Mutex::new(sup)),
+            vec![ProjectEntry {
+                id: "p".into(),
+                name: "proj".into(),
+                root: repo,
+            }],
+            dir.join("worktrees"),
+            "n".into(),
+            None,
+            None,
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        ));
+        let sock = dir.join("c.sock");
+        let server = ControlServer::start(&sock, Arc::clone(&ctx)).unwrap();
+        let mut c = Client::connect(&sock).unwrap();
+        let agent = agent_of(c.call(Cmd::AgentStart(v1::AgentStart {
+            kind: "shell".into(),
+            ..Default::default()
+        })));
+        let tid = format!("t-{agent}");
+        c.call_on(
+            3,
+            Cmd::TerminalSubscribe(v1::TerminalSubscribe {
+                terminal_id: tid.clone(),
+                format: "terminal.raw".into(),
+                history_lines: 0,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+
+        // The supervisor busy (as during a start): the keys and a size are still answered.
+        let held = ctx.supervisor.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (sock2, tid2) = (sock.clone(), tid.clone());
+        std::thread::spawn(move || {
+            let mut k = Client::connect(&sock2).unwrap();
+            let typed = k.call(Cmd::TerminalInput(v1::TerminalInput {
+                terminal_id: tid2.clone(),
+                data: b"echo listed-$((6*7))\n".to_vec(),
+            }));
+            let sized = k.call(Cmd::TerminalResize(v1::TerminalResize {
+                terminal_id: tid2,
+                cols: 91,
+                rows: 29,
+            }));
+            let _ = tx.send((typed, sized));
+        });
+        let (typed, sized) = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("input and size waited for the supervisor's lock");
+        assert!(matches!(typed, Ok(Ok(_))), "{typed:?}");
+        assert!(matches!(sized, Ok(Ok(_))), "{sized:?}");
+        drop(held);
+        let (mut seen, mut size) = (Vec::new(), None);
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end
+            && (size.is_none() || !String::from_utf8_lossy(&seen).contains("listed-42"))
+        {
+            if let Some(f) = c.read_frame(Some(Duration::from_millis(100))).unwrap() {
+                if f.stream_id == 3 && f.kind == KIND_TERM_DATA {
+                    seen.extend_from_slice(&f.payload);
+                } else if f.stream_id == 3
+                    && f.kind == KIND_TERM_RESIZE
+                    && f.payload == [91u8, 0, 29, 0]
+                {
+                    // Not the size frame of the subscription's own repaint, which came first.
+                    size = Some(f.payload.clone());
+                }
+            }
+        }
+        assert!(
+            String::from_utf8_lossy(&seen).contains("listed-42"),
+            "the key reached the shell"
+        );
+        assert_eq!(
+            size,
+            Some([91u8, 0, 29, 0].to_vec()),
+            "the size reached the terminal"
+        );
+
+        // Stopped: out of the list with its handle, and a key is refused as before.
+        c.call(Cmd::AgentStop(v1::AgentStop {
+            agent_id: agent.clone(),
+            stop_helpers: false,
+        }))
+        .unwrap()
+        .unwrap();
+        assert!(ctx
+            .terminals
+            .get(&crate::terminal::TerminalKey::Agent(agent))
+            .is_none());
+        let refused = c
+            .call(Cmd::TerminalInput(v1::TerminalInput {
+                terminal_id: tid,
+                data: b"x".to_vec(),
+            }))
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, "agent.not_found");
+        drop(c);
+        drop(server);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

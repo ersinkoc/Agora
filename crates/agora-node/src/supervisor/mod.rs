@@ -1613,6 +1613,8 @@ pub struct Supervisor {
     /// t-606 step B: the terminals of running terminal sign-ins, by their own id (`signin-agent-N`). Not agents: nothing but the
     /// terminal's stream, its input and its size reaches them ([`Self::sign_in_terminal`]), never a prompt or a task.
     sign_in_terminals: BTreeMap<AgentId, TerminalHandle>,
+    /// t-5867: every terminal above and in `agents`, for input and size without this supervisor's lock ([`Self::terminals`]).
+    terminals: Arc<crate::terminal::Terminals>,
     hook: Option<LaunchHook>,
     shared_hook: Option<SharedHook>,
     /// ADR-0122 Amendment B decision 5: the probe of a Codex version; without it no such kind gets a skill.
@@ -1701,6 +1703,7 @@ impl Supervisor {
             next_id: 1,
             reuse_id: None,
             sign_in_terminals: BTreeMap::new(),
+            terminals: Arc::default(),
             hook: None,
             abort_hook: None,
             run_hook: None,
