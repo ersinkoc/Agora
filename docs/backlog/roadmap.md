@@ -234,7 +234,8 @@ checkpoint and retention decision.
   - [x] renderer measurement in a real browser (frame times with many panes), written to `docs/design/performance.md` (2026-11-30,
     `scripts/perf-panes.mjs`: frames hold; the echo behind other panes' output is a follow-up)
   - [x] the same scenario on **win** (125 % and 150 % scale), 2026-12-01: throughput as on Linux and the scale changes little; 400–500
-    ms renderer stalls with four or more panes flooding hold the frames and the echo (p95 ~1.2 s), a follow-up
+    ms renderer stalls with four or more panes flooding hold the frames and the echo (p95 ~1.2 s), traced 2026-12-11 to WHITE's
+    own CPU governor, not the browser (t-5962, performance.md)
 - [x] **M1.4 Visual pass** (ADR-0024; `docs/reviews/2026-11-26-visual-pass.md`)
   - [x] headless Chromium screenshots of every main screen in both themes, at phone and desktop width; a page that lists them
     (`scripts/screenshots-visual-pass.mjs`, `docs/screenshots/visual-pass-2026-11/`)

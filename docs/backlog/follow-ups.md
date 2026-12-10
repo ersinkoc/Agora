@@ -290,25 +290,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   GPU on the Mac, five flooding give 34–39/71–81, nearly all of it the page, and drawing the other terminals less often does not
   help. Left: the graphics-card renderer (Settings → Terminal, `gpu`), which `perf-panes.mjs` cannot measure, and Chromium with the
   GPU on blackview.
-- **Renderer stalls on Windows with several panes flooding** (design/performance.md "Many panes in a real browser", the Windows
-  part, 2026-12-01): in headless Chromium on WHITE, four or six panes flooding give 4–8 main-thread stalls of 400–500 ms (frames
-  p95 ~450 ms) that land on whatever runs (a minor GC, paint, layerize, an input event), and the echo while five panes flood is
-  p95 1.1–1.2 s (Linux: no stall, p95 94 ms). Not the scale (the same at 100 %), not EcoQoS, and not the machine (a Node busy
-  loop saw no gap over 48 ms meanwhile), and not headless: a headed Edge 158 with its GPU gives the same stalls and an echo p95 of
-  1.2–1.8 s (t-512). (The quiet echo's constant 36 ms there is most likely perf-panes' phase lock, not Windows: performance.md's
-  LAN section.) Interim (2026-12-02, that day's main, measurement only): the stalls reproduce (frames p95 414–505 ms, echo p95
-  0.64–1.13 s). A trace shows the renderer main thread with ~450 ms of wall time and ~0 ms of CPU time, and the GPU, browser and
-  network threads idle at the same moments; a thread poller shows Chromium threads in the Ready state (runnable, waiting for a CPU)
-  for 150–1,086 ms while about 25 of the 32 logical CPUs ran the idle thread. Not a job CPU-rate cap (a run started outside every job
-  stalls the same), not memory, not core parking. Every Chromium process ran at priority class BelowNormal, inherited from the node:
-  the Windows logon task starts `agora supervise node` at Task Scheduler's default priority 7 (BelowNormal), and the node, `agora
-  hold` and every agent and build under it inherit that. 2026-12-06 (white/agent-85, headed Chrome 158 with the GPU, release
-  build, performance.md "Headed Chrome with the GPU, a release build, and what the stalls are not"): not the priority (Normal,
-  BelowNormal and a run outside the task tree via WMI with memory priority 5 stall alike, so the logon task keeps its priority), not
-  one CCD against the other (pinned runs stall the same), not EcoQoS (state 0), and not the machine (a two-thread wake probe beside
-  a run saw no gap over 50 ms). The renderer's thread gets no CPU for ~450 ms inside trivial work; that is Chromium's on Windows,
-  and nothing in Agora can shorten it. Left to do, only with the person's OK: a machine-wide context-switch trace (ETW, recorded
-  as an administrator) during a flood, to see why that thread is not scheduled; then report it to Chromium if it is theirs.
 
 - **Explicit `Users` entries on an elevated runner's folders** (t-783, CI run 46859972288): on the Windows runner (an elevated
   administrator) a test folder and its `.git`, created under a `target	mp` whose entries are all inherited, hold the volume's `Users`

@@ -1058,8 +1058,8 @@ while four or more panes flood, which also hold the echo. They land on whatever 
 of the six-pane flood): a minor GC whose parallel phase took 460 ms, a paint, a layerize, a mouse event, an animation-frame callback,
 a text-shaping layout, and small xterm functions charged hundreds of milliseconds of self time (`_syncTextArea`, `setScrollPosition`).
 The machine itself was not starving threads: a busy loop in Node during the 150 % run saw no gap over 48 ms. Turning off Chromium's
-EcoQoS for background processes changed nothing. They are in [follow-ups](../backlog/follow-ups.md) ("Renderer stalls on Windows with
-several panes flooding"). The quiet echo's constant 36 ms (18–19 ms on Linux) is most likely the measurement's phase lock described
+EcoQoS for background processes changed nothing. They are WHITE's own CPU cap, not the browser's (traced 2026-12-11, "A
+timeline trace" below). The quiet echo's constant 36 ms (18–19 ms on Linux) is most likely the measurement's phase lock described
 under "Through a hub on another machine" below, not a frame Windows adds.
 
 **The same in a headed Edge (2026-12-01, mesh task t-512).** Microsoft Edge 158, headed on WHITE's display (100 % scaling, 60 Hz), the page
@@ -1109,10 +1109,18 @@ What the stalls are not:
 
 A timeline trace of 2026-12-02 (`perf-panes` six-pane flood, re-read): each main-thread task over 300 ms has about 450 ms of wall
 time and 0–44 ms of thread time, the gap inside trivial work (a paint whose children take 0.3 ms, a mouse hit test, an incremental
-marking step). The renderer's thread is not running, not waiting on a lock or a call the trace shows. So the stalls are Chromium's
-on Windows (a headed Edge 158 shows them too, above), not Agora's and not the machine's, and nothing in the node or the hub can
-shorten them. Left open, in [follow-ups](../backlog/follow-ups.md): why Chromium's renderer thread gets no CPU there. The tool that
-would say is a context-switch trace of the whole machine (ETW, an administrator's recording), not taken.
+marking step). The renderer's thread is not running, not waiting on a lock or a call the trace shows.
+
+**What the stalls are (t-5962, 2026-12-11, white/agent-108).** Not Chromium's, as this section first said. On a release build of
+`e8f314abc`, `perf-panes 16` gives the same stalls headless, in a headed Edge 158 and under a trace (frames p95 395–404 ms with four
+panes flooding, 435–447 ms with six; the echo while five flood p95 503–527 ms; quiet 36 ms). A context-switch trace of the whole
+machine (ETW, recorded as an administrator, during the headed run) shows holds of about 450 ms every ~585 ms that hit every busy
+process of the run at the same moment: Edge, the node, `conhost`, `sh`, `cat` and `git`. Each held thread is switched out Ready
+(runnable) at the end of its quantum and its CPU then runs the idle thread, while about 20 of the 32 CPUs idle: the shape of a job
+CPU-rate hard cap. The run's processes sit in jobs held by a third-party CPU governor service installed on WHITE, which caps busy
+processes (the person confirmed it caps CPU); a CPU burner started from a shell outside those jobs, during a flood, saw no gap over
+50 ms. So the stalls are WHITE's CPU cap, neither Chromium's nor Agora's; the earlier note that a job CPU-rate cap was ruled
+out was wrong. A Windows machine without such a governor is not expected to show them.
 
 **First key after clicking another pane (t-680, Blackview Linux, Chromium, `8ca5586d`).** The test clicked the receiving pane and
 sent a real browser key immediately, without a focus wait. A shell in that pane read each line with terminal echo disabled and printed
