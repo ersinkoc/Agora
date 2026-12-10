@@ -36,9 +36,9 @@ describe('a change of state is painted in place', () => {
     paint('needs-you');
     const after = all.map((m) => Array.from({ length: m.count }, (_, i) => colorAt(m, i)));
     const changed = after.flatMap((cols, m) => cols.filter((c, i) => c !== before[m]![i]));
-    // The tint (mixed with the slab) and the two screen indicators; the other parts keep their colours.
-    expect(changed).toHaveLength(3);
-    expect(changed.filter((c) => c === 'ff8800')).toHaveLength(2);
+    // The tint (mixed with the slab), the desk front status strip, and the two screen indicators; the other parts keep their colours.
+    expect(changed).toHaveLength(4);
+    expect(changed.filter((c) => c === 'ff8800')).toHaveLength(3);
     // Negative control: painting the same state again changes nothing more.
     paint('needs-you');
     expect(all.map((m) => Array.from({ length: m.count }, (_, i) => colorAt(m, i)))).toEqual(after);

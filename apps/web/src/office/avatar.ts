@@ -6,8 +6,9 @@ import type { Blocks, Palette } from './scenery';
 type Part = Parameters<Blocks['figure']>[0][number];
 type Profile = 'visor' | 'pilot' | 'survey' | 'orb' | 'console';
 
-// One geometry for every halo, so a rebuild makes no new geometry; each avatar owns only its (theme-coloured) material.
+// Shared static geometries for the dual-ring beacon, so a rebuild makes no new geometry; each avatar owns only its material.
 const HALO_GEOMETRY = new TorusGeometry(0.34, 0.045, 8, 32);
+const OUTER_HALO_GEOMETRY = new TorusGeometry(0.49, 0.025, 8, 36);
 
 /** Related manifest kinds share a silhouette. Additional kinds get a stable profile. */
 function profileFor(kind: string | undefined): Profile {
@@ -109,7 +110,10 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
   // The halo is the one thing on the floor that says "needs you" from farther away than the exclamation above the head: an amber ring
   // that follows the figure, visible only in that state and painted with the state colour (in place, like the desk and the mark).
   const haloMaterial = new MeshBasicMaterial({ color: status, transparent: true, opacity: 0.92, depthWrite: false, toneMapped: false });
+  const outerHaloMaterial = new MeshBasicMaterial({ color: status, transparent: true, opacity: 0.45, depthWrite: false, toneMapped: false });
   const halo = new Mesh(HALO_GEOMETRY, haloMaterial);
+  const outerHalo = new Mesh(OUTER_HALO_GEOMETRY, outerHaloMaterial);
+  halo.add(outerHalo);
   halo.rotation.x = Math.PI / 2;
   halo.position.y = 1.62;
   halo.visible = false;
@@ -121,7 +125,10 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
     halo.visible = needs;
     if (!online) return;
     const now = p.states[state];
-    if (needs) haloMaterial.color.copy(now);
+    if (needs) {
+      haloMaterial.color.copy(now);
+      outerHaloMaterial.color.copy(now);
+    }
     for (const [mesh, count] of [[alert, 2], [plain, 1]] as const) {
       for (let i = 0; i < count; i++) mesh.setColorAt(i, now);
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -130,5 +137,5 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
   paint(agent.state);
   human.add(marker);
   const boot = limbs[3]!;
-  return { human, marker, halo, paint, pose, restSole: boot[1] - boot[4] / 2, dispose: () => haloMaterial.dispose() };
+  return { human, marker, halo, paint, pose, restSole: boot[1] - boot[4] / 2, dispose: () => { haloMaterial.dispose(); outerHaloMaterial.dispose(); } };
 }

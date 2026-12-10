@@ -51,7 +51,7 @@ export function avatarMotion(body: InstancedMesh, first: number, limbs: readonly
       let extension = 1;
       if (pose === 'work') {
         const tap = phase ? Math.sin(phase * cadence + i * Math.PI) : 0;
-        pitch = 1.53 + tap * 0.09;
+        pitch = 1.53 + tap * 0.14;
         yaw = side * (i === 0 ? 0.17 : 0.43);
         extension = 1.22;
       } else if (pose === 'board' && i === 1) {

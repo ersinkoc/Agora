@@ -518,12 +518,16 @@ export function roomInterior(b: Blocks, p: Palette) {
 export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, online: boolean, detail: boolean): (state: OfficeAgent['state']) => void {
   const { x, y, z } = at;
   const status = online ? p.states[agent.state] : p.states.idle;
-  // The desk mat carries the state: a pale slab needs more of the state colour than a dark one to show it (t-2536).
-  const mat = (color: Color) => color.clone().lerp(p.slab, p.daylight ? 0.74 : 0.88);
+  // The desk mat and front status bar carry the state: active/needs-you states read clearly even from campus distance.
+  const mat = (color: Color, state: OfficeAgent['state']) => {
+    const active = state === 'working' || state === 'needs-you';
+    return color.clone().lerp(p.slab, active ? (p.daylight ? 0.56 : 0.72) : (p.daylight ? 0.78 : 0.90));
+  };
   b.shade(x + 0.13, y + 0.086, z - 0.06, 2.92, 3.59, p.shadow);
-  const tint = b.addSlot(x, y + DESK_MAT_TOP - 0.026 / 2, z + 0.07, 1.72, 0.026, 1.43, mat(status));
+  const tint = b.addSlot(x, y + DESK_MAT_TOP - 0.026 / 2, z + 0.07, 1.72, 0.026, 1.43, mat(status, agent.state));
   b.add(x, y + 0.69, z + DESK_TOP.z, DESK_TOP.width, 0.14, DESK_TOP.depth, p.wood);
   b.add(x, y + 0.767, z + DESK_TOP.z, 1.71, 0.03, 0.90, p.wood.clone().lerp(p.porcelain, 0.19));
+  const frontStrip = b.addSlot(x, y + 0.768, z + DESK_TOP.z + 0.44, 1.56, 0.028, 0.045, status, online);
   b.add(x + 0.61, y + 0.367, z - 0.71, 0.42, 0.67, 0.70, p.lane);
   b.add(x + 0.61, y + 0.50, z - 0.333, 0.35, 0.04, 0.045, p.muted);
   b.add(x - 0.70, y + 0.34, z - 0.72, 0.09, 0.68, 0.73, p.line);
@@ -549,7 +553,8 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
   return (state) => {
     if (!online) return;
     const now = p.states[state];
-    b.paint(tint, mat(now));
+    b.paint(tint, mat(now, state));
+    b.paint(frontStrip, now);
     for (const line of lines) b.paint(line, now);
   };
 }
