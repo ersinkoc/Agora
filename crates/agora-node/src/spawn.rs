@@ -42,6 +42,7 @@ use crate::launch_options::Requested;
 use crate::mesh_server::{Helpers, StartArgs, StartOutcome};
 use crate::supervisor::{AgentView, ScreenCheck, StartRequest, Supervisor};
 
+mod granted;
 mod remote;
 pub use remote::{
     CARDS_PER_ORIGIN, GRANT_STARTS_PER_HOUR, MAX_REMOTE_DEPTH, RUNNING_PER_ORIGIN, RUNNING_PER_RUN,
@@ -94,8 +95,10 @@ struct Request {
     /// A scoped grant may cover this kind (not a shell or a plain terminal program, see `Supervisor::grantable`).
     grantable: bool,
     ticket: u64,
-    /// ADR-0170: the start grant that let this start through without a card; empty for every other start.
+    /// ADR-0170: the start grant that let this start through without a card, and the project it is the grant of (the asker's); empty
+    /// for every other start.
     grant_id: String,
+    grant_project: String,
 }
 
 struct Prompt {
@@ -962,6 +965,7 @@ impl Spawner {
         }
         .map_err(refuse)?;
         req.grant_id = granted.grant_id.clone();
+        req.grant_project = project.to_string();
         if granted.skip_permissions {
             if let Some((id, label, _)) = skip {
                 if !req.options.iter().any(|(o, _, _)| *o == id) {
@@ -1188,6 +1192,7 @@ impl Spawner {
             grantable,
             ticket: 0,
             grant_id: String::new(),
+            grant_project: String::new(),
         })
     }
 
@@ -1340,7 +1345,7 @@ impl Spawner {
         }
         // ADR-0170: the grant it started under, for the grant's `running` and the stop (decision 6); its `AgentStarted` says it too
         // (`LaunchChoice::start_grant`, below), which the ledger keeps across a restart.
-        sup.set_start_grant(&id, &r.grant_id);
+        sup.set_start_grant(&id, &r.grant_id, &r.grant_project);
         let view = sup.list().into_iter().find(|v| v.id == id);
         let has_terminal = sup.terminal(&id).is_some();
         let session = sup.session_of(&id);

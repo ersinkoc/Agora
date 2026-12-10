@@ -1182,6 +1182,16 @@ impl Grants {
     /// a device that may not (told only after its signature checked, so only a trusted device learns that it is limited), and
     /// `Err(ApprovalSignatureInvalid)` for anything else (no owner file, an unknown device, a wrong signature). The caller checks the
     /// action's own shape first and maps the code to its error.
+    /// ADR-0170 (t-5861): spends a start grant's id once, by its signer, until its issue window is over (kept across a restart, as
+    /// every signed action's nonce is): false when it was spent, so a replayed `StartGrantSet` is refused.
+    pub(crate) fn spend_start_grant(&self, g: &v1::StartGrant, now: u64) -> bool {
+        let until = g
+            .issued_at_ms
+            .saturating_add(agora_protocol::start_grant::ISSUE_WINDOW_MS);
+        self.spend_nonce(&g.signer_device_id, &g.grant_id, until, now)
+            .is_ok()
+    }
+
     pub(crate) fn owner_signed(
         &self,
         device: &str,

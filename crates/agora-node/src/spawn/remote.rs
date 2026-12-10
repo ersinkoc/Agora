@@ -331,6 +331,7 @@ impl Spawner {
             grantable,
             ticket: 0,
             grant_id: String::new(),
+            grant_project: String::new(),
         })
     }
 

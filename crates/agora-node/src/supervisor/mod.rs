@@ -1657,8 +1657,8 @@ pub struct Supervisor {
     sent: SentResults,
     /// ADR-0057: helper -> the agent that started it.
     parents: BTreeMap<AgentId, AgentId>,
-    /// ADR-0170: an agent started under a start grant -> that grant's id (kept by the ledger across a restart).
-    start_grants: BTreeMap<AgentId, String>,
+    /// ADR-0170: an agent started under a start grant -> that grant's id and the project it was the grant of (the asking agent's).
+    start_grants: BTreeMap<AgentId, (String, String)>,
     /// ADR-0059: the owner's `skip_permissions` policy.
     skip_permissions: SkipPermissions,
     /// ADR-0092 (#1133): the owner's `agents.registry` policy; a registry kind it switches off is neither listed nor started.

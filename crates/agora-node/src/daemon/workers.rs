@@ -1001,8 +1001,16 @@ pub(super) fn take_up_held(
                 &AgentId::new(entry.parent_agent_id.clone()),
             );
         }
-        // ADR-0170 (t-5861): the grant it started under, so the stop and the grant's count still find it after the restart.
-        sup.set_start_grant(&AgentId::new(id.clone()), &entry.start_grant_id);
+        // ADR-0170 (t-5861): the grant it started under, so the stop and the grant's count still find it after the restart; the grant
+        // was its asker's project's (the parent's, as the ledger kept it, else its own).
+        let grant_project = ledger
+            .get(&entry.parent_agent_id)
+            .map_or_else(|| entry.project_id.clone(), |p| p.project_id);
+        sup.set_start_grant(
+            &AgentId::new(id.clone()),
+            &entry.start_grant_id,
+            &grant_project,
+        );
         ledger.reclaim(&id, (session.pid, session.start), now_ms());
         let known = (!entry.session_id.is_empty()).then(|| entry.session_id.clone());
         taken_up.push((AgentId::new(id), known));
@@ -1092,8 +1100,16 @@ pub(super) fn take_up_held(
                 &AgentId::new(entry.parent_agent_id.clone()),
             );
         }
-        // ADR-0170 (t-5861): the grant it started under, so the stop and the grant's count still find it after the restart.
-        sup.set_start_grant(&AgentId::new(id.clone()), &entry.start_grant_id);
+        // ADR-0170 (t-5861): the grant it started under, so the stop and the grant's count still find it after the restart; the grant
+        // was its asker's project's (the parent's, as the ledger kept it, else its own).
+        let grant_project = ledger
+            .get(&entry.parent_agent_id)
+            .map_or_else(|| entry.project_id.clone(), |p| p.project_id);
+        sup.set_start_grant(
+            &AgentId::new(id.clone()),
+            &entry.start_grant_id,
+            &grant_project,
+        );
         ledger.reclaim(&id, (session.pid, session.start), now_ms());
         let known = (!entry.session_id.is_empty()).then(|| entry.session_id.clone());
         taken_up.push((AgentId::new(id), known));

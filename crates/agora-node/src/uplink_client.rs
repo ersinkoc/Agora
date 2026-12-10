@@ -76,6 +76,9 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0108: the hub passes a person's forget of a closed agent on (`AgentForget` with the node's own id); the node removes the
     // agent's saved conversation and its Resume offer, and refuses while the agent runs here.
     "agent.forget.local",
+    // ADR-0170 (t-5861): keeps the owner's start grants (`StartGrantSet`, `StartGrantEnd`, `GrantList`) and stops what they started
+    // (`StartedAgentsStop`); its agents' starts under a grant need no card.
+    agora_protocol::handshake::AGENT_START_GRANT_V1,
     // ADR-0059
     "agent.launch_options",
     // ADR-0066: verifies a launch's settings (model, effort) under `directory-action-v4`, and an `agent.start` approval's under
@@ -3088,7 +3091,60 @@ fn run_routed(
         Error::new(ErrorCode::ProtocolCapabilityMissing)
             .with("capability", agora_protocol::handshake::MESH_SPAWN_REMOTE)
     };
+    // ADR-0170 (t-5861): the owner's start grants, kept by the spawner; never on the local socket.
+    let no_grants = || {
+        Error::new(ErrorCode::ProtocolCapabilityMissing).with(
+            "capability",
+            agora_protocol::handshake::AGENT_START_GRANT_V1,
+        )
+    };
     match &req.command {
+        Some(command_request::Command::StartGrantSet(c)) => {
+            return answer(match (spawner, c.grant.clone()) {
+                (None, _) => Err(no_grants()),
+                (Some(_), None) => {
+                    Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "grant"))
+                }
+                (Some(s), Some(g)) => s
+                    .start_grant_set(g, crate::grants::now_ms())
+                    .map(Ok_::StartGrant),
+            });
+        }
+        Some(command_request::Command::StartGrantEnd(c)) => {
+            return answer(spawner.map_or_else(
+                || Err(no_grants()),
+                |s| {
+                    s.start_grant_end(&c.project_id)
+                        .map(|()| Ok_::Empty(agora_protocol::v1::Empty {}))
+                },
+            ));
+        }
+        // ADR-0170 decision 6: each agent the project's grants started here, with its helpers, stopped as the owner's own stop of it
+        // would (the same command on this node's socket, so it is said and recorded the same way). Unsigned: it only narrows. One that
+        // ended meanwhile is simply not stopped again.
+        Some(command_request::Command::StartedAgentsStop(c)) => {
+            let agents = match spawner.map_or_else(
+                || Err(no_grants()),
+                |s| s.started_for_project(&c.project_id),
+            ) {
+                Ok(a) => a,
+                Err(e) => return answer(Err(e)),
+            };
+            for agent in agents {
+                let stop = CommandRequest {
+                    request_id: req.request_id.clone(),
+                    command: Some(command_request::Command::AgentStop(
+                        agora_protocol::v1::AgentStop {
+                            agent_id: agent.as_str().to_string(),
+                            stop_helpers: true,
+                        },
+                    )),
+                    ..Default::default()
+                };
+                let _ = run_local(socket, stop, None);
+            }
+            return answer(Ok(Ok_::Empty(agora_protocol::v1::Empty {})));
+        }
         Some(command_request::Command::HelperStart(h)) => {
             return answer(spawner.map_or_else(
                 || Err(missing()),
@@ -3155,6 +3211,7 @@ fn run_routed(
         })) = &mut resp.result
         {
             l.remote_grants = s.remote_grants(crate::grants::now_ms());
+            l.start_grants = s.start_grant_infos(crate::grants::now_ms());
         }
     }
     resp
@@ -3437,7 +3494,7 @@ fn run_local_on(
             Some(command_request::Command::GrantList(_)) => {
                 return done(Ok(Ok_::GrantList(agora_protocol::v1::GrantListResult {
                     grants: g.list(now),
-                    // ADR-0119: no remote grants until its step 2.
+                    // ADR-0119: no remote grants until its step 2. ADR-0170: the start grants are the spawner's (`run_routed`).
                     remote_grants: Vec::new(),
                     start_grants: Vec::new(),
                 })));

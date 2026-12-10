@@ -3699,9 +3699,10 @@ make it the only thing that gives a leader anything.
 
 ### The start grant (ADR-0170, t-5861)
 
-Schema step, inert: nothing offers `agent.start_grant.v1`; the hub relays `StartGrantSet`, `StartGrantEnd` and `StartedAgentsStop` only
-from the unscoped owner's session and only to a node that offers it (`protocol.capability_missing` `capability` `agent.start_grant.v1`
-otherwise), and a node answers them only from its node step (t-5861 step 2).
+Node step: a node offers `agent.start_grant.v1` and answers `StartGrantSet`, `StartGrantEnd`, `StartedAgentsStop` and the start grants
+of `GrantList` where the hub's commands enter, never on its local socket. The hub relays them only from the unscoped owner's session and
+only to a node that offers it (`protocol.capability_missing` `capability` `agent.start_grant.v1` otherwise), and agrees on the capability
+from its own step (t-5861 step 3): until then no grant reaches a node.
 
 - **What it changes.** A machine's owner may let agents start agents on that machine with no card. With a start grant in force for a
   project on a machine, an agent's `agent_start` there (from an agent of the same machine, or carried as `HelperStart` from another)

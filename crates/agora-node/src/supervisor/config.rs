@@ -752,21 +752,23 @@ impl Supervisor {
         self.parents.insert(child.clone(), parent.clone());
     }
 
-    /// ADR-0170: `agent` was started under the start grant `grant` (a granted start, or the ledger's record of one on a take-up).
-    pub fn set_start_grant(&mut self, agent: &AgentId, grant: &str) {
+    /// ADR-0170: `agent` was started under the start grant `grant`, the grant of `project` (a granted start, or the ledger's record of
+    /// one on a take-up).
+    pub fn set_start_grant(&mut self, agent: &AgentId, grant: &str, project: &str) {
         if !grant.is_empty() {
-            self.start_grants.insert(agent.clone(), grant.to_string());
+            self.start_grants
+                .insert(agent.clone(), (grant.to_string(), project.to_string()));
         }
     }
 
     /// ADR-0170: the start grant `agent` was started under, if any.
     pub fn start_grant_of(&self, agent: &AgentId) -> Option<&str> {
-        self.start_grants.get(agent).map(String::as_str)
+        self.start_grants.get(agent).map(|(g, _)| g.as_str())
     }
 
-    /// ADR-0170 decision 6: the running agents `grant` started, and every running agent they started in turn (by the parent links),
-    /// each once: what "Stop the agents started by agents" stops and what the grant's `running` counts.
-    pub fn started_under(&self, grant: &str) -> Vec<AgentId> {
+    /// The running agents a start grant matching `started` started, and every running agent they started in turn (by the parent
+    /// links), each once.
+    fn started_by(&self, started: impl Fn(&str, &str) -> bool) -> Vec<AgentId> {
         let running: Vec<AgentId> = self
             .list()
             .into_iter()
@@ -775,7 +777,11 @@ impl Supervisor {
             .collect();
         let mut out: Vec<AgentId> = running
             .iter()
-            .filter(|id| self.start_grants.get(*id).is_some_and(|g| g == grant))
+            .filter(|id| {
+                self.start_grants
+                    .get(*id)
+                    .is_some_and(|(g, p)| started(g, p))
+            })
             .cloned()
             .collect();
         let mut i = 0;
@@ -789,6 +795,17 @@ impl Supervisor {
             i += 1;
         }
         out
+    }
+
+    /// ADR-0170: the running agents the start grant `grant` started, with the agents they started: what its `running` counts.
+    pub fn started_under(&self, grant: &str) -> Vec<AgentId> {
+        self.started_by(|g, _| g == grant)
+    }
+
+    /// ADR-0170 decision 6: what "Stop the agents started by agents" stops for `project`: the running agents any start grant of the
+    /// project started on this machine, its grant in force or ended, and every agent they started.
+    pub fn started_for_project(&self, project: &str) -> Vec<AgentId> {
+        self.started_by(|_, p| agora_core::same_project(p, project))
     }
 
     /// ADR-0170 decision 4: the kind's launch option that skips permissions (its id and label), if its manifest has one, and why the

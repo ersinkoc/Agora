@@ -22,15 +22,16 @@ use crate::{home, Opts, Say};
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 
 /// What a node offers that this hub does not agree on yet, so it refuses every command that needs it. Each one names the step that
-/// takes it out of here and adds it to `HUB_CAPABILITIES`. None now: ADR-0100 Amendment A's `terminal.repaint.v1` left with its hub
+/// takes it out of here and adds it to `HUB_CAPABILITIES`: ADR-0170's `agent.start_grant.v1` (t-5861 step 2, the node keeps and
+/// checks the grants; it leaves with step 3, the hub's relay). Earlier: ADR-0100 Amendment A's `terminal.repaint.v1` left with its hub
 /// step (t-4606 step 3), t-3741's `team_chat.post.v1` with its hub step, ADR-0041 Amendment C's `node.typing.v1` with its hub step
 /// (t-3922 step 3), ADR-0161's `agent.activity.v1` with its hub step.
 #[cfg(test)]
-const NOT_YET_ON_THE_HUB: &[&str] = &[];
+const NOT_YET_ON_THE_HUB: &[&str] = &[agora_protocol::handshake::AGENT_START_GRANT_V1];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
-/// S3; it leaves with S6, the candidate) ADR-0170's `agent.start_grant.v1` (t-5861 schema step; it leaves with the node step) and ADR-0019 Amendment C's
-/// `hub.releases.check.v1` and `hub.restart.v1` (t-5509 schema step; they leave with C1 and C3). Earlier ones left: ADR-0171's
+/// S3; it leaves with S6, the candidate) and ADR-0019 Amendment C's `hub.releases.check.v1` and `hub.restart.v1` (t-5509 schema step;
+/// they leave with C1 and C3). Earlier ones left: ADR-0170's `agent.start_grant.v1` with its node step (t-5861 step 2), ADR-0171's
 /// `files.folder_create.v1` and `git.clone.v1` with their node step (t-5890 step 2a, a node offers them under its policy), ADR-0168's
 /// `chat.transcript.v1` with S2b (t-5520, the node's reader), ADR-0166's
 /// `agent.self_update.v1` with its node step (t-5518 step 2b, a node offers it under its policy), ADR-0100 Amendment A's
@@ -44,8 +45,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
-    // ADR-0170 (t-5861 schema step): a node offers it from step 2 (the grant kept and checked).
-    agora_protocol::handshake::AGENT_START_GRANT_V1,
     // ADR-0019 Amendment C (t-5509 schema step): the hub offers them to its owner's window from C1 (the release check) and C3 (the
     // restart); a node never does.
     agora_protocol::handshake::HUB_RELEASES_CHECK_V1,

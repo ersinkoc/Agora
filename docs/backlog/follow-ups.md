@@ -582,6 +582,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `crates/agora/tests/hub_dial.rs` `adr_0155_acceptance_flow_runs_across_two_machines` failed at its step 3 (the leader's give to an
+  agent of another project) with `board.unavailable` where it expects `mesh.recipient_unknown`: twice in a whole `cargo test -p agora`
+  on blackview beside other gates, and once in 40 runs of 8 copies pinned to 2 CPUs (agent-225, 2026-12-10/11, t-5861 2b-2's trees;
+  the same runs with the node at `abf580ade`: 0 of 40). It passes alone. The leader's give (`shared_leader_reply` in
+  `crates/agora-node/src/mesh_server/replies.rs`) answers `board.unavailable` when `reporting_run` finds the supervisor lock held
+  (`try_lock`, `supervisor_busy`) or the hub's answer does not come within `GIVE_WAIT`; the test's `give` retries only
+  `mesh.rate_limited` and the version lag. Unproven which; a fix needs the failing run's cause first (a probe on each of the two), then
+  either a retry of `supervisor_busy` in the give or a wait in the test.
 - `apps/web`'s `src/net/skipApproval.test.ts` "importing the gallery does not make a machine called "demo" capable" timed out at
   vitest's 5 s twice in `npx vitest run src/i18n src/net` (134 files, default workers) on gmktec while a `cargo test -p agora-node`
   ran beside it (agent-42, 2026-12-10, `c28d51a8c` + t-5890 s1, which changes no web code). It passed alone (24/24) and with

@@ -675,18 +675,16 @@ fn project_of(e: &Env, folder: &Path) -> String {
     }
 }
 
-/// ADR-0170 (t-5861): the owner's start grant for the project, signed by the test's trusted device, kept in the node's data folder
-/// while the node is stopped, so the node reads it back (and checks it again) when it starts.
-fn keep_start_grant(
-    e: &mut Env,
+/// ADR-0170 (t-5861): the owner's start grant for the project on this test's node, signed by the test's trusted device.
+fn signed_grant(
+    e: &Env,
     project: &str,
     folders: &[&Path],
     max_running: u32,
     who: &str,
     skip_permissions: bool,
-) -> String {
+) -> v1::StartGrant {
     let now = wall_ms();
-    let grant_id = format!("{:032x}", u128::from(now) * 7919);
     let mut folders: Vec<String> = folders
         .iter()
         .map(|f| {
@@ -700,7 +698,16 @@ fn keep_start_grant(
     let mut g = v1::StartGrant {
         node_id: NODE.into(),
         project_id: project.into(),
-        grant_id: grant_id.clone(),
+        // A fresh id each time, as the owner's device makes one.
+        grant_id: format!(
+            "{:016x}{:016x}",
+            now,
+            u64::from_ne_bytes(
+                ring::rand::generate::<[u8; 8]>(&SystemRandom::new())
+                    .unwrap()
+                    .expose()
+            )
+        ),
         who: vec![who.into()],
         kinds: vec!["probe".into()],
         folders,
@@ -714,9 +721,11 @@ fn keep_start_grant(
         signature: Vec::new(),
     };
     g.signature = e.sign(&agora_protocol::start_grant::message_of(&g));
-    e.node = None;
-    let data = e.root.join("data");
-    // A grant is the owner's: its signer is marked as one of the owner's own devices (ADR-0086 step 2), as `agora node trust` does.
+    g
+}
+
+/// The test's device is one of the owner's own (ADR-0086 step 2), as `agora node trust` marks it: a start grant is the owner's.
+fn mark_owner(e: &Env) {
     let key: String = e
         .key
         .public_key()
@@ -725,10 +734,28 @@ fn keep_start_grant(
         .map(|b| format!("{b:02x}"))
         .collect();
     std::fs::write(
-        data.join("trusted-devices.owners"),
+        e.root.join("data/trusted-devices.owners"),
         format!("{DEVICE} {key}\n"),
     )
     .unwrap();
+}
+
+/// ADR-0170 (t-5861): the owner's start grant for the project, kept in the node's data folder while the node is stopped, so the node
+/// reads it back (and checks it again) when it starts.
+fn keep_start_grant(
+    e: &mut Env,
+    project: &str,
+    folders: &[&Path],
+    max_running: u32,
+    who: &str,
+    skip_permissions: bool,
+) -> String {
+    let now = wall_ms();
+    let g = signed_grant(e, project, folders, max_running, who, skip_permissions);
+    let grant_id = g.grant_id.clone();
+    e.node = None;
+    mark_owner(e);
+    let data = e.root.join("data");
     let ok = |_: &v1::StartGrant, _: u64| Ok::<(), agora_protocol::ErrorCode>(());
     let (mut kept, dropped) = agora_node::start_grants::StartGrants::load(NODE, &data, now, &ok);
     assert!(dropped.is_empty());
@@ -906,6 +933,78 @@ fn a_start_grant_for_the_leader_refuses_any_other_agent() {
     assert_eq!(v["error"]["code"], "agent.start_not_granted", "{v}");
     assert_eq!(v["error"]["params"]["reason"], "who", "{v}");
     assert!(e.node().approvals.waiting().is_empty());
+}
+
+/// ADR-0170 (t-5861 step 2b-2): the owner's grant as the hub carries it: taken once (a replay, or bytes changed after the signature,
+/// is refused), listed with the agents it started and its starts this hour, ended (only narrowing: they keep running); "Stop the agents
+/// started by agents" finds every agent a grant of the project started, ended or not, and the agents they started, never the asker.
+#[test]
+fn the_owners_start_grant_is_taken_once_listed_ended_and_finds_what_it_started() {
+    if !supported() {
+        return;
+    }
+    let e = Env::new("start-grant-cmds");
+    mark_owner(&e);
+    let folder = e.folder.clone();
+    let project = project_of(&e, &folder);
+    let sp = &e.node().spawner;
+    let g = signed_grant(&e, &project, &[&folder], 4, "any", false);
+    let info = sp.start_grant_set(g.clone(), wall_ms()).unwrap();
+    assert_eq!(
+        (
+            info.running,
+            info.starts_this_hour,
+            info.grant.as_ref().map(|k| k.grant_id.clone())
+        ),
+        (0, 0, Some(g.grant_id.clone()))
+    );
+    let replay = sp.start_grant_set(g.clone(), wall_ms()).unwrap_err();
+    assert_eq!(replay.code.as_str(), "approval.signature_invalid");
+    let mut changed = signed_grant(&e, &project, &[&folder], 4, "any", false);
+    changed.max_running = 9;
+    let e2 = sp.start_grant_set(changed, wall_ms()).unwrap_err();
+    assert_eq!(e2.code.as_str(), "approval.signature_invalid");
+
+    let parent = e.launch(&folder, "probe");
+    let mut m = e.mcp(&parent);
+    let call = m.call("agent_start", json!({"kind": "probe"}));
+    let (v, is_error) = m.result(call);
+    assert!(!is_error, "{v}");
+    let helper = v["agent_id"].as_str().unwrap().to_string();
+    e.wait_running(&helper);
+    let mut h = e.mcp(&helper);
+    let call = h.call("agent_start", json!({"kind": "probe"}));
+    let (v, is_error) = h.result(call);
+    assert!(!is_error, "{v}");
+    let grandchild = v["agent_id"].as_str().unwrap().to_string();
+    let listed = sp.start_grant_infos(wall_ms());
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].running, listed[0].starts_this_hour), (2, 2));
+
+    // Ended: nothing listed, nothing stopped; what it started is still found for the stop.
+    sp.start_grant_end(&project).unwrap();
+    sp.start_grant_end(&project).unwrap();
+    assert!(sp.start_grant_infos(wall_ms()).is_empty());
+    assert!(e.running(&helper) && e.running(&grandchild));
+    let mut found: Vec<String> = sp
+        .started_for_project(&project)
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().to_string())
+        .collect();
+    found.sort();
+    let mut want = vec![helper.clone(), grandchild.clone()];
+    want.sort();
+    assert_eq!(found, want);
+    assert!(sp.started_for_project("elsewhere").unwrap().is_empty());
+    // As the node's stop does: each one still running, with its helpers.
+    for a in &found {
+        if e.running(a) {
+            e.stop(a, true);
+        }
+    }
+    assert!(!e.running(&helper) && !e.running(&grandchild));
+    assert!(e.running(&parent));
 }
 
 /// #1119 item 3: a node that is stopping starts no helper, even one a grant covers (it would launch under the lock the stop takes to
