@@ -118,8 +118,8 @@ Schema means an additive protocol step that the maintainer approves before it is
   the kinds that read one, the environment for the rest; built after t-4668 measures Linux and Windows.
 - **ADR-0100 Amendment A, option (b)** (was item 20): accepted 2026-12-08 ("20: b"), the schema step (a client frame on the
   terminal stream) included. Built by t-4606.
-- **ADR-0086 Amendment E's `.proto` step** (automatic hub takeover, t-3558): accepted 2026-12-07 (sha256 60ad11e5…). Built only after
-  one real manual takeover and back on the real machines (below).
+- **ADR-0086 Amendment E's `.proto` step** (automatic hub takeover, t-3558): accepted 2026-12-07 (sha256 60ad11e5…). Since 2026-12-10
+  built without waiting for the real manual takeover (the maintainer): drills prove it, and it stays off until the owner signs a grant.
 - **K22** the maintainer's Firefox on macOS (`web-860de08800494221`) trusted on WHITE and mac, after comparing its fingerprint: not
   done, waits for the maintainer at the machines.
 - **K23** a Codex run with the maintainer's login, to see hooks, the review dialog and `notify` (ADR-0118 decision 9): not done, waits
@@ -128,7 +128,8 @@ Schema means an additive protocol step that the maintainer approves before it is
 ## Needs a person, a real account or a real device (human)
 
 - **The real manual takeover and back** (M3.9, [the checklist](../reviews/2026-12-07-live-takeover-checklist.md)): the owner's key, an
-  answer at the terminal and the machines' firewalls; not run yet (agent-191 asked the maintainer for a time, 2026-12-08). Unblocks: ADR-0086 Amendment E's `.proto` step and automatic takeover.
+  answer at the terminal and the machines' firewalls; not run yet (agent-191 asked the maintainer for a time, 2026-12-08). Since 2026-12-10 no longer a build gate for t-3558: recommended
+  before the owner signs the first automatic-takeover grant.
 - **Two clicks on a macOS notification** (t-395 F6, fixed in 1569472e4): in the desktop app rebuilt at main, with the app hidden, let
   an agent finish a turn, then click its notification once on the banner while it shows and once later in Notification Center. Both
   should bring the window forward on that agent. An ad hoc rebuild asks for the keychain once; allow it. Unblocks: the follow-up

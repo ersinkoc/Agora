@@ -530,6 +530,12 @@ takeover's record, and 30 s more per candidate ahead) were agreed by agent-191 o
 0.3.58), and a free schema slot (ADR-0161's comes first). Until then only test-only work, and work that needs no new field, is
 built.
 
+**2026-12-10, the gate moves (the maintainer to agent-224: "hub devri kağıt üstünde okeyse testlerle kanıtlandı ise ne gerek
+var").** The build no longer waits for the real manual takeover and back: the `.proto` step and the runner are built now, each
+proved by drills on disposable homes (partition, split brain refused, the old hub stepping down). Automatic takeover stays off on
+every machine until the owner signs a record with a takeover part (section above), so building it changes nothing on the real
+machines. Answer 1's real run moves from a build gate to a recommendation before the owner signs that first grant.
+
 **What was decided (the answers).**
 1. **The gate.** First, one real standby is granted and one manual takeover and back runs on the real machines, with the maintainer
    present. 2 to 6 are decided now so the schema is ready.
