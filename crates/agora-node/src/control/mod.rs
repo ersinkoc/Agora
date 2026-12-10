@@ -630,6 +630,10 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         // ADR-0166.
         Cmd::AgentSelfUpdatePlan(_) => "agent.self_update_plan",
         Cmd::AgentSelfUpdate(_) => "agent.self_update",
+        // ADR-0170: answered once the node keeps start grants (t-5861 step 2).
+        Cmd::StartGrantSet(_) => "agent.start_grant_set",
+        Cmd::StartGrantEnd(_) => "agent.start_grant_end",
+        Cmd::StartedAgentsStop(_) => "agent.started_agents_stop",
         // t-606: answered once the node keeps pending sign-ins (the node step).
         Cmd::AgentSignIn(_) => "agent.sign_in",
         // ADR-0019 Amendment A (t-601): answered once the node and hub steps are built.

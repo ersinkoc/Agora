@@ -1324,6 +1324,7 @@ mod tests {
             node,
             Body::AgentStarted(v1::AgentStarted {
                 first_run_id: Vec::new(),
+                start_grant_id: String::new(),
                 account_id: String::new(),
                 confinement: String::new(),
                 confinement_on_restart: String::new(),
@@ -2236,6 +2237,7 @@ mod tests {
                 grant_id: "r-1".into(),
                 ..Default::default()
             }],
+            start_grants: Vec::new(),
         };
         let mut resp = v1::CommandResponse {
             request_id: "c".into(),

@@ -81,6 +81,15 @@ pub enum ErrorCode {
     AgentOptionInvalid,
     /// ADR-0059: an option that skips permissions was sent without the user's signed confirmation marker.
     AgentOptionUnconfirmed,
+    /// ADR-0170: an agent's start that the machine's start grant for the project does not cover (`reason`: `who`, `kind`, `folder`,
+    /// `ended`); never turned into a card.
+    AgentStartNotGranted,
+    /// ADR-0170 decision 4: the machine's policy (ADR-0059 `forbid` or `confined_only`) keeps a granted start from skipping permissions;
+    /// the grant cannot widen it.
+    AgentStartPolicy,
+    /// ADR-0170 decision 5: a limit holds a granted start back (`limit`: `plan`, `plan_unknown`, `machine`, `project_hour`, `rate`;
+    /// `retry_in_s`: whole seconds until it frees, or `unknown`).
+    AgentStartQuota,
     /// ADR-0066: the start names a setting the kind's manifest does not declare.
     AgentSettingUnknown,
     /// ADR-0066: a setting's value is not one it takes (not listed, or not a plain value).
@@ -352,6 +361,9 @@ impl ErrorCode {
         ErrorCode::AgentOptionForbidden,
         ErrorCode::AgentOptionInvalid,
         ErrorCode::AgentOptionUnconfirmed,
+        ErrorCode::AgentStartNotGranted,
+        ErrorCode::AgentStartPolicy,
+        ErrorCode::AgentStartQuota,
         ErrorCode::AgentSettingUnknown,
         ErrorCode::AgentSettingInvalid,
         ErrorCode::AgentRunning,
@@ -564,6 +576,9 @@ impl ErrorCode {
             ErrorCode::AgentOptionForbidden => "agent.option_forbidden",
             ErrorCode::AgentOptionInvalid => "agent.option_invalid",
             ErrorCode::AgentOptionUnconfirmed => "agent.option_unconfirmed",
+            ErrorCode::AgentStartNotGranted => "agent.start_not_granted",
+            ErrorCode::AgentStartPolicy => "agent.start_policy",
+            ErrorCode::AgentStartQuota => "agent.start_quota",
             ErrorCode::AgentSettingUnknown => "agent.setting_unknown",
             ErrorCode::AgentSettingInvalid => "agent.setting_invalid",
             ErrorCode::AgentRunning => "agent.running",
@@ -789,6 +804,9 @@ impl ErrorCode {
             ErrorCode::AgentOptionForbidden => &["kind", "option", "policy"],
             ErrorCode::AgentOptionInvalid => &["kind", "option"],
             ErrorCode::AgentOptionUnconfirmed => &["kind", "option"],
+            ErrorCode::AgentStartNotGranted => &["reason"],
+            ErrorCode::AgentStartPolicy => &["policy"],
+            ErrorCode::AgentStartQuota => &["limit", "retry_in_s"],
             ErrorCode::AgentSettingUnknown => &["kind", "setting"],
             ErrorCode::AgentSettingInvalid => &["kind", "setting"],
             ErrorCode::AgentRunning => &["agent_id"],

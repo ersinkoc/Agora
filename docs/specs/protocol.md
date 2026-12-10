@@ -3570,6 +3570,60 @@ make it the only thing that gives a leader anything.
     version it saw. The supplement was written with 199, which `TaskTransfer` took first; 201 is the next free arm (numbering only).
   - Golden fixtures: `schema/fixtures/team-grant-supplement/`, and `schema/fixtures/v1/` for `TeamLeaderGive`.
 
+### The start grant (ADR-0170, t-5861)
+
+Schema step, inert: nothing offers `agent.start_grant.v1`; the hub relays `StartGrantSet`, `StartGrantEnd` and `StartedAgentsStop` only
+from the unscoped owner's session and only to a node that offers it (`protocol.capability_missing` `capability` `agent.start_grant.v1`
+otherwise), and a node answers them only from its node step (t-5861 step 2).
+
+- **What it changes.** A machine's owner may let agents start agents on that machine with no card. With a start grant in force for a
+  project on a machine, an agent's `agent_start` there (from an agent of the same machine, or carried as `HelperStart` from another)
+  never raises a card: the start is either covered and starts at once, or refused with a stable code. A machine with no grant for the
+  project keeps ADR-0057 and ADR-0119 as they are (the `agent.start` and `agent.start.remote` cards, a helper grant, a standing
+  `RemoteGrant`). A person's own start is `AgentStart` from the window, the TUI or the command line, and does not change.
+- **`StartGrant`**: `node_id` (the machine that keeps it, which must be the receiving node), `project_id`, `grant_id` (32 lowercase hex,
+  fresh), `who` (`any`: every agent of the project; `leader`: the project's bound leader run, ADR-0155; at least one, sorted, without
+  repeats), `kinds` (kind ids, sorted, without repeats: the kinds installed when the owner signs unless the owner chose fewer; a kind
+  installed later is not covered), `folders` (full paths on that machine, sorted by their bytes, without repeats: each covers itself and
+  every folder below it by the machine's folder identity, ADR-0052; the project's folder there by default), `skip_permissions` (start
+  the kind with its option that skips permissions, ADR-0059; on by default), `max_running` (agents running on the machine at once,
+  every agent counted, not only the ones the grant started: 1 to 64, 6 by default), `starts_per_hour` (starts under the grant for the
+  project in the last hour: 1 to 360, 20 by default), `quota_percent` (a start waits while the kind's plan is at or past this share of its
+  window: 1 to 100, 80 by default), `issued_at_ms`, `expires_at_ms` (at most 30 days later, 7 by default), `signer_device_id`,
+  `signature` (64 bytes).
+- **Signed bytes** (`agora-start-grant-v1`, `agora_protocol::start_grant`): `agora-start-grant-v1`, one NUL byte, then `F(node_id)
+  F(project_id) F(grant_id) F(who joined by ",") F(kinds joined by ",") F(F(folder) for each folder, in order) F("1"|"0" skip_permissions)
+  F(max_running) F(starts_per_hour) F(quota_percent) F(issued_at_ms) F(expires_at_ms) F(signer_device_id)`, where `F(x)` is the decimal
+  byte length of the UTF-8 text, `:`, then the text (`agora_protocol::signing::field`); numbers as canonical decimals. The folders are
+  framed one by one inside their field, so no character of a path moves where one ends. ES256 over those bytes. Vectors:
+  `schema/fixtures/signing/start-grant-v1.json` (written by a separate implementation).
+- **Shape** (`agora_protocol::start_grant::shape`, before any signature): the lists as above, kind ids of 1 to 64 `a-z 0-9 . _ -`
+  starting with a letter or digit, at most 64 kinds and 32 folders, each folder non-empty, at most 4096 bytes, with no control character,
+  the limits in range and the lifetime at most 30 days (`protocol.invalid_message` `field` `grant`); not past its end
+  (`agent.start_not_granted` `reason` `ended`); a signer, a 32-character lowercase hex grant id, a 64-byte signature and an
+  `issued_at_ms` within 15 minutes of the machine's clock (`approval.signature_invalid` `approval_id` `start_grant`).
+- **Signer rule**: one of the owner's devices the machine trusts, not limited to projects (as for the leader's grant), checked when the
+  grant is set and again before every start it covers, without renewing the device's trust; a grant whose device the machine no longer
+  trusts is ended (`reason` `ended`).
+- **`StartGrantSet`** (`CommandRequest` 206) carries a grant for the receiving machine; it replaces the one in force there for the
+  project and is answered with `CommandOk.start_grant` (97, `StartGrantInfo`: the grant, the agents it started that run now, its starts
+  in the last hour). **`StartGrantEnd`** (207) ends the project's grant on the machine; it only narrows, so it is not signed, and no
+  running agent stops. **`StartedAgentsStop`** (208): "Stop the agents started by agents", every agent a start grant started on the
+  machine for the project, and the agents they started; not signed. `GrantList` lists the machine's grants in
+  `GrantListResult.start_grants` (3).
+- **A start under it** (node step): the machine checks, in this order, its own policy (ADR-0059: `forbid` or `confined_only` refuses a
+  start that would skip permissions: `agent.start_policy`), then the grant (`who`, the kind, the folder, the end, the signer:
+  `agent.start_not_granted`), then the limits (`agent.start_quota` `limit` `plan`, `plan_unknown`, `machine`, `project_hour`, `rate`, with
+  `retry_in_s`). A covered start launches the kind with the prompt exactly as given as its first turn, with its option that skips
+  permissions when the grant says so and the kind has one (a kind without one starts without it, and the result says it does not skip),
+  and announces `AgentStarted` with `parent_agent_id` (who asked) and `start_grant_id` (41). A carried start answers
+  `HelperStartAccepted` with `granted` and the start grant's id. `HelperStart.from_project_id` (17) is the asking machine's word for the
+  asking agent's project; `who` checks it and the team's bound leader run, and against a hostile hub it is advisory: the owner-signed
+  machine, project, kinds, folders, limits and end are the boundary (threat model T130). Every start, refusal and grant change is audited
+  with the asking agent, the machine and the prompt's SHA-256.
+- **Error codes**: `agent.start_not_granted` (`reason`), `agent.start_policy` (`policy`), `agent.start_quota` (`limit`, `retry_in_s`);
+  `docs/specs/error-codes.md`.
+
 ### A task handed on at a checkpoint (ADR-0156 slice 3, t-3205)
 
 Capability `task.transfer.v1`, offered by the hub and by a node that writes a board of its own (S5). Built so far: the owner's

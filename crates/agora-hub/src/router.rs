@@ -985,6 +985,12 @@ impl Router {
                 command_request::Command::AgentSelfUpdatePlan(_)
                 | command_request::Command::AgentSelfUpdate(_),
             ) => Some(agora_protocol::handshake::AGENT_SELF_UPDATE_V1),
+            // ADR-0170: a start grant goes only to a node that keeps and checks one.
+            Some(
+                command_request::Command::StartGrantSet(_)
+                | command_request::Command::StartGrantEnd(_)
+                | command_request::Command::StartedAgentsStop(_),
+            ) => Some(agora_protocol::handshake::AGENT_START_GRANT_V1),
             // t-606: a sign-in goes only to a node that keeps pending sign-ins.
             Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
             Some(command_request::Command::AgentDefaultLogin(_)) => {
@@ -1668,6 +1674,36 @@ mod tests {
             assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
             assert!(
                 format!("{refused:?}").contains("agent.self_update.v1"),
+                "{refused:?}"
+            );
+            assert!(old_rx.try_recv().is_err());
+            let mut request = req("new");
+            request.command = Some(c);
+            assert!(r.send("new", request).is_ok());
+            assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+        }
+    }
+
+    /// ADR-0170: a start grant, its end and the stop of what it started go only to a node that offers `agent.start_grant.v1`.
+    #[test]
+    fn a_start_grant_goes_only_to_a_node_that_offers_it() {
+        let r = Router::new();
+        let (_old, mut old_rx) = r.register_with_capabilities("old", vec!["agents.install".into()]);
+        let (_new, mut new_rx) = r.register_with_capabilities(
+            "new",
+            vec![agora_protocol::handshake::AGENT_START_GRANT_V1.into()],
+        );
+        for c in [
+            command_request::Command::StartGrantSet(v1::StartGrantSet::default()),
+            command_request::Command::StartGrantEnd(v1::StartGrantEnd::default()),
+            command_request::Command::StartedAgentsStop(v1::StartedAgentsStop::default()),
+        ] {
+            let mut request = req("old");
+            request.command = Some(c.clone());
+            let refused = r.send("old", request).err().unwrap();
+            assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+            assert!(
+                format!("{refused:?}").contains("agent.start_grant.v1"),
                 "{refused:?}"
             );
             assert!(old_rx.try_recv().is_err());

@@ -386,6 +386,9 @@ message AgentStarted {
   string account_id = 39;
   // ADR-0155: the node ledger's proven immutable 16-byte first run. Empty when unproven or from an older node.
   bytes first_run_id = 40;
+  // ADR-0170: the start grant it was started under (`StartGrant.grant_id`), with no card; empty otherwise. `parent_agent_id` names who
+  // asked.
+  string start_grant_id = 41;
 }
 
 message AgentStateChanged {

@@ -87,6 +87,10 @@ pub const CLIPBOARD_V1: &str = "clipboard.v1";
 /// the memory-only `AgentSelfUpdateOutput` frames, kind `AGENT_SELF_UPDATE_OUTPUT`). Named in the schema step; offered by nobody until
 /// the node and hub steps.
 pub const AGENT_SELF_UPDATE_V1: &str = "agent.self_update.v1";
+/// ADR-0170 (t-5861): a node keeps start grants and starts agents an agent asks for under them with no card (`StartGrantSet`,
+/// `StartGrantEnd`, `StartedAgentsStop`, `GrantListResult.start_grants`, `AgentStarted.start_grant_id`). Named in the schema step; offered
+/// by nobody until the node and hub steps.
+pub const AGENT_START_GRANT_V1: &str = "agent.start_grant.v1";
 /// ADR-0041 Amendment C: the node sends `NodeTyping` (how it gates typing into its terminals) only on a link that negotiated this; the
 /// hub keeps the newest in `NodeSnapshot.typing`, the reason for the owner's full window only.
 pub const NODE_TYPING_V1: &str = "node.typing.v1";
@@ -212,6 +216,7 @@ pub const NAMED: &[&str] = &[
     TEAM_CHAT_POST_V1,
     CLIPBOARD_V1,
     AGENT_SELF_UPDATE_V1,
+    AGENT_START_GRANT_V1,
     NODE_TYPING_V1,
     SHARE_ITEMS,
     SHARE_ITEMS_NOT_GIVEN,

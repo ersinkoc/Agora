@@ -181,6 +181,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // ADR-0166 item 3: so is running an agent's own updater, planned or started.
             && (!matches!(c, C::AgentSelfUpdatePlan(_) | C::AgentSelfUpdate(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
+            // ADR-0170: a machine's start grant (setting, ending it, stopping what it started) is its owner's, unscoped; the node checks
+            // the grant's signature against its own owner devices.
+            && (!matches!(c, C::StartGrantSet(_) | C::StartGrantEnd(_) | C::StartedAgentsStop(_))
+                || (who.role == Role::Owner && who.projects.is_none()))
             // ADR-0019 Amendment A: replacing a machine's program (the one that enforces every limit) is the unscoped owner's, said
             // outright; the node refuses a device limited to projects too.
             && (!matches!(c, C::NodeUpdate(_)) || (who.role == Role::Owner && who.projects.is_none()))
@@ -1706,6 +1710,10 @@ mod tests {
             // ADR-0166: so is an agent's own updater.
             C::AgentSelfUpdatePlan(v1::AgentSelfUpdatePlan::default()),
             C::AgentSelfUpdate(v1::AgentSelfUpdate::default()),
+            // ADR-0170: so is a machine's start grant.
+            C::StartGrantSet(v1::StartGrantSet::default()),
+            C::StartGrantEnd(v1::StartGrantEnd::default()),
+            C::StartedAgentsStop(v1::StartedAgentsStop::default()),
             // ADR-0019 Amendment A: so is updating a machine.
             C::NodeUpdate(v1::NodeUpdate::default()),
         ] {

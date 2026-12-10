@@ -3063,6 +3063,7 @@ mod carry_on_tests {
         l.observe(
             &Body::AgentStarted(v1::AgentStarted {
                 first_run_id: Vec::new(),
+                start_grant_id: String::new(),
                 account_id: String::new(),
                 confinement: String::new(),
                 confinement_on_restart: String::new(),

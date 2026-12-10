@@ -1,0 +1,12 @@
+{
+  "producerId": "blackview",
+  "seq": "41",
+  "atMs": "1796900060000",
+  "agentStarted": {
+    "agentId": "agent-12",
+    "nodeId": "blackview",
+    "kind": "codex",
+    "parentAgentId": "agent-3",
+    "startGrantId": "00112233445566778899aabbccddeeff"
+  }
+}

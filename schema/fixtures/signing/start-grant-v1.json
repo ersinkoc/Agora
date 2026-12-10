@@ -1,0 +1,105 @@
+{
+  "about": "ADR-0170 agora-start-grant-v1: what a machine's owner device signs for that machine's start grant. The bytes: agora-start-grant-v1, one NUL byte, then F(node_id) F(project_id) F(grant_id) F(who sorted, joined by ,) F(kinds sorted, joined by ,) F(F(folder) for each folder, sorted) F(1|0 skip_permissions) F(max_running) F(starts_per_hour) F(quota_percent) F(issued_at_ms) F(expires_at_ms) F(signer_device_id), F(x) = decimal byte length of the UTF-8 text, `:`, x; numbers as canonical decimals. Written from the layout by a separate implementation (Python); checked by crates/agora-protocol/tests/start_grant_signing.rs.",
+  "cases": [
+    {
+      "node_id": "blackview",
+      "project_id": "github.com/acme/shop",
+      "grant_id": "00112233445566778899aabbccddeeff",
+      "who": [
+        "any",
+        "leader"
+      ],
+      "kinds": [
+        "claude-code",
+        "codex"
+      ],
+      "folders": [
+        "/home/me/shop"
+      ],
+      "skip_permissions": true,
+      "max_running": 6,
+      "starts_per_hour": 20,
+      "quota_percent": 80,
+      "issued_at_ms": 1796900000000,
+      "expires_at_ms": 1797504800000,
+      "signer_device_id": "web-0011223344556677",
+      "name": "the default grant: leader and any, the installed kinds, the project's folder, 7 days",
+      "signed_hex": "61676f72612d73746172742d6772616e742d763100393a626c61636b7669657732303a6769746875622e636f6d2f61636d652f73686f7033323a303031313232333334343535363637373838393961616262636364646565666631303a616e792c6c656164657231373a636c617564652d636f64652c636f64657831363a31333a2f686f6d652f6d652f73686f70313a31313a36323a3230323a383031333a3137393639303030303030303031333a3137393735303438303030303032303a7765622d30303131323233333434353536363737"
+    },
+    {
+      "node_id": "blackview",
+      "project_id": "github.com/acme/shop",
+      "grant_id": "00112233445566778899aabbccddeeff",
+      "who": [
+        "leader"
+      ],
+      "kinds": [
+        "claude-code",
+        "codex"
+      ],
+      "folders": [
+        "/home/me/shop"
+      ],
+      "skip_permissions": false,
+      "max_running": 6,
+      "starts_per_hour": 20,
+      "quota_percent": 80,
+      "issued_at_ms": 1796900000000,
+      "expires_at_ms": 1799492000000,
+      "signer_device_id": "web-0011223344556677",
+      "name": "only the leader, without skipping permissions, the longest lifetime",
+      "signed_hex": "61676f72612d73746172742d6772616e742d763100393a626c61636b7669657732303a6769746875622e636f6d2f61636d652f73686f7033323a3030313132323333343435353636373738383939616162626363646465656666363a6c656164657231373a636c617564652d636f64652c636f64657831363a31333a2f686f6d652f6d652f73686f70313a30313a36323a3230323a383031333a3137393639303030303030303031333a3137393934393230303030303032303a7765622d30303131323233333434353536363737"
+    },
+    {
+      "node_id": "blackview",
+      "project_id": "github.com/acme/shop",
+      "grant_id": "00112233445566778899aabbccddeeff",
+      "who": [
+        "any",
+        "leader"
+      ],
+      "kinds": [
+        "gemini"
+      ],
+      "folders": [
+        "/home/me/a,b",
+        "/home/me/c:d",
+        "/home/me/ş"
+      ],
+      "skip_permissions": true,
+      "max_running": 12,
+      "starts_per_hour": 5,
+      "quota_percent": 100,
+      "issued_at_ms": 1796900000000,
+      "expires_at_ms": 1797504800000,
+      "signer_device_id": "web-0011223344556677",
+      "name": "folders with a comma, a colon and non-ASCII text are framed one by one",
+      "signed_hex": "61676f72612d73746172742d6772616e742d763100393a626c61636b7669657732303a6769746875622e636f6d2f61636d652f73686f7033323a303031313232333334343535363637373838393961616262636364646565666631303a616e792c6c6561646572363a67656d696e6934343a31323a2f686f6d652f6d652f612c6231323a2f686f6d652f6d652f633a6431313a2f686f6d652f6d652fc59f313a31323a3132313a35333a31303031333a3137393639303030303030303031333a3137393735303438303030303032303a7765622d30303131323233333434353536363737"
+    },
+    {
+      "node_id": "white",
+      "project_id": "github.com/acme/shop",
+      "grant_id": "00112233445566778899aabbccddeeff",
+      "who": [
+        "any",
+        "leader"
+      ],
+      "kinds": [
+        "claude-code",
+        "codex"
+      ],
+      "folders": [
+        "D:\\Codebox\\PROJECTS\\Agora"
+      ],
+      "skip_permissions": true,
+      "max_running": 6,
+      "starts_per_hour": 20,
+      "quota_percent": 1,
+      "issued_at_ms": 1796900000000,
+      "expires_at_ms": 1797504800000,
+      "signer_device_id": "term-abababababababababababababababababababababababababababababababab",
+      "name": "a Windows folder and a long device id",
+      "signed_hex": "61676f72612d73746172742d6772616e742d763100353a776869746532303a6769746875622e636f6d2f61636d652f73686f7033323a303031313232333334343535363637373838393961616262636364646565666631303a616e792c6c656164657231373a636c617564652d636f64652c636f64657832383a32353a443a5c436f6465626f785c50524f4a454354535c41676f7261313a31313a36323a3230313a3131333a3137393639303030303030303031333a3137393735303438303030303036393a7465726d2d61626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+    }
+  ]
+}

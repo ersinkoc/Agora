@@ -1,0 +1,22 @@
+{
+  "requestId": "start-grant-1",
+  "targetNode": "blackview",
+  "startGrantSet": {
+    "grant": {
+      "nodeId": "blackview",
+      "projectId": "github.com/acme/shop",
+      "grantId": "00112233445566778899aabbccddeeff",
+      "who": ["any", "leader"],
+      "kinds": ["claude-code", "codex"],
+      "folders": ["/home/me/shop"],
+      "skipPermissions": true,
+      "maxRunning": 6,
+      "startsPerHour": 20,
+      "quotaPercent": 80,
+      "issuedAtMs": "1796900000000",
+      "expiresAtMs": "1797504800000",
+      "signerDeviceId": "web-0011223344556677",
+      "signature": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+Pw=="
+    }
+  }
+}

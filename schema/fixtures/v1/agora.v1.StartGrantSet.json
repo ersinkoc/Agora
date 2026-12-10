@@ -1,0 +1,24 @@
+{
+  "grant": {
+    "nodeId": "x",
+    "projectId": "x",
+    "grantId": "x",
+    "who": [
+      "x"
+    ],
+    "kinds": [
+      "x"
+    ],
+    "folders": [
+      "x"
+    ],
+    "skipPermissions": true,
+    "maxRunning": 1,
+    "startsPerHour": 1,
+    "quotaPercent": 1,
+    "issuedAtMs": "1",
+    "expiresAtMs": "1",
+    "signerDeviceId": "x",
+    "signature": "AQID"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "requestId": "start-grant-2",
+  "targetNode": "blackview",
+  "startGrantEnd": {
+    "projectId": "github.com/acme/shop"
+  }
+}

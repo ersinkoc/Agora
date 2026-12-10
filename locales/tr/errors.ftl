@@ -104,6 +104,23 @@ agent-option_invalid = { $kind } başlatılmadı: "{ $option }" başlatma seçen
 agent-setting_unknown = { $kind } başlatılmadı: bu makinede "{ $setting }" adlı bir ayarı yok.
 agent-setting_invalid = { $kind } başlatılmadı: "{ $setting }" için seçilen değer kabul ettiği değerlerden biri değil.
 agent-option_unconfirmed = { $kind } için { $option } seçeneği ajanın sormadan çalışmasını sağlar ve bu istek bunun için onayınızı taşımıyordu.
+agent-start_not_granted = Hiçbir şey başlatılmadı: bu makinenin ajanların ajan başlatma izni bunu kapsamıyor{ $reason ->
+        [who] {" "}(bu ajan, ajan başlatabileceklerden biri değil).
+        [kind] {" "}(bu ajan türü izinde yok).
+        [folder] {" "}(bu klasör izinde yok).
+       *[ended] {" "}(izin sona erdi).
+    }
+agent-start_policy = Hiçbir şey başlatılmadı: bu makine sormadan çalışan ajanlar için { $policy } olarak ayarlı ve bir ajanın başlatması bunu değiştiremez.
+agent-start_quota = Henüz hiçbir şey başlatılmadı: { $limit ->
+        [plan] bu türün planı, iznin pencereden verdiği payı kullandı.
+        [plan_unknown] bu türün planında ne kaldığı 10 dakikadır bilinmiyor.
+        [machine] bu makine iznin verdiği kadar ajanı zaten çalıştırıyor.
+        [project_hour] ajanlar bu proje için son bir saatte iznin verdiği kadar ajanı zaten başlattı.
+       *[rate] bu ajan 10 saniyeden kısa süre önce bir ajan başlattı.
+    }{ $retry_in_s ->
+        [unknown] {""}
+       *[other] {" "}{ $retry_in_s } sn sonra açılır.
+    }
 agent-running = { $agent_id } hâlâ çalışıyor. Önce durdurun.
 node-online = { $node_id } bağlı. Yalnızca çevrimdışı bir makine unutulabilir.
 agent-not_interrupted = { $agent_id } yarıda kalmadı ya da artık devam ettirilmek üzere sunulmuyor.

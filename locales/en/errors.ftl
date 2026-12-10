@@ -103,6 +103,23 @@ agent-option_invalid = { $kind } was not started: the launch option "{ $option }
 agent-setting_unknown = { $kind } was not started: it has no setting "{ $setting }" on this machine.
 agent-setting_invalid = { $kind } was not started: the value chosen for "{ $setting }" is not one it takes.
 agent-option_unconfirmed = Option { $option } of { $kind } lets the agent act without asking, and this request did not carry your confirmation for that.
+agent-start_not_granted = Nothing was started: this machine's permission for agents to start agents does not cover it{ $reason ->
+        [who] {" "}(this agent is not one it lets start agents).
+        [kind] {" "}(that kind of agent is not in it).
+        [folder] {" "}(that folder is not in it).
+       *[ended] {" "}(it has ended).
+    }
+agent-start_policy = Nothing was started: this machine is set to { $policy } for agents that act without asking, and a start by an agent cannot change that.
+agent-start_quota = Nothing was started yet: { $limit ->
+        [plan] that kind's plan has used the share of its window the permission allows.
+        [plan_unknown] how much of that kind's plan is left has not been known for 10 minutes.
+        [machine] this machine already runs as many agents as the permission allows.
+        [project_hour] agents already started as many agents for this project in the last hour as the permission allows.
+       *[rate] this agent started an agent less than 10 seconds ago.
+    }{ $retry_in_s ->
+        [unknown] {""}
+       *[other] {" "}It frees in { $retry_in_s } s.
+    }
 agent-running = { $agent_id } is still running. Stop it first.
 node-online = { $node_id } is connected. Only a machine that is offline can be forgotten.
 agent-not_interrupted = { $agent_id } was not interrupted, or it is no longer offered to resume.

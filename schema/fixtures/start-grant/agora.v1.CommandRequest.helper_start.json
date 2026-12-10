@@ -1,0 +1,14 @@
+{
+  "requestId": "helper-9",
+  "helperStart": {
+    "startId": "AAECAwQFBgcICQoLDA0ODw==",
+    "targetNode": "blackview",
+    "kind": "codex",
+    "folder": "/home/me/shop",
+    "prompt": "Run the tests and report.",
+    "fromAgent": "agent-4",
+    "fromRunId": "EBESExQVFhcYGRobHB0eHw==",
+    "fromAgentKind": "claude-code",
+    "fromProjectId": "github.com/acme/shop"
+  }
+}

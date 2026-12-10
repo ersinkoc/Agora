@@ -3377,6 +3377,7 @@ fn run_local_on(
                     grants: g.list(now),
                     // ADR-0119: no remote grants until its step 2.
                     remote_grants: Vec::new(),
+                    start_grants: Vec::new(),
                 })));
             }
             Some(command_request::Command::GrantRevoke(r)) => {

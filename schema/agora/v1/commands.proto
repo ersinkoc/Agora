@@ -257,6 +257,13 @@ message CommandRequest {
     // session. `AgentSelfUpdate` is signed by the owner's device over `agent-self-update-v1` (`agora_protocol::agent_self_update`).
     AgentSelfUpdatePlan agent_self_update_plan = 204;
     AgentSelfUpdate agent_self_update = 205;
+    // ADR-0170 (t-5861): a machine's start grant, by which agents start agents there without a card. Sent only to a node with the
+    // capability `agent.start_grant.v1`, relayed by the hub only from the unscoped owner's session. `StartGrantSet` carries the grant
+    // the owner's device signed over `agora-start-grant-v1` (`agora_protocol::start_grant`); the node checks it against its own trusted
+    // owner devices. `StartGrantEnd` and `StartedAgentsStop` only narrow and are not signed.
+    StartGrantSet start_grant_set = 206;
+    StartGrantEnd start_grant_end = 207;
+    StartedAgentsStop started_agents_stop = 208;
   }
 }
 
@@ -383,6 +390,7 @@ message CommandOk {
     ClipboardResult clipboard = 94; // ADR-0164.
     AgentSelfUpdatePlanResult agent_self_update_plan = 95; // ADR-0166.
     AgentSelfUpdateStarted agent_self_update_started = 96; // ADR-0166.
+    StartGrantInfo start_grant = 97; // ADR-0170: the grant `StartGrantSet` took.
   }
 }
 
@@ -644,6 +652,64 @@ message RemoteGrant {
   uint64 until_ms = 5;
 }
 
+// ADR-0170 decision 3: a machine's start grant. Inside it, an agent of the project (`who`) starts an agent of a listed kind in a listed
+// folder on this machine with no card, within the limits; a start it does not cover is refused (`agent.start_not_granted`), never
+// turned into a card. Signed by one of the owner's devices over `agora-start-grant-v1` (docs/specs/protocol.md "The start grant"). The
+// node keeps it (one per project) and checks the owner's signature again before each start.
+message StartGrant {
+  // The machine that keeps it: the node that receives it must be this one.
+  string node_id = 1;
+  string project_id = 2;
+  // 32 lowercase hex characters, fresh for each grant.
+  string grant_id = 3;
+  // `any` (every agent of the project) and/or `leader` (the project's bound leader run): at least one, sorted, without repeats.
+  repeated string who = 4;
+  // The kinds it lets start, sorted, without repeats: the kinds installed on the machine when the owner signed, unless the owner chose
+  // fewer. A kind installed later is not covered.
+  repeated string kinds = 5;
+  // The folders it lets start in (a folder and every folder below it), full paths on this machine, sorted by their bytes.
+  repeated string folders = 6;
+  // Start the kind with its option that skips permissions (ADR-0059), where it has one and the machine's policy allows it.
+  bool skip_permissions = 7;
+  // At most this many agents running on the machine at once, every agent counted (1..64; 6 by default).
+  uint32 max_running = 8;
+  // At most this many starts under the grant in one hour for the project (1..360; 20 by default).
+  uint32 starts_per_hour = 9;
+  // A start waits while the plan of the kind's route is at or past this share of its window (1..100; 80 by default).
+  uint32 quota_percent = 10;
+  uint64 issued_at_ms = 11;
+  // At most 30 days after `issued_at_ms` (7 by default).
+  uint64 expires_at_ms = 12;
+  string signer_device_id = 13;
+  // ES256 over the signed bytes, 64 bytes (r || s).
+  bytes signature = 14;
+}
+
+// ADR-0170: the owner sets a machine's start grant for a project; it replaces the one in force there for that project.
+message StartGrantSet {
+  StartGrant grant = 1;
+}
+
+// ADR-0170: the owner ends the project's start grant on this machine. The agents it started keep running.
+message StartGrantEnd {
+  string project_id = 1;
+}
+
+// ADR-0170 decision 6: "Stop the agents started by agents": stops every agent a start grant started on this machine for the project,
+// and the agents they started.
+message StartedAgentsStop {
+  string project_id = 1;
+}
+
+// ADR-0170: a start grant as the node keeps it, and what it has used.
+message StartGrantInfo {
+  StartGrant grant = 1;
+  // Agents it started that run now.
+  uint32 running = 2;
+  // Starts under it in the last hour.
+  uint32 starts_this_hour = 3;
+}
+
 // ADR-0119 decision 1: node -> hub -> target. An agent of the sending node asks another machine to start a helper.
 message HelperStart {
   // 16 random bytes the asking node chose; names this start in the result and a release.
@@ -670,6 +736,10 @@ message HelperStart {
   bytes root_run_id = 15;
   // The asking agent's kind, for the card ("Claude Code on mac wants to start ..."): the asking node's word.
   string from_agent_kind = 16;
+  // ADR-0170: the project of the asking agent, the asking node's word (its own record of the agent; the hub carries it unchanged). A
+  // target with a start grant for that project checks `any` against it. It is not a boundary against a hostile hub: the grant's
+  // owner-signed folders, kinds, limits and end are (docs/security/threat-model.md).
+  string from_project_id = 17;
 }
 
 // ADR-0119 decision 5: the target raised its card (or found a grant that covers the start). `granted` with `grant_id`: no card; the
@@ -733,6 +803,8 @@ message GrantListResult {
   repeated GrantInfo grants = 1;
   // ADR-0119: the node's standing grants for starts from other machines.
   repeated RemoteGrantInfo remote_grants = 2;
+  // ADR-0170: the node's start grants, one per project at most (capability `agent.start_grant.v1`).
+  repeated StartGrantInfo start_grants = 3;
 }
 
 message MeshPost {

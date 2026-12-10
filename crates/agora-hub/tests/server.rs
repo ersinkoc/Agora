@@ -86,6 +86,7 @@ fn online(node: &str) -> Body {
 fn agent(node: &str, id: &str) -> Body {
     Body::AgentStarted(v1::AgentStarted {
         first_run_id: Vec::new(),
+        start_grant_id: String::new(),
         account_id: String::new(),
         confinement: String::new(),
         confinement_on_restart: String::new(),
@@ -2524,6 +2525,7 @@ impl ClientAuth for Scoped {
 fn started(id: &str, project: &str) -> Body {
     Body::AgentStarted(v1::AgentStarted {
         first_run_id: Vec::new(),
+        start_grant_id: String::new(),
         account_id: String::new(),
         confinement: String::new(),
         confinement_on_restart: String::new(),
@@ -3089,6 +3091,7 @@ async fn a_member_gives_sees_and_ends_only_the_grants_of_its_own_projects() {
                 grant_id: "r-1".into(),
                 ..Default::default()
             }],
+            start_grants: Vec::new(),
         })
     };
     let r = answered(
