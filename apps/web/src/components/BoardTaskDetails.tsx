@@ -157,6 +157,7 @@ function TaskEditor({ board, task, detail, onDone, onCancel, edit }: {
 const HISTORY_KINDS = [
   'unknown', 'created', 'edited', 'claimed', 'dispatched', 'handed-off', 'released',
   'completed', 'accepted', 'returned', 'archived', 'restored', 'taken-back', 'dispatch-failed', 'checkpoint', 'transferred',
+  'staged', 'reopened',
 ] as const;
 
 function History({ entries, nameOf }: {
