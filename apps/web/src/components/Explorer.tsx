@@ -285,10 +285,10 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
             <span className="min-w-0 shrink truncate text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>
           ) : (
             <>
-              <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden" data-agent-model-line>
-                <span className="max-w-[70%] shrink-0 truncate">{visible(plain(a.model ?? '', 48)) || kindWords(agentKind(a))}</span>
+              <span className="@container flex min-w-0 flex-1 items-center gap-1 overflow-hidden" data-agent-model-line>
+                <span className="min-w-0 truncate">{visible(plain(a.model ?? '', 48)) || kindWords(agentKind(a))}</span>
                 {visible(plain(a.model ?? '', 48)) && visible(plain(a.effort ?? '', 24)) && (
-                  <span className="hidden min-w-0 shrink truncate text-muted @[11rem]:inline" data-agent-effort>· {visible(plain(a.effort ?? '', 24))}</span>
+                  <span className="hidden flex-none whitespace-nowrap text-muted @[7.5rem]:inline" data-agent-effort>· {visible(plain(a.effort ?? '', 24))}</span>
                 )}
               </span>
               <span className="hidden flex-none items-center @[13rem]:inline-flex">
