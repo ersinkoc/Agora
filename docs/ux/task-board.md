@@ -203,9 +203,7 @@ not show it. A role is matched on the agent's first run, never on its name alone
 description. A role grants nothing. If the window misses a change to the team, the tab says so and asks for a reload rather than
 showing a guess.
 
-Only the owner changes the team, from the same tab. **Choose leader** (or **Change leader**) lists the project's running agents on a
-connected machine; nothing is sent until an agent is chosen and **Make leader** is pressed, and the confirmation says that the old leader
-keeps no role. **Give a role** does the same for the other four roles, for an agent without one. A member's **⋯** opens its changes in
+Only the owner changes the team, from the same tab. **Choose leader** (or **Change leader**) lists eligible running agents of the project first, then other running/ended agents dimmed with a one-line reason (another project, offline machine, ended, started before roles, or plain terminal) and a **Start one here** action for other-project agents that opens the role start flow on that agent's machine and kind; nothing is sent until an eligible agent is chosen and **Make leader** is pressed, and the confirmation says that the old leader keeps no role. **Give a role** does the same for the other four roles, for an agent without one. A member's **⋯** opens its changes in
 place: another role, **Remove role** (**Remove as leader**), and, when its agent runs again, **Give the role to its current run**. Each
 change goes to the board's writer at the team version the window holds; if someone changed the team first, the writer refuses and the
 tab says to look again.

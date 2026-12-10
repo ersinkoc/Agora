@@ -10,12 +10,43 @@ import { runBytes, runHex, WIRE_ROLE, type TeamIdentity, type TeamRoleName, type
 /** An agent the owner can give a role to now: running, on a connected machine, in the project, and its first run known. */
 export interface TeamCandidate { agent: AgentTileModel; identity: TeamIdentity; run: string }
 
+export type IneligibleReason =
+  | { key: 'team-reason-other-project'; project: string }
+  | { key: 'team-reason-other-machine'; machine: string }
+  | { key: 'team-reason-offline' }
+  | { key: 'team-reason-ended' }
+  | { key: 'team-reason-no-first-run' }
+  | { key: 'team-reason-terminal' };
+
+export interface IneligibleCandidate { agent: AgentTileModel; reason: IneligibleReason }
+
 export function candidateOf(agent: AgentTileModel): TeamCandidate | undefined {
   const node = agent.machineId;
   const run = agent.closed ? undefined : runHex(agent.runId);
   const slash = agent.id.indexOf('/');
   if (!node || !run || !agent.firstRunId || slash <= 0 || agent.id.slice(0, slash) !== node) return undefined;
   return { agent, identity: { node, agent: agent.id.slice(slash + 1), firstRun: agent.firstRunId }, run };
+}
+
+/** Why an agent cannot be chosen for this board's team, or undefined when eligible. */
+export function ineligibleReason(
+  agent: AgentTileModel,
+  board: { projectId: string; writer?: { id: string } },
+  online: ReadonlySet<string>,
+  projectNames?: ReadonlyMap<string, string>,
+): IneligibleReason | undefined {
+  if (agent.closed) return { key: 'team-reason-ended' };
+  if (!agent.kind || agent.kind === 'shell') return { key: 'team-reason-terminal' };
+  if (!agent.machineId || !online.has(agent.machineId)) return { key: 'team-reason-offline' };
+  if (agent.projectId !== board.projectId) {
+    const project = agent.project || (agent.projectId ? projectNames?.get(agent.projectId) : undefined) || agent.projectId || '—';
+    return { key: 'team-reason-other-project', project };
+  }
+  if (board.writer && agent.machineId !== board.writer.id) {
+    return { key: 'team-reason-other-machine', machine: agent.machine || agent.machineId };
+  }
+  if (!candidateOf(agent)) return { key: 'team-reason-no-first-run' };
+  return undefined;
 }
 
 /**
@@ -27,6 +58,19 @@ export function teamCandidates(agents: readonly AgentTileModel[], board: { proje
     if (a.projectId !== board.projectId || !a.kind || a.kind === 'shell' || (board.writer && a.machineId !== board.writer.id)) return [];
     const c = candidateOf(a);
     return c && online.has(c.identity.node) ? [c] : [];
+  });
+}
+
+/** Agents that cannot take a role in this board's team, each with its one-line reason. */
+export function teamIneligible(
+  agents: readonly AgentTileModel[],
+  board: { projectId: string; writer?: { id: string } },
+  online: ReadonlySet<string>,
+  projectNames?: ReadonlyMap<string, string>,
+): IneligibleCandidate[] {
+  return agents.flatMap((agent) => {
+    const reason = ineligibleReason(agent, board, online, projectNames);
+    return reason ? [{ agent, reason }] : [];
   });
 }
 
@@ -69,8 +113,9 @@ export function teamRefusal(error: unknown): string {
   // The spec words it `team_version`; the message's own field is `expected_team_version` (team.proto): either is a changed team.
   if (code === 'protocol.invalid_message' && (params?.field === 'team_version' || params?.field === 'expected_team_version')) return 'team-refused-changed';
   if (code === 'protocol.invalid_message' && (params?.field === 'expected_run_id' || params?.field === 'expected_bound_run_id')) return 'team-refused-run';
-  // `agent`: the writer does not know the agent, or it is in another project; `first_run_id`: its node never vouched for that identity.
-  if (code === 'protocol.invalid_message' && ['agent', 'node_id', 'agent_id', 'first_run_id'].includes(params?.field ?? '')) return 'team-refused-agent';
+  // `agent`: not running in this project; `node_id`/`agent_id`/`first_run_id`: its node never vouched for that identity.
+  if (code === 'protocol.invalid_message' && params?.field === 'agent') return 'team-refused-agent-not-in-project';
+  if (code === 'protocol.invalid_message' && ['node_id', 'agent_id', 'first_run_id'].includes(params?.field ?? '')) return 'team-refused-agent';
   if (code === 'protocol.invalid_message' && params?.field === 'change') return 'team-refused-unchanged';
   if (code === 'team.joining') return 'team-refused-joining';
   // `project_id`: the machine does not keep this project's team: the project is not one of its, or its board became the hub's to

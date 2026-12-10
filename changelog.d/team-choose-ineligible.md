@@ -1,0 +1,1 @@
+- Team's Choose leader and Give a role dialogs now list every running agent, showing ineligible ones dimmed with a one-line reason and a "Start one here" action for agents in another project.

@@ -113,4 +113,26 @@ describe('ADR-0155 the owner changes the team', () => {
     expect(button('Choose leader')).toBeUndefined();
     expect(button('Give a role')).toBeUndefined();
   });
+
+  it('lists ineligible agents dimmed with their reason and a Start one here button for other-project agents', async () => {
+    const mixed: AgentTileModel[] = [
+      agent('agent-5', 5, 15),
+      { ...agent('agent-other', 6, 16), projectId: 'other', project: 'other-repo', kind: 'codex' },
+      { ...agent('agent-offline', 7, 17), machineId: 'm2', id: 'm2/agent-offline', machine: 'm2' },
+      { ...agent('agent-ended', 8, 18), closed: true },
+      { ...agent('agent-legacy', 9, 19), firstRunId: undefined },
+      { ...agent('agent-term', 10, 20), kind: 'shell' },
+    ];
+    show({ agents: mixed });
+    await click(button('Give a role'));
+    expect(document.querySelectorAll('[data-team-candidate]')).toHaveLength(1);
+    const dimmed = [...document.querySelectorAll('[data-team-ineligible]')];
+    expect(dimmed).toHaveLength(5);
+    const text = dimmed.map((el) => el.textContent).join('\n');
+    expect(text).toContain('Works in other-repo');
+    expect(text).toContain('Its machine is offline');
+    expect(text).toContain('Ended');
+    expect(text).toContain('Started before roles: restart it to give it a role');
+    expect(text).toContain('A plain terminal');
+  });
 });

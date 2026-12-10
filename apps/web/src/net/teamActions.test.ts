@@ -4,7 +4,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { setLanguage, t } from '../i18n';
 import { runHex, TEAM_ROLES, type TeamV } from './team';
-import { candidateOf, teamCandidates, teamRefusal, teamRequest, uint64 } from './teamActions';
+import { candidateOf, ineligibleReason, teamCandidates, teamIneligible, teamRefusal, teamRequest, uint64 } from './teamActions';
 
 const run = (byte: number) => new Uint8Array(16).fill(byte);
 const hex = (byte: number) => runHex(run(byte))!;
@@ -54,12 +54,26 @@ describe('ADR-0155 team commands from the window', () => {
     expect(candidateOf(agent({ id: 'm9/agent-1' }))).toBeUndefined();
   });
 
+  it('gives a one-line reason for every ineligible agent', () => {
+    const online = new Set(['m1']);
+    const board = { projectId: 'p' };
+    const names = new Map([['other-proj', 'Other Project']]);
+    expect(ineligibleReason(agent(), board, online)).toBeUndefined();
+    expect(ineligibleReason(agent({ closed: true }), board, online)).toEqual({ key: 'team-reason-ended' });
+    expect(ineligibleReason(agent({ kind: 'shell' }), board, online)).toEqual({ key: 'team-reason-terminal' });
+    expect(ineligibleReason(agent({ machineId: 'm2', id: 'm2/agent-1' }), board, online)).toEqual({ key: 'team-reason-offline' });
+    expect(ineligibleReason(agent({ projectId: 'other-proj' }), board, online, names)).toEqual({ key: 'team-reason-other-project', project: 'Other Project' });
+    expect(ineligibleReason(agent({ firstRunId: undefined }), board, online)).toEqual({ key: 'team-reason-no-first-run' });
+    expect(ineligibleReason(agent(), { projectId: 'p', writer: { id: 'm2' } }, new Set(['m1', 'm2']))).toEqual({ key: 'team-reason-other-machine', machine: 'm1' });
+    expect(teamIneligible([agent(), agent({ closed: true })], board, online)).toHaveLength(1);
+  });
+
   it('says each refusal of the writer in words, and falls back to its own sentence', () => {
     expect(teamRefusal({ code: 'protocol.invalid_message', params: { field: 'team_version' } })).toBe('team-refused-changed');
     expect(teamRefusal({ code: 'team.joining' })).toBe('team-refused-joining');
     expect(teamRefusal({ code: 'protocol.invalid_message', params: { field: 'project_id' } })).toBe('team-refused-project');
     expect(teamRefusal({ code: 'protocol.invalid_message', params: { field: 'expected_bound_run_id' } })).toBe('team-refused-run');
-    expect(teamRefusal({ code: 'protocol.invalid_message', params: { field: 'agent' } })).toBe('team-refused-agent');
+    expect(teamRefusal({ code: 'protocol.invalid_message', params: { field: 'agent' } })).toBe('team-refused-agent-not-in-project');
     expect(teamRefusal({ code: 'protocol.invalid_message', params: { field: 'first_run_id' } })).toBe('team-refused-agent');
     expect(teamRefusal({ code: 'protocol.invalid_message', params: { field: 'change' } })).toBe('team-refused-unchanged');
     expect(teamRefusal({ code: 'node.offline' })).toBe('team-refused-offline');
@@ -80,7 +94,7 @@ describe('ADR-0155 team commands from the window', () => {
     };
     const fields = new Set(['TeamRoleSet', 'TeamUnbind', 'TeamAgentIdentity'].flatMap(fieldsOf));
     const decided: Record<string, string> = {
-      project_id: 'team-refused-project', expected_team_version: 'team-refused-changed', agent: 'team-refused-agent', node_id: 'team-refused-agent',
+      project_id: 'team-refused-project', expected_team_version: 'team-refused-changed', agent: 'team-refused-agent-not-in-project', node_id: 'team-refused-agent',
       agent_id: 'team-refused-agent', first_run_id: 'team-refused-agent', expected_run_id: 'team-refused-run', expected_bound_run_id: 'team-refused-run',
       change: 'team-refused-unchanged', role: 'team-refused', clear: 'team-refused',
     };

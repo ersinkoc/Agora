@@ -9,7 +9,7 @@ import type { CommandBody } from '../net/live';
 import { publishErrorKey, type SharedItem, type SharedSource } from '../net/share';
 import type { BoardModel } from '../net/view';
 import { TEAM_ROLES, teamBoard, teamKey, teamRows, type TeamGrantV, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
-import { candidateOf, teamCandidates, teamRefusal, teamRequest, type TeamCandidate, type TeamChange } from '../net/teamActions';
+import { candidateOf, teamCandidates, teamIneligible, teamRefusal, teamRequest, type IneligibleCandidate, type TeamCandidate, type TeamChange } from '../net/teamActions';
 import { forgetRoleStart, noteRoleStart, rolePreset, roleStartRows, teamStartChoices, useRoleStarts, type RoleStartRow } from '../net/teamStart';
 import { resetAtText } from '../net/quota';
 import { endGrant, permissionState, type GrantRequest, type PermissionState } from '../net/teamGrant';
@@ -110,8 +110,15 @@ function memberActions(row: TeamRow<AgentTileModel>, act: (change: TeamChange) =
 }
 
 /** Choose an agent (and, for Give a role, the role), then confirm. Only the confirm button sends. */
-function ChooseDialog({ leader, candidates, current, busy, error, endsPermission, onPick, onClose }: {
-  leader: boolean; candidates: readonly TeamCandidate[]; current?: string; busy: boolean; error?: string; endsPermission?: boolean;
+function reasonText(reason: IneligibleCandidate['reason']): string {
+  if (reason.key === 'team-reason-other-project') return t(reason.key, { project: visible(reason.project) });
+  if (reason.key === 'team-reason-other-machine') return t(reason.key, { machine: visible(reason.machine) });
+  return t(reason.key);
+}
+
+function ChooseDialog({ leader, candidates, ineligible = [], current, busy, error, endsPermission, canStartHere, onStartHere, onPick, onClose }: {
+  leader: boolean; candidates: readonly TeamCandidate[]; ineligible?: readonly IneligibleCandidate[]; current?: string; busy: boolean; error?: string; endsPermission?: boolean;
+  canStartHere?: (agent: AgentTileModel) => boolean; onStartHere?: (agent: AgentTileModel) => void;
   onPick: (candidate: TeamCandidate, role: TeamRoleName) => void; onClose: () => void;
 }) {
   const [chosen, setChosen] = useState<string>();
@@ -132,15 +139,37 @@ function ChooseDialog({ leader, candidates, current, busy, error, endsPermission
             {TEAM_ROLES.filter((r) => r !== 'leader').map((r) => <button key={r} type="button" role="radio" aria-checked={r === role} data-team-role={r}
               className={`kit-tag cursor-pointer pointer-coarse:min-h-11 ${r === role ? 'ring-2 ring-accent text-ink' : ''}`} onClick={() => setRole(r)}>{t(`team-role-${r}`)}</button>)}
           </div>}
-          {candidates.length === 0 ? <p className="m-0 text-sm text-muted">{t('team-no-candidates')}</p>
-            : <div role="radiogroup" aria-label={t('team-agent-label')} className="grid max-h-72 gap-1 overflow-auto">
+          {candidates.length === 0 && <p className="m-0 text-sm text-muted">{t('team-no-candidates')}</p>}
+          {(candidates.length > 0 || ineligible.length > 0) && (
+            <div role="radiogroup" aria-label={t('team-agent-label')} className="grid max-h-72 gap-1 overflow-auto">
               {candidates.map((c) => <button key={c.agent.id} type="button" role="radio" aria-checked={c.agent.id === chosen} data-team-candidate={c.agent.id}
                 className={`kit-row min-h-11 w-full text-start ${c.agent.id === chosen ? 'ring-2 ring-inset ring-accent' : ''}`} onClick={() => setChosen(c.agent.id)}>
                 <AgentAvatar accent={c.agent.accent} kind={c.agent.kind ?? ''} size="s" />
                 <span className="kit-row__label" dir="auto">{visible(c.agent.name)}</span>
                 <span className="kit-row__meta" dir="auto">{c.agent.machine}</span>
               </button>)}
-            </div>}
+              {ineligible.length > 0 && <p className="m-0 pt-2 text-caption font-medium text-muted" data-team-ineligible-heading="">{t('team-ineligible-heading')}</p>}
+              {ineligible.map((item) => {
+                const startable = item.reason.key === 'team-reason-other-project' && canStartHere?.(item.agent);
+                return (
+                  <div key={item.agent.id} aria-disabled="true" data-team-ineligible={item.agent.id}
+                    className="kit-row min-h-11 w-full flex-wrap items-center gap-x-2 gap-y-1 opacity-60">
+                    <AgentAvatar accent={item.agent.accent} kind={item.agent.kind ?? ''} size="s" />
+                    <span className="grid min-w-0 flex-1 basis-32">
+                      <span className="kit-row__label" dir="auto">{visible(item.agent.name)}</span>
+                      <span className="truncate text-caption text-muted" dir="auto" data-team-reason="">{reasonText(item.reason)}</span>
+                    </span>
+                    <span className="kit-row__meta" dir="auto">{item.agent.machine}</span>
+                    {startable && (
+                      <Button size="sm" disabled={busy} data-team-start-here={item.agent.id} onClick={() => onStartHere?.(item.agent)}>
+                        {t('team-start-here')}
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {leader && pick && <p className="m-0 text-sm" data-team-confirm="">{current
             ? t('team-leader-confirm-change', { agent: visible(pick.agent.name), old: current })
             : t('team-leader-confirm', { agent: visible(pick.agent.name) })}</p>}
@@ -397,13 +426,19 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const starter = useContext(GiveContext)?.start;
   useRoleStarts();
   const [starting, setStarting] = useState<'choose' | TeamRoleName>();
+  const [startFromAgent, setStartFromAgent] = useState<{ node?: string; kind?: string }>();
   const startChoices = starter ? teamStartChoices(starter.projects, starter.machines, target) : undefined;
   const canStart = !!act && !!startChoices && startChoices.projects.length > 0 && !!rolePreset('developer');
   const started = act ? roleStartRows(target, source?.agents ?? [], source?.online ?? new Set(), held) : [];
   useRenderAt(started.length ? Math.min(...started.map(({ start }) => start.untilMs)) : undefined);
   const startPreset = starting && starting !== 'choose' ? rolePreset(starting) : undefined;
+  const projectNamesMap = new Map((starter?.projects ?? []).map((p) => [p.projectId, p.label]));
   const candidates = act ? teamCandidates(source?.agents ?? [], target, source?.online ?? new Set())
     .filter((c) => ask === 'leader' ? c.agent.id !== leader?.agent?.id || JSON.stringify(c.identity) !== JSON.stringify(leader.member.identity) : !held.has(JSON.stringify(c.identity))) : [];
+  const eligibleIds = new Set(candidates.map((c) => c.agent.id));
+  const ineligible = act && ask ? teamIneligible(source?.agents ?? [], target, source?.online ?? new Set(), projectNamesMap)
+    .filter((item) => !eligibleIds.has(item.agent.id) && (ask === 'leader' ? item.agent.id !== leader?.agent?.id : true)) : [];
+  const canStartHere = (agent: AgentTileModel) => !!(canStart && startChoices && agent.kind && agent.machineId && startChoices.machines.some((m) => m.id === agent.machineId));
   const leaderName = leader ? (leader.agent ? visible(leader.agent.name) : visible(leader.member.identity.agent)) : undefined;
   // `data-team-version`: the team's version this window holds, which a change it sends expects (e2e-team waits for the writer's).
   return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId} data-team-version={team?.version ?? ''}>
@@ -438,15 +473,24 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
       <h3 className="m-0 text-xs font-medium normal-case tracking-normal text-muted">{t('team-role-about')}</h3>
       {TEAM_ROLES.map((role) => <RoleAbout key={role} role={role} />)}
     </section>
-    {act && ask && <ChooseDialog leader={ask === 'leader'} candidates={candidates} current={ask === 'leader' ? leaderName : undefined} busy={busy} error={error}
+    {act && ask && <ChooseDialog leader={ask === 'leader'} candidates={candidates} ineligible={ineligible} current={ask === 'leader' ? leaderName : undefined} busy={busy} error={error}
       endsPermission={ask === 'leader' && permission === 'in-force'}
+      canStartHere={canStartHere}
+      onStartHere={(agent) => {
+        const nextRole: TeamRoleName = ask === 'leader' ? 'leader' : 'developer';
+        setAsk(undefined);
+        setError(undefined);
+        setStartFromAgent({ node: agent.machineId, kind: agent.kind });
+        setStarting(nextRole);
+      }}
       onClose={() => { setAsk(undefined); setError(undefined); }}
       onPick={(c, role) => { void act({ kind: 'role', role, identity: c.identity, run: c.run }); }} />}
     {allowable && allowing && leaderName && <PermissionDialog leader={leaderName} busy={busy} error={error} moveOnQuota={onQuota}
       initial={renewing && grant ? { actions: grant.actions, includeSkipPermissions: grant.includeSkipPermissions } : undefined}
       onClose={() => { setAllowing(false); setError(undefined); }} onConfirm={(c) => { void allow(c); }} />}
-    {canStart && starting === 'choose' && <StartRoleDialog onClose={() => setStarting(undefined)} onPick={setStarting} />}
+    {canStart && starting === 'choose' && <StartRoleDialog onClose={() => { setStarting(undefined); setStartFromAgent(undefined); }} onPick={setStarting} />}
     {canStart && starter && startChoices && startPreset && starting && starting !== 'choose' && <StartAgent projects={startChoices.projects} machines={startChoices.machines}
+      initialNode={startFromAgent?.node} initialKind={startFromAgent?.kind}
       trust={starter.trust} askApproval={starter.askApproval} loadKinds={starter.loadKinds} loadAccounts={starter.loadAccounts} inspect={starter.inspect} list={starter.list}
       ready={startPreset}
       onStart={async (node, info, kind, separate, acceptIdentityChange, launch, first) => {
@@ -454,15 +498,16 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
         if (info.projectId !== board.projectId) return 'team-start-other-project';
         const r = await starter.launch(node, info, kind, separate, acceptIdentityChange, launch);
         // t-606: the agent waits to be signed in from its card, which this window would cover: it closes.
-        if ('failure' in r && r.failure === SIGN_IN_CARD) { setStarting(undefined); return undefined; }
+        if ('failure' in r && r.failure === SIGN_IN_CARD) { setStarting(undefined); setStartFromAgent(undefined); return undefined; }
         if ('failure' in r) return r.failure;
         if (r.agentId) {
           readyStarted(`${node}/${r.agentId}`, startPreset, first);
           noteRoleStart(`${node}/${r.agentId}`, target, starting);
         }
         setStarting(undefined);
+        setStartFromAgent(undefined);
         return undefined;
       }}
-      onClose={() => setStarting(undefined)} />}
+      onClose={() => { setStarting(undefined); setStartFromAgent(undefined); }} />}
   </div>;
 }
