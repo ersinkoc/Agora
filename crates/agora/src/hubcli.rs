@@ -586,6 +586,15 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                     agora_hub::releases::dir_in(&dir),
                     agora_platform::open_read_beneath_no_follow,
                 );
+            // ADR-0019 Amendment C, C1 (t-5509): the hub's own check of the release host (manifest and signature only), unless its
+            // `hub-policy.toml` turns it off; the known releases it finds are offered to the owner's window.
+            tokio::spawn(crate::releasecheck::watch(
+                Arc::clone(&state.hub),
+                dir.clone(),
+                o.release_url
+                    .clone()
+                    .unwrap_or_else(|| crate::update::RELEASE_BASE.to_string()),
+            ));
             watch_remote_names(&dir, &leaf);
             keep_certificates_fresh(&state, &leaf);
             // The hub can pair once it knows the hash of the certificate machines will see; the switch is closed until the owner

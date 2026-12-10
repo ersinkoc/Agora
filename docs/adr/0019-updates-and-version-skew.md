@@ -51,7 +51,8 @@ safer one is taken and marked **(safer choice)**.
    release, and says so in its log and `agora doctor`. Rotation is built after the update path, not before it.
 3. **Where the hub gets releases (Q2).** Only by its owner's command on the hub's machine: `agora hub releases add VERSION [--channel
    preview]` downloads the manifest, its signature and every listed binary from the release URL, checks them as a node would, and stores
-   them; `agora hub releases list | remove VERSION`. The hub never fetches on its own **(safer choice)**. Storage:
+   them; `agora hub releases list | remove VERSION`. The hub never fetches on its own **(safer choice)** (Amendment C, C1, lets it read
+   a newer release's manifest and signature on its own; programs still come only by the owner's command). Storage:
    `<hub>/releases/<version>/{agora-manifest.json, agora-manifest.json.sig, <file>, ...}`, the newest 3 per channel kept (Q5). The hub's
    check is only a fast failure; every node checks again with its own pin.
 4. **An update is always the machine's decision (Q3).** A node applies a release only with one of:
@@ -361,6 +362,19 @@ Build notes (t-5509, agent-227; agent-224 OK'd them 2026-12-10, none changes a d
   a majority of standbys reconnect (seconds); the window says "Agora is restarting" until it resumes.
 - Schema step built (2026-12-10): the messages, field, capabilities and codes above; the hub refuses `ReleaseKeep` and `HubRestart` with
   `protocol.capability_missing` to its unscoped owner until C1 and C3. The machines go after the hub (C3), as accepted.
+- **The hub's config is `<hub>/hub-policy.toml`** (agent-224, 2026-12-10), read at each check: `hub.releases.check = on | off` (default
+  `on`). A file the hub cannot read whole (not a regular file of its own, over 64 KiB) or any line it does not understand turns the check
+  off, and `agora doctor` says so (`hub-policy-problems`): a hub that must not reach the internet may have meant `off`.
+  `hub.releases.fetch` takes only `manual` until C3; `auto` is a line it does not understand.
+- **A known release is also newer than the hub's own version** (C1 and C2). A signature binds a manifest's bytes, not that it is the
+  newest: a release host could serve an older signed manifest as the latest (a replay), which on a hub that keeps no release would
+  otherwise be offered. The check also refuses a version that is not a stable release's before it reaches an address or a path, and a
+  manifest naming another version than the one asked for.
+- **The check never runs right after a start.** The first one is due 6 h after the last (kept in `releases/known/checked-ms`), and never
+  sooner than 10 minutes and a random part of 30 from the start, so a hub restarted in a loop, or started for a short test, does not ask
+  the host; the owner's "Check now" counts from the last check or from the start. `off` means no request at all, the owner's included.
+- C1 and C2 built (t-5509 slice 2a, 2026-12-10): the check, `known/` and `available`. The hub offers no new capability yet:
+  `hub.releases.check.v1` comes with `ReleaseKeep` (slice 2b), so a window shows `available` from then on.
 
 **Threat model (rows to add with the build).**
 - A compromised release host can show a notice only for a manifest the release key signed.

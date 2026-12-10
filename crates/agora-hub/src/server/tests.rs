@@ -4108,6 +4108,52 @@ mod release_list_tests {
         assert_eq!(node(""), Err("protocol.invalid_message".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    fn available(resp: v1::CommandResponse) -> Vec<String> {
+        match resp.result {
+            Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::ReleaseList(l)),
+            })) => l.available.into_iter().map(|r| r.version).collect(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// ADR-0019 Amendment C, C2 (t-5509 slice 2a): the owner's answer names the known releases newer than the hub and every kept one; a
+    /// node's answer never does, and the owner's look wakes no check on a hub that runs none.
+    #[tokio::test]
+    async fn the_owner_sees_the_known_releases_a_node_never_does() {
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        let owner = Access {
+            role: Role::Owner,
+            user: "u".into(),
+            projects: None,
+            session: String::new(),
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "agora-hub-release-available-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        keep(&dir, "0.3.50");
+        let known = crate::releases::known_dir(&dir);
+        // Newer than anything this hub could be, and one older than it (a replay): only the first is offered.
+        keep(&known, "999.0.0");
+        keep(&known, "0.0.1-preview.1");
+        hub.keep_releases_in(dir.clone(), |d, r| std::fs::File::open(d.join(r)));
+        let r = release_command(&hub, &owner, &ask("")).unwrap();
+        assert_eq!(available(r), vec!["999.0.0".to_string()]);
+        // The kept list is unchanged: `known/` is not a kept release.
+        let r = release_command(&hub, &owner, &ask("")).unwrap();
+        assert_eq!(versions(r), Ok(vec!["0.3.50".into()]));
+        assert!(!hub.release_check().ask(u64::MAX), "no check runs here");
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        node_calls::post_for_node(&hub, "n", ask("stable"), &open, tx, false);
+        assert!(available(rx.try_recv().unwrap()).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]

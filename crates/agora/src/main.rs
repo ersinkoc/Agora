@@ -194,6 +194,7 @@ mod pluginkit;
 mod pricefeed;
 mod quotacmd;
 mod quotashow;
+mod releasecheck;
 mod releasescmd;
 mod remotecmd;
 mod reportcmd;
@@ -1044,6 +1045,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("mesh-wake-terminal-any", _) => key!("doctor-mesh-wake-terminal-any"),
         ("notice-left-in-box", _) => key!("doctor-notice-left-in-box"),
         ("policy-problems", _) => key!("doctor-policy-problems"),
+        ("hub-policy-problems", _) => key!("doctor-hub-policy-problems"),
         ("policy-unreadable", _) => key!("doctor-policy-unreadable"),
         ("remote-password-set", _) => key!("doctor-remote-password-set"),
         ("remote-password-missing", _) => key!("doctor-remote-password-missing"),
@@ -1123,6 +1125,8 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
     if frontdoor::load(&h).is_some_and(|m| m.has("standby")) {
         checks.extend(standbyrun::doctor_checks(&standbyrun::standby_dir()));
     }
+    // ADR-0019 Amendment C, C1 (t-5509): a hub policy file the hub does not understand turns its release check off.
+    checks.extend(releasecheck::doctor_checks(&hubcli::hub_dir(o)));
     // ADR-0142 Amendment B: the signed agent list a release brought, and how long it lasts.
     checks.extend(agora_node::doctor::agent_list_checks(
         &h,
@@ -1138,6 +1142,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
                 "manifests"
                 | "devices"
                 | "policy-problems"
+                | "hub-policy-problems"
                 | "cert-node"
                 | "cert-hub"
                 | "holder-old"

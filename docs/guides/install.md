@@ -147,6 +147,9 @@ AppImage named as it is built (`Agora_0.3.61_amd64.AppImage`) or from the instal
   `agora-standby` on a machine that keeps a standby copy. The agents keep running and the restarted local service reconnects to them.
   If you use `agora down` and `agora` with the login service installed, Agora runs outside that service until the next login.
 - `agora doctor` checks everything Agora needs and says what is missing. Start here when something is wrong.
+- **New releases.** Every 6 hours your Agora reads the newest stable release's signed list of files from GitHub and checks its signature
+  (it downloads no program on its own). GitHub sees your Agora's address when it does. To turn this off, put the line
+  `hub.releases.check = off` in `hub-policy.toml` in your Agora's data folder (`~/.agora/hub-lan` for most setups).
 - Closing the browser changes nothing: Agora and your agents keep running.
 
 ## If something goes wrong

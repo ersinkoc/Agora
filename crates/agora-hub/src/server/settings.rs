@@ -266,6 +266,9 @@ pub(crate) fn release_command(
     } else if who.role != crate::users::Role::Owner {
         Err(Error::new(ErrorCode::AuthForbidden).with("action", "release.list"))
     } else {
+        // ADR-0019 Amendment C, C1 ("Check now", t-5509): the owner looking wakes the hub's own check when its last one is older than
+        // 10 minutes; this answer has what is known now, the next one what it found.
+        hub.release_check().ask(now_ms());
         release_list(hub, &l.channel, true)
     };
     Some(match result {
@@ -505,7 +508,13 @@ pub(crate) fn release_list(
             crate::releases::list_for_node(dir, channel, open)
         },
         hub_version: env!("CARGO_PKG_VERSION").to_string(),
-        available: Vec::new(), // ADR-0019 Amendment C (C2): the known releases come with the release check (C1).
+        // ADR-0019 Amendment C, C2 (t-5509): the releases the hub's own check found newer than every kept one, for the owner's window
+        // only (never in a node's answer).
+        available: if any_channel {
+            crate::releases::available(dir, channel, env!("CARGO_PKG_VERSION"), open)
+        } else {
+            Vec::new()
+        },
     }))
 }
 

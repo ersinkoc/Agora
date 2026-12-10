@@ -2757,8 +2757,10 @@ What a node checks and when it applies one: ADR-0019 Amendment A.
 Schema `release.proto`, additive; nothing offers the capabilities yet, so a window without them keeps today's behaviour.
 - `ReleaseListResult.available` (3, `repeated ReleaseEntry`), capability `hub.releases.check.v1`: the releases the hub knows of from its
   own check of the release host (the manifest and its signature verified under the hub's pin, no programs kept) that are newer than
-  every kept one, newest first, the newest per channel. Owner only, as the rest of the answer; never in a node's answer. Empty from a hub
-  without the check.
+  every kept one and than the hub's own version (a replayed older manifest is never offered), newest first, the newest per channel.
+  Owner only, as the rest of the answer; never in a node's answer. Empty from a hub without the check. The owner's `ReleaseList` also
+  starts the hub's check when its last one is older than 10 minutes; that answer has what is known already, a later one what it found.
+  Built (slice 2a): the hub fills it from `<hub>/releases/known/`, but offers `hub.releases.check.v1` only with `ReleaseKeep`.
 - `ReleaseKeep` (CommandRequest 212: `version`) answers `ReleaseKeepResult` (CommandOk 100: the `release` now kept), capability
   `hub.releases.check.v1`: the hub downloads and keeps a known release with the same checks as `agora hub releases add`.
 - `HubRestart` (CommandRequest 213, empty) answers `HubRestartResult` (CommandOk 101: the `version` it restarts into, sent before it

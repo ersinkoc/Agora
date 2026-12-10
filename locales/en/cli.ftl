@@ -335,6 +335,10 @@ doctor-policy-problems = { $detail ->
     [one] One line
    *[other] { $detail } lines
 } of this machine’s policy file could not be understood; until they are fixed, no agent may skip its permission questions.
+doctor-hub-policy-problems = { $detail ->
+    [one] One line
+   *[other] { $detail } lines
+} of hub-policy.toml in your Agora’s folder could not be understood, so it does not check for new releases until they are fixed (hub.releases.check = on | off).
 doctor-policy-unreadable = This machine’s policy file { $detail } exists but cannot be read, so no agent starts on this machine: a line in it may confine them. Let the user Agora runs as read it (or remove it to use the defaults), then restart the local service ("agora node run").
 doctor-show-secret = The file browser and the review screen show secret files (.env files, private keys, ...) in full to everyone who may look at a project (policy: files.show_secret = true).
 doctor-store-alias = `{ $program }` on your PATH is the Microsoft Store app ({ $detail }). Windows runs it outside the agent's terminal, so the terminal's memory and CPU limits do not reach it or the programs it starts, and ending the terminal may leave them running. PowerShell installed from its MSI package is an ordinary program and stays inside.

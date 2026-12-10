@@ -2,7 +2,8 @@
 //! `agora hub releases add` left them (the published manifest, its signature, every binary it lists, and `added-ms`), the newest
 //! [`KEEP_PER_CHANNEL`] of each channel. The owner's command checked each against the release key before keeping it; what is read here
 //! is only shown and handed on: every node checks the manifest under its own pin and each binary against its own copy of the entry,
-//! whatever the hub says. A folder whose manifest does not name its own version and channel is left out.
+//! whatever the hub says. A folder whose manifest does not name its own version and channel is left out. Beside them, `known/` holds the
+//! manifests the hub's own check found (Amendment C, [`KNOWN_DIR`]); its name is not a version, so it is never listed as a kept release.
 
 use std::collections::HashSet;
 use std::io::Read;
@@ -522,6 +523,114 @@ pub fn begin_fetch(
     let file = open(dir, &rel);
     tokio::spawn(send_binary(link, file, t.size, slot, FIRST_CREDIT, IDLE));
     Ok(result)
+}
+
+/// ADR-0019 Amendment C, C1 (t-5509): the releases the hub knows of from its own check of the release host, in
+/// `<hub dir>/releases/known/<version>/` (the published manifest and its signature only, verified under the hub's pin; never a program),
+/// the newest of each channel. The name is not a version, so [`kept`] never lists it as a kept release.
+pub const KNOWN_DIR: &str = "known";
+
+/// `<hub dir>/releases/known`.
+pub fn known_dir(dir: &Path) -> PathBuf {
+    dir.join(KNOWN_DIR)
+}
+
+/// Keeps the newest known release of each channel in `known`; the older ones are removed.
+pub fn prune_known(known: &Path) {
+    for channel in ["stable", "preview"] {
+        let of: Vec<String> = kept(known)
+            .into_iter()
+            .filter(|v| channel_of(v) == channel)
+            .collect();
+        for old in of.iter().take(of.len().saturating_sub(1)) {
+            let _ = std::fs::remove_dir_all(known.join(old));
+        }
+    }
+}
+
+/// ADR-0019 Amendment C, C2: `ReleaseListResult.available`, the known releases newer than every release kept of their channel and newer
+/// than `hub_version` (the hub's own), newest first, one per channel, of `channel` (`""`: every channel); their files opened with `open`
+/// as the kept ones are. The second bound is the replay guard: a signature binds the manifest's bytes, not that it is the newest, so a
+/// release host could serve an older signed manifest as the latest; on a hub that keeps none it would otherwise be offered.
+pub fn available(
+    dir: &Path,
+    channel: &str,
+    hub_version: &str,
+    open: Opener,
+) -> Vec<v1::ReleaseEntry> {
+    let kept_now = kept(dir);
+    let known = known_dir(dir);
+    let mut out: Vec<v1::ReleaseEntry> = Vec::new();
+    for v in kept(&known).iter().rev() {
+        let of = channel_of(v);
+        if !(channel.is_empty() || of == channel) || out.iter().any(|e| e.channel == of) {
+            continue;
+        }
+        let newer = agora_protocol::release::newer(v, hub_version)
+            && kept_now
+                .iter()
+                .filter(|k| channel_of(k) == of)
+                .all(|k| order(v, k) == std::cmp::Ordering::Greater);
+        if newer {
+            out.extend(entry(&known, v, open));
+        }
+    }
+    out
+}
+
+/// ADR-0019 Amendment C, C1: how often the owner's `ReleaseList` may start a check of its own ("Check now"): at most once in 10 minutes.
+pub const REFRESH_AFTER_MS: u64 = 10 * 60 * 1000;
+
+/// ADR-0019 Amendment C, C1: the hub's own check of the release host, as the hub sees it. The check runs in the hub's command
+/// (`agora hub run`), which turns this on when it starts it; the owner's `ReleaseList` wakes it when the last check (or the last ask)
+/// is older than [`REFRESH_AFTER_MS`].
+#[derive(Default)]
+pub struct Check {
+    on: std::sync::atomic::AtomicBool,
+    /// When the last check ended, or the last ask woke it (milliseconds); 0: never.
+    last_ms: std::sync::atomic::AtomicU64,
+    wake: tokio::sync::Notify,
+}
+
+impl Check {
+    /// The hub's command runs a check (until then [`Check::ask`] wakes nothing).
+    pub fn enable(&self) {
+        self.on.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// What the checker waits on, beside its own schedule.
+    pub fn woken(&self) -> &tokio::sync::Notify {
+        &self.wake
+    }
+
+    /// A check ended at `at_ms`.
+    pub fn checked(&self, at_ms: u64) {
+        self.last_ms
+            .store(at_ms, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The owner looked at the releases at `now_ms`: wakes the check when it runs and its last check or ask is older than
+    /// [`REFRESH_AFTER_MS`]. Whether it did.
+    pub fn ask(&self, now_ms: u64) -> bool {
+        use std::sync::atomic::Ordering;
+        if !self.on.load(Ordering::Relaxed) {
+            return false;
+        }
+        let last = self.last_ms.load(Ordering::Relaxed);
+        if last != 0 && now_ms.saturating_sub(last) < REFRESH_AFTER_MS {
+            return false;
+        }
+        // One ask per window, however many windows look at once.
+        if self
+            .last_ms
+            .compare_exchange(last, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+        {
+            return false;
+        }
+        self.wake.notify_one();
+        true
+    }
 }
 
 #[cfg(test)]
@@ -1255,5 +1364,72 @@ mod tests {
         );
         drop(slots);
         assert!(f.begin("one-more").is_ok());
+    }
+
+    /// ADR-0019 Amendment C, C2 (t-5509): `available` is the known release newer than every one kept of its channel, one per channel,
+    /// read from `known/` only; an older or equal known one, and anything in `known/` that is not a release folder, is left out.
+    #[test]
+    fn available_is_the_known_release_newer_than_every_kept_one() {
+        let dir = temp("releases-available");
+        for v in ["0.3.64", "0.3.65"] {
+            keep(&dir, v, &manifest(v, "stable"));
+        }
+        let known = known_dir(&dir);
+        assert!(available(&dir, "", "0.3.60", PLAIN).is_empty());
+        for v in ["0.3.66", "0.3.67-preview.1"] {
+            keep(&known, v, &manifest(v, channel_of(v)));
+        }
+        // Never listed as a kept release.
+        assert_eq!(kept(&dir), vec!["0.3.64".to_string(), "0.3.65".into()]);
+        let versions = |c: &str| -> Vec<String> {
+            available(&dir, c, "0.3.60", PLAIN)
+                .into_iter()
+                .map(|e| e.version)
+                .collect()
+        };
+        assert_eq!(versions(""), vec!["0.3.67-preview.1", "0.3.66"]);
+        assert_eq!(versions("stable"), vec!["0.3.66"]);
+        // Kept now (the owner updated): no longer available.
+        keep(&dir, "0.3.66", &manifest("0.3.66", "stable"));
+        assert_eq!(versions("stable"), Vec::<String>::new());
+        // A known release older than a kept one is not offered either.
+        std::fs::remove_dir_all(known.join("0.3.66")).unwrap();
+        keep(&known, "0.3.63", &manifest("0.3.63", "stable"));
+        assert_eq!(versions("stable"), Vec::<String>::new());
+        // Pruning keeps the newest known of each channel.
+        keep(&known, "0.3.70", &manifest("0.3.70", "stable"));
+        prune_known(&known);
+        assert_eq!(
+            kept(&known),
+            vec!["0.3.67-preview.1".to_string(), "0.3.70".into()]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The replay guard: on a hub that keeps no release, a known one not newer than the hub's own version (an older signed manifest a
+    /// release host served as the latest) is not offered.
+    #[test]
+    fn available_is_never_older_than_the_hub_even_when_nothing_is_kept() {
+        let dir = temp("releases-available-replay");
+        let known = known_dir(&dir);
+        keep(&known, "0.3.60", &manifest("0.3.60", "stable"));
+        assert!(available(&dir, "", "0.3.60", PLAIN).is_empty());
+        assert!(available(&dir, "", "0.3.61", PLAIN).is_empty());
+        assert_eq!(available(&dir, "", "0.3.59", PLAIN).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0019 Amendment C, C1 ("Check now"): the owner's look wakes the check only while it runs, and at most once in 10 minutes.
+    #[test]
+    fn the_owners_look_wakes_the_check_at_most_every_ten_minutes() {
+        let check = Check::default();
+        assert!(!check.ask(1_000), "nothing runs a check yet");
+        check.enable();
+        assert!(check.ask(1_000));
+        assert!(!check.ask(1_000 + REFRESH_AFTER_MS - 1));
+        assert!(check.ask(1_000 + REFRESH_AFTER_MS));
+        check.checked(5 * REFRESH_AFTER_MS);
+        assert!(!check.ask(5 * REFRESH_AFTER_MS + 1));
+        assert!(check.ask(6 * REFRESH_AFTER_MS));
     }
 }

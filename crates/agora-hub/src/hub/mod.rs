@@ -374,6 +374,8 @@ pub struct Hub {
     releases: std::sync::OnceLock<(std::path::PathBuf, crate::releases::Opener)>,
     /// ADR-0019 Amendment A (t-601): the nodes streaming a release binary now (`ReleaseFetch`).
     release_fetches: Arc<crate::releases::Fetching>,
+    /// ADR-0019 Amendment C, C1 (t-5509): the hub's own check of the release host, woken by the owner's `ReleaseList`.
+    release_check: crate::releases::Check,
     inner: Mutex<Inner>,
 }
 
@@ -654,6 +656,7 @@ impl Hub {
             opening: Arc::new(crate::opening::OpeningGate::default()),
             router,
             releases: std::sync::OnceLock::new(),
+            release_check: crate::releases::Check::default(),
             local_node: std::sync::OnceLock::new(),
             record_facts: std::sync::OnceLock::new(),
             superseded: Mutex::new(None),
@@ -916,6 +919,11 @@ impl Hub {
     /// The nodes streaming a release binary now.
     pub fn release_fetches(&self) -> &Arc<crate::releases::Fetching> {
         &self.release_fetches
+    }
+
+    /// ADR-0019 Amendment C, C1 (t-5509): the hub's own check of the release host (off until the hub's command starts it).
+    pub fn release_check(&self) -> &crate::releases::Check {
+        &self.release_check
     }
 
     /// K16: the count of connections still opening, per address.

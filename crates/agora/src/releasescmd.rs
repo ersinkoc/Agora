@@ -1,5 +1,6 @@
 //! `agora hub releases add VERSION | list | remove VERSION` (ADR-0019 Amendment A decision 3, t-601): the releases this hub keeps, so
-//! its nodes can update from it. Only by its owner on the hub's machine; the hub never fetches on its own. `add` downloads the release's
+//! its nodes can update from it. Only by its owner on the hub's machine; the hub never fetches a program on its own (its own check,
+//! `crate::releasecheck`, reads a newer release's manifest and signature only, ADR-0019 Amendment C). `add` downloads the release's
 //! manifest and its signature, checks them as a node will (`agora_node::release`, under `<hub dir>/release-key` or the release key this
 //! program carries), downloads every binary the manifest lists and checks each against its entry, and keeps them in
 //! `<hub dir>/releases/<version>/`, the newest three of each channel. The hub's check is a convenience only: every node checks the
