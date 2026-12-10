@@ -124,6 +124,29 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         }
         // ADR-0166: a plan is the node's own (it reads the program's version); a run arrives here only after its signature was verified
         // where the hub's command entered (`grants::agent_self_update_action`), or from the local socket, which is the owner.
+        // ADR-0171: a routed new folder or clone arrives here only after its signature was verified where the hub's command entered
+        // (`grants::folder_action`), or from the local socket, which is the owner.
+        Cmd::FolderCreate(_) | Cmd::RepoClone(_) | Cmd::RepoCloneCancel(_) => {
+            let missing = || {
+                capability_missing(if matches!(cmd, Cmd::FolderCreate(_)) {
+                    crate::clones::FOLDER_CAPABILITY
+                } else {
+                    crate::clones::CLONE_CAPABILITY
+                })
+            };
+            let clones = ctx.clones.as_ref().ok_or_else(missing)?;
+            Ok(v1::CommandOk {
+                result: Some(match cmd {
+                    Cmd::FolderCreate(f) => Ok_::FolderCreate(clones.folder_create(f)?),
+                    Cmd::RepoClone(r) => Ok_::RepoCloneStarted(clones.start(r)?),
+                    Cmd::RepoCloneCancel(c) => {
+                        clones.cancel(c)?;
+                        Ok_::Empty(v1::Empty {})
+                    }
+                    _ => return Err(missing()),
+                }),
+            })
+        }
         Cmd::AgentSelfUpdatePlan(_) | Cmd::AgentSelfUpdate(_) => {
             let updates = ctx
                 .self_updates

@@ -410,6 +410,9 @@ impl Grants {
                 (Place::Folder(&a.path), Some(a.project_id.as_str()))
             }
             Cmd::AgentResume(a) => (Place::Agent(&a.agent_id), None),
+            // ADR-0171: a new folder or a clone goes into a folder of one of the device's projects.
+            Cmd::FolderCreate(f) => (Place::Folder(&f.parent), None),
+            Cmd::RepoClone(r) => (Place::Folder(&r.parent), None),
             _ => return false,
         };
         let Some(project) = place_of(place) else {
@@ -625,6 +628,82 @@ impl Grants {
         // ADR-0154: so does an earlier conversation (its list is the owner's alone).
         if !session.is_empty() && !owners() {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "sessions"));
+        }
+        // Checked after the signature, so only a device this node trusts learns whether a folder lies in its projects.
+        if self.limits.is_limited(&a.device_id) && !self.limited_directory_allowed(&a.device_id, c)
+        {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "directory"));
+        }
+        self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
+            .map_err(|_| bad())?;
+        self.approvals.renew_use(&a.device_id);
+        Ok(())
+    }
+
+    /// ADR-0171: checks a `FolderCreate` or `RepoClone` the hub routed here: a device this node trusts signed exactly it
+    /// (`folder-create-v1`: this node, the parent and the name; `repo-clone-v1`: this node, the address as sent, the parent, the name,
+    /// the branch and the submodule choice; then the nonce and the expiry), at most five minutes ahead, with a nonce never used (the
+    /// directory actions' cache). A device limited to some projects may act only inside a folder of one of them, judged by the node's own
+    /// records as for a directory action. A grant never stands in for the signature. Other commands pass.
+    pub fn folder_action(&self, c: &Cmd, now: u64) -> Result<(), Error> {
+        let (auth, msg) = match c {
+            Cmd::FolderCreate(f) => (
+                f.authorization.as_ref(),
+                agora_protocol::repo_clone::folder_create_message(
+                    &self.node_id,
+                    &f.parent,
+                    &f.name,
+                    f.authorization.as_ref().map_or("", |a| a.nonce.as_str()),
+                    f.authorization.as_ref().map_or(0, |a| a.expires_at_ms),
+                ),
+            ),
+            Cmd::RepoClone(r) => (
+                r.authorization.as_ref(),
+                agora_protocol::repo_clone::repo_clone_message(
+                    &agora_protocol::repo_clone::CloneRequest {
+                        node_id: &self.node_id,
+                        address: &r.address,
+                        parent: &r.parent,
+                        name: &r.name,
+                        branch: &r.branch,
+                        submodules: r.submodules,
+                    },
+                    r.authorization.as_ref().map_or("", |a| a.nonce.as_str()),
+                    r.authorization.as_ref().map_or(0, |a| a.expires_at_ms),
+                ),
+            ),
+            _ => return Ok(()),
+        };
+        let bad =
+            || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "directory");
+        let a = auth.ok_or_else(bad)?;
+        if a.device_id.is_empty()
+            || a.device_id.len() > 4096
+            || a.device_id.contains('\0')
+            || a.nonce.len() != 32
+            || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(bad());
+        }
+        if a.expires_at_ms <= now || a.expires_at_ms > now.saturating_add(5 * 60 * 1000) {
+            self.approvals.trust_generation();
+            return Err(
+                if self
+                    .approvals
+                    .vouches(&a.device_id, &msg, &a.signature)
+                    .is_some()
+                {
+                    Error::new(ErrorCode::ApprovalExpired).with("approval_id", "directory")
+                } else {
+                    bad()
+                },
+            );
+        }
+        if !self
+            .approvals
+            .check_device(&a.device_id, &msg, &a.signature)
+        {
+            return Err(bad());
         }
         // Checked after the signature, so only a device this node trusts learns whether a folder lies in its projects.
         if self.limits.is_limited(&a.device_id) && !self.limited_directory_allowed(&a.device_id, c)

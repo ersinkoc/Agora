@@ -120,6 +120,8 @@ pub struct ControlContext {
     installs: Option<Arc<crate::agent_installs::Installs>>,
     /// ADR-0166: running an agent's own updater. `None`: the two commands are a missing capability.
     self_updates: Option<Arc<crate::self_updates::SelfUpdates>>,
+    /// ADR-0171: new folders and clones from the Start an agent dialog. `None`: the three commands are a missing capability.
+    clones: Option<Arc<crate::clones::Clones>>,
     /// Transcripts of agents without a terminal (ADR-0038).
     pub chat: Arc<crate::chat::ChatBoard>,
     directories: Mutex<crate::directory::Bindings>,
@@ -247,6 +249,7 @@ impl ControlContext {
             github_actions: None,
             installs: None,
             self_updates: None,
+            clones: None,
             seen: Mutex::new(IdempotencyCache::default()),
             settled: Condvar::new(),
             sign_ins: None,
@@ -385,6 +388,13 @@ impl ControlContext {
     #[must_use]
     pub fn with_self_updates(mut self, updates: Arc<crate::self_updates::SelfUpdates>) -> Self {
         self.self_updates = Some(updates);
+        self
+    }
+
+    /// ADR-0171: the node's new folders and clones.
+    #[must_use]
+    pub fn with_clones(mut self, clones: Arc<crate::clones::Clones>) -> Self {
+        self.clones = Some(clones);
         self
     }
 

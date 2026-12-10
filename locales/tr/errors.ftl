@@ -15,6 +15,8 @@ node-policy_denied = { $rule ->
         [registry_off] Bu makinenin politikası ACP kayıt defterinin ajanlarını kapatıyor (`agents.registry`: `off`); { $kind } başlatılmadı.
         [registry_denied] Bu makinenin politikası { $kind } ajanını kapatıyor (`agents.registry.deny`).
         [policy_unreadable] Bu makinenin politika dosyası okunamıyor, bu yüzden { $kind } başlatılmadı: içindeki bir satır onu kısıtlıyor olabilir. agora doctor dosyanın adını söyler.
+        [folder_create_off] Bu makinenin politikası pencereden yeni klasör açılmasına izin vermiyor (`files.folder_create`: `off`).
+        [git_clone_off] Bu makinenin politikası pencereden depo klonlanmasına izin vermiyor (`git.clone`: `off`).
         [worktrees_not_owned] Bu makinenin ajan çalışma alanlarını tuttuğu klasör başka bir kullanıcıya ait; orada çalışma alanı açılmadı.
        *[other] { $node_id } makinesi buna izin vermiyor (kural: { $rule }).
     }
@@ -231,6 +233,7 @@ git-clone_failed = { $detail ->
     [timeout] Klonlama 30 dakikadan uzun sürdü ve durduruldu.
     [cancelled] Klonlama iptal edildi.
     [start] Bu makinede git başlatılamadı.
+    [interrupted] Agora bu makinede durduğunda klonlama yarıda kaldı. O ana kadar klonlanan klasörde duruyor.
    *[other] Klonlama başarısız oldu (çıkış kodu { $exit_code }).
 }
 git-clone_target = { $reason ->

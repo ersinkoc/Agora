@@ -1,0 +1,463 @@
+//! ADR-0171 (t-5890 step 2a): the node makes one new folder, and clones only what it checked, with every other protocol off, no
+//! prompt, its own variables removed, bounded and cleaned progress, a cancel and a time limit, and removes what a failed clone wrote.
+//! git is `agora-fake-agent`'s stand-in (`fake_git`), linked as `git` into a folder of each test's own; never a real git or network.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{mpsc, Arc, Mutex, Once};
+use std::time::Duration;
+
+use agora_node::clones::{Clones, Protected};
+use agora_protocol::v1;
+use agora_protocol::ErrorCode;
+
+/// A variable git must never see (the node's own).
+const AGORA_VAR: &str = "AGORA_CLONE_TEST_TOKEN";
+
+struct Bed {
+    dir: PathBuf,
+    work: PathBuf,
+    clones: Clones,
+    lines: Arc<Mutex<Vec<v1::RepoCloneProgress>>>,
+    finished: mpsc::Receiver<v1::RepoCloneFinished>,
+}
+
+impl Bed {
+    fn mode(&self, mode: &str) {
+        std::fs::write(self.dir.join("bin").join("fake-git-mode.txt"), mode).unwrap();
+    }
+
+    fn args(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("bin").join("fake-git-args.txt"))
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn env(&self) -> String {
+        std::fs::read_to_string(self.dir.join("bin").join("fake-git-env.txt")).unwrap()
+    }
+
+    fn clone(
+        &self,
+        address: &str,
+        name: &str,
+    ) -> Result<v1::RepoCloneStarted, agora_protocol::Error> {
+        self.clones.start(&v1::RepoClone {
+            address: address.into(),
+            parent: self.work.to_string_lossy().into_owned(),
+            name: name.into(),
+            ..Default::default()
+        })
+    }
+
+    fn outcome(&self) -> v1::RepoCloneFinished {
+        self.finished
+            .recv_timeout(Duration::from_secs(30))
+            .expect("an outcome")
+    }
+}
+
+impl Drop for Bed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn bed(limit: Duration) -> Bed {
+    static ONCE: Once = Once::new();
+    // Set once, before any git of this binary starts, and never removed.
+    ONCE.call_once(|| std::env::set_var(AGORA_VAR, "s3cr3t"));
+    static N: AtomicU32 = AtomicU32::new(0);
+    // Beside the fake agent's binary, so the link below is on the same volume and outside /tmp.
+    let base = fake_agent_bin::path_buf()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join(format!(
+        "agora-clones-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    for d in ["bin", "data", "work", "node/worktrees"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    let git = dir
+        .join("bin")
+        .join(format!("git{}", std::env::consts::EXE_SUFFIX));
+    // A hard link, not a copy: a freshly written copy can still be open for writing in another test's fork ("text file busy").
+    if std::fs::hard_link(fake_agent_bin::path_buf(), &git).is_err() {
+        std::fs::copy(fake_agent_bin::path_buf(), &git).unwrap();
+    }
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let (tx, finished) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let seen = Arc::clone(&lines);
+    let git = dir.join("bin").join(git.file_name().unwrap());
+    let clones = Clones::new(
+        "laptop".into(),
+        dir.join("data"),
+        Protected {
+            home: None,
+            node_home: dir.join("node"),
+            worktree_root: dir.join("node").join("worktrees"),
+        },
+        None,
+    )
+    .with_git(Arc::new(move || Some(git.clone())), limit)
+    .with_output(Arc::new(move |l| seen.lock().unwrap().push(l)))
+    .with_finished(Arc::new(move |f| {
+        let _ = tx.lock().unwrap().send(f.clone());
+    }));
+    Bed {
+        work: dir.join("work"),
+        dir,
+        clones,
+        lines,
+        finished,
+    }
+}
+
+fn code(e: &agora_protocol::Error) -> ErrorCode {
+    e.code.clone()
+}
+
+#[test]
+fn a_new_folder_is_made_once_and_only_as_one_plain_part() {
+    let b = bed(Duration::from_secs(30));
+    let ask = |parent: &Path, name: &str| {
+        b.clones.folder_create(&v1::FolderCreate {
+            parent: parent.to_string_lossy().into_owned(),
+            name: name.into(),
+            ..Default::default()
+        })
+    };
+    let made = ask(&b.work, "new-project").unwrap();
+    assert_eq!(PathBuf::from(&made.path), b.work.join("new-project"));
+    assert!(b.work.join("new-project").is_dir());
+    // Never reused.
+    let again = ask(&b.work, "new-project").unwrap_err();
+    assert_eq!(code(&again), ErrorCode::FilesFolderExists);
+    std::fs::write(b.work.join("a-file"), "x").unwrap();
+    assert_eq!(
+        code(&ask(&b.work, "a-file").unwrap_err()),
+        ErrorCode::FilesFolderExists
+    );
+    for (name, reason) in [
+        ("", "empty"),
+        ("a/b", "separator"),
+        ("..", "dot"),
+        ("a\nb", "refused"),
+    ] {
+        let e = ask(&b.work, name).unwrap_err();
+        assert_eq!(code(&e), ErrorCode::FilesFolderName, "{name:?}");
+        assert!(format!("{e:?}").contains(reason), "{name:?}: {e:?}");
+    }
+    // Only an absolute folder that exists, never one of the node's own.
+    assert_eq!(
+        code(&ask(Path::new("work"), "x").unwrap_err()),
+        ErrorCode::ProtocolInvalidMessage
+    );
+    assert_eq!(
+        code(&ask(&b.work.join("missing"), "x").unwrap_err()),
+        ErrorCode::ProtocolInvalidMessage
+    );
+    let own = ask(&b.dir.join("node"), "x").unwrap_err();
+    assert!(
+        format!("{own:?}").contains("directory.protected"),
+        "{own:?}"
+    );
+    assert!(!b.dir.join("node").join("x").exists());
+}
+
+#[test]
+fn the_policy_switches_each_off() {
+    let b = bed(Duration::from_secs(30));
+    let clones = Clones::new(
+        "laptop".into(),
+        b.dir.join("data"),
+        Protected::default(),
+        None,
+    )
+    .with_off(true, true);
+    let e = clones
+        .folder_create(&v1::FolderCreate {
+            parent: b.work.to_string_lossy().into_owned(),
+            name: "x".into(),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_eq!(code(&e), ErrorCode::NodePolicyDenied);
+    assert!(format!("{e:?}").contains("folder_create_off"));
+    let e = clones
+        .start(&v1::RepoClone {
+            address: "owner/repo".into(),
+            parent: b.work.to_string_lossy().into_owned(),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert!(format!("{e:?}").contains("git_clone_off"));
+    // And in the policy file: a typo is off too.
+    std::fs::write(
+        b.dir.join("policy.txt"),
+        "files.folder_create = maybe\ngit.clone = on\n",
+    )
+    .unwrap();
+    let p = agora_node::daemon::read_policy(&b.dir.join("policy.txt"));
+    assert!(p.folder_create_off && !p.git_clone_off);
+}
+
+#[test]
+fn a_clone_runs_git_with_every_other_protocol_off_and_no_prompt() {
+    let b = bed(Duration::from_secs(30));
+    b.mode("ok");
+    let started = b.clone("owner/repo", "").unwrap();
+    assert_eq!(started.address, "https://github.com/owner/repo.git");
+    assert_eq!(PathBuf::from(&started.path), b.work.join("repo"));
+    let f = b.outcome();
+    assert_eq!(f.clone_id, started.clone_id);
+    assert!(f.error_code.is_empty(), "{f:?}");
+    assert_eq!(f.address, "https://github.com/owner/repo.git");
+    assert!(b.work.join("repo").join("README").is_file());
+    let args = b.args();
+    for w in [
+        "protocol.allow=never",
+        "protocol.https.allow=always",
+        "protocol.ssh.allow=always",
+        "protocol.file.allow=never",
+        "protocol.ext.allow=never",
+        "clone",
+        "--progress",
+        "--",
+        "https://github.com/owner/repo.git",
+    ] {
+        assert!(args.iter().any(|a| a == w), "{w} in {args:?}");
+    }
+    assert!(
+        !args
+            .iter()
+            .any(|a| a == "--recurse-submodules" || a == "--branch"),
+        "{args:?}"
+    );
+    // The address comes after `--`, the target last.
+    let dash = args.iter().position(|a| a == "--").unwrap();
+    assert_eq!(args[dash + 1], "https://github.com/owner/repo.git");
+    let env = b.env();
+    assert!(!env.lines().any(|n| n == AGORA_VAR), "{env}");
+    assert!(env.lines().any(|n| n == "GIT_TERMINAL_PROMPT"));
+    assert!(env.lines().any(|n| n == "GIT_ALLOW_PROTOCOL"));
+    // Progress: bounded in rate, numbered, read for its percent; the last line always comes.
+    let lines = b.lines.lock().unwrap().clone();
+    assert!(!lines.is_empty());
+    assert!(lines.windows(2).all(|w| w[0].seq < w[1].seq));
+    assert!(lines
+        .iter()
+        .all(|l| l.clone_id == started.clone_id && l.line.len() <= 200));
+    assert_eq!(lines.last().unwrap().percent, 100);
+}
+
+#[test]
+fn a_branch_and_submodules_go_to_git_only_when_asked() {
+    let b = bed(Duration::from_secs(30));
+    b.mode("ok");
+    b.clones
+        .start(&v1::RepoClone {
+            address: "git@github.com:owner/repo.git".into(),
+            parent: b.work.to_string_lossy().into_owned(),
+            name: "mine".into(),
+            branch: "release/1.2".into(),
+            submodules: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(b.outcome().error_code.is_empty());
+    let args = b.args();
+    let at = args.iter().position(|a| a == "--branch").unwrap();
+    assert_eq!(args[at + 1], "release/1.2");
+    assert!(args.iter().any(|a| a == "--recurse-submodules"));
+    assert!(b.work.join("mine").join("README").is_file());
+    // A branch that is an option is refused before git runs.
+    let e = b
+        .clones
+        .start(&v1::RepoClone {
+            address: "owner/repo".into(),
+            parent: b.work.to_string_lossy().into_owned(),
+            name: "other".into(),
+            branch: "--upload-pack=touch".into(),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_eq!(code(&e), ErrorCode::ProtocolInvalidMessage);
+}
+
+#[test]
+fn a_refused_credential_says_so_and_what_git_wrote_is_removed() {
+    let b = bed(Duration::from_secs(30));
+    b.mode("auth");
+    b.clone("https://github.com/o/private.git", "").unwrap();
+    let f = b.outcome();
+    assert_eq!(f.error_code, "git.clone_auth");
+    assert_eq!(f.exit_code, 128);
+    assert!(
+        !b.work.join("private").exists(),
+        "the folder it made is removed"
+    );
+}
+
+#[test]
+fn a_failed_clone_into_an_empty_folder_keeps_the_folder_and_removes_what_it_wrote() {
+    let b = bed(Duration::from_secs(30));
+    b.mode("secret");
+    std::fs::create_dir(b.work.join("empty")).unwrap();
+    b.clone("owner/repo", "empty").unwrap();
+    let f = b.outcome();
+    assert_eq!(
+        (f.error_code.as_str(), f.detail.as_str(), f.exit_code),
+        ("git.clone_failed", "exit", 128)
+    );
+    assert!(b.work.join("empty").is_dir());
+    assert_eq!(std::fs::read_dir(b.work.join("empty")).unwrap().count(), 0);
+    // No line carries the password git printed.
+    let lines = b.lines.lock().unwrap().clone();
+    assert!(!lines.is_empty());
+    assert!(
+        lines.iter().all(|l| !l.line.contains("hunter2")),
+        "{lines:?}"
+    );
+}
+
+/// agent-224's review of step 2a: the removal after a failure never follows a link. Here git puts a link to another folder (a
+/// junction on Windows) where the target was, then fails: that folder keeps everything, whether the node made the target or was
+/// given it empty.
+#[test]
+fn a_failed_clone_never_removes_through_a_link_put_at_its_target() {
+    let b = bed(Duration::from_secs(30));
+    let victim = b.dir.join("victim");
+    std::fs::create_dir(&victim).unwrap();
+    std::fs::write(victim.join("keep"), "x").unwrap();
+    b.mode(&format!("swap {}", victim.display()));
+    b.clone("owner/made", "").unwrap();
+    assert_eq!(b.outcome().error_code, "git.clone_failed");
+    std::fs::create_dir(b.work.join("given")).unwrap();
+    b.clone("owner/repo", "given").unwrap();
+    assert_eq!(b.outcome().error_code, "git.clone_failed");
+    assert_eq!(std::fs::read_to_string(victim.join("keep")).unwrap(), "x");
+    assert_eq!(std::fs::read_dir(&victim).unwrap().count(), 1);
+}
+
+/// A clone's target is made by the node before git runs (git is given a folder the node made, not a name to make).
+#[test]
+fn the_node_makes_the_target_before_git_runs() {
+    let b = bed(Duration::from_secs(30));
+    b.mode("hang");
+    let started = b.clone("owner/early", "").unwrap();
+    assert!(b.work.join("early").is_dir());
+    assert!(b
+        .clones
+        .cancel(&v1::RepoCloneCancel {
+            clone_id: started.clone_id,
+        })
+        .is_ok());
+    assert_eq!(b.outcome().detail, "cancelled");
+    assert!(!b.work.join("early").exists());
+}
+
+#[test]
+fn a_clone_is_cancelled_or_stopped_at_its_limit_and_its_folder_removed() {
+    let b = bed(Duration::from_secs(30));
+    b.mode("hang");
+    let started = b.clone("owner/repo", "").unwrap();
+    // The fake makes its folder first; wait for it so the removal is what is tested.
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while !b.work.join("repo").exists() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    b.clones
+        .cancel(&v1::RepoCloneCancel {
+            clone_id: started.clone_id.clone(),
+        })
+        .unwrap();
+    let f = b.outcome();
+    assert_eq!(
+        (f.error_code.as_str(), f.detail.as_str()),
+        ("git.clone_failed", "cancelled")
+    );
+    assert!(!b.work.join("repo").exists());
+    // A clone the node does not run cannot be cancelled.
+    let e = b
+        .clones
+        .cancel(&v1::RepoCloneCancel {
+            clone_id: started.clone_id,
+        })
+        .unwrap_err();
+    assert_eq!(code(&e), ErrorCode::ProtocolInvalidMessage);
+
+    let b = bed(Duration::from_millis(500));
+    b.mode("hang");
+    b.clone("owner/repo", "").unwrap();
+    let f = b.outcome();
+    assert_eq!(
+        (f.error_code.as_str(), f.detail.as_str()),
+        ("git.clone_failed", "timeout")
+    );
+    assert!(!b.work.join("repo").exists());
+}
+
+#[test]
+fn a_target_that_is_not_new_or_empty_and_a_refused_address_never_reach_git() {
+    let b = bed(Duration::from_secs(30));
+    std::fs::create_dir(b.work.join("full")).unwrap();
+    std::fs::write(b.work.join("full").join("keep"), "x").unwrap();
+    std::fs::write(b.work.join("file"), "x").unwrap();
+    let e = b.clone("owner/repo", "full").unwrap_err();
+    assert_eq!(code(&e), ErrorCode::GitCloneTarget);
+    assert!(format!("{e:?}").contains("not_empty"));
+    assert!(b.work.join("full").join("keep").is_file());
+    let e = b.clone("owner/repo", "file").unwrap_err();
+    assert!(format!("{e:?}").contains("not_folder"), "{e:?}");
+    for (address, reason) in [
+        ("", "empty"),
+        ("--upload-pack=touch /tmp/x", "option"),
+        ("https://tok@github.com/o/r", "userinfo"),
+        ("file:///etc", "local"),
+        ("/home/a/repo", "local"),
+        ("ext::sh -c touch% /tmp/x", "scheme"),
+    ] {
+        let e = b.clone(address, "x").unwrap_err();
+        assert_eq!(code(&e), ErrorCode::GitCloneAddress, "{address}");
+        assert!(format!("{e:?}").contains(reason), "{address}: {e:?}");
+    }
+    assert!(
+        !b.dir.join("bin").join("fake-git-args.txt").exists(),
+        "git never ran"
+    );
+}
+
+#[test]
+fn a_clone_the_node_stop_cut_off_is_recorded_at_the_next_start() {
+    let b = bed(Duration::from_secs(30));
+    let markers = b.dir.join("data").join("clones");
+    std::fs::create_dir_all(&markers).unwrap();
+    std::fs::write(
+        markers.join("cl-1796900000000-0"),
+        "https://github.com/o/r.git\n/home/a/r\n",
+    )
+    .unwrap();
+    std::fs::write(markers.join("not-a-clone"), "x").unwrap();
+    b.clones.finish_interrupted();
+    let f = b.outcome();
+    assert_eq!(f.clone_id, "cl-1796900000000-0");
+    assert_eq!(
+        (f.error_code.as_str(), f.detail.as_str()),
+        ("git.clone_failed", "interrupted")
+    );
+    assert!(b.finished.try_recv().is_err());
+    assert_eq!(std::fs::read_dir(&markers).unwrap().count(), 0);
+}

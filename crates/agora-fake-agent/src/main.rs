@@ -16,6 +16,10 @@ fn main() -> ExitCode {
     if let Some(code) = agora_fake_agent::self_update::run(&rest) {
         return code;
     }
+    // ADR-0171 (t-5890): a stand-in for `git clone`.
+    if let Some(code) = agora_fake_agent::fake_git::run(&rest) {
+        return code;
+    }
     if agora_fake_agent::codex_app_server::asked(&rest) {
         let program = std::env::args().next().unwrap_or_default();
         return match agora_fake_agent::codex_app_server::run(&program, &rest) {

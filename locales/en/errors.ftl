@@ -16,6 +16,8 @@ node-policy_denied = { $rule ->
         [registry_off] This machine's policy switches the ACP registry's agents off (`agents.registry` is `off`), so { $kind } is not started.
         [registry_denied] This machine's policy switches { $kind } off (`agents.registry.deny`).
         [policy_unreadable] This machine's policy file cannot be read, so { $kind } was not started: a line in it may confine it. agora doctor names the file.
+        [folder_create_off] This machine's policy does not allow making a new folder from the window (`files.folder_create` is `off`).
+        [git_clone_off] This machine's policy does not allow cloning a repository from the window (`git.clone` is `off`).
         [worktrees_not_owned] The folder this machine keeps agents' workspaces in belongs to another user, so no workspace was made there.
        *[other] Machine { $node_id } does not allow this (rule: { $rule }).
     }
@@ -223,6 +225,7 @@ git-clone_failed = { $detail ->
     [timeout] The clone took longer than 30 minutes and was stopped.
     [cancelled] The clone was cancelled.
     [start] git could not be started on this machine.
+    [interrupted] The clone was cut off when Agora stopped on this machine. What it cloned so far is still in the folder.
    *[other] The clone failed (exit code { $exit_code }).
 }
 git-clone_target = { $reason ->

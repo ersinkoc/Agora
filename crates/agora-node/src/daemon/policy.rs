@@ -98,6 +98,12 @@ pub struct Policy {
     /// (`agents.self_update = on | off`, default on; `agents.install = off` switches it off too). A value other than `on` or `off`
     /// switches it off, and so does an unreadable policy file.
     pub self_update_off: bool,
+    /// ADR-0171: whether a person may make a new folder on this machine from the Start an agent dialog (`files.folder_create = on |
+    /// off`, default on). A value other than `on` or `off` switches it off, and so does an unreadable policy file.
+    pub folder_create_off: bool,
+    /// ADR-0171: whether a person may clone a repository on this machine from the Start an agent dialog (`git.clone = on | off`,
+    /// default on). A value other than `on` or `off` switches it off, and so does an unreadable policy file.
+    pub git_clone_off: bool,
     /// ADR-0118: whether a terminal agent with hooks may report its own state (`agents.self_report = on | off`, default on). A value
     /// other than `on` or `off` switches it off, and so does an unreadable policy file.
     pub self_report: bool,
@@ -213,6 +219,8 @@ impl Default for Policy {
             registry: crate::manifests::RegistryPolicy::default(),
             install_off: false,
             self_update_off: false,
+            folder_create_off: false,
+            git_clone_off: false,
             self_report: true,
             update_preview: false,
             update_auto: UpdateAuto::Off,
@@ -337,6 +345,9 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             p.registry.off = true;
             p.install_off = true;
             p.self_update_off = true;
+            // ...and may switch off new folders and clones from the window (ADR-0171).
+            p.folder_create_off = true;
+            p.git_clone_off = true;
             // ...and may require single decisions to name what was read (ADR-0028 Amendment A).
             p.signed_detail_required = true;
             p.self_report = false;
@@ -692,6 +703,22 @@ pub fn policy_of(text: &str) -> Policy {
                     "off" => p.self_update_off = true,
                     _ => {
                         p.self_update_off = true;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                "files.folder_create" => match unquote(v) {
+                    "on" => p.folder_create_off = false,
+                    "off" => p.folder_create_off = true,
+                    _ => {
+                        p.folder_create_off = true;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                "git.clone" => match unquote(v) {
+                    "on" => p.git_clone_off = false,
+                    "off" => p.git_clone_off = true,
+                    _ => {
+                        p.git_clone_off = true;
                         p.problems.push(line.chars().take(80).collect());
                     }
                 },

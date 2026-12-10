@@ -783,6 +783,29 @@ impl Node {
             )
         };
         self_updates.finish_interrupted();
+        // ADR-0171: new folders and clones from the Start an agent dialog, kept out of the node's own folders as a folder listing is.
+        // Their progress lines go nowhere until the hub agrees on the capability (its own step).
+        let clones = {
+            let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            let worktree_root = canon(&cfg.worktree_root);
+            let protected = crate::clones::Protected {
+                home: crate::usage_files::home_dir().map(|h| canon(&h)),
+                node_home: worktree_root
+                    .parent()
+                    .map_or_else(|| worktree_root.clone(), Path::to_path_buf),
+                worktree_root,
+            };
+            Arc::new(
+                crate::clones::Clones::new(
+                    cfg.node_id.clone(),
+                    cfg.data_dir.clone(),
+                    protected,
+                    Some(Arc::clone(&events)),
+                )
+                .with_policy_file(cfg.data_dir.join(POLICY_FILE)),
+            )
+        };
+        clones.finish_interrupted();
         let mut ctx = ControlContext::new(
             Arc::clone(&supervisor),
             projects,
@@ -812,6 +835,7 @@ impl Node {
         .with_github_actions(cfg.data_dir.clone(), Arc::clone(&stop))
         .with_installs(installs)
         .with_self_updates(self_updates)
+        .with_clones(clones)
         .with_stopping(Arc::clone(&stop))
         // ADR-0019 Amendment A (t-601): updates from the hub, at a person's signature, from the channel the policy follows.
         .with_updates(Arc::clone(&updates))

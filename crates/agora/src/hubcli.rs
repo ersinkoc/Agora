@@ -30,9 +30,9 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate) ADR-0170's `agent.start_grant.v1` (t-5861 schema step; it leaves with the node step) and ADR-0019 Amendment C's
-/// `hub.releases.check.v1` and `hub.restart.v1` (t-5509 schema step; they leave with C1 and C3) and ADR-0171's `files.folder_create.v1` and `git.clone.v1` (t-5890 step 1;
-/// they leave with the node and hub steps, a node offering them under its policy). Earlier
-/// ones left: ADR-0168's `chat.transcript.v1` with S2b (t-5520, the node's reader), ADR-0166's
+/// `hub.releases.check.v1` and `hub.restart.v1` (t-5509 schema step; they leave with C1 and C3). Earlier ones left: ADR-0171's
+/// `files.folder_create.v1` and `git.clone.v1` with their node step (t-5890 step 2a, a node offers them under its policy), ADR-0168's
+/// `chat.transcript.v1` with S2b (t-5520, the node's reader), ADR-0166's
 /// `agent.self_update.v1` with its node step (t-5518 step 2b, a node offers it under its policy), ADR-0100 Amendment A's
 /// `terminal.repaint.v1` with its node step (t-4606), ADR-0147 Amendment B's `mesh.unread_keys.v1` with its hub step (t-3966),
 /// ADR-0156 slice 3's `team.move_on_quota.target.v1` with t-3205 S11a (a node offers it under its policy), t-3741's
@@ -50,17 +50,18 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // restart); a node never does.
     agora_protocol::handshake::HUB_RELEASES_CHECK_V1,
     agora_protocol::handshake::HUB_RESTART_V1,
-    // ADR-0171 (t-5890 step 1): a node offers them from the node step, under `files.folder_create` / `git.clone`.
-    agora_protocol::handshake::FILES_FOLDER_CREATE_V1,
-    agora_protocol::handshake::GIT_CLONE_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
-/// yet. None now: ADR-0166's `agent.self_update.v1` is agreed on since t-5518 step 3a; ADR-0156 slice 1's `usage.quota_routes.v1`
+/// yet: ADR-0171's `files.folder_create.v1` and `git.clone.v1` (t-5890 step 2a; the hub agrees on them and relays a clone's progress
+/// in step 2b). Earlier: ADR-0166's `agent.self_update.v1`, agreed on since t-5518 step 3a; ADR-0156 slice 1's `usage.quota_routes.v1`
 /// since t-2809; ADR-0155 slice 2's `team.leader_give.target.v1` since t-2128 S7c; ADR-0156 slice 3's
 /// `team.move_on_quota.target.v1` since t-3205 S11b.
 #[cfg(test)]
-const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
+const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[
+    agora_protocol::handshake::FILES_FOLDER_CREATE_V1,
+    agora_protocol::handshake::GIT_CLONE_V1,
+];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's

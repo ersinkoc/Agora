@@ -2627,6 +2627,29 @@ a time-out, a cancel or a non-zero exit is `git.clone_failed` (`detail`: `timeou
 project's folder adds no project; starting an agent there does, as before. No mesh tool makes folders or clones, and an agent's message
 never fills a field of these commands. Threat model: T133.
 
+**The node step (t-5890 step 2a, `crates/agora-node/src/clones.rs`).** A node offers `files.folder_create.v1` and `git.clone.v1` in
+its `Hello` while its policy file allows each (`files.folder_create = on | off`, `git.clone = on | off`, `on` by default; a typo or an
+unreadable file is `off`); switched off it refuses with `node.policy_denied` (`rule`: `folder_create_off`, `git_clone_off`). A routed
+`FolderCreate` or `RepoClone` is checked where the hub's command enters the node (`grants::folder_action`, a device project limit judged
+on `parent`); a node that cannot check signatures refuses them (`node.policy_denied`, `folder.authorization`). `parent` must be an
+absolute folder that exists, opened by handle and checked to be the folder it named, and never one of the node's own (its data folder,
+its workspaces' folder), else `protocol.invalid_message` (`parent`, or `directory.protected`). The address is checked before git sees
+it: an `https://` address with any user part is `userinfo` (a token is usually put there), an `ssh://` or scp-like one may name a bare
+user but no password; a host or path starting with `-`, `::` transport syntax, `http://`, `git://` and every other scheme are `scheme`.
+The echoed and audited address is the normalized one. A `branch` is a plain ref name (no leading `-`, space, `..`, `~^:?*[\`), else
+`protocol.invalid_message` (`branch`). The node makes the target folder first (or opens the empty one it was given) through the
+parent's open handle, never through a link, and it must be where it was asked; git clones into that folder. git runs as `git -c protocol.allow=never -c protocol.https.allow=always -c
+protocol.ssh.allow=always -c protocol.file.allow=never -c protocol.ext.allow=never clone --progress [--branch B]
+[--recurse-submodules] -- ADDRESS TARGET` in the parent folder, with `GIT_ALLOW_PROTOCOL=https:ssh`, `GIT_TERMINAL_PROMPT=0`,
+`GCM_INTERACTIVE=never`, no `GIT_ASKPASS`/`SSH_ASKPASS`, the node's environment without `AGORA_*`, no input, in its own process tree
+ended whole at a cancel or after 30 minutes. At most 8 clones run at once (`node.resource_limit`, `git.clone`). Output lines split on
+`\n` and `\r`; git's last lines are read only to tell `git.clone_auth` from `git.clone_failed` and are never sent unclean. On a failure,
+while the target is still that folder (opened again through the parent's handle, which refuses a link or a junction at its name), the
+folder the node made is removed, or the contents of the empty folder it was given (`remove_dir_all`, which removes a link inside as
+itself and never follows one).
+A clone the node's stop cut off is recorded at its next start as `git.clone_failed` (`interrupted`). Until the hub step agrees on the
+capabilities a node's progress lines go nowhere and the hub sends it neither command.
+
 ### Signing an ACP agent in from the window (ADR-0092 decision 4, option A; t-606)
 
 Capability `agent.sign_in.v1` (offered by a node once its handlers are built). A start the ACP bridge refuses as

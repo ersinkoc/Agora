@@ -23,6 +23,7 @@ pub mod agent_installs;
 pub mod approvals;
 pub mod cert_renew;
 pub mod chat;
+pub mod clones;
 pub mod coalesce;
 pub mod codex_probe;
 pub mod control;

@@ -1195,6 +1195,8 @@ async fn talk_at(
                 PolicyOffers {
                     installs: crate::agent_installs::offered_for(link.state_dir.as_deref()),
                     self_updates: crate::self_updates::offered_for(link.state_dir.as_deref()),
+                    folders: crate::clones::folders_offered_for(link.state_dir.as_deref()),
+                    clones: crate::clones::clones_offered_for(link.state_dir.as_deref()),
                 },
                 link.state_dir.as_ref().map(|dir| crate::hub_record::Place {
                     dir: dir.clone(),
@@ -1377,13 +1379,16 @@ where
 pub struct PolicyOffers {
     pub installs: bool,
     pub self_updates: bool,
+    /// ADR-0171: new folders (`files.folder_create`) and clones (`git.clone`) from the Start an agent dialog.
+    pub folders: bool,
+    pub clones: bool,
 }
 
 impl From<bool> for PolicyOffers {
     fn from(installs: bool) -> Self {
         Self {
             installs,
-            self_updates: false,
+            ..Self::default()
         }
     }
 }
@@ -1488,6 +1493,13 @@ where
     // ADR-0166: offered only while this machine's policy allows installs and self-updates. The hub agrees on it in its own step.
     if offers.self_updates {
         capabilities.push(crate::self_updates::CAPABILITY);
+    }
+    // ADR-0171: each offered only while this machine's policy allows it. The hub agrees on them in its own step.
+    if offers.folders {
+        capabilities.push(crate::clones::FOLDER_CAPABILITY);
+    }
+    if offers.clones {
+        capabilities.push(crate::clones::CLONE_CAPABILITY);
     }
     if mesh.as_ref().is_some_and(|mesh| mesh.remote_allowed()) {
         capabilities.push(agora_protocol::handshake::BOARD_SUBTASKS_V1);
@@ -3307,6 +3319,21 @@ fn run_local_on(
                 .with("node_id", ""),
         );
     }
+    // ADR-0171: nor makes a folder or clones for the hub.
+    if grants.is_none()
+        && matches!(
+            req.command,
+            Some(
+                command_request::Command::FolderCreate(_) | command_request::Command::RepoClone(_)
+            )
+        )
+    {
+        return fail(
+            Error::new(ErrorCode::NodePolicyDenied)
+                .with("rule", "folder.authorization")
+                .with("node_id", ""),
+        );
+    }
     // ADR-0088: a node that cannot check a device's signature opens no preview for the hub.
     if grants.is_none() && matches!(req.command, Some(command_request::Command::PreviewOpen(_))) {
         return fail(
@@ -3368,6 +3395,15 @@ fn run_local_on(
             // ADR-0166 item 3: an agent's own updater only at the owner's signature over the node's own plan, never a grant.
             Some(command_request::Command::AgentSelfUpdate(u)) => {
                 if let Err(e) = g.agent_self_update_action(u, now) {
+                    return fail(e);
+                }
+            }
+            // ADR-0171: a new folder or a clone only at a person's signature over exactly it, never a grant.
+            Some(
+                c @ (command_request::Command::FolderCreate(_)
+                | command_request::Command::RepoClone(_)),
+            ) => {
+                if let Err(e) = g.folder_action(c, now) {
                     return fail(e);
                 }
             }
@@ -3454,6 +3490,8 @@ fn run_local_on(
             command_request::Command::GithubActionExecute(_)
                 | command_request::Command::AgentInstall(_)
                 | command_request::Command::AgentSelfUpdate(_)
+                | command_request::Command::FolderCreate(_)
+                | command_request::Command::RepoClone(_)
                 | command_request::Command::AgentSignIn(_)
                 | command_request::Command::AgentDefaultLogin(_)
                 | command_request::Command::AgentPromptBound(_)
