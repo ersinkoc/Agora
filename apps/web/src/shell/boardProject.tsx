@@ -47,7 +47,7 @@ function useTeamLine(board: BoardModel): string {
 }
 
 export function Two({ name, line, strong }: { name: string; line: string; strong?: boolean }) {
-  return <span className="grid min-w-0"><span className={`truncate ${strong ? 'font-semibold' : ''}`}>{name}</span><span className="truncate text-caption text-muted">{line}</span></span>;
+  return <span className="grid min-w-0"><span className={`truncate ${strong ? 'font-semibold' : ''}`}>{name}</span><span className="truncate text-caption font-normal text-muted">{line}</span></span>;
 }
 
 /** The second area's Project group for the shown board: Team where the project dialog offered it, and Workspaces. */

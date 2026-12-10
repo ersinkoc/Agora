@@ -20,7 +20,7 @@ export function FullRequest({ detail, open }: { detail: string; open?: boolean }
   if (detailText(detail) === detail) return null;
   return (
     <details className="text-xs text-muted" open={open}>
-      <summary className="cursor-pointer">{t('approval-full-request')}</summary>
+      <summary className="min-h-6 cursor-pointer leading-6">{t('approval-full-request')}</summary>
       <pre dir="ltr" className="m-0 mt-1 max-h-48 overflow-auto font-mono break-all whitespace-pre-wrap">{visible(detail)}</pre>
     </details>
   );
@@ -141,8 +141,13 @@ function WantsLine({ approval: x }: { approval: ApprovalModel }) {
   const whole = [wants, time, machine].filter(Boolean).join(' · ');
   return (
     <p className="approval-req__wants" title={whole}>
-      {wants}<span className="approval-req__wants-where">
-        {times.left ? <AskTimes approval={{ expiresAtMs: x.expiresAtMs }} lead=" · " /> : time && <> · {time}</>}{machine && <> · <bdi>{machine}</bdi></>}</span>
+      <span className="min-w-0 truncate">{wants}</span>
+      {(times.left || time) && (
+        <span className="approval-req__wants-where flex-none whitespace-nowrap">
+          {times.left ? <AskTimes approval={{ expiresAtMs: x.expiresAtMs }} lead=" · " /> : <> · {time}</>}
+        </span>
+      )}
+      {machine && <span className="approval-req__wants-where min-w-0 truncate"> · <bdi>{machine}</bdi></span>}
     </p>
   );
 }

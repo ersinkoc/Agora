@@ -365,7 +365,7 @@ export function FilesView({ files, load, changed, compact = false, held }: {
                   onKeyDown={(e) => { if (e.key === 'Delete') closeTab(x.path); }}>
                   {status.get(x.path) && <StatusBadge status={status.get(x.path) as DiffStatus} />}
                   <span className="truncate font-mono text-xs" dir="ltr">{visible(baseName(x.path))}</span>
-                  <button type="button" className="ide-iconbtn size-5 flex-none" aria-label={t('files-close-tab', { name: visible(baseName(x.path)) })}
+                  <button type="button" className="ide-iconbtn size-6 flex-none" aria-label={t('files-close-tab', { name: visible(baseName(x.path)) })}
                     onClick={(e) => { e.stopPropagation(); closeTab(x.path); }}><Icon name="close" className="size-3" /></button>
                 </div>
               ))}

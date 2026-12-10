@@ -1,0 +1,1 @@
+- Polish desktop targets to at least 24 px, hide the search shortcut chip at 1024 px so the placeholder fits, keep the time left visible on side-panel request lines, and keep the Board's selected project second line unbolded (t-5504).

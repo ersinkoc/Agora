@@ -445,7 +445,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
                   {pa && <NoAskBadge agent={pa} nested bare />}
                   {pa && <FinishedMark agentId={pa.id} compact />}
                   {pa && <StatusMark state={shownState(pa).state} label={shownState(pa).word} failed={endedWithError(pa)} />}
-                  <button type="button" tabIndex={-1} aria-hidden className="pane-tab__close ide-iconbtn size-5" onClick={(e) => { e.stopPropagation(); dispatch({ type: 'close', pane: p.id }); }} title={t('ide-close-tab', { name: label(p) })}><Icon name="close" className="size-3" /></button>
+                  <button type="button" tabIndex={-1} aria-hidden className="pane-tab__close ide-iconbtn size-6" onClick={(e) => { e.stopPropagation(); dispatch({ type: 'close', pane: p.id }); }} title={t('ide-close-tab', { name: label(p) })}><Icon name="close" className="size-3" /></button>
                 </div>
               );
             })}

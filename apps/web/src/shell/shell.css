@@ -45,6 +45,7 @@
 .shell-top__end { justify-content: flex-end; }
 .shell-top__wide { gap: var(--space-1); }
 .shell-top__search { display: flex; min-width: 0; }
+@media (max-width: 1180px) { .shell-search__kbd { display: none; } }
 /* When the old title bar's right side does not fit beside the centred search, with whatever the bar holds then (the link chip, the
    window's buttons, Lock), it folds into More (⋯); Lock stays. Measured, not a window width (topFit.ts). */
 .shell-top__more { display: flex; }
@@ -215,7 +216,7 @@
   grid-area: status; display: flex; align-items: center; gap: var(--space-4); min-height: 24px; padding: 0 var(--space-3);
   border-top: 1px solid var(--border); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-12);
 }
-.shell-status button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
+.shell-status button { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
 .shell-status button:hover { color: var(--text); text-decoration: underline; }
 .shell-status__warn { color: var(--state-needs-you) !important; }
 /* t-3977: the live facts at the left, a place's own facts (a plan near its limit) and the window's notes at the right; each fact is a
