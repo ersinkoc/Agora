@@ -1223,18 +1223,36 @@ impl AutoRig {
         };
         // The lag known and none, as an automatic takeover needs it (`standbyrun::could_take_over`, stricter than a typed one, which
         // takes a lower bound of none): the run keeping the copy is alive and learned the hub's head after it started, on the stream (its
-        // marker), and the copy acknowledged that head. A hub lost before then leaves the lag unknown for the whole outage.
+        // marker), and the copy acknowledged that head. A hub lost before then leaves the lag unknown for the whole outage. And the hub
+        // done writing: its last position the copy's head, unchanged for 2 s. A position written after the copy acked the head (the hub
+        // still settling after the standby attached) and lost with the hub before it reached the copy is a true lag of one, and the
+        // automatic takeover refuses it (CI 48693465104, Windows: head 3, acked 2).
+        let mut steady: Option<(i64, Instant)> = None;
         wait("the lag known and none", Duration::from_secs(30), || {
             let (s, h, a) = (words("session"), words("head"), words("acked"));
-            s.len() == 3
+            let caught_up = s.len() == 3
                 && h.len() == 2
                 && a.len() == 3
                 && s[2] <= h[1]
                 && a[0] >= h[0]
+                && max(&hub_db, "SELECT MAX(pos) FROM events") == h[0] as i64
                 && standby
                     .join(agora_hub::standby_copy::HEAD_STREAM_FILE)
                     .is_file()
-                && agora_platform::process_start_time(s[0] as u32) == Some(s[1])
+                && agora_platform::process_start_time(s[0] as u32) == Some(s[1]);
+            if !caught_up {
+                steady = None;
+                return false;
+            }
+            match steady {
+                Some((head, since)) if head == h[0] as i64 => {
+                    since.elapsed() >= Duration::from_secs(2)
+                }
+                _ => {
+                    steady = Some((h[0] as i64, Instant::now()));
+                    false
+                }
+            }
         });
         // The hub is lost; the standby runs on.
         drop(old_hub.take());
