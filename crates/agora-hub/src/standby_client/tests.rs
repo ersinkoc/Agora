@@ -1516,3 +1516,111 @@ fn the_grant_floor_survives_a_snapshot_without_the_grants() {
     crate::standby_copy::delete(&c);
     assert_eq!(grant_floor(&c, &g), 5, "not lowered by the deletion");
 }
+
+/// The hub's side of a conversation with a cold copy, driven by hand: the welcome, a snapshot's welcome, then for `ROUNDS` steps of
+/// `STEP` either one non-final snapshot chunk a step (`busy`) or nothing, answering the standby's pings. Returns the longest time
+/// between two frames that came from the standby (its replication hello counts as the first). The standby runs with `timing`.
+async fn longest_quiet_from_standby(busy: bool, timing: Timing) -> Duration {
+    const STEP: Duration = Duration::from_millis(20);
+    const ROUNDS: u32 = 100;
+    let dir = Scratch::new("heard-while-busy");
+    let copy = copy_in(&dir.0.join("standby"));
+    let (client, server) = tokio::io::duplex(4 << 20);
+    let hub = tokio::spawn(async move {
+        let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+        let _hello = conn.recv().await.unwrap().unwrap();
+        conn.send(&frame(
+            STREAM_CONTROL,
+            kinds::WELCOME,
+            v1::Welcome::default().encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+        let replica_hello = conn.recv().await.unwrap().unwrap();
+        assert_eq!(replica_hello.kind, kinds::REPLICA_HELLO);
+        let welcome = v1::ReplicaWelcome {
+            group_id: "0123456789abcdef0123456789abcdef".into(),
+            epoch: 1,
+            snapshot: true,
+            ..Default::default()
+        };
+        conn.send(&frame(
+            STREAM_EVENTS,
+            kinds::REPLICA_WELCOME,
+            welcome.encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+        let mut last = tokio::time::Instant::now();
+        let mut longest = Duration::ZERO;
+        for i in 0..u64::from(ROUNDS) {
+            if busy {
+                let chunk = v1::ReplicaSnapshotChunk {
+                    offset: i,
+                    bytes: vec![0],
+                    size: 1000,
+                    last: false,
+                    ..Default::default()
+                };
+                conn.send(&frame(
+                    STREAM_EVENTS,
+                    kinds::REPLICA_SNAPSHOT_CHUNK,
+                    chunk.encode_to_vec(),
+                ))
+                .await
+                .unwrap();
+            }
+            let until = tokio::time::Instant::now() + STEP;
+            while let Ok(got) = tokio::time::timeout_at(until, conn.recv()).await {
+                let Ok(Some(f)) = got else {
+                    return longest.max(last.elapsed());
+                };
+                longest = longest.max(last.elapsed());
+                last = tokio::time::Instant::now();
+                if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::PING) {
+                    conn.send(&frame(STREAM_CONTROL, kinds::PONG, f.payload))
+                        .await
+                        .unwrap();
+                }
+            }
+        }
+        longest.max(last.elapsed())
+    });
+    let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")
+        .await
+        .unwrap();
+    let mut copy = copy;
+    let standby = tokio::spawn(async move {
+        let _ = follow(&mut conn, &mut copy, timing, &mut |_| {}).await;
+    });
+    let longest = hub.await.unwrap();
+    standby.abort();
+    drop(dir);
+    longest
+}
+
+/// t-6179 F2620 (ADR-0086 Amendment E): the hub's lease counts a member only while its replication connection sent a frame within the
+/// lease window (`LEASE_WINDOW_MS`, twice the standby's 30 s ping). A standby that receives a slow snapshot (here two seconds of chunks,
+/// at a tenth of the real timing: a ping every 300 ms against a 600 ms window) is connected and alive, so it must still be heard
+/// within every window, as it is when the hub is idle (its ping).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_standby_taking_a_long_snapshot_is_still_heard_within_the_lease_window() {
+    let real = Timing::default();
+    assert_eq!(
+        Duration::from_millis(agora_core::auto_takeover::LEASE_WINDOW_MS),
+        real.ping_every * 2,
+        "the scale below keeps the real ratio of the lease window to the ping"
+    );
+    let timing = Timing {
+        silence: Duration::from_millis(250),
+        ping_every: Duration::from_millis(300),
+    };
+    let window = timing.ping_every * 2;
+    let idle = longest_quiet_from_standby(false, timing).await;
+    assert!(
+        idle < window,
+        "control: an idle hub hears the standby's ping within the lease window ({idle:?})"
+    );
+    let busy = longest_quiet_from_standby(true, timing).await;
+    assert!(busy < window, "a standby busy with a snapshot went quiet for {busy:?}, past the lease window of {window:?}");
+}

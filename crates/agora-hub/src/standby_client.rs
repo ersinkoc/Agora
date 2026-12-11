@@ -171,6 +171,10 @@ where
     )
     .await?;
     let mut pinged: Option<tokio::time::Instant> = None;
+    // t-6179 F2620: when this standby last sent the hub anything. The hub's lease (ADR-0086 Amendment E) counts a member only while its
+    // replication connection sends frames, so a standby that keeps receiving frames it does not answer (a long snapshot's chunks) pings
+    // too, as it does when the hub says nothing.
+    let mut said = tokio::time::Instant::now();
     loop {
         let wait = match pinged {
             Some(at) => timing.silence.saturating_sub(at.elapsed()),
@@ -183,6 +187,7 @@ where
             None => {
                 send(conn, kinds::PING, STREAM_CONTROL, b"standby".to_vec()).await?;
                 pinged = Some(tokio::time::Instant::now());
+                said = tokio::time::Instant::now();
                 continue;
             }
         };
@@ -192,6 +197,7 @@ where
             (STREAM_CONTROL, kinds::PONG) => false,
             (STREAM_CONTROL, kinds::PING) => {
                 send(conn, kinds::PONG, STREAM_CONTROL, f.payload).await?;
+                said = tokio::time::Instant::now();
                 false
             }
             (STREAM_EVENTS, kinds::REPLICA_WELCOME) => {
@@ -247,7 +253,12 @@ where
         if committed {
             let ack = copy.marks()?;
             send(conn, kinds::REPLICA_ACK, STREAM_EVENTS, ack.encode_to_vec()).await?;
+            said = tokio::time::Instant::now();
             acked(&ack);
+        }
+        if said.elapsed() >= timing.ping_every {
+            send(conn, kinds::PING, STREAM_CONTROL, b"standby".to_vec()).await?;
+            said = tokio::time::Instant::now();
         }
     }
 }

@@ -1664,7 +1664,9 @@ and the standby's (slice 4c1, `agora hub standby run`: `crates/agora-hub/src/sta
   before the last of the one being received; an `outcome` link whose row is neither at `sent` nor already at that outcome; a snapshot
   chunk out of order, or a snapshot whose size, SHA-256, integrity check, schema or group is not the one said. A snapshot is written
   beside the copy and replaces it durably (`agora_platform::rename_replace_durable`) after the copy's connection closed. It
-  acknowledges after each commit, pings a hub that says nothing for 30 s and dials again after 25 s more of silence.
+  acknowledges after each commit, pings a hub that says nothing for 30 s and dials again after 25 s more of silence. It also pings
+  when it has sent the hub nothing for 30 s while frames keep coming (a long snapshot or a table's parts, acknowledged only once
+  whole), since the hub's lease counts a machine only from what it hears on this conversation (ADR-0086 Amendment E; t-6179 F2620).
 - **What it takes.** Only a hub of the copy's group at the copy's epoch or later, and of the group and epoch this machine's node
   follows (its kept hub record): a welcome that names no group, another group or an older epoch is refused and the copy kept (an older
   hub with the same CA, or a hub of another installation, never feeds it). A copy that holds nothing yet takes only a snapshot. A table's parts are kept in memory up to 256 MB; a snapshot
