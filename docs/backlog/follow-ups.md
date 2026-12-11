@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **`agora usage` right after a hub start can't price a model id only its provider's prefix makes unambiguous** (t-6184, 2026-12-11).
+  The hub learns a kind's provider from a machine's `AgentKinds` answer, which it only relays when a window asks (once per connection).
+  Until then a bare id that several providers list at their own prices has no estimate; its tokens are still counted.
 - **One unreadable row sets a machine's whole board aside** (t-6186 step 1, agent-224, 2026-12-11). A node that cannot read one row of its
   board's store (`Row::into_entry`, `validated_tasks`) quarantines the whole store and runs with no board of its own: every card, team
   and flow is gone until a release that reads it. Seen with a flow's review task (`created_by` `flow`), fixed in t-6186 step 1. A

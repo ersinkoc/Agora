@@ -188,6 +188,13 @@ impl Catalog {
     /// several providers list at their own prices has no price rather than a guess. An override of `provider/model` wins for
     /// the bare id too: it replaces that provider's catalog price before the choice is made.
     pub fn price(&self, model: &str) -> Option<Price> {
+        self.price_for(model, None)
+    }
+
+    /// [`Self::price`] for an agent whose kind names the provider that serves its models (ADR-0123 `AgentKind.provider`): after the id
+    /// as given, a bare id is looked up as `<provider>/<id>` (ADR-0033 "Model ids"), an override of that id first, before the bare id
+    /// is matched across providers. An empty provider is none.
+    pub fn price_for(&self, model: &str, provider: Option<&str>) -> Option<Price> {
         if model.is_empty() {
             return None;
         }
@@ -196,6 +203,12 @@ impl Catalog {
         }
         if model.contains('/') {
             return None;
+        }
+        if let Some(provider) = provider.filter(|p| !p.is_empty() && !p.contains('/')) {
+            let id = format!("{provider}/{model}");
+            if let Some(p) = self.overrides.get(&id).or_else(|| self.prices.get(&id)) {
+                return Some(*p);
+            }
         }
         let mut by_provider = BTreeMap::new();
         for (key, price) in self.prices.iter().chain(&self.overrides) {
@@ -279,10 +292,21 @@ impl Catalog {
         usage: &Usage,
         reported_micro_usd: Option<u64>,
     ) -> Option<Cost> {
+        self.cost_for(model, None, usage, reported_micro_usd)
+    }
+
+    /// [`Self::cost`], with the price looked up for the agent's provider ([`Self::price_for`]).
+    pub fn cost_for(
+        &self,
+        model: &str,
+        provider: Option<&str>,
+        usage: &Usage,
+        reported_micro_usd: Option<u64>,
+    ) -> Option<Cost> {
         if let Some(r) = reported_micro_usd {
             return Some(Cost::Reported(r));
         }
-        let p = self.price(model)?;
+        let p = self.price_for(model, provider)?;
         let parts = [
             (usage.input_tokens, p.input),
             (usage.output_tokens, p.output),
@@ -326,6 +350,53 @@ impl Totals {
     pub fn total_micro_usd(&self) -> u64 {
         self.reported_micro_usd
             .saturating_add(self.estimated_micro_usd)
+    }
+}
+
+/// t-6184 (ADR-0033 "Model ids", ADR-0123): the provider each machine's kinds name (`AgentKind.provider`), as the hub saw them in
+/// that machine's last `AgentKinds` answer it relayed (a window asks each online machine once per connection). Memory only: after a
+/// hub start a kind's provider is unknown until a window has asked, and a bare model id several providers list stays without a price
+/// until then. Bounded: at most [`KIND_PROVIDERS_PER_NODE`] kinds a machine, each id and provider as the manifest rules bound them.
+#[derive(Debug, Default)]
+pub struct KindProviders {
+    by_node: std::sync::Mutex<std::collections::HashMap<String, BTreeMap<String, String>>>,
+}
+
+/// The most kinds kept for one machine.
+pub const KIND_PROVIDERS_PER_NODE: usize = 128;
+
+impl KindProviders {
+    /// `node`'s answer to `AgentKinds`: its kinds' providers replace what was kept for it. A kind with no provider, or one that is
+    /// not a manifest's (`[a-z0-9-]`, at most 32; a kind id at most 64), is left out.
+    pub fn note(&self, node: &str, kinds: &[agora_protocol::v1::AgentKind]) {
+        let word = |s: &str, most: usize| {
+            !s.is_empty()
+                && s.len() <= most
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        };
+        let kept: BTreeMap<String, String> = kinds
+            .iter()
+            .filter(|k| word(&k.provider, 32) && !k.kind.is_empty() && k.kind.len() <= 64)
+            .take(KIND_PROVIDERS_PER_NODE)
+            .map(|k| (k.kind.clone(), k.provider.clone()))
+            .collect();
+        let mut by_node = self.by_node.lock().unwrap_or_else(|p| p.into_inner());
+        if kept.is_empty() {
+            by_node.remove(node);
+        } else {
+            by_node.insert(node.to_string(), kept);
+        }
+    }
+
+    /// The provider `node` said its kind `kind` names, if it said one.
+    pub fn provider(&self, node: &str, kind: &str) -> Option<String> {
+        self.by_node
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(node)
+            .and_then(|k| k.get(kind))
+            .cloned()
     }
 }
 
@@ -487,6 +558,120 @@ mod tests {
         );
         assert_eq!(c.price("dup"), None, "two resellers, two prices: no guess");
         assert_eq!(c.price(""), None);
+    }
+
+    /// t-6184 (ADR-0033 "Model ids"): a bare id several providers list at their own prices is priced as `<provider>/<id>` for the
+    /// agent's provider; without one it stays without a price (its tokens are still counted), and an override still wins.
+    #[test]
+    fn an_ambiguous_bare_id_is_priced_by_the_agents_own_provider() {
+        let mut c = Catalog::from_models_dev(
+            r#"{"reseller":{"models":{"dup":{"cost":{"input":1,"output":2}}}},
+                "other":{"models":{"dup":{"cost":{"input":9,"output":9}}}}}"#,
+        )
+        .unwrap();
+        // Priced only with the prefix.
+        assert_eq!(c.price("dup"), None);
+        assert_eq!(c.price_for("dup", Some("other")).unwrap().input, 9_000_000);
+        assert_eq!(
+            c.price_for("dup", Some("reseller")).unwrap().input,
+            1_000_000
+        );
+        assert_eq!(
+            c.cost_for("dup", Some("other"), &usage(1_000, 0, 0, 0), None),
+            Some(Cost::Estimated(9_000))
+        );
+        // No provider, an empty one, or one that does not list it: tokens without a cost.
+        for provider in [None, Some(""), Some("nobody")] {
+            assert_eq!(c.price_for("dup", provider), None, "{provider:?}");
+            assert_eq!(
+                c.cost_for("dup", provider, &usage(1_000, 0, 0, 0), None),
+                None
+            );
+        }
+        // An id as given is not prefixed again.
+        assert_eq!(
+            c.price_for("other/dup", Some("reseller")).unwrap().input,
+            9_000_000
+        );
+        // An override wins: of the provider's id, and of the bare id over everything.
+        c.set_override(
+            "other/dup",
+            Price {
+                input: 5,
+                ..Price::default()
+            },
+        );
+        assert_eq!(c.price_for("dup", Some("other")).unwrap().input, 5);
+        c.set_override(
+            "dup",
+            Price {
+                input: 3,
+                ..Price::default()
+            },
+        );
+        assert_eq!(c.price_for("dup", Some("other")).unwrap().input, 3);
+        assert_eq!(c.price("dup").unwrap().input, 3);
+    }
+
+    /// t-6184: a machine's kinds' providers, kept from its last answer; a kind without a provider, or with one no manifest could
+    /// name, is left out; another machine's are its own.
+    #[test]
+    fn a_machines_kind_providers_are_kept_from_its_last_answer() {
+        let kind = |k: &str, p: &str| agora_protocol::v1::AgentKind {
+            kind: k.into(),
+            provider: p.into(),
+            ..Default::default()
+        };
+        let kp = KindProviders::default();
+        assert_eq!(kp.provider("n1", "codex"), None);
+        kp.note(
+            "n1",
+            &[
+                kind("codex", "openai"),
+                kind("opencode", ""),
+                kind("odd", "Not A Word"),
+                kind("long", &"x".repeat(33)),
+            ],
+        );
+        assert_eq!(kp.provider("n1", "codex").as_deref(), Some("openai"));
+        for k in ["opencode", "odd", "long"] {
+            assert_eq!(kp.provider("n1", k), None, "{k}");
+        }
+        assert_eq!(kp.provider("n2", "codex"), None, "another machine's");
+        // The next answer replaces it; an answer with none forgets the machine.
+        kp.note("n1", &[kind("claude-code", "anthropic")]);
+        assert_eq!(kp.provider("n1", "codex"), None);
+        assert_eq!(
+            kp.provider("n1", "claude-code").as_deref(),
+            Some("anthropic")
+        );
+        kp.note("n1", &[]);
+        assert_eq!(kp.provider("n1", "claude-code"), None);
+        // Bounded.
+        let many: Vec<_> = (0..KIND_PROVIDERS_PER_NODE + 10)
+            .map(|i| kind(&format!("k{i:03}"), "p"))
+            .collect();
+        kp.note("n3", &many);
+        assert_eq!(kp.provider("n3", "k000").as_deref(), Some("p"));
+        assert_eq!(
+            kp.provider("n3", &format!("k{:03}", KIND_PROVIDERS_PER_NODE)),
+            None
+        );
+    }
+
+    /// The agent's provider comes before the first-party guess for a bare id (ADR-0033's order).
+    #[test]
+    fn the_agents_provider_comes_before_the_first_party_price() {
+        let c = Catalog::from_models_dev(
+            r#"{"anthropic":{"models":{"claude-x":{"cost":{"input":3,"output":15}}}},
+                "reseller":{"models":{"claude-x":{"cost":{"input":4,"output":20}}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(c.price_for("claude-x", None).unwrap().input, 3_000_000);
+        assert_eq!(
+            c.price_for("claude-x", Some("reseller")).unwrap().input,
+            4_000_000
+        );
     }
 
     /// An override of `provider/model` is the price of the bare id the agent reports, too (it was only found by the full id).

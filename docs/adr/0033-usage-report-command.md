@@ -47,6 +47,11 @@ automatic background fetch in this ADR: a hub that never talks to the internet s
 
 **Model ids.** A reported model id is looked up as given, then as `<provider>/<id>` for the manifest's declared provider when the
 node reports one. Mapping tables stay the manifest's job (ADR-0021); an unmapped model shows tokens without cost.
+Built (t-6184, 2026-12-11): the provider is the kind's `AgentKind.provider` (ADR-0123) from the agent's machine's last `AgentKinds`
+answer the hub relayed, kept in memory (`usage::KindProviders`). The lookup order is the id as given, `<provider>/<id>` (an override of
+it first), then a bare id by its only provider, one price all providers agree on, or a first-party provider. Before a window has asked
+that machine for its kinds after a hub start, the provider is unknown and such an id stays without a price. A machine's entry stays
+until the hub restarts, also after the machine is forgotten; the map is bounded by the machines enrolled.
 
 **Scope.** Per-agent figures only; the client sums per project or machine from the same list. Subscription quotas, budgets and
 alerts (`BudgetThreshold` already exists as a notification trigger) are separate decisions.

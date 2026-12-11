@@ -521,7 +521,8 @@ Items already in M2 and M3 are not repeated here.
 - [x] **M7.6 Prices and the panel** (ADR-0021, ADR-0056): periodic price-catalog fetch (off until `agora hub prices auto on`), owner
   overrides (`agora hub prices set|unset|show`), manifest `model_map`, `agora panel` and `agora web` opening the browser, an exclusive
   bind of the panel port. Plain `agora` opens the panel on a node-only machine when the browser is its chosen interface (done
-  2026-11-30). The desktop app saves and retries its preferred tunnel port. ADR-0033's declared-provider lookup remains open.
+  2026-11-30). The desktop app saves and retries its preferred tunnel port. ADR-0033's declared-provider lookup is done too
+  (t-6184, 2026-12-11): a bare id is priced under the kind's provider.
 - [ ] **M7.7 ACP authenticate** (ADR-0092 steps 2 and 3, **human** to verify): the states in the window; the registry update job.
   Done 2026-12-01 (t-591): the update job as a reviewed script (step 3) and `agent.sign_in_required` with the methods (step 2's slice);
   choosing a method in the window: decided 2026-12-01 (option A of [the plan](../design/acp-authenticate.md)) and built in t-606 (schema

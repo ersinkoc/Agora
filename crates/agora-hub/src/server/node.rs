@@ -792,6 +792,13 @@ where
                     // the asker's deadline turns it into `node.timeout`.
                     (STREAM_COMMANDS, 1) => {
                         if let Ok(resp) = v1::CommandResponse::decode(f.payload.as_slice()) {
+                            // t-6184: the kinds' providers a machine names, kept for pricing usage (ADR-0033).
+                            if let Some(v1::command_response::Result::Ok(v1::CommandOk {
+                                result: Some(v1::command_ok::Result::AgentKinds(k)),
+                            })) = &resp.result
+                            {
+                                hub.kind_providers().note(node_id, &k.kinds);
+                            }
                             if let Some(reply) = waiting.remove(&resp.request_id) {
                                 let _ = reply.send(resp);
                             }

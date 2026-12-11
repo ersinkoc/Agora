@@ -358,6 +358,8 @@ pub struct Hub {
     /// board event ([`Hub::local_board_adopted_after`]): taking the lock there made 50 windows wait on ingest (t-803).
     local_board_adopted_at: Arc<std::sync::atomic::AtomicU64>,
     prices: std::sync::RwLock<(std::sync::Arc<crate::usage::Catalog>, u64)>,
+    /// t-6184: each machine's kinds' providers, from its last `AgentKinds` answer (memory only).
+    kind_providers: crate::usage::KindProviders,
     store: Arc<SqliteStore>,
     /// At most one node event job is scheduled on the blocking pool per hub.
     pub(crate) event_writer: Arc<tokio::sync::Semaphore>,
@@ -664,6 +666,7 @@ impl Hub {
             activity_bell: Arc::clone(&activity_bell),
             local_board_adopted_at: Arc::clone(&local_board_adopted_at),
             prices: std::sync::RwLock::new((crate::usage::Catalog::bundled(), 0)),
+            kind_providers: crate::usage::KindProviders::default(),
             forgets: Arc::new(crate::forgets::Forgets::new(Arc::clone(&store))),
             replication: crate::server::Replication::default(),
             helpers: std::sync::Mutex::new(crate::helpers::HelperBroker::default()),
@@ -758,6 +761,11 @@ impl Hub {
         }
     }
 
+    /// t-6184: each machine's kinds' providers, as its last `AgentKinds` answer said them ([`crate::usage::KindProviders`]).
+    pub fn kind_providers(&self) -> &crate::usage::KindProviders {
+        &self.kind_providers
+    }
+
     /// Tokens and estimated cost per agent (ADR-0033). An agent whose model has no price has no estimate; an agent that reported its
     /// own cost in US dollars (ADR-0058) has that instead.
     pub fn usage_report(&self) -> agora_protocol::v1::UsageReportResult {
@@ -782,8 +790,13 @@ impl Hub {
                     .session
                     .cost_micros
                     .filter(|_| a.session.currency == "USD");
-                let micro_usd =
-                    reported.or_else(|| catalog.cost(&a.model, &usage, None).map(Cost::micro_usd));
+                // t-6184 (ADR-0033 "Model ids"): a bare id is also looked up under the provider its machine says its kind names.
+                let provider = self.kind_providers.provider(&a.node_id, &a.kind);
+                let micro_usd = reported.or_else(|| {
+                    catalog
+                        .cost_for(&a.model, provider.as_deref(), &usage, None)
+                        .map(Cost::micro_usd)
+                });
                 total = total.saturating_add(micro_usd.unwrap_or(0));
                 agora_protocol::v1::AgentUsage {
                     agent_id: id.clone(),

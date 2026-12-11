@@ -1895,6 +1895,55 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-6184 (ADR-0033 "Model ids"): an agent's bare model id that several providers list at their own prices is priced under the
+    /// provider its machine's last `AgentKinds` answer names for its kind; before that answer, or from another machine, it has none.
+    #[test]
+    fn usage_prices_an_ambiguous_model_by_the_provider_its_machine_names_for_the_kind() {
+        let (hub, sup) = (hub(), support());
+        hub.set_prices(
+            crate::usage::Catalog::from_models_dev(
+                r#"{"reseller":{"models":{"dup":{"cost":{"input":1,"output":2}}}},
+                    "other":{"models":{"dup":{"cost":{"input":9,"output":9}}}}}"#,
+            )
+            .unwrap(),
+            0,
+        );
+        let mut s = open_session(&hub, &sup, "n1");
+        hub.ingest(&mut s, &online("n1", 1)).unwrap();
+        hub.ingest(&mut s, &agent("n1", 2, "a")).unwrap();
+        let used = agora_protocol::v1::Event {
+            producer_id: "n1".into(),
+            seq: 3,
+            at_ms: 3,
+            body: Some(Body::AgentUsageReported(
+                agora_protocol::v1::AgentUsageReported {
+                    agent_id: "a".into(),
+                    model: "dup".into(),
+                    input_tokens: 1_000,
+                    ..Default::default()
+                },
+            )),
+        }
+        .encode_to_vec();
+        hub.ingest(&mut s, &used).unwrap();
+        let cost = |hub: &Hub| {
+            let r = hub.usage_report();
+            let a = r.agents.iter().find(|a| a.agent_id == "n1/a").unwrap();
+            assert_eq!(a.input_tokens, 1_000, "tokens are counted either way");
+            a.micro_usd
+        };
+        assert_eq!(cost(&hub), None, "no provider said yet: no guess");
+        let shell = |provider: &str| agora_protocol::v1::AgentKind {
+            kind: "shell".into(),
+            provider: provider.into(),
+            ..Default::default()
+        };
+        hub.kind_providers().note("n2", &[shell("reseller")]);
+        assert_eq!(cost(&hub), None, "another machine's kinds are its own");
+        hub.kind_providers().note("n1", &[shell("other")]);
+        assert_eq!(cost(&hub), Some(9_000), "1000 tokens at 9 USD per million");
+    }
+
     #[test]
     fn ingest_updates_the_view_and_the_log_together() {
         let (hub, sup) = (hub(), support());
