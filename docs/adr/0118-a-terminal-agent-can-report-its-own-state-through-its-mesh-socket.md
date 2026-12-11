@@ -369,3 +369,8 @@ The maintainer resolved these questions on 2026-11-27.
    through a scratch node showed all seven events of `claude-code.toml`, `PermissionRequest` and `Notification` among them, run
    in Git Bash, the node's state following. Not checked: a `"shell": "powershell"` form for machines without Git Bash (a hook field
    2.1.340 has; an older version would run such a command in bash).
+10. ADR-0175 decision 1 (t-6330, 2026-12-12) changes decision 8's "prints nothing". The hook command still exits 0 within 2 s and
+   never blocks or allows a tool. But for an event the manifest gives a `mail` part (engine 33), it names its event in the report, and
+   when the node answers with the run's mail it prints the tool's hook output: the node's fixed line and a count, nothing else (a line
+   added to the model's context, or a blocked stop). The command line is unchanged, so Codex's review of its hooks holds. See
+   `docs/specs/mesh-tools.md` and ADR-0175's build status.

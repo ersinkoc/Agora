@@ -110,6 +110,25 @@ writers only.
    row).
 5. t-6322 (ended runs).
 
+## Status of the build
+
+- Step 2, Claude Code (t-6330, 2026-12-12):
+  - **Manifest:** `[[hooks.event]] mail = "context" | "stop"` (engine 33) on `UserPromptSubmit`, `PostToolUse` and `Stop` in
+    `claude-code.toml`.
+  - **Command:** the hook command line is unchanged. `agora agent report` names its event and the tool's `stop_hook_active`, and
+    prints `hookSpecificOutput.additionalContext` or `decision: block` from the node's answer (`crates/agora/src/reportcmd.rs`).
+  - **Node:** the rule is `crates/agora-node/src/hook_mail.rs`. Its state is kept per run beside the typed wake's (`Notices::hook_mail`,
+    one hourly budget) and judged in `HookReports::report_mail`, only for an accepted report. A blocked stop is reported `working`.
+  - **Checked:** the output keys against the 2.1.346 program's built-in hook help and Codex 0.175.0's embedded hook schemas.
+  - **Not checked:** a real run of each tool, to see that a blocked stop goes on and how Claude Code's own
+    `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` meets the 3 in a row.
+  - **Tests:**
+    - `hook_mail` unit tests and the `reportcmd` unit tests;
+    - `mesh_server`: `a_report_naming_its_event_is_answered_with_the_runs_mail_only_when_taken`;
+    - `crates/agora/tests/self_report.rs`: `a_direct_message_reaches_the_agent_through_its_own_hooks_and_nothing_of_it_but_a_count`
+      and `without_the_owners_consent_the_hooks_say_nothing_of_the_mail`.
+  - **Next:** Codex's manifest.
+
 ## Other options
 
 - **(a) Fix only the screen rules.** Rejected: every tool release can break them again, and an agent between turns stays off the

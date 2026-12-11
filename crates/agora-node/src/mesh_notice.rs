@@ -142,6 +142,9 @@ pub enum Outcome {
     Sent,
     /// Not delivered, and why (t-2311); tried again at the next idle moment, as any skip.
     Skipped(Skip),
+    /// ADR-0175 decision 1 (t-6330): said by the agent's own hook: its fixed line added to the model's context, or a stop blocked with
+    /// it.
+    Hook(crate::hook_mail::Say),
 }
 
 /// Why a notice was not delivered, as the audit records it (`skipped reason=<word>`, t-2311). The screen's part is the rule's last look
@@ -215,6 +218,7 @@ impl Outcome {
             Self::Typed => return "typed".into(),
             Self::Confirmed => return "confirmed".into(),
             Self::Sent => return "sent".into(),
+            Self::Hook(say) => return format!("hook_{}", say.word()),
             Self::Skipped(Skip::Busy) => ("busy", None),
             Self::Skipped(Skip::NotReady(c)) => (
                 "not_ready",
@@ -339,6 +343,9 @@ struct PerRun {
     seen_at: Option<Instant>,
     /// t-6321: the newest direct item a `skipped reason=no_leader` was recorded for (0: none).
     no_leader_noted: u64,
+    /// ADR-0175 decision 1 (t-6330): what the rule of the run's own hooks keeps ([`crate::hook_mail`]); its blocks count in
+    /// [`Self::wakes`].
+    hook: crate::hook_mail::HookRun,
 }
 
 #[derive(Default)]
@@ -530,6 +537,47 @@ impl Notices {
     /// t-2555: whether `agent` is noted as having an old notice left in its box.
     pub fn old_notice_left(&self, agent: &AgentId) -> bool {
         self.left().holds(agent)
+    }
+
+    /// ADR-0175 decision 1 (t-6330): the answer to a hook of `agent`'s run `run` ([`crate::hook_mail::judge`]), kept with the run's
+    /// notice state: a block counts against the run's hourly wakes and is the run's last notice (so a typed wake does not follow it for
+    /// the same items). With `commit` false nothing is kept: the node asks first, to report a blocked stop as `working`, and keeps the
+    /// answer only once the report was accepted. A kept answer is written to the audit file.
+    pub fn hook_mail(
+        &self,
+        agent: &AgentId,
+        run: Option<[u8; 16]>,
+        seen: &crate::hook_mail::Seen,
+        now: Instant,
+        now_ms: u64,
+        commit: bool,
+    ) -> Option<crate::hook_mail::Verdict> {
+        let mut s = self.s();
+        let State { runs, budget, .. } = &mut *s;
+        let budget = budget.unwrap_or((STANDBY_BUDGET, STANDBY_WINDOW));
+        let r = runs.entry(agent.clone()).or_default();
+        if r.run != run {
+            *r = PerRun {
+                run,
+                ..PerRun::default()
+            };
+        }
+        if !commit {
+            let (mut hook, mut wakes) = (r.hook, r.wakes.clone());
+            return crate::hook_mail::judge(&mut hook, &mut wakes, budget, seen, now);
+        }
+        let verdict = crate::hook_mail::judge(&mut r.hook, &mut r.wakes, budget, seen, now);
+        if let Some(v) = verdict.filter(|v| v.say == crate::hook_mail::Say::Block) {
+            r.told = Some((now, v.newest));
+        }
+        drop(s);
+        if let Some(v) = verdict {
+            let path = self.audit.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(path) = path {
+                audit(&path, now_ms, agent, v.count, Outcome::Hook(v.say));
+            }
+        }
+        verdict
     }
 
     /// One look at the running agents: who gets a notice now. Each [`Attempt`] returned is in flight until [`Self::finished`]; runs

@@ -647,6 +647,56 @@ const STARTING_REPORT_WAIT: Duration = Duration::from_secs(2);
 struct HookReports {
     supervisor: Arc<Mutex<Supervisor>>,
     events: Arc<EventSink>,
+    /// ADR-0175 decision 1 (t-6330): the node's mesh, for the mail step of a hook's report.
+    mesh: std::sync::Weak<crate::mesh_server::MeshServer>,
+}
+
+/// ADR-0175 decision 1 (t-6330): what the mail rule sees of `agent` when its hook reports ([`crate::hook_mail::Seen`]), with the
+/// owner's consent of decision 4 (the machine's `mesh.wake_terminal`, not declined for the run, or the run enrolled in standby) and,
+/// under `leader` for a run only the machine's line covers, only the project's leader's items. One look under the broker's lock; the
+/// supervisor's is not held.
+fn mail_seen(
+    mesh: &crate::mesh_server::MeshServer,
+    agent: &AgentId,
+    facts: &crate::supervisor::HookMailFacts,
+    ask: &crate::mesh_server::MailAsk<'_>,
+    now: Instant,
+) -> crate::hook_mail::Seen {
+    use crate::mesh_notice::WakeTerminal;
+    let notices = mesh.notices();
+    let enrolled = notices.standby_enrolled(agent, facts.run);
+    let wake = notices.wake_terminal();
+    let covered =
+        enrolled || (wake != WakeTerminal::Off && !notices.standby_declined(agent, facts.run));
+    let (direct, newest) = if !covered {
+        (0, 0)
+    } else if !enrolled && wake == WakeTerminal::Leader {
+        // With no leader known here nothing is said (the notice look logs `no_leader` for the run).
+        match mesh.leaders_of(std::slice::from_ref(agent)).pop().flatten() {
+            Some(leader) => {
+                let (count, newest, _) = mesh.unread_from_leader(agent, &leader);
+                (count, newest)
+            }
+            None => (0, 0),
+        }
+    } else {
+        mesh.unread_of(std::slice::from_ref(agent))
+            .pop()
+            .and_then(|(_, unread)| unread)
+            .map_or((0, 0), |u| (u.direct, u.direct_newest))
+    };
+    crate::hook_mail::Seen {
+        role: facts.role,
+        covered,
+        direct,
+        newest,
+        stop_hook_active: ask.stop_hook_active,
+        person_started: !facts.started_by_agent && !mesh.dispatches().runs_dispatched(agent),
+        // No input since the node took the terminal up counts as quiet, as the typed wake's first look does.
+        quiet: facts
+            .last_input
+            .is_none_or(|at| now.saturating_duration_since(at) >= notices.quiet()),
+    }
 }
 
 impl HookReports {
@@ -738,6 +788,57 @@ impl crate::mesh_server::StateReports for HookReports {
             self.events.supervisor_events(&events, &views);
         }
         Ok(())
+    }
+
+    /// ADR-0175 decision 1 (t-6330): the report, with what the run's hook says of its mail. The rule is asked first (nothing kept), so
+    /// a stop it blocks is reported `working` (the turn goes on: no false idle for a parent's `agent_wait` or the typed wake); its
+    /// answer is kept, and given, only once the supervisor took the report. Any refusal says nothing of the mail.
+    fn report_mail(
+        &self,
+        agent: &AgentId,
+        peer: Option<u32>,
+        report: &crate::supervisor::HookReport<'_>,
+        ask: &crate::mesh_server::MailAsk<'_>,
+    ) -> Result<Option<crate::hook_mail::Verdict>, &'static str> {
+        self.check_inside(agent, peer)?;
+        let facts = self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hook_mail_facts(agent, ask.event);
+        let mesh = self.mesh.upgrade();
+        let now = Instant::now();
+        let judged = facts
+            .zip(mesh.as_deref())
+            .map(|(facts, mesh)| (facts.run, mail_seen(mesh, agent, &facts, ask, now)));
+        let ask_rule = |commit: bool| {
+            judged
+                .as_ref()
+                .zip(mesh.as_deref())
+                .and_then(|((run, seen), mesh)| {
+                    mesh.notices()
+                        .hook_mail(agent, *run, seen, now, now_ms(), commit)
+                })
+        };
+        let blocks = ask_rule(false).is_some_and(|v| v.say == crate::hook_mail::Say::Block);
+        let report = crate::supervisor::HookReport {
+            state: if blocks { "working" } else { report.state },
+            ..*report
+        };
+        let (events, views) = {
+            let mut sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
+            let events = sup.report_hook(agent, &report, now)?;
+            let views = if events.is_empty() {
+                Vec::new()
+            } else {
+                sup.list()
+            };
+            (events, views)
+        };
+        if !events.is_empty() {
+            self.events.supervisor_events(&events, &views);
+        }
+        Ok(ask_rule(true))
     }
 
     fn quota(

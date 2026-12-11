@@ -826,8 +826,28 @@ its own to that socket, and the node answers it and closes the connection:
 - The answer is `{"accepted": true}`, also for a report that changes nothing, or a JSON-RPC error (-32001) whose data is
   `agent.report_refused` with its `reason` (`docs/specs/error-codes.md`).
 - `--session-from PATH` reads at most 64 KiB of the hook's standard input as JSON and sends the string at that dotted path as
-  `session_id`. The command prints nothing and always exits 0 within 2 s, whatever happens, so a hook can never block or allow a tool
-  or add text to the conversation.
+  `session_id`. The command always exits 0 within 2 s, whatever happens, so a hook can never block or allow a tool. It prints nothing
+  unless the node's answer has something to say of the run's mail (below).
+- ADR-0175 decision 1 (t-6330), mail through the agent's own hooks: the line also names the hook's event (`"event": "PostToolUse"`, a
+  word of `A-Za-z0-9_`, from `--event`) and, when the hook's input says so, `"stop_hook_active": true`. When the kind's manifest gives
+  that event a `mail` part (`docs/specs/agent-manifest.md`) and the report is accepted, the answer may carry
+  `"mail": {"say": "context" | "block", "count": N}`: N direct items wait for the run (never a channel post or a presence notice), and
+  the node's rule says what to do. Never a body, a sender, a subject or an item's number. The command then prints the tool's hook
+  output, with the node's fixed line, "You have N unread Agora mesh messages; read them with the inbox tool before you go on.", as its
+  only text:
+  - `context` (during a turn): `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"<line>"}}`, given once per newest
+    item (a later tool call gets it again only when a newer item came);
+  - `block` (at the end of a turn): `{"decision":"block","reason":"<line>"}`, at most 3 times in a row per run, never again for the same
+    items when the tool says its stop hook is already active, within the run's 20 wakes an hour (shared with the typed wake). The stop
+    the node blocks is reported `working`, not the event's `idle`.
+
+  These are the keys Claude Code 2.1.346 and Codex 0.175 read (Codex refuses unknown keys). The owner's consent is ADR-0175 decision 4:
+  the machine's `mesh.wake_terminal` (`off` says nothing; `leader` counts only the project's bound leader's items, and nothing while
+  no leader is known; `any` every direct item) for a run not turned off (`agora agent standby ID off`), or a run enrolled in standby
+  (every direct item). A run a person started (no agent started it and it runs no dispatched task, ADR-0147 Amendment C) has its stop
+  blocked only after a turn of it ended and while its terminal had no input for 120 s; the line during a turn is not held. Only a kind
+  given the mesh tools (`[mcp]`) is told. The node writes each line it gave to `<data>/mesh-notices.log` (`hook_context`,
+  `hook_block`). A report without `event` (an older command) is answered as before.
 - A kind whose node chose the session id (`[session] id_args`) takes reports naming only that id; a kind that learns it from a file
   takes the first id no other agent holds and never another. A report naming another conversation is dropped whole (`session`).
 - Only a kind with `[hooks]` reports its state; the token a `[status_line]` kind is given (below) says no state.

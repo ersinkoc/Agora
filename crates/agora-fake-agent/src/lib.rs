@@ -48,6 +48,10 @@ pub struct Frame {
     pub hook: Option<String>,
     #[serde(default)]
     pub matcher: Option<String>,
+    /// ADR-0175 (t-6330): more fields for the `hook` event's standard input, as a JSON object's text (`{"stop_hook_active": true}`).
+    /// The hook's output is drawn after the frame as `HOOK[<event>]:<its first line>`.
+    #[serde(default)]
+    pub hook_input: Option<String>,
     /// ADR-0091 step 4: after drawing, run the status line command of the settings file (`--settings`) with this text on its standard
     /// input, as Claude Code does, and draw the first line it prints.
     #[serde(default)]
@@ -60,7 +64,14 @@ pub struct Frame {
     /// frame while it is typed), then show `SUBMITTED: <line>` on a line of its own once Enter came, and go on.
     #[serde(default)]
     pub input: bool,
+    /// ADR-0175 (t-6330): before drawing, wait until this file exists (at most a minute), so a test can hold the agent between two
+    /// hooks without typing into its terminal.
+    #[serde(default)]
+    pub wait_file: Option<String>,
 }
+
+/// How long a frame waits for its `wait_file`.
+const WAIT_FILE_MAX: Duration = Duration::from_secs(60);
 
 fn default_clear() -> bool {
     true
@@ -103,6 +114,12 @@ pub fn play<W: Write>(
     mut report: impl FnMut(&Frame),
 ) -> io::Result<()> {
     for frame in &script.frames {
+        if let Some(path) = &frame.wait_file {
+            let end = std::time::Instant::now() + WAIT_FILE_MAX;
+            while !std::path::Path::new(path).exists() && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         if frame.clear {
             out.write_all(CLEAR_HOME.as_bytes())?;
         }

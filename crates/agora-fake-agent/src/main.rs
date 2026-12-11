@@ -256,17 +256,41 @@ fn main() -> ExitCode {
                 let child = std::process::Command::new("sh")
                     .args(["-c", command])
                     .stdin(std::process::Stdio::piped())
-                    .stdout(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped())
                     .spawn();
                 if let Ok(mut child) = child {
-                    if let Some(mut input) = child.stdin.take() {
-                        let _ = input.write_all(
-                            serde_json::json!({"session_id": "fake-session", "hook_event_name": event})
-                                .to_string()
-                                .as_bytes(),
-                        );
+                    let mut stdin =
+                        serde_json::json!({"session_id": "fake-session", "hook_event_name": event});
+                    // ADR-0175 (t-6330): the frame's own fields, such as `stop_hook_active`.
+                    if let Some(serde_json::Value::Object(more)) = frame
+                        .hook_input
+                        .as_deref()
+                        .and_then(|t| serde_json::from_str(t).ok())
+                    {
+                        for (k, v) in more {
+                            stdin[k] = v;
+                        }
                     }
-                    let _ = child.wait();
+                    if let Some(mut input) = child.stdin.take() {
+                        let _ = input.write_all(stdin.to_string().as_bytes());
+                    }
+                    // As Claude Code reads a hook's output: drawn, and with `AGORA_FAKE_HOOK_LOG` set added to that file as a line,
+                    // so a test sees what the hook said.
+                    if let Ok(out) = child.wait_with_output() {
+                        let text = String::from_utf8_lossy(&out.stdout);
+                        let said = format!("HOOK[{event}]:{}", text.lines().next().unwrap_or(""));
+                        print!("{said}\r\n");
+                        let _ = io::stdout().flush();
+                        if let Some(log) = std::env::var_os("AGORA_FAKE_HOOK_LOG") {
+                            if let Ok(mut f) = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(log)
+                            {
+                                let _ = writeln!(f, "{said}");
+                            }
+                        }
+                    }
                 }
             }
         }

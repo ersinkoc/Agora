@@ -29,7 +29,8 @@ use serde::Deserialize;
 /// 31: `[waits]`, the screens that wait for the person before the input box can be used, and a `[paste_fold]` placeholder's `chars`
 /// count (t-6193).
 /// 32: `[hooks] settings`, fixed on/off settings the node writes into a `claude_settings_json` hooks file (t-6321).
-pub const ENGINE_VERSION: u32 = 32;
+/// 33: `[[hooks.event]] mail`, the event's part in telling the agent of its unread mesh mail (ADR-0175 decision 1, t-6330).
+pub const ENGINE_VERSION: u32 = 33;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -1018,6 +1019,31 @@ pub struct HookEvent {
     pub name: String,
     pub matcher: Option<String>,
     pub state: HookState,
+    /// ADR-0175 decision 1 (engine 33, t-6330): what the node's answer to this event's report says of the run's unread mesh mail. Read
+    /// by the node only: the hook's command line is the same with or without it, so a tool that reviews its hooks by their text (Codex)
+    /// is not asked again.
+    #[serde(default)]
+    pub mail: Option<HookMail>,
+}
+
+/// ADR-0175 decision 1: an event's part in telling the agent of its unread mesh mail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HookMail {
+    /// During a turn (`PostToolUse`, `UserPromptSubmit`): the hook's answer adds the node's fixed line to the model's context.
+    Context,
+    /// At the end of a turn (`Stop`): the hook's answer blocks the stop with the node's fixed line, within the node's bounds.
+    Stop,
+}
+
+impl HooksSpec {
+    /// ADR-0175 decision 1: the mail part of the hook event `name`, if the manifest gives it one (its entries agree, checked at load).
+    pub fn mail_of(&self, name: &str) -> Option<HookMail> {
+        self.event
+            .iter()
+            .find(|e| e.name == name && e.mail.is_some())
+            .and_then(|e| e.mail)
+    }
 }
 
 /// A state a hook may report: never `unknown` (ADR-0118 decision 3).
@@ -2212,6 +2238,18 @@ impl Manifest {
         for (i, e) in h.event.iter().enumerate() {
             if !word(&e.name, b"") || e.matcher.as_deref().is_some_and(|m| !text(m)) {
                 return Err(at(&format!("event[{i}]")));
+            }
+            // ADR-0175 decision 1: engine 33; every entry of one event name says the same (the node maps the name), and one name at
+            // most ends a turn.
+            if e.mail.is_some()
+                && (self.min_engine < 33
+                    || h.event.iter().any(|o| o.name == e.name && o.mail != e.mail)
+                    || (e.mail == Some(HookMail::Stop)
+                        && h.event
+                            .iter()
+                            .any(|o| o.name != e.name && o.mail == Some(HookMail::Stop))))
+            {
+                return Err(at(&format!("event[{i}].mail")));
             }
         }
         if !h.settings.is_empty()
@@ -4746,6 +4784,38 @@ mod hooks_tests {
         let many: Vec<String> = (0..17).map(|i| format!("k{i} = true")).collect();
         assert!(with(32, &many.join(", ")).is_err(), "at most 16");
         assert!(with(32, &many[..16].join(", ")).is_ok());
+    }
+
+    /// ADR-0175 decision 1 (t-6330): `mail` needs engine 33, a known word, the same word on every entry of one event name, and at most
+    /// one event name that ends a turn; the node reads it by the event's name.
+    #[test]
+    fn hook_mail_needs_engine_33_one_word_per_event_and_one_stop() {
+        let with = |engine: u32, tail: &str| {
+            Manifest::parse(&format!(
+                "{}{HOOKS}{tail}",
+                BASE.replace("min_engine = 1", &format!("min_engine = {engine}"))
+            ))
+        };
+        let mailed =
+            "[[hooks.event]]\nname = \"PostToolUse\"\nstate = \"working\"\nmail = \"context\"\n\
+                      [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\nmail = \"stop\"\n";
+        let h = with(33, mailed).unwrap().hooks.unwrap();
+        assert_eq!(h.mail_of("PostToolUse"), Some(HookMail::Context));
+        assert_eq!(h.mail_of("Stop"), Some(HookMail::Stop));
+        assert_eq!(h.mail_of("UserPromptSubmit"), None);
+        assert_eq!(h.mail_of("Interrupt"), None);
+        assert!(with(32, mailed).is_err(), "engine 33");
+        for bad in [
+            mailed.replace("\"context\"", "\"body\""),
+            mailed.replace("mail = \"context\"", "mail = true"),
+            // Two event names that end a turn.
+            mailed.replace("name = \"PostToolUse\"", "name = \"Interrupt\"").replace("\"context\"", "\"stop\""),
+            // One event name, two words (the node maps the name).
+            format!("{mailed}[[hooks.event]]\nname = \"Stop\"\nmatcher = \"x\"\nstate = \"idle\"\nmail = \"context\"\n"),
+            format!("{mailed}[[hooks.event]]\nname = \"Stop\"\nmatcher = \"x\"\nstate = \"idle\"\n"),
+        ] {
+            assert!(with(33, &bad).is_err(), "{bad}");
+        }
     }
 
     /// t-2321: a format given as arguments needs engine 19 and has no flag; a file format still needs `{hooks_file}`.

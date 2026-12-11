@@ -53,8 +53,8 @@ pub(crate) use bound_input::{BoundAdapter, BoundAdapterError, BoundTerminalState
 pub(crate) use helpers::log_call_failure;
 use helpers::*;
 pub use helpers::{
-    await_first_reports, FirstReport, HookReport, FIRST_REPORT_WAIT, MAX_QUOTA_REPORTS,
-    QUOTA_REPORT_RATE, REPORT_RATE, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
+    await_first_reports, FirstReport, HookMailFacts, HookReport, FIRST_REPORT_WAIT,
+    MAX_QUOTA_REPORTS, QUOTA_REPORT_RATE, REPORT_RATE, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
 };
 use launch::*;
 #[cfg(test)]

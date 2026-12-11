@@ -278,6 +278,89 @@ mod server_tests {
         .is_none());
     }
 
+    /// ADR-0175 decision 1 (t-6330): a report that names its hook event asks the taker of the run's mail too; the answer carries only
+    /// the word and the count, and only for a report the taker took. A report without an event (an older command) is the plain one,
+    /// and an event that is not a plain word is not asked about.
+    #[test]
+    fn a_report_naming_its_event_is_answered_with_the_runs_mail_only_when_taken() {
+        use std::sync::Mutex;
+        #[derive(Default)]
+        struct Judge(Mutex<Vec<(String, bool)>>);
+        impl StateReports for Judge {
+            fn report(
+                &self,
+                _: &AgentId,
+                _: Option<u32>,
+                token: &str,
+                _: &str,
+                _: u64,
+                _: Option<&str>,
+            ) -> Result<(), &'static str> {
+                (token == "t").then_some(()).ok_or("token")
+            }
+            fn report_mail(
+                &self,
+                _: &AgentId,
+                _: Option<u32>,
+                report: &crate::supervisor::HookReport<'_>,
+                ask: &MailAsk<'_>,
+            ) -> Result<Option<crate::hook_mail::Verdict>, &'static str> {
+                if report.token != "t" {
+                    return Err("token");
+                }
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((ask.event.to_string(), ask.stop_hook_active));
+                Ok((ask.event == "Stop").then_some(crate::hook_mail::Verdict {
+                    say: crate::hook_mail::Say::Block,
+                    count: 2,
+                    newest: 41,
+                }))
+            }
+        }
+        let judge = Judge::default();
+        let agent = AgentId::new("agent-1");
+        let answer = |params: &str| {
+            let line = format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"agora/report_state","params":{params}}}"#
+            );
+            report_reply(&line, &agent, Some(77), Some(&judge))
+                .map(|m| {
+                    serde_json::from_str::<Value>(&agora_protocol::jsonrpc::to_line(&m)).unwrap()
+                })
+                .unwrap()
+        };
+        let blocked = answer(
+            r#"{"token":"t","state":"idle","seq":1,"event":"Stop","stop_hook_active":true}"#,
+        );
+        assert_eq!(
+            blocked["result"],
+            json!({"accepted": true, "mail": {"say": "block", "count": 2}}),
+            "never the newest item's number, a body or a sender"
+        );
+        let nothing = answer(r#"{"token":"t","state":"working","seq":2,"event":"PostToolUse"}"#);
+        assert_eq!(nothing["result"], json!({"accepted": true}));
+        let refused = answer(r#"{"token":"x","state":"idle","seq":3,"event":"Stop"}"#);
+        assert_eq!(
+            refused["error"]["data"],
+            json!({"code": "agent.report_refused", "reason": "token"})
+        );
+        assert!(!refused.to_string().contains("mail"));
+        let older = answer(r#"{"token":"t","state":"idle","seq":4}"#);
+        assert_eq!(older["result"], json!({"accepted": true}));
+        let odd = answer(r#"{"token":"t","state":"idle","seq":5,"event":"Stop; rm"}"#);
+        assert_eq!(odd["result"], json!({"accepted": true}));
+        assert_eq!(
+            *judge.0.lock().unwrap(),
+            vec![
+                ("Stop".to_string(), true),
+                ("PostToolUse".to_string(), false)
+            ],
+            "asked only for named, plain events that passed the token"
+        );
+    }
+
     #[test]
     fn the_launchers_ask_is_answered_for_the_agent_whose_socket_it_came_on() {
         struct One;

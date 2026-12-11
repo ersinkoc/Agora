@@ -2,8 +2,8 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.10.1"
-min_engine = 32
+version = "2026.12.12.1"
+min_engine = 33
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 # t-3219: a text of more than 800 UTF-16 code units typed at once shows in the box as one `[Pasted text #N]` (no `+K lines` for a
@@ -123,6 +123,10 @@ windows_shell = "git_bash"
 settings = { promptSuggestionEnabled = false }
 session = "session_id"
 trust_ms = 5000
+# ADR-0175 decision 1 (engine 33, t-6330): `mail` says what the node's answer to an event's report tells the agent of its unread
+# direct mesh items: `context` adds one fixed line to the model's context (Claude Code 2.1.346 reads
+# `hookSpecificOutput.additionalContext` on `UserPromptSubmit` and `PostToolUse`), `stop` blocks the end of the turn with that line
+# (`decision` `block` with a `reason`), within the node's bounds. The commands stay the same; the node reads the key.
 
 [[hooks.event]]
 name = "SessionStart"
@@ -131,6 +135,7 @@ state = "idle"
 [[hooks.event]]
 name = "UserPromptSubmit"
 state = "working"
+mail = "context"
 
 [[hooks.event]]
 name = "PreToolUse"
@@ -148,10 +153,12 @@ state = "blocked"
 [[hooks.event]]
 name = "PostToolUse"
 state = "working"
+mail = "context"
 
 [[hooks.event]]
 name = "Stop"
 state = "idle"
+mail = "stop"
 
 [status_line]
 windows_bash_env = "CLAUDE_CODE_GIT_BASH_PATH"

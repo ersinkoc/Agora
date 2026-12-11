@@ -177,6 +177,27 @@ impl Supervisor {
         Ok(events)
     }
 
+    /// ADR-0175 decision 1 (t-6330): what the mail step of a hook's report needs of `id`: the part its kind's manifest gives the hook
+    /// event `event`, its run, whether another agent started it, and when input last reached its terminal. `None` when the event has
+    /// no part, the agent is not a running terminal agent of a kind given the mesh tools (it could not read what the line is about),
+    /// or self reports are off.
+    pub fn hook_mail_facts(&self, id: &AgentId, event: &str) -> Option<HookMailFacts> {
+        if self.adapters.contains_key(id) || self.self_report_off {
+            return None;
+        }
+        let e = self.agents.get(id)?;
+        e.terminal.as_ref()?;
+        let manifest = &self.kinds.get(&e.agent.kind)?.manifest;
+        manifest.mcp.as_ref()?;
+        let role = manifest.hooks.as_ref()?.mail_of(event)?;
+        Some(HookMailFacts {
+            role,
+            run: e.run_id,
+            started_by_agent: self.parents.contains_key(id),
+            last_input: self.terminal_last_input(id),
+        })
+    }
+
     /// ADR-0091 step 4: the plan windows a terminal agent's status line reporter said (`agora/report_quota`), judged as a state report
     /// is: `not_terminal`, `disabled` (`agents.self_report = off`, a kind without `[status_line]`, or no token for this process), `token`, `rate` (more than
     /// [`QUOTA_REPORT_RATE`] a second, counted apart from state reports). Taken ones wait, with the agent's kind as the tool (never

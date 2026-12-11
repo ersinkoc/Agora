@@ -712,6 +712,16 @@ pub struct HookReport<'a> {
     pub session: Option<&'a str>,
 }
 
+/// ADR-0175 decision 1 (t-6330): what [`Supervisor::hook_mail_facts`] gives of an agent for the mail step of its hook's report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HookMailFacts {
+    pub role: crate::hook_mail::Role,
+    pub run: Option<[u8; 16]>,
+    /// Another agent started it (ADR-0057's parent).
+    pub started_by_agent: bool,
+    pub last_input: Option<Instant>,
+}
+
 /// ADR-0118: the order and rate of one process's reports (`launch` is the process's; another one starts afresh).
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct ReportRun {

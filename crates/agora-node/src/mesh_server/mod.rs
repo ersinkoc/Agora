@@ -643,6 +643,27 @@ pub trait StateReports: Send + Sync {
         session: Option<&str>,
     ) -> Result<(), &'static str>;
 
+    /// ADR-0175 decision 1 (t-6330): a state report that also asks what the node has to say of the run's unread mesh mail (the hook's
+    /// event named it). `Ok(None)`: the report was taken and there is nothing to say; any refusal says nothing of the mail. A taker
+    /// that does not follow mail takes the report alone.
+    fn report_mail(
+        &self,
+        agent: &AgentId,
+        peer: Option<u32>,
+        report: &crate::supervisor::HookReport<'_>,
+        _ask: &MailAsk<'_>,
+    ) -> Result<Option<crate::hook_mail::Verdict>, &'static str> {
+        self.report(
+            agent,
+            peer,
+            report.token,
+            report.state,
+            report.seq,
+            report.session,
+        )
+        .map(|()| None)
+    }
+
     /// ADR-0091 step 4: the plan windows the agent's status line reporter said ([`REPORT_QUOTA_METHOD`]). `Err` is the stable reason
     /// of `agent.report_refused`. A taker that does not follow plan limits refuses them as `disabled`.
     fn quota(
@@ -664,6 +685,29 @@ pub trait StateReports: Send + Sync {
     fn admits(&self, _agent: &AgentId, _peer: Option<u32>) -> Option<bool> {
         Some(true)
     }
+}
+
+/// ADR-0175 decision 1 (t-6330): what a [`REPORT_STATE_METHOD`] line asks of the run's mail, when it names its hook event (`event`, a
+/// word of `A-Za-z0-9_`) and, at the end of a turn, whether the tool says its stop hook is already active (`stop_hook_active`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MailAsk<'a> {
+    pub event: &'a str,
+    pub stop_hook_active: bool,
+}
+
+/// The [`MailAsk`] of a report's params; `None` without an `event` that is a plain word (a hook event's name, as the manifest allows).
+fn mail_ask(p: Option<&Value>) -> Option<MailAsk<'_>> {
+    let p = p?;
+    let event = p.get("event")?.as_str()?;
+    let word = !event.is_empty()
+        && event.len() <= agora_adapters::manifest::MAX_HOOK_TEXT
+        && event
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    word.then(|| MailAsk {
+        event,
+        stop_hook_active: p.get("stop_hook_active").and_then(Value::as_bool) == Some(true),
+    })
 }
 
 /// ADR-0158: the one answer a connection from outside the agent's own processes gets before it is closed; nothing of it was served.
@@ -755,24 +799,44 @@ fn report_reply(
         // ADR-0091 step 4: numbers only; the tool they belong to is the agent's kind, the taker's to know.
         Some(r) if method == Some(REPORT_QUOTA_METHOD) => match quota_windows(p) {
             None => Err("quota"),
-            Some(windows) => r.quota(agent, peer, str_of("token").unwrap_or(""), &windows),
+            Some(windows) => r
+                .quota(agent, peer, str_of("token").unwrap_or(""), &windows)
+                .map(|()| None),
         },
         Some(r) => match p.and_then(|p| p.get("seq")).and_then(Value::as_u64) {
             None => Err("stale"),
-            Some(seq) => r.report(
-                agent,
-                peer,
-                str_of("token").unwrap_or(""),
-                str_of("state").unwrap_or(""),
-                seq,
-                str_of("session_id"),
-            ),
+            Some(seq) => {
+                let report = crate::supervisor::HookReport {
+                    token: str_of("token").unwrap_or(""),
+                    state: str_of("state").unwrap_or(""),
+                    seq,
+                    session: str_of("session_id"),
+                };
+                match mail_ask(p) {
+                    // ADR-0175 decision 1: only the count and what to do with it; never a body, a sender or a subject.
+                    Some(ask) => r.report_mail(agent, peer, &report, &ask),
+                    None => r
+                        .report(
+                            agent,
+                            peer,
+                            report.token,
+                            report.state,
+                            report.seq,
+                            report.session,
+                        )
+                        .map(|()| None),
+                }
+            }
         },
     };
     Some(match outcome {
-        Ok(()) => Message::Response {
+        Ok(None) => Message::Response {
             id,
             result: json!({"accepted": true}),
+        },
+        Ok(Some(v)) => Message::Response {
+            id,
+            result: json!({"accepted": true, "mail": {"say": v.say.word(), "count": v.count}}),
         },
         Err(reason) => Message::ErrorResponse {
             id,

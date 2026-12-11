@@ -819,6 +819,8 @@ impl Node {
         mesh.set_state_reports(Arc::new(HookReports {
             supervisor: Arc::clone(&supervisor),
             events: Arc::clone(&events),
+            // ADR-0175 decision 1: the run's mail, asked by its hooks (weak: the server holds this taker).
+            mesh: Arc::downgrade(&mesh),
         }));
         // ADR-0088: the node's own ports, where a home laid out the default way writes them (`<home>/hub/listen`, `<home>/link/url`,
         // `<home>/link/panel-port`, home being the data folder's parent).
