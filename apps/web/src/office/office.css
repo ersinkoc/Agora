@@ -240,6 +240,8 @@
 /* Office round 5: what the agent asks, in full ink above where it is, so the requests read apart before one is opened; how long it has
    waited ends the place's line, one line whose place shortens first, so the minutes never move the cards under it (T44). */
 .office-needs-row .office-row small.office-needs-ask, [data-office-needs-sidebar] .office-row small.office-needs-ask { color: var(--text); }
+/* Project work's project name: one line, cut with an ellipsis (the whole name is the row's title), never a word a line in a narrow panel. */
+.office-work-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* t-5495/t-5498 polish: a name in the sidebar line never breaks inside itself (its " · ", a kind's "-"). */
 .office-needs-name { white-space: nowrap; }
 .office-needs-row .office-row small.office-needs-place { display: flex; white-space: nowrap; }

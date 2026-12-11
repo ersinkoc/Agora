@@ -41,9 +41,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `toolUseResult.structuredPatch`), but no session on gmktec uses a todo tool: Claude Code 2.1.345 offers none outside team mode, so
   its keys are unknown and a todo call shows as a plain step. When a Claude Code writes one again, capture one session's keys only (as
   ADR-0150 did), then make it the PLAN row (`plan_steps`) in `claude_code` (`crates/agora-adapters/src/transcript.rs`).
-- **The Office's Project work row breaks a long project name at every hyphen** (agent-224, 2026-12-11). In the campus panel at its
-  narrowest (14.5rem), "customer-dashboard-redesign-2027" takes three lines. One line with an ellipsis, and the whole name in the row's
-  title, would be calmer.
 - **win: the node's refusal of a file symlink in a Git folder's logs and refs is untested on Windows** (t-5315/t-4618, 2026-12-09).
   `git::ref_paths::refuse_linked` refuses a symlinked or hard-linked log or ref file, but its symlink tests use
   `agora_platform::symlink`, which is Unix-only, so they never run on Windows; WHITE measured (agent-85) that git there follows a

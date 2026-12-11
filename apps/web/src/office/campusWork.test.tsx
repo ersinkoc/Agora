@@ -36,6 +36,9 @@ it("keeps Project work's Remove from list in the row's ⋯, never beside the car
     onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />));
   const card = [...host.querySelectorAll<HTMLButtonElement>('button.office-row')].find((b) => b.textContent?.startsWith('web-shop'))!;
   expect(card).toBeTruthy();
+  // The name is one line (cut with an ellipsis in a narrow panel), and the whole name is the row's title.
+  expect(card.title).toBe('web-shop');
+  expect(card.querySelector('.office-work-name')?.textContent).toBe('web-shop');
   const row = card.parentElement!;
   expect([...row.querySelectorAll('button')].map((b) => b.textContent?.trim() || b.getAttribute('aria-label'))).toEqual([card.textContent?.trim(), 'Actions for web-shop']);
   expect(host.textContent).not.toContain('Remove from list');

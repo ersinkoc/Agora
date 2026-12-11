@@ -219,8 +219,8 @@ export function CampusOverview({ overview, projects, removedProjects = [], fleet
         {!project && <OverviewRows rows={work} item={({ id, name, count, review, floors }) => (
           <li key={id}>
             <div className="flex items-center gap-1">
-              <button type="button" className="office-row min-w-0 flex-1" onClick={() => onProject(id)}>
-                <Icon name="folder" /><span>{visible(name)}<small>{t('office-campus-task-count', { count })}
+              <button type="button" className="office-row office-work-project min-w-0 flex-1" onClick={() => onProject(id)} title={visible(name)}>
+                <Icon name="folder" /><span><span className="office-work-name">{visible(name)}</span><small>{t('office-campus-task-count', { count })}
                   {review > 0 && <> · {t('office-task-review')} {review}</>}</small></span><Icon name="chevron" />
               </button>
               {/* Remove from list is in the row's ⋯, as a project row's everywhere: a standing button took the row's width (t-6019). */}
