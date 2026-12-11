@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<!-- t-6005 mockup, docs only (not product code): the Flows window of ADR-0169 decision 7, drawn with the kit of the 2026-12 shell
+     mockup (../2026-12-shell/kit.css). Self-contained otherwise; the icons are Lucide path data (ISC licence). Demo data with generic
+     names. Frames: the Board with its flow line and the cards' run lines, a card's Flow section, the Flow page (running, none, paused),
+     Set up a flow, Stop, and the phone. -->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flows: set up, run line, flow line, Stop (t-6005, 2026-12)</title>
+<link rel="stylesheet" href="../2026-12-shell/kit.css">
+<style>
+  .page { min-width: 0; max-width: 1240px; }
+  .frame { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface-0); }
+  .note { font-size: var(--text-12); color: var(--text-muted); margin: 0; max-width: 120ch; }
+  .note b { color: var(--text); font-weight: 600; }
+  /* The Board place, cut to its second area and main area. */
+  .bp { display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 560px; }
+  .bp .side .list { gap: 1px; }
+  .main { padding: var(--space-4) var(--space-6); display: grid; gap: var(--space-3); align-content: start; min-width: 0; }
+  .main > h2 { margin: 0; font-size: var(--text-20); font-weight: 650; }
+  .main > h2 .sub { display: block; font-size: var(--text-12); color: var(--text-muted); font-weight: 400; }
+  .filters { display: flex; gap: var(--space-2); align-items: center; }
+  .filters .field { width: 260px; color: var(--text-muted); }
+  /* The board's flow line. */
+  .flowline { display: flex; align-items: center; gap: var(--space-3); padding: 6px var(--space-2) 6px var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); font-size: var(--text-13); }
+  .flowline .grow { flex: 1; min-width: 0; display: flex; gap: var(--space-3); align-items: center; }
+  .flowline .facts { color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .flowline--paused { background: var(--tint-needs); border-color: var(--line-needs); }
+  .cols4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); align-items: start; }
+  .col > h4 .c { margin-inline-start: auto; font-weight: 500; color: var(--text-muted); font-size: var(--text-12); }
+  .task b { font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  /* A card's run line. */
+  .run { display: flex; align-items: flex-start; gap: 5px; font-size: var(--text-12); color: var(--text-muted); min-width: 0; }
+  .run svg.i { width: 13px; height: 13px; }
+  .run .back { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 3px; color: var(--text); font-weight: 600; background: var(--surface-2); border-radius: var(--radius-xs); padding: 0 5px; }
+  .run--working { color: var(--state-working); }
+  .run--needs { color: var(--state-needs-you); font-weight: 600; }
+  .badge.b-run { color: var(--state-working); background: var(--tint-working); }
+  .badge.b-pause { color: var(--state-needs-you); background: var(--tint-needs); }
+  .badge.b-off { color: var(--text-muted); background: var(--surface-2); }
+  .agent { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  /* The steps, as the dialog and the Flow page draw them. */
+  .steps { display: grid; gap: 0; counter-reset: s; }
+  .st { display: grid; grid-template-columns: 22px 26px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 7px 0; border-top: 1px solid var(--border); position: relative; }
+  .st:first-child { border-top: 0; }
+  .st .n { font-size: var(--text-12); color: var(--text-muted); text-align: end; padding-top: 3px; font-variant-numeric: tabular-nums; }
+  .st .k { width: 26px; height: 26px; border-radius: var(--radius-xs); display: grid; place-items: center; background: var(--surface-2); color: var(--text-muted); }
+  .st .k svg.i { width: 14px; height: 14px; }
+  .st .k--check { background: var(--tint-accent); color: var(--accent); }
+  .st .k--ask { background: var(--tint-needs); color: var(--state-needs-you); }
+  .st .t { padding-top: 3px; min-width: 0; }
+  .st .t .sub { display: block; font-size: var(--text-12); color: var(--text-muted); }
+  .st .t code { font: var(--text-12) var(--font-mono); background: var(--surface-2); padding: 1px 6px; border-radius: var(--radius-xs); }
+  .st .here { font-size: var(--text-12); color: var(--text-muted); padding-top: 3px; white-space: nowrap; }
+  .st .here b { color: var(--text); }
+  .arms { display: grid; gap: 4px; margin-top: 4px; }
+  .arm { display: flex; gap: 6px; align-items: baseline; font-size: var(--text-12); }
+  .arm .w { flex: none; font-weight: 600; min-width: 64px; }
+  .arm .w--yes { color: var(--state-finished); }
+  .arm .w--no { color: var(--danger); }
+  .arm .back { color: var(--text-muted); }
+  .st--loop { color: var(--text-muted); }
+  /* Dialogs. */
+  .stage { position: relative; padding: 32px 24px; display: grid; place-items: start center;
+    background: repeating-linear-gradient(135deg, var(--surface-0) 0 12px, color-mix(in oklab, var(--text) 3%, var(--surface-0)) 12px 24px); }
+  .dlg { width: 480px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-l); box-shadow: var(--shadow-pop); display: grid; }
+  .dlg--xl { width: 1060px; }
+  .dlg > header { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) 20px var(--space-3); }
+  .dlg > header b { font-size: var(--text-16); flex: 1; min-width: 0; }
+  .dlg > header .sub { display: block; font-size: var(--text-12); color: var(--text-muted); font-weight: 400; margin-top: 1px; }
+  .dlg > .bd { padding: 0 20px var(--space-4); display: grid; gap: var(--space-4); }
+  .dlg > footer { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) 20px; border-top: 1px solid var(--border); }
+  .dlg > footer .grow { flex: 1; color: var(--text-muted); font-size: var(--text-12); }
+  .two-col { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+  .fr { display: grid; gap: 6px; }
+  .fr > label { font-size: var(--text-12); font-weight: 600; color: var(--text-muted); }
+  .select { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 30px; padding: 0 10px; border-radius: var(--radius-s); border: 1px solid var(--border-strong); background: var(--surface-0); font-size: var(--text-13); min-width: 0; }
+  .bind { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 10px; align-items: center; }
+  .bind .who { grid-column: 2; font-size: var(--text-12); color: var(--text-muted); display: flex; gap: 6px; align-items: center; }
+  .mrow { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--border); font-size: var(--text-13); }
+  .mrow:first-child { border-top: 0; }
+  .mrow .sub { display: block; font-size: var(--text-12); color: var(--text-muted); }
+  .mrow .sub.w { color: var(--state-needs-you); }
+  .limits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }
+  .limits .select { justify-content: space-between; }
+  .cb { display: flex; gap: 8px; align-items: flex-start; font-size: var(--text-13); }
+  .cb i { width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--border-strong); flex: none; margin-top: 2px; }
+  .cb .sub { display: block; font-size: var(--text-12); color: var(--text-muted); }
+  .replace { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-radius: var(--radius-s); background: var(--tint-needs); color: var(--text); font-size: var(--text-12); }
+  .replace svg { color: var(--state-needs-you); }
+  .linkish { color: var(--accent); font-weight: 500; font-size: var(--text-12); display: inline-flex; gap: 4px; align-items: center; }
+  /* A card's Flow section. */
+  .detail { width: 520px; display: grid; gap: var(--space-3); }
+  .kv { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 6px 12px; font-size: var(--text-13); }
+  .kv dt { color: var(--text-muted); font-size: var(--text-12); padding-top: 1px; }
+  .kv dd { margin: 0; min-width: 0; }
+  .tail { margin: 4px 0 0; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); }
+  .tail > div:first-child { display: flex; gap: 6px; align-items: center; padding: 5px 8px; border-bottom: 1px solid var(--border); font-size: var(--text-12); color: var(--text-muted); }
+  .tail pre { margin: 0; padding: 8px; font: var(--text-12)/1.5 var(--font-mono); white-space: pre-wrap; max-height: 120px; overflow: hidden; }
+  .hist { display: grid; gap: 4px; font-size: var(--text-12); color: var(--text-muted); }
+  .hist b { color: var(--text); font-weight: 500; }
+  /* Meters on the Flow page. */
+  .use { display: grid; gap: 4px; min-width: 0; }
+  .use .row { font-size: var(--text-12); }
+  .use .row b { font-weight: 600; }
+  .grid-flow { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: var(--space-3); align-items: start; }
+  .trow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 7px 0; border-top: 1px solid var(--border); }
+  .trow:first-child { border-top: 0; }
+  .trow .sub { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; }
+  /* Phone. */
+  .phone { width: 390px; height: 640px; border: 1px solid var(--border); border-radius: 28px; overflow: hidden; display: grid; grid-template-rows: 52px auto 1fr; background: var(--surface-0); }
+  .phone > header { display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--border); background: var(--surface-1); }
+  .phone > header b { font-size: var(--text-16); flex: 1; }
+  .phone .pbody { padding: 12px; display: grid; gap: 10px; align-content: start; }
+  .phone .ptabs { display: flex; gap: 4px; padding: 8px 12px 0; overflow: hidden; }
+  .phone .ptabs span { padding: 5px 10px; border-radius: 999px; font-size: var(--text-12); color: var(--text-muted); border: 1px solid var(--border); white-space: nowrap; }
+  .phone .ptabs span[aria-current] { color: var(--text); background: var(--surface-2); font-weight: 600; }
+  .hstack { display: flex; gap: var(--space-6); align-items: start; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="page" id="page"></div>
+<script>
+  const P = {
+    flow: '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>',
+    take: '<path d="M12 3v12"/><path d="m6 9 6 6 6-6"/><path d="M19 21H5"/>',
+    give: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    wait: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    check: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
+    branch: '<path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/>',
+    move: '<path d="m5 9-3 3 3 3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/>',
+    message: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+    ask: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+    back: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+    stop: '<circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+    warn: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    machine: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+    agents: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    files: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+    folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+    ok: '<path d="M20 6 9 17l-5-5"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+    x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    key: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+    off: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+    text: '<path d="M17 6.1H3"/><path d="M21 12.1H3"/><path d="M15.1 18H3"/>',
+    chevl: '<path d="m15 18-6-6 6-6"/>',
+  };
+  const I = (n, s = '') => `<svg class="i" viewBox="0 0 24 24" ${s}>${P[n]}</svg>`;
+  const A = { violet: ['claude · violet', 'build', 'violet', '✳'], teal: ['codex · teal', 'laptop', 'teal', '◎'], amber: ['claude · amber', 'laptop', 'amber', '✳'], sky: ['claude-code · sky', 'build', 'sky', '✳'] };
+  const av = (k) => `<span class="av" style="--a:var(--agent-${A[k][2]})">${A[k][3]}</span>`;
+  const holder = (k, state = 'Working') => `<span class="holder">${av(k)}<span class="small">${A[k][0]}</span></span>`;
+  const mach = (m) => `<span class="tag"><span class="dot" style="background:var(--agent-${m === 'build' ? 'violet' : 'sky'})"></span> ${m}</span>`;
+  const run = (cls, icon, text, back) => `<span class="run ${cls}">${I(icon)}<span style="flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${text}</span>${back ? `<span class="back">${I('back')}${back}</span>` : ''}</span>`;
+  const sec = (title, note, body) => `<section class="sec"><h2>${title}</h2>${note ? `<p>${note}</p>` : ''}${body}</section>`;
+
+  // ---- the steps of lead-dev-review, as one list ----
+  const STEPS = (opts = {}) => {
+    const here = opts.here || {};
+    const h = (n) => here[n] ? `<span class="here"><b>${here[n]}</b> here</span>` : '<span></span>';
+    const chg = opts.edit ? `<span class="linkish">${I('pencil')}Change</span>` : '';
+    const row = (n, k, t, sub, extra = '', kc = '') => `<div class="st"><span class="n">${n}</span><span class="k ${kc}">${I(k)}</span><span class="t">${t}${sub ? `<span class="sub">${sub}</span>` : ''}${extra}</span>${opts.edit && k === 'check' ? chg : h(n)}</div>`;
+    return `<div class="steps">
+      ${row(1, 'take', 'Take the next task from <b>To do</b>', 'by the board’s order')}
+      ${row(2, 'give', 'Give it to <b>Developer</b>', '')}
+      ${row(3, 'wait', 'Wait until it is reported', 'if it is given back: move it to Blocked and tell the leader')}
+      ${row(4, 'check', 'Check: <code>cargo test</code>', 'in the project folder, at most 10 min, on the machine of the agent that holds it', '', 'k--check')}
+      ${row(5, 'branch', 'If the check passed', '', `<div class="arms"><div class="arm"><span class="w w--yes">Passed</span><span>go on to 6</span></div><div class="arm"><span class="w w--no">Failed</span><span>back to 2 with “The tests failed. Their output is below.” and the check’s output <span class="back">· at most 3 times, then Blocked and tell the leader</span></span></div></div>`)}
+      ${row(6, 'give', 'Give it to <b>Reviewer</b>', 'never to an agent that worked on it')}
+      ${row(7, 'wait', 'Wait until it is reported', '')}
+      ${row(8, 'ask', 'Wait for your Review decision', 'only you accept or return it; returned ends this task’s flow', '', 'k--ask')}
+      ${row(9, 'message', 'Tell the leader “A task passed its review.”', '')}
+      <div class="st st--loop"><span class="n"></span><span class="k">${I('back')}</span><span class="t">Then the next task, from 1</span><span></span></div>
+    </div>`;
+  };
+
+  // ---- 1: the Board with the flow line and run lines ----
+  const sideBoard = (cur) => `<aside class="side"><header><h3>Board</h3></header>
+    <div class="list">
+      <div class="li" aria-current="true">${I('folder')}<span class="two"><b>login-fix</b></span><span class="small muted">6</span></div>
+      <div class="li">${I('folder')}<span class="two"><b>api-tests</b></span><span class="small muted">2</span></div>
+      <div class="grp">Project</div>
+      <div class="li" ${cur === 'team' ? 'aria-current="true"' : ''}>${I('agents')}<span class="two"><b>Team</b><span>claude · amber leads · 3 with a role</span></span></div>
+      <div class="li" ${cur === 'flow' ? 'aria-current="true"' : ''}>${I('flow')}<span class="two"><b>Flow</b><span>${cur === 'none' ? 'No flow' : cur === 'paused' ? 'lead-dev-review · paused' : 'lead-dev-review · running'}</span></span></div>
+      <div class="li">${I('files')}<span class="two"><b>Workspaces</b><span>2 copies on 2 machines</span></span></div>
+    </div></aside>`;
+  const card = (title, body) => `<div class="task"><b>${title}</b>${body}</div>`;
+  const board = `<div class="frame"><div class="bp">${sideBoard('board')}<div class="main">
+    <h2>login-fix</h2>
+    <div class="filters"><span class="field">${I('search')} Filter by title, agent or machine</span><span class="seg small"><span aria-checked="true">Column</span><span>Agent</span><span>Machine</span></span></div>
+    <div class="flowline">${I('flow')}<span class="grow"><b>Flow lead-dev-review</b><span class="badge b-run"><i></i>Running</span><span class="facts">3 of 10 tasks taken · 6 of 20 checks this hour · until 6:40 PM</span></span><span class="btn btn--sm btn--ghost">Open</span><span class="btn btn--sm">${I('stop')}Stop</span></div>
+    <div class="cols4">
+      <div class="col"><h4>To do <span class="c">2</span></h4>
+        ${card('Show the sign-in error in the UI', '<span class="run">Next for the flow</span>')}
+        ${card('Add a test for an expired token', '')}</div>
+      <div class="col"><h4>Doing <span class="c">2</span></h4>
+        ${card('Keep the session cookie across a reload', `<div class="chips">${holder('violet')}${mach('build')}</div>${run('', 'give', 'With the developer', '2')}`)}
+        ${card('Read the auth flow and list the gaps', `<div class="chips">${holder('violet')}${mach('build')}</div>${run('run--working', 'check', 'Checking: cargo test', '')}`)}</div>
+      <div class="col"><h4>Review <span class="c">1</span></h4>
+        ${card('Rename the session module', `<div class="chips">${holder('teal')}${mach('laptop')}</div>${run('run--needs', 'ask', 'Waiting for your review', '')}`)}</div>
+      <div class="col"><h4>Blocked <span class="c">1</span></h4>
+        ${card('Move the login form to the new layout', `<div class="chips">${mach('build')}</div>${run('', 'back', 'Went back 3 times; the flow stopped for it', '')}`)}</div>
+    </div></div></div></div>`;
+
+  // ---- 2: a card's Flow section ----
+  const details = `<div class="card detail">
+    <div class="row"><h4 class="grow">${I('flow')} Flow</h4><span class="btn btn--sm">${I('stop')}Stop for this task</span></div>
+    <dl class="kv">
+      <dt>Flow</dt><dd><b>lead-dev-review</b> <span class="badge b-off">Waiting</span></dd>
+      <dt>Step</dt><dd>2 · Give it to the developer <span class="muted small">· with claude · violet</span></dd>
+      <dt>Went back</dt><dd>2 of 3 times</dd>
+      <dt>Last note</dt><dd>The tests failed. Their output is below.
+        <div class="tail"><div>${I('check')} Output of <span class="mono">cargo test</span> on build · as the check printed it</div><pre>test auth::cookie_kept_on_reload ... FAILED
+failures:
+    auth::cookie_kept_on_reload: assertion &#96;left == right&#96; failed
+test result: FAILED. 41 passed; 1 failed; 0 ignored</pre></div></dd>
+    </dl>
+    <div class="hist"><h5>History</h5>
+      <div><b>Flow lead-dev-review</b>, for you: went back from 5 to 2, the check failed (exit 101), 2nd time · 4:12 PM</div>
+      <div><b>Flow lead-dev-review</b>, for you: gave it to claude · violet (developer) · 3:58 PM</div>
+      <div><b>Flow lead-dev-review</b>, for you: took it from To do · 3:57 PM</div></div>
+  </div>`;
+
+  // ---- 3: the Flow page ----
+  const flowPage = `<div class="frame"><div class="bp" style="height:900px">${sideBoard('flow')}<div class="main">
+    <h2>Flow<span class="sub">login-fix</span></h2>
+    <div class="card"><div class="row"><span class="grow" style="display:flex;gap:10px;align-items:center"><b style="font-size:var(--text-16)">lead-dev-review</b><span class="badge b-run"><i></i>Running</span></span><span class="btn btn--sm">${I('pencil')}Change…</span><span class="btn btn--sm btn--danger">${I('stop')}Stop flow</span></div>
+      <div class="small muted">Set up by you on this Mac at 2:40 PM · until 6:40 PM</div>
+      <div class="grid3">
+        <div class="use"><div class="row"><span class="grow">Tasks taken</span><b>3 of 10</b></div><div class="meter"><span style="width:30%"></span></div></div>
+        <div class="use"><div class="row"><span class="grow">Checks this hour</span><b>6 of 20</b></div><div class="meter"><span style="width:30%"></span></div></div>
+        <div class="use"><div class="row"><span class="grow">Steps per task</span><b>at most 50</b></div><div class="small muted">the most a task has used: 14</div></div>
+      </div></div>
+    <div class="grid-flow">
+      <div class="card"><h4>The steps</h4>${STEPS({ here: { 2: 1, 4: 1, 8: 1 } })}</div>
+      <div style="display:grid;gap:var(--space-3)">
+        <div class="card"><h4>Tasks in the flow</h4>
+          <div class="trow"><b class="trunc">Keep the session cookie across a reload</b><span class="small muted">step 2</span><span class="sub">${holder('violet')}${run('', 'give', 'With the developer', '2')}</span></div>
+          <div class="trow"><b class="trunc">Read the auth flow and list the gaps</b><span class="small muted">step 4</span><span class="sub">${holder('violet')}${run('run--working', 'check', 'Checking', '')}</span></div>
+          <div class="trow"><b class="trunc">Rename the session module</b><span class="small muted">step 8</span><span class="sub">${holder('teal')}${run('run--needs', 'ask', 'Waiting for your review', '')}</span></div>
+        </div>
+        <div class="card"><h4>Who does each part</h4>
+          <div class="mrow">${I('agents')}<span>developer<span class="sub">Developer: claude · violet on build</span></span><span></span></div>
+          <div class="mrow">${I('agents')}<span>reviewer<span class="sub">Reviewer: codex · teal on laptop</span></span><span></span></div></div>
+        <div class="card"><h4>Machines</h4>
+          <div class="mrow">${I('machine')}<span>build<span class="sub">Gives work and runs checks</span></span>${I('ok', 'style="color:var(--state-finished)"')}</div>
+          <div class="mrow">${I('machine')}<span>laptop<span class="sub">Gives work; runs no checks</span></span>${I('ok', 'style="color:var(--state-finished)"')}</div>
+          <div class="mrow">${I('off')}<span>desk<span class="sub">Off: its agents get no work from the flow</span></span><span></span></div></div>
+      </div>
+    </div></div></div></div>`;
+
+  const flowNone = `<div class="frame"><div class="bp" style="height:420px">${sideBoard('none')}<div class="main">
+    <h2>Flow<span class="sub">login-fix</span></h2>
+    <div class="empty" style="padding:48px var(--space-4)">
+      <svg class="ill" viewBox="0 0 120 90"><rect class="soft" x="8" y="10" width="34" height="22" rx="5"/><rect class="acc" x="78" y="10" width="34" height="22" rx="5"/><rect class="soft" x="43" y="58" width="34" height="22" rx="5"/><path d="M42 21h36"/><path class="acc" d="m72 15 6 6-6 6"/><path d="M95 32v14a6 6 0 0 1-6 6H77"/><path d="M43 69H31a6 6 0 0 1-6-6V32"/></svg>
+      <h3>No flow yet</h3>
+      <p>A flow moves this project’s tasks by itself: it takes the next task, gives it to the developer, runs your check, and hands it on to the reviewer or back with the check’s output.</p>
+      <span class="btn btn--primary">${I('flow')}Set up a flow…</span>
+      <span class="small muted">Only the project’s owner sets one up. Each machine also allows it in its own settings.</span>
+    </div></div></div></div>`;
+
+  const flowPaused = `<div class="flowline flowline--paused">${I('warn', 'style="color:var(--state-needs-you)"')}<span class="grow"><b>Flow lead-dev-review</b><span class="badge b-pause"><i></i>Paused</span><span class="facts">It took its 10 tasks. Work already given stays with its agents.</span></span><span class="btn btn--sm btn--primary">Set up again…</span></div>
+    <div class="flowline">${I('flow')}<span class="grow"><b>Flow lead-dev-review</b><span class="badge b-off"><i></i>Ended</span><span class="facts">Its time ran out at 6:40 PM.</span></span><span class="btn btn--sm">Set up again…</span><span class="btn btn--sm btn--ghost">${I('x')}</span></div>
+    <div class="flowline">${I('flow')}<span class="grow"><b>Flow lead-dev-review</b><span class="badge b-off"><i></i>Stopped</span><span class="facts">You stopped it at 5:02 PM.</span></span><span class="btn btn--sm">Set up again…</span><span class="btn btn--sm btn--ghost">${I('x')}</span></div>`;
+
+  // ---- 4: Set up a flow ----
+  const setup = `<div class="stage"><div class="dlg dlg--xl">
+    <header>${I('flow')}<b>Set up a flow<span class="sub">login-fix · signed with this Mac’s key</span></b><span class="x">${I('x')}</span></header>
+    <div class="bd">
+      <div class="replace">${I('warn')}<span>This replaces <b>lead-dev-review</b> (running since 2:40 PM). Tasks it already gave stay with their agents.</span></div>
+      <div class="two-col">
+        <div class="fr"><label>Start from</label>
+          <div class="seg small"><span aria-checked="true">Lead, develop, review</span><span>${I('files')}A file in the project</span><span>${I('text')}Paste</span></div>
+          <div class="row" style="margin-top:var(--space-2)"><label class="grow small" style="font-weight:600;color:var(--text-muted)">The steps</label><span class="linkish">${I('text')}Edit as text</span></div>
+          <div class="card" style="padding:4px 12px">${STEPS({ edit: true })}</div>
+        </div>
+        <div style="display:grid;gap:var(--space-4)">
+          <div class="fr"><label>Who does each part</label>
+            <div class="bind"><span class="small">Developer</span><span class="select">Developer ${I('down')}</span><span class="who">${av('violet')} claude · violet on build</span></div>
+            <div class="bind" style="margin-top:6px"><span class="small">Reviewer</span><span class="select">Reviewer ${I('down')}</span><span class="who">${av('teal')} codex · teal on laptop · <span class="warn" style="font-weight:500">not running</span> <span class="linkish">Start</span> <span class="linkish">Choose another</span></span></div>
+          </div>
+          <div class="fr"><label>Machines</label>
+            <div>
+              <div class="mrow">${I('machine')}<span>build<span class="sub">Gives work and runs checks</span></span>${I('ok', 'style="color:var(--state-finished)"')}</div>
+              <div class="mrow">${I('machine')}<span>laptop<span class="sub">Gives work; runs no checks</span></span>${I('ok', 'style="color:var(--state-finished)"')}</div>
+              <div class="mrow">${I('off')}<span>desk<span class="sub w">Off: its agents get no work from the flow</span></span><span></span></div>
+            </div>
+            <span class="small muted">A machine chooses this in its own settings. Step 4 runs on the developer’s machine: build.</span>
+          </div>
+          <div class="fr"><label>Limits</label>
+            <div class="limits">
+              <div class="fr"><span class="small muted">Tasks</span><span class="select">10 ${I('down')}</span></div>
+              <div class="fr"><span class="small muted">Steps a task</span><span class="select">50 ${I('down')}</span></div>
+              <div class="fr"><span class="small muted">Checks an hour</span><span class="select">20 ${I('down')}</span></div>
+              <div class="fr"><span class="small muted">For</span><span class="select">4 hours ${I('down')}</span></div>
+            </div></div>
+          <div class="cb"><i></i><span>Also give tasks to agents that act without asking<span class="sub">Off: the flow skips them.</span></span></div>
+        </div>
+      </div>
+    </div>
+    <footer><span class="grow">${I('key', 'style="width:13px;height:13px;vertical-align:-2px"')} Only these steps run. If the flow’s file changes, it is set up again.</span><span class="small warn" style="font-weight:500">Reviewer has no running agent</span><span class="btn">Cancel</span><span class="btn btn--primary" style="opacity:.5">Start flow</span></footer>
+  </div></div>`;
+
+  const setupText = `<div class="stage"><div class="dlg" style="width:640px">
+    <header>${I('text')}<b>Edit as text<span class="sub">The steps are read again as you type</span></b><span class="x">${I('x')}</span></header>
+    <div class="bd"><div class="tail" style="margin:0"><pre style="max-height:none">[[steps]]
+id = "tests"
+kind = "check"
+argv = []
+timeout_s = 600
+next = "tests-passed"</pre></div>
+    <div class="replace">${I('warn')}<span>Step <b class="mono">tests</b>: the command is empty. Nothing can be started until it is fixed.</span></div></div>
+    <footer><span class="grow"></span><span class="btn">Back to the steps</span></footer></div></div>`;
+
+  const stop = `<div class="hstack"><div class="stage" style="flex:1"><div class="dlg">
+    <header>${I('stop')}<b>Stop the flow lead-dev-review?</b></header>
+    <div class="bd"><p style="margin:0">No new step starts. Tasks already given stay with their agents, and a check that is running is ended.</p></div>
+    <footer><span class="grow"></span><span class="btn">Cancel</span><span class="btn btn--primary" style="background:var(--danger);border-color:var(--danger);color:var(--on-danger)">Stop flow</span></footer></div></div>
+    <div class="stage" style="flex:1"><div class="dlg">
+    <header>${I('stop')}<b>Stop the flow for this task?</b></header>
+    <div class="bd"><p style="margin:0">“Keep the session cookie across a reload” stays with claude · violet. The flow goes on with the other tasks.</p></div>
+    <footer><span class="grow"></span><span class="btn">Cancel</span><span class="btn btn--primary" style="background:var(--danger);border-color:var(--danger);color:var(--on-danger)">Stop for this task</span></footer></div></div></div>`;
+
+  const phone = `<div class="hstack">
+    <div class="phone"><header>${I('chevl')}<b>login-fix</b></header><div class="ptabs"><span>To do 2</span><span aria-current="true">Doing 2</span><span>Review 1</span><span>Blocked 1</span></div>
+      <div class="pbody">
+        <div class="flowline" style="flex-wrap:wrap;gap:6px 10px">${I('flow')}<span class="grow"><b>Flow</b><span class="badge b-run"><i></i>Running</span><span class="facts">3 of 10 tasks</span></span><span class="btn btn--sm">${I('stop')}Stop</span></div>
+        ${card('Keep the session cookie across a reload', `<div class="chips">${holder('violet')}${mach('build')}</div>${run('', 'give', 'With the developer', '2')}`)}
+        ${card('Read the auth flow and list the gaps', `<div class="chips">${holder('violet')}${mach('build')}</div>${run('run--working', 'check', 'Checking: cargo test', '')}`)}
+      </div></div>
+    <div class="phone"><header>${I('chevl')}<b>Flow</b></header><div></div>
+      <div class="pbody">
+        <div class="card"><div class="row"><b class="grow">lead-dev-review</b><span class="badge b-run"><i></i>Running</span></div><div class="small muted">until 6:40 PM · 3 of 10 tasks · 6 of 20 checks this hour</div><span class="btn btn--danger" style="justify-self:stretch;justify-content:center;height:44px">${I('stop')}Stop flow</span></div>
+        <div class="card" style="padding:4px 12px">${STEPS({ here: { 2: 1, 4: 1, 8: 1 } })}</div>
+        <span class="small muted" style="text-align:center">Set up or change a flow on a computer.</span>
+      </div></div></div>`;
+
+  document.getElementById('page').innerHTML = `
+    <header><h1>Flows (t-6005)</h1><p>ADR-0169 decision 7: what the person sees of a flow. The Board’s project list gets a <b>Flow</b> row beside Team and Workspaces; the board shows the flow in a line over its columns, each card its place in it, and the owner sets a flow up, changes it and stops it. Demo data.</p>
+      <div class="switch"><button aria-pressed="true" onclick="document.documentElement.dataset.theme='light'">Light</button><button onclick="document.documentElement.dataset.theme='dark'">Dark</button></div></header>
+    ${sec('1. The Board: the flow line and each card’s run line', 'One line over the columns names the flow in force, its state, what of its limits is used and until when, with Open (the Flow page) and Stop. A card in a run says, in one short line under its chips, where it is and how many times it went back; waiting for you is in the needs-you colour.', `<div id="f-board">${board}</div>`)}
+    ${sec('2. A card’s Flow section', 'In the card’s details, under Held by: the step as a sentence, Went back n of max, the last note with the check’s output marked as what the check printed (never shown as Agora’s own words), the flow’s history lines, and Stop for this task.', `<div id="f-details" class="hstack">${details}</div>`)}
+    ${sec('3. The Flow page', 'The Flow row opens it in the main area, as Team does. The flow in force with its limits, its steps with how many tasks are at each, the tasks in it, who does each part and which machines take part. Change… opens Set up with this flow; Stop flow asks first.', `<div id="f-page">${flowPage}</div>`)}
+    ${sec('3b. No flow, and the line when a flow is paused, ended or stopped', '', `<div id="f-none" style="display:grid;gap:var(--space-3)">${flowNone}<div class="card" style="gap:8px">${flowPaused}</div></div>`)}
+    ${sec('4. Set up a flow', 'Owner only, with this device’s key. Start from the template, a file of the project (.agora/flows/*.toml) or pasted text; the steps are drawn from the exact text that will be signed. Who does each part binds every role slot; Machines shows each machine’s own choice; the limits are the budget and the time. Start flow signs and sends it.', `<div id="f-setup">${setup}</div>`)}
+    ${sec('4b. Edit as text, with a refusal', 'The text is read again as it changes; a refusal names the step and what is wrong, and Start flow stays off.', `<div id="f-text">${setupText}</div>`)}
+    ${sec('5. Stop', 'Stop asks once. The flow, or one task’s run.', `<div id="f-stop">${stop}</div>`)}
+    ${sec('6. Phone', 'The board’s flow line and the run lines; the Flow page with Stop. Setting up is left to a wider window in phase (a).', `<div id="f-phone">${phone}</div>`)}
+  `;
+</script>
+</body>
+</html>

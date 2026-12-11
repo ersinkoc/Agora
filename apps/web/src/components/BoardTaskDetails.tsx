@@ -6,6 +6,7 @@ import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi, type ClaimR
 import { giveAsk, giveCandidates, giveTaskOf } from '../net/give';
 import { hasHidden, visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
+import { TaskFlowSection } from '../flows/FlowBoard';
 import { hubNow } from '../net/hubClock';
 import { when } from '../net/time';
 import type { BoardModel, BoardTaskModel } from '../net/view';
@@ -304,6 +305,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
   const nameOf = (id: string) => give?.agents.find(agent => agent.id === id)?.name ?? id;
   return <div className="grid gap-4">
     <Holder task={task} onOpened={onOpened} />
+    <TaskFlowSection projectId={projectId} task={task} />
     {!state && read && <p role="status" className="m-0 text-sm text-muted">{t('board-task-loading')}</p>}
     {state && 'error' in state && <div className="flex flex-wrap items-center gap-2">
       <p role="alert" className="m-0 text-sm text-danger">{t(state.error)}</p>

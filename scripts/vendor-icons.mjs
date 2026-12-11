@@ -14,6 +14,8 @@ const MAP = {
   check: 'check', gauge: 'chart-column', upload: 'upload', download: 'download', code: 'file-code', image: 'image', chevronDown: 'chevron-down',
   arrowUp: 'arrow-up', settings: 'settings', map: 'map', stack: 'server', shared: 'users', key: 'key-round', keyboard: 'keyboard',
   palette: 'palette', phone: 'smartphone', clock: 'clock', puzzle: 'puzzle',
+  // t-6005: a flow's steps (ADR-0169).
+  flow: 'workflow', take: 'arrow-down-to-line', person: 'user-round', wentBack: 'undo-2', stopCircle: 'circle-stop', split: 'split',
 };
 
 const pkg = process.argv[2];

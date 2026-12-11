@@ -1,3 +1,4 @@
+import { demoFlowOn, demoFlowRuns } from './flows/flowDemo';
 import type { PairingUi } from './components/Pairing';
 import type { AccountRow } from './net/accounts';
 import type { SessionRow } from './net/sessions';
@@ -338,3 +339,8 @@ export const demoBoards: BoardModel[] = [
       demoTask('demo-api-tests', 3, 'Report the slowest ten tests', 'done'),
     ] },
 ];
+// t-6005: under `?demo-flow`, login-fix runs a flow (flows/flowDemo.ts).
+if (demoFlowOn()) {
+  const runs = demoFlowRuns();
+  for (const task of demoBoards[0]!.tasks) { const n = Number(task.taskId?.slice(2)); const run = runs.get(n); if (run) task.flowRun = run; }
+}

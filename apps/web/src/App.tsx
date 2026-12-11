@@ -156,6 +156,8 @@ import { PluginsDialog, SafeModeNote } from './plugins/PluginsDialog';
 import { CatalogGallery } from './gallery/CatalogGallery';
 import { SAFE, safeAddress } from './plugins/safe';
 import { pluginStore } from './plugins/store';
+import { FlowContext } from './flows/flowSource';
+import { demoFlowOn, useDemoFlowSource } from './flows/flowDemo';
 import { TeamContext, type TeamSource } from './components/ProjectTeam';
 import { ProjectAddContext, type ProjectAdding } from './components/SidebarProjects';
 import { ProjectStartContext, useProjectStarter, type ProjectStarting } from './components/ProjectStart';
@@ -1086,6 +1088,8 @@ export function App() {
     ? boardRecoverApi(api.command, hubCapabilities) : undefined, [api, link, role, hubCapabilities]);
   // ADR-0155: the Team tab, once the hub speaks `team.v1` (its `Welcome`): it routes a local board's team commands to that board's node
   // only when the node offers it, so the window never reads node capabilities for the team.
+  // t-6005: flows. Only the demo window (`?demo-flow`) has a source until the wiring (S5b).
+  const flowSource = useDemoFlowSource(!hub && demoFlowOn());
   const teamSource = useMemo<TeamSource | undefined>(() => {
     if (!hub || !live || link !== 'live') return undefined;
     const list = machines(live);
@@ -1615,7 +1619,7 @@ export function App() {
     <PublicNames.Provider value={publicNames}>
     <ChannelNotices.Provider value={noticeRowList}>
     <GiveContext.Provider value={giveApi}>
-    <TeamContext.Provider value={teamSource}>
+    <TeamContext.Provider value={teamSource}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go(phone ? PHONE_MORE : '#/')} backLabel={phone ? t('phone-back-more') : undefined} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined}
@@ -1694,7 +1698,7 @@ export function App() {
         onSignIn={(m) => sendSignIn(shownSignIn, m)} terminal={api ? (id) => api.terminal(shownSignIn.node, id) : undefined}
         onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
     </ProjectStartContext.Provider></ProjectAddContext.Provider>
-    </TeamContext.Provider>
+    </FlowContext.Provider></TeamContext.Provider>
     </GiveContext.Provider>
     </ChannelNotices.Provider>
     </PublicNames.Provider>

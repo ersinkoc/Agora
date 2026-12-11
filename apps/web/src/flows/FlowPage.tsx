@@ -1,0 +1,106 @@
+// t-6005 (ADR-0169 decision 7, docs/ux/flows.md "The Flow page"): the Board place's Flow page for one project. The flow in force with its
+// limits and Stop, its steps with how many tasks are at each, the tasks in it, who does each part and which machines take part; or, with
+// none, what a flow does and who sets one up.
+import type { ReactNode } from 'react';
+import { Icon } from '../components/Icon';
+import { EmptyState } from '../components/kit';
+import { t } from '../i18n';
+import { resetAtText } from '../net/quota';
+import { hubNow } from '../net/hubClock';
+import { visible } from '../net/hidden';
+import type { BoardModel, BoardTaskModel } from '../net/view';
+import { slotWord, type FlowBinding } from './flow';
+import { FlowRunLine, FlowStatePill, StopFlowButton, flowEndLine, tasksTaken } from './FlowBoard';
+import { FlowSteps } from './FlowSteps';
+import { useProjectFlow, type MachineFlowChoice, type ProjectFlow } from './flowSource';
+import './flows.css';
+
+const CHOICE_KEY: Record<MachineFlowChoice, string> = { give_and_check: 'flow-machine-give-and-check', give: 'flow-machine-give', off: 'flow-machine-off' };
+
+/** The tasks of the board in a run of this flow version, not ended. */
+export function tasksInFlow(board: BoardModel, flow: ProjectFlow): BoardTaskModel[] {
+  return board.tasks.filter((task) => task.flowRun?.sha === flow.sha && task.flowRun.state !== 'ended');
+}
+
+function Use({ label, used, limit, note }: { label: string; used?: number; limit: number; note?: string }) {
+  return (
+    <div className="flow-use" data-flow-use="">
+      <div className="flex items-baseline gap-2 text-caption"><span className="flex-1 text-muted">{label}</span>
+        <b className="tabular-nums">{used !== undefined ? t('flow-use-of', { used, limit }) : t('flow-use-up-to', { limit })}</b></div>
+      {used !== undefined ? <progress className="flow-use__bar" value={used} max={limit} aria-label={`${label}: ${t('flow-use-of', { used, limit })}`} /> : note && <span className="text-caption text-muted">{note}</span>}
+    </div>
+  );
+}
+
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="kit-card grid gap-2" aria-label={title}><h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{title}</h3>{children}</section>;
+}
+
+function bindingLine(binding: FlowBinding | undefined, slot: string): string {
+  if (!binding) return t('flow-part-unbound');
+  return 'role' in binding ? t('flow-part-role', { role: t(`team-role-${binding.role}`) }) : t('flow-part-agent', { agent: visible(binding.agent.name) });
+}
+
+export function FlowPage({ board }: { board: BoardModel }) {
+  const { source, flow } = useProjectFlow(board.projectId);
+  if (!source) return null;
+  const owner = source.owner(board.projectId);
+  if (!flow || flow.state === 'replaced') {
+    return <div className="grid gap-3" data-flow-page="none">
+      <EmptyState icon="flow" title={t('flow-none-title')} line={<>{t('flow-none-line')}<br /><span className="text-caption">{t(owner ? 'flow-none-owner' : 'flow-none-member')}</span></>} />
+    </div>;
+  }
+  const now = source.now ?? hubNow();
+  const tasks = tasksInFlow(board, flow);
+  const here = new Map<string, number>();
+  for (const task of tasks) if (task.flowRun) here.set(task.flowRun.stepId, (here.get(task.flowRun.stepId) ?? 0) + 1);
+  const machines = source.machines(board.projectId);
+  return (
+    <div className="grid gap-3" data-flow-page={flow.state}>
+      <section className="kit-card grid gap-3" aria-label={flow.name}>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="flex min-w-0 flex-1 items-center gap-2"><b className="truncate text-title">{flow.name}</b><FlowStatePill state={flow.state} /></span>
+          <StopFlowButton source={source} flow={flow} />
+        </div>
+        <p className="m-0 text-caption text-muted">
+          {flow.setBy ? t(flow.setBy.you ? 'flow-set-up-by-you' : 'flow-set-up-by-owner', { device: visible(flow.setBy.device), time: resetAtText(flow.issuedAtMs, now) }) : null}
+          {flow.state === 'enabled' ? ` · ${t('flow-facts-until', { time: resetAtText(flow.expiresAtMs, now) })}` : ` · ${flowEndLine(flow, now)}`}
+        </p>
+        <div className="flow-uses">
+          <Use label={t('flow-use-tasks')} used={flow.used?.tasks ?? tasksTaken(board.tasks, flow)} limit={flow.limits.tasks} />
+          <Use label={t('flow-use-checks')} used={flow.used?.checksThisHour} limit={flow.limits.checksPerHour} />
+          <Use label={t('flow-use-steps')} limit={flow.limits.stepsPerTask} note={flow.used?.mostSteps !== undefined ? t('flow-use-most-steps', { count: flow.used.mostSteps }) : undefined} />
+        </div>
+      </section>
+      <div className="flow-page-grid">
+        <Panel title={t('flow-steps-title')}>{flow.flow ? <FlowSteps flow={flow.flow} bindings={flow.bindings} here={here} /> : <p className="m-0 text-caption text-muted">{t('flow-steps-unread')}</p>}</Panel>
+        <div className="grid content-start gap-3">
+          <Panel title={t('flow-tasks-title')}>
+            {tasks.length === 0 ? <p className="m-0 text-caption text-muted">{t('flow-tasks-none')}</p> : <ul className="m-0 grid list-none p-0">
+              {tasks.map((task) => <li key={task.id} className="flow-task">
+                <b className="truncate" dir="auto" title={visible(task.title)}>{visible(task.title)}</b>
+                <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{task.owner && <span className="truncate">{visible(task.owner)}</span>}</span>
+                {task.flowRun && <FlowRunLine projectId={board.projectId} run={task.flowRun} />}
+              </li>)}
+            </ul>}
+          </Panel>
+          <Panel title={t('flow-parts-title')}>
+            <ul className="m-0 grid list-none p-0">{(flow.flow?.slots ?? flow.bindings.map((b) => b.slot)).map((slot) => {
+              const binding = flow.bindings.find((b) => b.slot === slot);
+              return <li key={slot} className="flow-row"><Icon name="agents" className="size-4 text-muted" /><span className="grid min-w-0"><span className="truncate">{slotWord(slot, binding && 'role' in binding ? [binding] : [])}</span>
+                <span className="truncate text-caption text-muted">{bindingLine(binding, slot)}</span></span></li>;
+            })}</ul>
+          </Panel>
+          <Panel title={t('flow-machines-title')}>
+            <ul className="m-0 grid list-none p-0">{machines.map((m) => <li key={m.id} className="flow-row" data-flow-machine={m.choice}>
+              <Icon name={m.choice === 'off' ? 'shieldOff' : 'machine'} className="size-4 text-muted" />
+              <span className="grid min-w-0"><span className="truncate">{visible(m.name)}</span><span className="truncate text-caption text-muted">{t(CHOICE_KEY[m.choice])}</span></span>
+              {m.choice !== 'off' && <Icon name="check" className="size-4 text-finished" />}
+            </li>)}</ul>
+            <p className="m-0 text-caption text-muted">{t('flow-machines-own')}</p>
+          </Panel>
+        </div>
+      </div>
+    </div>
+  );
+}

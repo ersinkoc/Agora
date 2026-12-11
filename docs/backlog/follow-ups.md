@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A flow's checks used this hour are not shown** (t-6005, ADR-0169 decision 7, 2026-12-11). The board's flow line and the Flow page say
+  "up to 20 checks an hour" because no message carries how many checks the writer ran this hour (`FlowInfo` and `FlowChanged` hold the
+  state and the end only); the tasks taken are counted from the cards. Show "6 of 20 checks this hour" once the schema carries the use.
 - **ADR-0163 leaves two board parts for later** (t-5512, 2026-12-11). Add task inside To do: a task is added to the Backlog and moved,
   because the window offers no add in To do. A machine's own board (ADR-0095 Amendment A) has no To do stage, reopen, Mark done or Send
   to review: the hub refuses a stage or `waits` from a node (`valid_agent_task_fields`), so the step that brings them must loosen that

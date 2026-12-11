@@ -1,0 +1,164 @@
+// t-6005 (ADR-0169 decision 7): a flow as the window shows it. `Flow` mirrors `agora_core::flow::Flow` (docs/specs/flows.md): steps in
+// the file's order, each edge naming its target by index. The window draws a flow's steps as sentences, a card's place in a run as a
+// short phrase, and never shows the TOML names of role slots outside Edit as text (agent-224's review): a slot reads as the role or
+// agent it is bound to, or as its own name in plain words. Pure: no I/O.
+import { t } from '../i18n';
+import type { TeamRoleName } from '../net/team';
+
+export interface FlowEdge {
+  /** The target step's index in `Flow.steps`. */
+  to: number;
+  note?: string;
+  /** Adds the failing check's output after the note (an edge leaving a `branch` only). */
+  tail?: boolean;
+  /** For a back edge: how many times a task may take it in one run (3 when the flow gives none). */
+  max?: number;
+  /** For a back edge: where to go once `max` is used up; absent: the card to Blocked and the leader told. */
+  exhausted?: FlowEdge;
+}
+
+export type FlowStep = { id: string } & (
+  | { kind: 'take'; column: 'todo' | 'blocked'; label?: string; next: FlowEdge }
+  | { kind: 'give'; slot: string; next: FlowEdge }
+  | { kind: 'wait'; on: 'reported' | 'given_back' | 'review_decided'; seconds?: number; next: FlowEdge; givenBack?: FlowEdge; timeout?: FlowEdge }
+  | { kind: 'check'; argv: string[]; dir: string; timeoutS: number; env: [string, string][]; metric?: { after: string; atLeast?: number; atMost?: number }; next: FlowEdge }
+  | { kind: 'branch'; ifTrue: FlowEdge; ifFalse: FlowEdge }
+  | { kind: 'move'; column: 'todo' | 'doing' | 'blocked'; next: FlowEdge }
+  | { kind: 'message'; to: { leader: true } | { person: true } | { slot: string }; text: string; next: FlowEdge }
+  | { kind: 'ask'; on: 'review' | 'go_on'; text?: string; next: FlowEdge; returned?: FlowEdge }
+);
+export type FlowStepKind = FlowStep['kind'];
+
+export interface Flow { name: string; slots: string[]; steps: FlowStep[] }
+
+/** A role slot bound to a team role or to one agent of the team (`FlowRoleBinding`). */
+export type FlowBinding = { slot: string } & ({ role: TeamRoleName } | { agent: { node: string; agent: string; name: string } });
+
+export const DEFAULT_LOOP_MAX = 3;
+export const loopMax = (edge: FlowEdge): number => edge.max ?? DEFAULT_LOOP_MAX;
+
+/** An edge back to the step itself or an earlier one, other than a `take` (an edge to a `take` ends the task's run: not a loop). */
+export function isBackEdge(flow: Flow, from: number, edge: FlowEdge): boolean {
+  return edge.to <= from && flow.steps[edge.to]?.kind !== 'take';
+}
+
+/** A slot in plain words: the role or agent it is bound to, else its own name with spaces for `-`, `_` and `.`. */
+export function slotWord(slot: string, bindings: readonly FlowBinding[] = []): string {
+  const b = bindings.find((x) => x.slot === slot);
+  if (b && 'role' in b) return t(`team-role-${b.role}`);
+  if (b && 'agent' in b) return b.agent.name;
+  const plain = slot.replace(/[-_.]+/g, ' ').trim();
+  return plain.charAt(0).toUpperCase() + plain.slice(1);
+}
+
+const column = (c: 'todo' | 'doing' | 'blocked'): string => t(`board-col-${c}`);
+
+/** The command of a check as one line: its words, quoted when they hold a space. */
+export function commandLine(argv: readonly string[]): string {
+  return argv.map((w) => (/[\s"]/.test(w) || w === '' ? JSON.stringify(w) : w)).join(' ');
+}
+
+/** What an edge does, as a phrase: "go on to 6", "back to 2 with “…” and the check's output", "the next task". */
+export function edgePhrase(flow: Flow, from: number, edge: FlowEdge): string {
+  const target = flow.steps[edge.to];
+  let s = target?.kind === 'take' ? t('flow-edge-next-task') : t(isBackEdge(flow, from, edge) ? 'flow-edge-back' : 'flow-edge-on', { n: edge.to + 1 });
+  if (edge.note !== undefined) s = t(edge.tail ? 'flow-edge-with-note-output' : 'flow-edge-with-note', { then: s, note: edge.note });
+  else if (edge.tail) s = t('flow-edge-with-output', { then: s });
+  return s;
+}
+
+/** For a back edge: "at most 3 times, then Blocked and tell the leader". */
+export function loopPhrase(flow: Flow, from: number, edge: FlowEdge): string | undefined {
+  if (!isBackEdge(flow, from, edge)) return undefined;
+  const then = edge.exhausted ? edgePhrase(flow, from, edge.exhausted) : t('flow-edge-exhausted-default', { column: t('board-col-blocked') });
+  return t('flow-edge-loop', { max: loopMax(edge), then });
+}
+
+export interface StepSentence {
+  /** The step as one sentence. */
+  text: string;
+  /** A second, quieter line, if any. */
+  sub?: string;
+  /** A check's command, drawn as code after the text. */
+  code?: string;
+  /** A branch's two arms. */
+  arms?: { passed: string; failed: string; loop?: string };
+  /** Where the step goes next when that is not simply the following step. */
+  then?: string;
+}
+
+/** A step of `flow` as the window says it. `bindings` turn slots into plain words. */
+export function stepSentence(flow: Flow, index: number, bindings: readonly FlowBinding[] = []): StepSentence {
+  const step = flow.steps[index];
+  if (!step) return { text: '' };
+  const who = (slot: string) => slotWord(slot, bindings);
+  const then = (edge: FlowEdge): string | undefined => (edge.to === index + 1 ? undefined : t('flow-then', { then: edgePhrase(flow, index, edge) }));
+  switch (step.kind) {
+    case 'take':
+      return { text: step.label !== undefined ? t('flow-step-take-label', { column: column(step.column), label: step.label }) : t('flow-step-take', { column: column(step.column) }), sub: t('flow-step-take-sub'), then: then(step.next) };
+    case 'give': {
+      const reviewer = bindings.some((b) => b.slot === step.slot && 'role' in b && b.role === 'reviewer');
+      return { text: t('flow-step-give', { who: who(step.slot) }), sub: reviewer ? t('flow-step-give-reviewer-sub') : undefined, then: then(step.next) };
+    }
+    case 'wait': {
+      const subs: string[] = [];
+      if (step.on === 'reported') subs.push(t('flow-step-wait-given-back-sub', { then: step.givenBack ? edgePhrase(flow, index, step.givenBack) : t('flow-edge-exhausted-default', { column: t('board-col-blocked') }) }));
+      if (step.seconds !== undefined && step.timeout) subs.push(t('flow-step-wait-timeout', { minutes: Math.max(1, Math.round(step.seconds / 60)), then: edgePhrase(flow, index, step.timeout) }));
+      return { text: t(`flow-step-wait-${step.on.replace('_', '-')}`), sub: subs.join(' · ') || undefined, then: then(step.next) };
+    }
+    case 'check': {
+      const where = step.dir === '.' ? t('flow-step-check-root') : step.dir;
+      const parts = [t('flow-step-check-sub', { dir: where, minutes: Math.max(1, Math.round(step.timeoutS / 60)) })];
+      if (step.metric) parts.push(t(step.metric.atLeast !== undefined ? 'flow-step-check-at-least' : 'flow-step-check-at-most', { after: step.metric.after, bound: step.metric.atLeast ?? step.metric.atMost ?? 0 }));
+      return { text: t('flow-step-check'), code: commandLine(step.argv), sub: parts.join(' · ') };
+    }
+    case 'branch':
+      return { text: t('flow-step-branch'), arms: { passed: edgePhrase(flow, index, step.ifTrue), failed: edgePhrase(flow, index, step.ifFalse), loop: loopPhrase(flow, index, step.ifFalse) ?? loopPhrase(flow, index, step.ifTrue) } };
+    case 'move':
+      return { text: t('flow-step-move', { column: column(step.column) }), then: then(step.next) };
+    case 'message': {
+      const to = 'leader' in step.to ? t('flow-to-leader') : 'person' in step.to ? t('flow-to-you') : who(step.to.slot);
+      return { text: t('flow-step-message', { to, text: step.text }), then: then(step.next) };
+    }
+    case 'ask':
+      return step.on === 'review'
+        ? { text: t('flow-step-ask-review'), sub: t('flow-step-ask-review-sub', { then: step.returned ? edgePhrase(flow, index, step.returned) : t('flow-edge-run-ends') }), then: then(step.next) }
+        : { text: t('flow-step-ask-go-on', { text: step.text ?? '' }), sub: t('flow-step-ask-go-on-sub', { then: step.returned ? edgePhrase(flow, index, step.returned) : t('flow-edge-run-ends') }), then: then(step.next) };
+  }
+}
+
+/** A task's place in a flow (`TaskSnapshot.flow_run`). */
+export interface TaskFlowRun {
+  name: string;
+  /** The flow's version, lowercase hex. */
+  sha: string;
+  stepId: string;
+  loopCount: number;
+  /** The last edge's note: the flow's text, and a check's output when the edge asks for it. Untrusted. */
+  lastNote?: string;
+  state: 'running' | 'waiting' | 'paused' | 'ended';
+}
+
+export type RunTone = 'plain' | 'working' | 'needs';
+
+/** A card's run line: a short phrase and its tone, and the full sentence for the tooltip. */
+export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: readonly FlowBinding[] = []): { text: string; tone: RunTone; icon: FlowStepKind | 'paused' | 'ended'; title: string } {
+  const index = flow ? flow.steps.findIndex((s) => s.id === run.stepId) : -1;
+  const step = index >= 0 && flow ? flow.steps[index] : undefined;
+  const title = step && flow ? t('flow-run-title', { flow: run.name, n: index + 1, step: stepSentence(flow, index, bindings).text }) : t('flow-run-title-unknown', { flow: run.name });
+  if (run.state === 'paused') return { text: t('flow-run-paused'), tone: 'plain', icon: 'paused', title };
+  if (run.state === 'ended') return { text: run.loopCount > 0 ? t('flow-run-ended-back', { count: run.loopCount }) : t('flow-run-ended'), tone: 'plain', icon: 'ended', title };
+  if (!step || !flow) return { text: t('flow-run-in', { flow: run.name }), tone: 'plain', icon: 'take', title };
+  switch (step.kind) {
+    case 'take': return { text: t('flow-run-next'), tone: 'plain', icon: 'take', title };
+    case 'give': return { text: t('flow-run-with', { who: slotWord(step.slot, bindings) }), tone: 'plain', icon: 'give', title };
+    case 'wait': {
+      // The Wait after a Give: still with that part.
+      const give = flow.steps.slice(0, index).reverse().find((s) => s.kind === 'give');
+      return give && give.kind === 'give' ? { text: t('flow-run-with', { who: slotWord(give.slot, bindings) }), tone: 'plain', icon: 'wait', title } : { text: t('flow-run-waiting'), tone: 'plain', icon: 'wait', title };
+    }
+    case 'check': return { text: t('flow-run-checking', { command: commandLine(step.argv) }), tone: 'working', icon: 'check', title };
+    case 'ask': return { text: t(step.on === 'review' ? 'flow-run-your-review' : 'flow-run-waiting-you'), tone: 'needs', icon: 'ask', title };
+    default: return { text: t('flow-run-moving'), tone: 'plain', icon: step.kind, title };
+  }
+}

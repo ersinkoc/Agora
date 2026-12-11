@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { BoardModel } from '../net/view';
+import { BoardFlowLine, FlowRunLine, TaskFlowSection, splitNote } from './FlowBoard';
+import { FlowPage } from './FlowPage';
+import { DEMO_FLOW_SHA, demoFlowRuns, fixedFlowSource } from './flowDemo';
+import { FlowContext, type FlowSource } from './flowSource';
+
+const AT = new Date(2026, 11, 11, 14, 0).getTime();
+const runs = demoFlowRuns();
+const board: BoardModel = { projectId: 'p', project: 'login-fix', folders: [], leases: [], tasks: [
+  { id: 'p/t1', taskId: 't1', title: 'Keep the cookie', status: 'claimed', owner: 'claude · amber', flowRun: runs.get(1) },
+  { id: 'p/t2', taskId: 't2', title: 'Read the auth flow', status: 'claimed', owner: 'claude · sky', flowRun: runs.get(2) },
+  { id: 'p/t3', taskId: 't3', title: 'Add a test', status: 'open', owner: '', flowRun: runs.get(3) },
+] };
+let host: HTMLDivElement;
+const mount = (source: FlowSource, node: React.ReactNode) => {
+  host = document.createElement('div'); document.body.append(host);
+  act(() => createRoot(host).render(<FlowContext.Provider value={source}>{node}</FlowContext.Provider>));
+};
+afterEach(() => { host?.remove(); document.body.innerHTML = ''; });
+
+describe('a flow on the board (t-6005)', () => {
+  it('shows the flow line with what of its limits is used, and Stop asks before it stops', async () => {
+    const stop = vi.fn(async () => {});
+    mount({ ...fixedFlowSource('p', AT), stop }, <BoardFlowLine projectId="p" tasks={board.tasks} onOpen={() => {}} />);
+    const line = host.querySelector('[data-flow-line]')!;
+    expect(line.getAttribute('data-flow-line')).toBe('enabled');
+    expect(line.textContent).toContain('Flow lead-dev-review');
+    expect(line.textContent).toContain('3 of 10 tasks taken · up to 20 checks an hour · until');
+    act(() => host.querySelector<HTMLButtonElement>('[data-flow-stop="flow"]')!.click());
+    expect(stop).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('Stop the flow lead-dev-review?');
+    const confirm = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Stop flow')!;
+    await act(async () => confirm.click());
+    expect(stop).toHaveBeenCalledWith('p', DEMO_FLOW_SHA, undefined);
+  });
+
+  it('says a paused flow, and draws nothing with no source or no flow', () => {
+    mount(fixedFlowSource('p', AT, { state: 'budget_spent' }), <BoardFlowLine projectId="p" tasks={[]} onOpen={() => {}} />);
+    expect(host.textContent).toContain('It took its 10 tasks.');
+    expect(host.querySelector('[data-flow-stop]')).toBeNull();
+    host.remove();
+    mount(fixedFlowSource('other', AT), <BoardFlowLine projectId="p" tasks={[]} onOpen={() => {}} />);
+    expect(host.textContent).toBe('');
+  });
+
+  it('gives a card its run line, with the went-back count and the whole sentence on hover', () => {
+    mount(fixedFlowSource('p', AT), <FlowRunLine projectId="p" run={runs.get(1)!} />);
+    const run = host.querySelector('[data-flow-run]')!;
+    expect(run.textContent).toBe('With Developer2');
+    expect(run.getAttribute('title')).toBe('Flow lead-dev-review, step 2: Give it to Developer');
+    expect(run.querySelector('[aria-label="Went back 2 times"]')).not.toBeNull();
+  });
+
+  it('shows the Flow section with the note and the check’s output apart, and Stop for this task', () => {
+    mount(fixedFlowSource('p', AT), <TaskFlowSection projectId="p" task={board.tasks[0]!} />);
+    const section = host.querySelector('[data-flow-section]')!;
+    expect(section.textContent).toContain('2 · Give it to Developer');
+    expect(section.textContent).toContain('2 of 3 times');
+    expect(section.querySelector('.flow-output pre')!.textContent).toContain('41 passed; 1 failed');
+    expect(section.querySelector('[data-flow-stop="task"]')).not.toBeNull();
+    expect(splitNote('a')).toEqual(['a', undefined]);
+  });
+
+  it('draws the Flow page: the steps with the tasks at each, the tasks in the flow, the parts and the machines', () => {
+    mount(fixedFlowSource('p', AT), <FlowPage board={board} />);
+    expect(host.querySelector('[data-flow-page]')!.getAttribute('data-flow-page')).toBe('enabled');
+    expect(host.querySelector('[data-flow-step="give-developer"]')!.textContent).toContain('1 here');
+    expect(host.querySelector('[data-flow-step="tests"]')!.textContent).toContain('1 here');
+    expect(host.querySelectorAll('.flow-task')).toHaveLength(2);
+    expect([...host.querySelectorAll('[data-flow-machine]')].map((m) => m.getAttribute('data-flow-machine'))).toEqual(['give_and_check', 'give', 'off']);
+  });
+
+  it('says there is no flow yet', () => {
+    mount(fixedFlowSource('other', AT), <FlowPage board={board} />);
+    expect(host.querySelector('[data-flow-page]')!.getAttribute('data-flow-page')).toBe('none');
+    expect(host.textContent).toContain('No flow yet');
+  });
+});

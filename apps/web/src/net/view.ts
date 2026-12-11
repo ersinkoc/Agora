@@ -1,6 +1,7 @@
 // The client's copy of the hub's view (crates/agora-hub/src/projection.rs): built from a Snapshot, then advanced by
 // positioned events. Keys are hub-wide `<producer>/<local id>`. Pure: no sockets, no React.
 
+import type { TaskFlowRun } from '../flows/flow';
 import { takeOverOf, type TakeOver } from './standbyGrant';
 import { machineTypingOf, type MachineTyping } from './machineTyping';
 import { agora } from '../gen/agora.js';
@@ -1783,6 +1784,8 @@ export interface BoardTaskModel {
    *  hand-on. A machine's own board carries them; the shared board from S8. */
   checkpoint?: agora.v1.TaskCheckpoint.$Properties;
   lastTransfer?: agora.v1.TaskTransferRecord.$Properties;
+  /** ADR-0169 decision 7 (t-6005): the task's place in a flow (`TaskSnapshot.flow_run`); absent when it is in none. */
+  flowRun?: TaskFlowRun;
 }
 export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: number; /** t-3339: the holder's agent id (the Office matches its close-up by it). */ holderId?: string }
 export interface BoardFolderModel { nodeId: string; machine: string; path: string }

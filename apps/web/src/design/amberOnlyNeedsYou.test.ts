@@ -16,6 +16,9 @@ const AMBER =
 const ALLOWED: Record<string, { uses: number; why: string }> = {
   'office/office.css': { uses: 8, why: 'the labels of agents who need you, the Needs you button on each machine or floor with waiting agents, and how long a request has waited in the close-up' },
   'design/tokens.css': { uses: 3, why: 'the token itself, Dark and Light' },
+  'flows/flow.ts': { uses: 2, why: 'a card waiting in a flow for the person: its Review decision or a Go on? (t-6005, ADR-0169)' },
+  'flows/FlowBoard.tsx': { uses: 2, why: 'a flow paused at its limits, which waits for the person to set it up again: its tone and its icon (t-6005)' },
+  'flows/flows.css': { uses: 5, why: 'the flow step and run line that wait for the person, and the line of a paused flow, its tint and hairline (t-6005)' },
   'design/app.css': { uses: 32, why: 'the utility and its Tailwind colour, its tint and hairline, the kit tone, the state mark, the needs-you tile, the rail alert badge, the avatar dot, the map\'s ring of an agent that needs you (ADR-0129), a disk running low (ADR-0136), the terminal bell, the muted syntax colours mixed from the theme (content, like the diff), and the theme floor that keeps "needs you" out of a theme\'s state display, regions and fonts (ADR-0113)' },
   'components/kit/KitGallery.tsx': { uses: 4, why: 'the gallery shows the Needs you stat tile and request callout' },
   'components/FleetConsole.tsx': { uses: 2, why: 'the Needs you stat tile and the Needs you count (its request cards are ApprovalRequest)' },

@@ -1,0 +1,175 @@
+// t-6005 (ADR-0169 decision 7, docs/ux/flows.md): a flow on the board. The board's flow line over the columns, a card's run line under its
+// chips, a card's Flow section in its details, and Stop's confirmation. Everything here reads the window's flow source and draws nothing
+// without it. Words follow the UI vocabulary: Flow, Step, Went back, Stop.
+import { useState } from 'react';
+import { Icon, type IconName } from '../components/Icon';
+import { Button, ConfirmDialog, Pill, type Tone } from '../components/kit';
+import { t } from '../i18n';
+import { resetAtText } from '../net/quota';
+import { visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
+import { hubNow } from '../net/hubClock';
+import { loopMax, runPhrase, stepSentence, type FlowEdge, type TaskFlowRun } from './flow';
+import { STEP_ICON } from './FlowSteps';
+import { useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
+import './flows.css';
+
+const STATE_TONE: Record<FlowState, Tone> = { enabled: 'working', budget_spent: 'needs', stopped: 'plain', expired: 'plain', replaced: 'plain' };
+
+export function FlowStatePill({ state }: { state: FlowState }) {
+  return <Pill tone={STATE_TONE[state]}>{t(`flow-state-${state.replace('_', '-')}`)}</Pill>;
+}
+
+/** The tasks this flow version took, counted from the board's cards (agent-224, Q2): the writer does not send its count. */
+export function tasksTaken(tasks: readonly { flowRun?: TaskFlowRun }[], flow: ProjectFlow): number {
+  return tasks.filter((task) => task.flowRun?.sha === flow.sha).length;
+}
+
+/** What of the flow's limits is used, and until when: "3 of 10 tasks taken · up to 20 checks an hour · until 6:40 PM". */
+export function flowFacts(flow: ProjectFlow, now: number, taken?: number): string {
+  return flowFactParts(flow, now, taken).join(' · ');
+}
+
+/** The facts one by one, most needed first: the board's line drops them from the end when it is narrow (until, then the checks). */
+export function flowFactParts(flow: ProjectFlow, now: number, taken?: number): string[] {
+  const { limits, used } = flow;
+  const tasks = used?.tasks ?? taken;
+  const parts = [
+    tasks !== undefined ? t('flow-facts-tasks-used', { used: tasks, limit: limits.tasks }) : t('flow-facts-tasks', { limit: limits.tasks }),
+    used?.checksThisHour !== undefined ? t('flow-facts-checks-used', { used: used.checksThisHour, limit: limits.checksPerHour }) : t('flow-facts-checks', { limit: limits.checksPerHour }),
+  ];
+  if (flow.state === 'enabled') parts.push(t('flow-facts-until', { time: resetAtText(flow.expiresAtMs, now) }));
+  return parts;
+}
+
+/** Why a flow that is not running stopped, in a sentence. */
+export function flowEndLine(flow: ProjectFlow, now: number): string {
+  const time = resetAtText(flow.changedAtMs, now);
+  switch (flow.state) {
+    case 'budget_spent': return t('flow-line-budget-spent', { tasks: flow.limits.tasks });
+    case 'expired': return t('flow-line-expired', { time });
+    case 'stopped': return t('flow-line-stopped', { time });
+    default: return '';
+  }
+}
+
+/** Stop's one question: the whole flow, or one task's run. */
+export function StopFlowDialog({ open, flow, task, onCancel, onStop }: {
+  open: boolean; flow: ProjectFlow; task?: { title: string; holder?: string }; onCancel: () => void; onStop: () => void;
+}) {
+  return <ConfirmDialog open={open} icon="stopCircle"
+    title={task ? t('flow-stop-task-title') : t('flow-stop-title', { name: flow.name })}
+    body={task ? (task.holder ? t('flow-stop-task-body-held', { title: visible(task.title), agent: visible(task.holder) }) : t('flow-stop-task-body', { title: visible(task.title) })) : t('flow-stop-body')}
+    cancel={t('give-cancel')} confirm={t(task ? 'flow-stop-task' : 'flow-stop')} onCancel={onCancel} onConfirm={onStop} />;
+}
+
+/** Stop as a button with its question, for the owner while the flow runs. */
+export function StopFlowButton({ source, flow, task, size = 'sm', wide }: {
+  source: FlowSource; flow: ProjectFlow; task?: { id: string; title: string; holder?: string }; size?: 'sm' | 'md'; wide?: boolean;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (!source.stop || !source.owner(flow.projectId) || flow.state !== 'enabled') return null;
+  const stop = source.stop;
+  return <>
+    <Button size={size} variant={task ? 'secondary' : wide ? 'danger-ghost' : 'secondary'} className={wide ? 'w-full justify-center' : undefined}
+      data-flow-stop={task ? 'task' : 'flow'} onClick={() => { setFailed(false); setAsking(true); }}>
+      <Icon name="stopCircle" className="size-3.5" />{t(task ? 'flow-stop-task' : wide ? 'flow-stop' : 'flow-stop-short')}
+    </Button>
+    {failed && <span role="alert" className="text-caption text-danger">{t('flow-stop-failed')}</span>}
+    <StopFlowDialog open={asking} flow={flow} task={task} onCancel={() => setAsking(false)} onStop={() => {
+      setAsking(false);
+      stop(flow.projectId, flow.sha, task?.id).catch(() => setFailed(true));
+    }} />
+  </>;
+}
+
+/** The board's flow line: the flow in force, or the one that just ended, over the columns. */
+export function BoardFlowLine({ projectId, tasks, onOpen }: { projectId: string; tasks: readonly { flowRun?: TaskFlowRun }[]; onOpen: () => void }) {
+  const { source, flow } = useProjectFlow(projectId);
+  if (!source || !flow || flow.state === 'replaced') return null;
+  const now = source.now ?? hubNow();
+  const running = flow.state === 'enabled';
+  const parts = running ? flowFactParts(flow, now, tasksTaken(tasks, flow)) : [flowEndLine(flow, now)];
+  const facts = parts.join(' · ');
+  return (
+    <div className={`flow-line ${flow.state === 'budget_spent' ? 'flow-line--paused' : ''}`} data-flow-line={flow.state}>
+      <Icon name={flow.state === 'budget_spent' ? 'warn' : 'flow'} className={`size-4 flex-none ${flow.state === 'budget_spent' ? 'text-needs-you' : 'text-muted'}`} />
+      <span className="flow-line__main">
+        <b className="flow-line__name">{t('flow-line-name', { name: flow.name })}</b>
+        <FlowStatePill state={flow.state} />
+        <span className="flow-line__facts" title={facts}>{parts.map((p, i) => <span key={i} className="flow-line__fact" data-flow-fact={i}>{i > 0 && <span className="flow-line__dot"> · </span>}{p}</span>)}</span>
+      </span>
+      <Button size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
+      <StopFlowButton source={source} flow={flow} />
+      {!running && source.dismiss && <Button size="sm" variant="ghost" aria-label={t('flow-line-dismiss')} onClick={() => source.dismiss?.(projectId)}><Icon name="close" className="size-3.5" /></Button>}
+    </div>
+  );
+}
+
+const RUN_ICON: Record<string, IconName> = { ...STEP_ICON, paused: 'stopCircle', ended: 'wentBack' };
+
+/** A card's run line: where the task is in its flow, and how many times it went back. The phrase wraps to two lines; the whole sentence is
+ *  in its title. */
+export function FlowRunLine({ projectId, run }: { projectId: string; run: TaskFlowRun }) {
+  const { flow } = useProjectFlow(projectId);
+  const sameFlow = flow && flow.sha === run.sha ? flow : undefined;
+  const p = runPhrase(sameFlow?.flow, run, sameFlow?.bindings);
+  return (
+    <span className={`flow-run flow-run--${p.tone}`} title={p.title} data-flow-run={run.stepId}>
+      <Icon name={RUN_ICON[p.icon] ?? 'flow'} className="size-3.5 flex-none" />
+      <span className="flow-run__text" dir="auto">{p.text}</span>
+      {run.loopCount > 0 && run.state !== 'ended' && <span className="flow-run__back" title={t('flow-run-went-back', { count: run.loopCount })}
+        aria-label={t('flow-run-went-back', { count: run.loopCount })}><Icon name="wentBack" className="size-3" />{run.loopCount}</span>}
+    </span>
+  );
+}
+
+/** The back edge a run took last: the branch arm or wait edge that leads to its step, to say "n of max". */
+function backEdgeInto(flow: ProjectFlow, stepId: string): FlowEdge | undefined {
+  const steps = flow.flow?.steps ?? [];
+  const to = steps.findIndex((s) => s.id === stepId);
+  for (const [from, s] of steps.entries()) {
+    const edges: (FlowEdge | undefined)[] = s.kind === 'branch' ? [s.ifTrue, s.ifFalse] : s.kind === 'wait' ? [s.next, s.givenBack, s.timeout] : 'next' in s ? [s.next] : [];
+    for (const e of edges) if (e && e.to === to && to <= from) return e;
+  }
+  return undefined;
+}
+
+/** A card's Flow section in its details: the flow, the step as a sentence, Went back, the last note and Stop for this task. */
+export function TaskFlowSection({ projectId, task }: { projectId: string; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun } }) {
+  const { source, flow } = useProjectFlow(projectId);
+  const run = task.flowRun;
+  if (!run) return null;
+  const sameFlow = flow && flow.sha === run.sha ? flow : undefined;
+  const index = sameFlow?.flow?.steps.findIndex((s) => s.id === run.stepId) ?? -1;
+  const step = index >= 0 && sameFlow?.flow ? stepSentence(sameFlow.flow, index, sameFlow.bindings) : undefined;
+  const back = sameFlow ? backEdgeInto(sameFlow, run.stepId) : undefined;
+  const [note, output] = splitNote(run.lastNote);
+  return (
+    <section className="flow-section" data-flow-section="" aria-label={t('flow-section-title')}>
+      <div className="flex min-w-0 items-center gap-2">
+        <h3 className="m-0 flex flex-1 items-center gap-2 text-sm font-semibold normal-case tracking-normal"><Icon name="flow" className="size-4 text-muted" />{t('flow-section-title')}</h3>
+        {sameFlow && source && task.taskId && <StopFlowButton source={source} flow={sameFlow} task={{ id: task.taskId, title: task.title, holder: task.owner || undefined }} />}
+      </div>
+      <dl className="flow-kv">
+        <dt>{t('flow-section-flow')}</dt><dd><b>{run.name}</b> <Pill tone={run.state === 'running' ? 'working' : 'plain'}>{t(`flow-run-state-${run.state}`)}</Pill></dd>
+        <dt>{t('flow-section-step')}</dt><dd>{step ? t('flow-section-step-line', { n: index + 1, step: step.text + (step.code ? ` ${step.code}` : '') }) : run.stepId}</dd>
+        {run.loopCount > 0 && <><dt>{t('flow-section-went-back')}</dt><dd>{back ? t('flow-section-went-back-of', { count: run.loopCount, max: loopMax(back) }) : t('flow-run-went-back', { count: run.loopCount })}</dd></>}
+        {note && <><dt>{t('flow-section-note')}</dt><dd dir="auto" className="whitespace-pre-wrap wrap-anywhere">{visibleText(note)}
+          {output && <div className="flow-output">
+            <div className="flow-output__head"><Icon name="terminal" className="size-3.5" />{t('flow-section-output')}</div>
+            <pre dir="auto">{visibleText(output)}</pre>
+          </div>}
+        </dd></>}
+      </dl>
+    </section>
+  );
+}
+
+/** A note with a check's output after it: the runner puts the output after a blank line (ADR-0169 decision 1). */
+export function splitNote(note: string | undefined): [string | undefined, string | undefined] {
+  if (!note) return [undefined, undefined];
+  const at = note.indexOf('\n\n');
+  return at < 0 ? [note, undefined] : [note.slice(0, at), note.slice(at + 2)];
+}

@@ -239,6 +239,10 @@ agent closes, or as soon as the agent has a role.
 project only, or shared with another release's text, **Share the Agora guide** (**Update the Agora guide**) shares this release's text
 through Settings → Shared with agents' signed publish: for every project, or for the projects an older text was shared for.
 
+**Flow** (ADR-0169 decision 7, t-6005; [flows.md](flows.md)): where the board's writer runs a flow, the project's list has a **Flow** row
+beside Team and Workspaces that opens the flow's page; the columns have the flow's line over them (its state, what of its limits is used,
+**Open** and **Stop**), and a card in a run says where it is in a short line under its chips, with its **Flow** section in the details.
+
 On the project's **Board** (ADR-0155 point 10), a card held by an agent with a role shows the role next to its holder, and the filters
 gain **Roles**: only the roles held by agents on the cards the other filters keep, in the team's order. A machine's local board shows that
 machine's team, never the shared board's.

@@ -388,7 +388,7 @@ function BoardMain(p: PlaceProps) {
       <span>{t('shell-board-not-listed')}</span>
       <button type="button" className="ide-chip text-ink" onClick={() => putBackProject(board.projectId, board.project)}>{t('project-put-back')}</button>
     </p>}
-    {page === 'columns' ? <BoardColumns board={board} queryKey={boardKey(board)} onNavigate={() => p.nav.go('agents')} />
+    {page === 'columns' ? <BoardColumns board={board} queryKey={boardKey(board)} onNavigate={() => p.nav.go('agents')} onOpenFlow={() => openBoardPage(board.projectId, 'flow')} />
       : <BoardProjectPage board={board} page={page} machines={p.state.machines} />}
   </div>;
 }

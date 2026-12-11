@@ -25,6 +25,7 @@ import { ProjectTeam, TeamContext, useTeamTab } from './ProjectTeam';
 import { rolesByAgent, teamBoard, teamKey, type AgentRoleV, type TeamRoleName } from '../net/team';
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
+import { BoardFlowLine, FlowRunLine } from '../flows/FlowBoard';
 import { hubNow } from '../net/hubClock';
 import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi } from '../net/boardEdit';
 import { BoardEditContext, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
@@ -211,6 +212,7 @@ function Card({ task, at, projectId, writer, frozen, give, review, column, onNav
           if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
         }}>{plain(title, TITLE_MAX)}</button>
       <TaskChips task={task} colours={colours} />
+      {task.flowRun && <FlowRunLine projectId={projectId} run={task.flowRun} />}
       <div className="flex flex-wrap gap-1 empty:hidden">
         {!!task.fields?.priority && <Tag>{t(priorityKey(task.fields.priority))}</Tag>}
         {(task.fields?.labels ?? []).map(label => <Tag key={label}><bdi>{visible(label)}</bdi></Tag>)}
@@ -391,7 +393,7 @@ export function useBoardCards(board: BoardModel): readonly BoardCard[] {
 /** A board's columns. With `queryKey` the filter is the one the window's second area also shows (t-4304, `boardQuery.ts`): the agent,
  *  machine, role, label and priority filters, the order and the grouping are then there (t-4357), and so is Add task (the second area's
  *  head asks for its dialog here); this bar keeps the search. */
-export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardModel; onNavigate?: () => void; queryKey?: string }) {
+export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { board: BoardModel; onNavigate?: () => void; queryKey?: string; /** t-6005: opens the project's Flow page. */ onOpenFlow?: () => void }) {
   const [shown, setShown] = useState<Record<string, number>>({});
   const [ownQuery, setOwnQuery] = useState<BoardQuery>(ALL_TASKS);
   const shared = useSharedBoardQuery(queryKey);
@@ -573,6 +575,7 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
       }}
       onClickCapture={event => { if (drag.ignoreClick.current) { event.preventDefault(); event.stopPropagation(); } }}>
       <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} side={!!shared} />
+      {onOpenFlow && <BoardFlowLine projectId={board.projectId} tasks={board.tasks} onOpen={onOpenFlow} />}
       {tabLane && matching > 0 && <LaneTabs lanes={lanes} chosen={tabLane.id} idOf={tabId} panel={panelId} onChoose={id => { setReviewMove(undefined); setLaneTab(id); }} />}
       {moveStatus && <p role="status" className="m-0 px-3 text-caption text-muted">{moveStatus}</p>}
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">

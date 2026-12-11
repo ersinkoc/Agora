@@ -1,0 +1,64 @@
+/* t-6005 (ADR-0169 decision 7): a flow's steps, a card's run line and the board's flow line (docs/ux/flows.md). Design tokens only. */
+.flow-steps { list-style: none; margin: 0; padding: 0; display: grid; }
+.flow-step { display: grid; grid-template-columns: 1.375rem 1.625rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: start; padding: 0.4375rem 0; border-top: 1px solid var(--border); }
+.flow-step:first-child { border-top: 0; }
+.flow-step__n { font-size: var(--text-caption); color: var(--text-muted); text-align: end; padding-top: 0.1875rem; font-variant-numeric: tabular-nums; }
+.flow-step__kind { width: 1.625rem; height: 1.625rem; border-radius: var(--radius-xs); display: grid; place-items: center; background: var(--surface-2); color: var(--text-muted); }
+.flow-step__kind--check { background: var(--tint-accent); color: var(--accent); }
+.flow-step__kind--ask { background: var(--tint-needs); color: var(--state-needs-you); }
+.flow-step__text { padding-top: 0.1875rem; min-width: 0; overflow-wrap: anywhere; }
+.flow-step__sub { display: block; font-size: var(--text-caption); color: var(--text-muted); }
+.flow-step__code { font-family: var(--font-mono); font-size: var(--text-caption); background: var(--surface-2); padding: 0.0625rem 0.375rem; border-radius: var(--radius-xs); }
+.flow-step__here { font-size: var(--text-caption); color: var(--text-muted); padding-top: 0.1875rem; white-space: nowrap; }
+.flow-step__arms { display: grid; gap: 0.25rem; margin-top: 0.25rem; }
+.flow-step__arm { display: flex; gap: 0.375rem; align-items: baseline; font-size: var(--text-caption); }
+.flow-step__arm-word { flex: none; min-width: 4rem; font-weight: 600; }
+.flow-step__arm-word--passed { color: var(--state-finished); }
+.flow-step__arm-word--failed { color: var(--danger); }
+
+/* The board's flow line, over the columns. */
+.flow-line { display: flex; align-items: center; gap: 0.75rem; margin: 0 0.75rem; padding: 0.375rem 0.5rem 0.375rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); min-width: 0; }
+.flow-line--paused { background: var(--tint-needs); border-color: var(--line-needs); }
+.flow-line__main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.75rem; }
+.flow-line__name { flex: none; white-space: nowrap; }
+.flow-line__main > .kit-pill { flex: none; }
+.flow-line__facts { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; height: 1.25rem; overflow: hidden; color: var(--text-muted); font-size: var(--text-caption); line-height: 1.25rem; }
+/* A fact that does not fit wraps to the hidden second line, so the last ones go first; the first one alone may be cut. */
+.flow-line__fact { flex: none; white-space: nowrap; }
+.flow-line__fact:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.flow-line__dot { white-space: pre; }
+@container (max-width: 40rem) {
+  .flow-line { flex-wrap: wrap; }
+  .flow-line__main { flex-wrap: wrap; row-gap: 0.25rem; }
+  .flow-line__facts { flex-basis: 100%; }
+}
+
+/* A card's run line: the phrase wraps to two lines (agent-224's review); its whole sentence is the title. */
+.flow-run { display: flex; align-items: flex-start; gap: 0.3125rem; min-width: 0; font-size: var(--text-caption); color: var(--text-muted); }
+.flow-run > svg { margin-top: 0.125rem; }
+.flow-run__text { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.flow-run--working { color: var(--state-working); }
+.flow-run--needs { color: var(--state-needs-you); font-weight: 600; }
+.flow-run__back { flex: none; display: inline-flex; align-items: center; gap: 0.1875rem; padding: 0 0.3125rem; border-radius: var(--radius-xs); background: var(--surface-2); color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* A card's Flow section. */
+.flow-section { display: grid; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); }
+.flow-kv { display: grid; grid-template-columns: minmax(5.75rem, auto) minmax(0, 1fr); gap: 0.375rem 0.75rem; margin: 0; font-size: var(--text-body); }
+.flow-kv dt { color: var(--text-muted); font-size: var(--text-caption); padding-top: 0.0625rem; }
+.flow-kv dd { margin: 0; min-width: 0; }
+.flow-output { margin-top: 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); }
+.flow-output__head { display: flex; align-items: center; gap: 0.375rem; padding: 0.3125rem 0.5rem; border-bottom: 1px solid var(--border); font-size: var(--text-caption); color: var(--text-muted); }
+.flow-output pre { margin: 0; padding: 0.5rem; font-family: var(--font-mono); font-size: var(--text-caption); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
+
+/* The Flow page. */
+.flow-uses { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.75rem; }
+.flow-use { display: grid; gap: 0.25rem; min-width: 0; }
+.flow-use__bar { height: 0.375rem; width: 100%; appearance: none; border: 0; border-radius: var(--radius-full); overflow: hidden; background: var(--surface-2); }
+.flow-use__bar::-webkit-progress-bar { background: var(--surface-2); }
+.flow-use__bar::-webkit-progress-value { background: var(--state-working); border-radius: var(--radius-full); }
+.flow-use__bar::-moz-progress-bar { background: var(--state-working); border-radius: var(--radius-full); }
+.flow-page-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 0.75rem; align-items: start; }
+@container (max-width: 48rem) { .flow-page-grid { grid-template-columns: minmax(0, 1fr); } }
+.flow-task { display: grid; gap: 0.25rem; padding: 0.4375rem 0; border-top: 1px solid var(--border); min-width: 0; }
+.flow-task:first-child, .flow-row:first-child { border-top: 0; }
+.flow-row { display: grid; grid-template-columns: 1.125rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; padding: 0.375rem 0; border-top: 1px solid var(--border); }

@@ -1,0 +1,104 @@
+# Flows in the window (ADR-0169 decision 7)
+
+Status: design for t-6005 (ADR-0169 build step 5), built on demo data first (`?demo-flow` on the vite dev server, and the gallery) and
+wired after the node driver (t-6003 S3b). Built on demo data: the steps as sentences (`apps/web/src/flows/`), the Flow row and page,
+the board's flow line, the cards' run lines and Flow section, and Stop; Set up a flow and the phone's flow line are next. The
+frames are [mockups/2026-12-flows/index.html](mockups/2026-12-flows/index.html), in both themes. The format of a flow is
+[`docs/specs/flows.md`](../specs/flows.md); the messages are `docs/specs/protocol.md` "Flows".
+
+A **flow** moves a project's tasks by itself: it takes the next task, gives it to the agent that does each part, waits for its report,
+runs the check the owner signed, and hands the task on or back with the check's output. The window shows where each task is in it,
+lets the project's owner set one up and change it, and stops it. Words on screen: **Flow**, **Step**, **Went back**, **Stop**, **Who does
+each part** (a role slot), **Limits** (the budget). Never "runner", "statement", "slot", "budget" or "mesh"; strings in `locales/`.
+
+## Where it lives
+
+The Board place's **Project** group (beside **Team** and **Workspaces**) has a **Flow** row once the board's writer offers `flow.v1`.
+Its line says the flow and its state ("lead-dev-review · running", "· paused", "No flow"). The row opens the **Flow page** in the main
+area, as Team does; a click on the project's row goes back to the columns.
+
+## The board's flow line (frame 1, 3b)
+
+Over the columns, under the filters, while a flow is in force or just ended: **Flow** *name*, its state (**Running**, **Paused**,
+**Ended**, **Stopped**), what of its limits is used ("3 of 10 tasks taken", counted from the cards; "up to 20 checks an hour" until a message carries the checks
+used) and until when, with **Open**
+(the Flow page) and **Stop** (the owner). Paused (its limits are spent) is in the needs-you tint with **Set up again…**; Ended and
+Stopped can be closed with ×, and come back with the next change. With no flow there is no line.
+
+## A card's run line (frame 1)
+
+A card in a run has a line under its chips: the step as a short phrase with its kind's icon, wrapping to two lines at most, and,
+after it went back, a small "↶ n" tag. Phrases: **Next for the flow** (in To do, the one its Take picks next), **With the developer** (a Give and the Wait after it;
+the slot's name), **Checking: cargo test** (a check running, in the working colour), **Waiting for your review** / **Waiting for you**
+(an Ask, in the needs-you colour), and **Went back 3 times; the flow stopped for it** (a loop's limit spent). A paused run says
+**Paused**. The whole sentence is in its tooltip and the card's details.
+
+## A card's Flow section (frame 2)
+
+In the card's details, under **Held by**: **Flow** *name* with the run's state, **Step** n as a sentence and who holds it, **Went back**
+n of the edge's `max`, **Last note** (the flow's text), and, when the edge asked for it, the check's output in a box headed "Output of
+`cargo test` on build · as the check printed it": mono, at most 4 KiB, never drawn as Agora's own words (it is untrusted). **Stop for
+this task** (the owner) asks once. The task's history shows each step as "**Flow** *name*, for *the person who set it up*: what and why"
+(ADR-0169 decision 7, audit).
+
+## The Flow page (frames 3, 3b)
+
+- **None:** one drawing, **No flow yet**, a sentence on what a flow does, and **Set up a flow…** for the owner with a device key; anyone
+  else reads that only the owner sets one up and that each machine allows it in its own settings.
+- **In force:** the name and state, "Set up by *you* on *this Mac* at *time* · until *time*", **Change…** (Set up, starting from this
+  flow) and **Stop flow**; the limits (tasks taken as a meter; checks an hour and steps a task as their maximum);
+  **The steps** (the same list as Set up, read-only, with "n here" on the steps tasks are at); **Tasks in the flow** (title, step, holder,
+  run line); **Who does each part** (each slot and whom it is bound to); **Machines** (each machine's own choice).
+- **Paused, ended, stopped:** the line of the board over the same page, with **Set up again…**.
+
+## Set up a flow (frames 4, 4b)
+
+Owner only, with this device's key; a wide dialog.
+
+- **Start from:** **Lead, develop, review** (the template), **A file in the project** (`.agora/flows/*.toml`, read through a machine
+  that holds the project's folder), or **Paste**. **Edit as text** shows the TOML; the steps are read again as it changes.
+- **The steps:** each step as one sentence with its kind's icon, numbered in the file's order: Take the next task from *column*; Give it
+  to the *slot*; Wait until it is reported (and what happens if it is given back, or after a time); Check: `argv` in *dir*, at most
+  *n* min, on the machine of the agent that holds it; If the check passed: **Passed** → *step*, **Failed** → back to *step* with *note*
+  and the check's output, at most *max* times, then *exhausted*; Move it to *column*; Tell *whom* "*text*"; Wait for your Review
+  decision / Ask you "*text*"; Then the next task. A check's step has **Change**, which edits its command in the text.
+- **A refusal** (frame 4b) names the step and what is wrong in words ("Step `tests`: the command is empty"), from the reader's stable
+  code, step and key; **Start flow** stays off.
+- **Who does each part:** for each slot, in plain words (Developer, Reviewer; the slot's file name shows only in Edit as text), a role
+  (the slot's own name preselects the role of that name) or one agent of the team, with who has it now. When nobody runs it, "not
+  running" in the needs-you colour with **Start** (the role start of the Team page) and **Choose another**.
+- **Machines:** each machine of the project with its own choice: **Gives work and runs checks**, **Gives work; runs no checks**, or
+  **Off: its agents get no work from the flow**, and a line naming where the checks would run. The window does not change a machine's
+  choice (ADR-0169 decision 6).
+- **Limits:** **Tasks** (10), **Steps a task** (50), **Checks an hour** (20), **For** (4 hours, 1 to 24). **Also give tasks to agents
+  that act without asking** is off unless ticked.
+- **When a flow is in force**, a needs-you line says this replaces it and that tasks it gave stay with their agents.
+- The footer: "Only these steps run. If the flow's file changes, it is set up again." **Cancel**, **Start flow**. **Start flow** stays
+  off while a part has no running agent or the text is refused, with the reason beside it. **Start flow** signs
+  the exact text that the steps were drawn from (`agora-flow-enable-v1`) and sends `FlowEnable` at the team version the window holds; a
+  writer's refusal is shown in the dialog, by its code.
+
+## Stop (frame 5)
+
+**Stop flow** asks once: "No new step starts. Tasks already given stay with their agents, and a check that is running is ended."
+**Stop for this task** says the task stays with its holder and the flow goes on with the others. Only the owner's windows show Stop
+(the writer refuses it from anyone else).
+
+## Phone (frame 6)
+
+The board's flow line (name, state, tasks, **Stop**) over the column tabs, the cards' run lines, and the Flow page with its meters, its
+steps and a wide **Stop flow**. Setting a flow up or changing it says to use a wider window, in phase (a).
+
+## Reading a flow in the window
+
+The steps must be drawn from the exact bytes that are signed. The window reads the TOML itself; the writer and every node still read it
+with `agora_core::flow::parse` and refuse it whole. So the two cannot drift silently, the window's reader is checked against the same
+flows as the Rust reader: a set of fixture flows (accepted ones with their parsed steps as JSON, refused ones with their code, step and
+key), written by the Rust tests and read by the web tests.
+
+## Build order
+
+1. **S5a, on demo data** (`?demo-flow` on the vite dev server): the Flow row and page, the board's flow line, the cards' run lines and
+   Flow section, Stop's confirmations, Set up with the template and Edit as text; the phone. Screenshots in both themes; the gallery.
+2. **S5b, wired** once the writer and the node offer `flow.v1`, `flow.give.v1` and `flow.check.v1`: `FlowEnable` and `FlowStop`,
+   `FlowChanged`, `TaskSnapshot.flow_run`, the machines' choices from their capabilities, A file in the project.

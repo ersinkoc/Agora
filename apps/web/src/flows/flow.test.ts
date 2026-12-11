@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { commandLine, edgePhrase, isBackEdge, loopPhrase, runPhrase, slotWord, stepSentence, type Flow } from './flow';
+import { LEAD_DEV_REVIEW as F, LEAD_DEV_REVIEW_BINDINGS as B } from './flowDemo';
+
+describe('a flow in words (t-6005)', () => {
+  it('says each step of the template as a sentence, with slots as plain words', () => {
+    expect(stepSentence(F, 0, B)).toMatchObject({ text: 'Take the next task from To do', sub: 'by the board’s order' });
+    expect(stepSentence(F, 1, B).text).toBe('Give it to Developer');
+    expect(stepSentence(F, 2, B)).toMatchObject({ text: 'Wait until it is reported', sub: 'if it is given back: move it to Blocked and tell the leader' });
+    expect(stepSentence(F, 3, B)).toMatchObject({ text: 'Check:', code: 'cargo test', sub: 'in the project folder, at most 10 min, on the machine of the agent that holds it' });
+    expect(stepSentence(F, 4, B).arms).toEqual({
+      passed: 'go on to 6',
+      failed: 'back to 2 with “The tests failed. Their output is below.” and the check’s output',
+      loop: 'at most 3 times, then move it to Blocked and tell the leader',
+    });
+    expect(stepSentence(F, 5, B)).toMatchObject({ text: 'Give it to Reviewer', sub: 'never to an agent that worked on it' });
+    expect(stepSentence(F, 7, B)).toMatchObject({ text: 'Wait for your Review decision', sub: 'only you accept or return it; returned: this task leaves the flow' });
+    expect(stepSentence(F, 8, B)).toMatchObject({ text: 'Tell the leader “A task passed its review.”', then: 'then the next task' });
+  });
+
+  it('never shows a slot’s file name: unbound it reads as plain words, bound to an agent as its name', () => {
+    expect(slotWord('code_reviewer.two')).toBe('Code reviewer two');
+    expect(slotWord('developer', [{ slot: 'developer', agent: { node: 'build', agent: 'a1', name: 'claude · violet' } }])).toBe('claude · violet');
+    expect(stepSentence(F, 1).text).toBe('Give it to Developer');
+  });
+
+  it('knows a back edge from a forward one and from an edge to a Take', () => {
+    expect(isBackEdge(F, 4, { to: 1 })).toBe(true);
+    expect(isBackEdge(F, 4, { to: 4 })).toBe(true);
+    expect(isBackEdge(F, 4, { to: 5 })).toBe(false);
+    expect(isBackEdge(F, 8, { to: 0 })).toBe(false);
+    expect(edgePhrase(F, 8, { to: 0 })).toBe('the next task');
+    expect(loopPhrase(F, 4, { to: 1, max: 5, exhausted: { to: 8 } })).toBe('at most 5 times, then go on to 9');
+  });
+
+  it('says a step that jumps, a metric, a wait with a time and a Go on', () => {
+    const f: Flow = { name: 'x', slots: ['dev'], steps: [
+      { id: 'a', kind: 'take', column: 'blocked', label: 'ui', next: { to: 1 } },
+      { id: 'b', kind: 'wait', on: 'review_decided', seconds: 3600, next: { to: 2 }, timeout: { to: 4, note: 'Too slow.' } },
+      { id: 'c', kind: 'check', argv: ['npm', 'run', 'cover age'], dir: 'web', timeoutS: 90, env: [], metric: { after: 'Lines:', atLeast: 80 }, next: { to: 3 } },
+      { id: 'd', kind: 'branch', ifTrue: { to: 5 }, ifFalse: { to: 4 } },
+      { id: 'e', kind: 'move', column: 'doing', next: { to: 6 } },
+      { id: 'f', kind: 'ask', on: 'go_on', text: 'Ship it?', next: { to: 6 }, returned: { to: 0 } },
+      { id: 'g', kind: 'message', to: { slot: 'dev' }, text: 'Done.', next: { to: 0 } },
+    ] };
+    expect(stepSentence(f, 0).text).toBe('Take the next task labelled “ui” from Blocked');
+    expect(stepSentence(f, 1)).toMatchObject({ text: 'Wait until its Review is decided', sub: 'after 60 min: go on to 5 with “Too slow.”' });
+    expect(stepSentence(f, 2)).toMatchObject({ code: 'npm run "cover age"', sub: 'in web, at most 2 min, on the machine of the agent that holds it · passes when the number after “Lines:” is at least 80' });
+    expect(stepSentence(f, 4)).toMatchObject({ text: 'Move it to Doing', then: 'then go on to 7' });
+    expect(stepSentence(f, 5)).toMatchObject({ text: 'Ask you “Ship it?”', sub: 'Go on or Stop; stopped: the next task' });
+    expect(stepSentence(f, 6).text).toBe('Tell Dev “Done.”');
+    expect(commandLine(['a', ''])).toBe('a ""');
+  });
+});
+
+describe('a card’s run line (t-6005)', () => {
+  const run = (stepId: string, extra: Partial<Parameters<typeof runPhrase>[1]> = {}) => runPhrase(F, { name: F.name, sha: 'ab', stepId, loopCount: 0, state: 'waiting', ...extra }, B);
+  it('names the part that has the task, a running check and a wait for the person', () => {
+    expect(run('give-developer')).toMatchObject({ text: 'With Developer', tone: 'plain' });
+    expect(run('wait-reviewer')).toMatchObject({ text: 'With Reviewer', icon: 'wait' });
+    expect(run('tests', { state: 'running' })).toMatchObject({ text: 'Checking: cargo test', tone: 'working' });
+    expect(run('review')).toMatchObject({ text: 'Waiting for your review', tone: 'needs' });
+    expect(run('give-developer').title).toBe('Flow lead-dev-review, step 2: Give it to Developer');
+  });
+  it('says a paused run, and a run that ended after going back', () => {
+    expect(run('tests', { state: 'paused' }).text).toBe('The flow is paused');
+    expect(run('tests-passed', { state: 'ended', loopCount: 3 }).text).toBe('Went back 3 times; the flow stopped for it');
+    expect(runPhrase(undefined, { name: 'old', sha: 'cd', stepId: 'x', loopCount: 0, state: 'waiting' })).toMatchObject({ text: 'In the flow old', title: 'Flow old' });
+  });
+});

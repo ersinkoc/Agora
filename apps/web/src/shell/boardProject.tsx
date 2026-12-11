@@ -5,6 +5,8 @@ import { useContext, useId, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { ListRow } from '../components/kit';
+import { FlowPage } from '../flows/FlowPage';
+import { useProjectFlow } from '../flows/flowSource';
 import { ProjectTeam, TeamContext, useTeamTab } from '../components/ProjectTeam';
 import { ProjectWorkspaces } from '../components/ProjectBoard';
 import { leaderOf, teamBoard, teamKey, teamRows } from '../net/team';
@@ -18,7 +20,7 @@ import { PRIORITIES, priorityKey } from '../net/boardEdit';
 import type { IconName } from '../components/Icon';
 import { visible } from '../net/hidden';
 
-export type BoardPage = 'columns' | 'team' | 'workspaces';
+export type BoardPage = 'columns' | 'team' | 'flow' | 'workspaces';
 
 let open: { project: string; page: BoardPage } | undefined;
 const listeners = new Set<() => void>();
@@ -55,12 +57,15 @@ export function BoardProjectRows({ board, group }: { board: BoardModel; group: (
   const team = useTeamTab(board);
   const page = useBoardPage(board.projectId);
   const teamLine = useTeamLine(board);
+  const flow = useProjectFlow(board.projectId);
   const machines = new Set(board.folders.map((f) => f.nodeId)).size;
   return <>
     {group(t('shell-board-project'))}
     <div className="shell-list" data-board-project-rows="">
       {team && <ListRow current={page === 'team'} onClick={() => openBoardPage(board.projectId, 'team')} leading={<Icon name="agents" className="size-4 text-muted" />}
         label={<Two name={t('projects-tab-team')} line={teamLine} />} />}
+      {flow.offered && <ListRow current={page === 'flow'} onClick={() => openBoardPage(board.projectId, 'flow')} leading={<Icon name="flow" className="size-4 text-muted" />}
+        label={<Two name={t('flow-row')} line={flow.flow && flow.flow.state !== 'replaced' ? t(`flow-row-line-${flow.flow.state.replace('_', '-')}`, { name: flow.flow.name }) : t('flow-row-none')} />} />}
       <ListRow current={page === 'workspaces'} onClick={() => openBoardPage(board.projectId, 'workspaces')} leading={<Icon name="files" className="size-4 text-muted" />}
         label={<Two name={t('projects-tab-workspaces')} line={t('shell-board-workspaces-line', { count: board.folders.length, machines })} />} />
     </div>
@@ -68,7 +73,8 @@ export function BoardProjectRows({ board, group }: { board: BoardModel; group: (
 }
 
 /** The main area's Team or Workspaces page for the shown board, under its name. */
-export function BoardProjectPage({ board, page, machines }: { board: BoardModel; page: 'team' | 'workspaces'; machines: readonly { id: string; name: string }[] }) {
+export function BoardProjectPage({ board, page, machines }: { board: BoardModel; page: 'team' | 'flow' | 'workspaces'; machines: readonly { id: string; name: string }[] }) {
+  if (page === 'flow') return <FlowPage board={board} />;
   return page === 'team' ? <ProjectTeam board={board} machines={machines} /> : <ProjectWorkspaces board={board} machines={machines} />;
 }
 

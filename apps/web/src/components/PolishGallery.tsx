@@ -10,6 +10,9 @@ import { ApprovalBanner } from './ApprovalBanner';
 import { ApprovalCard } from './ApprovalCard';
 import { LinkChip } from './LinkChip';
 import { GiveContext, type GiveApi } from './GiveTask';
+import { FlowContext } from '../flows/flowSource';
+import { FlowPage } from '../flows/FlowPage';
+import { demoFlowRuns, fixedFlowSource } from '../flows/flowDemo';
 import { BoardEditContext } from './BoardTaskDetails';
 import { AgentMenuContext } from './agentMenu';
 import type { BoardEditApi } from '../net/boardEdit';
@@ -73,6 +76,13 @@ const board: BoardModel = {
   ],
 };
 const openAgent = { open: () => {} };
+// t-6005: the same board running the flow lead-dev-review, and its Flow page.
+const flowRuns = demoFlowRuns();
+const flowBoard: BoardModel = { ...board, projectId: 'polish-flow', tasks: board.tasks.map((task) => {
+  const run = task.taskId === 't6' ? flowRuns.get(1) : task.taskId === 't3' ? flowRuns.get(2) : task.taskId === 't1' ? flowRuns.get(3) : undefined;
+  return run ? { ...task, flowRun: run } : task;
+}) };
+const galleryFlows = fixedFlowSource('polish-flow', AT);
 const boardEditing: BoardEditApi = {
   read: async (_projectId, taskId) => ({
     detail: 'Keep token validation independent of the system clock. Cover expired and valid tokens in the same suite.',
@@ -267,6 +277,12 @@ export function PolishGallery() {
       <div data-polish-board className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line" aria-label={t('board-view-title', { name: board.project })}>
         <AgentMenuContext.Provider value={openAgent}><GiveContext.Provider value={give}><BoardEditContext.Provider value={boardEditing}><BoardColumns board={board} /></BoardEditContext.Provider></GiveContext.Provider></AgentMenuContext.Provider>
       </div>
+      <FlowContext.Provider value={galleryFlows}>
+        <div data-polish-flow-board className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
+          <AgentMenuContext.Provider value={openAgent}><BoardEditContext.Provider value={boardEditing}><BoardColumns board={flowBoard} onOpenFlow={() => {}} /></BoardEditContext.Provider></AgentMenuContext.Provider>
+        </div>
+        <div data-polish-flow-page className="@container max-w-4xl"><FlowPage board={flowBoard} /></div>
+      </FlowContext.Provider>
       <div data-polish-notices className="grid max-w-3xl grid-cols-1 gap-4 md:grid-cols-2">
         <BoardNoticesContext.Provider value={noticesApi}><BoardPickupContext.Provider value={pickupApi}><SharedBoards boards={[noticeBoard]} /></BoardPickupContext.Provider></BoardNoticesContext.Provider>
         <div className="rounded-l border border-line bg-surface-1 p-2"><TeamChat messages={chatMessages} notices={chatNotices} now={AT} /></div>
