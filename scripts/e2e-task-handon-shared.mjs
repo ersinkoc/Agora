@@ -80,10 +80,12 @@ cpSync(rev, deskCopy, { recursive: true });
 let stack;
 const clients = [];
 try {
-  stack = await startStack({ meshRelay: true, projects: [rev], binary: process.env.AGORA_TEST_BINARY,
+  // Each machine is named by its id: a node names itself from the system's host name when HOSTNAME is not set (#1274, d1e8a78fc),
+  // which would name both machines after the host this runs on.
+  stack = await startStack({ hostname: 'laptop', meshRelay: true, projects: [rev], binary: process.env.AGORA_TEST_BINARY,
     ...(process.env.AGORA_TEST_WEB ? { web: process.env.AGORA_TEST_WEB } : {}) });
   const { page, run, bin, env, home, hubDir, origin, errors, addNode } = stack;
-  const desk = await addNode({ id: 'desk', project: deskCopy });
+  const desk = await addNode({ id: 'desk', hostname: 'desk', project: deskCopy });
   page.setDefaultTimeout(15000);
   const id = (out) => out.match(/agent-\d+/)?.[0];
   const start = (cli, cwd) => id(cli(['agent', 'start', 'fake-adapter', '--cwd', cwd]));
