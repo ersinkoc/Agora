@@ -133,14 +133,43 @@
 .agent-list-head__tabs [role='tab']:hover { color: var(--text); }
 .agent-list-head__tabs [role='tab'][aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
 .agent-list-head__tabs [role='tab']:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--radius-xs); }
-/* Flat rows (shell-chrome.md): an agent is a 40 px row, not a framed card; hover is surface-2 and the one in front the accent tint. */
-.shell-side .ide-card { border-color: transparent; background: transparent; min-height: 40px; }
-.shell-side .ide-card:hover { border-color: transparent; background: var(--surface-2); }
-.shell-side .ide-card[aria-current='true'] { border-color: transparent; background: var(--tint-accent); }
+/* A group stands off the list a step above it (the text colour mixed into surface-1, as surface-raised is, a little more), its title
+   band in a heavier weight, so each project reads as one block on any theme. */
+.shell-side {
+  --group-bg: color-mix(in oklab, var(--text) 7%, var(--surface-1));
+  --group-head: color-mix(in oklab, var(--text) 7%, var(--group-bg));
+  --row-bg: var(--surface-1);
+  --row-hover: color-mix(in oklab, var(--text) 6%, var(--row-bg));
+  --row-current: color-mix(in oklab, var(--accent) calc(var(--tint) + 18%), var(--row-bg));
+}
+/* The group that holds the agent in front takes the accent too: a tinted band and frame, so where it is shows from the groups alone. */
+.shell-side .ide-group:has(.ide-card[aria-current='true']) {
+  --group-head: color-mix(in oklab, var(--accent) calc(var(--tint) + 8%), color-mix(in oklab, var(--text) 7%, var(--group-bg)));
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
+}
+.shell-side .ide-group { background: var(--group-bg); }
+.shell-side .ide-group__head { background: var(--group-head); }
+.shell-side .ide-group__head:has(> button):hover { background: color-mix(in oklab, var(--text) 6%, var(--group-head)); }
+.shell-side .ide-group__head, .shell-side .ide-group__head > .ide-row { font-weight: 600; }
+/* Rows (shell-chrome.md): an agent is a 40 px row with no frame, each on its own tile of the list's surface inside the group's raised
+   one, 4 px apart, so how many agents and shells a group holds shows at a glance. The one in front is filled with a strong accent
+   tint, well past hover, so it is told apart from a hovered row on any theme (no bar: visual-language.md, ListRow). */
+.shell-side .ide-card { border-color: transparent; background: var(--row-bg); min-height: 40px; }
+.shell-side .ide-card:hover { border-color: transparent; background: var(--row-hover); }
+.shell-side .ide-card[aria-current='true'] { border-color: transparent; background: var(--row-current); }
+/* An agent's avatar in the list: a round chip in the agent's colour, its kind's mark in that colour, with no ring (the ring and the
+   uneven corners of `rounded-s` made a hard box beside the name). */
+.shell-side .ide-card > .kit-avatar {
+  border-radius: var(--radius-full); box-shadow: none;
+  background: color-mix(in oklab, var(--avatar) 24%, var(--row-bg)); color: color-mix(in oklab, var(--avatar) 55%, var(--text));
+}
+.shell-side .ide-card > .kit-avatar .kit-avatar__dot { box-shadow: 0 0 0 2px var(--row-bg); }
 /* A hovered row's Rename and Close lie over the row's end on the row's own colour, faded in from it, so they cover its marks (the shared
    icon, the state) instead of sitting on top of them (white/agent-85, WebView2). */
-.shell-side [data-agent-actions], .shell-side [data-group-actions] { inset-block: 1px; height: auto; margin-block: 0; padding-inline-start: var(--space-1); background: var(--surface-2); box-shadow: -14px 0 10px -4px var(--surface-2); }
-.shell-side .group:has(> .ide-card[aria-current='true']) [data-agent-actions] { background: linear-gradient(var(--tint-accent), var(--tint-accent)), var(--surface-1); box-shadow: none; }
+.shell-side [data-agent-actions], .shell-side [data-group-actions] { inset-block: 1px; height: auto; margin-block: 0; padding-inline-start: var(--space-1); background: var(--row-hover); box-shadow: -14px 0 10px -4px var(--row-hover); }
+.shell-side [data-group-actions] { background: var(--group-head); box-shadow: -14px 0 10px -4px var(--group-head); }
+.shell-side .ide-group__head:has(> button):hover [data-group-actions] { background: inherit; box-shadow: none; }
+.shell-side .group:has(> .ide-card[aria-current='true']) [data-agent-actions] { background: var(--row-current); box-shadow: none; }
 .shell-list { display: grid; gap: 1px; align-content: start; padding: 0 var(--space-2) var(--space-3); overflow-y: auto; min-height: 0; }
 /* An empty place says what is calm and what will appear here, muted, at the top (docs/ux/shell-chrome.md). */
 .shell-calm { padding: var(--space-2) var(--space-2) 0; color: var(--text-muted); font-size: var(--text-12); line-height: 1.4; }

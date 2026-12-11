@@ -150,7 +150,9 @@
   @keyframes menu-sheet-in { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
   .menu-row__key { @apply rounded-xs border border-line px-1 text-xs font-medium text-muted; font-family: inherit; line-height: 1.25rem; }
   /* An agent in the Agents list is a framed card of two lines (the maintainer, 2026-12-03): a quiet frame, the one in front a tint and a ring. */
-  .ide-card { @apply my-0.5 items-start rounded-s border border-line bg-surface-1 px-2 py-1.5; }
+  /* The radius is written out, not `rounded-s`: Tailwind also reads `rounded-s` as its logical-start utility and adds 0.25rem on the
+     start corners, so the card and the group had a smaller radius on one side and a band's corner let the list show through. */
+  .ide-card { @apply my-0.5 items-start border border-line bg-surface-1 px-2 py-1.5; border-radius: var(--radius-s); }
   .ide-card:hover { @apply border-line-strong; }
   .ide-card[aria-current='true'] { border-color: var(--accent); }
   .ide-card > .kit-avatar { margin-top: 0.125rem; }
@@ -160,7 +162,7 @@
      6 px between cards. Folded, the card is its band. The band's hover is a step darker than surface-2, so it still shows; the head's
      hidden + and ⋯ take the band's colour (bg-inherit), whichever it is. A band that is only a title (Needs you,
      Other agents) has no hover. No coloured side bar: a project's colour stays on its folder. */
-  .ide-group { @apply mb-1.5 rounded-s border border-line bg-surface-1; }
+  .ide-group { @apply mb-1.5 border border-line bg-surface-1; border-radius: var(--radius-s); }
   .ide-group__head { @apply bg-surface-2; border-radius: calc(var(--radius-s) - 1px) calc(var(--radius-s) - 1px) 0 0; }
   .ide-group__head:last-child { border-radius: calc(var(--radius-s) - 1px); }
   .ide-group__head:not(:last-child) { @apply border-b border-line; }

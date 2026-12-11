@@ -28,7 +28,7 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   first, with the asking agent's avatar (a bell when the window does not know the agent), how long it waited and the needs dot (t-4362),
   then agents that wait without one. Agents: Start; the filter and the project on one row (the project a button, **All projects ▾**, whose
   menu checks the chosen one and counts each project's agents, then Add a project); **Machine · Project · Agent · State** as tabs with
-  an accent underline that never cut a word; then the list in flat 40 px rows (the one in front tinted, no framed cards), which scrolls
+  an accent underline that never cut a word; then the list in flat 40 px rows (each on its own tile inside its group's card; the one in front and its group's band in the accent, no framed cards), which scrolls
   only up and down; a hovered row's Rename and Close cover its end on the row's colour (t-3977, `docs/ux/shell-chrome.md`). Board: its head holds
   **Add task**, the one primary action, for a shared board you can edit (it opens the new-task dialog over the project's columns,
   t-4357); a Projects group lists the shared boards, then All projects last, each with a second line of its tasks and how many are
