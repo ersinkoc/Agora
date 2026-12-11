@@ -1,0 +1,1 @@
+- A copied SSH-style Git address with a token in its query no longer makes that token part of the project's identity (G008, t-575).

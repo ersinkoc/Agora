@@ -124,6 +124,9 @@ pub fn normalize_remote(url: &str) -> Result<String, ProjectError> {
         } else {
             (prefix, suffix)
         };
+        // In scp-like syntax a query is still client-side metadata that may carry a token (G008, t-575), but a `#` is a literal
+        // file-name character (F416): only `?` ends the path here.
+        let path = path.split_once('?').map_or(path, |(remote, _)| remote);
         if authority.contains('/') {
             return Err(ProjectError::InvalidRemote);
         }
@@ -270,6 +273,8 @@ mod tests {
         for url in [
             "https://gitlab.example.com/o/r.git?private_token=glpat-SECRET",
             "https://gitlab.example.com/o/r?private_token=glpat-SECRET#frag",
+            "git@gitlab.example.com:o/r.git?private_token=glpat-SECRET",
+            "git@gitlab.example.com:o/r?private_token=glpat-SECRET#frag",
             "https://oauth2:glpat-SECRET@gitlab.example.com/o/r.git?x=1",
             "http://gitlab.example.com/o/r/?a=b&token=glpat-SECRET",
         ] {
@@ -281,6 +286,7 @@ mod tests {
         }
         // A remote that is all query is no remote.
         assert!(normalize_remote("https://gitlab.example.com/?o/r").is_err());
+        assert!(normalize_remote("git@gitlab.example.com:?o/r").is_err());
     }
 
     #[test]
