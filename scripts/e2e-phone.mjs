@@ -133,17 +133,22 @@ try {
     check(true, `${tag}: Back returns to the list`);
   }
 
-  // The window's other pages keep their frame on a phone, with a Back a finger can press.
+  // The window's other pages keep their frame on a phone, with a Back a finger can press. On a phone Settings is reached from More
+  // (t-3703: without the shell it is still a page), so its Back leads to More.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/#/device`);
   await page.waitForSelector('.codebox, header.ide-bar', { timeout: 10000 });
-  const back = await page.getByRole('button', { name: 'Back to Home', exact: true }).boundingBox();
+  const backButton = page.getByRole('button', { name: 'Back to More', exact: true });
+  const back = await backButton.boundingBox();
   check(!!back && back.height >= 43.5, `a page's Back is at least 44 px tall (${Math.round(back?.height ?? 0)})`);
   for (const scheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.waitForTimeout(400);
     if (shots) await page.screenshot({ path: join(shots, `phone-390x844-device-${scheme}.png`) });
   }
+  await backButton.click();
+  await page.waitForFunction(() => location.hash === '#/more', null, { timeout: 5000 });
+  check(true, "a page's Back returns to More");
 
   // ADR-0068 themes on a phone: High contrast and Large text keep 44 px targets and a key bar that fits; the theme editor is a
   // screen of its own with Back.
