@@ -122,5 +122,43 @@ describe('updating an agent from the window', () => {
     expect(text()).toContain('exit code 2');
     act(() => draw({ ...base, code: 'agent.update.failed', detail: 'interrupted', exitCode: 0 }));
     expect(text()).toContain('The machine stopped while the updater ran.');
+    // t-6307: a program that does not start after its update is said so, never "updated", and no internal word is shown.
+    act(() => draw({ ...base, code: 'agent.update.probe_failed', detail: 'no_longer_starts', exitCode: 0 }));
+    expect(text()).toContain('Claude Code no longer starts after its update.');
+    expect(text()).not.toContain('no_longer_starts');
+    act(() => draw({ ...base, code: 'agent.update.failed', detail: 'no_longer_starts', exitCode: 1 }));
+    expect(text()).toContain('Claude Code no longer starts after its update.');
+    expect(text()).toContain('exit code 1');
+  });
+
+  it('says why npm would break the update and gives the command that updates it by hand', async () => {
+    const refused = { code: 'agent.update.no_updater', params: { kind: 'claude-code', detail: 'npm_scripts', package: '@anthropic-ai/claude-code', allowed: 'canvas' } };
+    const start = vi.fn(async () => 'su-1-0');
+    const onClose = vi.fn();
+    act(() => root.render(<SelfUpdateDialog machine={MACHINE} kind={KIND} check={false} actions={{ plan: async () => { throw refused; }, start }} log={undefined} finished={[]} onClose={onClose} />));
+    await until('was installed with npm');
+    expect(text()).toContain('Claude Code was installed with npm');
+    expect(text()).toContain('@anthropic-ai/claude-code is not in npm’s allow-scripts setting');
+    // The lasting fix first (npm's list kept), then the one-time update by hand.
+    expect([...document.querySelectorAll('code')].map((c) => c.textContent)).toEqual([
+      'npm config set allow-scripts=canvas,@anthropic-ai/claude-code --location=user',
+      'npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest',
+    ]);
+    expect(button(/^Update$/)).toBeUndefined();
+    expect(start).not.toHaveBeenCalled();
+    // A refused plan leaves Close to press.
+    await act(async () => { button(/^Close$/)!.click(); });
+    expect(onClose).toHaveBeenCalled();
+    // Without npm's list, the lasting fix is said in words, and the one-time command stays.
+    const unlisted = { ...refused, params: { ...refused.params, allowed: undefined } };
+    act(() => root.render(<SelfUpdateDialog machine={MACHINE} kind={{ kind: 'gemini', name: 'Gemini' }} check={false} actions={{ plan: async () => { throw unlisted; }, start }} log={undefined} finished={[]} onClose={() => {}} />));
+    await until('Gemini was installed with npm');
+    expect(text()).toContain('add @anthropic-ai/claude-code to npm’s allow-scripts setting on that machine');
+    expect([...document.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest']);
+    // A package name npm could not make gives no command to copy.
+    const odd = { ...refused, params: { ...refused.params, package: 'x; rm -rf ~' } };
+    act(() => root.render(<SelfUpdateDialog machine={MACHINE} kind={{ kind: 'codex', name: 'Codex' }} check={false} actions={{ plan: async () => { throw odd; }, start }} log={undefined} finished={[]} onClose={() => {}} />));
+    await until('Codex was installed with npm');
+    expect(document.querySelector('code')).toBeNull();
   });
 });

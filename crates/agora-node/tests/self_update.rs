@@ -49,6 +49,11 @@ fn bed(extra: &[&str], limit: Duration) -> Bed {
 
 /// A folder with the fake updater as `kk`, run directly, or through `shim` (a file the test writes) when given.
 fn bed_with(extra: &[&str], limit: Duration, shim: Option<&MakeShim>, off: bool) -> Bed {
+    bed_npm(extra, limit, shim, off, false)
+}
+
+/// [`bed_with`], and with `npm` the fake program also stands in for npm, as `npm` in the folder's own `npm` folder (t-6307).
+fn bed_npm(extra: &[&str], limit: Duration, shim: Option<&MakeShim>, off: bool, npm: bool) -> Bed {
     set_vars();
     static N: AtomicU32 = AtomicU32::new(0);
     // Beside the fake agent's binary (its build folder), so the link below is on the same volume.
@@ -76,6 +81,16 @@ fn bed_with(extra: &[&str], limit: Duration, shim: Option<&MakeShim>, off: bool)
         Some(make) => make(&dir, &real),
         None => real,
     };
+    let npm = npm.then(|| {
+        std::fs::create_dir_all(dir.join("npm")).unwrap();
+        let npm = dir
+            .join("npm")
+            .join(format!("npm{}", std::env::consts::EXE_SUFFIX));
+        if std::fs::hard_link(fake_agent_bin::path_buf(), &npm).is_err() {
+            std::fs::copy(fake_agent_bin::path_buf(), &npm).unwrap();
+        }
+        npm
+    });
     let mut command = vec!["kk".to_string(), "update".to_string()];
     command.extend(extra.iter().map(|s| s.to_string()));
     let spec = UpdateSpec {
@@ -108,7 +123,16 @@ fn bed_with(extra: &[&str], limit: Duration, shim: Option<&MakeShim>, off: bool)
         Arc::new(|text: &str| text.replace("fake updater", "<redacted>")),
         Arc::new(|| vec![SECRET_VAR.to_string()]),
     )
-    .with_locate(Arc::new(move |_, _| Some(found.clone())), limit)
+    .with_locate(
+        Arc::new(move |program, _| {
+            if program == "npm" {
+                npm.clone()
+            } else {
+                Some(found.clone())
+            }
+        }),
+        limit,
+    )
     .with_output(Arc::new(move |line| l.lock().unwrap().push(line)))
     .with_finished(Arc::new(move |f| {
         let _ = tx.lock().unwrap().send(f.clone());
@@ -424,4 +448,149 @@ fn a_cmd_shim_gets_each_word_as_it_is() {
         b.file("fake-update-args.txt").as_deref(),
         Some("a=b:c\npkg@1.2.3")
     );
+}
+
+/// t-6307: a program whose update left it unable to start (its version probe fails now, though it read before) is said so, whether
+/// its updater ended well or not; never "updated".
+#[test]
+fn a_program_that_no_longer_starts_after_its_update_is_said_so() {
+    let b = bed(&["--break"], Duration::from_secs(60));
+    let plan = b.plan(false, false);
+    assert_eq!(plan.from_version, "1.0.0");
+    let f = b.run(&plan);
+    assert_eq!(
+        (
+            f.error_code.as_str(),
+            f.detail.as_str(),
+            f.to_version.as_str()
+        ),
+        ("agent.update.probe_failed", "no_longer_starts", ""),
+        "{f:?}"
+    );
+    let b = bed(&["--break", "--fail"], Duration::from_secs(60));
+    let f = b.run(&b.plan(false, false));
+    assert_eq!(
+        (f.error_code.as_str(), f.detail.as_str(), f.exit_code),
+        ("agent.update.failed", "no_longer_starts", 2),
+        "{f:?}"
+    );
+    // A failure that leaves the program starting keeps its own detail.
+    let b = bed(&["--fail"], Duration::from_secs(60));
+    let f = b.run(&b.plan(false, false));
+    assert_eq!(
+        (f.error_code.as_str(), f.detail.as_str()),
+        ("agent.update.failed", "exit_status"),
+        "{f:?}"
+    );
+}
+
+/// `kk` installed by npm: linked from the package's own folder below `node_modules`, the package's `package.json` as given.
+fn npm_installed(package_json: &'static str) -> impl Fn(&Path, &Path) -> PathBuf {
+    move |dir: &Path, real: &Path| {
+        let package = dir
+            .join("prefix")
+            .join("lib")
+            .join("node_modules")
+            .join("@fake")
+            .join("kk");
+        std::fs::create_dir_all(package.join("bin")).unwrap();
+        std::fs::write(package.join("package.json"), package_json).unwrap();
+        let exe = package
+            .join("bin")
+            .join(format!("kk{}", std::env::consts::EXE_SUFFIX));
+        if std::fs::hard_link(real, &exe).is_err() {
+            std::fs::copy(real, &exe).unwrap();
+        }
+        exe
+    }
+}
+
+const SCRIPTED: &str =
+    r#"{"name": "@fake/kk", "version": "1.0.0", "scripts": {"postinstall": "node install.cjs"}}"#;
+
+fn npm_bed(package_json: &'static str, version: &str, config: &str) -> Bed {
+    let shim = npm_installed(package_json);
+    let b = bed_npm(&[], Duration::from_secs(60), Some(&shim), false, true);
+    std::fs::write(b.dir.join("npm").join("fake-npm-version.txt"), version).unwrap();
+    std::fs::write(b.dir.join("npm").join("fake-npm-config.txt"), config).unwrap();
+    b
+}
+
+fn npm_calls(b: &Bed) -> String {
+    std::fs::read_to_string(b.dir.join("npm").join("fake-npm-calls.txt")).unwrap_or_default()
+}
+
+fn plan_err(b: &Bed, check: bool) -> Option<agora_protocol::Error> {
+    b.updates
+        .plan_result(&v1::AgentSelfUpdatePlan {
+            kind: "kk".into(),
+            check,
+            allow_while_running: false,
+        })
+        .err()
+}
+
+/// t-6307: npm 12 skips a package's install scripts unless `allow-scripts` names it; an update it would install that way is refused
+/// at plan time, with the package named, and nothing runs.
+#[test]
+fn an_update_npm_would_install_without_its_install_scripts_is_refused() {
+    let b = npm_bed(SCRIPTED, "12.0.2", "allow-scripts=canvas,@fake/kk@1.0.0\n");
+    let e = plan_err(&b, false).expect("refused");
+    assert_eq!(e.code, ErrorCode::AgentUpdateNoUpdater);
+    let param = |k: &str| match e.params.get(k) {
+        Some(agora_protocol::error::ParamValue::Str(s)) => s.clone(),
+        other => format!("{other:?}"),
+    };
+    assert_eq!(
+        (param("kind"), param("detail"), param("package")),
+        (
+            "kk".to_string(),
+            "npm_scripts".to_string(),
+            "@fake/kk".to_string()
+        )
+    );
+    // npm's list as it stands, for the window's command that adds the package and keeps the rest.
+    assert_eq!(param("allowed"), "canvas,@fake/kk@1.0.0");
+    // npm was asked exactly these words, never through a shell.
+    assert_eq!(
+        npm_calls(&b),
+        "--version\nconfig get allow-scripts dangerously-allow-all-scripts\n"
+    );
+    // A check runs no install: offered.
+    assert!(plan_err(&b, true).is_none());
+    // The updater never ran.
+    let bin = Path::new(&b.plan(true, false).executable)
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    assert!(!bin.join("fake-update-args.txt").exists());
+}
+
+#[test]
+fn an_update_npm_runs_the_install_scripts_of_is_offered() {
+    // Named in allow-scripts.
+    let b = npm_bed(SCRIPTED, "12.0.2", "allow-scripts=canvas,@fake/kk\n");
+    assert!(plan_err(&b, false).is_none());
+    // Every script allowed.
+    let b = npm_bed(SCRIPTED, "12.0.2", "dangerously-allow-all-scripts=true\n");
+    assert!(plan_err(&b, false).is_none());
+    // npm 11 runs install scripts.
+    let b = npm_bed(SCRIPTED, "11.6.2", "");
+    assert!(plan_err(&b, false).is_none());
+    assert_eq!(npm_calls(&b), "--version\n");
+    // A package without an install script: npm is not even asked.
+    let b = npm_bed(
+        r#"{"name": "@fake/kk", "scripts": {"test": "x"}}"#,
+        "12.0.2",
+        "",
+    );
+    assert!(plan_err(&b, false).is_none());
+    assert_eq!(npm_calls(&b), "");
+    // A package.json naming another package is not taken as the program's.
+    let b = npm_bed(
+        r#"{"name": "@fake/other", "scripts": {"postinstall": "x"}}"#,
+        "12.0.2",
+        "",
+    );
+    assert!(plan_err(&b, false).is_none());
 }

@@ -443,12 +443,16 @@ function useDemoSelfUpdates(): SelfUpdates {
   const [log, setLog] = useState(new Map<string, SelfUpdateLine[]>());
   const actions = useMemo<SelfUpdateActions>(() => ({
     plan: async (node, kind, check, allowWhileRunning) => {
+      // t-6307: Claude Code installed with npm 12, whose update npm would make without its install script: refused, with the command.
+      if (kind === 'claude-code' && !check) {
+        throw { code: 'agent.update.no_updater', params: { kind, detail: 'npm_scripts', package: '@anthropic-ai/claude-code', allowed: 'canvas' } };
+      }
       const program = kind === 'codex' ? 'codex' : 'claude';
       const action: SelfUpdateAction = {
         nodeId: node, kind, check, executable: `/home/you/.local/bin/${program}`, argv: check ? [program, 'update', '--check'] : [program, 'update'],
         fromVersion: kind === 'codex' ? '0.9.0' : '2.1.341', allowWhileRunning,
       };
-      return { action, running: kind === 'claude-code' ? ['agent-4'] : [], hash: new Uint8Array(await crypto.subtle.digest('SHA-256', selfUpdateActionBytes(action) as BufferSource)) };
+      return { action, running: kind === 'codex' ? ['agent-4'] : [], hash: new Uint8Array(await crypto.subtle.digest('SHA-256', selfUpdateActionBytes(action) as BufferSource)) };
     },
     start: async (node, plan) => {
       const updateId = `su-${Date.now()}-0`;

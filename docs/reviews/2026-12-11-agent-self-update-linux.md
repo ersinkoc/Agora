@@ -71,10 +71,17 @@ Antigravity and WrongStack had no newer release, so their update paths did not h
 2. **"Check for update" is offered where there is no check.** Claude Code, Codex and Antigravity declare no `[update].check`. Check
    then ends with "This agent cannot update itself on this machine", which is wrong: Update works.
 3. **A refused plan leaves no button.** The dialog shows the error with nothing to press; only Escape or a click outside closes it.
+   **Fixed (t-6307):** a refused plan shows Close.
 4. **An internal word in the refusal.** Under "Agents of this kind are running…" the dialog shows the detail word `agents` as a tag.
 5. **Claude Code installed with npm 12 (12.0.2 here) breaks on its own update.** npm 12 runs no install scripts, so `claude update` (global
    method) fails, and afterwards `claude` cannot start. The window said only that the updater failed with exit code 1, and the next
    plan's "Version now" reads "not known". This is the vendor's and npm's, not Agora's. The native install updated cleanly.
+   **Fixed (t-6307):** the node now refuses such an update at plan time, naming the package. The window gives the lasting fix first,
+   `npm config set allow-scripts=<the list npm has now>,<package> --location=user` (then Update works from the window), and
+   `npm install -g --allow-scripts=<package> <package>@latest` to update it once by hand. After any run, a program that no longer starts
+   is said so. Checked again in the same jail with npm 12.0.2: a one-time `--allow-scripts` install does not carry over, and the next
+   `claude update` breaks it again. With the package in npm's own `allow-scripts` setting (`npm config set … --location=user`, or
+   `npm_config_allow_scripts`), `claude update` worked: 2.1.340 → 2.1.341.
 
 Not answered by this run: whether Codex's `-c check_for_update_on_startup=false` keeps its startup update menu away (follow-ups,
 t-6193). The private Codex had the setting in its config and showed its sign-in screen, not a menu.

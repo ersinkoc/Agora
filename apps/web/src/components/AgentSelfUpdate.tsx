@@ -1,10 +1,10 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
-import { planHolds, selfUpdateErrorKey, type SelfUpdateFinished, type SelfUpdateLine, type SelfUpdatePlan } from '../net/agentSelfUpdate';
+import { npmAllowCommand, npmUpdateCommand, planHolds, selfUpdateErrorKey, type SelfUpdateFinished, type SelfUpdateLine, type SelfUpdatePlan } from '../net/agentSelfUpdate';
 import { plainText } from '../net/agentKinds';
 import { Icon } from './Icon';
-import { Button, KeyValue, Tag } from './kit';
+import { Button, CopyChip, KeyValue, Tag } from './kit';
 import { isolated } from './pairChoice';
 
 /** What running an agent's own updater asks of a machine: its plan for one kind (a check or the update; with or without its running
@@ -75,6 +75,9 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
   const [allow, setAllow] = useState(initial?.action.allowWhileRunning ?? false);
   const [plan, setPlan] = useState<SelfUpdatePlan | undefined>(initial);
   const [failure, setFailure] = useState<string>();
+  // t-6307: the npm package a refused plan names (`npm_scripts`).
+  const [failurePackage, setFailurePackage] = useState('');
+  const [failureAllowed, setFailureAllowed] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [updateId, setUpdateId] = useState<string | undefined>(initialRun);
   const busyRef = useRef(false);
@@ -86,6 +89,8 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
     first.current = false;
     setPlan(undefined);
     setFailure(undefined);
+    setFailurePackage('');
+    setFailureAllowed(undefined);
     // Only the answer to the latest question counts: an earlier one that arrives late (the agent, check or allow changed meanwhile)
     // is dropped, so the plan shown, and signed, is always the one for what is on screen.
     let stale = false;
@@ -97,7 +102,12 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
         return;
       }
       if (!stale && mounted.current) setPlan(p);
-    }, (e: { code?: string }) => { if (!stale && mounted.current) setFailure(selfUpdateErrorKey(e?.code)); });
+    }, (e: { code?: string; params?: Record<string, string> }) => {
+      if (stale || !mounted.current) return;
+      setFailure(selfUpdateErrorKey(e?.code, e?.params?.detail));
+      setFailurePackage(e?.params?.package ?? '');
+      setFailureAllowed(e?.params?.allowed);
+    });
     return () => { stale = true; };
   }, [actions, machine.id, kind.kind, check, allow, initial]);
   const done = updateId ? finished.find((f) => f.node === machine.id && f.updateId === updateId) : undefined;
@@ -129,7 +139,7 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
   ] : [];
   const running = plan?.running.length ?? 0;
   const ended = done ? (done.code
-    ? t(selfUpdateErrorKey(done.code, done.detail))
+    ? t(selfUpdateErrorKey(done.code, done.detail), { agent })
     : done.check ? t('self-update-done-check', { agent, version: plainText(done.to || done.from, 24) })
     : done.to && done.to === done.from ? t('self-update-done-same', { agent, version: plainText(done.to, 24) })
     : t('self-update-done', { agent, from: plainText(done.from, 24) || '—', to: plainText(done.to, 24) || '—' })) : '';
@@ -152,7 +162,8 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
               <p id="self-update-explain" className="muted m-0">{t('self-update-explain')}</p>
             </div>
           </div>
-          {failure && <p role="alert" className="m-0 text-sm text-danger">{t(failure)}</p>}
+          {failure && <p role="alert" className="m-0 text-sm text-danger">{t(failure, { agent, package: plainText(failurePackage, 80) })}</p>}
+          {failure === 'self-update-err-npm-scripts' && <NpmFix pkg={failurePackage} allowed={failureAllowed} />}
           {updateId ? (
             <div className="grid gap-2">
               {lines.length > 0 && (
@@ -166,13 +177,15 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
               {done ? (
                 <div className="grid gap-2" data-done role="status">
                   <p className={`m-0 text-sm ${done.code ? 'text-danger' : ''}`}>{ended}</p>
-                  {done.code && (done.exitCode !== 0 || done.detail) && <p className="m-0"><Tag mono>{done.exitCode !== 0 ? t('self-update-exit', { code: done.exitCode }) : done.detail}</Tag></p>}
+                  {done.code && (done.exitCode !== 0 || (done.detail && done.detail !== 'no_longer_starts')) && <p className="m-0"><Tag mono>{done.exitCode !== 0 ? t('self-update-exit', { code: done.exitCode }) : done.detail}</Tag></p>}
                 </div>
               ) : <p className="m-0 text-sm" role="status">{t('self-update-working', { name: isolated(machine.name) })}</p>}
               <div className="flex justify-end"><Button data-keep onClick={onClose}>{t('self-update-close')}</Button></div>
             </div>
           ) : !plan ? (
-            !failure && <p className="muted m-0 text-sm" role="status">{t('self-update-planning', { name: isolated(machine.name) })}</p>
+            // A refused plan: nothing to sign, only Close.
+            failure ? <div className="flex justify-end"><Button data-keep onClick={onClose}>{t('self-update-close')}</Button></div>
+              : <p className="muted m-0 text-sm" role="status">{t('self-update-planning', { name: isolated(machine.name) })}</p>
           ) : (
             <>
               <KeyValue items={facts} />
@@ -196,5 +209,22 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/** t-6307: what fixes an update npm would make without the program's install scripts. First the lasting fix (npm's allow-scripts,
+ *  keeping what it lists; then Update here works), then the one-time update by hand. A command shows only for names a shell gets as
+ *  they are. */
+function NpmFix({ pkg, allowed }: { pkg: string; allowed: string | undefined }) {
+  const allow = npmAllowCommand(pkg, allowed);
+  const once = npmUpdateCommand(pkg);
+  const name = plainText(pkg, 80);
+  return (
+    <div className="grid gap-2" data-npm-fix>
+      <p className="m-0 text-sm">{t(allow ? 'self-update-npm-allow' : 'self-update-npm-allow-by-hand', { package: name })}</p>
+      {allow && <CopyChip text={allow} oneLine />}
+      {once && <p className="muted m-0 text-sm">{t('self-update-npm-once')}</p>}
+      {once && <CopyChip text={once} oneLine />}
+    </div>
   );
 }

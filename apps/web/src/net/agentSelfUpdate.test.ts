@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { agora } from '../gen/agora';
 import {
-  actionBytes, addLine, canSelfUpdate, MAX_LOG_LINES, planHolds, planOf, selfUpdateErrorKey, signSelfUpdate, updateMessage,
+  actionBytes, addLine, canSelfUpdate, MAX_LOG_LINES, npmAllowCommand, npmUpdateCommand, planHolds, planOf, selfUpdateErrorKey, signSelfUpdate, updateMessage,
   type SelfUpdateAction, type SelfUpdateLine,
 } from './agentSelfUpdate';
 import { thisDevice } from './approval';
@@ -92,11 +92,34 @@ it('names every refusal and failure in words', () => {
     expect(key).toBe(`self-update-err-${code.replaceAll('_', '-')}`);
   }
   expect(selfUpdateErrorKey('agent.update.failed', 'interrupted')).toBe('self-update-err-interrupted');
+  for (const code of ['failed', 'probe_failed', 'timeout']) {
+    expect(selfUpdateErrorKey(`agent.update.${code}`, 'no_longer_starts')).toBe('self-update-err-no-longer-starts');
+  }
+  expect(selfUpdateErrorKey('agent.update.no_updater', 'npm_scripts')).toBe('self-update-err-npm-scripts');
+  expect(selfUpdateErrorKey('agent.update.failed', 'exit_status')).toBe('self-update-err-failed');
   expect(selfUpdateErrorKey('auth.forbidden')).toBe('self-update-err-limited');
   expect(selfUpdateErrorKey('protocol.capability_missing')).toBe('self-update-err-capability');
   expect(selfUpdateErrorKey('something.else')).toBe('self-update-err-other');
   for (const key of ['no-updater', 'policy-off', 'not-approved', 'approval-mismatch', 'running', 'in-progress', 'failed', 'timeout',
-    'probe-failed', 'interrupted', 'limited', 'capability', 'other']) {
-    expect(t(`self-update-err-${key}`)).not.toBe(`self-update-err-${key}`);
+    'probe-failed', 'interrupted', 'no-longer-starts', 'npm-scripts', 'limited', 'capability', 'other']) {
+    expect(t(`self-update-err-${key}`, { agent: 'A', package: 'p' })).not.toBe(`self-update-err-${key}`);
   }
+});
+
+it('builds the npm update command only for a name npm could make, since it is copied into a shell', () => {
+  expect(npmUpdateCommand('@anthropic-ai/claude-code')).toBe('npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest');
+  expect(npmUpdateCommand('tool')).toBe('npm install -g --allow-scripts=tool tool@latest');
+  for (const bad of ['', '.x', '@scope', 'a b', 'a;rm -rf ~', '$(x)', '@a/b/c', 'a/b', '@/b', 'x`y`']) expect(npmUpdateCommand(bad)).toBe('');
+});
+
+it('allows a package for good while keeping what npm allows already, and only with names a shell gets as they are', () => {
+  const pkg = '@anthropic-ai/claude-code';
+  expect(npmAllowCommand(pkg, '')).toBe(`npm config set allow-scripts=${pkg} --location=user`);
+  // npm's list as the machine read it, kept; an entry pinned to the old version stays and the name is added.
+  expect(npmAllowCommand(pkg, `canvas, sharp@0.33.5,${pkg}@2.1.340`))
+    .toBe(`npm config set allow-scripts=canvas,sharp@0.33.5,${pkg}@2.1.340,${pkg} --location=user`);
+  // No list from the machine, or a name a shell would not get as it is: no command.
+  expect(npmAllowCommand(pkg, undefined)).toBe('');
+  for (const bad of ['canvas;rm -rf ~', 'a@1 || 2', 'a@>1', '$(x)', 'a b']) expect(npmAllowCommand(pkg, bad)).toBe('');
+  expect(npmAllowCommand('x; y', '')).toBe('');
 });

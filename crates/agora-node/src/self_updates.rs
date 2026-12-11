@@ -12,6 +12,12 @@
 //!
 //! A durable marker is written before the updater starts and removed when it ends; a node that stopped in between records the run as
 //! `agent.update.failed` (`interrupted`) at its next start. Running agents are never stopped or restarted: they keep their program.
+//!
+//! t-6307: an update npm would install without the program's install scripts is refused at plan time (`npm`), and after every run
+//! the version is read again: a program that read it before and does not start now ends the run with `no_longer_starts`, never
+//! as updated.
+
+mod npm;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -293,6 +299,29 @@ impl SelfUpdates {
         // A program whose path is not text cannot be shown or signed as it is: not offered.
         let executable = exe.to_str().ok_or_else(no)?.to_string();
         let scrub = self.scrub_names(&v);
+        // t-6307: npm would install the update without the program's install scripts, which leaves it unable to start.
+        if !check {
+            if let Some(package) = npm::scripted_package(&exe) {
+                let skips = (self.locate)("npm", &[]).and_then(|npm_exe| {
+                    npm::skips_scripts(&package.name, |args| {
+                        let argv: Vec<String> = std::iter::once("npm")
+                            .chain(args.iter().copied())
+                            .map(str::to_string)
+                            .collect();
+                        probe(&npm_exe, &argv, &self.data_dir, &scrub, PROBE_LIMIT)
+                    })
+                });
+                if let Some(skips) = skips {
+                    let refused = no()
+                        .with("detail", "npm_scripts")
+                        .with("package", package.name.as_str());
+                    return Err(match skips.allowed {
+                        Some(allowed) => refused.with("allowed", allowed.as_str()),
+                        None => refused,
+                    });
+                }
+            }
+        }
         let from_version = probe(
             &exe,
             &v.spec.version_argv(&v.program),
@@ -529,23 +558,31 @@ impl Runner {
             return fail(ErrorCode::AgentUpdateFailed, "marker", &plan.from_version);
         }
         let ended = self.exec(id, &plan, &scrub);
+        // t-6307: after every run that started, failed or not, the version is read again. A program that read it before and does
+        // not start now is said so (`no_longer_starts`), never called updated.
+        let after = (ended.detail != "start")
+            .then(|| {
+                probe(
+                    Path::new(&plan.executable),
+                    &view.spec.version_argv(&view.program),
+                    &self.data_dir,
+                    &scrub,
+                    PROBE_LIMIT,
+                )
+            })
+            .flatten();
+        let broke = ended.detail != "start" && after.is_none() && !plan.from_version.is_empty();
         let to_version = if ended.code.is_none() {
-            probe(
-                Path::new(&plan.executable),
-                &view.spec.version_argv(&view.program),
-                &self.data_dir,
-                &scrub,
-                PROBE_LIMIT,
-            )
-            .and_then(|out| view.spec.read_version(&out))
+            after.and_then(|out| view.spec.read_version(&out))
         } else {
             None
         };
         let (code, detail) = match (ended.code, &to_version) {
+            (Some(c), _) if broke => (c.as_str().to_string(), "no_longer_starts".to_string()),
             (Some(c), _) => (c.as_str().to_string(), ended.detail.to_string()),
             (None, None) => (
                 ErrorCode::AgentUpdateProbeFailed.as_str().to_string(),
-                "version".to_string(),
+                if broke { "no_longer_starts" } else { "version" }.to_string(),
             ),
             (None, Some(_)) => (String::new(), String::new()),
         };

@@ -116,11 +116,42 @@ export interface SelfUpdateFinished {
   node: string; updateId: string; kind: string; check: boolean; from: string; to: string; code: string; detail: string; exitCode: number;
 }
 
+/** An npm package name (`name` or `@scope/name`), the only kind of name put in a command a person copies into a shell. */
+function npmName(name: string): boolean {
+  const part = /^(?!\.)[A-Za-z0-9._~-]{1,214}$/;
+  const [first = '', second, ...more] = name.split('/');
+  return more.length === 0 && (second === undefined ? part.test(first) : first.startsWith('@') && part.test(first.slice(1)) && part.test(second));
+}
+
+/** An `allow-scripts` entry: a package name, or one with `@` and a version of `A-Z a-z 0-9 . _ ~ ^ * + -`. */
+function npmEntry(entry: string): boolean {
+  const at = entry.indexOf('@', 1);
+  return at < 0 ? npmName(entry) : npmName(entry.slice(0, at)) && /^[A-Za-z0-9._~^*+-]{1,64}$/.test(entry.slice(at + 1));
+}
+
+/** t-6307: the command that updates an npm package with its install scripts allowed for that one install, for a person to run on
+ *  the machine; empty unless `pkg` is a name npm could make (it is copied into a shell). */
+export function npmUpdateCommand(pkg: string): string {
+  return npmName(pkg) ? `npm install -g --allow-scripts=${pkg} ${pkg}@latest` : '';
+}
+
+/** t-6307: the command that allows `pkg`'s install scripts for good in npm's user settings, keeping the entries `allowed` lists now
+ *  (npm's list as the machine read it); empty when the machine sent no list or any name is not one a shell gets as it is. */
+export function npmAllowCommand(pkg: string, allowed: string | undefined): string {
+  if (allowed === undefined || !npmName(pkg)) return '';
+  const entries = allowed.split(',').map((e) => e.trim()).filter(Boolean);
+  if (!entries.every(npmEntry)) return '';
+  return `npm config set allow-scripts=${[...entries.filter((e) => e !== pkg), pkg].join(',')} --location=user`;
+}
+
 /** The locale key of a self-update refusal or failure (`agent.update.*` and the few others it can meet). */
 export function selfUpdateErrorKey(code: string | undefined, detail?: string): string {
   const known = ['no_updater', 'policy_off', 'not_approved', 'approval_mismatch', 'running', 'in_progress', 'failed', 'timeout', 'probe_failed'];
   const tail = code?.startsWith('agent.update.') ? code.slice('agent.update.'.length) : '';
   if (tail === 'failed' && detail === 'interrupted') return 'self-update-err-interrupted';
+  // t-6307: the program read its version before the run and does not start after it; npm would install it without its scripts.
+  if (detail === 'no_longer_starts' && ['failed', 'probe_failed', 'timeout'].includes(tail)) return 'self-update-err-no-longer-starts';
+  if (tail === 'no_updater' && detail === 'npm_scripts') return 'self-update-err-npm-scripts';
   if (known.includes(tail)) return `self-update-err-${tail.replaceAll('_', '-')}`;
   if (code === 'auth.forbidden') return 'self-update-err-limited';
   if (code === 'protocol.capability_missing') return 'self-update-err-capability';

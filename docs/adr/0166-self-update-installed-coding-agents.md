@@ -78,6 +78,11 @@ Amends [ADR-0087](0087-install-and-update-coding-agents-from-the-window.md) and 
    - **Verification:** On exit 0, the node re-runs the `version` probe with a short timeout and reports
      `from_version -> to_version` (or a stable `agent.update.*` error code on non-zero exit, timeout, or
      probe failure).
+     t-6307 (from the Linux real run): the probe runs after every run that started, and a program that read its version
+     before and does not start now ends the run with detail `no_longer_starts`, never as updated. An update npm would
+     install without the program's install scripts (npm 12 or newer, `allow-scripts` not naming the package) is refused
+     at plan time with `agent.update.no_updater`, detail `npm_scripts`, the package's name and npm's current list; the
+     window offers the command that adds the package to that list for good, then a one-time update by hand.
 
 5. **Protocol shape (append-only, awaiting maintainer OK).**
    - Add `AgentSelfUpdatePlan`, `AgentSelfUpdatePlanResult`, `AgentSelfUpdate`, `AgentSelfUpdateStarted`,
