@@ -1,0 +1,81 @@
+format = 1
+name = "every-step"
+slots = ["developer", "reviewer", "qa"]
+
+[[steps]]
+id = "take"
+kind = "take"
+column = "blocked"
+label = "flow"
+next = "give"
+
+[[steps]]
+id = "give"
+kind = "give"
+slot = "developer"
+next = "wait"
+
+[[steps]]
+id = "wait"
+kind = "wait"
+for = "reported"
+seconds = 3600
+next = "bench"
+given_back = { to = "say-qa", note = "It came back." }
+timeout = "ask-go-on"
+
+[[steps]]
+id = "bench"
+kind = "check"
+argv = ["cargo", "bench", "--", "--quick"]
+dir = "crates/agora-vt"
+timeout_s = 900
+env = { CARGO_TERM_COLOR = "never", RUST_LOG = "warn" }
+metric = { after = "throughput:", at_least = 120.5 }
+next = "bench-ok"
+
+[[steps]]
+id = "bench-ok"
+kind = "branch"
+if_true = "to-doing"
+if_false = { to = "give", note = "Too slow.", tail = true, max = 5, exhausted = { to = "say-qa", note = "Gave up." } }
+
+[[steps]]
+id = "to-doing"
+kind = "move"
+column = "doing"
+next = "wait-review"
+
+[[steps]]
+id = "wait-review"
+kind = "wait"
+for = "review_decided"
+next = "say-qa"
+
+[[steps]]
+id = "say-qa"
+kind = "message"
+to = "qa"
+text = "Over to you."
+next = "tell-person"
+
+[[steps]]
+id = "tell-person"
+kind = "message"
+to = "person"
+text = "Done."
+next = "ask-go-on"
+
+[[steps]]
+id = "ask-go-on"
+kind = "ask"
+for = "go_on"
+text = "Go on?"
+next = "ask-review"
+returned = "take"
+
+[[steps]]
+id = "ask-review"
+kind = "ask"
+for = "review"
+next = "take"

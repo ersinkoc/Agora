@@ -1,0 +1,142 @@
+{
+  "ok": {
+    "name": "lead-dev-review",
+    "slots": [
+      "developer",
+      "reviewer"
+    ],
+    "steps": [
+      {
+        "id": "take",
+        "kind": "take",
+        "column": "todo",
+        "label": null,
+        "next": {
+          "to": 1,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "give-developer",
+        "kind": "give",
+        "slot": "developer",
+        "next": {
+          "to": 2,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "wait-developer",
+        "kind": "wait",
+        "for": "reported",
+        "seconds": null,
+        "next": {
+          "to": 3,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        },
+        "given_back": null,
+        "timeout": null
+      },
+      {
+        "id": "tests",
+        "kind": "check",
+        "argv": [
+          "cargo",
+          "test"
+        ],
+        "dir": ".",
+        "timeout_s": 600,
+        "env": [],
+        "metric": null,
+        "next": {
+          "to": 4,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "tests-passed",
+        "kind": "branch",
+        "if_true": {
+          "to": 5,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        },
+        "if_false": {
+          "to": 1,
+          "note": "The tests failed. Their output is below.",
+          "tail": true,
+          "max": 3,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "give-reviewer",
+        "kind": "give",
+        "slot": "reviewer",
+        "next": {
+          "to": 6,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "wait-reviewer",
+        "kind": "wait",
+        "for": "reported",
+        "seconds": null,
+        "next": {
+          "to": 7,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        },
+        "given_back": null,
+        "timeout": null
+      },
+      {
+        "id": "review",
+        "kind": "ask",
+        "for": "review",
+        "text": null,
+        "next": {
+          "to": 8,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        },
+        "returned": null
+      },
+      {
+        "id": "tell-leader",
+        "kind": "message",
+        "to": "leader",
+        "text": "A task passed its review.",
+        "next": {
+          "to": 0,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      }
+    ]
+  }
+}

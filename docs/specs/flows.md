@@ -80,6 +80,19 @@ edge's path, such as `if_false.exhausted`). Besides the tables above:
 | `branch` | A `check` whose `next` is not a `branch`, or a `branch` reached other than from a check's `next`. |
 | `unreachable` | A step the first one never leads to. |
 
+## How the window writes a flow
+
+The window's visual editor (ADR-0169 phase (b), t-6175) writes a flow back as TOML in one canonical form (`apps/web/src/flows/flowWrite.ts`):
+`format`, `name` and `slots` (left out when empty), then each step's `id` and `kind`, its own keys in the order of the tables above, then its
+edges. A default the reading fills in is left out: a take's `todo` column, a check's `.` folder and 600-second limit. A loop's `max` is
+written only when the flow gave one. An edge with nothing but its target is written as the target's id; any other is an inline table. Strings
+are basic strings with every control character escaped. Writing a flow and reading it back gives the same flow, and so does writing it again.
+Comments (`#`) are not part of the reading, so a visual edit drops them; Edit as text keeps the person's own text byte for byte. The
+signature is over the bytes, so a rewritten text is a new version of the flow.
+
+`schema/fixtures/flows/ok-written-NAME.toml` is what the writer makes of `ok-NAME.toml`, and agora-core reads it as the same flow: its
+golden reading (`ok-written-NAME.json`) equals the original's.
+
 ## A machine's part
 
 Each machine opts in with its own policy line `flow = off | give | give_and_check` (ADR-0169 decision 6, default `off`): `give` lets

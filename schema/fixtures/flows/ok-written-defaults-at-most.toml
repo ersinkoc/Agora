@@ -1,0 +1,20 @@
+format = 1
+name = "defaults"
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "c"
+
+[[steps]]
+id = "c"
+kind = "check"
+argv = ["make", "test"]
+metric = { after = "warnings:", at_most = 3 }
+next = "ok"
+
+[[steps]]
+id = "ok"
+kind = "branch"
+if_true = "take"
+if_false = "take"
