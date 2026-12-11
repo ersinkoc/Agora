@@ -928,7 +928,9 @@ for one. Record the version's unavailable parts as skips, with the part that was
 - **Builds:** 0.3.67 (ADR-0171).
 - **Do:** Serve a small, generated Git repository over HTTPS on loopback. Use Start an agent → Clone a repository and clone it to a
   new folder inside the run folder. Start a fake agent in that folder. Repeat with a slow fixture and cancel from the same
-  signed-in browser after a reload.
+  signed-in browser after a reload. On Windows the node's git trusts the fixture's certificate through `GIT_SSL_CAINFO` only with the OpenSSL
+  backend: give the node `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=http.sslBackend` and `GIT_CONFIG_VALUE_0=openssl` too (the default
+  schannel ignores it, seen at 0.3.68).
 - **See:** a completed clone has the fixture's committed content and the fake agent runs there. The in-progress job is visible
   after reload, and cancelling leaves no completed checkout for that job.
 

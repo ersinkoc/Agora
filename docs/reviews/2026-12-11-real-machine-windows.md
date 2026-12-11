@@ -19,7 +19,8 @@ Chromium.
   was started (#900); no global Git configuration was read or changed.
 - **Result:** of the 73 rows, 33 pass, 7 pass in part (said where), 0 fail, 33 skip (RM-66 to RM-73, added during this run, were not
   run). One finding (RM-21: the helper permission cannot be revoked from the window), two checklist steps out of date (S5 and the
-  Home-based steps), and the smaller observations below.
+  Home-based steps), and the smaller observations below. RM-66 to RM-73, the PowerShell 7 Shell and Rename… on a machine card were run
+  at **0.3.68** on 2026-12-12 ([below](#follow-up-at-0368-2026-12-12)).
 
 ## Setup
 
@@ -267,7 +268,7 @@ Chromium.
   passed on Windows 2026-11-21, RM-64 and RM-65 on 2026-11-30).
 - RM-66 to RM-73 skip: added to the checklist (t-6176) while this run was going; each needs its own disposable setup (flows offered on a
   board, two projects, an owner's grant between two nodes, an HTTPS Git fixture, a three-machine record, a release fixture, a transcript
-  kind, two enrolled Clipboard profiles), so they are left for a follow-up Windows run.
+  kind, two enrolled Clipboard profiles), so they were left for a follow-up Windows run: [at 0.3.68 on 2026-12-12](#follow-up-at-0368-2026-12-12).
 
 ## Finding
 
@@ -297,3 +298,103 @@ Chromium.
 - `rm-two`'s bare `node run` was found ended once, with no line in its log; a second hard kill of the run's node and supervisor left it
   running, so the cause was not found. It is a bare `node run` (no supervisor), as S3 sets it up.
 - The start window lists the installed built-in kinds and the ACP registry's untested ones ("Not tried in Agora yet"), 26 of 40 found here.
+
+## Follow-up at 0.3.68, 2026-12-12
+
+The rows added during the run above (RM-66 to RM-73), the Shell's new PowerShell 7 (t-6250) and Rename… on a machine card, at Agora
+**0.3.68**, by the same agent session on WHITE (t-6320), after WHITE's own node and desktop app went to 0.3.68. The same rules as above:
+a disposable run folder, processes started outside the session's job, WHITE's own node and its 11 agents untouched, headless browsers only.
+
+- **Agora:** 0.3.68, a copy of the installed `agora.exe` (sha256 `f2db5250…cc62f5e32`, the published file); `agora-fake-agent` from
+  the `v0.3.68` tag (`75307e476`, release profile).
+- **Run folder:** `$RM` = `%TEMP%\agora-rm-20261212T000511`: its hub and node on 127.0.0.1:7453 as above (S0 to S4), `rm-two` as above,
+  and a third bare node `rm-three` (`COMPUTERNAME=RM-THREE`, its own `HOME` inside the run for RM-72, and for RM-69 the stand-in's
+  certificate with `http.sslBackend=openssl` in its environment). No Shell manifest in the run's home, so the built-in Shell was used.
+  Browsers A and B as above, each trusted on the run's node; A also on rm-two and rm-three.
+- **Result:** of the 10 checks, 6 pass (the PowerShell 7 Shell, Rename…, RM-68, RM-69, RM-72, RM-73), 3 pass in part (RM-66, RM-67,
+  RM-71), 1 skip (RM-70), 0 fail, and three findings (below).
+
+### Results at 0.3.68
+
+- **PowerShell 7 Shell (t-6250) pass:** the built-in Shell started on the run's node and on rm-two reports `$PSVersionTable` "Core
+  7.7.0" from `…\WindowsApps\Microsoft.PowerShell_7.7.0.0_x64__…\pwsh.exe` (the Store PowerShell 7), in the chosen folder; `ping -t` stops
+  on Ctrl+C; the width reaches it (193 columns at 1440×900). The start window says under Agent: "Opens PowerShell. With confinement on,
+  it opens Command Prompt."
+- **Rename… on a machine card pass (finding 1):** Machines › "More for RM-TWO": "Copy machine ID | Rename… | Agent settings | Clean up
+  workspaces | Let this machine take over… | Let agents start agents…". Rename… asks for a name ("Its id stays rm-two, so its agents,
+  roles, history and permissions stay with it. Leave it empty to show its host name."). "RM Two renamed" shows on the card with "Windows ·
+  RM-TWO · 0.3.68", stays after a reload, and `agora hub machines` says `rm-two · shown as "RM Two renamed"`; an empty name gives "RM-TWO"
+  back.
+- **RM-66 in part (finding 3):** rm-three's own board for the project `repo` (`board.local_review` and `flow = give_and_check` in its
+  policy) with three fake adapters (`probe`, `--adapter --relay-session`, as `scripts/e2e-flow.mjs`); the relay socket works on Windows.
+  The board card on RM-THREE has Tasks, Team, Flow and Workspaces; Flow has no flow yet, and Set up a flow offers the machine's choice
+  "give_and_check" and the template `lead-dev-review`; the step editor writes the changed check back
+  (`argv = ["git", "ls-files", "--error-unmatch", "pass"]`). Start flow stays off ("Developer has no running agent"): the team never
+  reached the board, so no flow started and no card moved (t-6375).
+- **RM-67 in part (finding 2):** a post to "Everyone in proj" (3 agents on 2 machines) from Team chat says "Sent to 3 agents."; the room
+  shows it, "Everyone in proj3" says "No messages yet", and after a reload it is still in proj's room only. At phone width (390×844) More ›
+  "Team chat 1 unread" opens the folders (`#/messages`), then the room, then the message. Each agent's own unread count was not checked.
+- **RM-68 pass:** Machines › More for RM-THREE › "Let agents start agents…" for the project `repo` (rm-three's clone of the RM-69
+  fixture), "Any agent of the project", `rm-acp` only, its folder: the card says "Agents start agents in repo · until Sat, Dec 19 · 0
+  running", and rm-three's log "start grants: set for 127.0.0.1/repo#ae4a6d3…". A Shell on rm-two in a clone of the same project called
+  `agent_start` {kind `rm-acp`, node `rm-three`, its folder, a prompt} on its own mesh socket (S5) and got `{"agent_id":"rm-three/agent-9"}`
+  at once, without a card; rm-three's agent list has it running, and Activity has "rm-two · Asked another machine to start a helper ·
+  rm-three" and "rm-three · Another machine answered a helper's start · rm-two · started". Its page says "RM-THREE | repo | main | …
+  started by shell · slate" and shows its first prompt (the asking machine is named only in Activity). "Stop letting agents start agents
+  in repo" ("The agents already running keep running.") ends it: the card's line is gone, and the log says "start grants: ended". The
+  dialog opens with "The project's leader" and every kind ticked. A clone whose `origin` was removed is another project (the project id
+  carries the remote): its request raised the person's card "shell on rm-two asks to start a rm-acp agent here on RM-THREE … Deny /
+  Allow", and Deny answered the asker `mesh.start_denied`.
+- **RM-69 pass:** `scripts/e2e-start-clone.mjs`'s stand-in (`git http-backend` behind a self-signed certificate) on 127.0.0.1:9443. Start an
+  agent › RM-THREE › Clone a repository into a folder of the run: a progress line ("Receiving objects: 75% (3/4), 3.25 MiB | 521.00
+  KiB/s"), done in about 9 s; the folder holds the fixture's files at its commit, and the dialog goes on with it chosen ("main · The agent
+  will work in this folder."); `rm-acp` started there. The stalling address: after a reload the same job shows ("Starting the clone… |
+  Cancel the clone"), and Cancel gives "The clone was cancelled." with the folder gone. On Windows the node's git needs
+  `http.sslBackend=openssl` for `GIT_SSL_CAINFO` to count: with the default schannel the clone failed ("The clone failed (exit code 128).",
+  `SEC_E_UNTRUSTED_ROOT` by hand).
+- **RM-70 skip, as on Linux and macOS:** no saved record ("No saved address yet. …"), no standby grant, and `agora hub record --takeover
+  rm-two --voter rm-three --days 1` answers "This machine has no terminal key (tui-device.p8). Sign in once with `agora tui` from this
+  machine as the owner, then try again." ADR-0086 Amendment E lists a Windows machine only as a voter until ADR-0077 signing is live, so
+  an all-Windows group has no candidate.
+- **RM-71 in part, as on macOS:** Settings › About and updates lists this window, the Agora and each machine at 0.3.68; Check now →
+  "Checking…" → "No newer version was found." after about 10 s (the default release feed; no isolated feed was built). Get it was not
+  offered, and no update ran from the window.
+- **RM-72 pass:** a transcript kind on rm-three (its `HOME` inside the run) with the fixture of `scripts/e2e-terminal-chat.mjs`. The full
+  view starts on Terminal; Conversation shows the request and the first reply with a composer; a line sent from it reached the terminal
+  and came back through the file, then the Bash step and the answer, in file order, the request and the line once each, with no "Load
+  earlier messages"; back on Terminal the composer is gone. The agent's pane offers Terminal and Conversation and shows the same.
+  `plainsh` (no `[transcript]`) and the Shell have no switch. The fixture's `sh` does not run as written on Windows (below).
+- **RM-73 pass:** browsers A and B, the same owner. Both enabled Clipboard (Ctrl Shift K › Clipboard) and matched B's code from A and back.
+  A copied a made-up line from `rm-acp`'s draft (right-click Copy; the draft then emptied, never sent): its Clipboard tab says "WHITE ·
+  rm-acp · rose | Sent". In B, with the same agent's draft focused, the Clipboard tab offered the line with "Paste into rm-acp · rose"; it
+  put exactly that text in the draft, with nothing sent to the agent. Clear clipboard in A: A's and B's Clipboard windows both say "Your
+  shared clipboard is empty."
+
+### Findings at 0.3.68
+
+1. **Activity shows the raw "node.rename".** The hub audits `node.rename`; the window looks up `audit-action-node-rename`, and the
+   locales have `audit-action-noderename` only. agent-225 adds the key.
+2. **Team chat's "From me" is empty after a reload.** The folders file a post by `isMine`, which is kept in the window's memory only
+   (`apps/web/src/net/teamChatPost.ts`). Before a reload the person's post is in "From me" with the sender "You"; after a reload, or in
+   another window, it is in "To me" with the sender "Owner", and it counts one unread in its own room. t-6367.
+3. **A machine's own board cannot get a team on 0.3.68 once the hub holds one.** `agora team lead/role … --hub-dir` answered with team
+   versions up to 9, but rm-three's board kept version 0: its Team tab says "No leader yet" and the agents' `team_status` version 0. The
+   window's Choose leader › Make leader then answers "Someone changed the team first. Look at it again, then choose again." every time.
+   Shells ("A plain terminal") cannot take a role at all. The cause: the hub answered team changes from a copy of its own while rm-three
+   still wrote that board (t-6375: the hub forwards them to the machine, and `agora team` reads that machine's team).
+
+### Checklist steps out of date (0.3.68, Windows)
+
+- **RM-69:** Git for Windows' default schannel ignores `GIT_SSL_CAINFO`; give the node `http.sslBackend=openssl` too
+  (`GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=http.sslBackend`, `GIT_CONFIG_VALUE_0=openssl`).
+- **RM-72:** the `sh` fixture of `scripts/e2e-terminal-chat.mjs` does not run on Windows as written: the agent's `sh` has no `/usr/bin` on
+  its PATH (`sleep`, `tr`), and its `read` got an empty line from the console, even typed straight into the terminal. This run used a
+  Windows copy (Windows PowerShell's `[Console]::ReadLine()`, full paths). `scripts/fixtures/terminal-chat-agent.cjs` (2ded33f1f, a
+  Node.js agent) now serves Windows.
+
+### Observations at 0.3.68
+
+- A transcript agent whose fixture exited at once (the missing `sleep`) was later running again with its file rewritten, so its
+  Conversation showed "This agent's conversation file is gone, so its chat stops here. …" and then the conversation again. What started
+  it again was not found; the corrected fixture did not do it.
+- Home shows the panes of the agents opened before, so the e2e's `[data-agent-row]` list was not there; an agent's card opens its pane.
