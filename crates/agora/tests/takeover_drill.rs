@@ -12,8 +12,10 @@
 //!
 //! Every test is `#[ignore]`d (each runs for a minute or more); run them by name, one at a time, under a scratch `TMPDIR` (never `/tmp`):
 //! `TMPDIR=$HOME/.cache/agt-tests-drill cargo test --release -p agora --test takeover_drill -- --ignored --test-threads=1 --nocapture`.
-//! No real login service is reached (a fake `systemctl` first on `PATH`, a scratch `HOME` and `XDG_CONFIG_HOME`); every process is the
-//! test's own child or started from a scratch home, and is ended by its own handle.
+//! No real login service is reached (a fake `systemctl` first on `PATH`, a scratch `HOME` and `XDG_CONFIG_HOME`; on macOS a fake
+//! `AGORA_LAUNCHCTL` and an empty `AGORA_LAUNCH_AGENTS`, t-6052); every process is the test's own child or started from a scratch home,
+//! and is ended by its own handle. A release build ignores the macOS seams: on a Mac with `agora service` installed, run the drill
+//! without `--release`, or its takeover would reach the Mac's own LaunchAgents and launchd.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -207,6 +209,14 @@ impl Drill {
             .env("PATH", path)
             .env("HOME", self.root.join("fake-home"))
             .env("XDG_CONFIG_HOME", self.root.join("fake-config"))
+            .env(
+                "AGORA_LAUNCHCTL",
+                self.root.join("fake-bin").join("launchctl"),
+            )
+            .env(
+                "AGORA_LAUNCH_AGENTS",
+                self.root.join("fake-bin").join("LaunchAgents"),
+            )
             .env("AGORA_STANDBY_RETRY_MS", "300")
             .env("AGORA_RECHECK_MS", "200")
             .stdin(Stdio::null());
@@ -433,9 +443,17 @@ impl Drill {
         }
         let ctl = root.join("fake-bin").join("systemctl");
         std::fs::write(&ctl, "#!/bin/sh\necho not-found\nexit 1\n").unwrap();
-        {
+        // t-6052, macOS: the login session answers, no job is known, every change fails.
+        let launchctl = root.join("fake-bin").join("launchctl");
+        std::fs::write(
+            &launchctl,
+            "#!/bin/sh\ncase \"$*\" in\n  \"print gui/\"*/*) exit 113;;\n  \"print gui/\"*) exit 0;;\nesac\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("fake-bin").join("LaunchAgents")).unwrap();
+        for program in [&ctl, &launchctl] {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&ctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let port = free_port();
         // The owner's terminal key, on the hub's machine and the standby's (it signs the old record and the takeover).

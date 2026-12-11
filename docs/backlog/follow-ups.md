@@ -595,13 +595,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   node does. But the start window and Settings → Agents still say only "cannot find the program on PATH", and the CLI's doctor runs
   with the shell's PATH, not the node's. Showing the node's own PATH, or "found in a folder not on it", needs a field in the kinds
   answer (`AgentKinds`): a schema decision.
-- **`crates/agora/tests/hub_takeover_standby.rs` reaches a dev Mac's real login jobs** (mac/agent-75, 2026-12-10, the t-3558 S6
-  cross-OS check). Its rig hides the services on Linux (a fake `systemctl` first on `PATH`) and Windows (`AGORA_SCHTASKS`), but on
-  macOS `servicecmd::any_registered()` reads the LaunchAgents of the home folder from the user database, not `HOME`: on a Mac with
-  `agora service` installed, `agora hub standby enable` would bootstrap a real `agora-standby` job, and since S6b the automatic
-  takeover's `install_role(Hub)` an `agora-hub` one, both pointing at the test's temporary home. CI's runners have none, so it never
-  shows there. A fix gives debug builds a seam for the LaunchAgents folder and `launchctl` (as `AGORA_SCHTASKS`), and the rig sets it;
-  until then run that file on a dev Mac only in a sandbox that denies `~/Library/LaunchAgents` and `launchctl`.
 
 
 ## Flaky tests (fix with a proof)

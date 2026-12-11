@@ -32,8 +32,10 @@ fn agora(home: &Path, args: &[&str]) -> Command {
 
 /// Every command, the hub's and `Drop`'s included, runs with no login service anywhere, beside its scratch home (t-3488): a fake
 /// `systemctl` first on `PATH` that knows no unit (Linux), and a fake Task Scheduler program, `AGORA_SCHTASKS` (taken by debug builds,
-/// Windows), that lists no task and refuses every change. The real systemctl and the real Task Scheduler (where this machine's own
-/// `agora-node` task may be registered) are never reached. Each call of the fake scheduler is logged; see [`scheduler_left_alone`].
+/// Windows), that lists no task and refuses every change. On macOS (t-6052), debug builds take `AGORA_LAUNCH_AGENTS`, an empty scratch
+/// folder, and `AGORA_LAUNCHCTL`, a fake that answers the login session but knows no job and refuses every change. The real systemctl,
+/// the real Task Scheduler and the Mac's own LaunchAgents and launchd (where this machine's own `agora-node` job may be registered) are
+/// never reached. Each call of the fake scheduler and the fake launchctl is logged; see [`scheduler_left_alone`].
 fn no_login_service(c: &mut Command, home: &Path) {
     let fake = fake_bin(home);
     let ctl = fake.join("systemctl");
@@ -65,11 +67,37 @@ exit /b 1
         )
         .unwrap();
     }
+    let launchctl = fake.join("launchctl");
+    if !launchctl.exists() {
+        // `print gui/<uid>` (the login session) answers; `print gui/<uid>/<label>` knows no job; every change fails.
+        std::fs::write(
+            &launchctl,
+            "#!/bin/sh
+echo \"$*\" >>\"$(dirname \"$0\")/launchctl.log\"
+case \"$*\" in
+  \"print gui/\"*/*) exit 113;;
+  \"print gui/\"*) exit 0;;
+esac
+exit 1
+",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&launchctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let launch_agents = fake.join("LaunchAgents");
+    std::fs::create_dir_all(&launch_agents).unwrap();
     let path = std::env::join_paths(std::iter::once(fake.clone()).chain(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .unwrap();
-    c.env("PATH", path).env("AGORA_SCHTASKS", &scheduler);
+    c.env("PATH", path)
+        .env("AGORA_SCHTASKS", &scheduler)
+        .env("AGORA_LAUNCHCTL", &launchctl)
+        .env("AGORA_LAUNCH_AGENTS", &launch_agents);
 }
 
 /// The folder of the fake login service programs: beside the scratch homes, which all share one parent.
@@ -79,8 +107,8 @@ fn fake_bin(home: &Path) -> PathBuf {
     fake
 }
 
-/// The fake scheduler was asked for nothing but its task list and task files: no task was made, run, ended or deleted. Returns how
-/// often it was asked (on Windows; elsewhere it is never run).
+/// The fake scheduler was asked for nothing but its task list and task files: no task was made, run, ended or deleted; the fake
+/// launchctl only for what launchd has. Returns how often the scheduler was asked (on Windows; elsewhere it is never run).
 fn scheduler_left_alone(home: &Path) -> usize {
     let log = std::fs::read_to_string(fake_bin(home).join("schtasks.log")).unwrap_or_default();
     for call in log.lines() {
@@ -92,6 +120,15 @@ fn scheduler_left_alone(home: &Path) -> usize {
         assert_eq!(
             verb, "/query",
             "the scheduler was asked to change a task: {call}"
+        );
+    }
+    // t-6052: the fake launchctl (macOS) was only asked what launchd has, never to load, start, stop or remove a job.
+    let launchd = std::fs::read_to_string(fake_bin(home).join("launchctl.log")).unwrap_or_default();
+    for call in launchd.lines() {
+        assert_eq!(
+            call.split_whitespace().next(),
+            Some("print"),
+            "launchctl was asked to change a job: {call}"
         );
     }
     log.lines().count()

@@ -96,9 +96,33 @@ pub(crate) fn precheck() -> io::Result<()> {
 /// Where the job's file is: `~/Library/LaunchAgents/<name>.plist`.
 fn plist_path(name: &str) -> io::Result<PathBuf> {
     valid_name(name)?;
-    Ok(home()?
-        .join("Library/LaunchAgents")
-        .join(format!("{name}.plist")))
+    Ok(launch_agents()?.join(format!("{name}.plist")))
+}
+
+/// This user's `~/Library/LaunchAgents`. A test seam, in debug builds only: `AGORA_LAUNCH_AGENTS` naming a folder by its full path
+/// replaces it, so the standby e2e tests reach a scratch folder and never the LaunchAgents of the Mac they run on (t-6052; the home
+/// folder comes from the user database, so a test's `HOME` does not move it). A release build ignores it.
+fn launch_agents() -> io::Result<PathBuf> {
+    match seam_path(
+        cfg!(debug_assertions),
+        std::env::var_os("AGORA_LAUNCH_AGENTS"),
+    ) {
+        Some(folder) => Ok(folder),
+        None => Ok(home()?.join("Library/LaunchAgents")),
+    }
+}
+
+/// The program behind every `launchctl` call: `/bin/launchctl`. A test seam, in debug builds only: `AGORA_LAUNCHCTL` naming a program
+/// by its full path replaces it, so the standby e2e tests reach a fake and never this user's launchd (t-6052, as `AGORA_SCHTASKS` on
+/// Windows). A release build ignores it.
+fn launchctl_program() -> PathBuf {
+    seam_path(cfg!(debug_assertions), std::env::var_os("AGORA_LAUNCHCTL"))
+        .unwrap_or_else(|| PathBuf::from(LAUNCHCTL))
+}
+
+/// A test seam's value: taken only where the seam is on (debug builds) and it is a full path.
+fn seam_path(seam: bool, given: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    given.map(PathBuf::from).filter(|p| seam && p.is_absolute())
 }
 
 /// A label launchd and a file name both carry unchanged.
@@ -116,7 +140,7 @@ fn valid_name(name: &str) -> io::Result<()> {
 }
 
 fn launchctl(args: &[&str]) -> io::Result<Output> {
-    Command::new(LAUNCHCTL)
+    Command::new(launchctl_program())
         .args(args)
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
@@ -669,6 +693,26 @@ mod tests {
             .success();
         let _ = fs::remove_dir_all(&d);
         ok
+    }
+
+    /// t-6052: `AGORA_LAUNCH_AGENTS` and `AGORA_LAUNCHCTL` are taken only by a debug build and only as full paths. A release build
+    /// (`seam` false) always reaches the real folder and `/bin/launchctl`.
+    #[test]
+    fn the_launchd_test_seams_are_taken_only_in_debug_builds_and_only_as_full_paths() {
+        let given = || Some(std::ffi::OsString::from("/tmp/fake/launchctl"));
+        assert_eq!(
+            seam_path(true, given()),
+            Some(PathBuf::from("/tmp/fake/launchctl"))
+        );
+        assert_eq!(seam_path(false, given()), None);
+        assert_eq!(seam_path(true, Some("fake/launchctl".into())), None);
+        assert_eq!(seam_path(true, Some("".into())), None);
+        assert_eq!(seam_path(true, None), None);
+        // This build is a test build, so it takes the seam; without one, the real program.
+        assert_eq!(
+            seam_path(cfg!(debug_assertions), None).unwrap_or_else(|| PathBuf::from(LAUNCHCTL)),
+            PathBuf::from("/bin/launchctl")
+        );
     }
 
     #[test]
