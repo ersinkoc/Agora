@@ -92,7 +92,7 @@ try {
               short: rows.filter((r) => r.getBoundingClientRect().height < 43.5).length, cut: rows.flatMap((r) => [...r.querySelectorAll('b, [data-more-fact]')]).filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => x.textContent),
               search: (document.querySelector('[data-phone-more]')?.textContent ?? '').includes('Search'), current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab') };
           });
-          check(m.names.slice(0, 6).join(',') === 'Team chat,Changes,Usage,Machines,Office,Settings' && !m.search && m.current === 'more', `${tag}: More is a page of the frame's places, marked in the bar (${m.names.join(' | ')})`);
+          check(m.names.slice(0, 7).join(',') === 'Team chat,Changes,Clipboard,Usage,Machines,Office,Settings' && !m.search && m.current === 'more', `${tag}: More is a page of the frame's places, marked in the bar (${m.names.join(' | ')})`);
           check(!!m.facts[0] && !!m.facts[1] && !!m.facts[3], `${tag}: Team chat, Changes and Machines say their live facts (${m.facts.join(' | ')})`);
           check(m.short === 0 && m.cut.length === 0, `${tag}: every row takes a finger and none is cut${m.cut.length ? ` (${m.cut.join(', ')})` : ''}`);
           if (shots) await more.screenshot({ path: join(shots, `phone-frame-more-${scheme}.png`) });
