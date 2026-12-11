@@ -104,8 +104,10 @@ the same entries when you search from elsewhere in the window.
   web window today: Settings → Keyboard (`#/device/keyboard`), and **Keyboard settings** in the command palette.
 - **About and updates** (`#/device/about`, last before Advanced; t-5516 step 8): Agora's version in this window, in your Agora (the
   build of the machine Machines marks **Hub**; left out when no machine of this window runs it) and on each machine, by name, with
-  "Offline" or "Version not known". A machine's row opens it in Machines, which offers its update (ADR-0019 Amendment A). For the owner
-  of the whole hub (ADR-0019 Amendment C, t-5509 slice 3; the hub offers `hub.releases.check.v1` only there):
+  "Offline" or "Version not known". A machine's row opens it in Machines, which offers its update (ADR-0019 Amendment A).
+  In the desktop app (ADR-0048 Amendment H), **Desktop app** shows the installed version. For the hub owner, it links to a newer
+  compatible release when one is known. Preview releases are offered to preview apps.
+  Other update controls are for the owner of the whole hub (ADR-0019 Amendment C; `hub.releases.check.v1`):
   - **Check now** at the card's end lists again, which wakes the hub's check (at most once in 10 minutes); "Checking…" for 20 s, then
     the new list, or "No newer version was found."
   - **"Agora X is available."** with **Get it** for the newest release the hub knows of: the hub downloads it with every check

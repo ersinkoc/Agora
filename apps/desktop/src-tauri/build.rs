@@ -1,5 +1,5 @@
 // The shell's commands, each with its own permission (`allow-<command>`), so a capability names exactly the ones a page may call:
-// the shell's own screen all of them but the hub page's three, the hub's page those three only (`capabilities/`, ADR-0048 Amendments A,
+// the shell's own screen all of them but the hub page's commands, the hub's page only those commands (`capabilities/`, ADR-0048 Amendments A,
 // B and C); `window_frame` is granted at run time, on Windows only, to the current tunnel's page (Amendment E).
 const COMMANDS: &[&str] = &[
     "ca_fingerprint",
@@ -11,6 +11,7 @@ const COMMANDS: &[&str] = &[
     "notify_agents",
     "open_hub_in_browser",
     "page_zoom",
+    "app_release",
     "window_frame",
 ];
 

@@ -3,7 +3,8 @@
 // opens a machine in Machines, where its update is.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setHubRelease, viewOf } from '../net/hubRelease';
 import { setLanguage } from '../i18n';
 import type { MachineModel } from '../net/view';
 import { AboutSettings } from './AboutSettings';
@@ -21,6 +22,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  setHubRelease(undefined);
+  vi.unstubAllGlobals();
 });
 
 const machine = (over: Partial<MachineModel>): MachineModel => ({ id: 'm', name: 'm', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: 0, ...over });
@@ -44,5 +47,48 @@ describe('About and updates', () => {
     expect(host.querySelector('[data-about="window"]')).not.toBeNull();
     expect(host.querySelector('[data-about="hub"]')).toBeNull();
     expect(host.querySelector('[data-about-machines]')).toBeNull();
+  });
+});
+
+describe('desktop package releases', () => {
+  const page = 'https://github.com/example/project/releases';
+  const askApp = (response: () => Promise<unknown>) => {
+    const invoke = vi.fn(response);
+    vi.stubGlobal('isTauri', true);
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+    return invoke;
+  };
+  const row = () => host.querySelector('[data-about="desktop"]');
+  const current = [machine({ hubLocal: true, build: '0.3.68' })];
+
+  it('only shows a release link to an owner, and keeps stable desktop apps on stable releases', async () => {
+    const invoke = askApp(async () => ({ version: '0.3.67', releasePage: page }));
+    setHubRelease({ list: vi.fn(), keep: vi.fn() }, viewOf({
+      hubVersion: '0.3.68', releases: [{ version: '0.3.70' }], available: [{ version: '0.3.72-preview.2' }],
+    }));
+    await act(async () => root.render(<AboutSettings machines={current} />));
+    expect(invoke).toHaveBeenCalledWith('app_release', {});
+    expect(row()?.textContent).toBe('Desktop app0.3.67');
+    expect(row()?.querySelector('a')).toBeNull();
+    await act(async () => root.render(<AboutSettings machines={current} owner />));
+    const link = row()?.querySelector('a');
+    expect(link?.textContent).toBe('0.3.70 is out');
+    expect(link?.href).toBe(`${page}/tag/v0.3.70`);
+    expect(link?.target).toBe('_blank');
+  });
+
+  it('uses the hub version as another candidate and allows previews for a preview app', async () => {
+    askApp(async () => ({ version: '0.3.70-preview.2', releasePage: page }));
+    await act(async () => root.render(<AboutSettings machines={[machine({ hubLocal: true, build: '0.3.70-preview.10' })]} owner />));
+    expect(row()?.querySelector('a')?.href).toBe(`${page}/tag/v0.3.70-preview.10`);
+  });
+
+  it('keeps the existing rows in browsers and older desktop apps', async () => {
+    await act(async () => root.render(<AboutSettings machines={current} owner />));
+    expect(row()).toBeNull();
+    const invoke = askApp(async () => { throw new Error('unknown command'); });
+    await act(async () => root.render(<AboutSettings key="old-desktop" machines={current} owner />));
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(row()).toBeNull();
   });
 });

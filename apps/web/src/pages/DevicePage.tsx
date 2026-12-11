@@ -38,7 +38,7 @@ export interface MyDevice { id: string; name: string; fingerprint: string; lastU
 // password is set, so adding a passkey needs it (ADR-0067).
 // Every section is a settings card (an icon, a title, one line and its state, then setting rows). Removing another device asks first, in
 // a dialog whose safe answer comes first.
-export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, selfUpdates, shared, now: fixedNow, version }: {
+export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, selfUpdates, shared, now: fixedNow, version, hubOwner }: {
   device: Device | undefined;
   // Opens the theme editor in the window (ADR-0068).
   onTheme?: () => void;
@@ -76,6 +76,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   now?: number;
   /** Agora's version in this window, for About and updates; the build's own when left out (the gallery fixes one). */
   version?: string;
+  hubOwner?: boolean;
 }) {
   const [passkeyNotice, setPasskeyNotice] = useState<string | undefined>();
   const [password, setPassword] = useState('');
@@ -253,7 +254,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
           <div className="set-group">
             {loadKinds && on('agents') && <div {...anchor('agents')}><AgentsSettings machines={machines ?? []} loadKinds={loadKinds} installs={installs} installsFinished={installsFinished} selfUpdates={selfUpdates} /></div>}
             {on('helpers') && <ReadyAgentSettings machines={machines ?? []} loadKinds={loadKinds} />}
-            {on('about') && <AboutSettings machines={machines ?? []} version={version} />}
+            {on('about') && <AboutSettings machines={machines ?? []} version={version} owner={hubOwner} />}
             {shared && on('shared') && <SharedSettings source={shared.source} projects={shared.projects} canSign={shared.canSign} machineName={(id) => name(id)} />}
           </div>
         </div>

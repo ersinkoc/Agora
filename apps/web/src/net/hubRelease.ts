@@ -5,7 +5,7 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 import type { CommandBody } from './live';
-import { compareVersions, versionShape } from './nodeUpdate';
+import { channelOf, compareVersions, versionShape } from './nodeUpdate';
 import { isMachinesHash, settingsSectionOf } from './paletteExtras';
 import type { agora } from '../gen/agora.js';
 
@@ -21,6 +21,7 @@ export interface HubReleaseView {
   hubVersion: string;
   available?: string;
   ready?: string;
+  desktopStable?: string;
   phase: 'idle' | 'checking' | 'keeping';
   failure?: string;
   none?: boolean;
@@ -41,7 +42,10 @@ export function viewOf(list: agora.v1.IReleaseListResult): HubReleaseView {
   const hubVersion = list.hubVersion ?? '';
   const ready = newestAbove(list.releases ?? [], hubVersion);
   const available = newestAbove(list.available ?? [], hubVersion);
-  return { hubVersion, ready, available: available && (!ready || compareVersions(available, ready) > 0) ? available : undefined, phase: 'idle' };
+  // A preview can be the newest release in the list. Keep the highest stable separately for stable desktop apps.
+  const desktopStable = newestAbove([...(list.releases ?? []), ...(list.available ?? [])]
+    .filter((entry) => channelOf(entry.version ?? '') === 'stable'), '0.0.0');
+  return { hubVersion, ready, available: available && (!ready || compareVersions(available, ready) > 0) ? available : undefined, desktopStable, phase: 'idle' };
 }
 
 /** The locale key for a refused keep (`CommandError`'s code and parameters). */

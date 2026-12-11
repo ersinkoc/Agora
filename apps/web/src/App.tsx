@@ -1645,6 +1645,7 @@ export function App() {
 
   // Settings' data, for its page (#/device) and for the shell's Settings place, which draws one section at a time (t-3703).
   const deviceProps: Omit<ComponentProps<typeof DevicePage>, 'only'> = {
+    hubOwner: !!hub && role === 'owner',
     device: device,
     onTheme: editTheme,
     onAddPasskey: hub && passkeysSupported() ? (password) => addPasskey(hub.token, undefined, password) : undefined,

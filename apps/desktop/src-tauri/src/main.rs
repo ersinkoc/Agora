@@ -77,12 +77,13 @@ struct PageZoom(Mutex<zoom::Level>);
 #[derive(Default)]
 struct FrameGrants(Mutex<Vec<u16>>);
 
-/// The shell commands the hub's page may call (ADR-0048 Amendments A, B and C): a notification, the hub in the person's browser, a zoom
-/// step. No file system, no shell, no other command, no plugin's command; each command also checks the page is the current tunnel's.
-const HUB_PAGE_COMMANDS: [&str; 3] = [
+/// The hub page's shell commands (ADR-0048 Amendments A, B, C and H): notification, open the hub in a browser, zoom and app release.
+/// Each command checks the page is the current tunnel's.
+const HUB_PAGE_COMMANDS: [&str; 4] = [
     "allow-notify-agents",
     "allow-open-hub-in-browser",
     "allow-page-zoom",
+    "allow-app-release",
 ];
 
 /// The grant of those commands to the page of the tunnel on `port`, made when the tunnel opens (t-4727; it was a capability file for
@@ -903,6 +904,30 @@ fn new_window_opens(decision: nav::Nav, opens: &Spaced, now: Instant) -> bool {
     decision == nav::Nav::Open && opens.allow(now)
 }
 
+/// ADR-0048 Amendment H: the current hub page may compare the app's package version with the releases it already knows.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppRelease {
+    version: String,
+    release_page: &'static str,
+}
+
+#[tauri::command]
+fn app_release<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    webview: tauri::Webview<R>,
+) -> Result<AppRelease, String> {
+    let refused = || "refused".to_string();
+    let url = webview.url().map_err(|_| refused())?;
+    if webview.label() != "main" || !on_hub_page(&app, &url) {
+        return Err(refused());
+    }
+    Ok(AppRelease {
+        version: app.package_info().version.to_string(),
+        release_page: "https://github.com/ersinkoc/Agora/releases",
+    })
+}
+
 /// ADR-0048 Amendment B (t-2321): the hub's page asks the shell to open the hub's own address in the person's browser, where a preview
 /// can open (the app's tunnel cannot carry one). The page passes nothing: the address is the remembered hub's (`hub.json`), so the page
 /// cannot send the browser anywhere else. Taken only from the main window's page while it is the current tunnel's; it works in safe
@@ -1484,6 +1509,7 @@ fn main() {
             notify_agents,
             open_hub_in_browser,
             page_zoom,
+            app_release,
             window_frame
         ])
         .build(context)
@@ -1894,18 +1920,19 @@ mod tests {
         }
     }
 
-    /// The page's grants (`hub_page_grant`): its three commands, the main window, the tunnel's page only (each command checks the
+    /// The page's grants (`hub_page_grant`): its four commands, the main window, the tunnel's page only (each command checks the
     /// tunnel's own port too, `on_hub_page`), never local. Its address pattern as Tauri reads it: the page's path with any query and
     /// fragment, never the plugin frame page of the same origin (t-4727 F1804), another path, port, scheme or host.
     #[test]
-    fn the_hub_page_may_call_its_three_commands_from_the_loopback_tunnel_only() {
+    fn the_hub_page_may_call_its_commands_from_the_loopback_tunnel_only() {
         use std::str::FromStr;
         assert_eq!(
             super::HUB_PAGE_COMMANDS,
             [
                 "allow-notify-agents",
                 "allow-open-hub-in-browser",
-                "allow-page-zoom"
+                "allow-page-zoom",
+                "allow-app-release"
             ]
         );
         let pattern =
@@ -1947,14 +1974,15 @@ mod tests {
             .iter()
             .any(|p| p == "allow-notify-agents"
                 || p == "allow-open-hub-in-browser"
-                || p == "allow-page-zoom"));
+                || p == "allow-page-zoom"
+                || p == "allow-app-release"));
     }
 
     /// The grants as Tauri applies them, the page's as the shell adds it (`hub_page_grant`): a page at the tunnel's address reaches
     /// `notify_agents` and `open_hub_in_browser` and none of the shell's other commands; the shell's own screen reaches its commands; no
     /// other origin reaches any.
     #[test]
-    fn only_the_notification_browser_and_zoom_commands_are_open_to_the_hub_page() {
+    fn only_the_hub_page_commands_are_open_to_the_hub_page() {
         use std::sync::atomic::AtomicBool;
         use tauri::ipc::{CallbackFn, InvokeBody};
         use tauri::webview::InvokeRequest;
@@ -1966,7 +1994,8 @@ mod tests {
                 super::ca_fingerprint,
                 super::notify_agents,
                 super::open_hub_in_browser,
-                super::page_zoom
+                super::page_zoom,
+                super::app_release
             ])
             .build(tauri::generate_context!(test = true))
             .unwrap();
@@ -2045,6 +2074,17 @@ mod tests {
             .err(),
             Some(serde_json::json!("refused"))
         );
+        // The ACL admits the tunnel's page, while the command refuses until that tunnel is current.
+        assert_eq!(
+            call(
+                &main,
+                "app_release",
+                "http://127.0.0.1:4100/",
+                serde_json::json!({})
+            )
+            .err(),
+            Some(serde_json::json!("refused"))
+        );
         // Reached, and answered by the command itself: with no tunnel open and no hub remembered there is nothing to open.
         assert_eq!(
             call(
@@ -2105,6 +2145,15 @@ mod tests {
                     )),
                     "{from} reached the zoom command"
                 );
+                assert!(
+                    refused(call(
+                        &main,
+                        "app_release",
+                        u.as_str(),
+                        serde_json::json!({})
+                    )),
+                    "{from} reached the release command"
+                );
             }
         }
         assert!(refused(call(
@@ -2130,6 +2179,18 @@ mod tests {
         // The shell's own screen is at the platform's app address (`tauri://localhost` on Linux and macOS, `http://tauri.localhost`
         // on Windows): taken from the window rather than written here.
         let local = main.url().unwrap();
+        assert!(refused(call(
+            &main,
+            "app_release",
+            local.as_str(),
+            serde_json::json!({})
+        )));
+        assert!(refused(call(
+            &other,
+            "app_release",
+            "http://127.0.0.1:4100/",
+            serde_json::json!({})
+        )));
         let own = call(&main, "ca_fingerprint", local.as_str(), ca.clone());
         assert_eq!(own.err(), Some(serde_json::json!("ca")));
         assert!(refused(call(

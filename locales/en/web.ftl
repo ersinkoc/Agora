@@ -4973,6 +4973,8 @@ shell-settings-about-line = Agora's version in this window, in your Agora and on
 about-window = This window
 about-hub = Your Agora
 about-hub-on = runs on { $machine }
+about-desktop = Desktop app
+about-desktop-update = { $version } is out
 about-machines-desc = Each machine runs its own version. Open one to update it.
 about-version-unknown = Version not known
 # ADR-0019 Amendment C (t-5509 slice 3): a newer Agora your Agora knows of or keeps, in Settings › About and updates, Machines and a toast.

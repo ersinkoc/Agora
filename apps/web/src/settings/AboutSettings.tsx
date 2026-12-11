@@ -1,17 +1,32 @@
 // Settings → About and updates (t-5516 step 8, audit "What is missing"): Agora's version in this window, on the hub and on each machine.
 // ADR-0019 Amendment C (t-5509 slice 3): for the owner of the whole hub, a newer Agora your Agora knows of or keeps, "Get it" and "Check
 // now" (`ReleaseRows`, `CheckNow`; nothing for anyone else). A machine's row opens it in Machines, which offers its update (Amendment A).
+import { useEffect, useState } from 'react';
 import { t } from '../i18n';
 import { SettingsBlock, SettingsCard, SystemTile } from '../components/SettingsCard';
 import { AGORA_VERSION } from '../plugins/store';
 import { CheckNow, ReleaseRows } from '../components/ReleaseNotice';
+import { desktopRelease, desktopUpdate, type DesktopRelease } from '../net/desktopRelease';
+import { useHubRelease } from '../net/hubRelease';
 import type { MachineModel } from '../net/view';
 
-export function AboutSettings({ machines, version = AGORA_VERSION }: { machines: readonly MachineModel[]; version?: string }) {
+export function AboutSettings({ machines, version = AGORA_VERSION, owner = false }: {
+  machines: readonly MachineModel[]; version?: string; owner?: boolean;
+}) {
   // The hub's version is the build of the machine that runs it (the machine Machines marks "Hub"); a window that reaches a hub on no
   // machine of its own does not know it, and leaves the row out.
   const hub = machines.find((m) => m.hubLocal && m.build);
   const sorted = [...machines].sort((a, b) => a.name.localeCompare(b.name));
+  const releases = useHubRelease();
+  const [desktop, setDesktop] = useState<DesktopRelease>();
+  useEffect(() => {
+    let live = true;
+    void desktopRelease().then((result) => { if (live) setDesktop(result); });
+    return () => { live = false; };
+  }, []);
+  const update = desktop && owner
+    ? desktopUpdate(desktop, [hub?.build, releases?.hubVersion, releases?.ready, releases?.available, releases?.desktopStable])
+    : undefined;
   return (
     <SettingsCard id="about" icon="download" title={t('shell-settings-about')} description={t('shell-settings-about-line')} end={<CheckNow />}>
       <ul className="set-list" data-about-versions>
@@ -29,6 +44,17 @@ export function AboutSettings({ machines, version = AGORA_VERSION }: { machines:
             </span>
           </li>
         )}
+        {desktop && <li className="set-item" data-about="desktop">
+          <span className="set-item__main">
+            <span className="set-item__name">{t('about-desktop')}</span>
+            <span className="set-item__meta">
+              <bdi className="font-mono">{desktop.version}</bdi>
+              {update && <a className="link" href={update.url} target="_blank" rel="noopener noreferrer">
+                {t('about-desktop-update', { version: update.version })}
+              </a>}
+            </span>
+          </span>
+        </li>}
         <ReleaseRows machines={machines} />
       </ul>
       {sorted.length > 0 && <SettingsBlock><p className="muted m-0">{t('about-machines-desc')}</p></SettingsBlock>}
