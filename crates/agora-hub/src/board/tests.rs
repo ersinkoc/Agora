@@ -510,6 +510,7 @@ mod board_tests {
                     missing_projects: Vec::new(),
                     root_step: None,
                     typing: None,
+                    cert_ends_at_ms: 0,
                 },
             );
             v.checkouts

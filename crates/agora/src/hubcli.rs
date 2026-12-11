@@ -5427,20 +5427,21 @@ pub(crate) fn machine_state(online: bool, last_seen_ms: u64, now_ms: u64) -> &'s
     }
 }
 
-/// Says so under a machine's line when its certificate ends within 30 days or has ended. The hub does not store a certificate's end:
-/// it is when the machine's current certificate was issued plus the 90 days every certificate lasts. Nothing renews it yet.
+/// Says so under a machine's line when its certificate ends within 30 days or has ended: its newest unrevoked certificate's end, as the
+/// window is told it (t-6183): a renewal's own end, otherwise its issue plus the lifetime every certificate the hub issues has.
 fn certificate_note(say: &Say, dir: &Path, id: &str, now_ms: u64) {
-    use agora_hub::ca::{expiry, Expiry, DEVICE_CERT_DAYS};
+    use agora_hub::ca::{expiry, Expiry, DEVICE_CERT_MS};
     let Ok(store) = SqliteStore::open(&dir.join("hub.db")) else {
         return;
     };
-    let Ok(issued) = agora_hub::enroll::Enrollment::new(&store).issued_ms_by_node() else {
+    let Ok(ends) = agora_hub::enroll::Enrollment::new(&store).cert_ends_ms_by_node(DEVICE_CERT_MS)
+    else {
         return;
     };
-    let Some(&at) = issued.get(id) else {
+    let Some(&end_ms) = ends.get(id) else {
         return;
     };
-    let end = i64::try_from(at / 1000).unwrap_or(0) + DEVICE_CERT_DAYS * 86_400;
+    let end = i64::try_from(end_ms / 1000).unwrap_or(i64::MAX);
     let date = utc(u64::try_from(end).unwrap_or(0) * 1000);
     let date = date.split(' ').next().unwrap_or("").to_string();
     match expiry(end, i64::try_from(now_ms / 1000).unwrap_or(0)) {

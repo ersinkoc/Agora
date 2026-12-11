@@ -717,8 +717,8 @@ impl<'a> Enrollment<'a> {
         Ok(n)
     }
 
-    /// When each machine's current certificate was issued (milliseconds), for the machines that have one. The hub does not store
-    /// a certificate's end; it is this plus the CA's lifetime.
+    /// When each machine's current certificate was issued (milliseconds), for the machines that have one. Its end is
+    /// [`Self::cert_ends_ms_by_node`].
     pub fn issued_ms_by_node(&self) -> Result<std::collections::HashMap<String, u64>, EnrollError> {
         let conn = self.store.lock()?;
         let mut stmt = conn.prepare(
@@ -729,6 +729,42 @@ impl<'a> Enrollment<'a> {
         for row in rows {
             let (node, ms) = row?;
             out.insert(node, u64::try_from(ms).unwrap_or(0));
+        }
+        Ok(out)
+    }
+
+    /// t-6183 (M7.3): when each machine's newest unrevoked certificate ends (milliseconds), for the machines that have one: the end a
+    /// renewal's stored certificate carries, otherwise its issue plus `lifetime_ms` (an enrollment keeps no certificate text; the CA
+    /// issues every one for its lifetime). The hub's own rows, never what a machine says.
+    pub fn cert_ends_ms_by_node(
+        &self,
+        lifetime_ms: u64,
+    ) -> Result<std::collections::HashMap<String, u64>, EnrollError> {
+        let conn = self.store.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT node_id, enrolled_ms, cert_pem FROM devices WHERE revoked_ms IS NULL
+             ORDER BY node_id, enrolled_ms DESC, rowid DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        let mut out = std::collections::HashMap::new();
+        for row in rows {
+            let (node, issued_ms, pem) = row?;
+            // The first row of each machine is its newest.
+            if out.contains_key(&node) {
+                continue;
+            }
+            let issued_ms = u64::try_from(issued_ms).unwrap_or(0);
+            let end = match pem.as_deref().map(crate::ca::cert_not_after_secs) {
+                Some(Ok(secs)) => u64::try_from(secs).unwrap_or(0).saturating_mul(1000),
+                _ => issued_ms.saturating_add(lifetime_ms),
+            };
+            out.insert(node, end);
         }
         Ok(out)
     }
@@ -823,6 +859,57 @@ mod tests {
         assert_eq!((m["a"], m["b"], m.len()), (3000, 4000, 2));
         e.revoke("b", 5000).unwrap();
         assert!(!e.issued_ms_by_node().unwrap().contains_key("b"));
+    }
+
+    /// t-6183 (M7.3): a machine's certificate ends where its newest unrevoked certificate does: an enrollment's issue plus the lifetime
+    /// (no certificate text is kept for it), a renewal's own end, and none for a revoked machine.
+    #[test]
+    fn the_hub_knows_when_each_machines_newest_certificate_ends() {
+        let (store, ca, _) = setup();
+        let mut e = Enrollment::new(&store);
+        let day = 86_400_000;
+        for (node, at) in [("a", 2000), ("a", 3000), ("b", 4000), ("c", 5000)] {
+            let code = e.create_code(1000).unwrap();
+            e.redeem(&ca, &code, node, &new_device_request().unwrap().1, at)
+                .unwrap();
+        }
+        let ends = e.cert_ends_ms_by_node(90 * day).unwrap();
+        assert_eq!(ends["a"], 3000 + 90 * day, "the newer of a's two");
+        assert_eq!(ends["b"], 4000 + 90 * day);
+        // b renews: its stored certificate says its end, whatever the lifetime given.
+        let now = 1_797_000_000_000;
+        let issued = {
+            let conn = store.lock().unwrap();
+            let serial: String = conn
+                .query_row("SELECT serial FROM devices WHERE node_id = 'b'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            drop(conn);
+            let issued = ca
+                .issue_node("b", &new_device_request().unwrap().1)
+                .unwrap();
+            let conn = store.lock().unwrap();
+            conn.execute(
+                "INSERT INTO devices (serial, node_id, enrolled_ms, cert_pem) VALUES (?1, 'b', ?2, ?3)",
+                params![issued.serial_hex, to_i64(now), issued.cert_pem],
+            )
+            .unwrap();
+            assert_ne!(serial, issued.serial_hex);
+            issued
+        };
+        let own_end = u64::try_from(crate::ca::cert_not_after_secs(&issued.cert_pem).unwrap())
+            .unwrap()
+            * 1000;
+        let ends = e.cert_ends_ms_by_node(1).unwrap();
+        assert_eq!(ends["b"], own_end, "a renewal's own end");
+        assert_eq!(
+            ends["a"],
+            3000 + 1,
+            "an enrollment's: issue plus the lifetime given"
+        );
+        e.revoke("c", 6000).unwrap();
+        assert!(!e.cert_ends_ms_by_node(90 * day).unwrap().contains_key("c"));
     }
 
     /// t-832 F2220: guesses that arrive together are counted together. The lockout was checked before a guess and counted after it,

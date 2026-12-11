@@ -74,6 +74,9 @@ pub struct NodeView {
     /// ADR-0041 Amendment C (t-3922): how the machine last said it gates typing (its newest `NodeTyping`, through [`typing_kept`]),
     /// kept while it is offline as the last known; `None`: not known. `reason` is shown to the owner's full window only.
     pub typing: Option<agora_protocol::v1::NodeTyping>,
+    /// t-6183 (M7.3): when the machine's newest unrevoked certificate ends (milliseconds), from the hub's own device rows; 0: not known.
+    /// No event says it: the projection leaves it 0, and a window's snapshot is given it as it is sent (`server::client`).
+    pub cert_ends_at_ms: u64,
 }
 
 /// ADR-0041 Amendment C (t-3922): whether a typing report's `reason` may be kept as it is: empty, or a code-shaped one (at most 64 bytes
@@ -232,6 +235,7 @@ impl NodeView {
             missing_projects: Vec::new(),
             root_step: None,
             typing: None,
+            cert_ends_at_ms: 0,
         }
     }
 }

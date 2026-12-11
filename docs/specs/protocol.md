@@ -179,14 +179,17 @@ a known mode as it is.
 the owner's full window receives `reason`: the hub clears it for every other window that sees the machine (`redact_account`, on the live
 fan-out, on replay from the store, on a resync's restatement and in the snapshot alike). It is a report for display only: a window never
 changes the mode, never skips asking because of it, and learns that a grant is needed only from `approval.grant_required`.
-`NodeSnapshot.cert_ends_at_ms` (31, t-6183) is when the machine's newest unrevoked certificate ends, read by the hub from its own device
-rows, never from what the node says; 0 is not known (an older hub, or the schema step, which leaves it unset). A window shows that an
-offline machine whose certificate has ended needs to join again. Golden
-fixtures: `schema/fixtures/node-typing/`. The arm is gated (`gated_events::GATED`, t-2547): a hub that did not agree on
+Golden fixtures: `schema/fixtures/node-typing/`. The arm is gated (`gated_events::GATED`, t-2547): a hub that did not agree on
 `node.typing.v1` gets the event without its body. Built: the node offers `node.typing.v1` and says it (t-3922 step 2); the hub agrees
 on it, stores a report from a link that did not agree blank, and keeps, clears and shows it as above (t-3922 step 3). A new link knows
 no report until the node says it again there: the hub clears it at each new link (its end keeps the last one, as last known), and the
 node says its last one again on each new link that agreed, so a machine whose node no longer says it shows none.
+
+`NodeSnapshot.cert_ends_at_ms` (31, t-6183) is when the machine's newest unrevoked certificate ends, read by the hub from its own device
+rows, never from what the node says: a renewal's stored certificate gives its own end, an enrollment (whose certificate text is not kept)
+its issue plus the lifetime the hub issues every certificate for. The hub reads it as it sends each window's snapshot, to every window
+that sees the machine; no event carries it. 0 is not known (an older hub, or a machine with no unrevoked certificate). A window shows
+that an offline machine whose certificate has ended needs to join again. Golden fixtures: `schema/fixtures/cert-ends/`.
 
 SSH stdio transport (ADR-0011): `agora node stdio` copies the node's local-socket frames to stdin/stdout, so a person or a
 tool can reach a node with `ssh host agora node stdio` and no open port. Frames are exactly those of the local control

@@ -31,6 +31,10 @@ impl From<rcgen::Error> for CaError {
 /// own server certificate before it ends (docs/adr/0085-machine-and-hub-certificates-renew-themselves.md); the hub side is built, the
 /// machine side is not yet, so until then a machine must still be enrolled again before this many days pass.
 pub const DEVICE_CERT_DAYS: i64 = 90;
+
+/// [`DEVICE_CERT_DAYS`] in milliseconds: how long a certificate the hub issues lasts (t-6183). A positive constant, so the cast is exact.
+#[allow(clippy::cast_sign_loss)]
+pub const DEVICE_CERT_MS: u64 = DEVICE_CERT_DAYS as u64 * 86_400_000;
 /// `agora doctor` and `agora hub machines` warn when a certificate has fewer days than this left.
 pub const EXPIRY_WARN_DAYS: i64 = 30;
 const CA_DAYS: i64 = 3650;

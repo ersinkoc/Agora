@@ -499,8 +499,8 @@ fn fitted_window_snapshot(
                 }),
                 // ADR-0073 Amendment A (t-6196): the owner's name for the machine, to every window that sees it.
                 display_name: n.display_name.clone(),
-                // t-6183 (schema step): not known until the hub step fills it from its certificate rows.
-                cert_ends_at_ms: 0,
+                // t-6183 (M7.3): from the hub's own certificate rows ([`with_live_facts`]), to every window that sees the machine.
+                cert_ends_at_ms: n.cert_ends_at_ms,
             })
             .collect(),
         checkouts: view
@@ -1086,6 +1086,24 @@ impl LegacyTasks {
 
 /// ADR-0086 step 4 (t-947 4d-4): a standby machine recorded as following that the hub serves no conversation now (a restarted hub, a
 /// last word the bound held back) is shown not connected, never a stale "up to date".
+/// What a window's snapshot says that no event does, read as it is sent: how each standby follows ([`with_live_standbys`]) and, t-6183
+/// (M7.3), when each machine's newest certificate ends, from the hub's own device rows (one read per snapshot; a store that cannot be
+/// read leaves it not known, 0).
+fn with_live_facts(view: View, hub: &Hub) -> View {
+    let mut view = with_live_standbys(view, hub);
+    match crate::enroll::Enrollment::new(hub.store())
+        .cert_ends_ms_by_node(crate::ca::DEVICE_CERT_MS)
+    {
+        Ok(ends) => {
+            for (id, n) in &mut view.nodes {
+                n.cert_ends_at_ms = ends.get(id).copied().unwrap_or(0);
+            }
+        }
+        Err(e) => crate::log_line!("snapshot.cert_ends_unread[reason={e:?}]"),
+    }
+    view
+}
+
 fn with_live_standbys(mut view: View, hub: &Hub) -> View {
     let following = [
         v1::StandbyFollowing::UpToDate as i32,
@@ -1584,7 +1602,7 @@ where
     let mut clone_inbox = hub.clone_watch().open(&current.user);
     if let Some((view, pos)) = snapshot {
         activity_feed = crate::activity::Feed::after_snapshot(view.activity_version);
-        let view = with_live_standbys(view, hub);
+        let view = with_live_facts(view, hub);
         scope = send_window_snapshot(
             &mut conn,
             &current,
@@ -1785,7 +1803,7 @@ where
                     Some(refresh) => refresh,
                     None => {
                         let (view, pos) = hub.view();
-                        let view = with_live_standbys(view, hub);
+                        let view = with_live_facts(view, hub);
                         let refresh = Arc::new(legacy_refresh(&view, pos, owner, hub_local));
                         hub.keep_legacy_refresh(Arc::clone(&refresh));
                         refresh
@@ -1800,7 +1818,7 @@ where
             } else {
                 let (view, pos) = hub.view();
                 activity_feed = crate::activity::Feed::after_snapshot(view.activity_version);
-                let view = with_live_standbys(view, hub);
+                let view = with_live_facts(view, hub);
                 scope = send_window_snapshot(
                     &mut conn,
                     &current,
@@ -3217,6 +3235,78 @@ mod standby_snapshot_tests {
         hub.replication().hold_for_test("laptop", None);
         let live = with_live_standbys(view, &hub);
         assert_eq!(shown(&live, true), (v1::StandbyFollowing::NotConnected, 0));
+    }
+
+    /// t-6183 (M7.3): when a machine's newest certificate ends is read from the hub's own device rows as each snapshot is sent, and
+    /// every window that sees the machine gets it, a member's scoped one included; a machine with no unrevoked certificate says 0.
+    #[test]
+    fn a_snapshot_says_when_each_machines_certificate_ends_from_the_hubs_own_rows() {
+        let hub =
+            crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+        let ca = crate::ca::Ca::generate("ca").unwrap();
+        let mut view = View::default();
+        for (seq, node) in [(1, "laptop"), (2, "vps")] {
+            view.apply(&v1::Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: seq,
+                body: Some(Body::NodeOnline(v1::NodeOnline {
+                    node_id: node.into(),
+                    ..Default::default()
+                })),
+            });
+        }
+        view.apply(&v1::Event {
+            producer_id: "laptop".into(),
+            seq: 3,
+            at_ms: 3,
+            body: Some(Body::CheckoutDiscovered(v1::CheckoutDiscovered {
+                checkout_id: "c1".into(),
+                node_id: "laptop".into(),
+                project_id: "p".into(),
+                path: "/p".into(),
+            })),
+        });
+        let mut e = crate::enroll::Enrollment::new(hub.store());
+        let code = e.create_code(1000).unwrap();
+        let (_, csr) = crate::ca::new_device_request().unwrap();
+        e.redeem(&ca, &code, "laptop", &csr, 5000).unwrap();
+        let end = |view: &View, owner: bool| {
+            snapshot_for_client(view, 0, owner)
+                .nodes
+                .into_iter()
+                .map(|n| (n.node_id, n.cert_ends_at_ms))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            end(&view, true),
+            [("laptop".into(), 0), ("vps".into(), 0)],
+            "no event says it"
+        );
+        let live = with_live_facts(view.clone(), &hub);
+        let laptop = 5000 + crate::ca::DEVICE_CERT_MS;
+        assert_eq!(
+            end(&live, true),
+            [("laptop".into(), laptop), ("vps".into(), 0)]
+        );
+        assert_eq!(
+            end(&live, false),
+            [("laptop".into(), laptop), ("vps".into(), 0)],
+            "a member's"
+        );
+        let scoped =
+            crate::scope::Scope::from_view(["laptop/p".into()].into(), &live).filter_view(&live);
+        assert_eq!(
+            end(&scoped, true),
+            [("laptop".into(), laptop)],
+            "a scoped window's"
+        );
+        e.revoke("laptop", 6000).unwrap();
+        assert_eq!(
+            end(&with_live_facts(view, &hub), true)[0],
+            ("laptop".into(), 0),
+            "revoked"
+        );
     }
 }
 
