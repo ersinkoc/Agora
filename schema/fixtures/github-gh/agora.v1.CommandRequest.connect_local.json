@@ -1,0 +1,7 @@
+{
+  "requestId": "gh-3",
+  "projectGithubConnect": {
+    "projectId": "github.com/acme/tools#0123456789abcdef0123456789abcdef01234567",
+    "repository": "Acme/Tools"
+  }
+}

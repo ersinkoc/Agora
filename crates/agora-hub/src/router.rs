@@ -999,6 +999,12 @@ impl Router {
                 command_request::Command::RepoClone(_)
                 | command_request::Command::RepoCloneCancel(_),
             ) => Some(agora_protocol::handshake::GIT_CLONE_V1),
+            // ADR-0172: a GitHub connect, its plan and its removal go only to a node that reads through its own `gh` login.
+            Some(
+                command_request::Command::ProjectGithubConnectPlan(_)
+                | command_request::Command::ProjectGithubConnect(_)
+                | command_request::Command::ProjectGithubDisconnect(_),
+            ) => Some(agora_protocol::handshake::GITHUB_GH_READ_V1),
             // ADR-0169 (t-6001): a node's own board's flow goes only to a node whose broker runs flows (S3).
             Some(
                 command_request::Command::FlowEnable(_) | command_request::Command::FlowStop(_),
@@ -1717,6 +1723,41 @@ mod tests {
         assert!(matches!(clones_rx.try_recv(), Ok(ToNode::Command { .. })));
         assert!(matches!(clones_rx.try_recv(), Ok(ToNode::Command { .. })));
         assert!(clones_rx.try_recv().is_err());
+    }
+
+    /// ADR-0172: a GitHub connect, its plan and its removal go only to a node that offers `github.gh_read.v1`.
+    #[test]
+    fn a_github_connect_goes_only_to_a_node_that_reads_through_gh() {
+        use agora_protocol::handshake::GITHUB_GH_READ_V1;
+        let r = Router::new();
+        let (_gh, mut gh_rx) = r.register_with_capabilities("gh", vec![GITHUB_GH_READ_V1.into()]);
+        let (_plain, mut plain_rx) = r.register_with_capabilities("plain", vec![]);
+        for c in [
+            command_request::Command::ProjectGithubConnectPlan(
+                v1::ProjectGitHubConnectPlan::default(),
+            ),
+            command_request::Command::ProjectGithubConnect(v1::ProjectGitHubConnect::default()),
+            command_request::Command::ProjectGithubDisconnect(
+                v1::ProjectGitHubDisconnect::default(),
+            ),
+        ] {
+            let mut request = req("plain");
+            request.command = Some(c.clone());
+            let refused = r.send("plain", request).err().unwrap();
+            assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+            assert!(
+                format!("{refused:?}").contains(GITHUB_GH_READ_V1),
+                "{refused:?}"
+            );
+            let mut request = req("gh");
+            request.command = Some(c);
+            assert!(r.send("gh", request).is_ok());
+        }
+        for _ in 0..3 {
+            assert!(matches!(gh_rx.try_recv(), Ok(ToNode::Command { .. })));
+        }
+        assert!(gh_rx.try_recv().is_err());
+        assert!(plain_rx.try_recv().is_err());
     }
 
     /// ADR-0166: an agent's own updater goes only to a node that offers `agent.self_update.v1` (a node that runs it), never to one

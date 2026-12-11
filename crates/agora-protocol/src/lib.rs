@@ -14,6 +14,7 @@ pub mod flow;
 pub mod frame;
 pub mod gated_events;
 pub mod github_action;
+pub mod github_connect;
 pub mod handshake;
 pub mod hub_record;
 pub mod jsonrpc;

@@ -1,0 +1,7 @@
+{
+  "projectGithubConnectPlan": {
+    "repository": "owner/repo",
+    "repositoryId": "123456789",
+    "private": true
+  }
+}

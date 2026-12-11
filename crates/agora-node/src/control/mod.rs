@@ -677,6 +677,10 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::FolderCreate(_) => "files.folder_create",
         Cmd::RepoClone(_) => "git.clone",
         Cmd::RepoCloneCancel(_) => "git.clone_cancel",
+        // ADR-0172: answered once the node reads through its own `gh` login (t-6009 node step).
+        Cmd::ProjectGithubConnectPlan(_) => "github.connect_plan",
+        Cmd::ProjectGithubConnect(_) => "github.connect",
+        Cmd::ProjectGithubDisconnect(_) => "github.disconnect",
         // t-606: answered once the node keeps pending sign-ins (the node step).
         Cmd::AgentSignIn(_) => "agent.sign_in",
         // ADR-0019 Amendment A (t-601): answered once the node and hub steps are built.

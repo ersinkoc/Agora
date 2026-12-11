@@ -3286,6 +3286,39 @@ record and stable item association are committed together. A repeat reuses the a
 agent prompt receives the repository reference and a GitHub item URL, so external titles or
 bodies do not become instructions in the task prompt.
 
+### A project's GitHub through the machine's own `gh` login (ADR-0172)
+
+Schema step (t-6009); nothing offers the capability yet, so nothing changes. A node with a read-only binding of kind `gh` reads the
+project's pull requests, issues and checks with the machine's own GitHub CLI login and reports them as `GitHubStateReported`, as an
+App binding does. The window learns which way a binding reads from `ProjectGitHubResult.read_only` (11): `true` for a `gh` binding,
+which never writes, so the window offers no actions, no drafts' Review action and no receipts there, and the node answers any of
+them `github.binding_read_only`. The binding's machine is `ProjectGitHubResult.node_id`, as before. A `gh` binding whose machine has
+no `gh`, or whose `gh` is logged out or gives no token, reports `GitHubPollState` `UNAUTHORIZED` (6), and the tab says to run
+`gh auth login` there.
+
+Capability `github.gh_read.v1` (`handshake::GITHUB_GH_READ_V1`), offered by a node only while its policy `github.gh_read` is not
+`off`. The hub relays the three commands below only from the unscoped owner's session (`dispatch.rs`) and only to the node
+`CommandRequest.target_node` names when its link agreed the capability (`protocol.capability_missing` otherwise):
+
+- `ProjectGitHubConnectPlan` (217: `project_id`), not signed, changes nothing. The node reads its own project folder's `origin`
+  (a github.com remote only, https or ssh), asks its `gh` for a token and GitHub for that repository, and answers
+  `ProjectGitHubConnectPlanResult` (CommandOk 104: GitHub's `repository` owner/name, its numeric `repository_id`, `private`). It
+  refuses with `github.remote_not_github`, `github.gh_missing`, `github.gh_logged_out` or `node.policy_denied`. The owner's empty
+  GitHub tab asks each of the project's machines that offers the capability and lists those that answered a plan.
+- `ProjectGitHubConnect` (218: `project_id`, `repository`, `authorization`). Over the hub it carries a `DirectoryAuthorization`
+  signed by a trusted device over `project-github-connect-v1` (`agora_protocol::github_connect`; vectors in
+  `schema/fixtures/signing/project-github-connect-v1.json`): the domain, one NUL byte, then `F(node_id) F(project_id) F(repository)
+  F(nonce) F(expires_at_ms)`, with the same nonce cache and expiry rule as a directory action. The node checks the signature against
+  its own trusted devices, its policy, that its folder's `origin` names `repository` (`github.repository_mismatch`, with the folder's
+  `repository`, otherwise) and that `gh` reads it; then it writes a `[[gh_bindings]]` entry with the numeric id and answers
+  `ProjectGitHubConnected` (CommandOk 105: `repository`, `repository_id`, `private`). From then on the binding follows the id, never
+  the remote. The node's own `agora github connect` needs no signature.
+- `ProjectGitHubDisconnect` (219: `project_id`), not signed (it only narrows), removes that machine's `gh` binding of the project and
+  answers `empty`, also when there was none; an App binding is not touched.
+
+The token `gh` gives is held in memory for one poll's requests only and never sent in any message, log, event or URL.
+Fixtures: `schema/fixtures/github-gh/` (`crates/agora-protocol/tests/github_connect.rs`).
+
 ### Project GitHub action drafts (ADR-0143)
 
 `ProjectGitHubResult.can_draft` advertises the hub-owned draft queue to the unscoped owner.

@@ -69,6 +69,9 @@ enum GitHubPollState {
   GIT_HUB_POLL_STATE_UNAVAILABLE = 3;
   GIT_HUB_POLL_STATE_RATE_LIMITED = 4;
   GIT_HUB_POLL_STATE_REMOVED = 5;
+  // ADR-0172 decision 2: a `gh` binding's machine has no `gh`, or its `gh` is logged out or gave no token; the tab says how to fix it
+  // (`gh auth login`). A window from before it reads an unknown state as unspecified.
+  GIT_HUB_POLL_STATE_UNAUTHORIZED = 6;
 }
 
 message GitHubItem {
@@ -109,6 +112,9 @@ message ProjectGitHubResult {
   bool can_prepare_action = 8; // ADR-0143: the bound machine can prepare an exact action.
   bool can_read_action_status = 9;
   repeated GitHubDeliveryFact recent_deliveries = 10; // ADR-0144, bounded history for the selected binding.
+  // ADR-0172: the binding reads through `node_id`'s own `gh` login and never writes. It refreshes as an App binding does, but actions,
+  // drafts' Review action and receipts are not offered (`github.binding_read_only`).
+  bool read_only = 11;
 }
 
 // ADR-0141: a person's investigation task for an item in the bound repository.

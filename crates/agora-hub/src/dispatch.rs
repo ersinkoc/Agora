@@ -194,6 +194,12 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // the people who may start agents there (said outright, not left to the scope's default).
             && (!matches!(c, C::FolderCreate(_) | C::RepoClone(_) | C::RepoCloneCancel(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
+            // ADR-0172 (t-6009): connecting a project to a machine's own GitHub login (or planning or removing it) is the unscoped
+            // owner's, said outright: the binding reads with the person's whole `gh` account.
+            && (!matches!(
+                c,
+                C::ProjectGithubConnectPlan(_) | C::ProjectGithubConnect(_) | C::ProjectGithubDisconnect(_)
+            ) || (who.role == Role::Owner && who.projects.is_none()))
             // ADR-0019 Amendment A: replacing a machine's program (the one that enforces every limit) is the unscoped owner's, said
             // outright; the node refuses a device limited to projects too.
             && (!matches!(c, C::NodeUpdate(_)) || (who.role == Role::Owner && who.projects.is_none()))
@@ -1776,6 +1782,10 @@ mod tests {
             C::FolderCreate(v1::FolderCreate::default()),
             C::RepoClone(v1::RepoClone::default()),
             C::RepoCloneCancel(v1::RepoCloneCancel::default()),
+            // ADR-0172 (t-6009): so is connecting a project to a machine's GitHub login.
+            C::ProjectGithubConnectPlan(v1::ProjectGitHubConnectPlan::default()),
+            C::ProjectGithubConnect(v1::ProjectGitHubConnect::default()),
+            C::ProjectGithubDisconnect(v1::ProjectGitHubDisconnect::default()),
             // ADR-0019 Amendment A: so is updating a machine.
             C::NodeUpdate(v1::NodeUpdate::default()),
         ] {

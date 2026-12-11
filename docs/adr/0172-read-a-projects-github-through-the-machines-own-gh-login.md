@@ -75,3 +75,19 @@ already names its repository in its `origin` remote. These two facts are enough 
 2. Node: `gh_bindings` parsing, the gh credential source, the GET-only client, `agora github connect/disconnect`, policy, and
    doctor. Tests use a fake `gh` and a fake GitHub, never real tokens.
 3. Hub and window: the connect decision, the empty tab's guidance, and the read-only label; screenshots in both themes.
+
+## Build notes
+
+- **Schema step (t-6009, agent-227).**
+  - Messages: `ProjectGitHubConnectPlan` 217, `ProjectGitHubConnect` 218 and `ProjectGitHubDisconnect` 219, answered
+    `ProjectGitHubConnectPlanResult` (CommandOk 104) and `ProjectGitHubConnected` (105). Also `ProjectGitHubResult.read_only` (11)
+    and `github.gh_read.v1`, reserved on both sides until the node step.
+  - Signing and codes: the signed bytes `project-github-connect-v1`, and the five codes. `github.remote_not_github` carries
+    `reason` (`none` or `host`) and `host`.
+  - How the tab finds the machines (decision 4): with no new event. The owner's window asks each machine of the project that offers
+    the capability for an unsigned plan. That machine reads its own `origin` and `gh` login and asks GitHub for the repository. The
+    tab lists the machines that answered, and the person sees the repository and its visibility before signing.
+  - Not signed: the plan changes nothing and the disconnect only narrows, as `StartGrantEnd` and `RepoCloneCancel` do.
+  - The binding's machine is the existing `ProjectGitHubResult.node_id`.
+  - Decision 2's "unauthorized in the tab" is `GitHubPollState` `UNAUTHORIZED` (6), so the tab can say `gh auth login` rather than
+    "unavailable".

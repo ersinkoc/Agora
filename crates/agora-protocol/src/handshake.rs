@@ -104,6 +104,10 @@ pub const FILES_FOLDER_CREATE_V1: &str = "files.folder_create.v1";
 /// `RepoCloneProgress` frames, kind `REPO_CLONE_PROGRESS`). Named in the schema step; offered by nobody until the node and hub steps,
 /// and then only while the node's policy `git.clone` is on.
 pub const GIT_CLONE_V1: &str = "git.clone.v1";
+/// ADR-0172 (t-6009): a node reads a project's GitHub through the machine's own `gh` login and connects one from the window
+/// (`ProjectGitHubConnectPlan`, `ProjectGitHubConnect`, `ProjectGitHubDisconnect`, `ProjectGitHubResult.read_only`). Named in the schema
+/// step; offered by nobody until the node step, and then only while the node's policy `github.gh_read` is not `off`.
+pub const GITHUB_GH_READ_V1: &str = "github.gh_read.v1";
 /// ADR-0041 Amendment C: the node sends `NodeTyping` (how it gates typing into its terminals) only on a link that negotiated this; the
 /// hub keeps the newest in `NodeSnapshot.typing`, the reason for the owner's full window only.
 pub const NODE_TYPING_V1: &str = "node.typing.v1";
@@ -249,6 +253,7 @@ pub const NAMED: &[&str] = &[
     AGENT_START_GRANT_V1,
     FILES_FOLDER_CREATE_V1,
     GIT_CLONE_V1,
+    GITHUB_GH_READ_V1,
     NODE_TYPING_V1,
     SHARE_ITEMS,
     SHARE_ITEMS_NOT_GIVEN,

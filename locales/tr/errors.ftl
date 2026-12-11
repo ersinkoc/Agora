@@ -243,6 +243,14 @@ git-clone_target = { $reason ->
     [not_folder] { $path } bir dosya, bu yüzden oraya klonlanmadı.
    *[other] { $path } boş değil, bu yüzden oraya klonlanmadı.
 }
+github-binding_read_only = Bu proje GitHub'ı bir makinenin kendi GitHub girişiyle okuyor; bu giriş yalnızca okur. GitHub'da işlem yapmak için bir GitHub App bağlayın.
+github-gh_missing = Bu makinede GitHub CLI (gh) bulunamadı. Kurun, gh auth login çalıştırın, sonra yeniden deneyin.
+github-gh_logged_out = Bu makinedeki GitHub CLI github.com'a giriş yapmamış. Orada gh auth login çalıştırın, sonra yeniden deneyin.
+github-remote_not_github = { $reason ->
+    [none] Projenin bu makinedeki klasörünün origin uzak deposu yok, bu yüzden okunacak bir GitHub deposu yok.
+   *[other] Projenin bu makinedeki klasörü GitHub'ı değil, { $host } sunucusunu gösteriyor.
+}
+github-repository_mismatch = Projenin bu makinedeki klasörü seçtiğiniz depoyu değil, { $repository } deposunu gösteriyor. Hiçbir şey bağlanmadı.
 adapter-signature_invalid = { $package } paketi doğrulanamadı.
 adapter-crashed = { $kind } beklenmedik şekilde durdu (çıkış kodu { $exit_code }).
 adapter-agent_exited = { $stage ->

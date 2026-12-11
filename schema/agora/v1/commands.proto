@@ -282,6 +282,14 @@ message CommandRequest {
     // ADR-0169 decision 4, capability `flow.check.v1` (a node, under its policy `flow = give_and_check`): the writer asks the task
     // holder's machine to run a check of the flow; answered `CommandOk.flow_check_result`.
     FlowCheckRun flow_check_run = 216;
+    // ADR-0172 (t-6009), capability `github.gh_read.v1` (a node, under its policy `github.gh_read`; offered by nothing yet): connect a
+    // project to the machine's own `gh` login, read only. Sent to that machine (`target_node`); relayed by the hub only from the unscoped
+    // owner's session. The plan and the disconnect are not signed (the plan changes nothing, the disconnect only narrows); the connect
+    // is signed by a trusted device over `project-github-connect-v1` (`agora_protocol::github_connect`). The node's own
+    // `agora github connect` needs no signature.
+    ProjectGitHubConnectPlan project_github_connect_plan = 217;
+    ProjectGitHubConnect project_github_connect = 218;
+    ProjectGitHubDisconnect project_github_disconnect = 219;
   }
 }
 
@@ -415,6 +423,8 @@ message CommandOk {
     HubRestartResult hub_restart = 101; // ADR-0019 Amendment C (t-5509): the version the hub restarts into.
     FlowInfo flow = 102; // ADR-0169 (t-6001): the flow `FlowEnable` or `FlowStop` left.
     FlowCheckResult flow_check_result = 103; // ADR-0169 decision 4: a check's outcome.
+    ProjectGitHubConnectPlanResult project_github_connect_plan = 104; // ADR-0172: what a connect on that machine would bind.
+    ProjectGitHubConnected project_github_connected = 105; // ADR-0172: the read-only binding the connect wrote.
   }
 }
 
@@ -2398,4 +2408,41 @@ message TeamChatPosted {
   // How many agents it was handed to: 0, 1, or the channel's count. Agents whose node is offline or did not agree the capability are
   // not counted, and get nothing.
   uint32 delivered_to = 2;
+}
+
+// ADR-0172 decision 4: what connecting `project_id` on the machine `CommandRequest.target_node` names would bind, planned by that node
+// from its own state: its project folder's `origin` remote (a github.com one only), its own `gh` login, and GitHub's answer for that
+// repository. Changes nothing; the window shows it before the owner signs `ProjectGitHubConnect`. Refused with
+// `github.remote_not_github`, `github.gh_missing`, `github.gh_logged_out` or `node.policy_denied` (the node's `github.gh_read`).
+message ProjectGitHubConnectPlan {
+  string project_id = 1;
+}
+
+message ProjectGitHubConnectPlanResult {
+  string repository = 1;    // GitHub's own owner/name for the folder's origin
+  uint64 repository_id = 2; // GitHub's numeric id; a connect binds this id
+  bool private = 3;         // who can read the titles (ADR-0141): shown before the owner signs
+}
+
+// ADR-0172 decisions 3 and 4: bind `project_id` on that machine to its own `gh` login, read only. The node checks the signature, its
+// policy, that its folder's `origin` names `repository` (`github.repository_mismatch` otherwise) and that `gh` reads it, then writes a
+// `[[gh_bindings]]` entry with GitHub's numeric id; from then on the binding follows the id, never the remote.
+message ProjectGitHubConnect {
+  string project_id = 1;
+  string repository = 2; // owner/name as the plan answered it
+  // Required over the hub: signed over `project-github-connect-v1` (node, project, repository, nonce, expiry). The same shape and nonce
+  // cache as a directory action's, never its signed bytes.
+  DirectoryAuthorization authorization = 3;
+}
+
+message ProjectGitHubConnected {
+  string repository = 1;    // GitHub's own owner/name
+  uint64 repository_id = 2; // the id the binding follows
+  bool private = 3;
+}
+
+// ADR-0172 decision 3: remove the machine's read-only `gh` binding of `project_id` (an App binding is not touched). Unsigned: it only
+// narrows. Answered `CommandOk.empty`, also when there was none.
+message ProjectGitHubDisconnect {
+  string project_id = 1;
 }

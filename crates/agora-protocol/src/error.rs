@@ -204,6 +204,17 @@ pub enum ErrorCode {
     GitCloneFailed,
     /// ADR-0171: the target folder is not new or empty (`reason`: `not_empty`, `not_folder`).
     GitCloneTarget,
+    /// ADR-0172: the project's GitHub binding on that machine reads through its `gh` login and never writes.
+    GithubBindingReadOnly,
+    /// ADR-0172: no `gh` program was found on the machine's PATH when the node started.
+    GithubGhMissing,
+    /// ADR-0172: `gh` gave no token for github.com (logged out, or it refused).
+    GithubGhLoggedOut,
+    /// ADR-0172: the project folder's `origin` is not a github.com repository (`reason`: `none`, no `origin`; `host`, another host,
+    /// named in `host`).
+    GithubRemoteNotGithub,
+    /// ADR-0172: the folder's `origin` names another repository than the signed connect (`repository`: the folder's).
+    GithubRepositoryMismatch,
     AdapterSignatureInvalid,
     AdapterCrashed,
     AdapterAgentExited,
@@ -480,6 +491,11 @@ impl ErrorCode {
         ErrorCode::GitCloneAuth,
         ErrorCode::GitCloneFailed,
         ErrorCode::GitCloneTarget,
+        ErrorCode::GithubBindingReadOnly,
+        ErrorCode::GithubGhMissing,
+        ErrorCode::GithubGhLoggedOut,
+        ErrorCode::GithubRemoteNotGithub,
+        ErrorCode::GithubRepositoryMismatch,
         ErrorCode::AdapterSignatureInvalid,
         ErrorCode::AdapterCrashed,
         ErrorCode::AdapterAgentExited,
@@ -714,6 +730,11 @@ impl ErrorCode {
             ErrorCode::GitCloneAuth => "git.clone_auth",
             ErrorCode::GitCloneFailed => "git.clone_failed",
             ErrorCode::GitCloneTarget => "git.clone_target",
+            ErrorCode::GithubBindingReadOnly => "github.binding_read_only",
+            ErrorCode::GithubGhMissing => "github.gh_missing",
+            ErrorCode::GithubGhLoggedOut => "github.gh_logged_out",
+            ErrorCode::GithubRemoteNotGithub => "github.remote_not_github",
+            ErrorCode::GithubRepositoryMismatch => "github.repository_mismatch",
             ErrorCode::AdapterSignatureInvalid => "adapter.signature_invalid",
             ErrorCode::AdapterCrashed => "adapter.crashed",
             ErrorCode::AdapterAgentExited => "adapter.agent_exited",
@@ -958,6 +979,11 @@ impl ErrorCode {
             ErrorCode::GitCloneAuth => &["host"],
             ErrorCode::GitCloneFailed => &["exit_code", "detail"],
             ErrorCode::GitCloneTarget => &["path", "reason"],
+            ErrorCode::GithubBindingReadOnly => &[],
+            ErrorCode::GithubGhMissing => &[],
+            ErrorCode::GithubGhLoggedOut => &[],
+            ErrorCode::GithubRemoteNotGithub => &["reason", "host"],
+            ErrorCode::GithubRepositoryMismatch => &["repository"],
             ErrorCode::AdapterSignatureInvalid => &["package"],
             ErrorCode::AdapterCrashed => &["kind", "exit_code"],
             ErrorCode::AdapterAgentExited => &["stage", "exit_code", "stderr_tail"],

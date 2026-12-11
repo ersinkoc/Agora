@@ -235,6 +235,14 @@ git-clone_target = { $reason ->
     [not_folder] { $path } is a file, so nothing was cloned there.
    *[other] { $path } is not empty, so nothing was cloned there.
 }
+github-binding_read_only = This project reads GitHub through a machine's own GitHub login, which only reads. Connect a GitHub App to act on GitHub.
+github-gh_missing = The GitHub CLI (gh) was not found on this machine. Install it, run gh auth login, then try again.
+github-gh_logged_out = The GitHub CLI on this machine is not logged in to github.com. Run gh auth login there, then try again.
+github-remote_not_github = { $reason ->
+    [none] The project's folder on this machine has no origin remote, so there is no GitHub repository to read.
+   *[other] The project's folder on this machine points at { $host }, not GitHub.
+}
+github-repository_mismatch = The project's folder on this machine points at { $repository }, not the repository you chose. Nothing was connected.
 adapter-signature_invalid = Package { $package } could not be verified.
 adapter-crashed = { $kind } stopped unexpectedly (exit code { $exit_code }).
 adapter-agent_exited = { $stage ->
