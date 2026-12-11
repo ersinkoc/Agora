@@ -1101,6 +1101,8 @@ impl LocalBoards {
                     .filter(|(_, team)| team.version() > 0)
                     .map(|(project, team)| teams::team_event(project, &self.node, None, team)),
             );
+            // t-6003 S3b-3c: each kept flow as it stands, after the teams (a flow's change was told with them, and may be dropped).
+            events.extend(self.flows_stated());
         } else {
             events.append(&mut self.team_events);
         }

@@ -128,6 +128,11 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // ADR-0171 (t-5890): Start an agent offers "New folder…" and "Clone a repository" only where the machine makes them.
     agora_protocol::handshake::FILES_FOLDER_CREATE_V1,
     agora_protocol::handshake::GIT_CLONE_V1,
+    // ADR-0169 (t-6003 S3b-3c): the window offers a flow on a machine's own board only where that machine runs its flows, and shows
+    // each machine's `flow` policy (give, give and check) where a flow's slot is bound.
+    agora_protocol::handshake::FLOW_V1,
+    agora_protocol::handshake::FLOW_GIVE_V1,
+    agora_protocol::handshake::FLOW_CHECK_V1,
 ];
 // ADR-0132: a node's published list is kept to 32 words (protocol.md). Raised from 16 with its 17th word (t-4606): nothing reads the
 // number, the list is a `repeated string`, and dropping a word would hide a feature an older window still offers by it.

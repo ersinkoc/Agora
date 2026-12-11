@@ -25,9 +25,10 @@ import { ProjectTeam, TeamContext, useTeamTab } from './ProjectTeam';
 import { rolesByAgent, teamBoard, teamKey, type AgentRoleV, type TeamRoleName } from '../net/team';
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
-import { BoardFlowLine, FlowRunLine } from '../flows/FlowBoard';
+import { BoardFlowLine, FlowNoteFold, FlowRunLine } from '../flows/FlowBoard';
 import { blockedByFlow } from '../flows/flow';
-import { flowKey as flowKeyOf } from '../flows/flowSource';
+import { FlowPage } from '../flows/FlowPage';
+import { flowKey as flowKeyOf, useProjectFlow } from '../flows/flowSource';
 import { hubNow } from '../net/hubClock';
 import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi } from '../net/boardEdit';
 import { BoardEditContext, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
@@ -219,6 +220,7 @@ function Card({ task, at, projectId, writer, flowKey, frozen, give, review, colu
         }}>{plain(title, TITLE_MAX)}</button>
       <TaskChips task={task} colours={colours} />
       {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} />}
+      {task.flowRun && !onDetails && <FlowNoteFold run={task.flowRun} />}
       <div className="flex flex-wrap gap-1 empty:hidden">
         {flowBlocked && <Tag><span className="inline-flex items-center gap-1" data-flow-blocked=""><Icon name="flow" className="size-3" />{t('flow-blocked-chip', { column: t('board-col-blocked') })}</span></Tag>}
         {!!task.fields?.priority && <Tag>{t(priorityKey(task.fields.priority))}</Tag>}
@@ -652,7 +654,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   );
 }
 
-const PROJECT_TABS = { tasks: 'projects-tab-tasks', team: 'projects-tab-team', workspaces: 'projects-tab-workspaces', github: 'projects-tab-github', settings: 'projects-tab-settings' } as const;
+const PROJECT_TABS = { tasks: 'projects-tab-tasks', team: 'projects-tab-team', flow: 'flow-row', workspaces: 'projects-tab-workspaces', github: 'projects-tab-github', settings: 'projects-tab-settings' } as const;
 type ProjectTab = keyof typeof PROJECT_TABS;
 
 /** t-5393: what an empty board says. A board that is not shared (the project is on one machine, ADR-0039, or it is a machine's own
@@ -679,7 +681,9 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
   const pickup = useContext(BoardPickupContext);
   const github = useContext(ProjectGitHubContext);
   const team = useTeamTab(board);
-  const tabs: ProjectTab[] = team ? ['tasks', 'team', 'workspaces'] : ['tasks', 'workspaces'];
+  // t-6003 S3b-3c-3: a machine's own board is shown here only (Board's side lists the hub's copy), so its Flow page is a tab here.
+  const flow = useProjectFlow(flowKeyOf(board)).offered;
+  const tabs: ProjectTab[] = ['tasks', ...(team ? ['team' as const] : []), ...(flow ? ['flow' as const] : []), 'workspaces'];
   if (!board.writer && github) tabs.push('github');
   if (!board.writer && board.reviewEnabled && (notices || pickup)) tabs.push('settings');
   const [selected, setSelected] = useState<ProjectTab>('tasks');
@@ -736,8 +740,10 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
             className={tab === active ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : 'hidden'}>
             {/* ADR-0039 Amendment E: a hub board whose saved copy the hub cannot read; only the owner's window asks. */}
             {tab === 'tasks' && asksRecovery(board) && <BoardRecoverNotice projectId={board.projectId} project={board.project} />}
-            {tab === 'tasks' && <BoardColumns board={board} onNavigate={() => { navigated.current = true; onClose(); onNavigate?.(); }} />}
+            {tab === 'tasks' && <BoardColumns board={board} onNavigate={() => { navigated.current = true; onClose(); onNavigate?.(); }}
+              onOpenFlow={flow ? () => setSelected('flow') : undefined} />}
             {tab === 'team' && tab === active && <ProjectTeam board={board} machines={machines} />}
+            {tab === 'flow' && tab === active && <div className="mx-auto grid w-full max-w-4xl content-start gap-4 p-4"><FlowPage board={board} /></div>}
             {tab === 'workspaces' && tab === active && <ProjectWorkspaces board={board} machines={machines} />}
             {tab === 'github' && tab === active && <ProjectGitHub projectId={board.projectId} showDrafts onInvestigated={() => {
               setSelected('tasks');

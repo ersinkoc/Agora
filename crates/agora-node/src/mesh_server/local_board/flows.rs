@@ -16,14 +16,13 @@ const MAX_CHECKS: usize = agora_core::flow_run::MAX_CHECKS_PER_HOUR as usize;
 /// The most of a card's flow note (`TaskFlowRun.last_note`).
 const MAX_CARD_NOTE: usize = 1024;
 
-/// A card's flow note: the last edge's note and, when that edge keeps it for the next give, the check's output tail (untrusted, already
-/// redacted by the node), at most [`MAX_CARD_NOTE`] bytes cut on a character.
+/// A card's flow note: the last edge's note and, when that edge keeps it for the next give, the check's output tail after a blank line
+/// (untrusted, already redacted by the node; the window shows what follows the first blank line as the output), at most
+/// [`MAX_CARD_NOTE`] bytes cut on a character.
 fn card_note(run: &RunState) -> String {
     let mut note = run.last_note.clone().unwrap_or_default();
     if let Some(tail) = run.carried.as_ref().and_then(|c| c.tail.as_deref()) {
-        if !note.is_empty() {
-            note.push('\n');
-        }
+        note.push_str("\n\n");
         note.push_str(tail);
     }
     let end = note.floor_char_boundary(MAX_CARD_NOTE);
@@ -221,10 +220,14 @@ fn flow_changed(project: &str, kept: &KeptFlow, state: FlowState) -> Body {
 }
 
 impl LocalBoards {
-    /// Tell the hub a flow's change with the team's changes (as many as the board keeps; past that it states the teams again).
+    /// Tell the hub a flow's change with the team's changes (as many as the board keeps; past that it states the teams and flows again).
     fn tell_flow(&mut self, body: Body) {
         if self.team_events.len() < teams::MAX_TEAM_EVENTS {
             self.team_events.push(body);
+        } else {
+            // t-6003 S3b-3c: dropped, as a team's change is: the next take states every team and flow again.
+            self.team_events.clear();
+            self.team_restate = true;
         }
     }
 }
@@ -566,6 +569,18 @@ impl LocalBoards {
         let mut public = row.public(&self.node);
         public.flow_run = self.flow_runs.get(&row.id).cloned();
         public
+    }
+
+    /// t-6003 S3b-3c (ADR-0169 decision 7): each kept flow in its state now, as `FlowChanged` (the statement with `ENABLED` only), for
+    /// the hub when it is told everything again or the flows' changes were dropped with the teams'.
+    pub(super) fn flows_stated(&self) -> Vec<Body> {
+        self.flows
+            .iter()
+            .filter_map(|(project, rt)| {
+                let kept = self.teams.get(project)?.flow()?;
+                (kept.sha256 == rt.sha256).then(|| flow_changed(project, kept, rt.state))
+            })
+            .collect()
     }
 
     /// The projects whose flow is enabled, for the driver to look at.

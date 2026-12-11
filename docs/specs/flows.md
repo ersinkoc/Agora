@@ -3,8 +3,9 @@
 Status: format 1, defined with the schema step (t-6001). The parser and validator, one shared implementation for the board's writer and
 the node with no I/O, are built (step 2, t-6002: `agora_core::flow::parse`); the runner comes with step 3 and a node's checks with step
 4 (the run itself is built, S4a). A node's own board takes and stops a flow (S3b-2) and drives its runs (S3b-3a, below) with their
-gives (S3b-3b) and checks (S3b-3c), and its cards show their run (`LocalTaskBoardRow.flow_run`, S3b-3c). A node offers no `flow.v1`
-yet, and only its own control socket brings a `FlowEnable`.
+gives (S3b-3b) and checks (S3b-3c), and its cards show their run (`LocalTaskBoardRow.flow_run`, S3b-3c). It offers `flow.v1`, and
+`flow.give.v1` and `flow.check.v1` under its policy, so the owner's window sets up and stops a flow on it through the hub (S3b-3c). A
+shared project's flows wait for the hub's runner (S3d).
 
 A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
 whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language
@@ -180,8 +181,8 @@ is paused. A task history of the flow's steps comes with S3d (t-6003 Q1).
 
 Build step 4 (t-6004), in `crates/agora-node/src/flow_checks.rs`. S4a, built: how the check runs once the node took the request. S4b:
 the request itself (`FlowChecks`, built) and the node's own service, built (S4b-2a): the mesh keeps it for the driver of a machine's
-own board, which starts its checks (S3b-3c, [A check](#running-a-flow-on-a-nodes-board)); the hub's `FlowCheckRun` and the
-`flow.check.v1` offer come with shared projects' flows (S3d). Threat model T136.
+own board, which starts its checks (S3b-3c, [A check](#running-a-flow-on-a-nodes-board)), and the node offers `flow.check.v1` under
+`give_and_check`; the hub's `FlowCheckRun` comes with shared projects' flows (S3d). Threat model T136.
 
 - **Taking the request.** In this order, each refusal at once and before anything runs: the machine's `flow` policy is
   `give_and_check` (`flow.policy_off` `policy`); a `run_id` of 16 bytes, a `flow_sha256` of 32 and a statement

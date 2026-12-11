@@ -1,0 +1,293 @@
+// ADR-0169 end to end (t-6003 S3b-3c-3): a flow on a machine's own board, set up and stopped from the owner's window, against a real hub
+// and a real node with fake agents (agora-fake-agent). No real coding agent or account is used.
+// - The project lives on machine `desk`, on its own board (`board.local_review`), with `flow = give_and_check`. Three agents there hold
+//   the team's roles from the CLI: L leads, D develops, R reviews.
+// - The owner opens the board's Flow page, sets up the template `lead-dev-review` with its check changed to one that passes while the
+//   project holds a file `pass` (`git ls-files --error-unmatch pass`), and starts it: the window signs it with its own device key, which
+//   desk trusts (the harness's `node trust`).
+// - Task 1: the flow gives it to D; D reports it; the check passes in D's folder; the flow makes a review task and gives it to R, never
+//   to D; R reports it; the owner accepts task 1 in the window; the leader is told.
+// - Task 2: `pass` is gone; the flow gives it to D, D reports it, the check fails: its card says the flow is paused, went back once,
+//   and folds the edge's note and the check's output; the back edge to a reported task waits for the owner (t-6003 Q7(b) is off).
+// - Stop from the window: the flow is stopped.
+// - Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
+// Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist). Uses the window shell.
+// AGORA_SCREENSHOTS=<dir> also saves screenshots of the Flow page in both themes.
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { startStack } from './browser-harness.mjs';
+import { goPlace, shellShown } from './e2e-frame.mjs';
+
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const flat = (s) => (s ?? '').replace(/\s+/g, ' ').trim();
+
+// ADR-0158: only an agent's own processes speak on its mesh socket; the fake adapter's `--relay-session` carries the test's
+// connections from inside its tree (as e2e-team.mjs).
+async function mesh(home, agent) {
+  const relay = join(home, 'r', `${agent}.sock`);
+  for (let i = 0; i < 150 && !existsSync(relay); i++) await sleep(100);
+  const sock = connect(relay);
+  await new Promise((resolve, reject) => { sock.once('connect', resolve); sock.once('error', reject); });
+  const pending = new Map();
+  let next = 0;
+  createInterface({ input: sock }).on('line', (line) => {
+    const reply = JSON.parse(line);
+    const done = pending.get(reply.id);
+    if (done) { pending.delete(reply.id); done(reply); }
+  });
+  sock.on('error', () => {});
+  const call = (method, params) => new Promise((resolve) => {
+    const id = ++next;
+    pending.set(id, resolve);
+    sock.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    setTimeout(() => { if (pending.delete(id)) resolve({ error: { message: 'timeout' } }); }, 15000);
+  });
+  await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e-flow', version: '1' } });
+  sock.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  return {
+    tool: async (name, args = {}) => {
+      const r = await call('tools/call', { name, arguments: args });
+      if (r.error) return { rpcError: r.error };
+      const text = r.result.content.find((i) => i.type === 'text')?.text;
+      let v; try { v = JSON.parse(text); } catch { v = text; }
+      return r.result.isError ? { error: v } : v;
+    },
+    close: () => sock.destroy(),
+  };
+}
+
+// The project, made before the stack so its id (and the policy that puts it on its machine's board) is known when the node starts.
+const own = mkdtempSync(join(tmpdir(), 'agt-flow-'));
+const rev = join(own, 'rev');
+const uuid = randomUUID();
+const pid = `id:${uuid}`;
+mkdirSync(rev);
+const genv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
+const git = (...a) => execFileSync('git', ['-C', rev, ...a], { env: genv, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+writeFileSync(join(rev, '.agent-project.json'), JSON.stringify({ project_id: uuid }) + '\n');
+git('init', '-q', '-b', 'main');
+git('add', '.');
+git('commit', '-q', '-m', 'init');
+
+// The template's check, changed to one that needs no toolchain: true while the project tracks a file `pass`.
+const CHECK = 'argv = ["git", "ls-files", "--error-unmatch", "pass"]';
+
+let stack;
+const clients = [];
+try {
+  stack = await startStack({ groupBy: 'project', logDir: own, ...(process.env.AGORA_TEST_WEB ? { web: process.env.AGORA_TEST_WEB } : {}) });
+  const { page, bin, env, home, hubDir, addNode, origin } = stack;
+  page.setDefaultTimeout(15000);
+  const fake = join(dirname(bin), 'agora-fake-agent');
+  writeFileSync(join(home, 'manifests/probe.toml'), `kind = "probe"\ndisplay_name = "probe"\nversion = "1"\nmin_engine = 1\n[adapter]\ncommand = [${JSON.stringify(fake)}, "--adapter", "--relay-session"]\n`);
+  const desk = await addNode({ id: 'desk', project: rev, policy: `board.local_review = ${pid}\nflow = give_and_check\n` });
+  const id = (out) => out.match(/agent-\d+/)?.[0];
+  const startOn = (node) => id(node.run(['agent', 'start', 'probe', '--cwd', rev]));
+  const team = (...args) => {
+    try { return { ok: true, out: execFileSync(bin, ['team', ...args, '--hub-dir', hubDir], { env, stdio: ['ignore', 'pipe', 'pipe'] }).toString() }; } catch (e) {
+      return { ok: false, out: `${e.stdout}${e.stderr}` };
+    }
+  };
+  const until = async (ok, ms = 20000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const v = await ok();
+      if (v) return v;
+      if (Date.now() > end) return false;
+      await sleep(300);
+    }
+  };
+  const said = (x) => JSON.stringify(x).slice(0, 200);
+
+  // ---- The team: L leads, D develops, R reviews (from the CLI; e2e-team covers the window's own team steps).
+  const l = startOn(desk);
+  const d = startOn(desk);
+  const r = startOn(desk);
+  console.log(`agents: L=desk/${l} D=desk/${d} R=desk/${r}`);
+  // Each change names the version it read, so the next waits until the hub shows the last one.
+  const version = () => Number(team('show', pid).out.split('\n').find((x) => x.startsWith('version\t'))?.split('\t')[1] ?? -1);
+  const roles = [];
+  for (const [n, args] of [[1, ['lead', pid, `desk/${l}`]], [2, ['role', pid, `desk/${d}`, 'developer']], [3, ['role', pid, `desk/${r}`, 'reviewer']]]) {
+    roles.push(team(...args));
+    await until(() => version() >= n, 15000);
+  }
+  check(roles.every((x) => x.ok), `the team: L leads, D develops, R reviews (${roles.map((x) => flat(x.out)).join(' | ')})`);
+  const ml = await mesh(desk.home, l);
+  const md = await mesh(desk.home, d);
+  const mr = await mesh(desk.home, r);
+  clients.push(ml, md, mr);
+  const task = async (m, taskId) => (await m.tool('task_list', { task_id: taskId }))?.[0];
+  const holder = async (taskId) => (await task(ml, taskId))?.owner ?? '';
+
+  // ---- The window: the project's board on desk, then its Flow page.
+  const shots = process.env.AGORA_SCREENSHOTS;
+  const shoot = async (name, target) => {
+    if (!shots) return;
+    mkdirSync(shots, { recursive: true });
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.waitForTimeout(300);
+      await (target ?? page).screenshot({ path: join(shots, `flow-e2e-${name}-${theme}.png`), animations: 'disabled' });
+    }
+    await page.emulateMedia({ colorScheme: null });
+  };
+  // A machine's own board is shown in All projects, as its own card naming its writer (the side lists the hub's copy): its dialog has
+  // the board's Tasks and its Flow tab.
+  const boardButton = page.locator(`button[data-project-id="${pid}"]:visible`).filter({ hasNotText: /One machine|machines/ });
+  const openBoard = async () => {
+    await page.goto(`${origin}/#/`);
+    for (let i = 0; i < 3 && (await page.getByRole('dialog').count()); i++) await page.keyboard.press('Escape');
+    await sleep(1000);
+    if (!(await shellShown(page))) throw new Error('e2e-flow needs the window shell (AGORA_E2E_FRAME=shell or unset)');
+    await goPlace(page, 'Board');
+    const all = page.locator('aside.shell-side button').filter({ hasText: /^(All projects|Tüm projeler)/ });
+    await all.first().click();
+    await boardButton.first().waitFor({ timeout: 30000 });
+    await boardButton.first().click();
+    await page.locator('[data-project-tab="tasks"]').waitFor();
+  };
+  const openFlow = async () => {
+    await openBoard();
+    await page.locator('[data-project-tab="flow"]').waitFor({ timeout: 30000 }).catch(async (e) => {
+      if (process.env.AGORA_E2E_DEBUG) await page.screenshot({ path: join(process.env.AGORA_E2E_DEBUG, 'no-flow-tab.png') });
+      throw new Error(`no Flow tab on desk's board: ${e.message.split('\n')[0]}`);
+    });
+    await page.locator('[data-project-tab="flow"]').click();
+    await page.locator('[data-flow-page]').first().waitFor();
+    return page.locator('[data-flow-page]').first();
+  };
+
+  let flowPage = await openFlow();
+  check(await flowPage.getAttribute('data-flow-page') === 'none', 'the board on desk offers a flow (desk runs flows) and has none yet');
+  await flowPage.locator('[data-flow-setup-open]').click();
+  const setup = page.locator('[data-flow-setup]');
+  await setup.waitFor();
+  const choices = await setup.locator('[data-flow-machine]').evaluateAll((m) => m.map((x) => x.dataset.flowMachine));
+  check(choices.includes('give_and_check'), `Set up a flow shows desk's own choice, give and check (${choices})`);
+  // The template, its check changed as text: the owner signs exactly what is shown.
+  await setup.locator('[data-flow-edit-text]').first().click();
+  const text = setup.locator('[data-flow-text]');
+  await text.waitFor();
+  const template = await text.inputValue();
+  check(template.includes('name = "lead-dev-review"') && template.includes('argv = ["cargo", "test"]'), 'the dialog starts from the template');
+  await text.fill(template.replace('argv = ["cargo", "test"]', CHECK));
+  await until(async () => !(await setup.locator('[data-flow-refused]').count()) && !(await setup.locator('[data-flow-start]').isDisabled()), 15000);
+  const reason = await setup.locator('[data-flow-setup-reason]').innerText().catch(() => '');
+  check(!(await setup.locator('[data-flow-start]').isDisabled()), `Start flow is offered with every part running (${flat(reason) || 'no reason shown'})`);
+  await shoot('setup', setup);
+  await setup.locator('[data-flow-start]').click();
+  await setup.waitFor({ state: 'detached', timeout: 30000 }).catch(() => {});
+  const startAlert = await setup.locator('[role=alert]').innerText().catch(() => '');
+  check(!startAlert, `the owner's signed flow is taken (${flat(startAlert) || 'no refusal'})`);
+  const enabled = await until(async () => (await page.locator('[data-flow-page]').first().getAttribute('data-flow-page').catch(() => null)) === 'enabled', 30000);
+  check(!!enabled, 'the Flow page shows the flow running');
+  await shoot('running', page.locator('[data-flow-page]').first());
+
+  // ---- Task 1: given to D, reported, the check passes, a review task for R, accepted by the owner.
+  writeFileSync(join(rev, 'pass'), 'yes\n');
+  git('add', 'pass');
+  git('commit', '-q', '-m', 'pass');
+  const t1 = (await ml.tool('task_create', { title: 'e2e flow: first' }))?.task_id;
+  const given1 = await until(async () => (await holder(t1)) === d, 30000);
+  check(!!t1 && !!given1, `the flow gives task 1 to D, the developer (${said(await task(ml, t1))})`);
+  const done1 = await md.tool('task_complete', { task_id: t1, summary: 'done' });
+  check(!done1?.error, `D reports task 1 (${said(done1)})`);
+  // The check passes: the flow makes the review task and gives it to R, never to D.
+  const review = await until(async () => {
+    const all = (await ml.tool('task_list')) ?? [];
+    return Array.isArray(all) && all.find((x) => x.task_id !== t1 && x.title === 'e2e flow: first' && x.owner);
+  }, 60000);
+  check(!!review && review.owner === r, `the check passes, and the flow gives a review task of task 1 to R, never to D (${said(review)})`);
+  const reviewed = review && await mr.tool('task_complete', { task_id: review.task_id, summary: 'looks right' });
+  check(!!review && !reviewed?.error, `R reports the review (${said(reviewed)})`);
+  // The owner accepts task 1 in the window (the flow's `ask` waits for that); the leader is told.
+  await openBoard();
+  const card1 = page.locator('li[data-task-id]').filter({ hasText: 'e2e flow: first' }).filter({ hasNot: page.locator('text=looks right') });
+  await card1.first().waitFor({ timeout: 30000 });
+  const runLine1 = await until(async () => flat(await card1.first().innerText()), 15000);
+  console.log(`     task 1's card: ${String(runLine1).slice(0, 160)}`);
+  if (!review && (await card1.first().locator('[data-flow-note]').count())) {
+    await card1.first().locator('[data-flow-note] summary').click();
+    console.log(`     task 1's last note: ${flat(await card1.first().locator('[data-flow-note]').innerText())}`);
+  }
+  // A machine board's Review: Read report, then Accept, on the card.
+  const readReport = card1.first().getByRole('button', { name: 'Read report', exact: true });
+  const accept = card1.first().getByRole('button', { name: 'Accept', exact: true });
+  if (await readReport.count()) await readReport.first().click();
+  const offered = await until(async () => (await accept.count()) > 0 && !(await accept.first().isDisabled()), 30000);
+  check(!!offered, 'the window offers Accept on task 1 after its report is read');
+  if (offered) await accept.first().click();
+  const accepted = await until(async () => (await task(ml, t1))?.status === 'done', 30000);
+  check(!!accepted, `the owner's Accept takes task 1 to Done (${said(await task(ml, t1))})`);
+  const told = await until(async () => {
+    const inbox = (await ml.tool('inbox')) ?? [];
+    return Array.isArray(inbox) && inbox.find((m) => m.kind === 'flow');
+  }, 30000);
+  check(!!told && told.body === '[flow lead-dev-review] A task passed its review.', `the leader is told the flow's fixed text (${said(told)})`);
+
+  // ---- Task 2: `pass` is gone, so the check fails; the card shows the flow paused with its note and the check's output.
+  git('rm', '-q', 'pass');
+  git('commit', '-q', '-m', 'no pass');
+  const t2 = (await ml.tool('task_create', { title: 'e2e flow: second' }))?.task_id;
+  const given2 = await until(async () => (await holder(t2)) === d, 30000);
+  check(!!t2 && !!given2, `the flow takes task 2 and gives it to D (${said(await task(ml, t2))})`);
+  const done2 = await md.tool('task_complete', { task_id: t2, summary: 'done again' });
+  check(!done2?.error, `D reports task 2 (${said(done2)})`);
+  await openBoard();
+  const card2 = page.locator('li[data-task-id]').filter({ hasText: 'e2e flow: second' });
+  await card2.first().waitFor({ timeout: 30000 });
+  // The card's run line says the run is paused; its details say why: the edge's note and the check's output.
+  const pausedLine = await until(async () => {
+    const line = card2.first().locator('[data-flow-run]');
+    return (await line.count()) > 0 && /paused/i.test(await line.first().innerText()) && flat(await line.first().innerText());
+  }, 60000);
+  check(!!pausedLine, `task 2's card says its flow is paused (${pausedLine || flat(await card2.first().innerText().catch(() => ''))})`);
+  // A machine board's card has no Details: its last note, and the check's output, fold under the run line.
+  const fold = card2.first().locator('[data-flow-note]');
+  let paused = '';
+  if (await fold.count()) {
+    await fold.locator('summary').click();
+    paused = flat(await fold.innerText());
+    await shoot('check-failed');
+  }
+  console.log(`     task 2's flow: ${String(paused).slice(0, 300)}`);
+  check(!!paused, 'task 2\'s card offers its last note');
+  check(!!paused && /tests failed/i.test(paused), 'with the edge\'s note');
+  check(!!paused && /did not match|pass/.test(paused), 'and the check\'s output');
+  check((await holder(t2)) !== r, 'no review task is given for a failed check');
+
+  // ---- Stop, from the window.
+  flowPage = await openFlow();
+  await shoot('paused', flowPage);
+  await flowPage.locator('[data-flow-stop]').first().click();
+  const confirm = page.getByRole('dialog').getByRole('button', { name: /^Stop/ });
+  await confirm.first().waitFor();
+  await confirm.first().click();
+  const stopped = await until(async () => (await page.locator('[data-flow-page]').first().getAttribute('data-flow-page').catch(() => null)) === 'stopped', 30000);
+  check(!!stopped, 'Stop: the Flow page shows the flow stopped');
+  const errors = stack.errors ?? [];
+  check(errors.length === 0, `no page errors (${errors.slice(0, 3).join(' | ')})`);
+} catch (e) {
+  console.log(`FAIL ${e.stack ?? e}`);
+  failed++;
+} finally {
+  // A failed run shows what desk's flow did.
+  if (failed) {
+    try {
+      for (const line of readFileSync(join(own, 'node-desk.log'), 'utf8').split('\n').filter((x) => x.includes('flow'))) console.log(`     desk: ${line}`);
+    } catch { /* no log */ }
+  }
+  for (const c of clients) c.close();
+  await stack?.close();
+  rmSync(own, { recursive: true, force: true });
+}
+console.log(failed ? `${failed} check(s) failed` : 'e2e-flow: all checks passed');
+process.exit(failed ? 1 : 0);

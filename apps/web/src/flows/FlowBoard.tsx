@@ -146,7 +146,7 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
   const { source, flow } = useProjectFlow(flowKey);
   const run = task.flowRun;
   const blocked = blockedByFlow(task);
-  // Set aside by the flow, with no run this window knows (a machine's own board sends a card's run only in its snapshot): it says so.
+  // Set aside by the flow, with no run this window knows (an ended run is no longer on its card): it says so.
   if (!run) {
     return blocked ? <section className="flow-section" data-flow-section="blocked" aria-label={t('flow-section-title')}>
       <h3 className="m-0 flex items-center gap-2 text-sm font-semibold normal-case tracking-normal"><Icon name="flow" className="size-4 text-muted" />{t('flow-section-title')}</h3>
@@ -171,7 +171,7 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
         {/* A run the flow blocked ends on the step that blocked it; after a move to Blocked it is already on its next step. */}
         <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ? t('flow-section-step-line', { n: index + 1, step: step.text + (step.code ? ` ${step.code}` : '') }) : run.stepId}</dd>
         {run.loopCount > 0 && <><dt>{t('flow-section-went-back')}</dt><dd>{back ? t('flow-section-went-back-of', { count: run.loopCount, max: loopMax(back) }) : t('flow-run-went-back', { count: run.loopCount })}</dd></>}
-        {note && <><dt>{t('flow-section-note')}</dt><dd dir="auto" className="whitespace-pre-wrap wrap-anywhere">{visibleText(note)}
+        {(note || output) && <><dt>{t('flow-section-note')}</dt><dd dir="auto" className="whitespace-pre-wrap wrap-anywhere">{note && visibleText(note)}
           {output && <div className="flow-output">
             <div className="flow-output__head"><Icon name="terminal" className="size-3.5" />{t('flow-section-output')}</div>
             <pre dir="auto">{visibleText(output)}</pre>
@@ -179,6 +179,23 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
         </dd></>}
       </dl>
     </section>
+  );
+}
+
+/** A card with no Details (a machine's own board, t-6003 S3b-3c-3): its run's last note, and the check's output after it, folded under its
+ *  run line, so why a run went back or paused is in the window. */
+export function FlowNoteFold({ run }: { run: TaskFlowRun }) {
+  const [note, output] = splitNote(run.lastNote);
+  if (!note && !output) return null;
+  return (
+    <details className="flow-note" data-flow-note="">
+      <summary className="flow-note__head">{t('flow-section-note')}</summary>
+      {note && <p dir="auto" className="m-0 whitespace-pre-wrap wrap-anywhere">{visibleText(note)}</p>}
+      {output && <div className="flow-output">
+        <div className="flow-output__head"><Icon name="terminal" className="size-3.5" />{t('flow-section-output')}</div>
+        <pre dir="auto">{visibleText(output)}</pre>
+      </div>}
+    </details>
   );
 }
 

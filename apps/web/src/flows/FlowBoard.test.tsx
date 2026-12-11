@@ -3,12 +3,12 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoardModel } from '../net/view';
-import { BoardFlowLine, FlowRunLine, TaskFlowSection, splitNote } from './FlowBoard';
+import { BoardFlowLine, FlowNoteFold, FlowRunLine, TaskFlowSection, splitNote } from './FlowBoard';
 import { FlowPage } from './FlowPage';
 import { DEMO_FLOW_SHA, demoFlowRuns, fixedFlowSource } from './flowDemo';
 import { FlowContext, type FlowSource } from './flowSource';
 import { blockedByFlow } from './flow';
-import { BoardColumns } from '../components/BoardView';
+import { BoardColumns, BoardView } from '../components/BoardView';
 
 const AT = new Date(2026, 11, 11, 14, 0).getTime();
 const runs = demoFlowRuns();
@@ -117,6 +117,39 @@ describe('a flow on the board (t-6005)', () => {
     expect(section.querySelector('.flow-output pre')!.textContent).toContain('41 passed; 1 failed');
     expect(section.querySelector('[data-flow-stop="task"]')).not.toBeNull();
     expect(splitNote('a')).toEqual(['a', undefined]);
+  });
+
+  it('folds a card’s last note and the check’s output under its run line where the card has no Details (a machine’s own board, t-6003)', () => {
+    mount(fixedFlowSource('p', AT), <BoardColumns board={board} />);
+    const fold = host.querySelector<HTMLDetailsElement>('[data-task-id="p/t1"] [data-flow-note]')!;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector('summary')!.textContent).toBe('Last note');
+    expect(fold.querySelector('p')!.textContent).toBe('The tests failed. Their output is below.');
+    expect(fold.querySelector('.flow-output pre')!.textContent).toContain('41 passed; 1 failed');
+    expect(host.querySelector('[data-task-id="p/t2"] [data-flow-note]')).toBeNull();
+    host.remove();
+    mount(fixedFlowSource('p', AT), <FlowNoteFold run={{ ...runs.get(1)!, lastNote: undefined }} />);
+    expect(host.querySelector('[data-flow-note]')).toBeNull();
+    host.remove();
+    // An edge with the output and no note of its own: the output alone, in its box.
+    mount(fixedFlowSource('p', AT), <FlowNoteFold run={{ ...runs.get(1)!, lastNote: '\n\nerror: 1 failed' }} />);
+    expect(host.querySelector('[data-flow-note] p')).toBeNull();
+    expect(host.querySelector('[data-flow-note] .flow-output pre')!.textContent).toBe('error: 1 failed');
+    host.remove();
+    mount(fixedFlowSource('p', AT), <TaskFlowSection flowKey="p" task={{ ...board.tasks[0]!, flowRun: { ...runs.get(1)!, lastNote: '\n\nerror: 1 failed' } }} />);
+    expect(host.querySelector('[data-flow-section] .flow-output pre')!.textContent).toBe('error: 1 failed');
+  });
+
+  it('gives a board’s dialog a Flow tab, after Team, where flows are offered, and opens it from the flow line (t-6003)', () => {
+    mount(fixedFlowSource('p', AT), <BoardView board={board} onClose={() => {}} />);
+    const tabs = () => [...document.querySelectorAll('[data-project-tab]')].map((x) => x.getAttribute('data-project-tab'));
+    expect(tabs()).toEqual(['tasks', 'flow', 'workspaces']);
+    act(() => document.querySelector<HTMLButtonElement>('[data-flow-open]')!.click());
+    expect(document.querySelector('[data-project-tab="flow"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(document.querySelector('[data-flow-page]')!.getAttribute('data-flow-page')).toBe('enabled');
+    host.remove(); document.body.innerHTML = '';
+    mount({ ...fixedFlowSource('p', AT), offered: () => false }, <BoardView board={board} onClose={() => {}} />);
+    expect(tabs()).toEqual(['tasks', 'workspaces']);
   });
 
   it('draws the Flow page: the steps with the tasks at each, the tasks in the flow, the parts and the machines', () => {

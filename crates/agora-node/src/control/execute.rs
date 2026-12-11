@@ -565,8 +565,8 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         // ADR-0155 slice 2 (t-2128 S2b): the owner's grant to a project's leader, on the board this node writes (it offers no
         // `team.leader_give.v1` to its hub yet: until then only its own control socket brings one).
         Cmd::TeamGrantSet(_) => super::team::team_command(ctx, cmd),
-        // ADR-0169 (t-6003 S3b-2): the owner's flow on the board this node writes (it offers no `flow.v1` to its hub until its runner
-        // drives flows, S3b-3: until then only its own control socket brings one).
+        // ADR-0169 (t-6003 S3b-2): the owner's flow on the board this node writes, from its own control socket or, through the hub,
+        // from the owner's window (it offers `flow.v1` while its mesh writes teams, S3b-3c).
         Cmd::FlowEnable(_) | Cmd::FlowStop(_) => super::flow::flow_command(ctx, cmd),
         // ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a card on this node's own board. A transfer on the hub's shared board
         // is the hub's (it probes the target's node first, below).

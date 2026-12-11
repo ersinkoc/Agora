@@ -3945,11 +3945,14 @@ carried `HelperStart` names its asker's project as the hub knows it (below). Win
 
 ### Flows (ADR-0169, t-6001)
 
-Schema step, inert: nothing offers `flow.v1` (the board's writer, from the runner, build step 3), `flow.give.v1` or `flow.check.v1` (a
-node under its policy `flow = give | give_and_check`, from build step 4). The hub refuses `FlowEnable` and `FlowStop` from anyone but the
-unscoped owner (`auth.forbidden`); a shared project's is `protocol.capability_missing` `capability` `flow.v1` (the hub runs no flow yet),
-and a node's own board's goes only to a node that offers `flow.v1`. A client's `FlowCheckRun` is never forwarded, whoever sends it: it
-is the writer's own request. The TOML format of a flow is `docs/specs/flows.md`.
+A node offers `flow.v1` while its mesh writes teams (it runs its own board's flows, t-6003 S3b-3c), and `flow.give.v1` and
+`flow.check.v1` as its policy `flow = give | give_and_check` says when it dials (each give and check reads the policy again); the hub
+agrees on all three and publishes them to windows (`NodeSnapshot.capabilities`), which offer a flow on a machine's own board only where
+that machine runs flows. The hub refuses `FlowEnable` and `FlowStop` from anyone but the unscoped owner (`auth.forbidden`); a shared
+project's is `protocol.capability_missing` `capability` `flow.v1` (the hub runs no flow of its own yet, S3d), and a node's own board's
+goes only to a node that agreed on `flow.v1`. A node told everything again (a new link, or team changes dropped) states each kept flow
+as it stands in a `FlowChanged` after the teams. A client's `FlowCheckRun` is never forwarded, whoever sends it: it is the writer's own
+request. The TOML format of a flow is `docs/specs/flows.md`.
 
 - **`FlowStatement`** (flow.proto): the owner's signed statement that enables one flow for one project (decision 5). `project_id`
   (folded, ADR-0115), `name` (the flow's `name`), `flow` (its TOML bytes exactly as signed, at most 64 KiB), `flow_sha256` (32 bytes: the
@@ -4002,8 +4005,8 @@ is the writer's own request. The TOML format of a flow is `docs/specs/flows.md`.
 - **`LocalTaskBoardRow.flow_run`** (12, `TaskFlowRun`, t-6003 S3b-3c): the same for a card of a machine's own board, filled by its node
   for the task a flow has in hand and the review task it made for it; the hub carries it into that card's `TaskSnapshot.flow_run`, and a
   change of the run sends the card again. `state` is `RUNNING` while a give or a check is out, `WAITING` at a step or a `wait`, and
-  `PAUSED` for a run waiting for the owner or a flow stopped, spent or expired. `last_note` is the last edge's note, then the check's
-  output tail when that edge keeps it (redacted by the node), cut to 1 KiB. A row from an older node has none.
+  `PAUSED` for a run waiting for the owner or a flow stopped, spent or expired. `last_note` is the last edge's note, then, after a blank
+  line, the check's output tail when that edge keeps it (redacted by the node), cut to 1 KiB. A row from an older node has none.
 - **Error codes**: `flow.not_enabled`, `flow.budget_spent` (`limit`), `flow.policy_off` (`policy`), `flow.check_refused` (`reason`),
   `flow.check_timeout` (`limit_s`), `flow.stale_version`; `docs/specs/error-codes.md`.
 

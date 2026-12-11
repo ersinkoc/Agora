@@ -1570,4 +1570,35 @@ next = "take"
             None
         );
     }
+
+    /// t-6003 S3b-3c: a hub told everything again learns each kept flow as it stands: enabled with the owner's statement, then stopped
+    /// without it. Between, nothing is said again.
+    #[test]
+    fn a_kept_flow_is_stated_again_when_the_hub_is_told_everything() {
+        let (n, _gives) = giving("flow-restate");
+        let told = n.mesh.board_flows_for_test(false);
+        assert_eq!(told.len(), 1, "the enable, told once");
+        assert!(n.mesh.board_flows_for_test(false).is_empty());
+        let full = n.mesh.board_flows_for_test(true);
+        assert_eq!(full.len(), 1);
+        let enabled = &full[0];
+        assert_eq!(
+            (
+                enabled.project_id.as_str(),
+                enabled.name.as_str(),
+                enabled.state
+            ),
+            (P, "give", FlowState::Enabled as i32)
+        );
+        let statement = enabled.statement.as_ref().expect("the statement in force");
+        assert_eq!(statement.flow_sha256, enabled.flow_sha256);
+        assert_eq!(enabled.team_version, 3);
+        info(&n, stop(&enabled.flow_sha256)).unwrap();
+        let full = n.mesh.board_flows_for_test(true);
+        let stopped: Vec<_> = full
+            .iter()
+            .map(|c| (c.state, c.statement.is_some()))
+            .collect();
+        assert_eq!(stopped, [(FlowState::Stopped as i32, false)]);
+    }
 }

@@ -1225,6 +1225,7 @@ async fn talk_at(
                     self_updates: crate::self_updates::offered_for(link.state_dir.as_deref()),
                     folders: crate::clones::folders_offered_for(link.state_dir.as_deref()),
                     clones: crate::clones::clones_offered_for(link.state_dir.as_deref()),
+                    flow: crate::daemon::flow_policy_for(link.state_dir.as_deref()),
                 },
                 link.state_dir.as_ref().map(|dir| crate::hub_record::Place {
                     dir: dir.clone(),
@@ -1410,6 +1411,29 @@ pub struct PolicyOffers {
     /// ADR-0171: new folders (`files.folder_create`) and clones (`git.clone`) from the Start an agent dialog.
     pub folders: bool,
     pub clones: bool,
+    /// ADR-0169 decision 6 (t-6003 S3b-3c): this machine's `flow` policy as it dials, for the window to show (`flow.give.v1`,
+    /// `flow.check.v1`). Each give and check reads the policy again itself.
+    pub flow: crate::daemon::FlowPolicy,
+}
+
+/// ADR-0169 (t-6003 S3b-3c): the flow words a node offers. `flow.v1` while its mesh writes teams (a flow is kept with its board's
+/// team, and the owner's `FlowEnable` and `FlowStop` for that board come through the hub); `flow.give.v1` and `flow.check.v1` as its
+/// policy lets a flow's gives reach its agents and its checks run here.
+fn flow_capabilities(
+    team_writer: bool,
+    policy: crate::daemon::FlowPolicy,
+) -> impl Iterator<Item = &'static str> {
+    [
+        team_writer.then_some(agora_protocol::handshake::FLOW_V1),
+        policy
+            .gives()
+            .then_some(agora_protocol::handshake::FLOW_GIVE_V1),
+        policy
+            .checks()
+            .then_some(agora_protocol::handshake::FLOW_CHECK_V1),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 impl From<bool> for PolicyOffers {
@@ -1555,6 +1579,10 @@ where
         // ADR-0156 slice 3 (t-3205 S7b): and the leader's `task_transfer` under a grant holding `move_on_quota`.
         capabilities.push(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1);
     }
+    capabilities.extend(flow_capabilities(
+        mesh.as_ref().is_some_and(|mesh| mesh.team_writer()),
+        offers.flow,
+    ));
     // t-3205 S11a: an agent here can be the target of a leader's hand-on on a shared project, which this node checks itself; offered
     // only while its policy lets leaders give at all (the policy the node started with, checked again at each probe and dispatch).
     if mesh
@@ -4124,6 +4152,35 @@ pub fn enroll(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0169 (t-6003 S3b-3c): `flow.v1` only while the mesh writes teams; `flow.give.v1` and `flow.check.v1` as the machine's
+    /// `flow` policy allows, also on a node that writes no board (its agents take a shared project's gives and checks, S3d).
+    #[test]
+    fn a_node_offers_flows_as_its_board_and_its_policy_allow() {
+        use crate::daemon::FlowPolicy::{Give, GiveAndCheck, Off};
+        use agora_protocol::handshake::{FLOW_CHECK_V1, FLOW_GIVE_V1, FLOW_V1};
+        let offered = |writer, policy| flow_capabilities(writer, policy).collect::<Vec<_>>();
+        assert!(offered(false, Off).is_empty());
+        assert_eq!(offered(true, Off), [FLOW_V1]);
+        assert_eq!(offered(true, Give), [FLOW_V1, FLOW_GIVE_V1]);
+        assert_eq!(offered(false, GiveAndCheck), [FLOW_GIVE_V1, FLOW_CHECK_V1]);
+        assert_eq!(
+            offered(true, GiveAndCheck),
+            [FLOW_V1, FLOW_GIVE_V1, FLOW_CHECK_V1]
+        );
+        let dir = std::env::temp_dir().join(format!("agora-flow-offers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(crate::daemon::flow_policy_for(None), Off);
+        assert_eq!(crate::daemon::flow_policy_for(Some(&dir)), Off);
+        std::fs::write(
+            dir.join(crate::daemon::POLICY_FILE),
+            "flow = give_and_check\n",
+        )
+        .unwrap();
+        let read = crate::daemon::flow_policy_for(Some(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(read, GiveAndCheck);
+    }
 
     /// t-3387: with the hub listening on loopback only, one of this machine's own interface addresses on the hub's port is given up
     /// within `LOOPBACK_ATTEMPT`, as a loopback one is (on Windows a refused connection otherwise takes about 2 s). Nothing listens

@@ -16,7 +16,9 @@ each part** (a role slot), **Limits** (the budget). Never "runner", "statement",
 
 The Board place's **Project** group (beside **Team** and **Workspaces**) has a **Flow** row once the board's writer offers `flow.v1`.
 Its line says the flow and its state ("lead-dev-review · running", "· paused", "No flow"). The row opens the **Flow page** in the main
-area, as Team does; a click on the project's row goes back to the columns.
+area, as Team does; a click on the project's row goes back to the columns. A machine's own board (Review on that machine, ADR-0163) is
+not in that list: it opens from **All projects** as its own card, and its dialog has a **Flow** tab after **Team** (t-6003 S3b-3c-3),
+which the board's flow line's **Open** also selects.
 
 ## The board's flow line (frame 1, 3b)
 
@@ -32,7 +34,8 @@ A card in a run has a line under its chips: the step as a short phrase with its 
 after it went back, a small "↶ n" tag. Phrases: **Next for the flow** (in To do, the one its Take picks next), **With the developer** (a Give and the Wait after it;
 the slot's name), **Checking: cargo test** (a check running, in the working colour), **Waiting for your review** / **Waiting for you**
 (an Ask, in the needs-you colour), and **Went back 3 times; the flow stopped for it** (a loop's limit spent). A paused run says
-**Paused**. The whole sentence is in its tooltip and the card's details.
+**Paused**. The whole sentence is in its tooltip and the card's details. A card with no details (a machine's own board) folds its
+**Last note**, and the check's output under it in the same box as the Flow section's, under the run line instead.
 
 ## A card's Flow section (frame 2)
 

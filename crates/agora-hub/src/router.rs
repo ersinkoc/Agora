@@ -1753,6 +1753,33 @@ mod tests {
         assert!(clones_rx.try_recv().is_err());
     }
 
+    /// ADR-0169 (t-6003 S3b-3c): the owner's flow on a machine's own board goes only to a machine that runs its flows (`flow.v1`);
+    /// `flow.give.v1` or `flow.check.v1` alone does not stand in for it.
+    #[test]
+    fn a_flow_goes_only_to_a_node_that_runs_flows() {
+        use agora_protocol::handshake::{FLOW_CHECK_V1, FLOW_GIVE_V1, FLOW_V1};
+        let r = Router::new();
+        let (_runs, mut runs_rx) = r.register_with_capabilities("runs", vec![FLOW_V1.into()]);
+        let (_policy, mut policy_rx) =
+            r.register_with_capabilities("policy", vec![FLOW_GIVE_V1.into(), FLOW_CHECK_V1.into()]);
+        for c in [
+            command_request::Command::FlowEnable(v1::FlowEnable::default()),
+            command_request::Command::FlowStop(v1::FlowStop::default()),
+        ] {
+            let mut request = req("policy");
+            request.command = Some(c.clone());
+            let refused = r.send("policy", request).err().unwrap();
+            assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+            assert!(format!("{refused:?}").contains(FLOW_V1), "{refused:?}");
+            let mut request = req("runs");
+            request.command = Some(c);
+            assert!(r.send("runs", request).is_ok());
+        }
+        assert!(policy_rx.try_recv().is_err());
+        assert!(matches!(runs_rx.try_recv(), Ok(ToNode::Command { .. })));
+        assert!(matches!(runs_rx.try_recv(), Ok(ToNode::Command { .. })));
+    }
+
     /// ADR-0172: a GitHub connect, its plan and its removal go only to a node that offers `github.gh_read.v1`.
     #[test]
     fn a_github_connect_goes_only_to_a_node_that_reads_through_gh() {

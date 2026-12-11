@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A flow on a machine's own board under-counts its tasks taken** (t-6003 S3b-3c-3, 2026-12-11, seen in `scripts/e2e-flow.mjs`). The
+  window counts the cards in a run of the flow (`tasksTaken`), and a run ends at Accept, so after two tasks the flow line and the Flow
+  page say "1 of 10 tasks taken". `FlowChanged` carries no tasks used yet; the count needs the board's own (S3d or a field).
+- **The review task a flow makes waits in Review after its reviewer reports it** (t-6003 Q7(a), 2026-12-11). On a board with Review it
+  waits for the owner like any task, while the flow's `ask` waits on the reviewed task's own Review, so the owner has a second card to
+  accept. Whether a flow's review task should go to Done when reported is a **decision**.
 - **The shared-terminal fixture can exceed its resize-frame budget** (RM-53, [macOS 0.3.67](../reviews/2026-12-11-real-machine-macos.md)).
   Both windows and the shell agreed on the size. In each of two runs, the second round sent three resize frames from one window in three seconds.
   Inspect whether the resize observer sends redundant proposals after the reported size settles.

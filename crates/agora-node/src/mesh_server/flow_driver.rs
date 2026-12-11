@@ -806,9 +806,11 @@ impl MeshServer {
                     );
                 }
                 Err(error) => {
+                    // The code and its parameters (the node's own words, such as `reason`), so the log says which refusal it was.
                     crate::log_line!(
-                        "flow: {project}: check not run ({:?}): the run waits for the owner",
-                        error.code
+                        "flow: {project}: check not run ({:?} {:?}): the run waits for the owner",
+                        error.code,
+                        error.params
                     );
                     run.paused = Some(Pause::Refused);
                 }
@@ -1071,6 +1073,22 @@ impl MeshServer {
             Some(board) => board.mutate(&self.mesh, project, change),
             None => Err(super::board_unavailable(project)),
         }
+    }
+
+    /// The flows the board would tell the hub now (`full`: as when it is told everything again).
+    pub(crate) fn board_flows_for_test(&self, full: bool) -> Vec<v1::FlowChanged> {
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(board) = boards.as_mut() else {
+            return Vec::new();
+        };
+        board
+            .take_public_events(full)
+            .into_iter()
+            .filter_map(|body| match body {
+                agora_protocol::v1::event::Body::FlowChanged(c) => Some(c),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The cards the board would send the hub now (`full`: all of them; else those changed since the last call).

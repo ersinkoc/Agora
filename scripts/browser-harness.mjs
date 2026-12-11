@@ -107,7 +107,8 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
   const proj = join(work, 'proj');
   const env = { ...process.env, ...(hostname ? { HOSTNAME: hostname } : {}), AGORA_HOME: home, AGORA_LANG: 'en', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
   const run = (args) => execFileSync(bin, args, { env }).toString();
-  // `logDir`: the hub's and the first node's output go to <logDir>/{hub,node}.log (appended), for a script that reads them afterwards.
+  // `logDir`: the hub's and the first node's output go to <logDir>/{hub,node}.log (appended), and each `addNode` node's to
+  // <logDir>/node-<id>.log, for a script that reads them afterwards.
   const output = (name) => {
     if (!logDir) return 'ignore';
     const fd = openSync(join(logDir, `${name}.log`), 'a');
@@ -311,7 +312,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       nodeRun(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', enrollment, '--id', id]);
       let child;
       const launch = () => {
-        child = spawn(bin, ['node', 'run', '--project', project, ...extraProjects.flatMap(path => ['--project', path])], { env: nodeEnv, stdio: 'ignore' });
+        child = spawn(bin, ['node', 'run', '--project', project, ...extraProjects.flatMap(path => ['--project', path])], { env: nodeEnv, stdio: output(`node-${id}`) });
         children.push(child);
       };
       launch();

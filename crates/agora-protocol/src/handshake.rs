@@ -140,13 +140,14 @@ pub const HUB_RELEASES_CHECK_V1: &str = "hub.releases.check.v1";
 /// `supervise hub` that puts the previous program back. Named in the schema step; offered by nobody until C3.
 pub const HUB_RESTART_V1: &str = "hub.restart.v1";
 /// ADR-0169 (t-6001): the board's writer (the hub for a shared project, a node's broker for its own) runs flows: it takes `FlowEnable`
-/// and `FlowStop` and states `FlowChanged`. Named in the schema step; offered by nobody until the runner (S3).
+/// and `FlowStop` and states `FlowChanged`. A node offers it while its mesh writes teams (t-6003 S3b-3c); the hub agrees on it and
+/// forwards the owner's commands for that node's board, and offers none of its own until its runner (S3d).
 pub const FLOW_V1: &str = "flow.v1";
-/// ADR-0169 decision 6: the node lets an enabled flow's gives reach its agents (its policy `flow = give` or `give_and_check`). Named in
-/// the schema step; offered by nobody until the node step.
+/// ADR-0169 decision 6: the node lets an enabled flow's gives reach its agents (its policy `flow = give` or `give_and_check`), offered
+/// as that policy says when it dials (t-6003 S3b-3c).
 pub const FLOW_GIVE_V1: &str = "flow.give.v1";
-/// ADR-0169 decision 4: the node runs an enabled flow's checks (`FlowCheckRun`, its policy `flow = give_and_check`). Named in the schema
-/// step; offered by nobody until the node step (S4).
+/// ADR-0169 decision 4: the node runs an enabled flow's checks (`FlowCheckRun`, its policy `flow = give_and_check`), offered as that
+/// policy says when it dials (t-6003 S3b-3c).
 pub const FLOW_CHECK_V1: &str = "flow.check.v1";
 
 /// ADR-0089 decision 5: read the saved earlier structured session.

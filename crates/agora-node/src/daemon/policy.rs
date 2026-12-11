@@ -923,8 +923,9 @@ pub enum LeaderGive {
 }
 
 /// ADR-0169 decision 6: `flow`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FlowPolicy {
+    #[default]
     Off,
     Give,
     GiveAndCheck,
