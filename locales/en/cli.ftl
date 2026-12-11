@@ -343,6 +343,7 @@ doctor-hub-policy-problems = { $detail ->
 doctor-policy-unreadable = This machine’s policy file { $detail } exists but cannot be read, so no agent starts on this machine: a line in it may confine them. Let the user Agora runs as read it (or remove it to use the defaults), then restart the local service ("agora node run").
 doctor-show-secret = The file browser and the review screen show secret files (.env files, private keys, ...) in full to everyone who may look at a project (policy: files.show_secret = true).
 doctor-store-alias = `{ $program }` on your PATH is the Microsoft Store app ({ $detail }). Windows runs it outside the agent's terminal, so the terminal's memory and CPU limits do not reach it or the programs it starts, and ending the terminal may leave them running. PowerShell installed from its MSI package is an ordinary program and stays inside.
+doctor-hub-event-refused = Your Agora could not keep update { $detail } from this machine: it already holds a different one with that number, so it ended the connection. This machine keeps its agents running and its updates waiting, and tries again later, waiting longer each time up to an hour. Restarting the local service tries again at once. If it keeps happening, report it as a bug with this number.
 doctor-agent-broken = { $detail } ({ $from ->
         [built-in] built in
         [registry] from the ACP registry, untested
@@ -1029,6 +1030,7 @@ status-node-link-refused = not connected to { $hub }: nothing is listening at th
 status-node-link-certificate = not connected to { $hub }: the certificate for your Agora is not trusted by this machine ({ $reason })
 status-node-link-hub-refused = not connected to { $hub }: your Agora refused this machine (code { $reason })
 status-node-link-closed = not connected to { $hub }: your Agora ended the connection; the local service is trying again
+status-node-link-event-refused = not connected to { $hub }: your Agora could not keep update { $reason } from this machine, because it already holds a different one with that number. The local service waits up to an hour before it tries again; its agents keep running.
 status-node-link-other = not connected to { $hub }: { $reason }
 status-agents = agents running: { $count }
 status-holder-old = chat agents are resumed, not kept, after a local service restart: this machine's agent keeper is older ({ $count ->

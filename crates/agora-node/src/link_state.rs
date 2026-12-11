@@ -20,15 +20,19 @@ pub const REFUSED: &str = "link.refused";
 pub const CERTIFICATE: &str = "link.certificate";
 pub const HUB_REFUSED: &str = "link.hub_refused";
 pub const CLOSED: &str = "link.closed";
+/// t-6238: the hub refused one of this node's events (it holds another at that number); the parameter is the number. The node holds
+/// off before sending it again.
+pub const EVENT_REFUSED: &str = "link.event_refused";
 pub const OTHER: &str = "link.other";
 
-const KNOWN: [&str; 7] = [
+const KNOWN: [&str; 8] = [
     UNREACHABLE,
     NOT_PERMITTED,
     REFUSED,
     CERTIFICATE,
     HUB_REFUSED,
     CLOSED,
+    EVENT_REFUSED,
     OTHER,
 ];
 

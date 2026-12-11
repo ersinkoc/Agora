@@ -54,9 +54,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
     // ADR-0172 (t-6009 schema step): a node offers it from the node step, under `github.gh_read`; the hub only relays.
     agora_protocol::handshake::GITHUB_GH_READ_V1,
-    // t-6238 (schema step 884259f75): a node offers `events.refused.v1` from its node step; the hub sends `EventRefused` only to one
-    // that does.
-    agora_protocol::handshake::EVENTS_REFUSED_V1,
     // ADR-0019 Amendment D (t-6172 schema step): a node offers `node.restart.v1` from its node step under its policy `node.restart`;
     // the hub offers `hub.restart.plain.v1` to its owner's window from its hub step.
     agora_protocol::handshake::NODE_RESTART_V1,
@@ -78,6 +75,9 @@ const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// `directory.list` was missing once, #378); `the_hub_agrees_on_every_capability_a_node_offers` checks it. A capability added here
 /// that no node offers (only the hub or clients use it) is not covered by that check: give it a test of its own.
 const HUB_CAPABILITIES: &[&str] = &[
+    // t-6238 (the event resend audit's S5): before it ends a node's link over an event it holds another at, the hub says which
+    // (`EventRefused`, frame kind 17) to a node that agreed (`agora_hub::server::node`); to any other it says nothing, as before.
+    agora_protocol::handshake::EVENTS_REFUSED_V1,
     // ADR-0169 (t-6003 S3b-3c): the owner's `FlowEnable` and `FlowStop` for a machine's own board go to a node that runs that board's
     // flows (`flow.v1`, offered while it writes teams), from the unscoped owner only; the hub runs no flow of a shared project yet (its
     // runner is S3d), and answers those `protocol.capability_missing`. `flow.give.v1` and `flow.check.v1` say the machine's `flow`

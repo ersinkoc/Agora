@@ -124,6 +124,10 @@ pub enum ServeError {
     Refused,
     /// Nothing arrived from the peer for its deadline, or a frame could not be sent for as long (see [`NODE_SILENCE`]).
     Silent,
+    /// t-6238: a node's event at `seq` differs from the one the hub holds there ([`SessionError::Divergent`]); the link ends.
+    Divergent {
+        seq: u64,
+    },
 }
 
 impl From<TransportError> for ServeError {
@@ -137,6 +141,7 @@ impl From<SessionError> for ServeError {
         match e {
             SessionError::Protocol(e) => Self::Protocol(e),
             SessionError::Store(e) => Self::Store(e),
+            SessionError::Divergent { seq } => Self::Divergent { seq },
         }
     }
 }

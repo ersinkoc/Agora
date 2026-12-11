@@ -740,6 +740,15 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
             crate::device_trust::shown(&signer, 64),
         ));
     }
+    // t-6238 (the event resend audit's S5): the hub refused one of this machine's events (it holds another at that number), so the
+    // node holds off before sending it again; the detail is the number. Written by the running node, cleared when it starts.
+    if let Some(crate::link_state::LinkState::Down { code, param }) =
+        crate::link_state::LinkState::read(data_dir)
+    {
+        if code == crate::link_state::EVENT_REFUSED {
+            out.push(check("hub-event-refused", Status::Warn, param));
+        }
+    }
 
     out.push(check(
         "skip-permissions",
@@ -2449,6 +2458,30 @@ mod tests {
 
     fn key(n: u8) -> String {
         format!("04{}", format!("{n:02x}").repeat(64))
+    }
+
+    /// t-6238: a refused event (as the running node wrote it for `agora status`) is a warning naming its number; another link state,
+    /// or none, is not.
+    #[test]
+    fn a_refused_event_is_a_warning_naming_its_number() {
+        let checks = |state: Option<crate::link_state::LinkState>| {
+            let d = tmp("event-refused");
+            if let Some(s) = state {
+                s.write(&d);
+            }
+            let p = crate::daemon::read_policy(&d.join(crate::daemon::POLICY_FILE));
+            let out = authority(&d, &p, 1_000);
+            let _ = std::fs::remove_dir_all(&d);
+            out
+        };
+        use crate::link_state::{LinkState, CLOSED, EVENT_REFUSED};
+        let c = checks(Some(LinkState::down(EVENT_REFUSED, "57")));
+        let w = find(&c, "hub-event-refused");
+        assert_eq!(w.len(), 1);
+        assert_eq!((w[0].status, w[0].detail.as_str()), (Status::Warn, "57"));
+        for state in [None, Some(LinkState::Up), Some(LinkState::down(CLOSED, ""))] {
+            assert!(find(&checks(state), "hub-event-refused").is_empty());
+        }
     }
 
     /// white/agent-73 (0.3.52): a hub record refused for an untrusted signer is a warning naming the device; none without one.

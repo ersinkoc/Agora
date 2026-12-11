@@ -27,6 +27,10 @@ pub enum Append {
         from_seq: u64,
         to_seq: u64,
     },
+    /// t-6238 (the event resend audit's S5): the hub holds another event at the producer's `seq`, so this one is not stored. Only
+    /// [`EventStore::append_resent`] gives this, so a node's link can tell the node why it ends; [`EventStore::append`] and
+    /// [`EventStore::append_resync`] give the [`StoreError`] they always gave.
+    Divergent { seq: u64 },
 }
 
 /// One event as stored: opaque payload (an encoded protocol `Event`) plus its coordinates.
@@ -927,11 +931,8 @@ impl SqliteStore {
                     .optional()?;
                 match held {
                     Some(row) if row == payload || held_is_same(&row) => None,
-                    Some(_) => {
-                        return Err(StoreError(format!(
-                            "divergent event at {producer}/{seq}: {error}"
-                        )));
-                    }
+                    // Nothing was written: the transaction is dropped unchanged.
+                    Some(_) => return Ok(Append::Divergent { seq }),
                     None => return Err(error.into()),
                 }
             }
@@ -1695,6 +1696,19 @@ pub fn restore(from: &Path, dest: &Path) -> Result<(), StoreError> {
     std::fs::rename(&tmp, dest).map_err(io)
 }
 
+/// [`Append::Divergent`] as the error every path but a node's resend gives (t-6238).
+fn divergent_as_error(
+    producer: &str,
+    appended: Result<Append, StoreError>,
+) -> Result<Append, StoreError> {
+    match appended {
+        Ok(Append::Divergent { seq }) => {
+            Err(StoreError(format!("divergent event at {producer}/{seq}")))
+        }
+        other => other,
+    }
+}
+
 impl EventStore for SqliteStore {
     fn append(
         &self,
@@ -1703,7 +1717,10 @@ impl EventStore for SqliteStore {
         at_ms: u64,
         payload: &[u8],
     ) -> Result<Append, StoreError> {
-        self.append_inner(producer, seq, at_ms, payload, None, &|_| false)
+        divergent_as_error(
+            producer,
+            self.append_inner(producer, seq, at_ms, payload, None, &|_| false),
+        )
     }
 
     fn append_resync(
@@ -1714,9 +1731,12 @@ impl EventStore for SqliteStore {
         payload: &[u8],
         resync_at_ms: u64,
     ) -> Result<Append, StoreError> {
-        self.append_inner(producer, seq, at_ms, payload, Some(resync_at_ms), &|_| {
-            false
-        })
+        divergent_as_error(
+            producer,
+            self.append_inner(producer, seq, at_ms, payload, Some(resync_at_ms), &|_| {
+                false
+            }),
+        )
     }
 
     fn append_resent(
@@ -2517,6 +2537,43 @@ mod tests {
         drop(s);
         assert!(SqliteStore::open(&path).is_ok());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-6238: another event at a number already held (a stale watermark) is `Divergent` for a node's resend, which its link tells the
+    /// node, and the error it always was on every other path; the log and the watermark are left as they were.
+    #[test]
+    fn a_divergent_resend_is_told_apart_and_other_paths_keep_their_error() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        store.append("n", 1, 0, b"one").unwrap();
+        store.append("n", 2, 0, b"two").unwrap();
+        let stale = || {
+            store
+                .lock()
+                .unwrap()
+                .execute("UPDATE producers SET last_seq = 1 WHERE producer = 'n'", [])
+                .unwrap()
+        };
+        stale();
+        let before = store.events_after(0, 10).unwrap();
+        assert_eq!(
+            store
+                .append_resent("n", 2, 0, b"other", None, &|_| false)
+                .unwrap(),
+            Append::Divergent { seq: 2 }
+        );
+        let error = store.append("n", 2, 0, b"other").unwrap_err();
+        assert!(error.0.contains("divergent event at n/2"), "{error}");
+        let error = store.append_resync("n", 2, 0, b"other", 5).unwrap_err();
+        assert!(error.0.contains("divergent event at n/2"), "{error}");
+        assert_eq!(store.events_after(0, 10).unwrap(), before);
+        assert_eq!(store.acked("n").unwrap(), 1);
+        // The same bytes are the same event: the watermark is repaired.
+        assert_eq!(
+            store
+                .append_resent("n", 2, 0, b"two", None, &|_| false)
+                .unwrap(),
+            Append::Duplicate
+        );
     }
 
     #[test]

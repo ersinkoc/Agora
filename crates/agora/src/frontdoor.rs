@@ -1556,6 +1556,7 @@ pub(crate) fn link_line(
                 (link_state::CERTIFICATE, _) => key!("status-node-link-certificate"),
                 (link_state::HUB_REFUSED, _) => key!("status-node-link-hub-refused"),
                 (link_state::CLOSED, _) => key!("status-node-link-closed"),
+                (link_state::EVENT_REFUSED, _) => key!("status-node-link-event-refused"),
                 _ => key!("status-node-link-other"),
             };
             say.text(key, &args(&param))
@@ -2467,6 +2468,7 @@ mod tests {
             ))),
             Some(Some(LinkState::down_hub_refused("auth.unauthenticated"))),
             Some(Some(LinkState::down(link_state::CLOSED, ""))),
+            Some(Some(LinkState::down(link_state::EVENT_REFUSED, "57"))),
             Some(Some(LinkState::down_transport("something new"))),
         ] {
             let t = line(state.clone(), false).unwrap();

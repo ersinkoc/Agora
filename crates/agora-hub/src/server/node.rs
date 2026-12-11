@@ -77,6 +77,12 @@ where
         }
         // Said in the hub's log: the node sees only a dropped connection (#935: "database is locked" here went unlogged).
         Err(ServeError::Store(e)) => crate::log_line!("node link ended: {node_id} store: {}", e.0),
+        // t-6238: a node that agreed `events.refused.v1` was sent `EventRefused` (in `converse_node`); closed, bounded, so it reads that
+        // frame before the end of the stream.
+        Err(ServeError::Divergent { seq }) => {
+            crate::log_line!("node link ended: {node_id} divergent event at {seq}");
+            let _ = tokio::time::timeout(Duration::from_secs(1), conn.close()).await;
+        }
         _ => {}
     }
     result
@@ -233,6 +239,11 @@ where
         .capabilities
         .iter()
         .any(|c| c == agora_protocol::handshake::GIT_CLONE_V1);
+    // t-6238 (the event resend audit's S5): a node that agreed is told why its link ends over a divergent event.
+    let refusals_agreed = welcome
+        .capabilities
+        .iter()
+        .any(|c| c == agora_protocol::handshake::EVENTS_REFUSED_V1);
     // #957: a connection whose opening the hub cannot record is ended (the node dials again and is recorded then), never kept live
     // while every view shows the machine offline.
     let (registration, commands, generation) =
@@ -292,6 +303,22 @@ where
     // The certificate check can cancel the stream while a write is running. Wait for that event before recording the link closed.
     if events.writing.is_some() {
         let _ = events.settle().await;
+    }
+    // t-6238: the hub holds another event at this number. A node that agreed `events.refused.v1` is told which, with a stable code, so
+    // it shows it and holds off instead of sending it again at once; to one that did not, nothing is sent (it sees the link end).
+    if let (Err(ServeError::Divergent { seq }), true) = (&result, refusals_agreed) {
+        let error = Error::new(ErrorCode::HubEventDivergent)
+            .with("seq", i64::try_from(*seq).unwrap_or(i64::MAX));
+        let refused = v1::EventRefused {
+            seq: *seq,
+            error: Some(error.to_info()),
+        };
+        let _ = put(
+            conn,
+            &frame(STREAM_EVENTS, kinds::EVENT_REFUSED, refused.encode_to_vec()),
+            silence,
+        )
+        .await;
     }
     // However it ended, the router now knows this node is not connected (commands to it fail with `node.offline` at once), unless
     // a newer connection of the node replaced this one: that one is live, and the node is not offline.

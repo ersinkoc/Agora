@@ -342,6 +342,7 @@ doctor-hub-policy-problems = Agora'nın klasöründeki hub-policy.toml dosyasın
 doctor-policy-unreadable = Yerel hizmetin politika dosyası { $detail } var ama okunamıyor, bu yüzden bu makinede hiçbir ajan başlamaz: içindeki bir satır onları kısıtlıyor olabilir. Agora'nın çalıştığı kullanıcının onu okuyabilmesini sağlayın (ya da varsayılanları kullanmak için silin), sonra yerel hizmeti yeniden başlatın ("agora node run").
 doctor-show-secret = Dosya tarayıcısı ve inceleme ekranı, bir projeye bakabilen herkese gizli dosyaları (.env dosyaları, özel anahtarlar, ...) olduğu gibi gösteriyor (politika: files.show_secret = true).
 doctor-store-alias = PATH üzerindeki `{ $program }`, Microsoft Store uygulaması ({ $detail }). Windows onu ajanın terminalinin dışında çalıştırır; bu yüzden terminalin bellek ve CPU sınırları ona ve onun başlattığı programlara ulaşmaz, terminali kapatmak da onları çalışır halde bırakabilir. MSI paketinden kurulan PowerShell sıradan bir programdır ve içeride kalır.
+doctor-hub-event-refused = Agora'nız bu makineden gelen { $detail } numaralı güncellemeyi saklayamadı: o numarayla farklı bir güncelleme zaten var, bu yüzden bağlantıyı kapattı. Bu makine ajanlarını çalıştırmaya, güncellemelerini bekletmeye devam eder ve daha sonra yeniden dener; her seferinde daha uzun, en çok bir saat bekler. Yerel hizmeti yeniden başlatmak hemen yeniden dener. Sorun sürerse bu numarayla bir hata bildirin.
 doctor-agent-unsafe = { $detail }: `{ $program }` Agora tarafından kurulmuş, ancak klasörü ya da dosyası güvenli değil (başka bir kullanıcı değiştirebilir); bu yüzden kullanılmıyor: varsa PATH üzerindeki kullanılır. `agora agent install` ile yeniden kurun ya da kurulum klasörlerini yalnızca size ait yapın.
 doctor-registry-kinds = ACP kayıt defterinden { $detail ->
         [one] 1 ajan
@@ -992,6 +993,7 @@ status-node-link-refused = { $hub } adresine bağlı değil: o adreste dinleyen 
 status-node-link-certificate = { $hub } adresine bağlı değil: Agora'nın sertifikasına bu makine güvenmiyor ({ $reason })
 status-node-link-hub-refused = { $hub } adresine bağlı değil: Agora bu makineyi reddetti (kod { $reason })
 status-node-link-closed = { $hub } adresine bağlı değil: Agora bağlantıyı kapattı; yerel hizmet yeniden deniyor
+status-node-link-event-refused = { $hub } adresine bağlı değil: Agora'nız bu makineden gelen { $reason } numaralı güncellemeyi saklayamadı, çünkü o numarayla farklı bir güncelleme zaten var. Yerel hizmet yeniden denemeden önce en çok bir saat bekler; ajanları çalışmaya devam eder.
 status-node-link-other = { $hub } adresine bağlı değil: { $reason }
 status-agents = çalışan ajan: { $count }
 status-holder-old = sohbet ajanları node yeniden başlayınca sürdürülür, çalışır halde tutulmaz: bu makinenin ajan koruyucusu daha eski ({ $count ->

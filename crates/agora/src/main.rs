@@ -986,6 +986,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
             key!("doctor-confined-namespaces-node-replaced")
         }
         ("store-alias", _) => key!("doctor-store-alias"),
+        ("hub-event-refused", _) => key!("doctor-hub-event-refused"),
         ("sockets-pipes-ignored", _) => key!("doctor-sockets-pipes-ignored"),
         ("sockets-abstract", _) => key!("doctor-sockets-abstract"),
         ("sockets-none", _) => key!("doctor-sockets-none"),

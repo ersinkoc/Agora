@@ -41,6 +41,11 @@ pub enum SessionError {
     /// The peer broke the protocol; send this error and close.
     Protocol(Error),
     Store(StoreError),
+    /// t-6238 (the event resend audit's S5): the hub holds another event at this node's `seq`, so nothing was stored and the link
+    /// ends; a node that agreed `events.refused.v1` is told so first (`EventRefused`).
+    Divergent {
+        seq: u64,
+    },
 }
 
 impl From<Error> for SessionError {
@@ -290,6 +295,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
                 Ingest::Duplicate { acked }
             }
             Append::Gap { expected } => Ingest::Gap { expected },
+            Append::Divergent { seq } => return Err(SessionError::Divergent { seq }),
         };
         if ignored_board
             && matches!(ingest, Ingest::Applied { .. } | Ingest::Resynced { .. })
@@ -545,6 +551,7 @@ pub(crate) mod tests {
         match e {
             SessionError::Protocol(e) => e.code,
             SessionError::Store(e) => panic!("{e}"),
+            SessionError::Divergent { seq } => panic!("divergent at {seq}"),
         }
     }
 
@@ -863,10 +870,10 @@ pub(crate) mod tests {
         let before = store.events_after(0, 10).unwrap();
         let mut changed = Event::decode(event("n", 2).as_slice()).unwrap();
         changed.at_ms += 1;
-        let Err(SessionError::Store(error)) = session.event(&changed.encode_to_vec()) else {
-            panic!("the conflicting event must be refused");
+        let Err(SessionError::Divergent { seq: 2 }) = session.event(&changed.encode_to_vec())
+        else {
+            panic!("the conflicting event must be refused as divergent at its number");
         };
-        assert!(error.0.contains("divergent event at n/2"));
         assert_eq!(store.events_after(0, 10).unwrap(), before);
         assert_eq!(store.acked("n").unwrap(), 1);
     }
@@ -1564,10 +1571,10 @@ pub(crate) mod tests {
                 .execute("UPDATE producers SET last_seq = 1 WHERE producer = 'n'", [])
                 .unwrap();
             let before = store.events_after(0, 10).unwrap();
-            let Err(SessionError::Store(error)) = ready(&store, &sup, "n").event(&resent) else {
+            let Err(SessionError::Divergent { seq: 2 }) = ready(&store, &sup, "n").event(&resent)
+            else {
                 panic!("another reading at a stored number must be refused");
             };
-            assert!(error.0.contains("divergent event at n/2"), "{error:?}");
             assert_eq!(store.events_after(0, 10).unwrap(), before);
             assert_eq!(store.acked("n").unwrap(), 1);
         }

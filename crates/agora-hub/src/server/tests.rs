@@ -1869,6 +1869,73 @@ mod event_writer_tests {
         );
     }
 
+    /// t-6238 (the event resend audit's S5): an event at a number the hub holds another event at ends the link. A node that agreed
+    /// `events.refused.v1` is told so first, with the number and a stable code; one that did not sees only the end, as before.
+    /// Nothing is stored. (The watermark is put back by hand: no path on main reaches a divergence, the audit's R0.)
+    #[tokio::test]
+    async fn a_divergent_event_ends_the_link_and_only_a_node_that_agreed_is_told_which() {
+        for agreed in [true, false] {
+            let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+            let (mut node, link) = connect(&hub, "n").await;
+            send_alone(&mut node, &hub, 1).await;
+            send_alone(&mut node, &hub, 2).await;
+            drop(node);
+            let _ = link.await;
+            hub.store()
+                .lock()
+                .unwrap()
+                .execute("UPDATE producers SET last_seq = 1 WHERE producer = 'n'", [])
+                .unwrap();
+            // The node's own events (the hub records each link's opening and end beside them).
+            let nodes = |hub: &Hub| {
+                let all = hub.store().events_after(0, 100).unwrap();
+                all.into_iter()
+                    .filter(|e| e.producer == "n")
+                    .collect::<Vec<_>>()
+            };
+            let before = nodes(&hub);
+
+            let caps: &[&str] = if agreed {
+                &[agora_protocol::handshake::EVENTS_REFUSED_V1]
+            } else {
+                &[]
+            };
+            let (mut node, link) = open_link(&hub, "n", caps).await;
+            let mut other = v1::Event::decode(online("n", 2).as_slice()).unwrap();
+            other.at_ms += 1;
+            node.send(&frame(STREAM_EVENTS, kinds::EVENT, other.encode_to_vec()))
+                .await
+                .unwrap();
+            let mut refused = Vec::new();
+            while let Ok(Ok(Some(f))) =
+                tokio::time::timeout(Duration::from_secs(2), node.recv()).await
+            {
+                if (f.stream_id, f.kind) == (STREAM_EVENTS, kinds::EVENT_REFUSED) {
+                    refused.push(v1::EventRefused::decode(f.payload.as_slice()).unwrap());
+                }
+            }
+            assert!(matches!(
+                link.await.unwrap(),
+                Err(ServeError::Divergent { seq: 2 })
+            ));
+            if agreed {
+                let [r] = refused.as_slice() else {
+                    panic!("one EventRefused: {refused:?}");
+                };
+                assert_eq!(r.seq, 2);
+                let error = r.error.as_ref().unwrap();
+                assert_eq!(error.code, "hub.event_divergent");
+                assert_eq!(
+                    error.params["seq"].value,
+                    Some(v1::param_value::Value::Int(2))
+                );
+            } else {
+                assert!(refused.is_empty(), "{refused:?}");
+            }
+            assert_eq!(nodes(&hub), before);
+        }
+    }
+
     /// One event a batch: sent, then waited for until stored (so the next comes in a batch of its own).
     async fn send_alone(node: &mut Conn<DuplexStream>, hub: &Hub, seq: u64) -> u64 {
         node.send(&frame(STREAM_EVENTS, kinds::EVENT, online("n", seq)))

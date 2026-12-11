@@ -13,7 +13,8 @@ use agora_protocol::frame::{
     kinds, FIRST_DYNAMIC_STREAM, STREAM_CLOSE, STREAM_COMMANDS, STREAM_CONTROL, STREAM_EVENTS,
 };
 use agora_protocol::v1::{
-    command_request, command_response, CommandRequest, CommandResponse, EventAck, ResumeOk, Welcome,
+    command_request, command_response, CommandRequest, CommandResponse, EventAck, EventRefused,
+    ResumeOk, Welcome,
 };
 use agora_protocol::ws::{self, Conn, TransportError};
 use agora_protocol::{Error, ErrorCode, Frame};
@@ -123,6 +124,9 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0100 Amendment A (t-4606): a screen a client asks for on a terminal it watches (frame kind 5), queued behind what that
     // subscription holds. A hub copies the frame only to a node whose link agreed; this node ignores it on any other stream.
     agora_protocol::handshake::TERMINAL_REPAINT_V1,
+    // t-6238 (the event resend audit's S5): the hub says which event it refused (`EventRefused`, frame kind 17) before it ends the link
+    // over it; the node shows it (`agora status`, `agora doctor`) and holds off before sending it again ([`event_refused_wait`]).
+    agora_protocol::handshake::EVENTS_REFUSED_V1,
 ];
 
 /// #915: the longest a mesh post or board call waits for the hub's answer on one connection before its sender is told `node.timeout`.
@@ -171,6 +175,19 @@ pub fn redial_wait(attempt: u32, away: Duration, jitter: u8) -> Duration {
     };
     let base = REDIAL_MIN.saturating_mul(1u32 << attempt.min(16)).min(cap);
     base.saturating_sub(base * u32::from(jitter) / (5 * 255))
+}
+
+/// t-6238: the first wait after the hub refused one of this node's events (`EventRefused`): sending it again at once would only be
+/// refused again, so the node holds off, keeping its agents and its buffer as when the hub is away.
+pub const EVENT_REFUSED_FIRST: Duration = Duration::from_secs(10 * 60);
+/// The longest such wait: each refusal in a row doubles it up to this. A restart of the node starts over (it is in memory only).
+pub const EVENT_REFUSED_MAX: Duration = Duration::from_secs(60 * 60);
+
+/// How long to hold off after `refusals` (0-based) refusals in a row of one of this node's events (t-6238).
+pub fn event_refused_wait(refusals: u32) -> Duration {
+    EVENT_REFUSED_FIRST
+        .saturating_mul(1u32 << refusals.min(16))
+        .min(EVENT_REFUSED_MAX)
 }
 
 /// Where the node is in its redial schedule: failed attempts since the last healthy connection, and when that one was lost.
@@ -974,6 +991,11 @@ pub enum LinkError {
     Suspended,
     /// The hub answered with this error code (for enrollment: a wrong, expired or used code is `auth.unauthenticated`).
     Refused(String),
+    /// t-6238: the hub holds another event at this node's `seq` and refused this one (`EventRefused`, `hub.event_divergent`), then
+    /// ended the link. The node holds off ([`event_refused_wait`]) instead of sending it again at once.
+    EventRefused {
+        seq: u64,
+    },
 }
 
 impl LinkError {
@@ -983,6 +1005,9 @@ impl LinkError {
         match self {
             Self::Transport(t) | Self::Bad(t) => LinkState::down_transport(t),
             Self::Refused(c) => LinkState::down_hub_refused(c),
+            Self::EventRefused { seq } => {
+                LinkState::down(crate::link_state::EVENT_REFUSED, &seq.to_string())
+            }
             Self::Closed | Self::Silent | Self::Suspended => LinkState::down(CLOSED, ""),
             Self::Uplink(e) => LinkState::down(OTHER, &format!("{e:?}")),
         }
@@ -2034,6 +2059,12 @@ where
                     if let Ok(a) = EventAck::decode(f.payload.as_slice()) {
                         up.on_ack(a.up_to_seq)?;
                     }
+                }
+                // t-6238: the hub holds another event at this number and ends the link after this frame; the node keeps the event in
+                // its buffer and holds off (a garbled frame still counts as a refusal, of an unknown number).
+                (STREAM_EVENTS, kinds::EVENT_REFUSED) => {
+                    let seq = EventRefused::decode(f.payload.as_slice()).map_or(0, |r| r.seq);
+                    return Err(LinkError::EventRefused { seq });
                 }
                 // A command the hub routes to this node: run it locally, answer when it is done.
                 (STREAM_COMMANDS, 0) => {
@@ -3694,6 +3725,9 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                 };
                 rt.block_on(async {
                     let mut redial = Redial::default();
+                    // t-6238: the hub's refusals of one of this node's events in a row (`EventRefused`); a link the hub took and ended
+                    // otherwise starts it over, a dial that failed does not.
+                    let mut refusals = 0u32;
                     let mut last = String::new();
                     let note = |s: crate::link_state::LinkState| {
                         if let Some(d) = &link.state_dir {
@@ -3865,8 +3899,19 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                         }
                         let mut jitter = [0u8];
                         let _ = getrandom::getrandom(&mut jitter);
-                        let wait =
-                            redial.next(healthy || r.is_ok(), std::time::Instant::now(), jitter[0]);
+                        let wait = if matches!(r, Err(LinkError::EventRefused { .. })) {
+                            // t-6238: sending the same event again at once would be refused again; the hub is fine, so the schedule
+                            // for an absent hub starts over after the hold-off.
+                            redial = Redial::default();
+                            let wait = event_refused_wait(refusals);
+                            refusals = refusals.saturating_add(1);
+                            wait
+                        } else {
+                            if accepted.load(Ordering::Acquire) {
+                                refusals = 0;
+                            }
+                            redial.next(healthy || r.is_ok(), std::time::Instant::now(), jitter[0])
+                        };
                         // In short steps, so a node that is stopping does not wait out the whole schedule.
                         let until = tokio::time::Instant::now() + wait;
                         while !stop.load(Ordering::Acquire) {
@@ -4891,6 +4936,8 @@ mod tests {
         Answers,
         /// Keeps the connection open and never sends or reads anything again: a frozen hub, a sleeping laptop, a dead NAT entry.
         Stalls,
+        /// t-6238: says it refused this event of the node's (`EventRefused`, frame kind 17), then ends the connection.
+        RefusesEvent(u64),
     }
 
     const FAST: Liveness = Liveness {
@@ -4971,6 +5018,23 @@ mod tests {
                     Hub::Stalls => {
                         tokio::time::sleep(Duration::from_secs(60)).await;
                         drop(c);
+                    }
+                    Hub::RefusesEvent(seq) => {
+                        let refused = EventRefused {
+                            seq,
+                            error: Some(agora_protocol::v1::ErrorInfo {
+                                code: "hub.event_divergent".into(),
+                                ..Default::default()
+                            }),
+                        };
+                        let _ = c
+                            .send(&frame(
+                                STREAM_EVENTS,
+                                kinds::EVENT_REFUSED,
+                                refused.encode_to_vec(),
+                            ))
+                            .await;
+                        let _ = c.close().await;
                     }
                     Hub::Releases(r) => {
                         let (manifest, sig, program) = (&r.0, &r.1, &r.2);
@@ -5099,6 +5163,51 @@ mod tests {
         drop(sink);
         let _ = std::fs::remove_dir_all(&dir);
         got
+    }
+
+    /// t-6238 (the event resend audit's S5): a hub that refused one of the node's events says which before it ends the link; the
+    /// node ends the conversation with that number, not as a dropped connection, and holds off before it dials again.
+    #[test]
+    fn a_hub_that_refuses_an_event_ends_the_link_saying_which_and_the_node_holds_off() {
+        let (r, took) = talk("refuses", Hub::RefusesEvent(57), Duration::from_secs(10));
+        assert!(
+            matches!(r, Err(LinkError::EventRefused { seq: 57 })),
+            "{r:?}"
+        );
+        assert!(took < Duration::from_secs(5), "{took:?}");
+        let Err(e) = r else { unreachable!() };
+        assert_eq!(
+            e.link_state(),
+            crate::link_state::LinkState::down(crate::link_state::EVENT_REFUSED, "57")
+        );
+        // Ten minutes, then doubling in a row up to an hour; the hub is not dialled again at once.
+        let minutes = |n| event_refused_wait(n).as_secs() / 60;
+        assert_eq!([0, 1, 2, 3, 40].map(minutes), [10, 20, 40, 60, 60]);
+    }
+
+    /// t-6238: what `agora status` and `agora doctor` read back after a refusal: its code and the event's number.
+    #[test]
+    fn a_refused_event_is_written_where_status_and_doctor_read_it() {
+        struct Gone(std::path::PathBuf);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir =
+            Gone(std::env::temp_dir().join(format!("agora-link-refused-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&dir.0);
+        std::fs::create_dir_all(&dir.0).unwrap();
+        LinkError::EventRefused { seq: 9 }
+            .link_state()
+            .write(&dir.0);
+        assert_eq!(
+            crate::link_state::LinkState::read(&dir.0),
+            Some(crate::link_state::LinkState::down(
+                crate::link_state::EVENT_REFUSED,
+                "9"
+            ))
+        );
     }
 
     #[test]
