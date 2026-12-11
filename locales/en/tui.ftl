@@ -23,6 +23,7 @@ tui-asks-start-remote = { $agent } ({ $agent_kind }) on another machine, { $orig
     } (depth { $depth }). Its first prompt:
 tui-start-remote-once = Answering here allows this one start. To let it start more without asking, answer from the window.
 tui-started-by = started by { $agent }
+tui-started-by-on = started by { $agent } on { $machine }
 tui-blocked = { $agent } is waiting for you
 tui-machines = Machines
 tui-online = online

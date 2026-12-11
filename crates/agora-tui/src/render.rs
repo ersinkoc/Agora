@@ -157,6 +157,41 @@ fn local(id: &str) -> &str {
     id.split_once('/').map_or(id, |(_, rest)| rest)
 }
 
+/// The hub-wide id of the agent that started `a`: on its own machine (ADR-0057, `parent_agent_id`), else on another machine, as the
+/// hub carried the start (ADR-0119, ADR-0170: `parent_node_id` and `parent_node_agent_id`). `None` for an agent a person started.
+pub(crate) fn parent_key(a: &AgentSnapshot) -> Option<String> {
+    if !a.parent_agent_id.is_empty() {
+        return Some(a.parent_agent_id.clone());
+    }
+    (!a.parent_node_id.is_empty() && !a.parent_node_agent_id.is_empty())
+        .then(|| format!("{}/{}", a.parent_node_id, a.parent_node_agent_id))
+}
+
+/// "started by <agent>" for an agent another agent started, with the machine when that agent runs on another one (its name as the
+/// machine reports it, else its id). The asking run is not part of an agent's snapshot: it is the owner's, in the log alone.
+pub(crate) fn started_by(a: &AgentSnapshot, s: &Snapshot, t: Text<'_>) -> Option<String> {
+    if !a.parent_agent_id.is_empty() {
+        return Some(t(
+            key!("tui-started-by"),
+            &[("agent", Arg::Str(visible(local(&a.parent_agent_id))))],
+        ));
+    }
+    let parent = parent_key(a)?;
+    let machine = s
+        .nodes
+        .iter()
+        .find(|n| n.node_id == a.parent_node_id)
+        .filter(|n| !n.hostname.is_empty())
+        .map_or(a.parent_node_id.as_str(), |n| n.hostname.as_str());
+    Some(t(
+        key!("tui-started-by-on"),
+        &[
+            ("agent", Arg::Str(visible(local(&parent)))),
+            ("machine", Arg::Str(visible(machine))),
+        ],
+    ))
+}
+
 /// One screen of lines for a snapshot. `color` off spells states out with a marker and no escape sequences (NO_COLOR).
 /// `selected` is the agent the keyboard points at (Enter opens its terminal); `keys` says the console takes answers from the keyboard (a hint line appears while something waits); `notice` is the last
 /// thing the user did, shown at the bottom; `cost_micro_usd` is the hub's estimate of what the agents cost (0 when unknown);
@@ -318,17 +353,7 @@ pub fn render(
             let word = state_text(st, t);
             // A helper sits under the agent that started it (ADR-0057) and says so.
             let indent = "  ".repeat(depth);
-            let by = if a.parent_agent_id.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "  {}",
-                    t(
-                        key!("tui-started-by"),
-                        &[("agent", Arg::Str(visible(local(&a.parent_agent_id))))],
-                    )
-                )
-            };
+            let by = started_by(a, s, t).map_or_else(String::new, |by| format!("  {by}"));
             // ADR-0060: stopped with its machine; the keys that bring it back.
             let by = if a.interrupted && !a.running {
                 format!("{by}  · {}", interrupted_text(a, t))
@@ -565,12 +590,15 @@ pub(crate) fn helper_order<'a>(agents: &[&'a AgentSnapshot]) -> Vec<(&'a AgentSn
             return;
         }
         out.push((a, depth));
-        for c in agents.iter().filter(|c| c.parent_agent_id == a.agent_id) {
+        for c in agents
+            .iter()
+            .filter(|c| parent_key(c).as_deref() == Some(a.agent_id.as_str()))
+        {
             add(c, depth + 1, agents, out);
         }
     }
     for a in agents {
-        if a.parent_agent_id.is_empty() || !present(&a.parent_agent_id) {
+        if parent_key(a).is_none_or(|p| !present(&p)) {
             add(a, 0, agents, &mut out);
         }
     }
@@ -1966,6 +1994,46 @@ mod tests {
         assert!(
             lines[parent + 1].contains("agent-3")
                 && lines[parent + 1].contains("tui-started-by[agent=agent-1]"),
+            "{lines:?}"
+        );
+    }
+
+    /// ADR-0119, ADR-0170 (t-5861): an agent started from another machine says who started it and on which machine (its name as the
+    /// machine reports it, else its id), and sits under that agent when it is listed.
+    #[test]
+    fn an_agent_started_from_another_machine_says_by_whom_and_where() {
+        let mut snap = snapshot();
+        snap.agents.insert(
+            0,
+            AgentSnapshot {
+                agent_id: "mac/agent-9".into(),
+                node_id: "mac".into(),
+                project_id: "web".into(),
+                kind: "codex".into(),
+                running: true,
+                parent_node_id: "laptop".into(),
+                parent_node_agent_id: "agent-1".into(),
+                ..Default::default()
+            },
+        );
+        let lines = render(&snap, false, false, "", "", 0, 0, &t);
+        let parent = lines
+            .iter()
+            .position(|l| l.contains("agent-1  codex"))
+            .expect("parent row");
+        assert!(
+            lines[parent + 1].contains("agent-9")
+                && lines[parent + 1].contains("tui-started-by-on[agent=agent-1,machine="),
+            "{lines:?}"
+        );
+        // Its asker gone from the list: still said, at the top level.
+        snap.agents.retain(|a| a.agent_id != "laptop/agent-1");
+        let lines = render(&snap, false, false, "", "", 0, 0, &t);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("agent-9")
+                    && l.contains("tui-started-by-on[agent=agent-1,machine=")),
             "{lines:?}"
         );
     }

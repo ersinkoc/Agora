@@ -783,11 +783,8 @@ fn details(
                     t,
                 ));
             }
-            if !a.parent_agent_id.is_empty() {
-                lines.push(t(
-                    key!("tui-started-by"),
-                    &[("agent", Arg::Str(local(&a.parent_agent_id).to_string()))],
-                ));
+            if let Some(by) = crate::render::started_by(a, s, t) {
+                lines.push(by);
             }
             if a.interrupted && !a.running {
                 lines.push(crate::render::interrupted_text(a, t));
@@ -948,17 +945,8 @@ pub fn frame(v: &View<'_>, t: Text<'_>) -> String {
         (Some(_), _) => format!(" {}", t(key!("tui-attention"), &[])),
         (None, Some(a)) => {
             let st = state_of(a);
-            let by = if a.parent_agent_id.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "  · {}",
-                    t(
-                        key!("tui-started-by"),
-                        &[("agent", Arg::Str(local(&a.parent_agent_id).to_string()))]
-                    )
-                )
-            };
+            let by = crate::render::started_by(a, s, t)
+                .map_or_else(String::new, |by| format!("  · {by}"));
             let by = if a.interrupted && !a.running {
                 format!("{by}  · {}", crate::render::interrupted_text(a, t))
             } else {

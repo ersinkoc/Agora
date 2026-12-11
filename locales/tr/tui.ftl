@@ -26,6 +26,7 @@ tui-asks-start-remote = Başka bir makinedeki ({ $origin }) { $agent } ({ $agent
     } { $kind } başlatmak istiyor (derinlik { $depth }). İlk istemi:
 tui-start-remote-once = Burada verilen yanıt yalnızca bu başlatmaya izin verir. Sormadan daha fazlasını başlatabilmesi için pencereden yanıtlayın.
 tui-started-by = { $agent } tarafından başlatıldı
+tui-started-by-on = { $machine } üzerinde { $agent } tarafından başlatıldı
 tui-blocked = { $agent } sizi bekliyor
 tui-machines = Makineler
 tui-online = çevrimiçi
