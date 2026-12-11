@@ -1496,6 +1496,13 @@ impl MeshServer {
         kept
     }
 
+    /// t-6321: whether this node knows `project` to be shared with its hub (a board call's answer, or a promoted board), the only
+    /// projects whose missing leader is worth a `skipped reason=no_leader`: a project of this machine alone with no team has no leader
+    /// by design (ADR-0167 Amendment A: an owner who runs no team sees no change).
+    pub fn known_shared(&self, project: &str) -> bool {
+        self.shares.is_promoted(project) || matches!(self.shares.get(project), Some((true, _)))
+    }
+
     /// ADR-0167 Amendment A: of `agent`'s unread items addressed to it, those its project's leader `(node, agent)` sent (an agent of
     /// this node writes as `agent`, one carried by the hub as `node/agent`; the node is the provenance's either way).
     pub fn unread_from_leader(

@@ -842,7 +842,9 @@ pub(super) fn look_for_notices(
             let leaders = mesh.leaders_of(&asked);
             for (&i, leader) in only_line.iter().zip(leaders) {
                 if let Some((_, Some(u))) = facts.get_mut(i) {
-                    if leader.is_none() && u.direct > 0 {
+                    // t-6321: said only for a project shared with the hub, whose leader this node should know; a project of this
+                    // machine alone with no team has none by design, and stays silent (ADR-0167 Amendment A).
+                    if leader.is_none() && u.direct > 0 && mesh.known_shared(&running[i].project) {
                         no_leader[i] = Some((u.direct, u.direct_newest));
                     }
                     let (direct, newest, oldest) = leader
