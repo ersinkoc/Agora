@@ -7,6 +7,8 @@ import { BoardFlowLine, FlowRunLine, TaskFlowSection, splitNote } from './FlowBo
 import { FlowPage } from './FlowPage';
 import { DEMO_FLOW_SHA, demoFlowRuns, fixedFlowSource } from './flowDemo';
 import { FlowContext, type FlowSource } from './flowSource';
+import { blockedByFlow } from './flow';
+import { BoardColumns } from '../components/BoardView';
 
 const AT = new Date(2026, 11, 11, 14, 0).getTime();
 const runs = demoFlowRuns();
@@ -65,6 +67,38 @@ describe('a flow on the board (t-6005)', () => {
     host.remove();
     mount(fixedFlowSource('p', AT, { ...known, known: 'state', state: 'budget_spent' }), <BoardFlowLine flowKey="p" tasks={[]} onOpen={() => {}} />);
     expect(host.textContent).toContain('It took all its tasks.');
+  });
+
+  it('says a card the flow set aside as Blocked by the flow, on the card and in its details (t-6005)', () => {
+    const fields = { releaseReason: 'blocked', releasedBy: 'flow' };
+    const setAside: BoardModel = { ...board, tasks: [
+      { id: 'p/t4', taskId: 't4', title: 'Set aside', status: 'open', owner: '', fields },
+      { id: 'p/t5', taskId: 't5', title: 'Given back', status: 'open', owner: '', fields: { releaseReason: 'blocked', releasedBy: 'agent-3' } },
+    ] };
+    expect(blockedByFlow(setAside.tasks[0]!)).toBe(true);
+    expect(blockedByFlow({ ...setAside.tasks[0]!, status: 'claimed' })).toBe(false);
+    expect(blockedByFlow(setAside.tasks[1]!)).toBe(false);
+    mount(fixedFlowSource('p', AT), <BoardColumns board={setAside} />);
+    const card = (id: string) => host.querySelector(`[data-task-id="${id}"]`)!;
+    expect(card('p/t4').querySelector('[data-flow-blocked]')?.textContent).toBe('Blocked by the flow');
+    expect(card('p/t4').textContent).not.toContain('Returned');
+    expect(card('p/t5').querySelector('[data-flow-blocked]')).toBeNull();
+    expect(card('p/t5').textContent).toContain('Returned · blocked');
+    host.remove();
+    // No run this window knows: it says which step it does not know.
+    mount(fixedFlowSource('p', AT), <TaskFlowSection flowKey="p" task={setAside.tasks[0]!} />);
+    expect(host.querySelector('[data-flow-section="blocked"]')?.textContent).toContain('This window does not know at which step yet.');
+    host.remove();
+    // A run the flow blocked ended on the step that blocked it.
+    const ended = { ...setAside.tasks[0]!, flowRun: { ...runs.get(1)!, state: 'ended' as const } };
+    mount(fixedFlowSource('p', AT), <TaskFlowSection flowKey="p" task={ended} />);
+    expect(host.textContent).toContain('The flow set it aside as Blocked.');
+    expect(host.textContent).toContain('Set aside at');
+    expect(host.querySelector('[data-flow-stop]')).toBeNull();
+    host.remove();
+    mount(fixedFlowSource('p', AT), <TaskFlowSection flowKey="p" task={{ ...ended, flowRun: runs.get(1)! }} />);
+    expect(host.textContent).not.toContain('Set aside at');
+    expect(host.querySelector('[data-flow-stop]')).not.toBeNull();
   });
 
   it('gives a card its run line, with the went-back count and the whole sentence on hover', () => {

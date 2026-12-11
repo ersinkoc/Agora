@@ -26,6 +26,7 @@ import { rolesByAgent, teamBoard, teamKey, type AgentRoleV, type TeamRoleName } 
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 import { BoardFlowLine, FlowRunLine } from '../flows/FlowBoard';
+import { blockedByFlow } from '../flows/flow';
 import { flowKey as flowKeyOf } from '../flows/flowSource';
 import { hubNow } from '../net/hubClock';
 import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi } from '../net/boardEdit';
@@ -175,6 +176,8 @@ function Card({ task, at, projectId, writer, flowKey, frozen, give, review, colu
   const card = useRef<HTMLLIElement>(null);
   const actionsId = useId();
   const title = visible(task.title).trim() || t('board-task-untitled');
+  // t-6005: a card the flow set aside on a machine's own board, which has no Blocked column for it: the chip says it, not "Returned".
+  const flowBlocked = blockedByFlow(task);
   // t-3729: the card's right-click menu: what its buttons do, its agent's view, and its id to copy. Each is also on the card or in the
   // details. t-3918: "Move to" lists the columns this card can go to with an action the person already has (ADR-0148: a move keeps its
   // meaning, only an agent claims and only a person accepts), each behind the same check and question as that action's button:
@@ -217,6 +220,7 @@ function Card({ task, at, projectId, writer, flowKey, frozen, give, review, colu
       <TaskChips task={task} colours={colours} />
       {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} />}
       <div className="flex flex-wrap gap-1 empty:hidden">
+        {flowBlocked && <Tag><span className="inline-flex items-center gap-1" data-flow-blocked=""><Icon name="flow" className="size-3" />{t('flow-blocked-chip', { column: t('board-col-blocked') })}</span></Tag>}
         {!!task.fields?.priority && <Tag>{t(priorityKey(task.fields.priority))}</Tag>}
         {(task.fields?.labels ?? []).map(label => <Tag key={label}><bdi>{visible(label)}</bdi></Tag>)}
         {stale && <Tag><span className="text-risk">{t('board-task-stale')}</span></Tag>}
@@ -226,7 +230,7 @@ function Card({ task, at, projectId, writer, flowKey, frozen, give, review, colu
       {task.status === 'review' && task.review?.byPerson && <span className="text-caption text-muted">{t('board-card-sent-to-review-by-person')}</span>}
       {task.status === 'done' && !task.owner && !task.ownerId && !task.ownerHidden && !!task.taskId && !task.taskId.startsWith('local:') && task.review?.state !== 'accepted'
         && <span className="text-caption text-muted">{t('board-card-marked-done-by-person')}</span>}
-      {task.fields?.releaseReason && <p dir="auto" className="m-0 line-clamp-2 border-s-2 border-line ps-2 text-caption text-muted wrap-anywhere"
+      {task.fields?.releaseReason && !flowBlocked && <p dir="auto" className="m-0 line-clamp-2 border-s-2 border-line ps-2 text-caption text-muted wrap-anywhere"
         title={visible(task.fields.releaseReason)}>{t('board-task-release-reason', { text: visible(task.fields.releaseReason) })}</p>}
       {task.waitsOnArchived ? <span className="text-caption text-muted">{t('board-card-waits-on-archived')}</span>
         : task.status === 'open' && task.fields?.waits && <span className="text-caption text-muted">{t('board-card-waits')}</span>}

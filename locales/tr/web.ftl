@@ -4839,6 +4839,11 @@ flow-stop-task-title = Akış bu görev için durdurulsun mu?
 flow-stop-task-body-held = “{ $title }” { $agent } ajanında kalır. Akış diğer görevlerle sürer.
 flow-stop-task-body = “{ $title }” akıştan çıkar. Akış diğer görevlerle sürer.
 flow-stop-failed = Akış durdurulamadı. Yeniden dene.
+# { $column }: panonun bekleyen görevler sütunu (board-col-blocked).
+flow-blocked-chip = Akış: { $column }
+flow-section-blocked-line = Akış onu { $column } olarak kenara koydu.
+flow-section-blocked-at = Kenara koyduğu adım
+flow-section-blocked-unknown = Akış onu kenara koydu. Bu pencere hangi adımda olduğunu henüz bilmiyor.
 flow-section-title = Akış
 flow-section-flow = Akış
 flow-section-step = Adım

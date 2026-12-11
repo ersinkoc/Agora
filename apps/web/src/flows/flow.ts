@@ -162,3 +162,12 @@ export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: re
     default: return { text: t('flow-run-moving'), tone: 'plain', icon: step.kind, title };
   }
 }
+
+/** ADR-0169 (t-6003 Q9): who a card the flow gave back names as its giver (`TaskFields.released_by`, `Mesh::FLOW_RELEASER`). */
+export const FLOW_RELEASER = 'flow';
+
+/** A card the flow set aside as Blocked: open, given back by the flow with a reason. A machine's own board has no Blocked column for it, so
+ *  the card says it (t-6005). */
+export function blockedByFlow(task: { status?: string; fields?: { releasedBy?: string | null; releaseReason?: string | null } | null }): boolean {
+  return task.status === 'open' && task.fields?.releasedBy === FLOW_RELEASER && !!task.fields.releaseReason;
+}

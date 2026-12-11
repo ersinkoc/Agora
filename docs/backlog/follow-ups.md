@@ -8,10 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **A card a flow blocked on a machine's own board shows in Backlog** (t-6003 Q9, t-6005 S5, 2026-12-11). There Blocked is a card
-  given back with a reason (`docs/specs/flows.md` "Running a flow on a node's board"), and the window's Blocked column shows only cards
-  that wait on a dependency. Show a card the flow gave back (`released_by` `flow`) under Blocked, or with a "Blocked by the flow" chip
-  in Backlog. A flow's message to the person on such a board is only in the node's log: show it there too.
+- **A flow's message to the person on a machine's own board is only in the node's log** (t-6003 Q9, t-6005 S5, 2026-12-11). That board
+  has no inbox for the person (`docs/specs/flows.md` "Running a flow on a node's board"); the window shows nothing of it. (A card the flow
+  set aside there now says "Blocked by the flow" in Backlog.)
 - **A flow's checks used this hour are not shown** (t-6005, ADR-0169 decision 7, 2026-12-11). The board's flow line and the Flow page say
   "up to 20 checks an hour" because no message carries how many checks the writer ran this hour (`FlowInfo` and `FlowChanged` hold the
   state and the end only); the tasks taken are counted from the cards. Show "6 of 20 checks this hour" once the schema carries the use.

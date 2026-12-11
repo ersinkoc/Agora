@@ -9,7 +9,7 @@ import { resetShortText } from '../net/quota';
 import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
-import { loopMax, runPhrase, stepSentence, type FlowEdge, type TaskFlowRun } from './flow';
+import { blockedByFlow, loopMax, runPhrase, stepSentence, type FlowEdge, type TaskFlowRun } from './flow';
 import { SetupFlowButton } from './SetupFlow';
 import { STEP_ICON } from './FlowSteps';
 import { useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
@@ -141,10 +141,18 @@ function backEdgeInto(flow: ProjectFlow, stepId: string): FlowEdge | undefined {
 }
 
 /** A card's Flow section in its details: the flow, the step as a sentence, Went back, the last note and Stop for this task. */
-export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun } }) {
+export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun;
+  status?: string; fields?: { releasedBy?: string | null; releaseReason?: string | null } | null } }) {
   const { source, flow } = useProjectFlow(flowKey);
   const run = task.flowRun;
-  if (!run) return null;
+  const blocked = blockedByFlow(task);
+  // Set aside by the flow, with no run this window knows (a machine's own board sends a card's run only in its snapshot): it says so.
+  if (!run) {
+    return blocked ? <section className="flow-section" data-flow-section="blocked" aria-label={t('flow-section-title')}>
+      <h3 className="m-0 flex items-center gap-2 text-sm font-semibold normal-case tracking-normal"><Icon name="flow" className="size-4 text-muted" />{t('flow-section-title')}</h3>
+      <dl className="flow-kv"><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{t('flow-section-blocked-unknown')}</dd></dl>
+    </section> : null;
+  }
   const sameFlow = flow && flow.sha === run.sha ? flow : undefined;
   const index = sameFlow?.flow?.steps.findIndex((s) => s.id === run.stepId) ?? -1;
   const step = index >= 0 && sameFlow?.flow ? stepSentence(sameFlow.flow, index, sameFlow.bindings) : undefined;
@@ -154,11 +162,14 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
     <section className="flow-section" data-flow-section="" aria-label={t('flow-section-title')}>
       <div className="flex min-w-0 items-center gap-2">
         <h3 className="m-0 flex flex-1 items-center gap-2 text-sm font-semibold normal-case tracking-normal"><Icon name="flow" className="size-4 text-muted" />{t('flow-section-title')}</h3>
-        {sameFlow && source && task.taskId && <StopFlowButton source={source} flow={sameFlow} task={{ id: task.taskId, title: task.title, holder: task.owner || undefined }} />}
+        {/* An ended run has nothing left to stop. */}
+        {sameFlow && source && task.taskId && run.state !== 'ended' && <StopFlowButton source={source} flow={sameFlow} task={{ id: task.taskId, title: task.title, holder: task.owner || undefined }} />}
       </div>
       <dl className="flow-kv">
         <dt>{t('flow-section-flow')}</dt><dd><b>{run.name}</b> <Pill tone={run.state === 'running' ? 'working' : 'plain'}>{t(`flow-run-state-${run.state}`)}</Pill></dd>
-        <dt>{t('flow-section-step')}</dt><dd>{step ? t('flow-section-step-line', { n: index + 1, step: step.text + (step.code ? ` ${step.code}` : '') }) : run.stepId}</dd>
+        {blocked && <><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{t('flow-section-blocked-line', { column: t('board-col-blocked') })}</dd></>}
+        {/* A run the flow blocked ends on the step that blocked it; after a move to Blocked it is already on its next step. */}
+        <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ? t('flow-section-step-line', { n: index + 1, step: step.text + (step.code ? ` ${step.code}` : '') }) : run.stepId}</dd>
         {run.loopCount > 0 && <><dt>{t('flow-section-went-back')}</dt><dd>{back ? t('flow-section-went-back-of', { count: run.loopCount, max: loopMax(back) }) : t('flow-run-went-back', { count: run.loopCount })}</dd></>}
         {note && <><dt>{t('flow-section-note')}</dt><dd dir="auto" className="whitespace-pre-wrap wrap-anywhere">{visibleText(note)}
           {output && <div className="flow-output">

@@ -5070,6 +5070,11 @@ flow-stop-task-title = Stop the flow for this task?
 flow-stop-task-body-held = “{ $title }” stays with { $agent }. The flow goes on with the other tasks.
 flow-stop-task-body = “{ $title }” leaves the flow. The flow goes on with the other tasks.
 flow-stop-failed = The flow was not stopped. Try again.
+# { $column }: the Board's column of waiting tasks (board-col-blocked).
+flow-blocked-chip = { $column } by the flow
+flow-section-blocked-line = The flow set it aside as { $column }.
+flow-section-blocked-at = Set aside at
+flow-section-blocked-unknown = The flow set it aside. This window does not know at which step yet.
 flow-section-title = Flow
 flow-section-flow = Flow
 flow-section-step = Step
