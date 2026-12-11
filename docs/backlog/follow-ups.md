@@ -597,24 +597,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- `crates/agora/src/mcpbridge.rs`'s `the_servers_own_stream_is_carried_or_left_and_the_session_ends_with_a_delete` failed once in a
-  whole `cargo test -p agora` on blackview under load (agent-226, 2026-12-11, `0bb4f4369` + t-5890 step 3, which changes no bridge
-  code): `read_to_string(dir.join("pid"))` found no file (mcpbridge.rs:1013). The test stops the listener 200 ms after it starts, and
-  under load the fake curl had not written its pid by then. It passed 3 of 3 alone. Wait for the pid file before stopping.
-- `crates/agora-node/tests/terminal_chat.rs`'s `a_terminal_agents_conversation_streams_from_its_session_file` timed out once in a
-  whole `cargo test -p agora-node` on blackview with another cargo run beside it (agent-226, 2026-12-11, `0bb4f4369` + t-5890 step 3,
-  which changes no chat code): "the answer never arrived: []" after its 30 s (the test took 51 s against the usual 5). It passed 3 of
-  3 alone. A fix reproduces it under load first; the window covers the node's start, the agent's start and the first read of its file.
-- `crates/agora-node/tests/usage_files_last.rs`'s `what_an_agent_wrote_just_before_it_exited_is_still_reported` failed once in a whole
-  `cargo test -p agora-node` on blackview with two other cargo runs beside it (agent-226, 2026-12-11, `b4dd54823` + t-6004 S4b-2a, which
-  changes no usage code): no usage reported in its 20 s (`left: 0`, the test took 42 s against the usual 1). It passed 5 of 5 alone.
-  The window covers the node's start, the agent's start and exit, and the last read after it; under load the start alone may take it.
-  A fix reproduces it under load first, then waits on the agent's exit and only then gives the last read its own time.
 - Under a load average of 15–19 on blackview (the WrongStack app's cargo, a Docker visual and two gates; agent-225, 2026-12-11, t-6088
-  A's gate on 1ae81124e, which touches none of them), five tests failed once and passed alone at once: `agora-node`'s
+  A's gate on 1ae81124e, which touches none of them), four tests failed once and passed alone at once (a fifth, `agora`'s mcpbridge
+  stream test, waited a fixed 200 ms for its fake curl and now waits for it): `agora-node`'s
   `github::webhook::tests::webhook_slow_connection_does_not_delay_a_delivery` (webhook.rs:869) and
-  `webhook_queues_a_fifth_delivery_when_four_workers_are_busy` (webhook.rs:946), `agora`'s
-  `mcpbridge::tests::the_servers_own_stream_is_carried_or_left_and_the_session_ends_with_a_delete` (mcpbridge.rs:1014), and
+  `webhook_queues_a_fifth_delivery_when_four_workers_are_busy` (webhook.rs:946), and `agora`'s
   `tests/remote_cli.rs` `remote_off_leaves_a_rule_the_person_changed` (430) and
   `the_tailnet_names_reach_the_running_hubs_certificate_and_doctor_sees_them` (749). Each waits on a clock (a worker, a stream, a
   child process). Unproven which waits are too short; a fix needs a run that fails under the same load (8 copies on 2 CPUs) first.

@@ -566,7 +566,12 @@ impl Supervisor {
         out
     }
 
-    pub(super) fn usage_target(&self, id: &AgentId) -> Option<crate::usage_files::Target> {
+    /// `started`: when its current process started ([`TerminalHandle::started`](crate::terminal::TerminalHandle::started)).
+    pub(super) fn usage_target(
+        &self,
+        id: &AgentId,
+        started: Option<std::time::SystemTime>,
+    ) -> Option<crate::usage_files::Target> {
         let e = self.agents.get(id)?;
         let manifest = &self.kinds.get(&e.agent.kind)?.manifest;
         let spec = manifest.usage.as_ref()?.file.clone()?;
@@ -582,6 +587,7 @@ impl Supervisor {
                 .as_ref()
                 .map(|u| u.model_map.clone())
                 .unwrap_or_default(),
+            started,
         })
     }
 
@@ -589,8 +595,7 @@ impl Supervisor {
     pub fn usage_targets(&self) -> Vec<crate::usage_files::Target> {
         self.agents
             .iter()
-            .filter(|(_, e)| e.terminal.is_some())
-            .filter_map(|(id, _)| self.usage_target(id))
+            .filter_map(|(id, e)| self.usage_target(id, e.terminal.as_ref()?.started()))
             .collect()
     }
 
@@ -598,7 +603,7 @@ impl Supervisor {
     pub fn take_ended_usage_targets(&mut self) -> Vec<crate::usage_files::Target> {
         std::mem::take(&mut self.ended_usage)
             .iter()
-            .filter_map(|id| self.usage_target(id))
+            .filter_map(|(id, started)| self.usage_target(id, *started))
             .collect()
     }
 

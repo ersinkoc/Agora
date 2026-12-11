@@ -517,8 +517,8 @@ impl Supervisor {
                 agent: id.clone(),
                 status,
             });
-            entry.terminal = None;
-            self.ended_usage.push(id.clone());
+            let started = entry.terminal.take().and_then(|t| t.started());
+            self.ended_usage.push((id.clone(), started));
             // A resume that fails within moments, for a kind that can start its session from nothing: there was nothing to resume
             // (the tool writes no session until it is spoken to), so the next start is a fresh one under the same id.
             let quick = entry.native_since.take().is_some_and(|t| {
@@ -1002,11 +1002,12 @@ impl Supervisor {
         entry.restart_at = None;
         // No terminal: its process exited and a restart was pending (the exit and the terminal's close were said then).
         let already_ended = entry.terminal.is_none();
+        let started = entry.terminal.as_ref().and_then(|t| t.started());
         // The handle's drop kills the process and joins the actor: done by the ending, after the lock.
         let ending = entry.terminal.take().map_or_else(Ending::none, |t| {
             Ending::terminal(OpenEnding::take(&endings, &ending_agents, id), t)
         });
-        self.ended_usage.push(id.clone());
+        self.ended_usage.push((id.clone(), started));
         set_state(entry, AgentState::Done, Origin::Node, &mut events);
         events.push(SupervisorEvent::Stopped {
             agent: id.clone(),

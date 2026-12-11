@@ -1621,8 +1621,8 @@ pub struct Supervisor {
     cfg: SupervisorConfig,
     kinds: BTreeMap<String, KindEntry>,
     agents: BTreeMap<AgentId, Entry>,
-    /// Terminal agents that ended and still owe one last usage read.
-    ended_usage: Vec<AgentId>,
+    /// Terminal agents that ended and still owe one last usage read, with their process's start (their terminal is gone by then).
+    ended_usage: Vec<(AgentId, Option<std::time::SystemTime>)>,
     next_id: u64,
     /// t-606: the id the next start takes instead of a new one: a pending sign-in's, started again once it is signed in (its id was
     /// given out when the start was first refused, and the ledger keeps it reserved). Taken by that start, whatever its outcome.

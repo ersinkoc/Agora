@@ -983,10 +983,10 @@ mod tests {
             Listened::NoStream,
             "not a stream: none offered"
         );
-        // A stream that never ends: the bridge's end stops its curl at once.
+        // A stream that never ends: the bridge's end stops its curl at once. The fake starts late (`sleep 0.5`), as on a loaded machine.
         write_script(
             &fake,
-            &format!("#!/bin/sh\ncat > '{}'\necho $$ > '{}'\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\n\\r\\n'\nexec sleep 30\n", input.display(), dir.join("pid").display()),
+            &format!("#!/bin/sh\ncat > '{}'\nsleep 0.5\necho $$ > '{}'\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\n\\r\\n'\nexec sleep 30\n", input.display(), dir.join("pid").display()),
         );
         let current = Arc::new(Mutex::new(None));
         let listener = {
@@ -1003,14 +1003,25 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_millis(200));
+        // The fake curl runs once it wrote its pid (a fixed pause let a loaded machine stop it before that: load-flake pass).
+        let pid = loop {
+            let pid = std::fs::read_to_string(dir.join("pid")).unwrap_or_default();
+            if pid.ends_with('\n') {
+                break pid;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "the fake curl never ran"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let stopping = std::time::Instant::now();
         stop_listening(&current);
         assert_eq!(listener.join().unwrap(), Listened::Ended);
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            stopping.elapsed() < Duration::from_secs(10),
             "the quiet stream was stopped at once"
         );
-        let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
         assert!(
             !std::path::Path::new(&format!("/proc/{}", pid.trim())).exists()
                 || cfg!(not(target_os = "linux")),

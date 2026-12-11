@@ -37,7 +37,7 @@ const MAX_MATCHES: usize = 2000;
 const MAX_ENTRIES: usize = 5000;
 /// Plan windows held back while a file's directory is not known yet.
 const MAX_PENDING_QUOTA: usize = 16;
-/// A file may have been created this long before the node noticed the agent.
+/// A file may have been created this long before the agent's process started (or, when that is not known, the node noticed it).
 const SLACK: Duration = Duration::from_secs(2);
 
 /// A running agent whose kind says where its usage file is.
@@ -52,6 +52,10 @@ pub struct Target {
     pub session: Option<String>,
     /// ADR-0021: the kind's `[usage.model_map]`, applied to the model of every sample read for this agent.
     pub model_map: BTreeMap<String, String>,
+    /// A time before the agent's current process started ([`TerminalHandle::started`](crate::terminal::TerminalHandle::started)):
+    /// a file counts as its own when written at most [`SLACK`] before this, not before the watcher first looked at the agent, which a
+    /// slow supervision loop does seconds later (an agent that wrote its file at once lost it). `None`: from that first look.
+    pub started: Option<SystemTime>,
 }
 
 /// ADR-0021: the samples just read for `t` carry the price catalog's id of their model (`[usage.model_map]`), so the hub prices them;
@@ -339,7 +343,8 @@ impl UsageWatcher {
             .agents
             .entry(t.agent.clone())
             .or_insert_with(|| AgentUsage {
-                first_seen: SystemTime::now(),
+                // Its process's start when the supervisor knows it: the watcher may first look seconds later (a slow loop).
+                first_seen: t.started.unwrap_or_else(SystemTime::now),
                 next_scan: now,
                 next_read: now,
                 files: BTreeMap::new(),
@@ -651,6 +656,7 @@ mod tests {
             quota: None,
             session: None,
             model_map: BTreeMap::new(),
+            started: None,
         }
     }
 
@@ -715,6 +721,98 @@ mod tests {
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0].1.input, 7);
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Load-flake pass: a file the agent wrote at once counts for it when the watcher first looks seconds later (a slow supervision
+    /// loop), by the start the supervisor gives: in a poll, and in the last read of an agent that ended before any poll.
+    #[test]
+    fn a_file_written_at_the_start_counts_when_the_watcher_first_looks_late() {
+        let d = tmp("late");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let started = SystemTime::now() - Duration::from_secs(6);
+        let write = |name: &str| {
+            let path = d.join(format!("logs/p/{name}.jsonl"));
+            std::fs::write(
+                &path,
+                format!("{}\n", line(&work.to_string_lossy(), name, 7, 3)),
+            )
+            .unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(started + Duration::from_secs(1))
+                .unwrap();
+        };
+        write("polled");
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        let t = [Target {
+            started: Some(started),
+            ..target("a1", &work)
+        }];
+        let got = step(&mut w, &t, 0);
+        assert_eq!(got.iter().map(|(_, s)| s.input).sum::<u64>(), 7, "{got:?}");
+
+        std::fs::remove_file(d.join("logs/p/polled.jsonl")).unwrap();
+        write("ended");
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        let t = [Target {
+            started: Some(started),
+            ..target("a2", &work)
+        }];
+        let got = w.finish(Instant::now(), &t);
+        assert_eq!(got.iter().map(|(_, s)| s.input).sum::<u64>(), 7, "{got:?}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A resumed agent's session file is older than its new process: the start does not bind it while the tool is silent, and binds it
+    /// once the tool writes to it again, read as without a known start (from its start, ADR-0091 decision 4).
+    #[test]
+    fn a_resumed_session_file_older_than_the_process_binds_once_written_as_before() {
+        let run = |started: Option<SystemTime>, name: &str| {
+            let d = tmp(name);
+            let work = d.join("work");
+            std::fs::create_dir_all(&work).unwrap();
+            let path = d.join("logs/p/session.jsonl");
+            std::fs::write(
+                &path,
+                format!("{}\n", line(&work.to_string_lossy(), "m1", 4, 1)),
+            )
+            .unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(SystemTime::now() - Duration::from_secs(3600))
+                .unwrap();
+            let mut w = UsageWatcher::new(Some(d.clone()));
+            let t = [Target {
+                started,
+                ..target("a1", &work)
+            }];
+            let silent = step(&mut w, &t, 0);
+            assert!(silent.is_empty(), "{silent:?}");
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            std::io::Write::write_all(
+                &mut f,
+                format!("{}\n", line(&work.to_string_lossy(), "m2", 7, 3)).as_bytes(),
+            )
+            .unwrap();
+            drop(f);
+            let got: Vec<u64> = step(&mut w, &t, 1).iter().map(|(_, s)| s.input).collect();
+            let _ = std::fs::remove_dir_all(d);
+            got
+        };
+        let known = run(
+            Some(SystemTime::now() - Duration::from_secs(1)),
+            "resumed-known",
+        );
+        assert!(known.contains(&7), "{known:?}");
+        assert_eq!(known, run(None, "resumed-unknown"));
     }
 
     /// ADR-0021: a model the kind's `[usage.model_map]` lists is reported by the catalog's id, also in an ended agent's last read; one

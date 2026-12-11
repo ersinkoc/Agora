@@ -1,0 +1,1 @@
+- An agent that writes its session file the moment it starts no longer loses its usage, its Chat view and Copy last reply when the machine is busy: the file is matched against the time the agent started, not the moment the machine first looked at it.
