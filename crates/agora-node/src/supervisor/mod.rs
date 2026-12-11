@@ -39,7 +39,9 @@ mod report;
 pub use config::CheckConfinement;
 pub use report::MeshRoot;
 mod sign_in;
+mod spawn_plan;
 pub use sign_in::{sign_in_terminal_id, SignInRun};
+pub(crate) use spawn_plan::SpawnPlan;
 mod start;
 pub(crate) use start::{start_checkout, StartStep};
 
@@ -1693,6 +1695,14 @@ pub struct Supervisor {
     ending_agents: Arc<Mutex<BTreeSet<AgentId>>>,
     /// t-5903 (tests): run as a start's worktree begins to be made, without the lock.
     worktree_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// t-6088 B (tests): run right after a start's process was spawned, before its put-back, without the lock.
+    spawn_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// t-6088 B: the agents whose process is started (or being started) without the lock and not yet put in their place: their mesh
+    /// connections and reports wait for that. Lock order as `ending_agents`: taken for a moment under the supervisor's lock or with
+    /// none, never held while the supervisor's lock is waited for.
+    starting_agents: Arc<Mutex<BTreeSet<AgentId>>>,
+    /// t-6088 B: starts spawning their process without the lock just now; [`Supervisor::shutdown`] waits for them.
+    spawning: Arc<std::sync::atomic::AtomicUsize>,
     /// t-5903: [`Supervisor::shutdown`] ran; a start that made its worktree without the lock meanwhile launches nothing.
     shut_down: bool,
     /// ADR-0118: the owner's `agents.self_report = off`: no report token is given and every report is refused.
@@ -1760,6 +1770,9 @@ impl Supervisor {
             endings: Arc::default(),
             ending_agents: Arc::default(),
             worktree_hook: None,
+            spawn_hook: None,
+            starting_agents: Arc::default(),
+            spawning: Arc::default(),
             shut_down: false,
             self_report_off: false,
             hooks_root: None,

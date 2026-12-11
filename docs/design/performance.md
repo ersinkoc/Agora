@@ -1309,6 +1309,29 @@ takes the lock every 2 ms; the old way is `stop`, which runs the ending under th
 A fake adapter stops at once; a real one whose session takes seconds to stop held every other command that long before, and holds
 none now. The start's spawn and an adapter agent's whole start still run under the lock (t-6088 B).
 
+**A terminal agent's spawn without the lock (t-6088 B1, 2026-12-11).** A start (AgentStart) now judges and prepares its launch under the
+lock (`Supervisor::prepare_launch`: every check of a launch, its injected files, its `SpawnPlan`), spawns the process without it
+(`LaunchStep::spawn`), and puts the agent in its place under the lock again (`Supervisor::put_back`, which judges again what may have
+changed: the node stopping, the checkout being removed, the kind gone; a refused process is ended once the lock is let go). Until the
+put-back the agent is in no list, a stop of it answers `agent.not_found`, and its mesh connections and hook reports wait for the put-back
+(reports at most 2 s). Measured on blackview (`split_start_tests::measure_the_supervisors_waits_while_terminal_agents_start`: 40 starts
+of a `sh` agent, each in its own scope, 5 ms apart, while a probe takes the lock every 2 ms; the old way is `finish_start`, which spawns
+under the lock; interleaved, two runs of two rounds, load 3–4):
+
+| 40 terminal starts | spawn under the lock | spawn without the lock |
+| --- | ---: | ---: |
+| Lock held by a start's last step, p50 | 2.4–2.9 ms | 0.30–0.32 ms |
+| Lock held by a start's last step, p90 | 3.3–3.6 ms | 0.33–0.36 ms |
+| Spawn without the lock, p50 | — | 2.6–2.7 ms |
+| Probe's wait, p90 | 1.5–1.7 ms | 5.2–5.9 µs |
+| Probe's wait, p99 | 2.8–3.1 ms | 2.4–2.6 ms |
+| Probe's wait, max | 3.9–14.4 ms | 2.7–3.5 ms |
+| All 40 starts | 1.17–1.21 s | 1.18–1.20 s |
+
+The probe's p99 left is the start's first step (`prepare_start`), the same both ways. A program slower to spawn, or one started through
+the holder, held every other command for its whole spawn before. AgentLaunch, the helpers agents start, resumes and an adapter agent's
+start still spawn under the lock (t-6088 B1b, B2, B3).
+
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 
 Rounds 3–5 changed Home, the pane head card, the status bar, Team chat and the shell's chrome. Measured on blackview (Linux 7.0,

@@ -1184,6 +1184,21 @@ impl Supervisor {
         extras: &Extras,
         folder: Option<&agora_platform::HeldFolder>,
     ) -> Result<(TerminalHandle, Option<String>), SupervisorError> {
+        let (plan, session) = self.plan_first_launch(id, project, kind, argv, worktree, extras)?;
+        Ok((plan.spawn(folder)?, session))
+    }
+
+    /// t-6088 B: [`Self::first_launch`] judged and prepared under the lock, its process started by [`SpawnPlan::spawn`].
+    #[allow(clippy::too_many_arguments)] // each is one part of the launch
+    pub(super) fn plan_first_launch(
+        &self,
+        id: &AgentId,
+        project: &str,
+        kind: &str,
+        argv: &[String],
+        worktree: &Path,
+        extras: &Extras,
+    ) -> Result<(SpawnPlan, Option<String>), SupervisorError> {
         let id_args = self
             .kinds
             .get(kind)
@@ -1192,7 +1207,8 @@ impl Supervisor {
             .unwrap_or_default();
         if id_args.is_empty() {
             return Ok((
-                self.launch_in(id, project, kind, argv, worktree, extras, folder)?,
+                self.plan_terminal(id, project, kind, argv, worktree, extras)?
+                    .stamped(),
                 None,
             ));
         }
@@ -1200,7 +1216,8 @@ impl Supervisor {
         let mut argv = argv.to_vec();
         argv.extend(id_args.iter().map(|a| a.replace("{session_id}", &session)));
         Ok((
-            self.launch_in(id, project, kind, &argv, worktree, extras, folder)?,
+            self.plan_terminal(id, project, kind, &argv, worktree, extras)?
+                .stamped(),
             Some(session),
         ))
     }
@@ -1267,9 +1284,10 @@ impl Supervisor {
         extras: &Extras,
         folder: Option<&agora_platform::HeldFolder>,
     ) -> Result<TerminalHandle, SupervisorError> {
-        // #925: taken before anything is spawned, so a file written after it may be this process's and one written before never is.
-        let before = SystemTime::now();
-        self.spawn_terminal(id, project, kind, argv, worktree, extras, folder)
-            .map(|t| t.started_after(before))
+        // #925: the time is taken right before the spawn, so a file written after it may be this process's and one written before
+        // never is.
+        self.plan_terminal(id, project, kind, argv, worktree, extras)?
+            .stamped()
+            .spawn(folder)
     }
 }

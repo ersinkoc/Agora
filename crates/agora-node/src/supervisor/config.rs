@@ -198,6 +198,12 @@ impl Supervisor {
         self.holder = Some(holder);
     }
 
+    /// t-6088 B (tests): `hook` runs right after a start's process was spawned without the supervisor's lock, before its put-back.
+    #[doc(hidden)]
+    pub fn set_spawn_hook(&mut self, hook: Arc<dyn Fn() + Send + Sync>) {
+        self.spawn_hook = Some(hook);
+    }
+
     /// t-5903 (tests): `hook` runs in a start's second step, where its worktree is made without the supervisor's lock.
     #[doc(hidden)]
     pub fn set_worktree_hook(&mut self, hook: Arc<dyn Fn() + Send + Sync>) {

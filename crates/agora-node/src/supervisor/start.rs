@@ -218,16 +218,29 @@ impl Supervisor {
         })))
     }
 
-    /// t-5903, a start's last step, under the supervisor's lock again: the agent is given its id and its process in the worktree `made`
-    /// (the second step's result). What may have changed while the lock was let go is judged again: the node is not stopping, the
-    /// checkout is not being removed (a workspace's removal claim), the kind is still known. On a
-    /// refusal or a failure the worktree is handed back in the error, to be given back after the lock is let go ([`FailedStart`]).
+    /// t-5903, a start's last step, under the supervisor's lock again, in one go: [`Self::prepare_launch`], its spawn and
+    /// [`Self::put_back`] (t-6088 B, a caller that may let the lock go between them runs the three itself).
     pub(crate) fn finish_start(
         &mut self,
         p: Box<PreparedStart>,
         made: Result<git::StartWorktree, SupervisorError>,
         now: Instant,
     ) -> Result<AgentId, FailedStart> {
+        let mut launch = self.prepare_launch(p, made)?;
+        let spawned = launch.spawn();
+        self.put_back(launch, spawned, now)
+    }
+
+    /// t-5903 and t-6088 B, a start's third step, under the supervisor's lock again: the agent is given its id and its launch is judged
+    /// and prepared in the worktree `made` (the second step's result), every check of a launch included ([`Self::plan_first_launch`]).
+    /// What may have changed while the lock was let go is judged again: the node is not stopping, the checkout is not being removed (a
+    /// workspace's removal claim), the kind is still known. On a refusal or a failure the worktree is handed back in the error, to be
+    /// given back after the lock is let go ([`FailedStart`]). Its process is started next, without the lock ([`LaunchStep::spawn`]).
+    pub(crate) fn prepare_launch(
+        &mut self,
+        p: Box<PreparedStart>,
+        made: Result<git::StartWorktree, SupervisorError>,
+    ) -> Result<Box<LaunchStep>, FailedStart> {
         let PreparedStart {
             kind,
             pid,
@@ -240,10 +253,15 @@ impl Supervisor {
             _slot,
             ..
         } = *p;
-        let created = made.map_err(|error| FailedStart { error, undo: None })?;
+        let created = made.map_err(|error| FailedStart {
+            error,
+            undo: None,
+            terminal: None,
+        })?;
         let fail = |error, created| FailedStart {
             error,
             undo: Some(Box::new((workspaces.clone(), created))),
+            terminal: None,
         };
         if self.shut_down {
             return Err(fail(
@@ -276,57 +294,130 @@ impl Supervisor {
             kind.clone(),
             IntegrationLevel::L1Manifest,
         );
-        let terminal = match self.first_launch(&id, &pid, &kind, &argv, &worktree, &extras, None) {
-            Ok((t, session)) => {
+        let plan = match self.plan_first_launch(&id, &pid, &kind, &argv, &worktree, &extras) {
+            Ok((plan, session)) => {
                 agent.session = session;
-                t
+                plan
             }
             Err(e) => {
                 self.abort_start(&id);
                 return Err(fail(e, created));
             }
         };
-        let terminal = self.listed(&id, terminal);
-        self.agents.insert(
-            id.clone(),
-            Entry {
-                agent,
-                state_reported: false,
-                run_id: process_run_id(terminal.pid(), terminal.is_held()),
-                worktree,
-                branch,
-                terminal: Some(terminal),
-                pacer: Pacer::default(),
-                gate: agora_adapters::Gate::default(),
-                inputs_seen: 0,
-                report_run: ReportRun::default(),
-                next_check: now,
-                inside: None,
-                next_look: now,
-                visible: true,
-                restarts: 0,
-                restart_at: None,
-                gave_up: false,
-                extras,
-                private_config: None,
-                carry_on: false,
-                carried_on: false,
-                startup: Some(now),
-                startup_prompt: false,
-                entered: false,
-                notice_typing: false,
-                prompts_typing: 0,
-                native_since: None,
-                fresh_next: false,
-                picked: false,
-                launch: choice,
-                folder: None,
-            },
-        );
-        // The agent counts among the limits now, so its slot is let go (under this lock: no start in between counts it twice or not).
-        drop(_slot);
-        self.publish_run(&id);
-        Ok(id)
+        Ok(Box::new(LaunchStep {
+            // Marked before the lock is let go: its mesh connections and reports wait for the put-back (`still_starting`).
+            _starting: StartingMark::take(&self.starting_agents, &id),
+            id,
+            agent,
+            kind,
+            plan: Some(plan),
+            extras,
+            choice,
+            worktree,
+            branch,
+            checkout_root: checkout.root,
+            undo: Some(Box::new((workspaces, created))),
+            spawning: Arc::clone(&self.spawning),
+            hook: self.spawn_hook.clone(),
+            _slot,
+        }))
+    }
+
+    /// t-6088 B, a start's last step, under the supervisor's lock again: the process `spawned` without the lock is put in the agent's
+    /// place. What may have changed meanwhile is judged again, as [`Self::prepare_launch`] did: the node is not stopping, the checkout
+    /// is not being removed, the kind is still known. What else a launch judged (the policy, the confinement, the accounts, the logins,
+    /// the holder) is set when the node starts and never changes while it runs (daemon/node.rs), so it is not judged again: a login or
+    /// an account changed during the spawn is one changed just after the start, which the running agent keeps either way. On a refusal
+    /// the process is handed out in the error with the worktree, both ended once the lock is let go ([`FailedStart::undo`]).
+    ///
+    /// Until the put-back the agent is in no list of the supervisor's: a stop for its id answers `agent.not_found`, as it did while the
+    /// whole start held the lock (the caller had no id yet), and the start puts it in afterwards.
+    pub(crate) fn put_back(
+        &mut self,
+        mut launch: Box<LaunchStep>,
+        spawned: Result<TerminalHandle, SupervisorError>,
+        now: Instant,
+    ) -> Result<AgentId, FailedStart> {
+        let id = launch.id.clone();
+        let (error, terminal) = match spawned {
+            Err(e) => (e, None),
+            Ok(t) => {
+                let refusal = if self.shut_down {
+                    Some(SupervisorError::ShuttingDown(
+                        self.cfg.node.as_str().to_string(),
+                    ))
+                } else if let Err(e) = self.refuse_removing(&launch.checkout_root) {
+                    Some(e)
+                } else if !self.kinds.contains_key(&launch.kind) {
+                    Some(SupervisorError::UnknownKind(launch.kind.clone()))
+                } else {
+                    None
+                };
+                if let Some(e) = refusal {
+                    (e, Some(Box::new(t)))
+                } else {
+                    let terminal = self.listed(&id, t);
+                    let LaunchStep {
+                        agent,
+                        extras,
+                        choice,
+                        worktree,
+                        branch,
+                        _slot,
+                        _starting,
+                        ..
+                    } = *launch;
+                    self.agents.insert(
+                        id.clone(),
+                        Entry {
+                            agent,
+                            state_reported: false,
+                            run_id: process_run_id(terminal.pid(), terminal.is_held()),
+                            worktree,
+                            branch,
+                            terminal: Some(terminal),
+                            pacer: Pacer::default(),
+                            gate: agora_adapters::Gate::default(),
+                            inputs_seen: 0,
+                            report_run: ReportRun::default(),
+                            next_check: now,
+                            inside: None,
+                            next_look: now,
+                            visible: true,
+                            restarts: 0,
+                            restart_at: None,
+                            gave_up: false,
+                            extras,
+                            private_config: None,
+                            carry_on: false,
+                            carried_on: false,
+                            startup: Some(now),
+                            startup_prompt: false,
+                            entered: false,
+                            notice_typing: false,
+                            prompts_typing: 0,
+                            native_since: None,
+                            fresh_next: false,
+                            picked: false,
+                            launch: choice,
+                            folder: None,
+                        },
+                    );
+                    // The agent counts among the limits now, and is in the lists: its slot and its mark are let go (under this lock:
+                    // no start in between counts it twice or not, no report finds it in neither).
+                    drop(_slot);
+                    drop(_starting);
+                    self.publish_run(&id);
+                    return Ok(id);
+                }
+            }
+        };
+        self.abort_start(&id);
+        Err(FailedStart {
+            error,
+            undo: launch.undo.take(),
+            terminal,
+        })
     }
 
     /// Explicit directory/worktree launch. Only a worktree created here is rolled back after a failed start.
@@ -1147,19 +1238,23 @@ impl Drop for StartSlot {
 /// ([`Self::undo`]; `git worktree remove` takes as long as making it).
 pub(crate) struct FailedStart {
     pub(crate) error: SupervisorError,
-    undo: Option<
-        Box<(
-            Option<Arc<crate::workspaces::Workspaces>>,
-            git::StartWorktree,
-        )>,
-    >,
+    undo: Option<WorktreeUndo>,
+    /// t-6088 B: the process of a start refused at its put-back, ended with the worktree (dropping it kills it, a held one included).
+    terminal: Option<Box<TerminalHandle>>,
 }
+
+/// A start's worktree, with where to give it back.
+type WorktreeUndo = Box<(
+    Option<Arc<crate::workspaces::Workspaces>>,
+    git::StartWorktree,
+)>;
 
 impl std::fmt::Debug for FailedStart {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FailedStart")
             .field("error", &self.error)
             .field("worktree", &self.undo.is_some())
+            .field("process", &self.terminal.is_some())
             .finish()
     }
 }
@@ -1167,10 +1262,83 @@ impl std::fmt::Debug for FailedStart {
 impl FailedStart {
     /// Gives the worktree back and returns the error.
     pub(crate) fn undo(self) -> SupervisorError {
+        // The process first: it may still be writing in the worktree.
+        drop(self.terminal);
         if let Some(undo) = self.undo {
             let (workspaces, created) = *undo;
             give_back_worktree(workspaces.as_deref(), created);
         }
         self.error
+    }
+}
+
+/// t-6088 B: a start whose launch is judged and prepared ([`Supervisor::prepare_launch`]), its process to start without the
+/// supervisor's lock ([`Self::spawn`]) and then to put in its place ([`Supervisor::put_back`]). It keeps its place among the node's
+/// limits and its mark as starting until then; dropped on the way (a panic), it gives back neither its worktree nor its process, which
+/// the plan's own drop and the terminal's end.
+pub(crate) struct LaunchStep {
+    id: AgentId,
+    agent: Agent,
+    kind: String,
+    plan: Option<SpawnPlan>,
+    extras: Extras,
+    choice: LaunchChoice,
+    worktree: PathBuf,
+    branch: String,
+    checkout_root: PathBuf,
+    undo: Option<WorktreeUndo>,
+    spawning: Arc<std::sync::atomic::AtomicUsize>,
+    hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    _starting: StartingMark,
+    _slot: StartSlot,
+}
+
+impl LaunchStep {
+    /// The agent's id, given at [`Supervisor::prepare_launch`].
+    #[cfg(test)]
+    pub(crate) fn id(&self) -> &AgentId {
+        &self.id
+    }
+
+    /// Starts the agent's process, without the supervisor's lock. [`Supervisor::shutdown`] waits for it (at most
+    /// [`SPAWN_WAIT`](super::report::SPAWN_WAIT)), so no process is started after the node stopped without its put-back refusing it.
+    pub(crate) fn spawn(&mut self) -> Result<TerminalHandle, SupervisorError> {
+        let Some(plan) = self.plan.take() else {
+            return Err(SupervisorError::Spawn("spawned twice".into()));
+        };
+        let _spawning = StartSlot::take(&self.spawning);
+        let spawned = plan.spawn(None);
+        if let Some(hook) = &self.hook {
+            hook();
+        }
+        spawned
+    }
+}
+
+/// t-6088 B: an agent marked as starting: its process may run before it is put in its place ([`Supervisor::put_back`]), and its mesh
+/// connections and reports wait for that ([`Supervisor::still_starting`]). Let go when dropped, under the lock or with none.
+pub(crate) struct StartingMark {
+    set: Arc<Mutex<BTreeSet<AgentId>>>,
+    id: AgentId,
+}
+
+impl StartingMark {
+    fn take(set: &Arc<Mutex<BTreeSet<AgentId>>>, id: &AgentId) -> Self {
+        set.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.clone());
+        Self {
+            set: Arc::clone(set),
+            id: id.clone(),
+        }
+    }
+}
+
+impl Drop for StartingMark {
+    fn drop(&mut self) {
+        self.set
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
     }
 }

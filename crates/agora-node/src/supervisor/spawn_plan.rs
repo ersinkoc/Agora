@@ -1,0 +1,155 @@
+//! t-6088 B: a terminal agent's launch in two steps. [`Supervisor::plan_terminal`] judges and prepares it under the supervisor's lock
+//! (every check a launch makes); [`SpawnPlan::spawn`] starts its process (the node's own spawn, or the holder's over its link) and
+//! needs no lock, so a start no longer holds every other command for the length of a spawn.
+
+use super::lifecycle::{program_missing_from, restart_needed};
+use super::*;
+
+/// What [`Supervisor::plan_terminal`] found, for [`SpawnPlan::spawn`].
+pub(super) struct Planned {
+    pub(super) id: AgentId,
+    pub(super) kind: String,
+    /// The confinement's level, for a refusal.
+    pub(super) level: &'static str,
+    /// The process's whole configuration. Its environment holds the kind's logins (ADR-0084), and its descriptor a login passed on
+    /// one (ADR-0162 (b)): never printed ([`SpawnPlan`]'s `Debug`), and dropped with the plan, the descriptor closed with it.
+    pub(super) cfg: PtyConfig,
+    /// The holder to start it through (ADR-0079), when it may run there.
+    pub(super) holder: Option<Arc<HolderHub>>,
+    pub(super) terminal: TerminalOptions,
+    pub(super) launch_file: Option<crate::gitconfig::LaunchFile>,
+    pub(super) scoped: bool,
+    pub(super) report_token: Option<String>,
+    pub(super) namespaced: bool,
+    /// The kind's program and where it may be installed, for a start that failed (`agent.program_missing`).
+    pub(super) program: Option<(String, Vec<PathBuf>)>,
+    /// Whether the terminal records when its process started (#925, [`TerminalHandle::started_after`]).
+    pub(super) stamp: bool,
+}
+
+/// t-6088 B: a terminal agent's launch judged and prepared under the supervisor's lock, to spawn without it. Dropped without being
+/// spawned (a start refused or abandoned in between), it takes back the private temp folder its profile made and drops its
+/// configuration: the launch's Git file is removed and a login's descriptor closed.
+#[must_use]
+pub(crate) struct SpawnPlan {
+    planned: Option<Box<Planned>>,
+    temp: crate::sandbox::TempBefore,
+}
+
+impl std::fmt::Debug for SpawnPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The configuration's environment holds logins: only what names the launch is shown.
+        let mut d = f.debug_struct("SpawnPlan");
+        if let Some(p) = &self.planned {
+            d.field("id", &p.id)
+                .field("kind", &p.kind)
+                .field("held", &p.holder.is_some());
+        }
+        d.finish_non_exhaustive()
+    }
+}
+
+impl SpawnPlan {
+    pub(super) fn new(planned: Planned, temp: crate::sandbox::TempBefore) -> Self {
+        Self {
+            planned: Some(Box::new(planned)),
+            temp,
+        }
+    }
+
+    /// The terminal records when its process started ([`TerminalHandle::started_after`], taken right before the spawn).
+    pub(super) fn stamped(mut self) -> Self {
+        if let Some(p) = &mut self.planned {
+            p.stamp = true;
+        }
+        self
+    }
+
+    /// Starts the process, without the supervisor's lock: through the holder when the plan says so and it can (ADR-0079), else by the
+    /// node itself. A start that fails takes back the private temp folder its profile made.
+    pub(crate) fn spawn(
+        mut self,
+        folder: Option<&agora_platform::HeldFolder>,
+    ) -> Result<TerminalHandle, SupervisorError> {
+        let Some(planned) = self.planned.take() else {
+            // A plan is spawned once: `spawn` takes it by value.
+            return Err(SupervisorError::Spawn("spawned twice".into()));
+        };
+        let before = SystemTime::now();
+        let stamp = planned.stamp;
+        let started = spawn_planned(*planned, folder);
+        if started.is_err() {
+            self.temp.take_back();
+        }
+        started.map(|t| if stamp { t.started_after(before) } else { t })
+    }
+}
+
+impl Drop for SpawnPlan {
+    fn drop(&mut self) {
+        // Never spawned: what its profile made is taken back (its configuration drops with it).
+        if self.planned.take().is_some() {
+            self.temp.take_back();
+        }
+    }
+}
+
+fn spawn_planned(
+    p: Planned,
+    folder: Option<&agora_platform::HeldFolder>,
+) -> Result<TerminalHandle, SupervisorError> {
+    let Planned {
+        id,
+        kind,
+        level,
+        cfg,
+        holder,
+        terminal,
+        launch_file,
+        scoped,
+        report_token,
+        namespaced,
+        program,
+        stamp: _,
+    } = p;
+    if let Some(hub) = &holder {
+        if let Some(started) = Supervisor::launch_held(hub, terminal, &id, &cfg, folder) {
+            return started.map(|t| t.scoped(scoped).with_report_token(report_token));
+        }
+    }
+    let started = match folder {
+        Some(f) => agora_platform::spawn_in(&cfg, f),
+        None => spawn(&cfg),
+    };
+    // The process has its configuration (or failed to start): the logins in it are dropped now, not when the caller lets go.
+    drop(cfg);
+    let pty = started.map_err(|e| {
+        if agora_platform::folder_moved(&e) {
+            return SupervisorError::FolderMoved;
+        }
+        if agora_platform::batch_argument_refused(&e) {
+            return SupervisorError::BatchArgumentRefused;
+        }
+        // A folder the confinement cannot keep closed (a broad write grant, ADR-0050 Amendment B, 4) or whose label cannot be set
+        // (2) is refused before the agent starts: `agent.sandbox_unavailable` with the reason, not an internal error.
+        match agora_platform::sandbox_refusal(&e) {
+            Some(why) => SupervisorError::SandboxRefused(kind.clone(), level, why.token()),
+            None => restart_needed(
+                &kind,
+                namespaced && agora_platform::program_replaced(std::process::id()),
+                program_missing_from(
+                    &kind,
+                    program.as_ref(),
+                    SupervisorError::Spawn(e.to_string()),
+                ),
+            ),
+        }
+    })?;
+    TerminalHandle::start(pty, terminal)
+        .map(|t| {
+            t.with_launch_file(launch_file)
+                .scoped(scoped)
+                .with_report_token(report_token)
+        })
+        .map_err(|e| SupervisorError::Spawn(e.to_string()))
+}

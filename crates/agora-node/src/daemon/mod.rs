@@ -629,6 +629,9 @@ fn sweep_hooks_files(dir: &Path, keep: &[&str]) {
     }
 }
 
+/// t-6088 B: how long an agent's report waits for its start's put-back ([`HookReports::check_inside`]).
+const STARTING_REPORT_WAIT: Duration = Duration::from_secs(2);
+
 /// ADR-0118: the agents' own state reports, judged by the supervisor and told as its other state changes are.
 struct HookReports {
     supervisor: Arc<Mutex<Supervisor>>,
@@ -641,12 +644,23 @@ impl HookReports {
     /// nothing of it). A reporter whose parent ended before it connected was reparented and is refused: the accepted cost. An agent
     /// with no process here (an adapter, or none running) is left to the supervisor, which refuses it with its own reason. The walk
     /// runs with the supervisor unlocked.
+    ///
+    /// t-6088 B: an agent started without the supervisor's lock runs before it is put in its place, and a hook may report at once
+    /// (Claude Code's SessionStart): its report waits for the put-back, at most [`STARTING_REPORT_WAIT`], then is refused as one for
+    /// an agent the supervisor does not hold.
     fn check_inside(&self, agent: &AgentId, peer: Option<u32>) -> Result<(), &'static str> {
-        let root = self
-            .supervisor
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .report_root(agent);
+        let until = Instant::now() + STARTING_REPORT_WAIT;
+        let root = loop {
+            let sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
+            if !sup.still_starting(agent) {
+                break sup.report_root(agent);
+            }
+            drop(sup);
+            if Instant::now() >= until {
+                return Err("token");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
         inside(root, peer).then_some(()).ok_or("process")
     }
 }

@@ -732,9 +732,9 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     .map(|st| (st.id.clone(), st.value.clone()))
                     .collect(),
             };
-            // t-5903: the start in three steps, so the supervisor's lock is not held while git runs (the checkout found, then the
-            // agent's worktree made: about half of a start's 75 ms, measured by `agora-bench pipeline`). The lock is held again from the
-            // launch until the start is answered, as before.
+            // t-5903: the start in steps, so the supervisor's lock is not held while git runs (the checkout found, then the agent's
+            // worktree made: about half of a start's 75 ms, measured by `agora-bench pipeline`), nor (t-6088 B) while the agent's
+            // process is spawned. The lock is held again from the put-back until the start is answered, as before.
             let checkout = crate::supervisor::start_checkout(&req.checkout);
             let mut sup = ctx.sup();
             let (sup, id) = match sup
@@ -745,11 +745,14 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 crate::supervisor::StartStep::Worktree(p) => {
                     drop(sup);
                     let made = p.make_worktree();
+                    let prepared = ctx.sup().prepare_launch(p, made);
+                    // A refusal's worktree is given back after the lock is let go (git again), and its process ended.
+                    let mut launch = prepared.map_err(|failed| sup_err(failed.undo()))?;
+                    let spawned = launch.spawn();
                     let mut sup = ctx.sup();
-                    match sup.finish_start(p, made, Instant::now()) {
+                    match sup.put_back(launch, spawned, Instant::now()) {
                         Ok(id) => (sup, id),
                         Err(failed) => {
-                            // The worktree is given back after the lock is let go (git again).
                             drop(sup);
                             return Err(sup_err(failed.undo()));
                         }

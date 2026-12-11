@@ -2749,6 +2749,261 @@ mod split_start_tests {
         drop(sup);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    fn shell(sup: &mut Supervisor) {
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+    }
+
+    /// t-6088 B: between its launch's preparation and its put-back (its process spawned without the lock), a starting agent is in no
+    /// list: a stop for its id answers `not_found`, as while the whole start held the lock, and the start puts it in afterwards. It
+    /// keeps its place among the limits all along (`max_agents = 1`: a second start is refused), and its mesh connections are held
+    /// (`NotNow`) until the put-back, then judged by its process.
+    #[test]
+    fn a_starting_agent_is_in_no_list_until_its_put_back_and_a_stop_of_it_is_not_found() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("starting");
+        shell(&mut sup);
+        let asked = crate::launch_options::Requested::default();
+        let one = req(&repo, &root, "shell", "one");
+        let Ok(StartStep::Worktree(p)) = sup.prepare_start(&one, start_checkout(&repo), &asked)
+        else {
+            panic!("not a start with a worktree");
+        };
+        let made = p.make_worktree();
+        let mut launch = sup.prepare_launch(p, made).unwrap();
+        let id = launch.id().clone();
+        let check = |sup: &mut Supervisor| {
+            assert!(sup.still_starting(&id));
+            assert_eq!(sup.starting(), vec![id.clone()]);
+            assert!(!sup.list().iter().any(|v| v.id == id));
+            assert!(matches!(sup.stop(&id), Err(SupervisorError::NotFound(_))));
+            assert!(matches!(sup.mesh_root(&id), MeshRoot::NotNow));
+            let two = req(&repo, &root, "shell", "two");
+            assert!(matches!(
+                sup.prepare_start(&two, start_checkout(&repo), &asked),
+                Err(SupervisorError::ResourceLimit { .. })
+            ));
+        };
+        check(&mut sup);
+        let spawned = launch.spawn();
+        assert!(spawned.is_ok(), "{:?}", spawned.as_ref().err());
+        check(&mut sup);
+        let put = sup.put_back(launch, spawned, Instant::now()).unwrap();
+        assert_eq!(put, id);
+        assert!(!sup.still_starting(&id));
+        assert!(sup.list().iter().any(|v| v.id == id && v.running));
+        let pid = sup.terminal(&id).unwrap().pid();
+        assert!(matches!(sup.mesh_root(&id), MeshRoot::Process(p) if p == pid));
+        assert_eq!(
+            sup.pending_starts.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        sup.stop(&id).unwrap();
+        assert!(!agora_platform::process_exists(pid));
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-6088 B: a start refused at its put-back, for what changed while its process was spawned without the lock (the kind is no
+    /// longer known, the node began to stop, its checkout is being removed), ends that process and leaves nothing behind (no worktree,
+    /// no branch, no mark), and its place is let go.
+    #[test]
+    fn a_start_refused_at_its_put_back_ends_its_process_and_gives_its_worktree_back() {
+        refused_at_put_back("kind", |sup, _| {
+            sup.kinds.remove("shell");
+        });
+        refused_at_put_back("shutdown", |sup, _| sup.shutdown());
+        refused_at_put_back("removing", |sup, root| {
+            let data = root.join("data");
+            let w = crate::workspaces::Workspaces::open(&data, &root.join("wt")).unwrap();
+            sup.set_workspaces(Arc::new(w));
+            std::fs::write(data.join(crate::workspaces::DIR).join("x.claim"), "?").unwrap();
+        });
+    }
+
+    /// t-6088 B, measured (`cargo test -p agora-node --lib -- --ignored measure_the_supervisors_waits_while_terminal_agents_start
+    /// --nocapture`): a probe takes the supervisor's lock every 2 ms while 40 terminal agents start, 5 ms apart (a fair turn for the
+    /// probe: std's mutex is not fair), each start's worktree made without the lock in both ways (t-5903); its process spawned under
+    /// the lock ("under", [`Supervisor::finish_start`], as before) or without it ("without", t-6088 B). Interleaved twice.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn measure_the_supervisors_waits_while_terminal_agents_start() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        fn percentile(sorted: &[Duration], p: f64) -> Duration {
+            if sorted.is_empty() {
+                return Duration::ZERO;
+            }
+            let at = ((sorted.len() - 1) as f64 * p).round() as usize;
+            sorted[at.min(sorted.len() - 1)]
+        }
+        // As a node's agents start: in a systemd scope of their own where the system offers one (its answer comes off the start path).
+        let end = Instant::now() + Duration::from_secs(4);
+        while !agora_platform::own_scopes()
+            && std::path::Path::new("/proc/self/cgroup").exists()
+            && Instant::now() < end
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        eprintln!("t-6088 starts: own scopes {}", agora_platform::own_scopes());
+        for round in 0..2 {
+            for without in [false, true] {
+                let way = if without { "without" } else { "under" };
+                let (root, repo, mut sup) = rig(&format!("measure-{round}-{way}"));
+                shell(&mut sup);
+                sup.cfg.limits.max_agents = None;
+                let sup = Arc::new(Mutex::new(sup));
+                let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let probe = {
+                    let (sup, stop) = (Arc::clone(&sup), Arc::clone(&stop));
+                    std::thread::spawn(move || {
+                        let mut waits = Vec::new();
+                        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                            let at = Instant::now();
+                            drop(sup.lock().unwrap());
+                            waits.push(at.elapsed());
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
+                        waits
+                    })
+                };
+                let asked = crate::launch_options::Requested::default();
+                let began = Instant::now();
+                let mut ids = Vec::new();
+                // Per start: how long its last step held the lock (both ways), and how long its spawn ran without it.
+                let (mut held, mut unlocked) = (Vec::new(), Vec::new());
+                for i in 0..40 {
+                    let r = req(&repo, &root, "shell", &format!("m{i}"));
+                    let step = sup
+                        .lock()
+                        .unwrap()
+                        .prepare_start(&r, start_checkout(&repo), &asked);
+                    let Ok(StartStep::Worktree(p)) = step else {
+                        panic!("not a start with a worktree");
+                    };
+                    let made = p.make_worktree();
+                    let id = if without {
+                        let mut guard = sup.lock().unwrap();
+                        let at = Instant::now();
+                        let prepared = guard.prepare_launch(p, made);
+                        let mut lock = at.elapsed();
+                        drop(guard);
+                        let mut launch = prepared.unwrap();
+                        let at = Instant::now();
+                        let spawned = launch.spawn();
+                        unlocked.push(at.elapsed());
+                        let mut guard = sup.lock().unwrap();
+                        let at = Instant::now();
+                        let id = guard.put_back(launch, spawned, Instant::now()).unwrap();
+                        lock += at.elapsed();
+                        held.push(lock);
+                        id
+                    } else {
+                        let mut guard = sup.lock().unwrap();
+                        let at = Instant::now();
+                        let id = guard.finish_start(p, made, Instant::now()).unwrap();
+                        held.push(at.elapsed());
+                        id
+                    };
+                    ids.push(id);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let total = began.elapsed();
+                stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                let mut waits = probe.join().unwrap();
+                waits.sort();
+                held.sort();
+                unlocked.sort();
+                eprintln!(
+                    "t-6088 starts: round {round} {way}: lock held per start p50={:?} p90={:?} max={:?}; spawn without it p50={:?} p90={:?}",
+                    percentile(&held, 0.5),
+                    percentile(&held, 0.9),
+                    held.last().copied().unwrap_or_default(),
+                    percentile(&unlocked, 0.5),
+                    percentile(&unlocked, 0.9),
+                );
+                eprintln!(
+                    "t-6088 starts: round {round} {way}: 40 terminal starts in {total:?}; probe waits n={} p50={:?} p90={:?} p99={:?} max={:?}",
+                    waits.len(),
+                    percentile(&waits, 0.5),
+                    percentile(&waits, 0.9),
+                    percentile(&waits, 0.99),
+                    waits.last().copied().unwrap_or_default(),
+                );
+                {
+                    let mut sup = sup.lock().unwrap();
+                    for id in &ids {
+                        let _ = sup.stop(id);
+                    }
+                }
+                drop(sup);
+                let _ = std::fs::remove_dir_all(&root);
+            }
+        }
+    }
+
+    fn refused_at_put_back(name: &str, meanwhile: impl FnOnce(&mut Supervisor, &std::path::Path)) {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig(&format!("putback-{name}"));
+        shell(&mut sup);
+        let asked = crate::launch_options::Requested::default();
+        let one = req(&repo, &root, "shell", "late");
+        let Ok(StartStep::Worktree(p)) = sup.prepare_start(&one, start_checkout(&repo), &asked)
+        else {
+            panic!("not a start with a worktree");
+        };
+        let made = p.make_worktree();
+        let mut launch = sup.prepare_launch(p, made).unwrap();
+        let id = launch.id().clone();
+        let spawned = launch.spawn();
+        let pid = spawned.as_ref().map(TerminalHandle::pid).unwrap();
+        assert!(agora_platform::process_exists(pid));
+        meanwhile(&mut sup, &root);
+        let failed = sup.put_back(launch, spawned, Instant::now()).unwrap_err();
+        // Refused under the lock; ended (the process, then the worktree) once it is let go.
+        assert!(
+            agora_platform::process_exists(pid),
+            "{name}: ended under the lock"
+        );
+        let error = failed.undo();
+        assert!(
+            matches!(
+                (name, &error),
+                ("kind", SupervisorError::UnknownKind(_))
+                    | ("shutdown", SupervisorError::ShuttingDown(_))
+                    | ("removing", SupervisorError::FolderMoved)
+            ),
+            "{name}: {error:?}"
+        );
+        assert!(
+            !agora_platform::process_exists(pid),
+            "{name}: the process runs on"
+        );
+        assert!(
+            !root.join("wt/late").exists(),
+            "the worktree was given back"
+        );
+        assert_eq!(git(&repo, &["branch", "--list", "agent/late"]).trim(), "");
+        assert!(!sup.still_starting(&id));
+        assert!(!sup.list().iter().any(|v| v.id == id));
+        assert_eq!(
+            sup.pending_starts.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        assert_eq!(sup.spawning.load(std::sync::atomic::Ordering::SeqCst), 0);
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(test)]

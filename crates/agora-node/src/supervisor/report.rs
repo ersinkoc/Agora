@@ -13,6 +13,10 @@ pub enum MeshRoot {
     NotNow,
 }
 
+/// t-6088 B: how long [`Supervisor::shutdown`] waits for a start spawning its process without the lock (a spawn through the holder,
+/// its link's two tries included, takes well under it).
+pub(super) const SPAWN_WAIT: Duration = Duration::from_secs(5);
+
 impl Supervisor {
     /// A state the agent itself reported (hook, ACP, adapter). Outranks screen detection.
     pub fn report_state(
@@ -55,6 +59,10 @@ impl Supervisor {
     /// (a terminal between runs, an adapter that ended or was stopped and waits for a restart or a resume, a kept agent before its
     /// take-up) is [`MeshRoot::NotNow`]; an endpoint for an agent it does not hold is [`MeshRoot::Any`] (ADR-0158 point 2).
     pub fn mesh_root(&self, id: &AgentId) -> MeshRoot {
+        // t-6088 B: an agent whose process runs before its put-back is held, and not yet judged.
+        if self.still_starting(id) {
+            return MeshRoot::NotNow;
+        }
         if let Some(e) = self.adapters.get(id) {
             return match &e.adapter {
                 Some(adapter) if e.running => MeshRoot::Process(adapter.pid()),
@@ -342,6 +350,14 @@ impl Supervisor {
         let open_until = Instant::now() + Duration::from_secs(7);
         while self.endings.load(std::sync::atomic::Ordering::SeqCst) > 0
             && Instant::now() < open_until
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // t-6088 B: a start spawning its process without the lock finishes its spawn first (a spawn needs no lock), so its put-back,
+        // which comes once this lock is let go, finds the node stopped and ends the process rather than leave it unrecorded.
+        let spawned_until = Instant::now() + SPAWN_WAIT;
+        while self.spawning.load(std::sync::atomic::Ordering::SeqCst) > 0
+            && Instant::now() < spawned_until
         {
             std::thread::sleep(Duration::from_millis(10));
         }

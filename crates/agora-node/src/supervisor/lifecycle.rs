@@ -53,17 +53,14 @@ impl Supervisor {
         extras: &Extras,
         folder: Option<&agora_platform::HeldFolder>,
     ) -> Result<TerminalHandle, SupervisorError> {
-        // A launch that is refused or fails takes back the agent's private temp folder its profile made, never one that was there.
-        let temp = crate::sandbox::TempBefore::of(worktree);
-        let started = self.spawn_terminal_once(id, project, kind, argv, worktree, extras, folder);
-        if started.is_err() {
-            temp.take_back();
-        }
-        started
+        self.plan_terminal(id, project, kind, argv, worktree, extras)?
+            .spawn(folder)
     }
 
+    /// t-6088 B: a terminal agent's launch, judged and prepared under the supervisor's lock: every check of a launch (the policy, the
+    /// account, the confinement's grants, the logins) runs here; [`SpawnPlan::spawn`] then starts the process and needs no lock.
     #[allow(clippy::too_many_arguments)] // each is one part of the launch
-    fn spawn_terminal_once(
+    pub(super) fn plan_terminal(
         &self,
         id: &AgentId,
         project: &str,
@@ -71,8 +68,29 @@ impl Supervisor {
         argv: &[String],
         worktree: &std::path::Path,
         extras: &Extras,
-        folder: Option<&agora_platform::HeldFolder>,
-    ) -> Result<TerminalHandle, SupervisorError> {
+    ) -> Result<SpawnPlan, SupervisorError> {
+        // A launch that is refused or fails takes back the agent's private temp folder its profile made, never one that was there (the
+        // plan's own, if it is refused at its spawn).
+        let temp = crate::sandbox::TempBefore::of(worktree);
+        match self.plan_terminal_once(id, project, kind, argv, worktree, extras) {
+            Ok(planned) => Ok(SpawnPlan::new(planned, temp)),
+            Err(e) => {
+                temp.take_back();
+                Err(e)
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)] // each is one part of the launch
+    fn plan_terminal_once(
+        &self,
+        id: &AgentId,
+        project: &str,
+        kind: &str,
+        argv: &[String],
+        worktree: &std::path::Path,
+        extras: &Extras,
+    ) -> Result<super::spawn_plan::Planned, SupervisorError> {
         // ADR-0047 decision 1: every launch, a restart after a crash included, while the policy file cannot be read.
         if self.sandbox.is_unreadable() {
             return Err(SupervisorError::PolicyUnreadable(kind.to_string()));
@@ -215,45 +233,28 @@ impl Supervisor {
         }
         // ADR-0079: an agent the node does not confine is started through the holder when this node has one, and run here when it
         // cannot be (no holder built, it cannot start, the link fails): exactly as before.
-        if cfg.sandbox.is_none() && !extras.not_held {
-            if let Some(started) = self.launch_held(id, &cfg, folder) {
-                return started.map(|t| t.scoped(scoped).with_report_token(report_token));
-            }
-        }
+        let holder = if cfg.sandbox.is_none() && !extras.not_held {
+            self.holder.clone()
+        } else {
+            None
+        };
         // t-4575: whether this start gives the agent namespaces of its own (ADR-0151), what an update under the running node can break.
         let namespaced = cfg.sandbox.is_some()
             && agora_platform::agent_namespaces() == agora_platform::NamespaceSupport::Yes;
-        let started = match folder {
-            Some(f) => agora_platform::spawn_in(&cfg, f),
-            None => spawn(&cfg),
-        };
-        let pty = started.map_err(|e| {
-            if agora_platform::folder_moved(&e) {
-                return SupervisorError::FolderMoved;
-            }
-            if agora_platform::batch_argument_refused(&e) {
-                return SupervisorError::BatchArgumentRefused;
-            }
-            // A folder the confinement cannot keep closed (a broad write grant, ADR-0050 Amendment B, 4) or whose label cannot be set
-            // (2) is refused before the agent starts: `agent.sandbox_unavailable` with the reason, not an internal error.
-            match agora_platform::sandbox_refusal(&e) {
-                Some(why) => {
-                    SupervisorError::SandboxRefused(kind.to_string(), sb.level.name(), why.token())
-                }
-                None => restart_needed(
-                    kind,
-                    namespaced && agora_platform::program_replaced(std::process::id()),
-                    self.program_missing(kind, SupervisorError::Spawn(e.to_string())),
-                ),
-            }
-        })?;
-        TerminalHandle::start(pty, self.cfg.terminal)
-            .map(|t| {
-                t.with_launch_file(launch_file)
-                    .scoped(scoped)
-                    .with_report_token(report_token)
-            })
-            .map_err(|e| SupervisorError::Spawn(e.to_string()))
+        Ok(super::spawn_plan::Planned {
+            id: id.clone(),
+            kind: kind.to_string(),
+            level: sb.level.name(),
+            cfg,
+            holder,
+            terminal: self.cfg.terminal,
+            launch_file,
+            scoped,
+            report_token,
+            namespaced,
+            program: self.program_of(kind),
+            stamp: false,
+        })
     }
 
     /// ADR-0162 (b): where a login of this start goes. A descriptor where one can be passed: to the holder that will start it (`held`:
@@ -284,12 +285,12 @@ impl Supervisor {
     /// start (the holder changes into the path, not into the handle the node holds: weaker than the node's own start, see
     /// `docs/specs/holder-link.md`).
     pub(super) fn launch_held(
-        &self,
+        hub: &HolderHub,
+        terminal_options: TerminalOptions,
         id: &AgentId,
         cfg: &PtyConfig,
         folder: Option<&agora_platform::HeldFolder>,
     ) -> Option<Result<TerminalHandle, SupervisorError>> {
-        let hub = self.holder.as_ref()?;
         // An id the holder would refuse (longer than the link carries, #929) is run by the node, never refused: the node's own ids
         // always fit, an id from an older ledger may not.
         if !crate::holder_link::agent_id_fits(id.as_str()) {
@@ -381,7 +382,7 @@ impl Supervisor {
                 }
             };
             let made = agora_platform::held_pty(master, pid, session.control_of(id.as_str()))
-                .and_then(|pty| TerminalHandle::start(pty, self.cfg.terminal))
+                .and_then(|pty| TerminalHandle::start(pty, terminal_options))
                 .map(TerminalHandle::into_held);
             let terminal = match made {
                 Ok(t) => t,
@@ -848,10 +849,6 @@ impl Supervisor {
         Ok(events)
     }
 
-    /// t-6088: [`Self::stop`] with what ends the agent's process left to its caller: an adapter's session stop and its end (up to 6 s),
-    /// or a terminal's handle. They are taken out here, under the lock, so a second stop of the same agent finds nothing to end and
-    /// answers as for an agent already ended; the caller calls [`Ending::finish`] once it has let the lock go, so no other command waits
-    /// behind them. [`Self::shutdown`] waits for the endings still running (bounded).
     /// t-6088: whether an open `Ending` is still ending `id`'s old process.
     pub fn still_ending(&self, id: &AgentId) -> bool {
         self.ending_agents
@@ -860,6 +857,30 @@ impl Supervisor {
             .contains(id)
     }
 
+    /// t-6088 B: whether `id`'s process is started, or being started, without the lock and not yet put in its place (its mesh
+    /// connections and reports wait for that).
+    pub fn still_starting(&self, id: &AgentId) -> bool {
+        self.starting_agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(id)
+    }
+
+    /// t-6088 B (tests): the agents [`Self::still_starting`] holds.
+    #[doc(hidden)]
+    pub fn starting(&self) -> Vec<AgentId> {
+        self.starting_agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// t-6088: [`Self::stop`] with what ends the agent's process left to its caller: an adapter's session stop and its end (up to 6 s),
+    /// or a terminal's handle. They are taken out here, under the lock, so a second stop of the same agent finds nothing to end and
+    /// answers as for an agent already ended; the caller calls [`Ending::finish`] once it has let the lock go, so no other command waits
+    /// behind them. [`Self::shutdown`] waits for the endings still running (bounded).
     pub fn stop_detached(
         &mut self,
         id: &AgentId,
@@ -1089,26 +1110,19 @@ impl Supervisor {
     /// (`agent.program_missing`), by the same check that marks the kind "not installed" ([`Self::kinds`]), instead of as an internal
     /// error. The cause still goes to the node's log.
     pub(super) fn program_missing(&self, kind: &str, e: SupervisorError) -> SupervisorError {
-        let SupervisorError::Spawn(text) = &e else {
-            return e;
-        };
-        let Some((program, dirs)) = self.kinds.get(kind).and_then(|k| {
+        program_missing_from(kind, self.program_of(kind).as_ref(), e)
+    }
+
+    /// The kind's program and where it may be installed, for [`program_missing_from`] (t-6088 B: taken under the lock, judged without).
+    pub(super) fn program_of(&self, kind: &str) -> Option<(String, Vec<PathBuf>)> {
+        self.kinds.get(kind).and_then(|k| {
             crate::manifests::program(&k.manifest).map(|p| {
                 (
-                    p,
+                    p.to_string(),
                     crate::manifests::install_dirs(&k.manifest, &self.sandbox.node_paths()),
                 )
             })
-        }) else {
-            return e;
-        };
-        if crate::doctor::locate_with(&agora_adapters::package::agora_home(), program, &dirs)
-            .is_some()
-        {
-            return e;
-        }
-        crate::log_line!("agent start failed: {text:?}");
-        SupervisorError::ProgramMissing(kind.to_string(), program.to_string())
+        })
     }
 
     /// Start a stopped (or given-up) agent again in its worktree.
@@ -1429,7 +1443,26 @@ mod own_scope_tests {
 /// program file was replaced since it started is said as `agent.node_restart_needed`: the start step is the node's own image (ADR-0160
 /// step 3), which the AppArmor profile naming that path may no longer cover, so the namespace's setup is refused until the node
 /// restarts. `replaced_under_namespaces`: the start was namespaced and the image replaced. The cause still goes to the node's log.
-fn restart_needed(
+/// [`Supervisor::program_missing`] with the kind's program found before ([`Supervisor::program_of`]).
+pub(super) fn program_missing_from(
+    kind: &str,
+    program: Option<&(String, Vec<PathBuf>)>,
+    e: SupervisorError,
+) -> SupervisorError {
+    let SupervisorError::Spawn(text) = &e else {
+        return e;
+    };
+    let Some((program, dirs)) = program else {
+        return e;
+    };
+    if crate::doctor::locate_with(&agora_adapters::package::agora_home(), program, dirs).is_some() {
+        return e;
+    }
+    crate::log_line!("agent start failed: {text:?}");
+    SupervisorError::ProgramMissing(kind.to_string(), program.clone())
+}
+
+pub(super) fn restart_needed(
     kind: &str,
     replaced_under_namespaces: bool,
     e: SupervisorError,
