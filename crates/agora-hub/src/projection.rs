@@ -119,6 +119,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1,
     // ADR-0019 Amendment A (t-645): the window offers "Update to X" only where the machine takes updates from its hub.
     agora_protocol::handshake::NODE_UPDATE_V1,
+    // ADR-0019 Amendment D (t-6297): and "Restart Agora on this machine" only where the machine takes a restart from the window.
+    agora_protocol::handshake::NODE_RESTART_V1,
     agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1,
     agora_protocol::handshake::BOARD_TASK_ANCHORS_V1,
     // ADR-0155 slice 2 (t-2128): the window offers the leader's permission on a machine's own board only where that machine keeps it.
@@ -4209,6 +4211,21 @@ mod tests {
         .map(|s| s.to_string())
         .collect();
         assert_eq!(published_capabilities(&names), ["agent.start_grant.v1"]);
+    }
+
+    /// ADR-0019 Amendment D (t-6297): the window learns which machines take a restart from it, so it offers "Restart Agora on this
+    /// machine" on their cards only (the t-6280 lesson: a word left out of the published list is never offered).
+    #[test]
+    fn the_window_learns_which_machines_take_a_restart() {
+        let names: Vec<String> = [
+            "directory.list",
+            agora_protocol::handshake::NODE_RESTART_V1,
+            agora_protocol::handshake::HUB_RESTART_PLAIN_V1,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(published_capabilities(&names), ["node.restart.v1"]);
     }
 
     /// ADR-0171 (t-5890): the window learns which machines make a new folder and clone a repository, whatever else they offer.

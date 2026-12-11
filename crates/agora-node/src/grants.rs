@@ -1193,6 +1193,41 @@ impl Grants {
         Ok(())
     }
 
+    /// ADR-0019 Amendment D (t-6297): checks a person's decision to restart this machine's Agora (`NodeRestart`), from the hub or the
+    /// local socket alike: one of this node's trusted devices signed exactly it under `agora-node-restart-v1` (this node's own id, the
+    /// expiry, the nonce), the expiry in the future and at most 5 minutes ahead, with a nonce never used before (kept on disk until it
+    /// expires, so it stays spent across the restart it causes). A restart touches every project's agents here, so a device the owner
+    /// limited to some projects is refused (`auth.forbidden`, `action: node_restart`), said only after the signature.
+    pub fn node_restart_action(&self, r: &v1::NodeRestart, now: u64) -> Result<(), Error> {
+        const AHEAD_MS: u64 = 5 * 60 * 1000;
+        let bad = || Error::new(ErrorCode::UpdateSignature).with("what", "decision");
+        if r.signer_device_id.is_empty()
+            || r.signer_device_id.len() > 4096
+            || r.signer_device_id.contains('\0')
+            || r.nonce.len() != 32
+            || !r.nonce.bytes().all(|b| b.is_ascii_hexdigit())
+            || r.expires_at_ms <= now
+            || r.expires_at_ms > now.saturating_add(AHEAD_MS)
+        {
+            return Err(bad());
+        }
+        let msg =
+            agora_protocol::node_restart::signed_message(&self.node_id, r.expires_at_ms, &r.nonce);
+        if !self
+            .approvals
+            .check_device(&r.signer_device_id, &msg, &r.signature)
+        {
+            return Err(bad());
+        }
+        if self.limits.is_limited(&r.signer_device_id) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "node_restart"));
+        }
+        self.spend_nonce(&r.signer_device_id, &r.nonce, r.expires_at_ms, now)
+            .map_err(|_| bad())?;
+        self.approvals.renew_use(&r.signer_device_id);
+        Ok(())
+    }
+
     /// ADR-0156 slice 1 (t-2154): checks a quota group the hub routed here (`group` is `Some` for a `QuotaGroupSet`, `None` for a
     /// `QuotaGroupClear`): one of this node's owner devices (`trusted-devices.owners`, as for the default login) signed exactly it under
     /// `agora-quota-share-v1` (this node, the kind, the account, the group or the clear, the time, the nonce), signed at most 15 minutes

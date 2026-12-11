@@ -245,6 +245,17 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 result: Some(Ok_::Empty(v1::Empty {})),
             })
         }
+        // ADR-0019 Amendment D (t-6297): checked here as an update is, whoever sent it (the hub or the local socket): a person's
+        // signature over this node, never the socket's own word. Answered before the node stops.
+        Cmd::NodeRestart(r) => {
+            ctx.updates
+                .as_ref()
+                .ok_or_else(|| capability_missing(agora_protocol::handshake::NODE_RESTART_V1))?
+                .restart(r, crate::grants::now_ms())?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::Empty(v1::Empty {})),
+            })
+        }
         Cmd::GithubActionStatuses(request) => {
             let statuses = ctx
                 .github_actions

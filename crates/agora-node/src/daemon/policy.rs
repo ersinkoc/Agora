@@ -122,6 +122,10 @@ pub struct Policy {
     /// other than `off` or `owner` switches it off, and so does an unreadable policy file; the gh bindings stop polling at the next
     /// start.
     pub gh_read_off: bool,
+    /// ADR-0019 Amendment D (t-6297): whether the owner may restart this machine's Agora from the window with a signed decision
+    /// (`node.restart = on | off`, default on). A value other than `on` or `off` switches it off, and so does an unreadable policy file:
+    /// a typo never widens.
+    pub restart_off: bool,
     /// ADR-0118: whether a terminal agent with hooks may report its own state (`agents.self_report = on | off`, default on). A value
     /// other than `on` or `off` switches it off, and so does an unreadable policy file.
     pub self_report: bool,
@@ -243,6 +247,7 @@ impl Default for Policy {
             held_notice: true,
             held_after_ms: agora_core::held::DEFAULT_THRESHOLD_MS,
             gh_read_off: false,
+            restart_off: false,
             self_report: true,
             update_preview: false,
             update_auto: UpdateAuto::Off,
@@ -374,6 +379,8 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             p.held_notice = false;
             // ...and may switch off reading GitHub through the machine's own login (ADR-0172).
             p.gh_read_off = true;
+            // ...and may switch off a restart from the window (ADR-0019 Amendment D).
+            p.restart_off = true;
             // ...and may require single decisions to name what was read (ADR-0028 Amendment A).
             p.signed_detail_required = true;
             p.self_report = false;
@@ -775,6 +782,15 @@ pub fn policy_of(text: &str) -> Policy {
                     Some(ms) => p.held_after_ms = ms,
                     None => p.problems.push(line.chars().take(80).collect()),
                 },
+                // ADR-0019 Amendment D: anything but `on` or `off` keeps a restart from the window off and is a line not understood.
+                "node.restart" => match unquote(v) {
+                    "on" => p.restart_off = false,
+                    "off" => p.restart_off = true,
+                    _ => {
+                        p.restart_off = true;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
                 "github.gh_read" => match unquote(v) {
                     "owner" => p.gh_read_off = false,
                     "off" => p.gh_read_off = true,
@@ -1062,5 +1078,24 @@ mod signed_unread_tests {
             SignedUnread::Line.code(),
             "policy.signed_commands_unparseable"
         );
+    }
+}
+
+#[cfg(test)]
+mod restart_policy_tests {
+    use super::policy_of;
+
+    /// ADR-0019 Amendment D (t-6297): a restart from the window is on by default; `off` and anything but `on` or `off` switch it off, the
+    /// latter as a line not understood (a typo never widens).
+    #[test]
+    fn a_restart_from_the_window_is_on_by_default_and_a_typo_switches_it_off() {
+        assert!(!policy_of("").restart_off);
+        assert!(!policy_of("node.restart = on\n").restart_off);
+        let off = policy_of("node.restart = off\n");
+        assert!(off.restart_off);
+        assert!(off.problems.is_empty());
+        let typo = policy_of("node.restart = yes\n");
+        assert!(typo.restart_off);
+        assert_eq!(typo.problems.len(), 1);
     }
 }

@@ -259,6 +259,15 @@ pub fn supervised_for_updates() -> bool {
     )
 }
 
+/// ADR-0019 Amendment D (t-6297): whether this node offers `node.restart.v1`: under a supervisor that restarts it
+/// ([`supervised_for_updates`]) and while its policy in `data` allows a restart from the window (`node.restart`, read at each dial).
+pub fn restart_offered_for(data: Option<&Path>) -> bool {
+    supervised_for_updates()
+        && data.is_some_and(|d| {
+            !crate::daemon::read_policy(&d.join(crate::daemon::POLICY_FILE)).restart_off
+        })
+}
+
 /// [`supervised_for_updates`] on the two values: the supervisor says `update-v1` and names the program it runs; either alone is not.
 pub fn supervised_by(supervisor: Option<&str>, program: Option<&std::ffi::OsStr>) -> bool {
     supervisor == Some(SUPERVISOR_UPDATE) && program.is_some_and(|p| !p.is_empty())
@@ -300,6 +309,13 @@ pub const STAGING_DIR: &str = "update-staging";
 /// decisions 5 and 6). `Ok` only when it handed over (the process is about to end).
 pub trait Apply: Send + Sync {
     fn apply(&self, staged: &Path, target: &release::Target, version: &str) -> Result<(), Error>;
+
+    /// ADR-0019 Amendment D (t-6297): restart into the program that runs, without a swap: the restart marker ([`mark_restart`]), then
+    /// the same clean stop and end with [`EXIT_UPDATE`]. `Ok` only when the stop was asked (the process is about to end). A step that
+    /// cannot restart says so as a supervisor that cannot.
+    fn restart(&self) -> Result<(), Error> {
+        Err(Error::new(ErrorCode::UpdateSupervisorTooOld))
+    }
 }
 
 /// The exit code a node ends with to hand over to the release it just put in place: its supervisor starts the program again at once
@@ -317,6 +333,30 @@ pub const HANDOFF_FILE: &str = "node.update";
 /// `<home>/run/node.update.unchecked`: an update whose new node had not said it was up when its supervisor was asked to stop, in the
 /// lines of [`HANDOFF_FILE`]. The next supervisor finishes its check (t-601).
 pub const UNCHECKED_FILE: &str = "node.update.unchecked";
+/// ADR-0019 Amendment D decision D3 (t-6297): `<home>/run/node.restart`, the pid of a node that is about to end with [`EXIT_UPDATE`]
+/// only to start again as it is (no update, nothing to check or put back). Written right before the stop ([`mark_restart`]); its
+/// supervisor reads and removes it after an exit with [`EXIT_UPDATE`] from that pid ([`take_restart`]) and starts the same program at
+/// once, not counted as a crash.
+pub const RESTART_FILE: &str = "node.restart";
+/// How long after its own start a node refuses a restart from the window (`node.restart_too_soon`), so a window that resends, or a
+/// replayed batch of signed decisions, cannot hold a machine in a restart loop.
+pub const RESTART_AFTER_START_MS: u64 = 2 * 60 * 1000;
+
+/// Writes the restart marker ([`RESTART_FILE`] in `run_dir`) for `pid`: owner-only, written whole.
+pub fn mark_restart(run_dir: &Path, pid: u32) -> std::io::Result<()> {
+    agora_platform::write_private(&run_dir.join(RESTART_FILE), format!("{pid}\n").as_bytes())
+}
+
+/// Whether the node `pid` that just ended asked to be restarted as it is ([`RESTART_FILE`] in `run_dir` names it). The marker is
+/// removed in any case: a stale one (another pid, or not a pid) is ignored and never read again.
+pub fn take_restart(run_dir: &Path, pid: u32) -> bool {
+    let path = run_dir.join(RESTART_FILE);
+    let named = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok());
+    let _ = std::fs::remove_file(&path);
+    named == Some(pid)
+}
 
 /// Says that this node (`version`, `pid`) is up on this machine ([`VERSION_FILE`] in `run_dir`).
 pub fn write_started(run_dir: &Path, version: &str, pid: u32) -> std::io::Result<()> {
@@ -496,6 +536,13 @@ impl Apply for Swap {
         (self.stop)();
         Ok(())
     }
+
+    fn restart(&self) -> Result<(), Error> {
+        mark_restart(&self.run_dir, std::process::id())
+            .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "node.restart"))?;
+        (self.stop)();
+        Ok(())
+    }
 }
 
 /// Whether `version` with binary `sha256` failed here before (`<data>/update-failed`).
@@ -594,6 +641,8 @@ pub struct Updates {
     agent_list_refused: Mutex<Option<(String, String)>>,
     /// The same for the last detection-rule list a hub handed on that was refused (ADR-0117 Amendment A step S4).
     rules_list_refused: Mutex<Option<(String, String)>>,
+    /// ADR-0019 Amendment D: when this process started (ms since the epoch), for `node.restart_too_soon`.
+    started_ms: u64,
 }
 
 /// ADR-0142 Amendment B: how often a node asks its hub for the newest first-party agent list (and how long it waits when the hub keeps
@@ -652,6 +701,7 @@ impl Updates {
             agent_home: Mutex::new(None),
             agent_list_refused: Mutex::new(None),
             rules_list_refused: Mutex::new(None),
+            started_ms: crate::grants::now_ms(),
         }
     }
 
@@ -984,6 +1034,12 @@ impl Updates {
         self
     }
 
+    #[cfg(test)]
+    fn started_at(mut self, ms: u64) -> Self {
+        self.started_ms = ms;
+        self
+    }
+
     /// Says how the update the previous node handed over went (`done` or `put_back`, [`previous_outcome`]), once this node is up on
     /// the machine; the event waits in the buffer until the hub is reached.
     pub fn report_previous(&self) {
@@ -1013,6 +1069,39 @@ impl Updates {
     pub fn start(&self, u: &v1::NodeUpdate, now: u64) -> Result<(), Error> {
         self.grants.node_update_action(u, now)?;
         self.begin(&Wanted::from(u), false)
+    }
+
+    /// ADR-0019 Amendment D (t-6297): `NodeRestart`, from the hub or the local socket alike: a person's signed decision
+    /// ([`crate::grants::Grants::node_restart_action`], the nonce spent); this machine's policy allows it (`node.restart`, read now:
+    /// `node.policy_denied`, `rule` `restart_off`); a supervisor that restarts this node (`update.supervisor_too_old`); at least
+    /// [`RESTART_AFTER_START_MS`] since this process started (`node.restart_too_soon`, `retry_after_s`); no update or restart under way
+    /// (`update.busy`, the same slot as an update's). Then the restart marker and the clean stop ([`Apply::restart`]); `Ok` once the
+    /// stop was asked. No progress event: the window sees the link drop and the machine come back with a new run.
+    pub fn restart(&self, r: &v1::NodeRestart, now: u64) -> Result<(), Error> {
+        self.grants.node_restart_action(r, now)?;
+        if crate::daemon::read_policy(&self.data_dir.join(crate::daemon::POLICY_FILE)).restart_off {
+            return Err(Error::new(ErrorCode::NodePolicyDenied)
+                .with("rule", "restart_off")
+                .with("node_id", self.node_id.as_str()));
+        }
+        let apply = self.apply.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (Some(apply), true) = (apply, self.supervisor) else {
+            return Err(Error::new(ErrorCode::UpdateSupervisorTooOld));
+        };
+        let ready_at = self.started_ms.saturating_add(RESTART_AFTER_START_MS);
+        if now < ready_at {
+            return Err(Error::new(ErrorCode::NodeRestartTooSoon).with(
+                "retry_after_s",
+                i64::try_from((ready_at - now).div_ceil(1000)).unwrap_or(i64::MAX),
+            ));
+        }
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return Err(Error::new(ErrorCode::UpdateBusy));
+        }
+        // The slot stays taken once the stop was asked: the process is about to end, and nothing else may start meanwhile.
+        apply
+            .restart()
+            .inspect_err(|_| self.busy.store(false, Ordering::Release))
     }
 
     /// ADR-0019 Amendment A decision 4 (t-645 step 4): the release this node's own `update.auto` chose ([`choose_by_policy`], the
@@ -2682,5 +2771,226 @@ mod tests {
         assert_eq!(jitter_max(Some("0")), Duration::ZERO);
         assert_eq!(jitter_max(Some("99999")), AUTO_JITTER_MAX);
         assert_eq!(jitter_max(Some("soon")), AUTO_JITTER_MAX);
+    }
+
+    // ---- ADR-0019 Amendment D (t-6297): a restart without an update ----
+
+    /// The person's signed restart of node-a, expiring a minute after `now`, with its own nonce.
+    fn restart_decision(device: &sig::EcdsaKeyPair, now: u64, n: u8) -> v1::NodeRestart {
+        let expires = now + 60_000;
+        let nonce = format!("{:032x}", u128::from(n) + 1);
+        let message = agora_protocol::node_restart::signed_message("node-a", expires, &nonce);
+        v1::NodeRestart {
+            expires_at_ms: expires,
+            nonce,
+            signer_device_id: "browser".into(),
+            signature: device
+                .sign(&ring::rand::SystemRandom::new(), &message)
+                .unwrap()
+                .as_ref()
+                .to_vec(),
+        }
+    }
+
+    /// The restart step as a test sees it: how often it was asked, and whether it fails.
+    #[derive(Default)]
+    struct Restarted {
+        asked: std::sync::atomic::AtomicU32,
+        fails: bool,
+    }
+
+    impl Apply for Restarted {
+        fn apply(&self, _: &Path, _: &release::Target, _: &str) -> Result<(), Error> {
+            unreachable!("a restart never swaps")
+        }
+        fn restart(&self) -> Result<(), Error> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            if self.fails {
+                return Err(Error::new(ErrorCode::Internal).with("incident_id", "node.restart"));
+            }
+            Ok(())
+        }
+    }
+
+    const STARTED: u64 = 1_000_000_000;
+    const LATER: u64 = STARTED + RESTART_AFTER_START_MS;
+
+    fn restarter(
+        name: &str,
+        person: &sig::EcdsaKeyPair,
+        supervised: bool,
+    ) -> (Updates, Arc<Restarted>, PathBuf) {
+        let home = staging(name);
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let step = Arc::new(Restarted::default());
+        let u = Updates::new("node-a", grants(person), &data, false, None)
+            .with_versions("0.3.49", TARGET, supervised)
+            .started_at(STARTED);
+        u.set_apply(Arc::clone(&step) as Arc<dyn Apply>);
+        (u, step, home)
+    }
+
+    #[test]
+    fn a_signed_restart_asks_the_supervisor_once_and_keeps_the_slot() {
+        let person = device();
+        let (u, step, home) = restarter("restart-ok", &person, true);
+        u.restart(&restart_decision(&person, LATER, 1), LATER)
+            .unwrap();
+        assert_eq!(step.asked.load(Ordering::SeqCst), 1);
+        // The process is about to end: neither another restart nor an update starts meanwhile.
+        assert_eq!(
+            u.restart(&restart_decision(&person, LATER, 2), LATER)
+                .unwrap_err()
+                .code,
+            ErrorCode::UpdateBusy
+        );
+        assert_eq!(step.asked.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_restart_is_refused_by_policy_supervisor_time_and_a_running_update() {
+        let person = device();
+        // Another device's signature: nothing else is looked at.
+        let (u, step, home) = restarter("restart-refused", &person, true);
+        assert_eq!(
+            u.restart(&restart_decision(&device(), LATER, 1), LATER)
+                .unwrap_err()
+                .code,
+            ErrorCode::UpdateSignature
+        );
+        // Within 2 minutes of the start: how long to wait, rounded up.
+        let early = u
+            .restart(&restart_decision(&person, LATER - 1_500, 2), LATER - 1_500)
+            .unwrap_err();
+        assert_eq!(early.code, ErrorCode::NodeRestartTooSoon);
+        assert!(
+            matches!(
+                early.params.get("retry_after_s"),
+                Some(agora_protocol::ParamValue::Int(2))
+            ),
+            "{early:?}"
+        );
+        // The policy says off, or says something it does not understand.
+        for (n, line) in [
+            (3, "node.restart = off\n"),
+            (4, "node.restart = sometimes\n"),
+        ] {
+            std::fs::write(home.join("data").join(crate::daemon::POLICY_FILE), line).unwrap();
+            let off = u
+                .restart(&restart_decision(&person, LATER, n), LATER)
+                .unwrap_err();
+            assert_eq!(off.code, ErrorCode::NodePolicyDenied, "{line}");
+            assert!(
+                matches!(off.params.get("rule"), Some(agora_protocol::ParamValue::Str(r)) if r == "restart_off")
+            );
+            assert!(!restart_offered_for(Some(&home.join("data"))));
+        }
+        std::fs::write(
+            home.join("data").join(crate::daemon::POLICY_FILE),
+            "node.restart = on\n",
+        )
+        .unwrap();
+        // An update under way holds the slot.
+        u.busy.store(true, Ordering::Release);
+        assert_eq!(
+            u.restart(&restart_decision(&person, LATER, 5), LATER)
+                .unwrap_err()
+                .code,
+            ErrorCode::UpdateBusy
+        );
+        u.busy.store(false, Ordering::Release);
+        assert_eq!(step.asked.load(Ordering::SeqCst), 0);
+        // No supervisor that restarts it, or no restart step.
+        let (bare, bare_step, bare_home) = restarter("restart-bare", &person, false);
+        assert_eq!(
+            bare.restart(&restart_decision(&person, LATER, 6), LATER)
+                .unwrap_err()
+                .code,
+            ErrorCode::UpdateSupervisorTooOld
+        );
+        assert_eq!(bare_step.asked.load(Ordering::SeqCst), 0);
+        let none = Updates::new("node-a", grants(&person), &home.join("data"), false, None)
+            .with_versions("0.3.49", TARGET, true)
+            .started_at(STARTED);
+        assert_eq!(
+            none.restart(&restart_decision(&person, LATER, 7), LATER)
+                .unwrap_err()
+                .code,
+            ErrorCode::UpdateSupervisorTooOld
+        );
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&bare_home);
+    }
+
+    #[test]
+    fn a_restart_step_that_fails_gives_the_slot_back() {
+        let person = device();
+        let home = staging("restart-fails");
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let step = Arc::new(Restarted {
+            fails: true,
+            ..Default::default()
+        });
+        let u = Updates::new("node-a", grants(&person), &data, false, None)
+            .with_versions("0.3.49", TARGET, true)
+            .started_at(STARTED);
+        u.set_apply(Arc::clone(&step) as Arc<dyn Apply>);
+        assert_eq!(
+            u.restart(&restart_decision(&person, LATER, 1), LATER)
+                .unwrap_err()
+                .code,
+            ErrorCode::Internal
+        );
+        assert!(!u.busy.load(Ordering::Acquire));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// D3's marker: written for a pid, taken only by that pid; removed in any case, so a stale one is never read twice.
+    #[test]
+    fn the_restart_marker_names_one_pid_and_is_removed_in_any_case() {
+        let run = staging("restart-marker");
+        assert!(!take_restart(&run, 41));
+        mark_restart(&run, 41).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(run.join(RESTART_FILE)).unwrap(),
+            "41\n"
+        );
+        assert!(take_restart(&run, 41));
+        assert!(!run.join(RESTART_FILE).exists());
+        // Another pid's marker: ignored and removed.
+        mark_restart(&run, 41).unwrap();
+        assert!(!take_restart(&run, 42));
+        assert!(!run.join(RESTART_FILE).exists());
+        assert!(!take_restart(&run, 41));
+        // Not a pid at all.
+        std::fs::write(run.join(RESTART_FILE), "node\n").unwrap();
+        assert!(!take_restart(&run, 41));
+        assert!(!run.join(RESTART_FILE).exists());
+        let _ = std::fs::remove_dir_all(&run);
+    }
+
+    /// The real step: the marker holds this process's pid, then the stop is asked once.
+    #[test]
+    fn the_swap_restarts_with_the_marker_then_the_stop() {
+        let run = staging("restart-swap");
+        let stopped = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let seen = Arc::clone(&stopped);
+        let marker = run.join(RESTART_FILE);
+        let swap = Swap::new(
+            run.join("agora"),
+            run.clone(),
+            run.join("data"),
+            Box::new(move || {
+                assert!(marker.exists(), "the marker is written before the stop");
+                seen.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        swap.restart().unwrap();
+        assert_eq!(stopped.load(Ordering::SeqCst), 1);
+        assert!(take_restart(&run, std::process::id()));
+        let _ = std::fs::remove_dir_all(&run);
     }
 }

@@ -294,11 +294,9 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             node_id: r.node_id.clone(),
             display_name: r.display_name.clone(),
         },
-        // ADR-0019 Amendment D (t-6172 schema step): a machine's restart goes to that machine from its node step; until then no node
-        // offers it.
-        Some(C::NodeRestart(_)) => {
-            Route::CapabilityMissing(agora_protocol::handshake::NODE_RESTART_V1)
-        }
+        // ADR-0019 Amendment D (t-6297): a machine's restart goes to that machine (the unscoped owner's, checked above), which checks
+        // the person's signature and its own policy; the router sends it only to a node that offers `node.restart.v1`.
+        Some(C::NodeRestart(_)) => Route::Forward,
         Some(C::AcknowledgeTaskHandoff(_)) if names_a_node => Route::TargetNotAllowed,
         Some(C::AcknowledgeTaskHandoff(cmd)) => Route::AcknowledgeTaskHandoff {
             delivery_id: cmd.delivery_id.clone(),
@@ -1823,6 +1821,8 @@ mod tests {
             C::ProjectGithubDisconnect(v1::ProjectGitHubDisconnect::default()),
             // ADR-0019 Amendment A: so is updating a machine.
             C::NodeUpdate(v1::NodeUpdate::default()),
+            // ADR-0019 Amendment D (t-6297): so is restarting it.
+            C::NodeRestart(v1::NodeRestart::default()),
         ] {
             let request = CommandRequest {
                 command: Some(c),
@@ -1848,6 +1848,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// ADR-0019 Amendment D (t-6297): the unscoped owner's restart goes to the machine it names; an owner's device limited to projects
+    /// is refused here (the node refuses its signature too).
+    #[test]
+    fn a_restart_goes_to_its_machine_from_the_unscoped_owner_only() {
+        let request = CommandRequest {
+            command: Some(C::NodeRestart(v1::NodeRestart::default())),
+            target_node: "n".into(),
+            ..Default::default()
+        };
+        let mut owner = who(Role::Owner);
+        owner.projects = None;
+        assert_eq!(route(&owner, None, &request), Route::Forward);
+        let limited = Access {
+            projects: Some(["n/p".to_string()].into()),
+            ..who(Role::Owner)
+        };
+        assert!(matches!(
+            route(&limited, None, &request),
+            Route::Forbidden { .. }
+        ));
     }
 
     /// ADR-0171 decision 5 (t-5890 step 3): a new folder, a clone and a clone's stop go from the unscoped owner, and from a member or an

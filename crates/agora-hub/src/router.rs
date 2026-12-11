@@ -1069,6 +1069,11 @@ impl Router {
             Some(command_request::Command::NodeUpdate(_)) => {
                 Some(agora_protocol::handshake::NODE_UPDATE_V1)
             }
+            // ADR-0019 Amendment D (t-6297): a restart goes only to a node that offers it (under a supervisor that restarts it, and its
+            // policy's `node.restart` on).
+            Some(command_request::Command::NodeRestart(_)) => {
+                Some(agora_protocol::handshake::NODE_RESTART_V1)
+            }
             // ADR-0064 decision 3: the window's clean-up goes only to a node that answers it.
             Some(
                 command_request::Command::WorkspacesList(_)
@@ -1603,6 +1608,31 @@ mod tests {
         assert!(old_rx.try_recv().is_err());
         request.target_node = "new".into();
         assert!(r.send("new", request).is_ok());
+        assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+    }
+
+    /// ADR-0019 Amendment D (t-6297): a restart goes only to a node that offers it; the node checks the person's signature itself.
+    #[test]
+    fn a_restart_goes_only_to_a_node_that_offers_it() {
+        let r = Router::new();
+        let cap = agora_protocol::handshake::NODE_RESTART_V1;
+        let (_old, mut old_rx) = r.register("old");
+        let (_new, mut new_rx) = r.register_with_capabilities("new", vec![cap.into()]);
+        let restart = |node: &str| {
+            let mut request = req(node);
+            request.command = Some(command_request::Command::NodeRestart(
+                v1::NodeRestart::default(),
+            ));
+            request
+        };
+        let refused = r.send("old", restart("old")).err().unwrap();
+        assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+        assert!(
+            format!("{refused:?}").contains("node.restart.v1"),
+            "{refused:?}"
+        );
+        assert!(old_rx.try_recv().is_err());
+        assert!(r.send("new", restart("new")).is_ok());
         assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
     }
 

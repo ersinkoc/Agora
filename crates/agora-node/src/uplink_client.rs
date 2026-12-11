@@ -1252,6 +1252,7 @@ async fn talk_at(
                     clones: crate::clones::clones_offered_for(link.state_dir.as_deref()),
                     flow: crate::daemon::flow_policy_for(link.state_dir.as_deref()),
                     gh_read: crate::github::connect::gh_read_offered_for(link.state_dir.as_deref()),
+                    restart: crate::updates::restart_offered_for(link.state_dir.as_deref()),
                 },
                 link.state_dir.as_ref().map(|dir| crate::hub_record::Place {
                     dir: dir.clone(),
@@ -1442,6 +1443,8 @@ pub struct PolicyOffers {
     pub flow: crate::daemon::FlowPolicy,
     /// ADR-0172: reading a project's GitHub through the machine's own `gh` login (`github.gh_read`).
     pub gh_read: bool,
+    /// ADR-0019 Amendment D: a restart from the window (`node.restart`), under a supervisor that restarts this node.
+    pub restart: bool,
 }
 
 /// ADR-0169 (t-6003 S3b-3c): the flow words a node offers. `flow.v1` while its mesh writes teams (a flow is kept with its board's
@@ -1584,6 +1587,11 @@ where
     // ADR-0172: offered only while this machine's policy reads GitHub through its own login.
     if offers.gh_read {
         capabilities.push(agora_protocol::handshake::GITHUB_GH_READ_V1);
+    }
+    // ADR-0019 Amendment D (t-6297): offered only under a supervisor that restarts this node and while its policy has `node.restart`
+    // on, so a window never offers a restart the node would refuse for those reasons.
+    if offers.restart {
+        capabilities.push(agora_protocol::handshake::NODE_RESTART_V1);
     }
     if mesh.as_ref().is_some_and(|mesh| mesh.remote_allowed()) {
         capabilities.push(agora_protocol::handshake::BOARD_SUBTASKS_V1);

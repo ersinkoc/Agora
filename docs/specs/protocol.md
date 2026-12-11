@@ -2891,7 +2891,7 @@ Schema `release.proto`, additive; nothing offers the capabilities yet, so a wind
 
 ### Restart without an update (ADR-0019 Amendment D, t-6172)
 
-Schema step built: nobody offers its two capabilities yet, and each command is refused until its own step.
+Schema step built, and `NodeRestart`'s node step with the hub's relay (t-6297); `HubRestartPlain` is refused until its hub step.
 - `NodeRestart` (CommandRequest 220: `expires_at_ms`, `nonce`, `signer_device_id`, `signature`), client → hub → node, answered `empty`:
   the owner's decision to restart a machine's Agora into the program it runs. A trusted device signs `agora-node-restart-v1`:
   `F(node_id) F(expires_at_ms) F(nonce)` (`agora_protocol::node_restart::signed_message`, vectors in
@@ -2899,9 +2899,13 @@ Schema step built: nobody offers its two capabilities yet, and each command is r
   the nonce 32 lowercase hex. From the node step the node checks it where it runs: a device it trusts and has not limited to projects,
   the nonce spent once, its policy `node.restart = on | off` (default on, a typo or an unreadable file off: `node.policy_denied`,
   `rule` `restart_off`), a supervisor that restarts it (`update.supervisor_too_old`), no update or restart under way (`update.busy`),
-  and at least 2 minutes since its own start (`node.restart_too_soon`, `retry_after_s`). It offers `node.restart.v1` only while the
-  supervisor and the policy allow it. Until then the hub answers the unscoped owner `protocol.capability_missing` (`capability`
-  `node.restart.v1`), and anyone else `auth.forbidden`.
+  and at least 2 minutes since its own start (`node.restart_too_soon`, `retry_after_s`), in that order after the signature. It offers
+  `node.restart.v1` only while the supervisor and the policy allow it (the policy read at each dial and again at each restart). It
+  answers `empty`, writes the restart marker `run/node.restart` (its pid) and stops cleanly with the update code 75, as an update's
+  restart without the swap; no progress event: the window sees the link drop and the machine come back with a new run. The local
+  control socket takes the same signed command. The hub relays it from the unscoped owner only (`auth.forbidden` otherwise, a device
+  limited to projects included) and only to a node that offers `node.restart.v1` (`protocol.capability_missing`, `capability`
+  `node.restart.v1`), and publishes the word to windows.
 - `HubRestartPlain` (CommandRequest 221, empty) answers `HubRestartResult` (CommandOk 101, the version it restarts into): the hub
   restarts into the program it runs under `agora supervise hub`, without `HubRestart`'s guard. The hub's own command, never forwarded,
   from the unscoped owner only (`auth.forbidden`, `action` `hub.restart_plain`, otherwise), audited, one at a time with `HubRestart`

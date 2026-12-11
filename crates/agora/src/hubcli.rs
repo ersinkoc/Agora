@@ -31,8 +31,9 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate) and
-/// ADR-0019 Amendment D's `node.restart.v1` and `hub.restart.plain.v1` (t-6172 schema step; they leave with the node and hub steps).
-/// Earlier ones left: ADR-0073 Amendment A's `node.rename.v1` with its hub step (t-6196), ADR-0172's `github.gh_read.v1` with its
+/// ADR-0019 Amendment D's `hub.restart.plain.v1` (t-6172 schema step; it leaves with its hub step).
+/// Earlier ones left: ADR-0019 Amendment D's `node.restart.v1` with its node step (t-6297, a node offers it under its supervisor and
+/// policy, with the hub's relay), ADR-0073 Amendment A's `node.rename.v1` with its hub step (t-6196), ADR-0172's `github.gh_read.v1` with its
 /// node step (t-6009, a node offers it under its policy; the hub's relay came with the schema step), ADR-0169's `flow.v1`,
 /// `flow.give.v1` and `flow.check.v1` with t-6003 S3b-3c (a node's own board's runner and its policy), ADR-0173's
 /// `workspace.held_notice.v1` with its node step (t-5974 step 2a, a node offers it under its policy), ADR-0019 Amendment C's
@@ -52,9 +53,7 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
-    // ADR-0019 Amendment D (t-6172 schema step): a node offers `node.restart.v1` from its node step under its policy `node.restart`;
-    // the hub offers `hub.restart.plain.v1` to its owner's window from its hub step.
-    agora_protocol::handshake::NODE_RESTART_V1,
+    // ADR-0019 Amendment D (t-6172 schema step): the hub offers `hub.restart.plain.v1` to its owner's window from its hub step.
     agora_protocol::handshake::HUB_RESTART_PLAIN_V1,
 ];
 
@@ -281,6 +280,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::NODE_RENAME_V1,
     // ADR-0019 Amendment A: routes a window's `NodeUpdate` to a node that offers it (and none newer than this hub).
     agora_protocol::handshake::NODE_UPDATE_V1,
+    // ADR-0019 Amendment D (t-6297): routes the unscoped owner's `NodeRestart` to a node that offers it, which a node does only under a
+    // supervisor that restarts it and its policy's `node.restart` (so not in the node's fixed list).
+    agora_protocol::handshake::NODE_RESTART_V1,
     // ADR-0088 Amendment A: the hub routes a window's signed `PreviewOpen`, `PreviewClose` and `PreviewList`, and carries the forward's
     // connections itself (its own `PreviewConnect`; a window's stays refused).
     "preview.v1",
@@ -5283,6 +5285,15 @@ mod tests {
                 "a node offers {c}: take it out of RESERVED_ON_BOTH_SIDES"
             );
         }
+    }
+
+    /// ADR-0019 Amendment D (t-6297): the hub agrees on a node's restart from the window, which a node offers only under its supervisor
+    /// and policy.
+    #[test]
+    fn the_hub_agrees_on_a_restart_a_node_offers_under_its_policy() {
+        let c = agora_protocol::handshake::NODE_RESTART_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// ADR-0156 slice 1 (t-2809): the hub agrees on a node's route readings, which a node offers only under its policy.
