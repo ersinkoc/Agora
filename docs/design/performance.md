@@ -1291,6 +1291,24 @@ On gmktec, the runs went base, + step 2, + step 1, + step 1, + step 2, base (loa
 
 A key's echo stays at a p95 of 2.5–4 ms in every build: keys have not taken the lock since t-5867.
 
+**An adapter's stop without the lock (t-6088 A, 2026-12-11).** An adapter agent's stop used to end the adapter under the supervisor's
+lock: its session stop (up to 5 s) and its end with what it started (up to 1 s). Now `Supervisor::stop_detached` takes the adapter (or a
+terminal's handle) and its launch's Git file out under the lock, and returns an `Ending` that the command runs once the lock is let go;
+a second stop of the same agent finds nothing to end, and the node's shutdown waits for an ending still running (at most 7 s). Measured
+on blackview (`adapter_agents::measure_the_supervisors_waits_while_adapters_stop`: 20 fake adapters stopped 5 ms apart while a probe
+takes the lock every 2 ms; the old way is `stop`, which runs the ending under the lock; interleaved twice, load 10–19):
+
+| 20 adapter stops | ending under the lock | ending without the lock |
+| --- | ---: | ---: |
+| Probe's wait, p50 | 0.8–1.0 µs | 0.3–0.4 µs |
+| Probe's wait, p90 | 15.0–17.8 ms | 0.7–0.9 µs |
+| Probe's wait, p99 | 19.1–21.7 ms | 2.8–2.9 µs |
+| Probe's wait, max | 21.5–22.8 ms | 3.5–15.8 µs |
+| All 20 stops | 429–467 ms | 414–431 ms |
+
+A fake adapter stops at once; a real one whose session takes seconds to stop held every other command that long before, and holds
+none now. The start's spawn and an adapter agent's whole start still run under the lock (t-6088 B).
+
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 
 Rounds 3–5 changed Home, the pane head card, the status bar, Team chat and the shell's chrome. Measured on blackview (Linux 7.0,

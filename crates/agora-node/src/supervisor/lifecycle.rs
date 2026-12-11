@@ -843,23 +843,51 @@ impl Supervisor {
     /// Stop an agent for good: kill its process group and cancel any pending restart. The worktree and its
     /// branch are kept (the work is the user's).
     pub fn stop(&mut self, id: &AgentId) -> Result<Vec<SupervisorEvent>, SupervisorError> {
+        let (events, ending) = self.stop_detached(id)?;
+        ending.finish();
+        Ok(events)
+    }
+
+    /// t-6088: [`Self::stop`] with what ends the agent's process left to its caller: an adapter's session stop and its end (up to 6 s),
+    /// or a terminal's handle. They are taken out here, under the lock, so a second stop of the same agent finds nothing to end and
+    /// answers as for an agent already ended; the caller calls [`Ending::finish`] once it has let the lock go, so no other command waits
+    /// behind them. [`Self::shutdown`] waits for the endings still running (bounded).
+    /// t-6088: whether an open `Ending` is still ending `id`'s old process.
+    pub fn still_ending(&self, id: &AgentId) -> bool {
+        self.ending_agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(id)
+    }
+
+    pub fn stop_detached(
+        &mut self,
+        id: &AgentId,
+    ) -> Result<(Vec<SupervisorEvent>, Ending), SupervisorError> {
+        // Counted and marked for each ending taken below (an open ending: see `Self::still_ending`, `Self::shutdown`).
+        let (endings, ending_agents) = (Arc::clone(&self.endings), Arc::clone(&self.ending_agents));
         self.notify_run(id, "", None);
         if let Some(e) = self.adapters.get_mut(id) {
             let mut events = Vec::new();
             e.restart_at = None;
             let already_ended = !e.running;
+            let mut ending = Ending::none();
             if e.running {
                 // A stop ends the adapter process too (`shutdown`, then kill), as it ends a terminal agent's process.
                 if let Some(adapter) = e.adapter.take() {
-                    // F2590: and what it started (see `end_adapter`).
-                    let before = processes_below(&adapter);
-                    let _ = adapter.stop_session(&e.session_id, "stop", Duration::from_secs(5));
-                    end_adapter(adapter, before, Duration::from_secs(1));
+                    // #933: this launch's Git file goes once its process is ended and collected: it goes with the ending. F2590: what
+                    // the adapter started is read by the ending too, before its session is asked to stop (see `end_adapter`).
+                    ending = Ending::adapter(
+                        OpenEnding::take(&endings, &ending_agents, id),
+                        adapter,
+                        e.session_id.clone(),
+                        e.git_config.take(),
+                    );
                 }
                 e.running = false;
             }
-            // #933: once its process is ended and collected, so is this launch's Git file. An adapter whose output ended earlier but
-            // whose process has not been collected keeps it until a later poll sees the process gone.
+            // #933: an adapter whose output ended earlier but whose process has not been collected keeps its Git file until a later
+            // poll sees the process gone.
             if e.adapter
                 .as_mut()
                 .is_none_or(|a| a.exit_status(Duration::ZERO).is_some())
@@ -885,7 +913,7 @@ impl Supervisor {
                 agent: id.clone(),
                 already_ended,
             });
-            return Ok(events);
+            return Ok((events, ending));
         }
         let entry = self
             .agents
@@ -895,15 +923,17 @@ impl Supervisor {
         entry.restart_at = None;
         // No terminal: its process exited and a restart was pending (the exit and the terminal's close were said then).
         let already_ended = entry.terminal.is_none();
-        // Dropping the handle kills the process and joins the actor.
-        entry.terminal = None;
+        // The handle's drop kills the process and joins the actor: done by the ending, after the lock.
+        let ending = entry.terminal.take().map_or_else(Ending::none, |t| {
+            Ending::terminal(OpenEnding::take(&endings, &ending_agents, id), t)
+        });
         self.ended_usage.push(id.clone());
         set_state(entry, AgentState::Done, Origin::Node, &mut events);
         events.push(SupervisorEvent::Stopped {
             agent: id.clone(),
             already_ended,
         });
-        Ok(events)
+        Ok((events, ending))
     }
 
     /// ADR-0060: whether an agent of `kind` can continue its own session: its manifest has a `[resume]` argv, or it runs through an
@@ -1098,6 +1128,11 @@ impl Supervisor {
         now: Instant,
         checked: Option<agora_platform::HeldFolder>,
     ) -> Result<Vec<SupervisorEvent>, SupervisorError> {
+        // t-6088: a stop's ending may still be ending its old process (its session, up to 6 s): no second process on the same session
+        // until it is done.
+        if self.still_ending(id) {
+            return Err(SupervisorError::StillRunning(id.clone()));
+        }
         // ADR-0064: never into a workspace a clean-up is removing.
         if let Some(folder) = self
             .adapters
@@ -1513,6 +1548,126 @@ mod passing_try_tests {
             LinkError::NotHolder,
         ] {
             assert_eq!(after_passing_try(&e), PassingTry::Fail, "{e}");
+        }
+    }
+}
+
+/// t-6088: what a stop leaves to end once the supervisor's lock is let go (see [`Supervisor::stop_detached`]): an adapter's session
+/// stop and its end with what it started, then its launch's Git file; or a terminal's handle, whose drop kills its process group and
+/// joins its actor. Ended by [`Ending::finish`], or when dropped. Counted while it runs, so the node's shutdown can wait for it.
+#[must_use = "an ending runs when finished or dropped: let the supervisor's lock go first"]
+pub struct Ending {
+    what: EndingWhat,
+    /// Counted in the supervisor's endings while this one is open; let go after the ending ran.
+    _open: Option<OpenEnding>,
+}
+
+enum EndingWhat {
+    Nothing,
+    Adapter {
+        adapter: Adapter,
+        session: String,
+        git: Option<crate::gitconfig::LaunchFile>,
+    },
+    Terminal(TerminalHandle),
+}
+
+/// One open ending: counted in the supervisor's endings, and its agent marked as still ending, until the ending ran.
+struct OpenEnding {
+    count: Arc<std::sync::atomic::AtomicUsize>,
+    agents: Arc<Mutex<BTreeSet<AgentId>>>,
+    agent: AgentId,
+}
+
+impl OpenEnding {
+    fn take(
+        count: &Arc<std::sync::atomic::AtomicUsize>,
+        agents: &Arc<Mutex<BTreeSet<AgentId>>>,
+        agent: &AgentId,
+    ) -> Self {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(agent.clone());
+        Self {
+            count: Arc::clone(count),
+            agents: Arc::clone(agents),
+            agent: agent.clone(),
+        }
+    }
+}
+
+impl Drop for OpenEnding {
+    fn drop(&mut self) {
+        self.agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.agent);
+        self.count.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Ending {
+    pub(crate) fn none() -> Self {
+        Self {
+            what: EndingWhat::Nothing,
+            _open: None,
+        }
+    }
+
+    fn adapter(
+        open: OpenEnding,
+        adapter: Adapter,
+        session: String,
+        git: Option<crate::gitconfig::LaunchFile>,
+    ) -> Self {
+        Self {
+            what: EndingWhat::Adapter {
+                adapter,
+                session,
+                git,
+            },
+            _open: Some(open),
+        }
+    }
+
+    fn terminal(open: OpenEnding, t: TerminalHandle) -> Self {
+        Self {
+            what: EndingWhat::Terminal(t),
+            _open: Some(open),
+        }
+    }
+
+    /// Whether there is anything to end (an agent already ended has nothing).
+    pub fn is_empty(&self) -> bool {
+        matches!(self.what, EndingWhat::Nothing)
+    }
+
+    /// Ends it now: call with the supervisor's lock let go.
+    pub fn finish(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        match std::mem::replace(&mut self.what, EndingWhat::Nothing) {
+            EndingWhat::Nothing => {}
+            EndingWhat::Adapter {
+                adapter,
+                session,
+                git,
+            } => {
+                // F2590: what it started, read before its session is asked to stop (an adapter that ends meanwhile leaves its
+                // children out of its tree).
+                let before = processes_below(&adapter);
+                let _ = adapter.stop_session(&session, "stop", Duration::from_secs(5));
+                end_adapter(adapter, before, Duration::from_secs(1));
+                // #933: the launch's Git file once its process is ended and collected.
+                drop(git);
+            }
+            EndingWhat::Terminal(t) => drop(t),
         }
     }
 }

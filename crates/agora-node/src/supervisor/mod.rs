@@ -34,6 +34,7 @@ mod config;
 mod helpers;
 mod launch;
 mod lifecycle;
+pub use lifecycle::Ending;
 mod report;
 pub use report::MeshRoot;
 mod sign_in;
@@ -1682,6 +1683,13 @@ pub struct Supervisor {
     workspaces: Option<Arc<crate::workspaces::Workspaces>>,
     /// t-5903: starts making their worktree without the lock, counted among the limits (`StartSlot`).
     pending_starts: Arc<std::sync::atomic::AtomicUsize>,
+    /// t-6088: stops whose process ending runs without the lock (`Ending`), still open; [`Supervisor::shutdown`] waits for them.
+    endings: Arc<std::sync::atomic::AtomicUsize>,
+    /// t-6088: the agents whose old process an open `Ending` is still ending: none of them is resumed until it is done. Lock order: this
+    /// mutex is taken only for a moment, either under the supervisor's lock (an ending opened in `stop_detached`, `still_ending`, an
+    /// ending finished inline by `stop`) or with no lock held (an ending finished after the supervisor was let go), and never held while
+    /// the supervisor's lock is waited for: supervisor, then this one, never the reverse.
+    ending_agents: Arc<Mutex<BTreeSet<AgentId>>>,
     /// t-5903 (tests): run as a start's worktree begins to be made, without the lock.
     worktree_hook: Option<Arc<dyn Fn() + Send + Sync>>,
     /// t-5903: [`Supervisor::shutdown`] ran; a start that made its worktree without the lock meanwhile launches nothing.
@@ -1748,6 +1756,8 @@ impl Supervisor {
             restart_shared_hook: None,
             workspaces: None,
             pending_starts: Arc::default(),
+            endings: Arc::default(),
+            ending_agents: Arc::default(),
             worktree_hook: None,
             shut_down: false,
             self_report_off: false,

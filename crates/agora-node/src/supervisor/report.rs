@@ -337,6 +337,14 @@ impl Supervisor {
     /// recorded anywhere, so the session ledger finds them interrupted at the next start (ADR-0060). Nothing is restarted.
     pub fn shutdown(&mut self) {
         self.shut_down = true;
+        // t-6088: a stop's ending that runs without the lock (an adapter's session stop and end, at most 6 s, or a terminal's) ends
+        // before the node does, so no process is left behind; waited for no longer than one ending takes.
+        let open_until = Instant::now() + Duration::from_secs(7);
+        while self.endings.load(std::sync::atomic::Ordering::SeqCst) > 0
+            && Instant::now() < open_until
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         for e in self.agents.values_mut() {
             e.restart_at = None;
             // ADR-0079: an agent in the holder keeps running (its terminal is let go, not ended); any other ends with the handle.

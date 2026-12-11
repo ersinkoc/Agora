@@ -1319,3 +1319,178 @@ fn a_prompt_queued_behind_a_failed_send_is_sent_not_lost() {
     let _ = s.stop(&id);
     let _ = std::fs::remove_dir_all(&e.dir);
 }
+
+/// t-6088: a supervisor with an adapter kind whose session stop takes 2 s (`--slow-stop`).
+fn slow_stop_supervisor() -> Supervisor {
+    let mut s = supervisor();
+    s.register(
+        Manifest::parse(&format!(
+            "kind = \"slow-stop\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\", \"--slow-stop\"]\n",
+            fake_agent()
+        ))
+        .unwrap(),
+    );
+    s
+}
+
+fn start_slow(s: &mut Supervisor, e: &Env, name: &str) -> AgentId {
+    s.start(
+        &StartRequest {
+            kind: "slow-stop".into(),
+            checkout: e.repo.clone(),
+            worktree_root: e.dir.join("worktrees"),
+            name: name.into(),
+            base: None,
+        },
+        Instant::now(),
+    )
+    .expect("start")
+}
+
+/// t-6088: an adapter agent's stop takes its process out under the supervisor's lock and ends it (its session stop, 2 s here, and its
+/// end) with the lock let go: the supervisor answers others meanwhile, and a second stop of the same agent finds nothing to end and
+/// says it had already ended.
+#[test]
+fn an_adapter_agents_stop_ends_it_without_holding_the_supervisor() {
+    let e = env("stop-unlocked");
+    let mut s = slow_stop_supervisor();
+    let id = start_slow(&mut s, &e, "a1");
+    let sup = Arc::new(std::sync::Mutex::new(s));
+    let (events, ending) = sup.lock().unwrap().stop_detached(&id).unwrap();
+    assert!(!ending.is_empty());
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        SupervisorEvent::Stopped {
+            already_ended: false,
+            ..
+        }
+    )));
+    let ender = std::thread::spawn(move || {
+        let at = Instant::now();
+        ending.finish();
+        at.elapsed()
+    });
+    // While the adapter takes 2 s to stop its session, the supervisor is free: each lock is taken at once.
+    std::thread::sleep(Duration::from_millis(200));
+    let mut slowest = Duration::ZERO;
+    for _ in 0..10 {
+        let at = Instant::now();
+        let listed = sup.lock().unwrap().list();
+        slowest = slowest.max(at.elapsed());
+        assert!(listed.iter().any(|v| v.id == id && !v.running));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        slowest < Duration::from_millis(200),
+        "the supervisor was held {slowest:?}"
+    );
+    // A second stop meanwhile: nothing to end, already ended.
+    let (again, nothing) = sup.lock().unwrap().stop_detached(&id).unwrap();
+    assert!(nothing.is_empty());
+    assert!(again.iter().any(|ev| matches!(
+        ev,
+        SupervisorEvent::Stopped {
+            already_ended: true,
+            ..
+        }
+    )));
+    let took = ender.join().unwrap();
+    assert!(
+        took >= Duration::from_millis(1500),
+        "the session stop took {took:?}"
+    );
+}
+
+/// t-6088: the node's shutdown waits for a stop's ending still running (here a 2 s session stop), so no adapter process is left
+/// behind when the node exits.
+#[test]
+fn a_shutdown_waits_for_a_stop_still_ending_its_adapter() {
+    let e = env("stop-shutdown");
+    let mut s = slow_stop_supervisor();
+    let id = start_slow(&mut s, &e, "a1");
+    let pid = s
+        .agent_pids()
+        .into_iter()
+        .find(|(a, _)| *a == id)
+        .map(|(_, pid)| pid);
+    assert!(pid.is_some(), "the adapter's process");
+    let sup = Arc::new(std::sync::Mutex::new(s));
+    let (_, ending) = sup.lock().unwrap().stop_detached(&id).unwrap();
+    let ender = std::thread::spawn(move || ending.finish());
+    std::thread::sleep(Duration::from_millis(100));
+    let at = Instant::now();
+    sup.lock().unwrap().shutdown();
+    assert!(
+        at.elapsed() >= Duration::from_millis(1200),
+        "the shutdown did not wait: {:?}",
+        at.elapsed()
+    );
+    ender.join().unwrap();
+    if let Some(pid) = pid {
+        assert!(
+            !agora_platform::process_exists(pid),
+            "the adapter's process outlived the shutdown"
+        );
+    }
+}
+
+/// t-6088, a measurement (run by hand in a quiet window: `cargo test -p agora-node --test adapter_agents measure_ -- --ignored
+/// --nocapture`): how long other commands wait for the supervisor while adapter agents are stopped, with the ending run under the lock
+/// (`stop`, as before) and with it let go (`stop_detached`, then `finish`). A probe takes the lock every 2 ms and records its wait.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn measure_the_supervisors_waits_while_adapters_stop() {
+    fn percentile(sorted: &[Duration], p: f64) -> Duration {
+        if sorted.is_empty() {
+            return Duration::ZERO;
+        }
+        let at = ((sorted.len() - 1) as f64 * p).round() as usize;
+        sorted[at.min(sorted.len() - 1)]
+    }
+    for (round, detached) in [(1, false), (1, true), (2, false), (2, true)] {
+        let e = env(&format!("measure-{round}-{detached}"));
+        let mut s = supervisor();
+        let ids: Vec<AgentId> = (0..20)
+            .map(|i| start(&mut s, &e, &format!("m{i}")))
+            .collect();
+        let sup = Arc::new(std::sync::Mutex::new(s));
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let probe = {
+            let (sup, done) = (Arc::clone(&sup), Arc::clone(&done));
+            std::thread::spawn(move || {
+                let mut waits = Vec::new();
+                while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    let at = Instant::now();
+                    drop(sup.lock().unwrap());
+                    waits.push(at.elapsed());
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                waits
+            })
+        };
+        let at = Instant::now();
+        for id in &ids {
+            if detached {
+                let (_, ending) = sup.lock().unwrap().stop_detached(id).unwrap();
+                ending.finish();
+            } else {
+                sup.lock().unwrap().stop(id).unwrap();
+            }
+            // A command's pace, not a tight loop: the lock is not fair, and a loop that takes it again at once would starve the probe.
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let total = at.elapsed();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut waits = probe.join().unwrap();
+        waits.sort();
+        println!(
+            "t-6088 stops: {} round {round}: 20 adapter stops in {total:?}; probe waits n={} p50={:?} p90={:?} p99={:?} max={:?}",
+            if detached { "ending without the lock" } else { "ending under the lock" },
+            waits.len(),
+            percentile(&waits, 0.5),
+            percentile(&waits, 0.9),
+            percentile(&waits, 0.99),
+            waits.last().copied().unwrap_or_default()
+        );
+    }
+}

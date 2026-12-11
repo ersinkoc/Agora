@@ -177,9 +177,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   leader's, while the leader is not collected), and a plain Shell terminal keeps today's behaviour, its jobs left to the person; a job
   that left the session (`setsid`) is never found either way. Not built.
 - **An agent's launch still holds the node's supervisor lock for about 30 ms** (t-5903, 2026-12-10). Since t-5903 a start makes its
-  worktree without the lock. Its spawn (`first_launch`, median 28 ms, p90 39) still runs under it. So do an adapter agent's whole start
-  and an adapter's stop (`stop_session` and `end_adapter`, up to 6 s). Moving them out needs a snapshot of what the spawn reads: the
-  holder, the sandbox and the kinds ([numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
+  worktree without the lock. Its spawn (`first_launch`, median 28 ms, p90 39) still runs under it, and so does an adapter agent's whole
+  start; an adapter's stop ends it without the lock since t-6088 A. Moving them out needs a snapshot of what the spawn reads: the
+  holder, the sandbox and the kinds (t-6088 B) ([numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
 - **Hub delivery to 50 windows: what t-4538 left** (t-803, t-4538, t-5189, 2026-12-09). Since t-4538, no window drops in the six
   t-803 rows on a quiet gmktec ([numbers](../design/performance.md#windows-read-the-boards-adoption-without-the-hubs-lock-t-4538-2026-12-09)).
   A 30-minute soak and slow windows were measured in t-5189 and need nothing
@@ -621,6 +621,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- Under a load average of 15–19 on blackview (the WrongStack app's cargo, a Docker visual and two gates; agent-225, 2026-12-11, t-6088
+  A's gate on 1ae81124e, which touches none of them), five tests failed once and passed alone at once: `agora-node`'s
+  `github::webhook::tests::webhook_slow_connection_does_not_delay_a_delivery` (webhook.rs:869) and
+  `webhook_queues_a_fifth_delivery_when_four_workers_are_busy` (webhook.rs:946), `agora`'s
+  `mcpbridge::tests::the_servers_own_stream_is_carried_or_left_and_the_session_ends_with_a_delete` (mcpbridge.rs:1014), and
+  `tests/remote_cli.rs` `remote_off_leaves_a_rule_the_person_changed` (430) and
+  `the_tailnet_names_reach_the_running_hubs_certificate_and_doctor_sees_them` (749). Each waits on a clock (a worker, a stream, a
+  child process). Unproven which waits are too short; a fix needs a run that fails under the same load (8 copies on 2 CPUs) first.
 - `agora-node`'s `control::bound_prompt::terminal_tests` (four of them: `a_direct_key_during_echo_gets_through_and_prevents_the_reviewed_enter`,
   `a_replaced_terminal_releases_the_old_pastes_notice_hold`, `expired_input_releases_a_claimed_job_while_the_writer_is_blocked`,
   `expired_input_releases_the_typing_hold_before_the_line_unblocks`) failed together once in a whole `cargo test -p agora-node --lib` on

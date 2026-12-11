@@ -18,6 +18,7 @@
 //! A decision for a request it already took an answer to is refused (`-32602`, `unknown approval`) and changes nothing, as
 //! `docs/specs/adapter-protocol.md` requires (ADR-0110 decision 6 can send a second answer for one request).
 //! With `--scopes` it declares `approval_scopes` and its requests offer ONCE and ALWAYS (option `allow-always`, ADR-0101).
+//! With `--slow-stop` it answers `session/stop` 2 s late (t-6088).
 //! - `prompt-error`: answers the prompt with a JSON-RPC error that carries no stable reason (ADR-0110).
 //! - `prompt-exited`: answers the prompt with the error `data` of `ask-exited` (ADR-0110).
 //! - `ask-reserved`: like `ask`, but the request's action is `agent.start` (a name only the node may use); the answer is written to `applied.txt`.
@@ -621,6 +622,12 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                         &json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": "unknown approval"}}),
                     )?;
                 }
+            }
+            // t-6088: with `--slow-stop` a session's stop takes 2 s to answer (an adapter that winds its agent down slowly), so a test
+            // sees whether the node holds anything while it waits.
+            "session/stop" if std::env::args().any(|a| a == "--slow-stop") => {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                reply(out, json!({}))?
             }
             "session/stop" | "mesh/deliver" | "approval/resolve" => reply(out, json!({}))?,
             "shutdown" => {

@@ -826,7 +826,9 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 }
                 _ => Vec::new(),
             };
-            let stopped_now = ctx.sup().stop(&id);
+            // t-6088: the supervisor is let go before the agent's process ends (an adapter's stop takes up to 6 s), so no other command
+            // waits behind it; the guard is this statement's alone.
+            let stopped_now = ctx.sup().stop_detached(&id);
             // ADR-0060: an interrupted agent whose process outlived the node is stopped by ending exactly that process.
             if let (Err(SupervisorError::NotFound(_)), Some(ledger)) = (&stopped_now, &ctx.ledger) {
                 // Also when its old process has ended since it was announced still running: the stop then signals nothing and
@@ -851,11 +853,14 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     return Ok(ok_empty());
                 }
             }
-            let events = stopped_now.map_err(sup_err)?;
+            let (events, ending) = stopped_now.map_err(sup_err)?;
+            ending.finish();
             let mut stopped = vec![(id, events)];
             for h in helpers {
-                // One that ended meanwhile is simply not stopped again.
-                if let Ok(events) = ctx.sup().stop(&h) {
+                // One that ended meanwhile is simply not stopped again. Its ending runs with the lock let go, as the parent's.
+                let helper = ctx.sup().stop_detached(&h);
+                if let Ok((events, ending)) = helper {
+                    ending.finish();
                     stopped.push((h, events));
                 }
             }
