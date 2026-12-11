@@ -283,6 +283,74 @@ fn the_committed_reviewed_entries_assemble() {
     assemble_list(1, 2_000_000_000_000, &publishers, &entries).unwrap();
 }
 
+/// t-6182: the first-party list's one publisher is `agora`, whose key is the release key's (docs/security/release-key.pub), the key that
+/// signs the whole list; every reviewed entry names a kind a committed manifest has, so nothing offered is an agent the node cannot run;
+/// and each reviewed entry is offered on the platform keys Agora names (`agora_platform::platform_key`'s forms).
+#[test]
+fn the_reviewed_entries_are_the_release_keys_and_name_a_manifest_kind() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let reviewed = root.join("manifests/agents/list");
+    let publishers: Vec<Value> =
+        serde_json::from_str(&fs::read_to_string(reviewed.join("publishers.json")).unwrap())
+            .unwrap();
+    let release = agora_protocol::sshsig::PublicKey::parse(
+        &fs::read_to_string(root.join("docs/security/release-key.pub")).unwrap(),
+    )
+    .unwrap();
+    let blob = release.blob();
+    let release_hex = hex(&blob[blob.len() - 32..]);
+    assert_eq!(
+        publishers,
+        vec![json!({"id": "agora", "key": release_hex, "revoked": false})]
+    );
+    let mut entries = Vec::new();
+    for f in fs::read_dir(&reviewed).unwrap().flatten() {
+        if f.file_name().to_string_lossy().ends_with(".entry.json") {
+            entries.push(
+                serde_json::from_str::<Value>(&fs::read_to_string(f.path()).unwrap()).unwrap(),
+            );
+        }
+    }
+    let payload = assemble_list(1, 2_000_000_000_000, &publishers, &entries).unwrap();
+    let list = verify_list(&sign(&key(1), &payload), &pubhex(&key(1)), 1, 0).unwrap();
+    let mut kinds = Vec::new();
+    for f in fs::read_dir(root.join("manifests/agents"))
+        .unwrap()
+        .flatten()
+    {
+        if f.file_name().to_string_lossy().ends_with(".toml") {
+            let m: toml::Table = fs::read_to_string(f.path()).unwrap().parse().unwrap();
+            kinds.push(m["kind"].as_str().unwrap().to_string());
+        }
+    }
+    let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    assert!(
+        list.without_manifest(&kinds).is_empty(),
+        "{:?}",
+        list.without_manifest(&kinds)
+    );
+    let known = [
+        "linux-x86_64",
+        "linux-aarch64",
+        "linux-x86_64-musl",
+        "linux-aarch64-musl",
+        "darwin-x86_64",
+        "darwin-aarch64",
+        "windows-x86_64",
+        "windows-aarch64",
+    ];
+    for name in list.names() {
+        for p in list.offer(name).unwrap() {
+            if let Installer::BinaryDownload { platforms } = &p.installer {
+                assert!(!platforms.is_empty(), "{name}");
+                for key in platforms.keys() {
+                    assert!(known.contains(&key.as_str()), "{name}: {key}");
+                }
+            }
+        }
+    }
+}
+
 // ---- ADR-0142 Amendment B: the first-party list, signed by the release key under its own namespace ----
 
 /// The ssh-ed25519 public key of `k`, as a release key file holds it.

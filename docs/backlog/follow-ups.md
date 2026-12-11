@@ -16,6 +16,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The TUI's "needs to join again" may follow an old certificate end** (t-6183, 2026-12-11). The window takes a fresh snapshot before
   it says so (`net/certLapse.ts`); the TUI reads only its snapshot's end. A TUI open without a break since before a machine renewed,
   whose machine went offline before the old end, says "needs to join again" after that old end until it reconnects.
+- **Codex needs an installer that writes more than one program before it gets a first-party list entry** (t-6182, 2026-12-11). Its npm
+  platform package fits rung 3 (no redirect, 156 MB), but Codex also needs the code-mode host, the voice host and its own `rg` from
+  the same archive, and rung 3 writes one program only, so an install would start a Codex without code mode or voice.
+- **Claude Code's archive leaves little room under the 200 MiB download cap** (t-6182, 2026-12-11). The 2.1.332 platform archives are
+  174 to 187 MB; a release past the cap would make the reviewed entry fail at download, so the next review checks the size first.
 - **Self-update window, from its Linux real run** (ADR-0166, t-5518, 2026-12-11; `docs/reviews/2026-12-11-agent-self-update-linux.md`).
   - *One program, two rows:* Antigravity and WrongStack show twice in "Update agents on this machine" (their terminal and chat kinds
     run one program), and updating either updates both. The "Update all" dialog (t-5518) shows them as one row already.

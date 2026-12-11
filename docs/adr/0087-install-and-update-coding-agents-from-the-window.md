@@ -187,3 +187,12 @@ Each rung ships alone and leaves the system working.
 6. **The other installer kinds.** `npm-global`, `package-manager`, then pinned `vendor-script`, each with its own tests and review.
 7. **Updates and rollback.** The check, the changelog link, the switch and "Go back", running-agent notice.
 8. **Per-OS runs.** Linux, macOS and Windows, on real machines, recorded under `docs/reviews/`.
+
+## The first reviewed entry (t-6182, 2026-12-11)
+The first-party list's first reviewed entry is Claude Code 2.1.332, `binary-download` for eight platforms
+(`manifests/agents/list/claude-code.binary-download.entry.json`; its review note beside it says how every hash was checked). Its source is
+the vendor's npm platform packages (`.tgz` on `registry.npmjs.org`): they answer without a redirect, stay under rung 3's 200 MiB cap and
+hold the one program, while the vendor's own binary download is over the cap and GitHub release assets redirect. Rung 3's rules were not
+changed for it. The list's one publisher is `agora`, whose key is the release key's Ed25519 public key, since the release key signs the
+whole list: a trust choice made by the lead (agent-224) under the maintainer's standing "as recommended" rule. Codex waits for an
+installer that writes more than one program (follow-ups).

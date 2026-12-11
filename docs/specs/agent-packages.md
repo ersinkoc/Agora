@@ -112,7 +112,7 @@ entries). A reviewed entry is committed under `manifests/agents/list/` as `<name
 from them: the same bytes on every run for the same files (no time is read; publishers sorted by id, entries by name and installer
 kind, keys in order, one trailing newline), and every entry passes the node's own checks or nothing is written (a draft as committed
 never does: `tests/agent_packages.rs`). It prints the payload's SHA-256 for a second person to compare, and signs nothing itself: the
-release workflow signs its output (see "The first-party list" above). No reviewed entry is committed yet, so the list is empty. Two shapes of real entries: uvx's own `name@version` pin is read as
+release workflow signs its output (see "The first-party list" above). The first reviewed entry is Claude Code (`claude-code.binary-download.entry.json`, from the vendor's npm platform packages; its `.review.md` beside it records the checks), under the one publisher `agora`, whose key is the release key's (ADR-0087, "The first reviewed entry"). Two shapes of real entries: uvx's own `name@version` pin is read as
 `name==version`; a `binary` whose program has a different name on each platform (`tool-linux-amd64`, `tool-windows-arm64.exe`) gets
 `provides = [<registry id>]`, the one name the installer leaves on the path for all of them, and the manifest runs that name (the
 arguments must still be the same on every platform, else `registry.inconsistent_command`). An entry the registry's own
