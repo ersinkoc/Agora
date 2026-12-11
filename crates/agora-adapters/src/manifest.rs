@@ -28,7 +28,8 @@ use serde::Deserialize;
 /// 30: `[reply] person_result_type`, a person's-role message holding tool output never starts a turn (ADR-0150, t-5520 S4b).
 /// 31: `[waits]`, the screens that wait for the person before the input box can be used, and a `[paste_fold]` placeholder's `chars`
 /// count (t-6193).
-pub const ENGINE_VERSION: u32 = 31;
+/// 32: `[hooks] settings`, fixed on/off settings the node writes into a `claude_settings_json` hooks file (t-6321).
+pub const ENGINE_VERSION: u32 = 32;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -993,7 +994,16 @@ pub struct HooksSpec {
     pub trust_ms: u64,
     #[serde(default)]
     pub event: Vec<HookEvent>,
+    /// t-6321 (engine 32): settings the node writes into the per-run file of a `claude_settings_json` kind beside its hooks, each a
+    /// name and on or off (Claude Code 2.1.346's `promptSuggestionEnabled = false`: a suggested prompt drawn in the empty box reads as
+    /// a person's draft, so no wake could ever be typed). Names of `A-Za-z0-9`, at most [`MAX_HOOK_SETTINGS`], never the file's own
+    /// `hooks` or `statusLine`.
+    #[serde(default)]
+    pub settings: std::collections::BTreeMap<String, bool>,
 }
+
+/// The most `[hooks] settings` a manifest may name (t-6321).
+pub const MAX_HOOK_SETTINGS: usize = 16;
 
 impl HooksSpec {
     fn default_trust_ms() -> u64 {
@@ -2203,6 +2213,16 @@ impl Manifest {
             if !word(&e.name, b"") || e.matcher.as_deref().is_some_and(|m| !text(m)) {
                 return Err(at(&format!("event[{i}]")));
             }
+        }
+        if !h.settings.is_empty()
+            && (self.min_engine < 32
+                || h.format != "claude_settings_json"
+                || h.settings.len() > MAX_HOOK_SETTINGS
+                || h.settings
+                    .keys()
+                    .any(|k| !word(k, b"") || k.contains('_') || k == "hooks" || k == "statusLine"))
+        {
+            return Err(at("settings"));
         }
         Ok(())
     }
@@ -4689,6 +4709,43 @@ mod hooks_tests {
         }
         assert!(parse(&format!("{HOOKS}{}", STOP.repeat(14))).is_ok());
         assert!(parse(&HOOKS.replace("session = \"session_id\"\n", "trust_ms = 60000\n")).is_ok());
+    }
+
+    /// t-6321: `[hooks] settings` needs engine 32 and a `claude_settings_json` file, plain names (never the file's own keys), at most 16.
+    #[test]
+    fn hook_settings_need_engine_32_a_settings_file_and_plain_names() {
+        let with = |engine: u32, settings: &str| {
+            Manifest::parse(&format!(
+                "{}{}",
+                BASE.replace("min_engine = 1", &format!("min_engine = {engine}")),
+                HOOKS.replace(
+                    "[hooks]\n",
+                    &format!("[hooks]\nsettings = {{ {settings} }}\n")
+                )
+            ))
+        };
+        let m = with(32, "promptSuggestionEnabled = false").unwrap();
+        assert_eq!(
+            m.hooks.unwrap().settings.get("promptSuggestionEnabled"),
+            Some(&false)
+        );
+        assert!(
+            with(31, "promptSuggestionEnabled = false").is_err(),
+            "engine 32"
+        );
+        for bad in [
+            "hooks = false",
+            "statusLine = true",
+            "\"a b\" = true",
+            "\"x_y\" = true",
+            "\"$(id)\" = true",
+            "x = \"yes\"",
+        ] {
+            assert!(with(32, bad).is_err(), "{bad}");
+        }
+        let many: Vec<String> = (0..17).map(|i| format!("k{i} = true")).collect();
+        assert!(with(32, &many.join(", ")).is_err(), "at most 16");
+        assert!(with(32, &many[..16].join(", ")).is_ok());
     }
 
     /// t-2321: a format given as arguments needs engine 19 and has no flag; a file format still needs `{hooks_file}`.

@@ -516,6 +516,10 @@ pub fn claude_settings(
     let mut top = serde_json::Map::new();
     if let Some((spec, shell)) = hooks {
         top.insert("hooks".into(), hooks_value(spec, agora, shell));
+        // t-6321: the manifest's fixed settings for the run (checked: plain names, never `hooks` or `statusLine`).
+        for (name, on) in &spec.settings {
+            top.insert(name.clone(), json!(*on));
+        }
     }
     if let Some((spec, own, shell)) = status {
         let mut line = serde_json::Map::new();
@@ -750,6 +754,24 @@ mod tests {
             "kind = \"x\"\ndisplay_name = \"X\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"x\"]\n[mcp]\n{toml}"
         );
         Manifest::parse(&src).unwrap().mcp.unwrap()
+    }
+
+    /// t-6321: the manifest's `[hooks] settings` go into the run's settings file beside its hooks, as the tool reads them.
+    #[test]
+    fn hook_settings_are_written_beside_the_hooks() {
+        let m = Manifest::parse(
+            "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 32\n[process]\nlaunch = [\"k\"]\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\n\
+             settings = { promptSuggestionEnabled = false }\n[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n",
+        )
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&claude_settings_json(
+            m.hooks.as_ref().unwrap(),
+            Path::new("/a/agora"),
+        ))
+        .unwrap();
+        assert_eq!(v["promptSuggestionEnabled"], false);
+        assert!(v["hooks"]["Stop"].is_array(), "{v}");
     }
 
     /// ADR-0122: the shared servers' file names each server as the agent reads it, never replaces the mesh server, and its flag

@@ -155,6 +155,10 @@ with any text of a message or of the screen. The outcome is `typed`, `confirmed`
 | `fault` | The delivery's thread did not start or stopped on an error. |
 | `no_leader` | t-6321: under `mesh.wake_terminal = leader`, direct items wait for a run only the machine's line covers, but this node knows no bound leader for its project, so none of them wakes it. Said once per newest item; `mesh.wake_terminal = any` (or enrolling the run) wakes it for them. |
 
+A box that shows something other than the kind's empty box is `not_ready`. Claude Code (2.1.346) draws a suggested next prompt dimmed in
+an empty box after a turn, which reads as a person's draft on the screen, so the node starts Claude Code with
+`promptSuggestionEnabled = false` in the run's settings file (its manifest's `[hooks] settings`, t-6321).
+
 Past 1 MiB the file is moved to `mesh-notices.log.1`. The window does not show the unread count yet: the agent's state has no field for it, and adding one is a
 schema change (ADR-0147 point 5).
 

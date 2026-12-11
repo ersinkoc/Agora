@@ -191,6 +191,9 @@ flag = ["--settings", "{hooks_file}"]   # added to the launch command (none for 
 # windows_shell = "git_bash"            # a hooks file: on Windows the tool runs hooks in Git Bash (min_engine 26, needs
 #                                       # `[status_line] windows_bash_env`)
 session = "session_id"                  # optional: dotted path in the hook's input JSON that holds the session id
+# settings = { promptSuggestionEnabled = false }  # "claude_settings_json" only (min_engine 32, t-6321): fixed on/off settings
+#                                       # written into the run's file beside the hooks; names of A-Za-z0-9, at most 16, never
+#                                       # `hooks` or `statusLine`
 trust_ms = 5000                         # 1000..=60000: how long the screen must read another state before it replaces a report
 
 [[hooks.event]]
