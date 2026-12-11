@@ -1323,6 +1323,7 @@ fn fit_local_boards(
             continue;
         }
         let metadata = v1::LocalReviewBoardSnapshot {
+            team_only: false,
             node_id: writer.clone(),
             project_id: project.clone(),
             revision: board.revision,
@@ -1333,6 +1334,7 @@ fn fit_local_boards(
                 pos,
                 writer,
                 Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                    team_only: false,
                     project_id: project.clone(),
                     revision: board.revision,
                     state,
@@ -2148,6 +2150,7 @@ mod local_board_snapshot_tests {
         );
         let change = |revision, state: v1::LocalTaskBoardState, task| {
             Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                team_only: false,
                 project_id: "p".into(),
                 revision,
                 state: state as i32,
@@ -2290,6 +2293,7 @@ mod local_board_snapshot_tests {
         publish(
             7,
             Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                team_only: false,
                 project_id: "empty".into(),
                 revision: 3,
                 state: v1::LocalTaskBoardState::Promoted as i32,
@@ -2857,6 +2861,7 @@ mod local_board_snapshot_tests {
                 producer_id: writer.into(),
                 seq: revision,
                 body: Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                    team_only: false,
                     project_id: "p".into(),
                     revision,
                     state: state as i32,

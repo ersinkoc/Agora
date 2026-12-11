@@ -717,6 +717,15 @@ message EventAck {
   uint64 up_to_seq = 1;
 }
 
+// t-6238 (decision 7 of 2026-12-11, the event resend audit's S5): hub -> producer on the events stream (frame kind 17), to a node that
+// offers `events.refused.v1` only, right before the hub ends the link: the hub cannot store the node's event `seq` and resending it will
+// not change that. `error` is a stable code with its params (`hub.event_divergent`, `seq`: the hub holds another event at that
+// number). The node says so in its status and doctor and holds off instead of redialing at once to send it again.
+message EventRefused {
+  uint64 seq = 1;
+  ErrorInfo error = 2;
+}
+
 // A directory used by one or more agents. User-owned directories are never Git worktrees by implication.
 message WorkspaceRegistered {
   string workspace_id = 1;
@@ -892,6 +901,10 @@ message LocalTaskBoardChanged {
     LocalTaskBoardRow upsert = 4;
     string remove_task_id = 5;
   }
+  // t-6238 (decision 4 of 2026-12-11): with a state statement (`state` set), whether the board holds the project's team alone, with
+  // Review off (t-2981): the window then shows it as the project's one board, not beside the hub's copy. False from an older node, which
+  // keeps the meaning it had (a Review board). A task-only change leaves it as the last state statement said.
+  bool team_only = 6;
 }
 
 // ADR-0142: how an agent install the node started (`AgentInstallStarted`) ended. Agents already running keep the old program.

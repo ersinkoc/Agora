@@ -1020,6 +1020,7 @@ impl LocalBoards {
         let mut events = Vec::new();
         let event = |project: &str, revision: u64, state: LocalTaskBoardState, task| {
             Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+                team_only: false,
                 project_id: project.to_owned(),
                 revision,
                 state: state as i32,

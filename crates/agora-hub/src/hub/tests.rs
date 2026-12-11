@@ -1925,6 +1925,7 @@ mod hub_tests {
                 seq,
                 body: Some(Body::LocalTaskBoardChanged(
                     agora_protocol::v1::LocalTaskBoardChanged {
+                        team_only: false,
                         project_id: "p".into(),
                         revision: 1,
                         state: agora_protocol::v1::LocalTaskBoardState::Writable as i32,
@@ -1975,6 +1976,7 @@ mod hub_tests {
         };
         let card = |revision, task_id: &str| {
             Body::LocalTaskBoardChanged(agora_protocol::v1::LocalTaskBoardChanged {
+                team_only: false,
                 project_id: "p".into(),
                 revision,
                 state: agora_protocol::v1::LocalTaskBoardState::Writable as i32,
@@ -2057,6 +2059,7 @@ mod hub_tests {
                     seq,
                     at_ms: seq,
                     body: Some(Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+                        team_only: false,
                         project_id: "p".into(),
                         revision,
                         state: state as i32,
@@ -2384,6 +2387,7 @@ mod hub_tests {
             seq: 1,
             body: Some(Body::LocalTaskBoardChanged(
                 agora_protocol::v1::LocalTaskBoardChanged {
+                    team_only: false,
                     project_id: "p".into(),
                     revision: 1,
                     state: agora_protocol::v1::LocalTaskBoardState::Writable as i32,

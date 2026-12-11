@@ -365,6 +365,7 @@ hub-standby_not_allowed = { $node_id } makinesinin bu Agora'nın bir kopyasını
 hub-standby_schema = Bu makinedeki Agora kopyası ({ $standby_version }), kopyaladığı Agora'dan ({ $hub_version }) farklı bir biçimde. Kopyanın yetişebilmesi için bu makinedeki Agora'yı güncelleyin.
 hub-standby_behind = Bu makinedeki kopya { $behind_s } saniye geride, izin verilen { $max_s } saniyeden fazla; bu yüzden devralmadı. Hiçbir şey değiştirilmedi.
 hub-lease_lapsed = Agora'nız makinelerinin çoğuna ulaşamıyor, bu yüzden yalnızca bir makinenin hizmet verdiğinden emin olmak için duraklatıldı. Makinelerin çoğu geri gelir gelmez yeniden hizmet verir. Ajanlarınız çalışmaya devam ediyor.
+hub-event_divergent = Agora'nız bu makineden gelen bir güncellemeyi (numara { $seq }) saklayamadı: o numarayla farklı bir güncelleme zaten var. Yeniden göndermek işe yaramaz, bu yüzden bu makine yeniden bağlanmadan önce bekliyor.
 mesh-outside_agent = Ajanın Agora bağlantısını yalnızca ajanın kendisi ya da onun başlattığı bir program kullanabilir. Bu program başka bir yoldan başlatıldığı için içeri alınmadı.
 internal = Bir şeyler ters gitti. Olay numarası: { $incident_id }.
 

@@ -513,6 +513,7 @@ impl Seen {
                 self.local_board_overflow.insert(
                     key,
                     LocalReviewBoardSnapshot {
+                        team_only: false,
                         node_id: writer.to_owned(),
                         project_id: change.project_id.clone(),
                         revision: change.revision,
@@ -4033,6 +4034,7 @@ mod same_process_tests {
                     event: Some(Event {
                         producer_id: writer.into(),
                         body: Some(Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+                            team_only: false,
                             project_id: "p".into(),
                             revision: 1,
                             state: LocalTaskBoardState::Writable as i32,

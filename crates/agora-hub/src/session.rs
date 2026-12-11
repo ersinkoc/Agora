@@ -932,6 +932,7 @@ pub(crate) mod tests {
             at_ms: 1,
             body: Some(Body::LocalTaskBoardChanged(
                 agora_protocol::v1::LocalTaskBoardChanged {
+                    team_only: false,
                     project_id: "p".into(),
                     revision: 1,
                     state: agora_protocol::v1::LocalTaskBoardState::Frozen as i32,

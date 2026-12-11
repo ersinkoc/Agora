@@ -1,0 +1,11 @@
+{
+  "seq": "57",
+  "error": {
+    "code": "hub.event_divergent",
+    "params": {
+      "seq": {
+        "int": "57"
+      }
+    }
+  }
+}

@@ -280,6 +280,7 @@ mod tests {
             &mut view,
             "a",
             LocalTaskBoardChanged {
+                team_only: false,
                 project_id: "p".into(),
                 revision: 3,
                 state: LocalTaskBoardState::Promoted as i32,
@@ -320,6 +321,7 @@ mod tests {
             .insert("a".into(), ("a".into(), "p".into(), "/proj".into()));
         send(&mut view, "a", task(1, "first"));
         let state = |revision, state: LocalTaskBoardState| LocalTaskBoardChanged {
+            team_only: false,
             project_id: "p".into(),
             revision,
             state: state as i32,

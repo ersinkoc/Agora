@@ -1,0 +1,11 @@
+{
+  "producerId": "laptop",
+  "seq": "31",
+  "atMs": "1797000000000",
+  "localTaskBoardChanged": {
+    "projectId": "github.com/acme/shop",
+    "revision": "4",
+    "state": "LOCAL_TASK_BOARD_STATE_WRITABLE",
+    "teamOnly": true
+  }
+}

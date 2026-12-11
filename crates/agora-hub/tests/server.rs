@@ -2017,6 +2017,7 @@ async fn a_handed_over_machines_team_statement_reaches_no_window_and_another_mac
         (
             4,
             Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                team_only: false,
                 project_id: project.into(),
                 revision: 1,
                 state: v1::LocalTaskBoardState::Promoted as i32,

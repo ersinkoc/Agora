@@ -40,9 +40,10 @@ Nothing waits for an answer today.
     - 3 (c): [measured 2026-12-11](../reviews/2026-12-11-pwsh7-confined.md). PowerShell 7.7.0 also fails to start in a confined
       agent on WHITE. The confined Shell keeps `cmd`.
     - 4 (a): an additive Review flag on `LocalTaskBoardChanged` and `LocalReviewBoardSnapshot` (approved schema).
-    - 5: two additive fields carry an agent's current and next confinement level, and the window says when a restart confines more
-      (approved schema).
-    - 6: one additive `AgentKinds` field names the folder a missing program was found in, owner only (approved schema).
+    - 5: already built before this round (t-577, 271e9d605): `AgentStarted.confinement` / `confinement_on_restart` and the window's
+      "restart to apply"; nothing more to build (t-6238).
+    - 6: already built before this round (t-2572, cc70bcb22, ADR-0069 Amendment B): `AgentKinds.found_outside` and the start window's
+      line; nothing more to build (t-6238).
     - 7 (a): a stable error frame on the uplink for a divergent event, shown in the node's status and doctor, then holding off
       (approved schema, after the next schema window).
     - 9 (b): the swap between the node's two git checks is written into the threat model as a residual risk.

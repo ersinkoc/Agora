@@ -228,6 +228,9 @@ pub mod kinds {
     pub const REPLICA_SNAPSHOT_CHUNK: u8 = 14;
     pub const REPLICA_TABLE: u8 = 15;
     pub const REPLICA_ACK: u8 = 16;
+    /// t-6238: hub to node on stream 2, to a node that offers `events.refused.v1` only: an encoded `EventRefused` (the hub cannot store
+    /// the node's event and is ending the link). Above the replica kinds.
+    pub const EVENT_REFUSED: u8 = 17;
 
     /// Whether `kind` on stream 2 is one of a replication connection's ([`REPLICA_HELLO`]..=[`REPLICA_ACK`]).
     pub const fn is_replica(kind: u8) -> bool {

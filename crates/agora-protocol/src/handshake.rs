@@ -127,6 +127,10 @@ pub const SHARE_ITEMS_NOT_GIVEN: &str = "share.items.not_given";
 /// folder of the node's fixed list that holds it, home-relative. The hub passes it to every role unchanged (it is always one of the
 /// fixed strings); an older peer ignores the field.
 pub const KINDS_FOUND_OUTSIDE: &str = "kinds.found_outside";
+/// t-6238 (the event resend audit's S5): the node reads `EventRefused` (events stream kind 17): before ending the link over an event it
+/// cannot store, the hub tells such a node why, and the node shows it and holds off. Named in the schema step; offered by nobody until
+/// the node step.
+pub const EVENTS_REFUSED_V1: &str = "events.refused.v1";
 /// ADR-0019 Amendment A (t-601): the hub keeps releases its owner added (`agora hub releases`) and answers `ReleaseList` (the owner's
 /// window: every channel; a node: its own).
 pub const HUB_RELEASES_V1: &str = "hub.releases.v1";
@@ -264,6 +268,7 @@ pub const NAMED: &[&str] = &[
     SHARE_ITEMS,
     SHARE_ITEMS_NOT_GIVEN,
     KINDS_FOUND_OUTSIDE,
+    EVENTS_REFUSED_V1,
     HUB_RELEASES_V1,
     NODE_UPDATE_V1,
     HUB_RELEASES_CHECK_V1,

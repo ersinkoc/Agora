@@ -888,10 +888,13 @@ message BoardCall {
   string origin = 4;
   // The calling agent's id on this node (a node can only vouch for its own agents).
   string from_agent = 5;
-  // ADR-0131, `task_take_next` only (ignored for every other tool): the calling run's 16-byte id and the node's request sequence for
-  // that run (from 1; 0 asks only for the hub's committed sequence and outcome). Set by the node, never from the agent's arguments; the
-  // hub keys both by the node of the link, so a node speaks only for its own runs.
+  // The calling run's 16-byte id. Set by the node, never from the agent's arguments; the hub keys it by the node of the link, so a node
+  // speaks only for its own runs. Read for `task_take_next` (ADR-0131: with `request_seq`, which only it reads), `task_claim` (a claim
+  // of a dispatch or a replacement, and the claim's bound run), `task_checkpoint` (the holder's run, ADR-0156 S8), `task_give` (the
+  // leader's bound run, ADR-0155) and `task_transfer` (the leader's hand-on, ADR-0156 slice 3); ignored for every other tool.
   bytes from_run_id = 6;
+  // ADR-0131, `task_take_next` only: the node's request sequence for the run `from_run_id` (from 1; 0 asks only for the hub's
+  // committed sequence and outcome).
   uint64 request_seq = 7;
   // ADR-0130 Amendment B, `task_claim` only: the hub's reference of the `TaskDispatch` this claim carries out (`TaskDispatch.dispatch_ref`),
   // set by the node with `from_run_id` naming the claiming run. Never from the agent's arguments; ignored for every other tool.

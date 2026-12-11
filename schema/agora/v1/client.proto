@@ -246,6 +246,8 @@ message LocalReviewBoardSnapshot {
   string node_id = 2;
   uint64 revision = 3;
   LocalTaskBoardState state = 4;
+  // t-6238: the last state statement's `LocalTaskBoardChanged.team_only`.
+  bool team_only = 5;
 }
 
 message LeaseSnapshot {

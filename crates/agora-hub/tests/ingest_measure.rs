@@ -56,6 +56,7 @@ fn event(seq: u64) -> Vec<u8> {
 
 fn board(seq: u64) -> Body {
     Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+        team_only: false,
         project_id: "p".into(),
         revision: seq,
         state: v1::LocalTaskBoardState::Writable as i32,

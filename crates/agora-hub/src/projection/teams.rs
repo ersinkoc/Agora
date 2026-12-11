@@ -560,6 +560,7 @@ mod tests {
             producer_id: "n1".into(),
             seq: 1,
             body: Some(Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+                team_only: false,
                 project_id: "p".into(),
                 revision: 1,
                 state: LocalTaskBoardState::Promoted as i32,

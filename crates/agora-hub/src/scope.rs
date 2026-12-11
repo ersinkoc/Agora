@@ -1765,6 +1765,7 @@ mod tests {
         let row = ev(
             "laptop",
             Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                team_only: false,
                 project_id: "p".into(),
                 revision: 2,
                 state: 0,

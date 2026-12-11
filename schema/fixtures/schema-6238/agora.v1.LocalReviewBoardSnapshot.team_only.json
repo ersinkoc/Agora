@@ -1,0 +1,7 @@
+{
+  "projectId": "github.com/acme/shop",
+  "nodeId": "laptop",
+  "revision": "4",
+  "state": "LOCAL_TASK_BOARD_STATE_WRITABLE",
+  "teamOnly": true
+}

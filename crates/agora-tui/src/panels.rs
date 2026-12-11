@@ -255,6 +255,7 @@ mod tests {
             local_review_boards: ["a", "b"]
                 .into_iter()
                 .map(|node| LocalReviewBoardSnapshot {
+                    team_only: false,
                     node_id: node.into(),
                     project_id: "p".into(),
                     revision: 1,
