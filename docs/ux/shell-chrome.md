@@ -173,7 +173,7 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   close audit's gap 4): its avatar, its name (with its number) over "machine · folder", and its state as a pill. A live conversation says its state once in the conversation’s status row. A head under a strip
   narrower than 20rem leaves the pill out (the strip beside it still marks the state), and one narrower than 28rem the machine, so the folder is read
   whole. It then holds the views as one segmented control of named buttons (Terminal or Conversation, Files,
-  Changes), then **Restart** and **Stop** as quiet buttons at its end (Stop in the danger colour). They have the same guards as ⋯'s
+  Changes; a terminal agent whose machine reads its conversation file has Terminal and Conversation, ADR-0168), then **Restart** and **Stop** as quiet buttons at its end (Stop in the danger colour). They have the same guards as ⋯'s
   Restart… and Close agent… rows, which stay, and open the same confirm. The head belongs to the pane, not to the agent view, so it
   stays while the pane shows the agent's files or changes, and Stop asks there too. On the agent's own view the info row closes the
   same card under a line, and the agent's screen (its terminal or conversation) is framed under it the same way (t-4420; screens

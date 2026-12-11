@@ -251,6 +251,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const has = (panel: string) => tools.some(({ id }) => id === panel);
     return [
       a.terminal === false ? { panel: 'agent', label: t('chat-log'), icon: 'chat' as const } : { panel: 'agent', label: t('focus-terminal'), icon: 'terminal' as const },
+      // ADR-0168: a terminal agent whose machine reads its session file is also shown as a conversation, beside its Terminal.
+      ...(a.terminal !== false && actions.transcript?.(a) ? [{ panel: 'conversation', label: t('chat-log'), icon: 'chat' as const }] : []),
       ...(has('files') ? [{ panel: 'files', label: t('console-files'), icon: 'files' as const }] : []),
       ...(has('changes') ? [{ panel: 'changes', label: t('ide-tab-changes'), icon: 'diff' as const }] : []),
     ];
@@ -276,7 +278,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const canRestart = !!(bound && closeAgent && restart && restartPlan(a));
     const canStop = !!bound && !!closeAgent && !a.closed;
     const shown = shownState(a);
-    const conversationShowsState = a.terminal === false && !a.closed && (p.panel === 'agent' || p.panel === 'conversation');
+    // A conversation's composer says the agent's state once, in its session bar; so does a terminal agent's Chat view (ADR-0168).
+    const conversationShowsState = !a.closed && (a.terminal === false ? p.panel === 'agent' || p.panel === 'conversation' : p.panel === 'conversation' && !!actions.transcript?.(a));
     return (
       <div className={`pane-head${folded ? ` pane-head--bar ${barRing(p)}` : ''}`} data-pane-head="" data-view={p.panel} data-bar-folded={folded ? '' : undefined}>
         {folded && machineIds.length > 1 && a.machineId && frameColours.get(a.machineId) &&

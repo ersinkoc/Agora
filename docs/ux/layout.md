@@ -36,7 +36,7 @@ Bind   = { "agent": string } | { "follow": "attention" | "selection" }
 | --- | --- |
 | `fleet` | Home: the fleet console (`fleet-console.md`): what needs you, then every agent as a tile; added with the fleet console, an older window shows it as an unknown panel |
 | `terminal` | the bound agent's terminal as a tile of its own (a slim bar with machine, folder and branch, state and text size, then the terminal) |
-| `conversation` | the bound agent's chat |
+| `conversation` | the bound agent's chat; for a terminal agent whose machine reads its tool's conversation file (ADR-0168), that conversation, with a composer that types into its terminal (screens `docs/ux/screens/terminal-chat-{dark,light}.png`, `terminal-chat-start-{dark,light}.png`) |
 | `agent` | terminal or chat, whichever the agent has (and its summary once it has ended) |
 | `approvals` | what needs you (requests waiting for your OK) |
 | `changes` | the changed files of the bound agent's folder and the diff of the one chosen, side by side or unified; unbound it asks which folder (the ones with changes first) |

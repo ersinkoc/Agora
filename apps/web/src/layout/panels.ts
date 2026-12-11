@@ -180,6 +180,8 @@ export interface PanelActions {
   readonly closeAgent?: (agent: AgentTileModel) => Promise<string | undefined>;
   /** ADR-0150: an agent's last reply ("Copy last reply" in its menu); undefined where this window cannot ask for it. */
   readonly lastReply?: import('../components/LastReply').LastReplyAccess;
+  /** ADR-0168: whether a terminal agent has a Chat view beside its Terminal; undefined where this window cannot show one. */
+  readonly transcript?: (agent: AgentTileModel) => boolean;
   /** An agent's own settings and ending its turn, from its composer. */
   readonly chat: ChatActions;
   /** Giving a shared task to an agent (the board). */

@@ -72,6 +72,7 @@ import { PluginPresentation } from '../plugins/PluginPresentation';
 import { GLOBAL_PANEL_COMMANDS, TOOL_PANELS, panelAvailable, type PanelSources, type PanelState, type PreviewActions, type PreviewState } from '../layout/panels';
 import { CloseAgentContext } from './CloseAgent';
 import { LastReplyContext } from './LastReply';
+import { TranscriptContext } from '../net/transcriptView';
 import { ChatActionsContext } from './chatActions';
 import { setChatFocus } from './chatFocus';
 import { GiveContext } from './GiveTask';
@@ -364,6 +365,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const chatActions = useContext(ChatActionsContext);
   const give = useContext(GiveContext);
   const lastReply = useContext(LastReplyContext);
+  const transcript = useContext(TranscriptContext);
   const attention = needsAttention(fleet);
   const changed = changedFolders(fleet, projectFilter);
   // An agent that is waiting and has an approval open is one thing that needs you, not two.
@@ -505,7 +507,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     showNeeds: () => { setRailTab('needs'); setDetailsOpen(true); }, showChanges: () => { setRailTab('changes'); setDetailsOpen(true); },
     showMessages: (id: string) => { setChatFocus(id); setRailTab('messages'); setDetailsOpen(true); },
     dismiss, forget: onForget ? removeClosed : undefined, resume, start: onStart, newTerminal: onNewTerminal ? () => onNewTerminal() : undefined, retry: onRetry,
-    resolve: onResolve, sendPrompt, chooseOption, revokeGrant, answers: banners, pairing, closeAgent, lastReply, chat: chatActions, give,
+    resolve: onResolve, sendPrompt, chooseOption, revokeGrant, answers: banners, pairing, closeAgent, lastReply, transcript, chat: chatActions, give,
     previews: previews?.actions, removeWorkspaceOf,
   });
   // In the shell the old right panel's subjects are places: what asked for one goes there, and an agent opens in Agents' panes.

@@ -95,6 +95,7 @@ import { heldSession, restartPlan, type RestartPlan } from './net/restartAgent';
 import { closeAsk } from './net/closeAgent';
 import { LastReplyContext, LastReplyDialog, type LastReplyAccess } from './components/LastReply';
 import { lastReplyAsk, offersLastReply } from './net/lastReply';
+import { offersTranscript, TranscriptContext } from './net/transcriptView';
 import { canStartFor, forgetGiveSupport, forgetOffline, givableTasks, giveAsk, giveTask, noteCapabilities, useGiveAsk, useGiveSupport } from './net/give';
 import { GiveContext, GiveDialog, type GiveApi } from './components/GiveTask';
 import { plain } from './components/boardColumns';
@@ -329,6 +330,8 @@ export function App() {
       accounts: !!k.accounts,
       // ADR-0150: the machine can read this kind's last reply.
       lastReply: !!k.lastReply,
+      // ADR-0168: the machine reads this kind's session file for a Chat view beside its Terminal.
+      transcript: !!k.transcript,
       // ADR-0154: the machine lists this kind's earlier conversations and starts a picked one.
       sessions: !!k.sessions,
     }));
@@ -1008,6 +1011,15 @@ export function App() {
       },
     };
   }, [hub, api, live, knownKinds]);
+  // ADR-0168 (t-5520 S3): a Chat view beside a terminal agent's Terminal, offered where its machine publishes the capability and said its
+  // kind has a session file it reads. The machine answers whoever may watch the agent, as for its terminal.
+  const transcriptOffer = useMemo((): ((a: AgentTileModel) => boolean) | undefined => {
+    // The development page's demo window: its terminal agents show a sample conversation (`demoChatOf`; nothing is read).
+    if (!hub && import.meta.env.DEV) return (a) => a.terminal !== false && !a.closed && !!a.machineId;
+    if (!hub || !api || !live) return undefined;
+    const caps = new Map(machines(live).map((m) => [m.id, m.capabilities]));
+    return (a) => offersTranscript(a, (node) => caps.get(node), (node, kind) => !!knownKinds.get(node)?.kinds.find((k) => k.kind === kind)?.transcript);
+  }, [hub, api, live, knownKinds]);
   // ADR-0095 step 2: "Give to an agent" on a Backlog task, from its board card or the command palette (a hub window only).
   // Step 3: "Start a new agent for this task" opens the ordinary start window with the same choices and the same signed command.
   const locations = useMemo(() => live ? projectLocations(live) : [], [live]);
@@ -1271,6 +1283,18 @@ export function App() {
     return c;
   }, [api]);
 
+  // The demo window's conversations (ADR-0168 screenshots): a sample, loaded only on the development page, one source per agent.
+  const demoChats = useRef(new Map<string, ChatSource>());
+  const demoChatOf = useCallback((a: AgentTileModel): ChatSource | undefined => {
+    if (!import.meta.env.DEV) return undefined;
+    let c = demoChats.current.get(a.id);
+    if (!c) {
+      c = { connect(onLines) { let open = true; void import('./demoChat').then((m) => { if (open) onLines(m.demoTerminalConversation(), true); }); return { close() { open = false; } }; } };
+      demoChats.current.set(a.id, c);
+    }
+    return c;
+  }, []);
+
   const selectedAgent = agents.find(a => a.id === current);
   // The agent a grant question names: its tile's name, or its id before the list has it.
   const grantAgentId = grantAsk?.ask.scope.startsWith('agent:') ? `${grantAsk.node}/${grantAsk.ask.scope.slice('agent:'.length)}` : '';
@@ -1530,6 +1554,7 @@ export function App() {
     <RestartAgentContext.Provider value={restartAgent}>
     <ClipboardShare.Provider value={clipboardOwnerNow && clipboardEnrollment?.owner === clipboardOwnerNow ? offerClipboard : undefined}>
     <LastReplyContext.Provider value={lastReplyAccess}>
+    <TranscriptContext.Provider value={transcriptOffer}>
     <ChatActionsContext.Provider value={chatActions}>
     <AcknowledgeHandoffContext.Provider value={api && ownsMachines(role) ? async (deliveryId) => {
       await api.command('', { acknowledgeTaskHandoff: { deliveryId } });
@@ -1604,7 +1629,7 @@ export function App() {
           link={hub ? link : 'live'} onRetry={api ? api.retry : undefined} onOpen={open} onCommand={openPalette} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
           onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)} />
         : <Console shell={shellOn} agents={agents} machines={live ? machines(live) : hub || !shellOn ? [] : demoMachines} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
-          approvals={live ? approvalList(live) : hub ? [] : demoApprovals} messages={live ? recentMessages(live) : hub ? [] : demoMessages} heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demoMessages} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
+          approvals={live ? approvalList(live) : hub ? [] : demoApprovals} messages={live ? recentMessages(live) : hub ? [] : demoMessages} heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demoMessages} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : !hub && import.meta.env.DEV ? demoChatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
           onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={notice ? t(notice) : undefined} link={hub ? link : 'live'} behind={!!hub && behind} onRetry={api ? api.retry : undefined}
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={openPalette} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
@@ -1671,6 +1696,7 @@ export function App() {
     </TaskAnchorAccess.Provider>
     </AcknowledgeHandoffContext.Provider>
     </ChatActionsContext.Provider>
+    </TranscriptContext.Provider>
     </LastReplyContext.Provider>
     </ClipboardShare.Provider>
     </RestartAgentContext.Provider>

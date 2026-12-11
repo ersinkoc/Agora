@@ -23,7 +23,7 @@ export function useKnownKinds(api: Live | undefined, viewed: boolean, onlineNode
         if (stop) return;
         setKnownKinds((prev) => {
           const next = new Map(prev);
-          next.set(node, { atMs: Date.now(), kinds: list.map((k) => ({ kind: k.kind, name: k.name, installed: k.installed, level: k.level ?? 0, program: k.program ?? '', foundOutside: k.foundOutside, settings: k.settings ?? [], options: k.options ?? [], provider: k.provider ?? '', lastReply: !!k.lastReply })) });
+          next.set(node, { atMs: Date.now(), kinds: list.map((k) => ({ kind: k.kind, name: k.name, installed: k.installed, level: k.level ?? 0, program: k.program ?? '', foundOutside: k.foundOutside, settings: k.settings ?? [], options: k.options ?? [], provider: k.provider ?? '', lastReply: !!k.lastReply, transcript: !!k.transcript })) });
           try { writeKnown(window.localStorage, next); } catch { /* not kept: right for this visit */ }
           return next;
         });

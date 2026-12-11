@@ -33,7 +33,7 @@ export function refusalWords(error: string, program: string | undefined): [strin
 }
 
 // ADR-0134 decision 4 (M3.10): `accounts`, the kind can start in one of the machine's accounts (none from an older machine).
-export interface KindChoice { kind: string; name: string; installed: boolean; level?: number; options?: LaunchOptionChoice[]; program?: string; foundOutside?: string; settings?: LaunchSettingChoice[]; provider?: string; accounts?: boolean; lastReply?: boolean;
+export interface KindChoice { kind: string; name: string; installed: boolean; level?: number; options?: LaunchOptionChoice[]; program?: string; foundOutside?: string; settings?: LaunchSettingChoice[]; provider?: string; accounts?: boolean; lastReply?: boolean; transcript?: boolean;
   // ADR-0154: the machine lists the kind's earlier conversations in a folder and starts a picked one.
   sessions?: boolean }
 

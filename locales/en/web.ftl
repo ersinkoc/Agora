@@ -859,6 +859,12 @@ notice-adapter-agent_refused = The agent refused to start (step { $stage }, erro
 notice-adapter-no_answer = The agent did not confirm it got this request within { $waited_ms } ms. It may still be working on it.
 notice-adapter-queue_dropped = { $count } waiting prompts were not sent: the turn was cancelled with the queue dropped, the agent ended, or a prompt could not be sent.
 notice-adapter-output_dropped = The agent kept running while Agora was restarting. { $bytes } bytes of what it said in that time were lost, so part of the conversation from that time may be missing.
+notice-agent-transcript_unavailable = { $reason ->
+    [gone] This agent's conversation file is gone, so its chat stops here. The terminal still shows everything.
+    [too_long] A line of this agent's conversation file was too long to read and is left out here. The terminal still shows everything.
+    [link] This agent's conversation file is a link, or is not in its tool's own folder, so its chat is not shown. The terminal still shows everything.
+   *[other] This machine cannot read this agent's conversation file, so its chat stops here. The terminal still shows everything.
+}
 notice-adapter-restarting = The agent stopped unexpectedly. Agora is starting it again (attempt { $attempt }); the conversation goes on where it can.
 notice-agent-resumed = The conversation goes on here; what is above is from before it was resumed.
 notice-agent-started_again = Started again as a new session. The earlier conversation is kept on the machine.

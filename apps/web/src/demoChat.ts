@@ -30,6 +30,27 @@ export function demoRichConversation(): ChatLine[] {
   ];
 }
 
+// ADR-0168: a terminal Claude Code agent's conversation as its machine reads it from the session file: the person's request, a thought,
+// tool calls with their results (a search, a read, a run, an edit) and a long answer. Fixed times, so a screenshot is the same every time.
+export function demoTerminalConversation(): ChatLine[] {
+  const t0 = new Date(2026, 11, 9, 10, 14, 0).getTime();
+  const call = (id: number, s: number, name: string, args: Record<string, unknown>, over: Partial<ChatLine>): ChatLine => ({ id, atMs: t0 + s * 1000, role: 'agent', kind: 'tool', text: tool(name, args), path: '', callId: `toolu_${id}`, status: 'completed', startedMs: t0 + s * 1000, ...over });
+  return [
+    { id: 1, atMs: t0, role: 'user', kind: 'text', text: 'Sign-in takes about four seconds on the staging server but is instant locally. Find out where the time goes and fix it.', path: '' },
+    { id: 2, atMs: t0 + 2000, role: 'agent', kind: 'thought', text: 'Four seconds that only show up on one server sounds like a network wait, not CPU. A DNS lookup or a TLS handshake per request would fit. I should look at how the session store connects before I guess.', path: '' },
+    { id: 3, atMs: t0 + 4000, role: 'agent', kind: 'text', text: "I'll look at how sign-in reaches the session store first.", path: '' },
+    call(4, 5, 'Grep', { pattern: 'SessionStore::connect', path: 'src' }, { callKind: 'search', endedMs: t0 + 5400, output: 'src/auth/session.rs:27:        let store = SessionStore::connect(&cfg.redis_url).await?;\nsrc/main.rs:88:    let store = SessionStore::connect(&cfg.redis_url).await?;', locations: [{ path: 'src', line: 0 }] }),
+    call(5, 7, 'Read', { file_path: 'src/auth/session.rs', offset: 15, limit: 30 }, { callKind: 'read', endedMs: t0 + 7200, locations: [{ path: 'src/auth/session.rs', line: 15 }],
+      output: '    pub async fn sign_in(cfg: &Config, user: &User) -> Result<Session> {\n        // A new connection for every sign-in.\n        let store = SessionStore::connect(&cfg.redis_url).await?;\n        store.create(user).await\n    }' }),
+    call(6, 10, 'Bash', { command: 'time curl -s -o /dev/null https://staging.internal/api/sign-in -d @fixtures/ada.json', description: 'Time one sign-in on staging' }, { callKind: 'run', endedMs: t0 + 14_300,
+      output: 'real\t0m4.112s\nuser\t0m0.012s\nsys\t0m0.009s' }),
+    call(7, 16, 'Edit', { file_path: 'src/auth/session.rs', old_string: 'let store = SessionStore::connect(&cfg.redis_url).await?;', new_string: 'let store = &state.sessions;' }, { callKind: 'edit', endedMs: t0 + 16_200, locations: [{ path: 'src/auth/session.rs', line: 27 }] }),
+    call(8, 18, 'Bash', { command: 'cargo test -p auth', description: 'Run the auth tests' }, { callKind: 'run', endedMs: t0 + 41_000,
+      output: '   Compiling auth v0.4.2\n    Finished `test` profile in 21.4s\n     Running unittests src/lib.rs\ntest result: ok. 38 passed; 0 failed; 0 ignored' }),
+    { id: 9, atMs: t0 + 43_000, role: 'agent', kind: 'text', path: '', text: 'Found it: every sign-in opened a **new connection to the session store**, and on staging that store sits behind a TLS proxy, so each connection paid a full handshake plus a DNS lookup that times out on its first resolver.\n\nWhat I changed:\n\n- `sign_in` now uses the pool the server already builds at start (`state.sessions`), so a sign-in reuses a warm connection.\n- Nothing else connects per request; `main.rs` was already right.\n\nThe auth tests pass (38). On staging one sign-in should now take tens of milliseconds:\n\n```sh\ntime curl -s -o /dev/null https://staging.internal/api/sign-in -d @fixtures/ada.json\n```\n\nThe slow first resolver is worth fixing on the server too: it will slow down anything else that looks up a name there.' },
+  ];
+}
+
 export function demoConversation(): ChatLine[] {
   let id = 0;
   const out: ChatLine[] = [];

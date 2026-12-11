@@ -801,6 +801,12 @@ notice-adapter-agent_refused = Ajan başlamayı reddetti (adım { $stage }, hata
 notice-adapter-no_answer = Ajan bu isteği { $waited_ms } ms içinde aldığını onaylamadı. Hâlâ üzerinde çalışıyor olabilir.
 notice-adapter-queue_dropped = Bekleyen { $count } istem gönderilmedi: sıra kuyruk atılarak iptal edildi, ajan sona erdi ya da bir istem gönderilemedi.
 notice-adapter-output_dropped = Agora yeniden başlarken ajan çalışmaya devam etti. O sırada söylediklerinin { $bytes } baytı kaybedildi; bu yüzden konuşmanın o zamana ait bir kısmı eksik olabilir.
+notice-agent-transcript_unavailable = { $reason ->
+    [gone] Bu ajanın konuşma dosyası artık yok, bu yüzden sohbeti burada duruyor. Terminal hâlâ her şeyi gösteriyor.
+    [too_long] Bu ajanın konuşma dosyasındaki bir satır okunamayacak kadar uzundu ve burada atlandı. Terminal hâlâ her şeyi gösteriyor.
+    [link] Bu ajanın konuşma dosyası bir bağlantı ya da aracının kendi klasöründe değil, bu yüzden sohbeti gösterilmiyor. Terminal hâlâ her şeyi gösteriyor.
+   *[other] Bu makine bu ajanın konuşma dosyasını okuyamıyor, bu yüzden sohbeti burada duruyor. Terminal hâlâ her şeyi gösteriyor.
+}
 notice-adapter-restarting = Ajan beklenmedik şekilde durdu. Agora onu yeniden başlatıyor (deneme { $attempt }); konuşma, mümkün olduğunca kaldığı yerden sürer.
 notice-agent-resumed = Konuşma burada devam ediyor; yukarıdakiler devam ettirilmeden öncesine ait.
 notice-agent-started_again = Yeni bir oturum olarak yeniden başladı. Önceki konuşma makinede saklanıyor.

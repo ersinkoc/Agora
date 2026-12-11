@@ -25,6 +25,12 @@ describe('chat lines', () => {
     const empty = chatLine(agora.v1.ChatEntry.create({ kind: agora.v1.ChatKind.CHAT_KIND_NOTICE, code: 'adapter.turn_empty', params: { stderr_tail: 'invalid x-api-key (auth)' } }));
     expect(noticeText(empty, t)).toContain('invalid x-api-key (auth)');
     expect(noticeText(chatLine(agora.v1.ChatEntry.create({ kind: agora.v1.ChatKind.CHAT_KIND_NOTICE, code: 'adapter.turn_empty' })), t)).not.toContain('{');
+    // ADR-0168: a terminal agent's conversation file the machine cannot read says why, per reason, and that the terminal still shows all.
+    const unavailable = (reason: string) => noticeText(chatLine(agora.v1.ChatEntry.create({ kind: agora.v1.ChatKind.CHAT_KIND_NOTICE, code: 'agent.transcript_unavailable', params: { reason } })), t);
+    const said = ['gone', 'too_long', 'link', 'unreadable'].map(unavailable);
+    expect(new Set(said).size).toBe(4);
+    for (const s of said) expect(s).toContain('terminal still shows everything');
+    expect(unavailable('a_reason_from_a_newer_machine')).toBe(unavailable('unreadable'));
     const unknown = chatLine(agora.v1.ChatEntry.create({ kind: agora.v1.ChatKind.CHAT_KIND_NOTICE, code: 'future.thing' }));
     expect(noticeText(unknown, t)).toContain('future.thing');
   });
