@@ -3054,6 +3054,10 @@ tool-did-search = Arandı
 tool-did-fetch = Getirildi
 tool-did-delete = Silindi
 tool-did-move = Taşındı
+# A step whose subject is the first line of the code it ran; a plan step that is done; a tool's own name, shown with its arguments.
+tool-did-run-code = Kod çalıştırıldı
+tool-did-think = Planlandı
+tool-name = Araç
 # ADR-0138: adım grubunun başlığında, içindeki çağrılardan biri başarısız olduğunda görünen etiket.
 chat-steps-failed-pill = { $count } başarısız
 chat-steps-call-failed = { $count ->

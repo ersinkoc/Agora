@@ -23,8 +23,23 @@ describe('tool calls in words', () => {
     for (const tool of ['constructor', '__proto__']) {
       const v = toolView(call(tool, '{}'));
       expect(actions, tool).toContain(v.action);
-      expect(v.title, tool).toBe(tool);
+      expect(v.name, tool).toBe(tool);
     }
+  });
+  it('takes a bare tool name for a name, not a title, so the row can say what the call did', () => {
+    expect(toolView(call('Bash', '{"command":"cargo test"}'))).toMatchObject({ action: 'run', title: '', name: 'Bash', subject: 'cargo test', code: false });
+    expect(toolView(call('exec_command', '{"cmd":"ls"}'))).toMatchObject({ action: 'run', title: '', name: 'exec_command', subject: 'ls' });
+    expect(toolView(call('codebase-search', '{"query":"x"}'))).toMatchObject({ action: 'search', title: '', name: 'codebase-search' });
+    // An ACP kind is a word for the window, not a name; a title that says more stays the agent's.
+    expect(toolView(call('read', '{"path":"a.rs"}'))).toMatchObject({ title: '', name: '' });
+    expect(toolView(call('Read store.ts', '{"path":"store.ts"}'))).toMatchObject({ title: 'Read store.ts', name: '' });
+    expect(toolView(call('src/a.rs', '{}'))).toMatchObject({ title: 'src/a.rs', name: '' });
+    // Cut short at the node's limit too.
+    expect(toolView('{"tool":"Bash","arguments":{"command":"make all","x":"' + 'y'.repeat(20))).toMatchObject({ title: '', name: 'Bash', subject: 'make all' });
+  });
+  it('reads a call that ran code by the code\'s first line', () => {
+    expect(toolView(call('exec', '{"code":"const d = 1;\\ntext(d);"}'))).toMatchObject({ action: 'run', subject: 'const d = 1;', code: true, name: 'exec' });
+    expect(toolView('{"tool":"exec","arguments":{"code":"let x = 2;\\nrun(x)","y":"' + 'z'.repeat(10))).toMatchObject({ subject: 'let x = 2;', code: true });
   });
   it('tells an edit from a read by its arguments', () => {
     expect(toolView(call('Edit `src/auth.rs`', '{"file_path":"src/auth.rs","old_string":"a","new_string":"b"}')).action).toBe('edit');
@@ -47,10 +62,11 @@ describe('tool calls in words', () => {
     expect(v.details[0]?.[1]).toContain('"file_path"');
   });
   it('reads a call whose arguments were never JSON', () => {
-    expect(toolView('{"tool":"shell","arguments":run it now}')).toMatchObject({ title: 'shell', details: [['', 'run it now']] });
+    expect(toolView('{"tool":"shell","arguments":run it now}')).toMatchObject({ title: '', name: 'shell', details: [['', 'run it now']] });
+    expect(toolView('{"tool":"Run it","arguments":run it now}')).toMatchObject({ title: 'Run it', name: '' });
   });
   it('falls back to the text as it came when it is not a tool call', () => {
-    expect(toolView('ls -la')).toEqual({ action: 'other', title: '', subject: '', details: [], raw: 'ls -la' });
+    expect(toolView('ls -la')).toEqual({ action: 'other', title: '', subject: '', code: false, name: '', details: [], raw: 'ls -la' });
     expect(toolView('')).toMatchObject({ raw: '' , title: '' });
   });
   it('does not say the subject twice', () => {

@@ -3191,6 +3191,10 @@ tool-did-search = Searched
 tool-did-fetch = Fetched
 tool-did-delete = Deleted
 tool-did-move = Moved
+# A step whose subject is the first line of the code it ran; a plan step that is done; a tool's own name, shown with its arguments.
+tool-did-run-code = Ran code
+tool-did-think = Planned
+tool-name = Tool
 # ADR-0138: the pill in a step group's header when calls in it failed.
 chat-steps-failed-pill = { $count } failed
 chat-steps-call-failed = { $count ->

@@ -104,7 +104,8 @@ export function stepsSummary(lines: readonly ChatLine[]): StepsSummary {
     const v = toolView(l.text);
     const action = actionOf(l, v.action);
     counts.set(action, (counts.get(action) ?? 0) + 1);
-    last = ((v.title || v.subject || v.raw).split('\n')[0] ?? '').replace(/`/g, '');
+    // The agent's title, else what the call was about; a tool's bare name and a line of code say nothing to a person, so they end it bare.
+    last = ((v.title || (v.code ? '' : v.subject) || v.raw).split('\n')[0] ?? '').replace(/`/g, '');
   }
   // The node's own clock when it measured the calls (ADR-0090): from the first call's start to the last end; else the entries' times.
   const measured = lines.filter((l) => l.startedMs !== undefined);

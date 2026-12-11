@@ -761,3 +761,65 @@ describe('the chat look', () => {
     expect(html).not.toMatch(/bg-accent\/15|bg-needs-you\/8/);
   });
 });
+
+describe("a step's words, not its tool's name", () => {
+  const step = (id: number, tool: string, args: object, over: Partial<ChatLine> = {}) =>
+    call(id, { text: JSON.stringify({ tool, arguments: args }), status: 'completed', ...over });
+  // The row's own words: the first line of each `<summary>` past the group's, tags dropped.
+  const rows = (html: string) => [...html.matchAll(/<li[^>]*>(?:<details[^>]*>)?<(?:summary|div)[^>]*>(.*?)<\/(?:summary|div)>/g)]
+    .map((m) => (m[1] ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+
+  it('says what a call did when the agent sent only its tool\'s name, and keeps the name with the arguments', () => {
+    act(() => root.render(<ToolSteps open lines={[
+      step(1, 'Bash', { command: 'cargo test -p auth' }, { callKind: 'run' }),
+      step(2, 'exec_command', { cmd: 'sed -n 1,40p src/parser.rs' }, { callKind: 'run' }),
+      step(3, 'exec', { code: "const dir = 'src';\ntext(await tools.exec_command({cmd: `ls ${dir}`}));" }, { callKind: 'run' }),
+      step(4, 'update_plan', { plan: [{ step: 'Fix it', status: 'completed' }] }, { callKind: 'think' }),
+      step(5, 'bash', { command: 'git status' }, { callKind: 'run' }),
+    ]} />));
+    const shown = rows(host.innerHTML);
+    expect(shown[0]).toMatch(/^Ran cargo test -p auth/);
+    expect(shown[1]).toMatch(/^Ran sed -n 1,40p src\/parser.rs/);
+    expect(shown[2]).toMatch(/^Ran code const dir = 'src';/);
+    expect(shown[3]).toMatch(/^Planned/);
+    expect(shown[4]).toMatch(/^Ran git status/);
+    for (const name of ['Bash', 'exec_command', 'update_plan']) expect(shown.join(' | ')).not.toContain(name);
+    // Opened, each call names its tool beside its arguments.
+    const names = [...host.querySelectorAll('[data-tool-name] dd')].map((d) => d.textContent);
+    expect(names).toEqual(['Bash', 'exec_command', 'exec', 'update_plan', 'bash']);
+    // The group's line ends on what the last call was about, never on a tool's name or a line of code.
+    const head = host.querySelector('summary')?.textContent ?? '';
+    expect(head).toContain('git status');
+    expect(head).not.toMatch(/— (bash|exec)\b/);
+  });
+
+  it('names every kind on the group\'s line where the card is wide, and says the last step only while the rows are folded', () => {
+    act(() => root.render(<ToolSteps lines={[
+      step(1, 'Grep', { pattern: 'connect', path: 'src' }, { callKind: 'search' }),
+      step(2, 'Read', { file_path: 'src/a.rs' }, { callKind: 'read' }),
+      step(3, 'Bash', { command: 'cargo build' }, { callKind: 'run' }),
+      step(4, 'Edit', { file_path: 'src/a.rs', old_string: 'a', new_string: 'b' }, { callKind: 'edit' }),
+      step(5, 'Bash', { command: 'cargo test -p auth' }, { callKind: 'run' }),
+    ]} />));
+    const kinds = host.querySelector('[data-kinds]') as HTMLElement;
+    expect(kinds.textContent).toContain('Searched once · Read a file · Ran 2 commands · Edited a file');
+    // The fourth kind gives way on a narrow card, where "+1" counts it instead.
+    const fourth = [...kinds.querySelectorAll('span')].find((e) => e.textContent === ' · Edited a file');
+    expect(fourth?.className).toContain('@max-[36rem]/steps:hidden');
+    const plus = [...kinds.querySelectorAll('span')].find((e) => e.textContent === ' · +1');
+    expect(plus?.className).toMatch(/(^| )hidden( |$)/);
+    // The last step's subject ends the line while the group is folded; opened, its row says it.
+    expect(kinds.querySelector('[data-last]')?.textContent).toBe(' — cargo test -p auth');
+    expect(kinds.querySelector('[data-last]')?.className).toContain('group-open/steps:hidden');
+  });
+
+  it('keeps an agent\'s own title, and a bare name when nothing else says what the call was', () => {
+    const html = renderToStaticMarkup(<ToolSteps lines={[
+      step(1, 'Run the parser tests', { command: 'cargo test -p parser' }, { callKind: 'run' }),
+      step(2, 'mcp__agora_mesh__inbox', {}, { callKind: 'other' }),
+    ]} />);
+    const shown = rows(html);
+    expect(shown[0]).toMatch(/^Run the parser tests cargo test -p parser/);
+    expect(shown[1]).toMatch(/^mcp__agora_mesh__inbox/);
+  });
+});

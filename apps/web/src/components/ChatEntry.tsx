@@ -299,12 +299,18 @@ const ToolStep = memo(function ToolStep({ line, diff, ended = false }: { line: C
   const plain = !v.raw && (line.status === undefined || line.status === 'completed' || (line.status === 'failed' && (action === 'run' || action === 'search')))
     && onlyNamesSubject(v.title, v.subject);
   const showsSubject = v.subject && !titleSays(v.title, v.subject);
-  const title = v.title ? <Inlines parts={inlineTitle(visible(v.title))} /> : t(`tool-${action}`);
+  const done = line.status === undefined || line.status === 'completed';
+  // With no title of the agent's: the kind's word ("Planned" for a plan step that is done), or a tool's bare name when the window has
+  // no word for what it did and nothing says what it was about.
+  const title = v.title
+    ? <Inlines parts={inlineTitle(visible(v.title))} />
+    : action === 'think' && done ? t('tool-did-think') : action === 'other' && v.name && !v.subject ? visible(v.name) : t(`tool-${action}`);
+  const verb = action === 'run' && v.code ? t('tool-did-run-code') : t(`tool-did-${action}`);
   const heading = v.raw
     ? <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{visible(v.raw)}</span>
     : plain
       ? <>
-        <span className="flex-none font-semibold text-ink">{VERBS.has(action) ? t(`tool-did-${action}`) : title}</span>
+        <span className="flex-none font-semibold text-ink">{VERBS.has(action) ? verb : title}</span>
         <SubjectText action={action} subject={v.subject} />
         {line.locations && <PlaceChips places={line.locations} skip={v.subject} />}
       </>
@@ -342,6 +348,10 @@ const ToolStep = memo(function ToolStep({ line, diff, ended = false }: { line: C
               {action === 'run' && v.subject && <pre dir="ltr" className="m-0 mb-2 max-h-52 overflow-auto font-mono text-xs leading-6 break-all whitespace-pre-wrap text-muted"><span aria-hidden className="select-none">$ </span>{visible(v.subject)}</pre>}
               {line.output && !failedOutput && <div className={v.details.length ? 'mb-2 border-b border-line pb-2' : ''}><OutputBlock text={line.output} cut={line.outputCut} /></div>}
               <dl dir="ltr" className="m-0 grid max-h-72 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 overflow-auto font-mono text-xs">
+                {v.name && <div className="contents" data-tool-name>
+                  <dt className="font-sans text-muted">{t('tool-name')}</dt>
+                  <dd className="m-0 break-words">{visible(v.name)}</dd>
+                </div>}
                 {v.details.map(([k, val], i) => <div key={i} className="contents">
                   <dt className="text-muted">{visible(k)}</dt>
                   <dd className="m-0 break-words whitespace-pre-wrap">{visible(val)}</dd>
@@ -390,6 +400,7 @@ const ReadsRow = memo(function ReadsRow({ items, ended }: { items: StepItem[]; e
 // `open` is only where a group starts (the newest when it appears): afterwards the reader owns the fold, so a newer group arriving never
 // folds one under them. A flag is the agent's own state (it waits on you, or ended with an error) on its newest group: a group that was
 // flagged opens and stays open, and is never hidden in a fold meanwhile.
+// The kinds the group's line always names; the rest are named too where the card is wide enough, and counted ("+2") where it is not.
 const SHOWN_KINDS = 3;
 // `ended` (#908): the turn of this group is over, so a call in it that still says it runs is drawn stopped and nothing spins.
 export const ToolSteps = memo(function ToolSteps({ lines, running = false, ended = false, flag, open = false, diffs }: { lines: ChatLine[]; running?: boolean; ended?: boolean; flag?: GroupFlag; open?: boolean; diffs?: ReadonlyMap<number, ChatLine> }) {
@@ -400,8 +411,8 @@ export const ToolSteps = memo(function ToolSteps({ lines, running = false, ended
   const rich = lines.some((l) => l.status !== undefined);
   const spinning = rich ? !ended && lines.some((l) => l.status === 'in_progress') : running;
   const failed = lines.filter((l) => l.status === 'failed').length;
-  const kinds = sum.actions.slice(0, SHOWN_KINDS).map((a) => t(`chat-act-${a.action}`, { count: a.count }));
-  const more = sum.actions.length - SHOWN_KINDS;
+  const kinds = sum.actions.map((a) => t(`chat-act-${a.action}`, { count: a.count }));
+  const more = kinds.length - SHOWN_KINDS;
   // Uncontrolled after the first draw: `open` is read once, and a flag keeps the group open from the moment it is set.
   const [start] = useState(open);
   const [flagged, setFlagged] = useState(!!flag);
@@ -417,7 +428,7 @@ export const ToolSteps = memo(function ToolSteps({ lines, running = false, ended
           <span className="flex-none text-ink">{t('chat-steps-count', { count: sum.total })}{sum.spanMs ? ` · ${preciseDuration(sum.spanMs)}` : ''}</span>
           {spinning && !flag && <span role="img" aria-label={t('chat-working')} className="size-3.5 flex-none animate-spin rounded-full border-2 border-line border-t-working motion-reduce:animate-none" />}
           {failed > 0 && <span className="inline-flex h-5 flex-none items-center gap-1 rounded-full border border-(--line-danger) bg-tint-danger px-2 font-medium text-danger" data-failed-pill><Icon name="close" className="size-3" />{t('chat-steps-failed-pill', { count: failed })}</span>}
-          <span className="min-w-0 flex-1 truncate">{kinds.join(' · ')}{more > 0 ? ` · +${more}` : ''}{sum.last ? <span className="max-md:hidden">{` — ${visible(sum.last)}`}</span> : null}</span>
+          <span className="min-w-0 flex-1 truncate" data-kinds>{kinds.slice(0, SHOWN_KINDS).join(' · ')}{kinds.slice(SHOWN_KINDS).map((k) => <span key={k} className="@max-[36rem]/steps:hidden">{` · ${k}`}</span>)}{more > 0 ? <span className="hidden @max-[36rem]/steps:inline">{` · +${more}`}</span> : null}{sum.last ? <span className="max-md:hidden group-open/steps:hidden" data-last>{` — ${visible(sum.last)}`}</span> : null}</span>
           {/* A failed call is said by the pill; the words stay for the agent's own state, and for a failed group whose calls carry no status. */}
           {flag && (flag !== 'call-failed' || failed === 0) && <span className={`flex flex-none items-center gap-1 text-xs font-medium ${flag === 'needs-you' ? 'text-needs-you' : 'text-danger'}`}><Icon name="warn" className="size-3" /><span className="@max-[22rem]/steps:sr-only">{flag === 'call-failed' ? t('chat-steps-call-failed', { count: 1 }) : t(flag === 'failed' ? 'chat-steps-failed' : 'chat-steps-needs-you')}</span></span>}
         </span>
