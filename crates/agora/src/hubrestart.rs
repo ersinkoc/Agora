@@ -18,6 +18,9 @@ pub(crate) const VERSION_FILE: &str = "hub.version";
 /// `<home>/run/hub.update`: the release the hub restarts into (`version`, the program's `sha256`, the `previous` program to put back),
 /// written before it ends with the update code; read by its supervisor only after that end.
 pub(crate) const HANDOFF_FILE: &str = "hub.update";
+/// `<home>/run/hub.update.unchecked`: a restart whose new hub had not said it was up when its supervisor was asked to stop, in the
+/// lines of [`HANDOFF_FILE`]. The next supervisor finishes its check (as a node's, t-601).
+pub(crate) const UNCHECKED_FILE: &str = "hub.update.unchecked";
 
 /// The program the hub runs, as its supervisor resolved it (`AGORA_PROGRAM`), when that supervisor restarts it into an update and puts
 /// the previous program back (`AGORA_SUPERVISOR=update-v1`): `agora supervise hub` of this release or later. `None` otherwise (an older
@@ -41,6 +44,15 @@ pub(crate) fn write_started(run_dir: &Path, version: &str, pid: u32) -> std::io:
     )
 }
 
+/// The version and pid in [`VERSION_FILE`], when there is one.
+pub(crate) fn read_started(run_dir: &Path) -> Option<(String, u32)> {
+    let text = std::fs::read_to_string(run_dir.join(VERSION_FILE)).ok()?;
+    let mut words = text.split_whitespace();
+    let version = words.next()?.to_string();
+    let pid = words.next()?.parse().ok()?;
+    agora_protocol::release::version_shape(&version).then_some((version, pid))
+}
+
 /// The restart a hub handed to its supervisor ([`HANDOFF_FILE`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Handoff {
@@ -52,14 +64,66 @@ pub(crate) struct Handoff {
 impl Handoff {
     /// Writes it in `run_dir`, one `key=value` per line, private to this user.
     pub(crate) fn write(&self, run_dir: &Path) -> std::io::Result<()> {
+        self.write_as(&run_dir.join(HANDOFF_FILE))
+    }
+
+    /// Keeps it for the next supervisor ([`UNCHECKED_FILE`]): its new hub had not said it was up when this one was asked to stop.
+    pub(crate) fn keep_unchecked(&self, run_dir: &Path) -> std::io::Result<()> {
+        self.write_as(&run_dir.join(UNCHECKED_FILE))
+    }
+
+    fn write_as(&self, file: &Path) -> std::io::Result<()> {
         let text = format!(
             "version={}\nsha256={}\nprevious={}\n",
             self.version,
             self.sha256,
             self.previous.display()
         );
-        agora_platform::write_private(&run_dir.join(HANDOFF_FILE), text.as_bytes())
+        agora_platform::write_private(file, text.as_bytes())
     }
+
+    /// The one in `run_dir`, when it is whole (a small regular file, never through a link).
+    pub(crate) fn read(run_dir: &Path) -> Option<Self> {
+        Self::read_as(&run_dir.join(HANDOFF_FILE))
+    }
+
+    /// The restart a stopped supervisor left unchecked, when it is whole; taken (the file is removed either way).
+    pub(crate) fn take_unchecked(run_dir: &Path) -> Option<Self> {
+        let file = run_dir.join(UNCHECKED_FILE);
+        let h = Self::read_as(&file);
+        let _ = std::fs::remove_file(file);
+        h
+    }
+
+    /// Forgets it (the supervisor took it, or it was not used).
+    pub(crate) fn clear(run_dir: &Path) {
+        let _ = std::fs::remove_file(run_dir.join(HANDOFF_FILE));
+    }
+
+    fn read_as(file: &Path) -> Option<Self> {
+        let bytes = agora_platform::read_small_regular_file_no_follow(file, 4096).ok()?;
+        Self::parse(std::str::from_utf8(&bytes).ok()?)
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let get = |k: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix('=')))
+                .map(str::to_string)
+        };
+        let h = Self {
+            version: get("version")?,
+            sha256: get("sha256")?,
+            previous: PathBuf::from(get("previous")?),
+        };
+        let hex = h.sha256.len() == 64 && h.sha256.bytes().all(|b| b.is_ascii_hexdigit());
+        (agora_protocol::release::version_shape(&h.version) && hex).then_some(h)
+    }
+}
+
+/// The SHA-256 of the program at `path` (lowercase hex), as [`check`] reads it.
+pub(crate) fn program_sha256(path: &Path) -> Option<String> {
+    sha256_of(path)
 }
 
 /// The SHA-256 of `path` (lowercase hex), read once, `None` past [`release::MAX_PROGRAM_BYTES`] or when it cannot be read.
@@ -360,6 +424,34 @@ mod tests {
         std::fs::remove_file(run.join(HANDOFF_FILE)).unwrap();
         assert!(ready(&program, &hub, &run, "0.3.67").is_err());
         assert!(!run.join(HANDOFF_FILE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A hand-off is read back whole or not at all: a version that is not a release's, a SHA-256 that is not 64 hex digits, or a
+    /// missing line is no hand-off.
+    #[test]
+    fn a_hand_off_is_read_back_only_whole() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-test-hubhandoff-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let h = Handoff {
+            version: "0.3.70".into(),
+            sha256: "a".repeat(64),
+            previous: dir.join("agora.previous"),
+        };
+        h.write(&dir).unwrap();
+        assert_eq!(Handoff::read(&dir), Some(h.clone()));
+        Handoff::clear(&dir);
+        assert_eq!(Handoff::read(&dir), None);
+        for text in [
+            "version=main\nsha256=aaaa\nprevious=/x\n".to_string(),
+            format!("version=0.3.70\nsha256={}\nprevious=/x\n", "a".repeat(63)),
+            format!("version=0.3.70\nsha256={}\n", "a".repeat(64)),
+        ] {
+            std::fs::write(dir.join(HANDOFF_FILE), text).unwrap();
+            assert_eq!(Handoff::read(&dir), None);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

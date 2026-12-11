@@ -2838,6 +2838,13 @@ Schema `release.proto`, additive; nothing offers the capabilities yet, so a wind
   writes `<home>/run/hub.version` (`version pid`) once it listens. C3 step 2 needs the hub's own node on the release first: on such a
   hub, a `NodeUpdate` newer than the hub is routed to the node of its own home (the one `hub_local` marks, by its certificate) for a
   release it keeps; decision 9's cap (`update.not_available`) holds for every other node, and on any other hub.
+  Built (C3b): `agora supervise hub` sets those two variables for its hub. On the hub's end with 75 and a whole `run/hub.update` whose
+  previous program is `<program>.previous` it starts the program again at once; when that hub does not write `run/hub.version` with
+  the release and its own pid within 60 s, it renames `<program>.previous` back over the program, records the release as failed in the
+  home's node's data folder (`<home>/data/update-failed`), and ends that node when its `run/node.version` names the release put back,
+  so the node's own supervisor starts the program put back (after its restart wait). The window reads the put-back from the hub that
+  comes back: its `ReleaseListResult.hub_version` is still the old one. A stop during that wait leaves `run/hub.update.unchecked` for
+  the next supervisor, as a node's.
 - Both commands are the hub's own: never forwarded to a node (`protocol.invalid_message`, `field` `command`, from the routing; a
   request that names a node, `field` `target_node`), only from the unscoped owner (`auth.forbidden` with `action` `release.keep` or
   `hub.restart` otherwise), audited, with no device signature: what a machine runs is still its own signed `NodeUpdate`. A hub not

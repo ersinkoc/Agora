@@ -1944,6 +1944,12 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// ADR-0019 Amendment C, C3 (t-5509): the node process the node's supervisor runs, `None` when no node runs under a supervisor (one
+/// started by hand would not be started again, so a hub put back never ends it).
+pub(crate) fn supervised_node(home: &Path) -> Option<u32> {
+    holder(home, Role::Node).and_then(|l| supervised_child(l.pid))
+}
+
 /// The role process a supervisor runs (its `agora` child), when `pid` is a supervisor; `None` for a role started without one (by an
 /// earlier version).
 fn supervised_child(pid: u32) -> Option<u32> {

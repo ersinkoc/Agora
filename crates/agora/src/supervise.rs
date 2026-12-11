@@ -95,7 +95,8 @@ pub(crate) enum Event {
 /// put back.
 pub(crate) const UPDATE_START_WAIT: Duration = Duration::from_secs(60);
 
-/// ADR-0019 Amendment A decisions 5 and 6: what the supervisor does about a node's update (a hub has none).
+/// ADR-0019 Amendment A decisions 5 and 6: what the supervisor does about a node's update, and (Amendment C, C3) about a hub's restart
+/// into its machine's new release.
 pub(crate) trait Updater {
     /// The child ended with `end`: the release it handed over, to start at once; `None` for any other end (a hand-off left without
     /// the update's exit code is forgotten).
@@ -115,7 +116,7 @@ pub(crate) trait Updater {
     }
 }
 
-/// No updates (a hub; the tests of the restart rule).
+/// No updates (a standby; the tests of the restart rule).
 pub(crate) struct NoUpdates;
 
 impl Updater for NoUpdates {
@@ -218,6 +219,114 @@ impl Updater for NodeUpdater {
             .map(|b| format!("{b:02x}"))
             .collect();
         if sha256 != h.sha256 || !h.previous.is_file() {
+            return None;
+        }
+        let version = h.version.clone();
+        self.handoff = Some(h);
+        Some(version)
+    }
+}
+
+/// ADR-0019 Amendment C, C3 (t-5509): a hub's restart into its machine's new release, on its owner's `HubRestart`. The hub hands over
+/// with the update code and `run/hub.update`; it is started again at once and has [`UPDATE_START_WAIT`] to write `run/hub.version`, or
+/// its previous program is put back (`update.hub_put_back`, which its window reads from the version the hub comes back with). The
+/// home's node goes back with it (Q4): the release is recorded as failed in that node's data folder, so it is never applied there again,
+/// and a node that runs it is ended, so its own supervisor starts the program now on disk (after its restart wait; its clean stop keeps
+/// the agents).
+pub(crate) struct HubUpdater {
+    program: PathBuf,
+    run: PathBuf,
+    /// The home's node's data folder (`<home>/data`, where `agora node run` keeps it when the front door starts it).
+    node_data: PathBuf,
+    handoff: Option<crate::hubrestart::Handoff>,
+    /// Ends the home's node, `pid` as its `run/node.version` names it (only while it is that supervised node).
+    end_node: Box<dyn FnMut(u32)>,
+}
+
+impl HubUpdater {
+    pub(crate) fn new(program: PathBuf, home: &Path) -> Self {
+        let at = home.to_path_buf();
+        Self {
+            program,
+            run: home.join("run"),
+            node_data: home.join("data"),
+            handoff: None,
+            end_node: Box::new(move |pid| {
+                // Only the node child of the node's supervisor, as the lock names it now, and only the process that started then.
+                if crate::frontdoor::supervised_node(&at) == Some(pid) {
+                    if let Some(start) = agora_platform::process_start_time(pid) {
+                        let _ = agora_platform::terminate_if_started(pid, start);
+                    }
+                }
+            }),
+        }
+    }
+
+    /// A hand-off no restart is waiting on (the hub's own leftovers; the program's are the node's supervisor's to clean).
+    pub(crate) fn clean_leftovers(&self) {
+        crate::hubrestart::Handoff::clear(&self.run);
+    }
+
+    /// Q4: the home's node leaves the release put back too.
+    fn node_goes_back(&mut self, h: &crate::hubrestart::Handoff) {
+        let _ = agora_node::updates::record_failed(&self.node_data, &h.version, &h.sha256);
+        if let Some((version, pid)) = agora_node::updates::read_started(&self.run) {
+            if version == h.version {
+                (self.end_node)(pid);
+            }
+        }
+    }
+}
+
+impl Updater for HubUpdater {
+    fn handed_over(&mut self, end: End) -> Option<String> {
+        use crate::hubrestart::Handoff;
+        let h = Handoff::read(&self.run);
+        Handoff::clear(&self.run);
+        // Only the update's end, and only a hand-off whose previous program is this program's, beside it: no other file is ever put
+        // in its place.
+        let previous = agora_node::updates::beside(&self.program, ".previous");
+        self.handoff = h.filter(|h| {
+            end.signal == 0
+                && end.code == agora_node::updates::EXIT_UPDATE
+                && h.previous == previous
+        });
+        self.handoff.as_ref().map(|h| h.version.clone())
+    }
+
+    fn started(&mut self, pid: u32) -> bool {
+        let want = self.handoff.as_ref().map(|h| h.version.as_str());
+        crate::hubrestart::read_started(&self.run)
+            .is_some_and(|(v, p)| Some(v.as_str()) == want && p == pid)
+    }
+
+    fn put_back(&mut self) -> std::io::Result<()> {
+        let Some(h) = self.handoff.take() else {
+            return Ok(());
+        };
+        agora_platform::replace_executable(&h.previous, &self.program)?;
+        self.node_goes_back(&h);
+        Ok(())
+    }
+
+    fn done(&mut self) {
+        self.handoff = None;
+    }
+
+    fn keep_unchecked(&mut self) {
+        if let Some(h) = self.handoff.take() {
+            // Best effort: when it cannot be written, the release stays in place unchecked, as a node's.
+            let _ = h.keep_unchecked(&self.run);
+        }
+    }
+
+    fn unchecked(&mut self) -> Option<String> {
+        let h = crate::hubrestart::Handoff::take_unchecked(&self.run)?;
+        // Only while the program is still that release and its previous program is there, beside it (as a node's, t-601).
+        if h.previous != agora_node::updates::beside(&self.program, ".previous")
+            || !h.previous.is_file()
+            || crate::hubrestart::program_sha256(&self.program)? != h.sha256
+        {
             return None;
         }
         let version = h.version.clone();
@@ -693,10 +802,25 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
         u.clean_leftovers();
         node_updates = Some(u);
     }
+    // ADR-0019 Amendment C, C3 (t-5509): the hub may restart into its machine's new release on its owner's word; it is told so, and
+    // which program it runs, the same way (`hub.restart.v1` is offered only then).
+    let mut hub_updates = None;
+    if matches!(role, Role::Hub) {
+        let program = PathBuf::from(cmd.get_program());
+        cmd.env(
+            agora_node::updates::SUPERVISOR_ENV,
+            agora_node::updates::SUPERVISOR_UPDATE,
+        )
+        .env(agora_node::updates::PROGRAM_ENV, &program);
+        let u = HubUpdater::new(program, &h);
+        u.clean_leftovers();
+        hub_updates = Some(u);
+    }
     let mut no_updates = NoUpdates;
-    let updater: &mut dyn Updater = match node_updates.as_mut() {
-        Some(u) => u,
-        None => &mut no_updates,
+    let updater: &mut dyn Updater = match (node_updates.as_mut(), hub_updates.as_mut()) {
+        (Some(u), _) => u,
+        (None, Some(u)) => u,
+        (None, None) => &mut no_updates,
     };
     // Where the notes go: the role's log opened here (`--log`), or this process's error output, which the front door already points
     // at that log.
@@ -1148,6 +1272,126 @@ mod tests {
             &"e".repeat(64)
         ));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0019 Amendment C, C3 (t-5509): the hub's updater on real files. The hand-off is taken only with the update's end and only
+    /// when its previous program is this program's; the start is that release's hub, this child; a put-back renames the previous
+    /// program over the program, records the release as failed in the home's node's data folder, and ends that node only when it runs
+    /// the release put back.
+    #[test]
+    fn the_hub_updater_puts_the_previous_program_back_and_the_node_with_it() {
+        use crate::hubrestart::{write_started, Handoff, HANDOFF_FILE};
+        use agora_node::updates::{beside, failed_before, EXIT_UPDATE};
+        use std::sync::{Arc, Mutex};
+        let dir = std::env::temp_dir().join(format!("agora-hub-updater-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (run_dir, data) = (dir.join("run"), dir.join("data"));
+        std::fs::create_dir_all(&run_dir).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let program = dir.join("agora");
+        std::fs::write(&program, b"new").unwrap();
+        std::fs::write(beside(&program, ".previous"), b"old").unwrap();
+        let sha = "e".repeat(64);
+        let handoff = Handoff {
+            version: "0.3.70".into(),
+            sha256: sha.clone(),
+            previous: beside(&program, ".previous"),
+        };
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        let mut u = HubUpdater::new(program.clone(), &dir);
+        let e = Arc::clone(&ended);
+        u.end_node = Box::new(move |pid| e.lock().unwrap().push(pid));
+        let restart = End {
+            code: EXIT_UPDATE,
+            signal: 0,
+        };
+        handoff.write(&run_dir).unwrap();
+        u.clean_leftovers();
+        assert!(
+            !run_dir.join(HANDOFF_FILE).exists(),
+            "a hand-off nothing waits on is forgotten"
+        );
+        // A crash is not a hand-over, even with a hand-off on disk; nor is a hand-off naming another previous program.
+        handoff.write(&run_dir).unwrap();
+        assert_eq!(u.handed_over(End { code: 1, signal: 0 }), None);
+        Handoff {
+            previous: dir.join("elsewhere"),
+            ..handoff.clone()
+        }
+        .write(&run_dir)
+        .unwrap();
+        assert_eq!(u.handed_over(restart), None);
+        handoff.write(&run_dir).unwrap();
+        assert_eq!(u.handed_over(restart), Some("0.3.70".into()));
+        assert!(!run_dir.join(HANDOFF_FILE).exists());
+        // Up only when that release's hub, this child, says so.
+        write_started(&run_dir, "0.3.69", 7).unwrap();
+        assert!(!u.started(7));
+        write_started(&run_dir, "0.3.70", 8).unwrap();
+        assert!(!u.started(7) && u.started(8));
+        // Put back while the home's node runs another release: the program and the record, and that node is left alone.
+        agora_node::updates::write_started(&run_dir, "0.3.69", 41).unwrap();
+        u.put_back().unwrap();
+        assert_eq!(std::fs::read(&program).unwrap(), b"old");
+        assert!(failed_before(&data, "0.3.70", &sha));
+        assert!(ended.lock().unwrap().is_empty());
+        // Put back while the home's node runs the release: that node is ended, so its supervisor starts the program put back.
+        std::fs::write(&program, b"new").unwrap();
+        std::fs::write(beside(&program, ".previous"), b"old").unwrap();
+        handoff.write(&run_dir).unwrap();
+        assert_eq!(u.handed_over(restart), Some("0.3.70".into()));
+        agora_node::updates::write_started(&run_dir, "0.3.70", 42).unwrap();
+        u.put_back().unwrap();
+        assert_eq!(std::fs::read(&program).unwrap(), b"old");
+        assert_eq!(*ended.lock().unwrap(), vec![42]);
+        // Nothing handed over: a put-back does nothing.
+        u.put_back().unwrap();
+        assert_eq!(ended.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stop that comes while the new hub has not said it is up leaves the check to the next supervisor, only while the program is
+    /// still that release (its SHA-256) with its previous program beside it.
+    #[test]
+    fn a_stop_during_a_hubs_check_leaves_it_to_the_next_start() {
+        use crate::hubrestart::{program_sha256, Handoff, UNCHECKED_FILE};
+        use agora_node::updates::beside;
+        let dir = std::env::temp_dir().join(format!("agora-hub-unchecked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let run_dir = dir.join("run");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let program = dir.join("agora");
+        std::fs::write(&program, b"new").unwrap();
+        std::fs::write(beside(&program, ".previous"), b"old").unwrap();
+        let handoff = Handoff {
+            version: "0.3.70".into(),
+            sha256: program_sha256(&program).unwrap(),
+            previous: beside(&program, ".previous"),
+        };
+        let mut u = HubUpdater::new(program.clone(), &dir);
+        u.handoff = Some(handoff.clone());
+        u.keep_unchecked();
+        assert!(run_dir.join(UNCHECKED_FILE).exists());
+        let mut next = HubUpdater::new(program.clone(), &dir);
+        assert_eq!(next.unchecked(), Some("0.3.70".into()));
+        assert!(!run_dir.join(UNCHECKED_FILE).exists(), "taken");
+        // The program changed since (put in place by hand): forgotten.
+        handoff.keep_unchecked(&run_dir).unwrap();
+        std::fs::write(&program, b"other").unwrap();
+        assert_eq!(HubUpdater::new(program.clone(), &dir).unchecked(), None);
+        // No previous program beside it: forgotten.
+        std::fs::write(&program, b"new").unwrap();
+        std::fs::remove_file(beside(&program, ".previous")).unwrap();
+        handoff.keep_unchecked(&run_dir).unwrap();
+        assert_eq!(HubUpdater::new(program, &dir).unchecked(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0019 Amendment C's build note: a hub's restart, its wait included, ends within the 90 s after which a standby asks for votes.
+    #[test]
+    fn a_hubs_restart_and_put_back_end_before_a_standby_takes_over() {
+        let bound = UPDATE_START_WAIT + Duration::from_secs(10);
+        assert!(bound < Duration::from_millis(agora_core::auto_takeover::HUB_SILENCE_MS));
     }
 
     /// follow-ups.md (t-601, agora-ac's review of N3b-2): a stop that comes while the new release's node has not said it is up leaves
