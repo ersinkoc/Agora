@@ -1,1 +1,0 @@
-- `agora team reset-kept PROJECT_ID`, run while the local service is stopped, drops what a machine kept of a shared project's team, so it takes the hub's team again after the hub lost versions. The hub's log and activity record now say which machine refuses the hub's team and both versions.

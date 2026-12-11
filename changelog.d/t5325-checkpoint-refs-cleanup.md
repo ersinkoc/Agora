@@ -1,1 +1,0 @@
-- A machine now removes the private refs a task hand-on fetched once its copy holds the work on its own, and those unused for 14 days, safely through the folders it holds (refs packed by git are left).

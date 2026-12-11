@@ -1,1 +1,0 @@
-- A WrongStack agent started in a terminal can be read as a conversation too: its messages, thinking, and the tools it ran, with their output. **Copy last reply** no longer counts WrongStack's own notes as your message (ADR-0168, t-5520).

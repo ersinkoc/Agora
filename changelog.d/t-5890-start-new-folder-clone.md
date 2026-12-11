@@ -1,1 +1,0 @@
-- Start an agent can make a new folder from the folder browser, and clone a repository onto the chosen machine with that machine's own Git sign-in, showing its progress and going on with the new folder chosen (ADR-0171).

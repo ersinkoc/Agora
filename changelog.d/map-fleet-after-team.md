@@ -1,1 +1,0 @@
-- The Map's Fleet view keeps its size after a visit to the Team tab: coming back no longer draws the machines and agents huge.

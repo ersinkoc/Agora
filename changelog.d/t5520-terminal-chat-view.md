@@ -1,1 +1,0 @@
-- A Claude Code agent started in a terminal can also be read as a conversation: its pane has **Conversation** beside **Terminal**. Its machine reads the conversation file the tool writes. You can scroll back to earlier turns, and what you type there goes to its terminal. The terminal stays as it was (ADR-0168, t-5520).

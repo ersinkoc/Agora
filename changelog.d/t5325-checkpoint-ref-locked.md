@@ -1,1 +1,0 @@
-- Handing a task on now says when a lock file left by a git that stopped blocks the other agent's copy from fetching the work, and names the file to remove, instead of saying the work is missing.

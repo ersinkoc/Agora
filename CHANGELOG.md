@@ -6,6 +6,69 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.67
+
+- Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.66 keeps working with it.
+- The hub's store stays at version 28: going back to 0.3.66 needs no backup.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with
+  `install.sh --desktop` / `install.ps1 -Desktop`.
+- The owner's window says when a newer Agora is out: "Agora X is available" in Settings › About and updates and in Machines, and once as
+  a toast. **Get it** downloads it to your Agora with every check, and **Check now** looks again (ADR-0019 Amendment C, t-5509).
+- A Claude Code agent started in a terminal can also be read as a conversation: its pane has **Conversation** beside **Terminal**. Its machine reads the conversation file the tool writes. You can scroll back to earlier turns, and what you type there goes to its terminal. The terminal stays as it was (ADR-0168, t-5520).
+- The owner's window says when a machine keeps a newer team of a shared project than your Agora, on that machine's row and on the
+  project's Team tab, with both versions and the `agora team reset-kept` command to copy (ADR-0174).
+- A machine's own task board keeps each project's newest 500 finished cards. Older finished cards are removed when the project next changes, so a long-lived machine's board no longer fills up and refuses new cards. A card that unfinished work still needs is kept.
+- `agora tui --code` from another machine now signs in to an Agora that has a screen password: it asks for the password (hidden as you type) before it sends the code. Before, every try was refused as a wrong password, and the machine was locked out. A refusal now says that the code or the password may be wrong. A lockout says how many minutes to wait.
+- The Map's Fleet view keeps its size after a visit to the Team tab: coming back no longer draws the machines and agents huge.
+- A clone started from the Start an agent dialog is shown again, with its progress and its Cancel, after you reload the page (t-6143,
+  ADR-0171).
+- An agent that writes its session file the moment it starts no longer loses its usage, its Chat view and Copy last reply when the machine is busy: the file is matched against the time the agent started, not the moment the machine first looked at it.
+- Automatic takeover can now be set up from a terminal on the machine running your Agora:
+  `agora hub record --takeover MACHINE[,…] [--voter MACHINE[,…]] --days N` shows the list and when it ends, and signs it with your
+  owner's terminal key once you confirm. Your Agora checks it as it checks the window's (t-6136, ADR-0086).
+- A machine now removes the private refs a task hand-on fetched once its copy holds the work on its own, and those unused for 14 days, safely through the folders it holds (refs packed by git are left).
+- Handing a task on now says when a lock file left by a git that stopped blocks the other agent's copy from fetching the work, and names the file to remove, instead of saying the work is missing.
+- Copy last reply on a WrongStack agent no longer stops at a note WrongStack writes beside its tool results: the whole reply to your last message is copied.
+- A clone from the Start an agent dialog now runs in a private folder of the machine and is put into its folder when it finishes, so
+  an agent can no longer redirect where it is written. A clone that fails or is cut off by a restart leaves its folder as it was
+  (t-6112, ADR-0171).
+- `agora team reset-kept PROJECT_ID`, run while the local service is stopped, drops what a machine kept of a shared project's team, so it takes the hub's team again after the hub lost versions. The hub's log and activity record now say which machine refuses the hub's team and both versions.
+- The board's To do column has its own **+**: a task added there goes straight to To do instead of the Backlog (on a phone, the To do
+  tab starts with "Add a task to To do"). (ADR-0163)
+- In the 3D Office beside an open sidebar, Needs you names who waits ("claude · amber wants to run a command", or "2 agents wait:
+  …") instead of "1 in the sidebar". Project work rows keep Remove from list in their ⋯ menu, and a long project name stays on one
+  line. (t-5495, t-6019)
+- In the 3D Office, a right click on an agent, or on its name tag on its floor, opens that agent's menu, the same one as on its card
+  elsewhere: Open, Open in new pane, Close agent, Show on board, Show machine. A right drag still moves the camera. (t-5511)
+- Starting or resuming an agent no longer holds up the rest of its machine: the window's other actions there (a list, a stop, a
+  prompt) answer at once while an agent's program starts and, for a structured agent, while it opens its session, which takes seconds
+  for some; stopping a structured agent no longer waits for it either (t-6088).
+- A project's members can now make a new folder or clone a repository from the Start an agent dialog, inside their projects' folders on
+  that machine, and stop a clone they started; a viewer cannot (ADR-0171, t-5890).
+- A Claude Code agent's Conversation shows each edit's change under its step, as other agents' edits are shown, and a file it wrote reads "Wrote NOTES.md · 3 lines" (t-5520, ADR-0168).
+- A terminal agent's Conversation no longer offers "Load earlier messages" when its whole session file is already on screen (t-5520, ADR-0168).
+- The steps in a conversation say what the agent did in plain words, "Ran cargo test" or "Edited src/parser.rs", instead of the tool's own name ("Bash", "exec_command"). The name is still there when you open a step. Code an agent ran reads "Ran code", and a plan step reads "Planned" (t-5520).
+- A WrongStack agent started in a terminal can be read as a conversation too: its messages, thinking, and the tools it ran, with their output. **Copy last reply** no longer counts WrongStack's own notes as your message (ADR-0168, t-5520).
+- Board, the Map tab, and 3D Office now share Pin, Colour, Remove from list, Quiet projects (collapsed when a project has no running agent, open card, or online workspace), and Removed (Put back), and allow removing `local:` projects too.
+- A Codex agent started in a terminal can be read as a conversation too, like Claude Code: its messages, reasoning summaries, and the commands and patches it ran, with their output (ADR-0168, t-5520).
+- Team chat on a phone is the mailbox, as in the window: its folders, channels, rooms and direct threads first, then a folder's
+  messages, then one message with its chips, attachments and thread. The phone's back goes one step back each time, and Reply opens a
+  composer addressed to the sender that stays above the keyboard. A list row shows a second line only when the message says more than
+  its subject (t-6063).
+- The owner can let agents start agents on a machine without asking: on the machine's card, "Let agents start agents…" signs a
+  permission for one project (its leader or any of its agents, which agents, which folders, whether they may act without asking,
+  limits, up to 30 days), which that machine keeps and checks before every start; the card says where it is in force, and ends it or
+  stops what agents started, and Team › "What the leader may do" lists those machines (ADR-0170, t-5861).
+- On a Linux machine whose login services run the root-owned copy of Agora (the namespaces root step), `agora update` now ends with
+  two clear lines: the one install to run as administrator, then the command that restarts the services, instead of a paragraph
+  (t-6046).
+- The full-size view and the phone have a **Terminal | Conversation** switch for an agent whose conversation can be read (ADR-0168, t-5520).
+- Start an agent can make a new folder from the folder browser, and clone a repository onto the chosen machine with that machine's own Git sign-in, showing its progress and going on with the new folder chosen (ADR-0171).
+- The hub owner can move a Backlog, To do, Blocked or Doing card straight to Done (**Mark done**) or, on a board with Review, to Review (**Send to review**), with an optional reason. A held task's agent stops holding it, the card and its history say a person did it, and a parent is marked done only once its subtasks are (ADR-0163 Amendment A, t-5961). A hub older than this version can't read a board after a person's Mark done or Send to review: it shows the board as unavailable and keeps it untouched until the newer hub runs again.
+- Your Agora checks for a new stable release every 6 hours and keeps its signed, verified list of files (never a program), ready for
+  the window to offer; `hub.releases.check = off` in `hub-policy.toml` turns it off, and `agora doctor` flags a line it cannot read
+  (ADR-0019 Amendment C, t-5509).
+
 ## 0.3.66
 
 - Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.65 keeps working with it. Choosing

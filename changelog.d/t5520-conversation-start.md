@@ -1,1 +1,0 @@
-- A terminal agent's Conversation no longer offers "Load earlier messages" when its whole session file is already on screen (t-5520, ADR-0168).

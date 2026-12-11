@@ -1,1 +1,0 @@
-- Copy last reply on a WrongStack agent no longer stops at a note WrongStack writes beside its tool results: the whole reply to your last message is copied.

@@ -1,1 +1,0 @@
-- `agora tui --code` from another machine now signs in to an Agora that has a screen password: it asks for the password (hidden as you type) before it sends the code. Before, every try was refused as a wrong password, and the machine was locked out. A refusal now says that the code or the password may be wrong. A lockout says how many minutes to wait.

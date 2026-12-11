@@ -1,1 +1,0 @@
-- Board, the Map tab, and 3D Office now share Pin, Colour, Remove from list, Quiet projects (collapsed when a project has no running agent, open card, or online workspace), and Removed (Put back), and allow removing `local:` projects too.

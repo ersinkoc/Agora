@@ -1,1 +1,0 @@
-- The steps in a conversation say what the agent did in plain words, "Ran cargo test" or "Edited src/parser.rs", instead of the tool's own name ("Bash", "exec_command"). The name is still there when you open a step. Code an agent ran reads "Ran code", and a plan step reads "Planned" (t-5520).
