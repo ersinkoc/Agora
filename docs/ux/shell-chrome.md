@@ -82,7 +82,10 @@ For Agents (the others follow the same parts):
 - One row: the filter field and a **project** text button (`All projects ▾`) that opens the shell's own menu: All projects (checked by
   default), then each project with a check and its agent count at the right, then **Open a project…**. It replaces the native select.
 - Group by as four short tabs, **Machine · Project · Agent · State**, with a 2 px accent underline on the chosen one; no word is ever cut.
-- Flat rows (40 px, `radius-s`, the current one in `tint-accent`), group headers with a count, no boxed cards and no double borders.
+- Rows of 40 px with no frame (`radius-s`), each on its own tile of `surface-1` inside its group, 4 px apart, so a group's agents and
+  shells can be counted at a glance; the current one filled with a strong accent tint, well past hover, and its group's band and frame
+  tinted in the accent too. An agent's avatar there is a round chip in its colour, with no ring. Group headers with a count, no double
+  borders.
 
 An empty place's second area (an empty Board or Changes) is never a blank column: it shows the place's calm line and one hint (what
 will appear there, or the next step), in the muted colour, at the top of the area; it does not collapse, so the main area does not jump

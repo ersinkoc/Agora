@@ -3,7 +3,8 @@
 // project, kind and state, dark and light, at the side's narrowest (220 px), its default (288 px) and a phone's width (390 px), with a
 // fleet on two machines and three projects (one pinned, one the person removed, so its agent is under Other agents), a third machine
 // with no agent, one agent that needs you, one interrupted and one closed. Checks, for every frame, grouping, scheme and width:
-//   1. Every group (and Other agents, Closed) is a card: a 1 px frame with round corners, on the list's surface (surface-1).
+//   1. Every group (and Other agents, Closed) is a card: a 1 px frame with round corners, raised a step off the list's surface so it
+//      stands out from it on any theme (in the window shell's list, which both frames are drawn in here).
 //   2. Its first child is the title band, on a surface that differs from the card's, and the band holds the group's name.
 //   3. Cards stand apart: 4-10 px between one card and the next.
 //   4. No row has a guide line on its start side; every agent row lies inside its card.
@@ -144,7 +145,7 @@ try {
         if (by === 'machine') check(labels.includes('spare'), `${label}: a machine with no agent is a card (${labels.join(', ')})`);
         checks += 1;
         for (const c of m.cards) {
-          check(c.isCard && c.border === '1px' && c.radius >= 4 && c.bg === m.sideBg, `${label} "${c.label}": a card, 1 px frame, round, on the list's surface (${c.border}, ${c.radius}px, ${c.bg} vs ${m.sideBg})`);
+          check(c.isCard && c.border === '1px' && c.radius >= 4 && c.bg !== m.sideBg, `${label} "${c.label}": a card, 1 px frame, round, off the list's surface (${c.border}, ${c.radius}px, ${c.bg} vs ${m.sideBg})`);
           check(c.headBg !== c.bg && c.headBg !== 'rgba(0, 0, 0, 0)' && c.headText.length > 0, `${label} "${c.label}": a title band of its own colour (${c.headBg} on ${c.bg}) with the name "${c.headText.slice(0, 30)}"`);
         }
         // Cards that follow one another (a Pinned or Recent heading between two keeps its own room).

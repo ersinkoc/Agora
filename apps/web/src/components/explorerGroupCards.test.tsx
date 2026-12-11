@@ -88,9 +88,26 @@ describe('the left list (t-5122)', () => {
   it('the stylesheet draws the card on surface-1 with a quiet frame and the band on surface-2', () => {
     const css = readFileSync(join(__dirname, '../design/app.css'), 'utf8');
     const rule = (sel: string) => css.match(new RegExp(`\\n\\s*${sel.replace(/[.]/g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? '';
-    expect(rule('.ide-group')).toMatch(/rounded-s border border-line bg-surface-1/);
+    expect(rule('.ide-group')).toMatch(/border border-line bg-surface-1/);
     expect(rule('.ide-group__head')).toMatch(/bg-surface-2/);
+    // The radius is written out: Tailwind also reads `rounded-s` as its logical-start utility (0.25rem on the start corners), which gave
+    // the card a smaller radius on one side than its band, and let the list show through at the band's start corner.
+    for (const sel of ['.ide-group', '.ide-card']) {
+      expect(rule(sel)).toMatch(/border-radius: var\(--radius-s\)/);
+      expect(rule(sel)).not.toMatch(/\brounded-s\b/);
+    }
     // No coloured side bar on a card (the maintainer's earlier rule).
     expect(css).not.toMatch(/\.ide-group[^{]*\{[^}]*border-(inline-)?(s|start|left)/);
+  });
+
+  it('in the window shell a group stands above the list, each row on its own tile, and the one in front and its group in the accent', () => {
+    const css = readFileSync(join(__dirname, '../shell/shell.css'), 'utf8');
+    const rule = (sel: string) => css.match(new RegExp(`\\n${sel.replace(/[.[\]()'=>:-]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
+    expect(rule('.shell-side .ide-group')).toMatch(/background: var\(--group-bg\)/);
+    expect(rule('.shell-side .ide-card')).toMatch(/background: var\(--row-bg\)/);
+    expect(rule(".shell-side .ide-card[aria-current='true']")).toMatch(/background: var\(--row-current\)/);
+    expect(rule(".shell-side .ide-group:has(.ide-card[aria-current='true'])")).toMatch(/--group-head: color-mix\(in oklab, var\(--accent\)/);
+    // The row in front is a tint, never a bar on its edge (visual-language.md, ListRow).
+    expect(css).not.toMatch(/\.ide-card\[aria-current='true'\]::before/);
   });
 });
