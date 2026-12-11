@@ -1621,3 +1621,25 @@ with the page's own text drawing, a block of full-block characters has 7.4% of i
 with the addon it is 0.00% at 13, 14 and 15 px (`scripts/terminal-fidelity/run.mjs`). It is not the default because a real GPU and a
 scaled (high-density) screen were not seen (the headless browser's canvas stays at 1x there and draws nothing), a browser allows about
 sixteen graphics contexts per page, and the fallback to the page's drawing on a lost context blanks that pane for a moment.
+
+### Key-to-echo under flooding panes (t-5963, 2026-12-11)
+
+`a116b7de3` added `biased; select!` in `crates/agora-hub/src/server/client.rs`, `crates/agora-hub/src/server/node.rs`, and
+`crates/agora-node/src/uplink_client.rs`, plus `terminal_fanout::continuous_input_does_not_starve_output`. On
+`agora-bench pipeline --floods 3/8/16`, all phases stayed <= 16 ms p95 and phase 5 at 16 floods moved from `8.09 ms` to `6.42 ms`; on
+`node scripts/perf-panes.mjs 16` (3-run median), `key->echo` p95 moved from `72.3 ms` to `65.5 ms`.
+
+A follow-up window prototype (`/tmp/t5963-win-fg/`: `TerminalWriteScheduler` in `writeScheduler.ts`, `writeScheduler.test.ts`,
+`TerminalView.tsx`) wrote the focused pane immediately and deferred non-focused panes to one shared `requestAnimationFrame` capped at
+256 KiB per frame without reordering or dropping. Measured 3x before (`a116b7de3`) vs 3x after on a quiet `blackview` window with
+`node scripts/perf-panes.mjs 16` (`PERF_SPLIT`, flooding phase, 60 keys, 3-run medians):
+
+| Metric | Before (`a116b7de3`) | After (`win-fg`) |
+| --- | --- | --- |
+| `key->echo` | p50 30.1 / p95 71.0 ms | p50 33.6 / p95 67.6 ms |
+| `out->back` | p50 1.9 / p95 31.9 ms | p50 2.0 / p95 30.5 ms |
+| `out->answer` | p50 1.3 / p95 37.2 ms | p50 1.6 / p95 22.7 ms |
+| `back->drawn` | p50 19.1 / p95 53.9 ms | p50 23.9 / p95 45.7 ms |
+
+**Dropped:** `key->echo` p50 regressed (`30.1 -> 33.6 ms`) and the `p95` gain (`71.0 -> 67.6 ms`) is within 3-run noise.
+
