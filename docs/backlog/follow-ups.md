@@ -51,9 +51,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The review task a flow makes waits in Review after its reviewer reports it** (t-6003 Q7(a), 2026-12-11). On a board with Review it
   waits for the owner like any task, while the flow's `ask` waits on the reviewed task's own Review, so the owner has a second card to
   accept. Whether a flow's review task should go to Done when reported is a **decision**.
-- **The shared-terminal fixture can exceed its resize-frame budget** (RM-53, [macOS 0.3.67](../reviews/2026-12-11-real-machine-macos.md)).
-  Both windows and the shell agreed on the size. In each of two runs, the second round sent three resize frames from one window in three seconds.
-  Inspect whether the resize observer sends redundant proposals after the reported size settles.
 - **Two browser fixtures use controls and dimensions from an earlier window** ([macOS 0.3.67](../reviews/2026-12-11-real-machine-macos.md)).
   In `e2e-multiple-machines.mjs`, open the agent menu before choosing Copy agent address and checking the clipboard. In
   `e2e-board-view.mjs`, check scrolling within the board at 760 px as specified by ADR-0163.

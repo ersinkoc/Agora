@@ -11,7 +11,7 @@ The second loopback node was a separate enrolment on the same Mac.
 
 ## Results
 
-15 passed, 26 partially verified, 1 failed, and 31 skipped. A partial result
+16 passed, 26 partially verified, and 31 skipped. A partial result
 describes the part verified and the remaining coverage. For an overall pass count, a partial result is unverified.
 
 | Row | Capability | Result | Observation |
@@ -72,7 +72,7 @@ describes the part verified and the remaining coverage. For an overall pass coun
 | RM-51 | Review screen and file browser | Pass | The release Files and Changes panes opened tabs, showed the exact changed-file list and diff, let the user navigate among changes, and virtualized a 20,000-line file to 61 rows. |
 | RM-52 | A diff names every changed file even when cut | Skip | The changed-file fixture did not force a truncated diff. |
 | RM-64 | A window that attaches late gets the program's history and modes (mouse, wheel, focus, alternate screen, cursor shape) | Partial | The release window restored click, drag, wheel, blur, focus and alternate-screen behavior after reload. It replayed 300 lines in order and restored disabled mouse reporting after reconnect. The terminal client and scroll-region probe remain unverified. |
-| RM-53 | A shared terminal takes the smallest window's size | Fail | Both windows and the Shell agreed at 109 × 32 with the smaller window open and returned to 199 × 52 when it closed. In each of two runs, the second round sent three resize frames from one window in three seconds against the fixture's budget of one. See Findings. |
+| RM-53 | A shared terminal takes the smallest window's size | Pass | Both windows and the Shell agreed at 109 × 32 with the smaller window open and returned to 199 × 52 when it closed. The corrected fixture saw zero resize commands from either window during each three-second stability check. See the RM-53 retest below. |
 | RM-54 | Phone-sized window | Skip | The Chromium fixture tested a 390 px viewport. No physical phone was used. |
 | RM-55 | Screen password for remote sign-in | Pass | The release window's screen password flow refused invalid credentials and accepted the right password and code in its disposable profile. |
 | RM-56 | Tailscale (rung 3): `agora remote tailscale\|status\|off`, public-address rule, doctor checks | Skip | No disposable tailnet was available. |
@@ -92,9 +92,6 @@ describes the part verified and the remaining coverage. For an overall pass coun
 
 ## Findings
 
-- RM-53 reached the expected size in both windows and in the shell. The second round exceeded the resize-frame budget in two independent runs. The
-  per-window counts were 1 and 1 on the first round and 3 and 1 on the second, measured over three seconds. See
-  [follow-ups](../backlog/follow-ups.md#bugs-and-design-gaps).
 - `e2e-multiple-machines.mjs` passed machine and agent identity checks before looking for a standalone Copy agent address button.
   The action now lives in a menu, so that assertion did not reach the clipboard write. `e2e-board-view.mjs` reached the card
   assertions and then expected all columns to fit at 760 px. [ADR-0163](../adr/0163-board-cards-move-by-dragging-and-the-board-has-six-columns.md) specifies that the
@@ -104,3 +101,11 @@ describes the part verified and the remaining coverage. For an overall pass coun
 
 The disposable front-door hub, node and agents were stopped after the run. The signed desktop app remained unlaunched because the
 installed app uses the same profile.
+
+## RM-53 retest
+
+The original fixture counted every outgoing WebSocket frame. In its failing sample the large window sent two application pings and
+one command, and the small window sent one application ping. The corrected fixture observes each window's initial resize request
+and counts only `TerminalResize` commands during the stability check. Three runs each in Chromium and WebKit on the signed 0.3.67 build
+confirmed the expected size in both windows and in the shell, with zero resize commands in either window in every three-second
+sample.

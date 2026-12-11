@@ -11,7 +11,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
-import { engine } from './e2e-engine.mjs';
+import { agora } from '../apps/web/src/gen/agora.js';
+import { decodeFrame, STREAM_COMMANDS } from '../apps/web/src/net/frame.ts';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -36,53 +37,46 @@ const stty = async (page, tag) => {
   const m = (await screen(page)).match(new RegExp(`${tag} (\\d+) (\\d+) ${tag}`));
   return { rows: Number(m[1]), cols: Number(m[2]) };
 };
-// Frames a window sends the hub during `ms` (a terminal that keeps resizing shows up here; pings are every 15 s).
-// Chromium counts them on the wire (CDP); WebKit has no CDP, so there the page's own WebSocket sends are counted (the window opens its
-// sockets on the page, not in a worker).
-const sentDuring = async (page, ms) => {
-  if (engine === 'webkit') {
-    await page.evaluate(() => {
-      if (!window.e2eSent) {
-        const send = WebSocket.prototype.send;
-        window.e2eSent = { n: 0 };
-        WebSocket.prototype.send = function (...a) { window.e2eSent.n++; return send.apply(this, a); };
-      }
-      window.e2eSent.n = 0;
+// Subscribe before the page opens its socket so the check can also see setup resizes.
+const watchResizes = (page) => {
+  let count = 0;
+  page.on('websocket', (socket) => {
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload === 'string') return;
+      const frame = decodeFrame(payload);
+      if (frame?.streamId !== STREAM_COMMANDS || frame.kind !== 0) return;
+      if (agora.v1.CommandRequest.decode(frame.payload).terminalResize) count++;
     });
-    await page.waitForTimeout(ms);
-    return page.evaluate(() => window.e2eSent.n);
-  }
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Network.enable');
-  let n = 0;
-  cdp.on('Network.webSocketFrameSent', () => { n++; });
-  await page.waitForTimeout(ms);
-  await cdp.detach();
-  return n;
+  });
+  return () => count;
 };
 
 try {
   stack = await startStack({ viewport: { width: 1600, height: 900 } });
   const { page: big, start, errors } = stack;
+  const bigResizes = watchResizes(big);
+  await big.reload();
   await start('Shell');
   const agentUrl = big.url();
   await big.waitForFunction(() => /\$\s*$/.test((document.querySelector('.xterm-rows')?.innerText ?? '').trim()), null, { timeout: 30000 });
   await settle(big, () => !!document.querySelector('.terminal-host[data-cols]'), 'big alone');
   const alone = await shown(big);
+  check(bigResizes() > 0, "observed the larger window's initial resize request");
   check(!!alone && !alone.smaller, `alone, the big window's terminal fits it (${alone?.cols}×${alone?.rows})`);
 
   const openSmall = async () => {
     const small = await big.context().newPage();
     small.on('pageerror', (e) => errors.push(e.message));
     await small.setViewportSize({ width: 900, height: 600 });
+    const resizes = watchResizes(small);
     await small.goto(agentUrl);
     await small.waitForSelector('.terminal-host[data-cols]', { timeout: 15000 });
     await settle(small, () => !document.querySelector('.terminal-host[data-smaller]'), 'small');
-    return small;
+    return { small, smallResizes: resizes };
   };
 
   for (const round of ['first', 'again']) {
-    const small = await openSmall();
+    const { small, smallResizes } = await openSmall();
     const s = await shown(small);
     await big.waitForFunction((w) => { const t = document.querySelector('.terminal-host[data-cols]'); return t && t.dataset.cols === String(w.cols) && t.dataset.rows === String(w.rows); }, s, { timeout: 15000 }).catch(() => console.log('  the big window did not take the small size'));
     const b = await shown(big);
@@ -90,9 +84,13 @@ try {
     check(!!b && b.cols === s.cols && b.rows === s.rows && b.smaller, `${round}: the big window shows the same, smaller terminal (${b?.cols}×${b?.rows})`);
     const real = await stty(big, `sz${round}`);
     check(real.cols === s.cols && real.rows === s.rows, `${round}: the shell agrees (${real.cols}×${real.rows})`);
-    // The bigger window does not ask for more, and the smaller does not ask again: nothing goes back and forth.
-    const quiet = await Promise.all([sentDuring(big, 3000), sentDuring(small, 3000)]);
-    check(quiet[0] <= 1 && quiet[1] <= 1, `${round}: no resize loop (frames sent in 3 s: ${quiet.join(', ')})`);
+    check(smallResizes() > 0, `${round}: observed the smaller window's initial resize request`);
+    const bigBefore = bigResizes();
+    const smallBefore = smallResizes();
+    await big.waitForTimeout(3000);
+    const bigQuiet = bigResizes() - bigBefore;
+    const smallQuiet = smallResizes() - smallBefore;
+    check(bigQuiet === 0 && smallQuiet === 0, `${round}: no resize loop (resize requests in 3 s: ${bigQuiet}, ${smallQuiet})`);
     // The terminal sits at the top left of the bigger window; nothing scrolls sideways.
     const box = await big.evaluate(() => {
       const t = document.querySelector('.terminal-host'); const sc = document.querySelector('.xterm-screen');
