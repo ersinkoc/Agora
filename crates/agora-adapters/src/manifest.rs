@@ -24,7 +24,8 @@ use serde::Deserialize;
 /// 26: `[hooks] windows_shell = "git_bash"`, a hooks file on Windows whose commands the tool runs in Git Bash (ADR-0118, t-5183).
 /// 27: `[transcript]`, the format of the session file a terminal agent's Chat view is read from (ADR-0168, t-5520).
 /// 28: `[transcript] format = "codex.rollout.v1"`, Codex's rollout files (ADR-0168 step 4, t-5520).
-pub const ENGINE_VERSION: u32 = 28;
+/// 29: `[transcript] format = "wrongstack.jsonl.v1"`, WrongStack's session files (ADR-0168 step 4, t-5520).
+pub const ENGINE_VERSION: u32 = 29;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -796,8 +797,11 @@ pub struct TranscriptSpec {
 }
 
 /// ADR-0168: the session file formats this engine reads, each with the engine that first read it (a manifest naming one needs it).
-pub const TRANSCRIPT_FORMATS: &[(&str, u32)] =
-    &[("claude-code.jsonl.v1", 27), ("codex.rollout.v1", 28)];
+pub const TRANSCRIPT_FORMATS: &[(&str, u32)] = &[
+    ("claude-code.jsonl.v1", 27),
+    ("codex.rollout.v1", 28),
+    ("wrongstack.jsonl.v1", 29),
+];
 
 /// The largest `[paste_fold] over` a manifest may set.
 pub const MAX_PASTE_FOLD_OVER: usize = 1_000_000;
@@ -2337,7 +2341,8 @@ mod launch_tests {
         assert!(at(12, r#"["~/.wrongstack/bin"]"#).is_err());
     }
 
-    /// ADR-0168: `[transcript]` needs a format this engine reads and the engine that first read it (27, Codex's 28), and the
+    /// ADR-0168: `[transcript]` needs a format this engine reads and the engine that first read it (27, Codex's 28, WrongStack's
+    /// 29), and the
     /// `[usage.file]` and `[reply]` it reads by.
     #[test]
     fn a_transcript_section_names_a_known_format_and_needs_the_file_and_the_person() {
@@ -2378,15 +2383,22 @@ mod launch_tests {
             at(27, &format!("{usage}{reply}{codex}")).is_err(),
             "Codex's format needs engine 28"
         );
+        let wrongstack = "[transcript]\nformat = \"wrongstack.jsonl.v1\"\n";
+        assert!(at(29, &format!("{usage}{reply}{wrongstack}")).is_ok());
+        assert!(
+            at(28, &format!("{usage}{reply}{wrongstack}")).is_err(),
+            "WrongStack's format needs engine 29"
+        );
         for bad in [
-            "wrongstack.jsonl.v1",
+            "wrongstack.jsonl.v2",
+            "opencode.v1",
             "claude-code.jsonl.v2",
             "",
             "CLAUDE-CODE.JSONL.V1",
         ] {
             let section = format!("[transcript]\nformat = \"{bad}\"\n");
             assert!(
-                at(28, &format!("{usage}{reply}{section}")).is_err(),
+                at(29, &format!("{usage}{reply}{section}")).is_err(),
                 "{bad}"
             );
         }

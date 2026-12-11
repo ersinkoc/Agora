@@ -156,3 +156,6 @@ its own permissions and never writes it.
 - Step 4a (t-5520 S4a): `codex.rollout.v1` (engine 28). Current Codex runs its commands as JavaScript cells of one `exec` tool, so the
   reader names a cell's one tool and its command or files when the cell gives them as plain text, and otherwise shows the code. It
   never runs a cell. Codex's own context blocks in the person's role are not the person's.
+- Step 4b (t-5520 S4b): `wrongstack.jsonl.v1` (engine 29), the Claude Code reader's message parts with WrongStack's lower-case tool
+  names. Its manifest's `person_origin` (`message.origin = "user_input"`) leaves WrongStack's own notes out of the person's turns,
+  for **Copy last reply** too. A message holding tool results is read for them alone.

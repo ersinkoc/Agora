@@ -1,7 +1,7 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.08.1"
-min_engine = 23
+version = "2026.12.11.1"
+min_engine = 29
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
 install_dirs = ["~/.wrongstack/bin"]
@@ -74,7 +74,9 @@ mode = "delta"
 
 # ADR-0150: Copy last reply. The same session file appends one `message_appended` record per message, `{role, content: [parts]}`
 # (checked on blackview with WrongStack 1.5.x, record keys only): parts of type `text`, `thinking`, `tool_use` and `tool_result`. A
-# tool's output comes back as a `user` message holding only `tool_result` parts, which does not start a new reply.
+# tool's output comes back as a `user` message holding only `tool_result` parts, which does not start a new reply. WrongStack 1.8
+# marks a message in the person's role with `origin`: `user_input` for what the person typed, `runtime` for its own notes (a record
+# without it, from an older version, still counts as the person's).
 [reply]
 select = { path = "type", equals = "message_appended" }
 role = "message.role"
@@ -84,6 +86,11 @@ parts = "message.content"
 text_type = "text"
 text = "text"
 time = "ts"
+person_origin = { path = "message.origin", equals = "user_input" }
+
+# ADR-0168: the Chat view reads the same file: the person's messages, the agent's text, thinking and tool calls, and the results.
+[transcript]
+format = "wrongstack.jsonl.v1"
 
 # Screen rules, from screens captured on WrongStack 1.5.3 (manifests/agents/fixtures/wrongstack/). The input box has a title bar
 # that says `idle` when nothing runs and shows a spinner and a verb with an ellipsis (`⠙ bamboozling…`) while a turn runs; side

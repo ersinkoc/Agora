@@ -17,6 +17,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and rename it into place; a stop or a crash in between leaves the folder (up to every target's program). Nothing lists or serves it
   (`releases::kept` takes only version names), but nothing removes it either, and a sweep at the start of one could remove another's
   that is still running. A sweep of folders older than the longest download (`KEEP_WAIT`) would do.
+- **Copy last reply counts WrongStack's note beside tool results as the person's** (t-5520 S4b, agent-41, 2026-12-11). WrongStack 1.8
+  sometimes puts a note of its own (a text part, with no `origin`) in the same `user` message as tool results, and the `[reply]`
+  rules take any person's-role message with text as a new turn, so the reply copied is cut there. The Chat view reads such a
+  message for its results alone (`wrongstack.jsonl.v1`). A `[reply]` rule that a message holding `tool_result` parts never starts a
+  turn would fix it for every kind (an engine change).
 - **A terminal agent's Conversation offers Load earlier messages at the file's start** (t-5520 S3 e2e, agent-41, 2026-12-11).
   `scripts/e2e-terminal-chat.mjs`'s session file is wholly on screen and the button still shows. A click finds nothing older, then
   the button goes and nothing repeats. The node's first chat snapshot for a transcript could say there is nothing before it when

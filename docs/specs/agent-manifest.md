@@ -63,7 +63,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 28 with `[transcript] format = "codex.rollout.v1"` (ADR-0168, t-5520), 27 with `[transcript]` (ADR-0168, t-5520), 26 with `[hooks] windows_shell = "git_bash"` (t-5183), 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 29 with `[transcript] format = "wrongstack.jsonl.v1"` (ADR-0168, t-5520), 28 with `[transcript] format = "codex.rollout.v1"` (ADR-0168, t-5520), 27 with `[transcript]` (ADR-0168, t-5520), 26 with `[hooks] windows_shell = "git_bash"` (t-5183), 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
@@ -612,13 +612,13 @@ run, so the node can show a terminal agent's conversation in a Chat view, read f
 
 ```toml
 [transcript]
-format = "claude-code.jsonl.v1"   # one of the formats this engine reads ("claude-code.jsonl.v1", "codex.rollout.v1"); any other name refuses the manifest
+format = "claude-code.jsonl.v1"   # one of the formats this engine reads ("claude-code.jsonl.v1", "codex.rollout.v1", "wrongstack.jsonl.v1"); any other name refuses the manifest
 ```
 
 Each format is one parser in the node, chosen by name. No code is written per agent, only per file format, so a new agent that writes
 a known format needs only its manifest. The person's turns are told from the tool's own notices by the kind's `[reply]` rules, so the
-Chat view and **Copy last reply** agree on what the person said. Engine 27 reads `claude-code.jsonl.v1`, and engine 28 also reads
-`codex.rollout.v1`. A later engine that adds a format adds its name, and a manifest naming it needs that engine.
+Chat view and **Copy last reply** agree on what the person said. Engine 27 reads `claude-code.jsonl.v1`, engine 28 also reads
+`codex.rollout.v1`, and engine 29 also reads `wrongstack.jsonl.v1`. A later engine that adds a format adds its name, and a manifest naming it needs that engine.
 
 - `claude-code.jsonl.v1`: the records `[reply] select` names, one message each. The person's are the person's message or tool results
   (`tool_result` parts, each the end of its call); the agent's are `text`, `thinking` and `tool_use` parts.
@@ -627,7 +627,14 @@ Chat view and **Copy last reply** agree on what the person said. Engine 27 reads
   thought. A `function_call` or `custom_tool_call` is a call, and its `*_output` ends it by `call_id`. Current Codex runs commands
   in one `exec` tool, whose input is a JavaScript cell calling `tools.<name>(…)`. A cell that calls one tool is shown as that tool
   (`exec_command` with its command when given as a plain string, `apply_patch` with its files), and a cell of only such commands
-  as `exec` with its commands. Any other cell is shown with its code. Nothing in a cell is run. `AgentKind.transcript` says a node serves the Chat view for a kind.
+  as `exec` with its commands. Any other cell is shown with its code. Nothing in a cell is run.
+- `wrongstack.jsonl.v1`: the records `[reply] select` names (`message_appended`), in Claude Code's shape. A message in the person's
+  role that holds `tool_result` parts gives those results; WrongStack's notes beside them give nothing. Any other is the person's
+  message, by `[reply]`: WrongStack's own notes in the person's role (`origin = "runtime"`) are left out by `person_origin`. The
+  agent's are `text`, `thinking` and `tool_use` parts, its tools named in lower case (`bash`, `read`, `edit`, `grep`). The
+  rewrites of earlier messages (`message_updated`, `messages_replaced`) and the tool and model events give nothing.
+
+`AgentKind.transcript` says a node serves the Chat view for a kind.
 
 ## The tool's own updater (`[update]`, ADR-0166)
 

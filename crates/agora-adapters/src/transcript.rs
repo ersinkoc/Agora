@@ -51,6 +51,8 @@ pub enum Format {
     ClaudeCodeJsonlV1,
     /// Codex's rollout files (`~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl`; keys checked on 0.164 to 0.175, keys only).
     CodexRolloutV1,
+    /// WrongStack's session files (`~/.wrongstack/projects/<project>/sessions/<id>/*.jsonl`; keys checked on 1.8.7, keys only).
+    WrongstackJsonlV1,
 }
 
 impl Format {
@@ -58,6 +60,7 @@ impl Format {
         match name {
             "claude-code.jsonl.v1" => Some(Self::ClaudeCodeJsonlV1),
             "codex.rollout.v1" => Some(Self::CodexRolloutV1),
+            "wrongstack.jsonl.v1" => Some(Self::WrongstackJsonlV1),
             _ => None,
         }
     }
@@ -93,6 +96,7 @@ pub fn read_line(format: Format, line: &str, id: u64, spec: &ReplySpec) -> Vec<P
     let said = match format {
         Format::ClaudeCodeJsonlV1 => claude_code(&record, spec),
         Format::CodexRolloutV1 => codex(&record, spec),
+        Format::WrongstackJsonlV1 => wrongstack(&record, spec),
     };
     said.into_iter()
         .take(MAX_PIECES)
@@ -133,28 +137,40 @@ fn claude_code(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
         if let Some(text) = person_message(record, role, content, spec) {
             return vec![(0, Said::Person(text))];
         }
-        return parts(content)
-            .filter(|(_, p)| p.get("type").and_then(Value::as_str) == Some("tool_result"))
-            .filter_map(|(i, p)| {
-                let call_id = text_of(p, "tool_use_id")?;
-                let failed = p.get("is_error") == Some(&Value::Bool(true));
-                let output = p.get("content").map(result_text).filter(|t| !t.is_empty());
-                let status = if failed { "failed" } else { "completed" };
-                Some((
-                    i,
-                    Said::Agent(ChatItem::Tool(ToolItem {
-                        call_id,
-                        status: status.into(),
-                        output,
-                        ..ToolItem::default()
-                    })),
-                ))
-            })
-            .collect();
+        return tool_results(content);
     }
     if role != spec.agent {
         return Vec::new();
     }
+    agent_blocks(content, tool_kind)
+}
+
+/// A message's `tool_result` parts `{tool_use_id, content (a string or text parts), is_error}`, each the end of its call (`failed`
+/// when `is_error`, `completed` otherwise).
+fn tool_results(content: &Value) -> Vec<(u64, Said)> {
+    parts(content)
+        .filter(|(_, p)| p.get("type").and_then(Value::as_str) == Some("tool_result"))
+        .filter_map(|(i, p)| {
+            let call_id = text_of(p, "tool_use_id")?;
+            let failed = p.get("is_error") == Some(&Value::Bool(true));
+            let output = p.get("content").map(result_text).filter(|t| !t.is_empty());
+            let status = if failed { "failed" } else { "completed" };
+            Some((
+                i,
+                Said::Agent(ChatItem::Tool(ToolItem {
+                    call_id,
+                    status: status.into(),
+                    output,
+                    ..ToolItem::default()
+                })),
+            ))
+        })
+        .collect()
+}
+
+/// An agent's message: a string as one text, or its blocks: `text`, `thinking` (with its text; one holding only a signature gives
+/// nothing) and `tool_use {id, name, input}`, a call that starts `pending`, of the kind `kind` gives its name.
+fn agent_blocks(content: &Value, kind: fn(&str) -> &'static str) -> Vec<(u64, Said)> {
     if let Value::String(text) = content {
         return (!text.trim().is_empty())
             .then(|| (0, Said::Agent(ChatItem::Text(text.clone()))))
@@ -175,7 +191,7 @@ fn claude_code(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
                         .find_map(|k| text_of(input, k));
                     ChatItem::Tool(ToolItem {
                         call_id,
-                        kind: tool_kind(&tool).into(),
+                        kind: kind(&tool).into(),
                         tool: Some(tool),
                         arguments_json: Some(input.to_string()),
                         status: "pending".into(),
@@ -188,6 +204,50 @@ fn claude_code(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
             Some((i, Said::Agent(item)))
         })
         .collect()
+}
+
+/// WrongStack (`wrongstack.jsonl.v1`). Its `message_appended` records (the ones `[reply] select` names) hold one message each, in
+/// Claude's shape:
+/// - the person's role: tool results (`tool_result` parts, each the end of its call), when the message has any; WrongStack's own
+///   notes beside them (text parts) give nothing. Otherwise the person's message ([`person_message`]; the manifest's
+///   `person_origin` leaves out the notes WrongStack writes in the person's role, `origin = "runtime"`);
+/// - the agent's role: `text`, `thinking` and `tool_use` blocks, its tools named in lower case ([`wrongstack_tool_kind`]).
+///
+/// Every other record gives nothing: the tool and model events (WrongStack's own copies), and the rewrites of earlier messages
+/// (`message_updated`, `messages_replaced`), which add WrongStack's notes or compact the history.
+fn wrongstack(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
+    let Some((role, content)) = selected_record(record, spec) else {
+        return Vec::new();
+    };
+    if role == spec.person {
+        let has_results = parts(content)
+            .any(|(_, p)| p.get("type").and_then(Value::as_str) == Some("tool_result"));
+        if has_results {
+            return tool_results(content);
+        }
+        return person_message(record, role, content, spec)
+            .map(|text| vec![(0, Said::Person(text))])
+            .unwrap_or_default();
+    }
+    if role != spec.agent {
+        return Vec::new();
+    }
+    agent_blocks(content, wrongstack_tool_kind)
+}
+
+/// The ACP `ToolKind` word of a WrongStack tool, by its name; a tool not listed (a skill, the board, memory) is `other`.
+fn wrongstack_tool_kind(name: &str) -> &'static str {
+    match name {
+        "bash" | "exec" | "git" => "execute",
+        "read" | "codebase-read-symbol" | "codebase-skeleton" => "read",
+        "edit" | "write" => "edit",
+        "grep" | "glob" | "search" | "codebase-search" | "tool_search" | "memory_search" => {
+            "search"
+        }
+        "fetch" => "fetch",
+        "todo" => "think",
+        _ => "other",
+    }
 }
 
 /// Codex (`codex.rollout.v1`). Each line is `{timestamp, type, payload}`, and only `type = "response_item"` is read, by its
@@ -591,7 +651,11 @@ mod tests {
             Format::named("codex.rollout.v1"),
             Some(Format::CodexRolloutV1)
         );
-        assert_eq!(Format::named("wrongstack.jsonl.v1"), None);
+        assert_eq!(
+            Format::named("wrongstack.jsonl.v1"),
+            Some(Format::WrongstackJsonlV1)
+        );
+        assert_eq!(Format::named("opencode.v1"), None);
         // Every format the manifest takes has its reader here.
         for (name, _) in crate::manifest::TRANSCRIPT_FORMATS {
             assert!(Format::named(name).is_some(), "{name}");
@@ -793,6 +857,33 @@ mod tests {
         let got = render(
             Format::CodexRolloutV1,
             &codex_spec(),
+            &std::fs::read_to_string(dir.join("transcript.jsonl")).unwrap(),
+        );
+        let expected = dir.join("transcript.pieces");
+        if std::env::var_os("AGORA_WRITE_FIXTURES").is_some() && !expected.exists() {
+            std::fs::write(&expected, &got).unwrap();
+        }
+        assert_eq!(got, std::fs::read_to_string(expected).unwrap());
+    }
+
+    /// A synthetic WrongStack session, read whole with the shipped manifest's rules: the person's message (WrongStack's own note in
+    /// the person's role aside, and one from an older version without `origin` kept), thinking (one holding only a signature gives
+    /// nothing), text, calls by their lower-case names with their results (one failed; a note beside results gives nothing), and
+    /// the records that give nothing (tool and model events, `message_updated`, `messages_replaced`). The expected pieces are
+    /// `manifests/agents/fixtures/wrongstack/transcript.pieces` (`AGORA_WRITE_FIXTURES=1` writes it when it is missing).
+    #[test]
+    fn the_synthetic_wrongstack_session_reads_as_its_expected_pieces() {
+        let m = Manifest::parse(include_str!("../../../manifests/agents/wrongstack.toml"))
+            .expect("wrongstack manifest");
+        assert_eq!(
+            m.transcript.expect("wrongstack [transcript]").format,
+            "wrongstack.jsonl.v1"
+        );
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../manifests/agents/fixtures/wrongstack");
+        let got = render(
+            Format::WrongstackJsonlV1,
+            &m.reply.expect("wrongstack [reply]"),
             &std::fs::read_to_string(dir.join("transcript.jsonl")).unwrap(),
         );
         let expected = dir.join("transcript.pieces");
