@@ -14,11 +14,12 @@ export function OsTile({ os }: { os: string }) {
 
 // A machine's name, and its id once beside it when the name does not already say it: two machines may share a host name, and the id
 // (what the hub checked against the certificate) tells them apart wherever one is chosen or forgotten.
-export function MachineName({ m, id, className = '' }: { m: Pick<MachineModel, 'id' | 'name'>; id?: string; className?: string }) {
+export function MachineName({ m, id, className = '' }: { m: Pick<MachineModel, 'id' | 'name' | 'hostname'>; id?: string; className?: string }) {
   return (
-    <span className="flex min-w-0 items-baseline gap-2">
+    <span className="flex min-w-0 items-baseline gap-2" title={m.hostname ? `${visible(m.name)} · ${visible(m.hostname)} · ${visible(m.id)}` : undefined}>
       <strong id={id} className={`truncate ${className}`.trim()}>{visible(m.name)}</strong>
-      {m.id !== m.name && <code dir="ltr" className="truncate text-xs font-normal text-muted">{visible(m.id)}</code>}
+      {/* ADR-0073 Amendment A: a machine the owner named keeps its name alone here; its host name and id lead its facts line below. */}
+      {!m.hostname && m.id !== m.name && <code dir="ltr" className="truncate text-xs font-normal text-muted">{visible(m.id)}</code>}
     </span>
   );
 }
@@ -27,6 +28,10 @@ export function MachineName({ m, id, className = '' }: { m: Pick<MachineModel, '
 // build has no words for as the machine reported it) and when the hub last heard it. Each part isolated, so none reorders another.
 export function MachineFacts({ m, now }: { m: MachineModel; now: number }) {
   const when = t(m.online ? 'network-heard' : 'network-last-seen', { when: ago(m.lastSeenMs, now) });
-  const parts: [string, boolean][] = [[peerText(systemName(m.os)) || '?', false], ...(m.build ? [[m.build, true] as [string, boolean]] : []), [when, false]];
+  // ADR-0073 Amendment A (t-6196): a machine the owner named says its host name and its id here, the id once when it is the host name.
+  const named: [string, boolean][] = m.hostname
+    ? [[m.hostname, false], ...(m.id.toLowerCase() !== m.hostname.toLowerCase() ? [[m.id, true] as [string, boolean]] : [])]
+    : [];
+  const parts: [string, boolean][] = [[peerText(systemName(m.os)) || '?', false], ...named, ...(m.build ? [[m.build, true] as [string, boolean]] : []), [when, false]];
   return <>{parts.map(([p, mono], i) => <span key={i}>{i > 0 && ' · '}<bdi data-fact={i === 0 ? 'os' : undefined} className={mono ? 'font-mono' : undefined}>{mono ? visible(p) : p}</bdi></span>)}</>;
 }

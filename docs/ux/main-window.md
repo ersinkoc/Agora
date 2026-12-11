@@ -283,6 +283,19 @@ With one machine nothing is shown.
 ![An agent's pane bar in its machine's colour](screens/machine-frame-colour-pane-dark.png)
 ![An agent's pane bar in its machine's colour, light](screens/machine-frame-colour-pane-light.png)
 
+**Rename…** (ADR-0073 Amendment A, t-6196): for the owner of the whole Agora, a machine card's **⋯** menu (and an offline card's foot)
+offers **Rename…**: one field with the current name (empty shows the host name, its placeholder), **Save**, **Use the host name**
+for a named machine, and **Cancel**. A name has at most 64 characters, and the hub refuses control or hidden characters. The machine's
+id never changes, so its agents, roles, history and permissions stay with it. A named machine shows its name, then its host name and
+its id: on its card the name stands alone on the title line and the host name and id lead the facts line ("Linux · Laptop · laptop ·
+heard 4 seconds ago", the id once when it is the host name), with all three in the name's tooltip; its agents carry the name. `agora hub machines rename ID "Name"`
+does the same from the hub's machine.
+
+![A named machine's card](screens/machine-renamed-card-dark.png)
+![A named machine's card, light](screens/machine-renamed-card-light.png)
+![Rename a machine](screens/machine-rename-dialog-dark.png)
+![Rename a machine, light](screens/machine-rename-dialog-light.png)
+
 **Project colour** (ADR-0113 amendment, t-571): with two projects or more, each project has a colour too, from the same four, on its
 **folder icon** wherever the project is named: the Agents list's folder rows, its Project headings and an agent's header. The line on
 the pane bar stays the machine's, so each mark means one thing. A project is one colour on every machine and in every worktree. Its

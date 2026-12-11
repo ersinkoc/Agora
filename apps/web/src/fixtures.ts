@@ -118,6 +118,13 @@ function demoStandbyBehind(): boolean {
 }
 
 // Development only (demo window without a hub): enough machines and folders to try the "Start an agent" window.
+/** `?demo-renamed` (screenshots only): the owner named the laptop "Build server" (its host name stays laptop; ADR-0073 Amendment A,
+ * t-6196), and the window offers Rename with a stand-in hub that answers nothing went wrong. */
+export function demoRenamed(): boolean {
+  try { return new URLSearchParams(location.search).has('demo-renamed'); } catch { return false; }
+}
+export const demoRenameMachine = async (): Promise<string | undefined> => undefined;
+
 export const demoMachines = [
   // ADR-0041 Amendment C (t-3922): what each demo machine reports of how it gates typing (the Windows PC is an older one: none).
   { id: 'laptop', name: 'Laptop', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: Date.now() - 4000, typing: { mode: 'asks' as const },

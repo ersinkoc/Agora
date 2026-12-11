@@ -18,6 +18,7 @@ import { contextMenu } from '../layout/ContextMenu';
 import { endedWithError, machineKey, type AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { bytesLabel, diskAlerts, isOld, type MachineModel } from '../net/view';
+import { RenameMachine } from './RenameMachine';
 import { ForgetMachines } from './ForgetMachines';
 import { HelperGrants, type HelperGrant } from './HelperGrants';
 import { Icon } from './Icon';
@@ -37,7 +38,9 @@ import { projectNames } from '../net/chatRooms';
 // everywhere. Nothing here moves on its own: the old diagram's animated links are gone (visual-language.md, "nothing decorative loops").
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
-export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine }: {
+export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename }: {
+  /** ADR-0073 Amendment A (t-6196): the owner's rename of a machine (the hub keeps it); the answer is the error code, or undefined. */
+  rename?: (id: string, name: string) => Promise<string | undefined>;
   /** ADR-0119: the standing grants a machine keeps for other machines' agents, and ending one there. */
   heldGrants?: (machine: string) => Promise<HelperGrant[]>;
   revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>;
@@ -101,6 +104,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   const [adding, setAdding] = useState(false);
   const addPanel = useRef<HTMLElement>(null);
   const [forgetting, setForgetting] = useState<{ list: MachineModel[]; cleanup: boolean } | undefined>();
+  const [renaming, setRenaming] = useState<MachineModel | undefined>();
   const machines = all.filter((m) => !isOld(m, now));
   const old = all.filter((m) => isOld(m, now));
   const live = agents.filter((a) => !a.closed);
@@ -166,6 +170,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
       {machines.map((m) => <li key={m.id}>
         <MachineCard m={m} now={now} focused={focus === m.id} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined}
           onForget={onForget ? () => setForgetting({ list: [m], cleanup: false }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
+          onRename={rename ? () => setRenaming(m) : undefined}
           onCleanUp={workspaces && canCleanWorkspaces(m) ? () => setCleaning(m) : undefined}
           updateTo={offers?.byMachine.get(m.id)?.version} onUpdate={offers?.byMachine.has(m.id) ? () => { const offer = offers.byMachine.get(m.id); if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion }); } : undefined}
           colour={colourIds.length > 1 ? frameColours.get(m.id) : undefined}
@@ -201,6 +206,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
     {starting?.ask.what === 'set' && <StartGrantDialog ask={starting.ask} onClose={() => setStarting(undefined)} onDone={starting.reload} />}
     {starting && starting.ask.what !== 'set' && <StartGrantConfirm ask={starting.ask} onClose={() => setStarting(undefined)} onDone={starting.reload} />}
     {autoTakeover && <AutoTakeoverDialog machines={machines} now={now} off={autoTakeover === 'off'} onClose={() => setAutoTakeover(undefined)} />}
+    {renaming && rename && <RenameMachine m={renaming} onRename={rename} onClose={() => setRenaming(undefined)} />}
     {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget} onClose={() => setForgetting(undefined)} />}
   </div>;
 }
@@ -213,12 +219,15 @@ function Stat({ value, label, needs }: { value: ReactNode; label: string; needs?
 /** What a machine's menus can do; each is offered only where the window has it. */
 export interface MachineActs {
   onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: () => void;
+  /** ADR-0073 Amendment A (t-6196): the owner gives the machine a name of their own. */
+  onRename?: () => void;
   updateTo?: string; onUpdate?: () => void; takeOver?: MenuItem[];
 }
 /** A machine card's ⋯: Copy machine ID, Agent settings, then what the window can do there (clean up, update, take over). */
 export function machineMoreItems(m: MachineModel, a: MachineActs): MenuItem[] {
   return [
     { label: t('machine-copy-id'), run: () => { void writeClipboardText(m.id).catch(() => {}); } },
+    ...(a.onRename ? [{ label: t('machine-rename'), run: a.onRename }] : []),
     { label: t('machine-agent-settings'), run: () => { window.location.hash = '#/device/agents'; } },
     ...(a.onCleanUp ? [{ label: t('machine-clean-up'), run: a.onCleanUp }] : []),
     ...(a.onUpdate && a.updateTo ? [{ label: t('machine-update-menu', { version: a.updateTo }), run: a.onUpdate }] : []),
@@ -233,7 +242,8 @@ export function machineMenuItems(m: MachineModel, a: MachineActs): MenuItem[] {
     ...(a.onNewTerminal ? [{ label: t('machine-new-terminal'), run: () => a.onNewTerminal?.(m.id) }] : []),
   ] : [];
   const more = machineMoreItems(m, a);
-  const rest = m.online ? more : more.slice(0, 1);
+  // An offline machine offers Copy machine ID, and Rename (a name is the hub's to keep, whether the machine is there or not).
+  const rest = m.online ? more : more.slice(0, a.onRename ? 2 : 1);
   return [...own, ...rest.map((x, i) => (i === 0 && own.length > 0 ? { ...x, divider: true } : x))];
 }
 
@@ -241,7 +251,7 @@ export function machineMenuItems(m: MachineModel, a: MachineActs): MenuItem[] {
 export const machineRowMenu = (m: MachineModel, start?: (machine?: string) => void) =>
   contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, { onStart: start ? (id) => start(id) : undefined }));
 
-function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant }: {
+function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant, onRename }: {
   m: MachineModel; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
   /** ADR-0174: each project's name, as all the window's agents give it (closed ones too), for a team this machine keeps newer. */
   keptNames?: ReadonlyMap<string, string>;
@@ -255,6 +265,8 @@ function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onSt
   takeOverItems?: MenuItem[];
   /** ADR-0170 (t-5861 step 4): the owner asks to let agents start agents here, to end that, or to stop what they started. */
   onStartGrant?: (ask: StartGrantAsk, reload: () => void) => void;
+  /** ADR-0073 Amendment A (t-6196): the owner gives the machine a name of their own. */
+  onRename?: () => void;
 }) {
   const nameId = `machine-${m.id}-name`;
   // The meter is this machine's share of the memory Agora uses on all the machines listed: the one total the window knows.
@@ -262,7 +274,7 @@ function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onSt
   const startAccess = useStartGrantAccess();
   const { grants: startGrants, reload: reloadStartGrants } = useMachineStartGrants(m);
   const startMenu = onStartGrant ? startGrantItems(m, startAccess, startGrants, (ask) => onStartGrant(ask, reloadStartGrants)) : [];
-  const acts = { onStart, onNewTerminal, onCleanUp, updateTo, onUpdate, takeOver: [...takeOverMenu, ...startMenu] };
+  const acts = { onStart, onNewTerminal, onCleanUp, updateTo, onUpdate, takeOver: [...takeOverMenu, ...startMenu], onRename };
   // The card's ⋯ menu; its right-click menu (t-3729) adds the card's own buttons before it.
   const more = machineMoreItems(m, acts);
   const menu = contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, acts));
@@ -318,6 +330,7 @@ function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onSt
       {onForget && <div className="machine-card__foot machine-card__foot--away">
         <span className="text-xs text-muted">{t('machine-not-back')}</span>
         <span className="flex-1" />
+        {onRename && <Button size="sm" variant="ghost" onClick={onRename}>{t('machine-rename')}</Button>}
         <Button size="sm" variant="danger-ghost" onClick={onForget}><Icon name="trash" className="size-3.5" />{t('forget-machine-action')}</Button>
       </div>}
     </>}

@@ -2445,6 +2445,17 @@ machine-start-here = Burada bir ajan başlat
 machine-new-terminal = Yeni terminal
 machine-more = { $name } için diğer işlemler
 machine-copy-id = Makine kimliğini kopyala
+machine-rename = Yeniden adlandır…
+rename-machine-title = { $name } makinesini yeniden adlandır
+rename-machine-explain = Bu makineye kendi seçtiğiniz bir ad verin. Kimliği { $id } olarak kalır; ajanları, rolleri, geçmişi ve izinleri onunla kalır. Ana makine adını göstermek için boş bırakın.
+rename-machine-label = Ad
+rename-machine-too-long = Bir ad en fazla { $max } karakter olabilir.
+rename-machine-use-host = Ana makine adını kullan ({ $machine })
+rename-machine-cancel = Vazgeç
+rename-machine-save = Kaydet
+rename-machine-invalid = Bu adda bir adda olamayacak karakterler var. Harf, rakam, boşluk ve noktalama kullanın.
+rename-machine-unknown = Agora'nız bu makineyi artık tanımıyor.
+rename-machine-failed = Ad kaydedilmedi. Yeniden deneyin.
 machine-agent-settings = Ajan ayarları
 machine-away-agents = { $count ->
     [one] Bir ajan çalışıyordu

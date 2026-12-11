@@ -2521,6 +2521,17 @@ machine-start-here = Start an agent here
 machine-new-terminal = New terminal
 machine-more = More for { $name }
 machine-copy-id = Copy machine ID
+machine-rename = Rename…
+rename-machine-title = Rename { $name }
+rename-machine-explain = Give this machine a name of your own. Its id stays { $id }, so its agents, roles, history and permissions stay with it. Leave it empty to show its host name.
+rename-machine-label = Name
+rename-machine-too-long = A name has at most { $max } characters.
+rename-machine-use-host = Use the host name ({ $machine })
+rename-machine-cancel = Cancel
+rename-machine-save = Save
+rename-machine-invalid = That name has characters a name cannot have. Use letters, digits, spaces and punctuation.
+rename-machine-unknown = Your Agora does not know this machine any more.
+rename-machine-failed = The name was not saved. Try again.
 machine-agent-settings = Agent settings
 machine-away-agents = { $count ->
     [one] One agent was running

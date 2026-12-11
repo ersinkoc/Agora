@@ -52,7 +52,7 @@ export function num(x: Num): number {
 // `linkGen`: the generation of the latest `NodeLink { up }` this window saw (ADR-0070); unknown (0) for a node it only knows from the
 // snapshot.
 // `forgotten`: the owner had the hub forget it (ADR-0073); it and what it runs are not shown until it connects again.
-export interface NodeV { hostname: string; os: string; online: boolean; lastEventMs: number; agentsRunning: number; memoryBytes?: number; build?: string; terminalsOpen?: number; linkGen?: number; forgotten?: boolean; binary?: string; machine?: MachineFigures;
+export interface NodeV { hostname: string; displayName?: string; os: string; online: boolean; lastEventMs: number; agentsRunning: number; memoryBytes?: number; build?: string; terminalsOpen?: number; linkGen?: number; forgotten?: boolean; binary?: string; machine?: MachineFigures;
   // ADR-0132: the published capabilities of the node's current link (`task.dispatch`, ...); undefined: not known.
   capabilities?: string[];
   // ADR-0019 Amendment A (t-645): what an update is signed for (the release target it runs, the channel it follows), whether its link
@@ -507,7 +507,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   for (const a of s.agentWorkspaces ?? []) v.agentWorkspaces.set(a.agentId ?? '', a.workspaceId ?? '');
   for (const n of s.nodes ?? []) {
     v.nodes.set(n.nodeId ?? '', {
-      hostname: n.hostname ?? '', os: n.os ?? '', online: !!n.online, lastEventMs: num(n.lastEventMs),
+      hostname: n.hostname ?? '', ...(n.displayName ? { displayName: n.displayName } : {}), os: n.os ?? '', online: !!n.online, lastEventMs: num(n.lastEventMs),
       agentsRunning: n.agentsRunning ?? 0,
       memoryBytes: Number(n.memoryUsedBytes ?? 0), build: n.build ?? '', terminalsOpen: n.terminalsOpen ?? 0,
       // ADR-0069: the node's program, only when its folder is not on that machine's PATH.
@@ -884,11 +884,18 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     }
     // ADR-0073: only the hub writes it, for an offline machine. Its closed agents stay forgotten for good; what still runs there is
     // kept, hidden with the machine, and shown again if it comes back.
+    // ADR-0073 Amendment A (t-6196): the owner's name for a machine; only the hub writes it, empty clears it.
+    case 'nodeRenamed': {
+      if (producer !== 'hub') break;
+      const n = v.nodes.get(e.nodeRenamed.nodeId ?? '');
+      if (n) { if (e.nodeRenamed.displayName) n.displayName = e.nodeRenamed.displayName; else delete n.displayName; }
+      break;
+    }
     case 'nodeForgotten': {
       if (producer !== 'hub') break;
       const id = e.nodeForgotten.nodeId ?? '';
       const n = v.nodes.get(id);
-      if (n) n.forgotten = true;
+      if (n) { n.forgotten = true; delete n.displayName; }
       v.resolved?.delete(id); // #1150: its decisions are not remembered for it, as in the hub's view
       for (const [k, x] of v.early ?? []) if (x.producer === id) v.early?.delete(k); // nor the reports it made before its agents' starts
       for (const [key, a] of [...v.agents]) {
@@ -1464,7 +1471,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...(shownKind ? { kind: shownKind } : {}),
       ...(inside && a.kind ? { hostKind: a.kind } : {}),
       accent: ACCENTS[i] as string,
-      machine: visible(node?.hostname || a.nodeId),
+      machine: visible(node?.displayName || node?.hostname || a.nodeId),
       machineId: a.nodeId,
       workspace: visible(workspace),
       shared: sharing, git: selected ? !!selected.gitRoot : true, projectId: selected?.projectId ?? (wt ? v.checkouts.get(wt.checkoutId)?.projectId : undefined),
@@ -1600,7 +1607,7 @@ export function approvalList(v: View): ApprovalModel[] {
         localId: at < 0 ? id : id.slice(at + 1),
         agentId: a.agentId,
         agentName: names.get(a.agentId) ?? '',
-        machineName: v.nodes.get(at < 0 ? '' : id.slice(0, at))?.hostname ?? '',
+        machineName: (() => { const n = v.nodes.get(at < 0 ? '' : id.slice(0, at)); return n?.displayName || n?.hostname || ''; })(),
         action: a.action,
         detail: a.detail,
         expiresAtMs: a.expiresAtMs,
@@ -1648,7 +1655,7 @@ export function quotaObs(v: View): QuotaObs[] {
   return [...(v.quota?.values() ?? [])].flatMap((m) => [...m.values()]).map((q) => ({ machineId: q.nodeId, tool: q.tool, window: q.window, usedPercent: q.usedPercent, resetsAtMs: q.resetsAtMs, observedAtMs: q.observedAtMs }));
 }
 
-export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; missingProjects?: string[]; typing?: MachineTyping;
+export interface MachineModel { id: string; name: string; /** ADR-0073 Amendment A: its host name, when the owner's name for it differs, and that name. */ hostname?: string; displayName?: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; missingProjects?: string[]; typing?: MachineTyping;
   /** ADR-0174: the shared projects whose team this machine refuses, keeping a newer one (the owner's full window only). */
   keptTeams?: TeamRefusalV[] }
 
@@ -1660,7 +1667,7 @@ function keptTeamsOf(v: View, id: string): { keptTeams?: TeamRefusalV[] } {
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.typing ? { typing: n.typing } : {}), ...keptTeamsOf(v, id) }))
+    .map(([id, n]) => ({ id, name: visible(n.displayName || n.hostname || id), ...(n.displayName ? { displayName: visible(n.displayName) } : {}), ...(n.displayName && n.hostname && n.hostname !== n.displayName ? { hostname: visible(n.hostname) } : {}), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.typing ? { typing: n.typing } : {}), ...keptTeamsOf(v, id) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 
@@ -1702,7 +1709,7 @@ export function projectChoices(v: View): ProjectChoice[] {
   const choices = new Map<string, ProjectChoice>();
   for (const c of [...v.checkouts.values(), ...v.workspaces.values()]) {
     if (v.nodes.get(c.nodeId)?.online) choices.set(`${c.nodeId}/${c.path}`, { node: c.nodeId, projectId: c.projectId, path: c.path,
-      label: visible(`${v.nodes.get(c.nodeId)?.hostname || c.nodeId} · ${lastSegment(c.path) || c.projectId}`) });
+      label: visible(`${v.nodes.get(c.nodeId)?.displayName || v.nodes.get(c.nodeId)?.hostname || c.nodeId} · ${lastSegment(c.path) || c.projectId}`) });
   }
   return [...choices.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
@@ -1889,7 +1896,7 @@ function anchoredContext(v: View, projectId: string, anchor: agora.v1.TaskAnchor
     conversation: !!agent && !agent.hidden && !v.forgottenAgents?.has(agentId) && conversationId?.length === 16,
     anchor: {
       node: nodeId,
-      machine: node?.hostname || nodeId,
+      machine: node?.displayName || node?.hostname || nodeId,
       ...(path && id.startsWith(`${nodeId}/`) ? { workspaceRef: { node: nodeId, id: id.slice(nodeId.length + 1), directory: !!workspace } } : {}),
       head: anchor.context?.head ?? '',
       ...(conversationId?.length === 16 ? { conversationId } : {}),
