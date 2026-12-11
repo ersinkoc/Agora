@@ -1,5 +1,5 @@
 # 0157. A person's project list is kept on the hub, the same on each of their devices
-Status: Accepted
+Status: Accepted; Amendment B Accepted 2026-12-11 with its schema (the maintainer: "ikisi de evet")
 Date: 2026-12-05
 
 Accepted 2026-12-05 by the maintainer, option (a) and the flow of the proposal as designed, through the lead agent-191: "Evet, a".
@@ -134,10 +134,10 @@ with no word, and the person may not run `agora doctor`.
 - **Nothing in the window; `agora doctor` only.** This is the state since c330942d4. The person who works only in the window is not
   told why a project is gone.
 
-## Amendment B (Proposed, 2026-12-11): the owner forgets a known folder of a machine
+## Amendment B (Accepted, 2026-12-11): the owner forgets a known folder of a machine
 
-Status of this amendment: **Proposed** (agent-226 for t-6195, GitHub issue #1269; recommended by agent-224). Nothing in it is built
-before the maintainer's answer, because it changes the schema.
+Status of this amendment: **Accepted** 2026-12-11 with its schema, option (a), by the maintainer ("ikisi de evet", relayed by
+agent-224). Proposed the same day by agent-226 for t-6195, GitHub issue #1269.
 
 ### Context
 
