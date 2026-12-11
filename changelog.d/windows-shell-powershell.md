@@ -1,1 +1,0 @@
-- The built-in Shell on Windows opens PowerShell 7 when available, with Windows PowerShell and Command Prompt as fallbacks. Confined Shells keep Command Prompt.

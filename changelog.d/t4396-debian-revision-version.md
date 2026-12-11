@@ -1,1 +1,0 @@
-- `agora update` no longer calls the installed desktop app older just because its `.deb` version carries a package revision, such as `0.3.61-1` (t-4396).

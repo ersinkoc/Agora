@@ -1,1 +1,0 @@
-- Answering an approval request from an untrusted browser now shows the trust instructions, `agora node trust --from-hub` command, and browser fingerprint directly on that request while keeping it answerable after trust. (#1276)

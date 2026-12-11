@@ -1,1 +1,0 @@
-- When your Agora cannot keep an update from a machine because it already holds a different one with that number, the machine now says so in `agora status` and `agora doctor` and waits before it tries again, instead of reconnecting and failing over and over.

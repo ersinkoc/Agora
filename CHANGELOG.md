@@ -6,6 +6,103 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.68
+
+- Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.67 keeps working with it.
+- The hub's store stays at version 28: going back to 0.3.67 needs no backup.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with
+  `install.sh --desktop` / `install.ps1 -Desktop`.
+- Machines can update everything from the window in one go: when your Agora runs under `agora supervise hub` and a newer release is
+  known, **Update everything** downloads it to your Agora, updates the machine your Agora runs on, restarts your Agora into it (the
+  window reconnects by itself, and a release that does not start is put back within a minute), then updates the other machines one at
+  a time. (ADR-0019 Amendment C, t-5509)
+- A machine card's ⋯ menu has Rename… for the owner: give a machine a name of your own, shown first with its host name and id beside
+  it; its id, agents, roles and permissions stay as they are (ADR-0073 Amendment A, #1274, t-6196).
+- 3D Office: agents now animate their limbs while walking and working on the campus and multi-machine project views, not only inside a zoomed-in floor (t-6312).
+- "Update" no longer breaks an agent installed with npm 12 or newer. npm 12 skips a package's install scripts unless its allow-scripts
+  setting names the package, which left Claude Code unable to start. The machine now refuses that update and says why. The window
+  gives the command that allows the package for good, keeping what npm already allows, and one that updates it once by hand. After any
+  update, an agent that no longer starts is reported that way, never as updated (ADR-0166, t-6307).
+- The owner can forget a known folder that was moved or deleted: its row in Start an agent and Add a project has an ×
+  (**Forget**) at its end, and the hub stops listing it in every window until its machine reports it again (ADR-0157 Amendment B,
+  #1269, t-6195).
+- Set up a flow's steps can be changed in place: choose a step to change its fields and where each of its ways goes, move it with Alt+↑ /
+  Alt+↓ or by dragging its grip, drag a way's end onto another step, add a step after it or remove it. The ways that skip ahead or loop
+  back are drawn beside the list. Every change is written back as the flow's text and read again as the machine reads it, so one it
+  would refuse is undone with the reason (ADR-0169, t-6175).
+- "Update agents on this machine" now shows in Settings → Agents: the hub never passed on that a machine runs agents' own updaters, so
+  no window offered it. A machine that offers many features also keeps offering tasks, prompts at start and workspace clean-up: the
+  window kept only its first 16 words (ADR-0166, t-5518).
+- `agora hub folders` lists the known folders of each machine, and `agora hub folders forget --machine ID PATH` forgets one that
+  was moved or deleted, after a yes (ADR-0157 Amendment B, t-6195).
+- On a Linux machine whose local service runs the root-owned copy of Agora, an update now tells the owner's window what is left: the
+  machine's card says "One step left on <machine>: run this as administrator" with the exact install to copy, and Machines lists it,
+  until the machine runs the new version. The window only shows the command, and only when it is that one install (ADR-0151 Amendment A).
+- When a project's leader gives a task under your permission and the work is accepted, Team chat tells you ("A task your leader
+  gave"), and the task's history names the leader who gave it (ADR-0130, decision 13).
+- The owner can give a machine a name of their own without changing its id: `agora hub machines rename ID "Name"` (`""` shows the
+  host name again), and `agora hub machines` prints the name beside the id. The window's Rename comes next (ADR-0073 Amendment A,
+  #1274, t-6196).
+- A machine whose GitHub CLI is logged in can show a project's open pull requests, issues and checks with no GitHub App: run
+  `agora node github connect` in the project's folder there (`disconnect` removes it). It reads only, never writes, and keeps no token;
+  `github.gh_read = off` in the machine's policy file turns it off, and `agora doctor` lists each such connection (ADR-0172, t-6009).
+- "Let agents start agents…" now shows on a machine's card: the hub never passed on that a machine keeps start grants, so the window
+  never offered it (ADR-0170, t-6280).
+- A helper's start prompt now reaches Codex 0.176 when Codex folds it into `[Pasted Content N chars]` (Enter is sent again if it
+  stays), is never typed into Codex's update menu, and waits while agy 1.5.29 shows its first-run screens. A prompt refused then says
+  the agent waits for you on its first-run or update screen instead of "still starting" (#1277).
+- A shared folder that keeps changed files no agent holds, or commits not pushed, past its machine's limit now says so beside its
+  changed files, in the pane's header and in the rail's Changes list ("3 files uncommitted for 3 hr · 1 commit not pushed") (ADR-0173, t-5974).
+- When your Agora cannot keep an update from a machine because it already holds a different one with that number, the machine now says so in `agora status` and `agora doctor` and waits before it tries again, instead of reconnecting and failing over and over.
+- Start an agent no longer fills in a known folder that was moved or deleted on its machine: the folder is listed last as **Not found**,
+  and Browse on a path that is gone opens the nearest folder above it and says so (#1269, t-6195).
+- A one-machine project with Review off whose team is on its machine's board now shows one board instead of that board beside an empty copy.
+- Answering an approval request from an untrusted browser now shows the trust instructions, `agora node trust --from-hub` command, and browser fingerprint directly on that request while keeping it answerable after trust. (#1276)
+- A model id that several providers sell at different prices is now priced by the agent's own provider (from its kind), so its usage
+  shows a cost instead of none (ADR-0033, t-6184).
+- On Linux, closing a held agent terminal ends the background jobs in its session. Jobs launched in a person's Shell keep their existing behavior.
+- The built-in Shell on Windows opens PowerShell 7 when available, with Windows PowerShell and Command Prompt as fallbacks. Confined Shells keep Command Prompt.
+- The owner can set up a flow on a machine's own board from the window (the board's Flow tab), and stop it there. The machine takes the
+  next task, gives it to the agent bound to each step, runs the flow's checks in that agent's folder, and shows each card's place in the
+  flow, with the last note and the check's output folded on the card. A machine joins in only as its `flow` policy line allows (`give`
+  or `give_and_check`; `off` by default). Flows on a project the hub shares come later (ADR-0169, t-6003).
+- On a project shared across machines, your Agora tells the project's running leader (else the agents working in that folder) when a
+  shared folder on any machine holds changed files no lease covers, or unpushed commits, past the machine's threshold: once, then at
+  most once per threshold while it still holds (ADR-0173, t-5974).
+- Changes can show the files in each workspace and their added and removed line counts. Counts from Git remain visible even when the diff text is cut.
+- "Stop the agents started by agents" also stops an agent a project's start grant started when its machine restarted after the agent
+  that asked for it was removed or ran on another machine (t-6180).
+- A standby that takes a long snapshot from your hub now pings it every 30 s, so with automatic takeover on, your hub no longer
+  pauses while that machine is still connected (ADR-0086 Amendment E, t-6179).
+- An agent whose start overlapped another view of the machine's agents no longer loses what its launch recorded: its confinement level
+  (every flow check of it was refused) and its account (that account could be removed while the agent used it) (t-6088, t-6003).
+- On a narrow window, the `agora team reset-kept` command of a machine that keeps a newer team stays on one line and scrolls
+  sideways in its box, so it reads as it is typed (ADR-0174).
+- A failed clone from a bracketed IPv6 SSH-style address says which host could not sign in, instead of naming only its opening bracket (ADR-0171, t-5890).
+- Clone a repository from an IPv6 host in an scp-like address such as `git@[::1]:owner/repo`, not only from a URL (t-5890).
+- A clone address whose repository path contains a colon now suggests that whole last path part as its folder name, instead of only what follows the colon (ADR-0171, t-5890).
+- A clone address with brackets around something that is not an IPv6 host is now refused with a stable address error instead of being passed to Git (ADR-0171, t-5890).
+- A machine looks every 5 minutes at each folder two or more agents share, for changed files no lease covers and commits not
+  pushed, kept past 2 hours. A one-machine project's running leader (else the agents in that folder) gets a notice in its inbox.
+  `workspace.held_after = 2h` (30m to 24h) in the node's policy sets the time, and `workspace.held_notice = off` turns it off
+  (ADR-0173, t-5974).
+- In the Agents list, each group now stands out from the list on every theme, its name in a heavier weight, and its agents and shells
+  each sit on their own tile so they can be counted at a glance. The agent in front is filled with a clearer accent tint, and its
+  group's band is tinted too. Agent icons there are round chips in the agent's colour, and a group's corners no longer let the list
+  show through.
+- A standby machine sees at once that the hub folder it was refused for is empty again. Before, on Windows, it could keep refusing a
+  takeover until another of its files changed (t-6190).
+- A machine now shows its current host name beside its id, the hub's own machine included: a service started without `HOSTNAME`
+  in its environment said only the id it got at its first start, so a host renamed since kept its old name in the window (#1274,
+  t-6196).
+- A terminal program's clipboard offer and an agent's Copy last reply, once copied, show in the Clipboard tab under that terminal's or agent's name instead of as copied from the window.
+- The right sidebar has a Clipboard tab (a page of More on a phone). It lists what you copied in this window, newest first, with where it came from. One click pastes an item into the terminal or agent draft you used last, and its menu offers your other open ones. A copy that looks like a secret is masked until you hover it. The list stays in this window's memory, and locking or signing out clears it. With the shared clipboard set up, your copies also go to your other devices (turn off "Send my copies to my other devices" to stop it; secret-looking copies go only when you press Send), and theirs show under "From your other devices". Usage's side panel key is now Alt+Shift+6.
+- `agora update` now reads the version from a Tauri-named Linux AppImage whose name starts with `agora-desktop_`, so it can say when the installed app is older instead of giving the generic note (t-4396).
+- `agora update` no longer calls the installed desktop app older just because its `.deb` version carries a package revision, such as `0.3.61-1` (t-4396).
+- A shared skill whose `SKILL.md` header has a colon without the space that makes `name` or `description` a YAML key is not given to agents, so a malformed header cannot be read as permission to ask for more (t-5148).
+- A project named with an older case spelling still offers the channels its agents wrote to, rather than treating it as a different project (ADR-0115, t-5512).
+- A copied SSH-style Git address with a token in its query no longer makes that token part of the project's identity (G008, t-575).
+
 ## 0.3.67
 
 - Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.66 keeps working with it.

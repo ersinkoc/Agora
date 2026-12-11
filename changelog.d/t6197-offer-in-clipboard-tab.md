@@ -1,1 +1,0 @@
-- A terminal program's clipboard offer and an agent's Copy last reply, once copied, show in the Clipboard tab under that terminal's or agent's name instead of as copied from the window.

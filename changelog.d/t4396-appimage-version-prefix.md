@@ -1,1 +1,0 @@
-- `agora update` now reads the version from a Tauri-named Linux AppImage whose name starts with `agora-desktop_`, so it can say when the installed app is older instead of giving the generic note (t-4396).

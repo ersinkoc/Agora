@@ -1,1 +1,0 @@
-- A clone address with brackets around something that is not an IPv6 host is now refused with a stable address error instead of being passed to Git (ADR-0171, t-5890).

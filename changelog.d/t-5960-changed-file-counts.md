@@ -1,1 +1,0 @@
-- Changes can show the files in each workspace and their added and removed line counts. Counts from Git remain visible even when the diff text is cut.

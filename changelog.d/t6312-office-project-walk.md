@@ -1,1 +1,0 @@
-- 3D Office: agents now animate their limbs while walking and working on the campus and multi-machine project views, not only inside a zoomed-in floor (t-6312).
