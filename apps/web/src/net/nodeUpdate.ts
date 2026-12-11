@@ -157,6 +157,10 @@ export interface UpdateActions {
   releases: () => Promise<{ releases: agora.v1.IReleaseEntry[]; hubVersion: string }>;
   /** Signs this device's decision for `offer` on `node` and sends it; rejects with the refusal's code. */
   update: (node: string, offer: UpdateOffer) => Promise<void>;
+  /** ADR-0019 Amendment C, C3c: only from a hub that offers `hub.restart.v1` to this window. Your Agora downloads and keeps `version`
+   *  (rejects with the refusal's code); and restarts into the newer release it keeps, answering the version it restarts into. */
+  keep?: (version: string) => Promise<void>;
+  restartHub?: () => Promise<string>;
 }
 
 /** Whether a machine can be offered an update: online, offering `node.update.v1`, and naming its release target, channel and version. */

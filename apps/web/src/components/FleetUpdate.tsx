@@ -14,7 +14,8 @@ import { updateFailureText } from './MachineUpdate';
 // first failure or put-back stops the rest and says where. "Stop after this machine" never stops a machine mid-update. The hub's own
 // machine goes last (`hubMachine`); while the window cannot tell which machine that is, the dialog says what an update does there.
 // The machines and offers are frozen when the dialog opens; each machine is checked against its live self again before it is asked.
-export function FleetUpdate({ machines, entries, hubVersion, hubMachine, actions, onClose }: {
+// `autoStart` (ADR-0019 Amendment C, C3c): the rest of "Update everything", already confirmed there, starts at once with every machine.
+export function FleetUpdate({ machines, entries, hubVersion, hubMachine, actions, onClose, autoStart = false }: {
   /** The live machines (their progress and versions as they come). */
   machines: readonly MachineModel[];
   /** The machines and their offers as they were when the dialog opened. */
@@ -24,6 +25,7 @@ export function FleetUpdate({ machines, entries, hubVersion, hubMachine, actions
   hubMachine?: string;
   actions: UpdateActions;
   onClose: () => void;
+  autoStart?: boolean;
 }) {
   const [steps, setSteps] = useState<FleetStep[]>(() => fleetOrder(entries, hubMachine).map((e) => ({ ...e, state: 'waiting' })));
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(entries.map((e) => e.machine.id)));
@@ -102,6 +104,8 @@ export function FleetUpdate({ machines, entries, hubVersion, hubMachine, actions
     setPhase('running');
     void run(0);
   };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (autoStart) start(); }, []);
   const stop = () => { stoppingRef.current = true; setStopping(true); };
   const toggle = (id: string) => setChosen((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
@@ -170,7 +174,7 @@ export function FleetUpdate({ machines, entries, hubVersion, hubMachine, actions
             })}
           </ol>
           <p className="m-0">{t('machine-update-restarts')}</p>
-          {!hubKnown && <p className="muted m-0">{t('fleet-update-agora-note')}</p>}
+          {!hubMachine && <p className="muted m-0">{t('fleet-update-agora-note')}</p>}
           {summary && <p role="status" className={failedAt ? 'm-0 text-danger' : 'm-0'}>{summary}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             {phase === 'choose' && <>

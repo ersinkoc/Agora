@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
-# Builds what scripts/e2e-node-update.mjs needs (t-645 step 5): this checkout's `agora` and `agora-fake-agent` (the version the nodes
-# start on), the web assets, and the same code stamped two patch versions higher (the good release, and the hub that keeps it), from a
-# plain clone of HEAD in a temporary folder with a target folder of its own, both removed afterwards except the built program.
+# Builds what scripts/e2e-node-update.mjs (t-645 step 5) and scripts/e2e-update-everything.mjs (t-5509 C3d) need: this checkout's
+# `agora` and `agora-fake-agent` (the version the nodes start on), the web assets, and the same code stamped two patch versions higher
+# (the good release, and the hub that keeps it), from a plain clone of HEAD in a temporary folder with a target folder of its own, both
+# removed afterwards except the built program.
 # Prints the line to run the rehearsal with. Run from the repository root (Git Bash on Windows):
 #   scripts/e2e-node-update-build.sh [<where to put the newer program>]
 set -eu
@@ -26,6 +27,9 @@ git clone --quiet --no-hardlinks "$root" "$work/src"
 awk -v cur="version = \"$current\"" -v new="version = \"$newer\"" '!done && $0 == cur { print new; done = 1; next } { print }' \
   "$work/src/Cargo.toml" > "$work/Cargo.toml"
 mv "$work/Cargo.toml" "$work/src/Cargo.toml"
+# The web build too (`apps/web/dist` is not committed), so the newer program serves the same window as this one when a hub runs it
+# without `--web` (scripts/e2e-update-everything.mjs).
+cp -R apps/web/dist "$work/src/apps/web/dist"
 (cd "$work/src" && CARGO_TARGET_DIR="$work/target" cargo build -p agora --bin agora)
 cp "$work/target/debug/agora$ext" "$out/agora-$newer$ext"
 # A release's program is at most 200 MiB (release::MAX_PROGRAM_BYTES), which a debug build's symbols pass on Linux; the release workflow

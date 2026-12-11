@@ -104,7 +104,10 @@ the same entries when you search from elsewhere in the window.
     a download already running, the release site out of reach, the release not passing its checks).
   - **"Agora X is ready on your Agora."** for a kept release newer than the hub, with the next step: no machine is offered a release
     newer than your Agora (decision 9), so it says to run `agora update` on the machine your Agora runs on first (named when known).
-    C3's one Update everything replaces this step.
+    In Machines, a hub that can restart into the update (ADR-0019 Amendment C, C3c) shows **Update everything** there instead of
+    this step and of Get it: one dialog that says the steps in order (download it to your Agora, its machine, your Agora's restart,
+    then the other machines one at a time), Cancel focused, each step's state as it goes, and the first failure says why and stops. Screens:
+    `screens/everything-{line,ready,available,running}-{dark,light}.png` (`?demo-update&demo-everything`).
   - The same line in Machines' notice area, and a toast once per available version on this device, never over Machines or this
     section, which show the line themselves (**Open** goes here; **Later** keeps it closed for that version on this device). `?demo-release=available|ready|keeping|off|none` shows each for screenshots.
 - **Advanced:** diagnostics (`agora doctor` download), backups, telemetry opt-in. In the web window today it also has the **Settings

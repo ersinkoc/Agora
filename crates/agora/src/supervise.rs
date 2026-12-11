@@ -89,6 +89,9 @@ pub(crate) enum Event {
     /// The node of release `version` did not start in time: the previous program was put back and starts; the release is recorded as
     /// failed and never applied again.
     PutBack { version: String },
+    /// ADR-0019 Amendment C, C3 (Q4): the hub's supervisor ended the node of release `version` because that release went back with
+    /// the hub; the program now on disk starts at once.
+    WentBack { version: String },
 }
 
 /// How long the node of a new release has to say it started ([`agora_node::updates::VERSION_FILE`]) before the previous program is
@@ -114,6 +117,34 @@ pub(crate) trait Updater {
     fn unchecked(&mut self) -> Option<String> {
         None
     }
+    /// The child `pid` ended: the release it ran when the hub's supervisor ended it because that release went back with the hub (Q4),
+    /// to start the program now on disk at once; `None` for any other end.
+    fn went_back(&mut self, _pid: u32) -> Option<String> {
+        None
+    }
+}
+
+/// ADR-0019 Amendment C, C3 (Q4): the home's node that the hub's supervisor ends because its release went back with the hub,
+/// `run/node.back` ("<version> <pid>"), written just before it is ended. Its own supervisor reads it when that child ends and starts the
+/// program now on disk at once: the node ends soon after its start, which the restart rule would take for a refusal and leave it
+/// stopped, and it is no crash either.
+const NODE_BACK_FILE: &str = "node.back";
+
+fn write_node_back(run: &Path, version: &str, pid: u32) -> std::io::Result<()> {
+    agora_platform::write_private(
+        &run.join(NODE_BACK_FILE),
+        format!("{version} {pid}\n").as_bytes(),
+    )
+}
+
+/// The release named for child `pid`, the file taken in any case (one naming another child is stale).
+fn take_node_back(run: &Path, pid: u32) -> Option<String> {
+    let path = run.join(NODE_BACK_FILE);
+    let text = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let mut w = text.split_whitespace();
+    let version = w.next()?.to_string();
+    (w.next()?.parse::<u32>().ok()? == pid).then_some(version)
 }
 
 /// No updates (a standby; the tests of the restart rule).
@@ -225,14 +256,18 @@ impl Updater for NodeUpdater {
         self.handoff = Some(h);
         Some(version)
     }
+
+    fn went_back(&mut self, pid: u32) -> Option<String> {
+        take_node_back(&self.run, pid)
+    }
 }
 
 /// ADR-0019 Amendment C, C3 (t-5509): a hub's restart into its machine's new release, on its owner's `HubRestart`. The hub hands over
 /// with the update code and `run/hub.update`; it is started again at once and has [`UPDATE_START_WAIT`] to write `run/hub.version`, or
 /// its previous program is put back (`update.hub_put_back`, which its window reads from the version the hub comes back with). The
 /// home's node goes back with it (Q4): the release is recorded as failed in that node's data folder, so it is never applied there again,
-/// and a node that runs it is ended, so its own supervisor starts the program now on disk (after its restart wait; its clean stop keeps
-/// the agents).
+/// and a node that runs it is ended, so its own supervisor starts the program now on disk at once (`run/node.back` names it; its clean
+/// stop keeps the agents).
 pub(crate) struct HubUpdater {
     program: PathBuf,
     run: PathBuf,
@@ -241,7 +276,14 @@ pub(crate) struct HubUpdater {
     handoff: Option<crate::hubrestart::Handoff>,
     /// Ends the home's node, `pid` as its `run/node.version` names it (only while it is that supervised node).
     end_node: Box<dyn FnMut(u32)>,
+    /// How long that node has run (since it wrote `run/node.version`) before it is ended: [`NODE_BACK_SETTLE`].
+    settle: Duration,
 }
+
+/// A node supervisor of a release before `run/node.back` (it runs on until the machine's supervisors start again) takes an end within
+/// its rule's refusal time of the start for a refusal, and leaves the node stopped; a later end is a crash, which it starts again
+/// after its wait. So the home's node is ended only once it has run longer than that refusal time.
+const NODE_BACK_SETTLE: Duration = Duration::from_secs(11);
 
 impl HubUpdater {
     pub(crate) fn new(program: PathBuf, home: &Path) -> Self {
@@ -259,6 +301,7 @@ impl HubUpdater {
                     }
                 }
             }),
+            settle: NODE_BACK_SETTLE,
         }
     }
 
@@ -272,6 +315,16 @@ impl HubUpdater {
         let _ = agora_node::updates::record_failed(&self.node_data, &h.version, &h.sha256);
         if let Some((version, pid)) = agora_node::updates::read_started(&self.run) {
             if version == h.version {
+                // Best effort: without it, that node's supervisor takes the end for a crash (or a refusal: below).
+                let _ = write_node_back(&self.run, &h.version, pid);
+                let up = std::fs::metadata(self.run.join(agora_node::updates::VERSION_FILE))
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|at| at.elapsed().ok())
+                    .unwrap_or(self.settle);
+                if let Some(wait) = self.settle.checked_sub(up) {
+                    std::thread::sleep(wait);
+                }
                 (self.end_node)(pid);
             }
         }
@@ -427,6 +480,12 @@ pub(crate) fn run(
                 version: version.clone(),
             });
             updating = Some(version);
+            continue;
+        }
+        // ADR-0019 Amendment C, C3 (Q4): ended by the hub's supervisor because its release went back with the hub: the program now on
+        // disk starts at once (no wait, no restart counted, and not taken for a refusal although it ended soon after its start).
+        if let Some(version) = updater.went_back(b.child.id()) {
+            note(&Event::WentBack { version });
             continue;
         }
         let now = ms(Instant::now());
@@ -663,6 +722,10 @@ fn text(say: &Say, role: Role, rule: &RestartRule, e: &Event) -> String {
         ),
         Event::PutBack { version } => say.text(
             key!("supervise-put-back"),
+            &[("role", r), ("version", version.clone().into())],
+        ),
+        Event::WentBack { version } => say.text(
+            key!("supervise-went-back"),
             &[("role", r), ("version", version.clone().into())],
         ),
     }
@@ -1113,6 +1176,8 @@ mod tests {
         handed: bool,
         put_back: usize,
         done: usize,
+        /// The release the first ended child ran when the hub's supervisor ended it (Q4), once.
+        back: Option<String>,
     }
 
     impl Updater for Scripted {
@@ -1130,6 +1195,9 @@ mod tests {
         }
         fn done(&mut self) {
             self.done += 1;
+        }
+        fn went_back(&mut self, _: u32) -> Option<String> {
+            self.back.take()
         }
     }
 
@@ -1163,6 +1231,7 @@ mod tests {
             handed: false,
             put_back: 0,
             done: 0,
+            back: None,
         };
         let (starts, events) =
             supervise_plan(&[(100, agora_node::updates::EXIT_UPDATE), (300, 0)], &mut u);
@@ -1182,6 +1251,41 @@ mod tests {
         assert_eq!((u.done, u.put_back), (1, 0));
     }
 
+    /// ADR-0019 Amendment C, C3 (Q4): a node the hub's supervisor ended because its release went back with the hub starts again at
+    /// once, although it ended soon after its start (which the rule alone takes for a refusal) and not cleanly.
+    #[test]
+    fn a_node_ended_because_its_release_went_back_starts_again_at_once() {
+        let mut u = Scripted {
+            starts_up: true,
+            handed: false,
+            put_back: 0,
+            done: 0,
+            back: Some("0.3.70".into()),
+        };
+        let (starts, events) = supervise_plan(&[(100, 1), (300, 0)], &mut u);
+        assert_eq!(starts, 2);
+        assert_eq!(
+            events,
+            [
+                Event::WentBack {
+                    version: "0.3.70".into()
+                },
+                Event::Stopped
+            ]
+        );
+        // The control: the same end with nothing named is a refusal, and the node stays stopped.
+        let mut u = Scripted {
+            starts_up: true,
+            handed: false,
+            put_back: 0,
+            done: 0,
+            back: None,
+        };
+        let (starts, events) = supervise_plan(&[(100, 1), (300, 0)], &mut u);
+        assert_eq!(starts, 1);
+        assert!(matches!(events[..], [Event::Refused { .. }]), "{events:?}");
+    }
+
     /// The node of the new release never says it is up: it is ended, the previous program put back and started at once.
     #[test]
     fn an_update_that_does_not_start_is_put_back() {
@@ -1190,6 +1294,7 @@ mod tests {
             handed: false,
             put_back: 0,
             done: 0,
+            back: None,
         };
         let (starts, events) = supervise_plan(
             &[
@@ -1301,6 +1406,7 @@ mod tests {
         let mut u = HubUpdater::new(program.clone(), &dir);
         let e = Arc::clone(&ended);
         u.end_node = Box::new(move |pid| e.lock().unwrap().push(pid));
+        u.settle = Duration::from_millis(600);
         let restart = End {
             code: EXIT_UPDATE,
             signal: 0,
@@ -1335,15 +1441,34 @@ mod tests {
         assert_eq!(std::fs::read(&program).unwrap(), b"old");
         assert!(failed_before(&data, "0.3.70", &sha));
         assert!(ended.lock().unwrap().is_empty());
+        assert!(!run_dir.join(NODE_BACK_FILE).exists());
         // Put back while the home's node runs the release: that node is ended, so its supervisor starts the program put back.
         std::fs::write(&program, b"new").unwrap();
         std::fs::write(beside(&program, ".previous"), b"old").unwrap();
         handoff.write(&run_dir).unwrap();
         assert_eq!(u.handed_over(restart), Some("0.3.70".into()));
+        // Timed from before that node says it started (the file's time is when it ran from; its clock is coarse).
+        let at = Instant::now();
         agora_node::updates::write_started(&run_dir, "0.3.70", 42).unwrap();
         u.put_back().unwrap();
         assert_eq!(std::fs::read(&program).unwrap(), b"old");
         assert_eq!(*ended.lock().unwrap(), vec![42]);
+        // Only once it has run longer than a node supervisor's refusal time (here 600 ms), as an older one reads no `node.back`.
+        assert!(
+            at.elapsed() >= Duration::from_millis(500),
+            "{:?}",
+            at.elapsed()
+        );
+        // ...and names it to that node's supervisor, which starts it again at once: only for that child, and only once.
+        let mut node = NodeUpdater::new(program.clone(), run_dir.clone());
+        assert_eq!(node.went_back(42), Some("0.3.70".into()));
+        assert_eq!(node.went_back(42), None);
+        write_node_back(&run_dir, "0.3.70", 42).unwrap();
+        assert_eq!(node.went_back(43), None);
+        assert!(
+            !run_dir.join(NODE_BACK_FILE).exists(),
+            "a stale name is taken too"
+        );
         // Nothing handed over: a put-back does nothing.
         u.put_back().unwrap();
         assert_eq!(ended.lock().unwrap().len(), 1);

@@ -8,6 +8,9 @@ import type { MachineModel } from './net/view';
 export const demoUpdate = () => { try { return new URLSearchParams(location.search).has('demo-update'); } catch { return false; } };
 /** ADR-0019 Amendment C, C0 (t-5509): `?demo-update=none`, a hub that keeps no release (Machines says so, and offers nothing). */
 const demoNoneKept = () => { try { return new URLSearchParams(location.search).get('demo-update') === 'none'; } catch { return false; } };
+/** ADR-0019 Amendment C, C3c (t-5509), with `?demo-release=ready|available` as well: `?demo-everything`, a hub that can restart into
+ *  0.3.51 and runs on the first machine, so Machines offers "Update everything" (the machines run 0.3.50; nothing comes back updated). */
+export const demoEverything = () => { try { return new URLSearchParams(location.search).has('demo-everything'); } catch { return false; } };
 /** t-601, with `?demo-lan` as well: one more Mac, out of reach for two and a half minutes since its update said `restarting`. */
 const demoLan = () => { try { return new URLSearchParams(location.search).has('demo-lan'); } catch { return false; } };
 
@@ -20,8 +23,9 @@ export function withDemoUpdates(ms: readonly MachineModel[]): MachineModel[] {
   return ms.map((m) => {
     if (!m.online || !TARGETS[m.os]) return m;
     const auto = i === 0 ? { updateAuto: 'stable' } : i === 1 ? { updateAuto: 'stable', updateAutoOff: 'supervisor' } : {};
+    const everything = demoEverything() ? { build: '0.3.50', ...(i === 0 ? { hubLocal: true } : {}) } : {};
     i += 1;
-    return { ...m, build: '0.3.49', takesUpdates: true, releaseTarget: TARGETS[m.os], updateChannel: 'stable', ...auto };
+    return { ...m, build: '0.3.49', takesUpdates: true, releaseTarget: TARGETS[m.os], updateChannel: 'stable', ...auto, ...everything };
   }).concat(demoLan() ? [lanMac(Date.now())] : []);
 }
 
@@ -33,6 +37,21 @@ function lanMac(now: number): MachineModel {
 }
 
 const enc = new TextEncoder();
+const demoEntry = (version: string) => ({
+  version,
+  channel: 'stable',
+  manifest: enc.encode(`{"format":1,"version":"${version}"}\n`),
+  targets: Object.values(TARGETS).map((target) => ({ target, file: `agora-${target}`, size: 31_000_000, sha256: 'a'.repeat(64) })),
+});
+let demoHubVersion = '0.3.50';
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** `?demo-everything`: the demo hub also keeps 0.3.51 and restarts into it. */
+export const demoEverythingActions: UpdateActions = {
+  releases: async () => ({ hubVersion: demoHubVersion, releases: [demoEntry('0.3.50'), demoEntry('0.3.51')] }),
+  update: async () => { await pause(300); },
+  keep: async () => { await pause(1000); },
+  restartHub: async () => { await pause(300); demoHubVersion = '0.3.51'; return '0.3.51'; },
+};
 export const demoUpdateActions: UpdateActions = {
   releases: async () => (demoNoneKept() ? { hubVersion: '0.3.50', releases: [] } : {
     hubVersion: '0.3.50',

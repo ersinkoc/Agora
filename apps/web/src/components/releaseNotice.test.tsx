@@ -86,6 +86,21 @@ describe('the release in Machines and the toast', () => {
     expect(text('.machines-release')).toContain('run agora update there');
   });
 
+  // ADR-0019 Amendment C, C3c: when your Agora can restart into an update, one button updates everything instead (getting it first),
+  // and the "run agora update there" step is no longer said.
+  it('offers Update everything instead of Get it and the agora update step, when your Agora can restart into it', () => {
+    const onEverything = vi.fn();
+    act(() => setHubRelease(hub(), view({ available: '0.3.67' })));
+    act(() => root.render(<MachinesReleaseLine machines={machines} onEverything={onEverything} />));
+    expect(host.querySelector('[data-release-get]')).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('[data-release-everything]')!.click());
+    expect(onEverything).toHaveBeenLastCalledWith('0.3.67', false, '0.3.66');
+    act(() => setHubRelease(hub(), view({ ready: '0.3.67' })));
+    expect(text('.machines-release')).toBe('Agora 0.3.67 is ready on your Agora.Update everything');
+    act(() => host.querySelector<HTMLButtonElement>('[data-release-everything]')!.click());
+    expect(onEverything).toHaveBeenLastCalledWith('0.3.67', true, '0.3.66');
+  });
+
   it('shows the toast once per version on this device: Later keeps it closed for that version only', () => {
     act(() => setHubRelease(hub(), view({ available: '0.3.67' })));
     act(() => root.render(<ReleaseToast />));

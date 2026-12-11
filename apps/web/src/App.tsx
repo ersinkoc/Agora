@@ -55,7 +55,7 @@ import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/prese
 import { leftTyped, notSent, readyStarted, settleInstruction, takeDue, type FirstMessage } from './readyAgent/instruction';
 import { quotaObs, approvalList, boards, costByProject, projectBoard, projectChoices, projectChannels, projectLocations, recentMessages, HELD_MESSAGES, machines, machinesOnline, shown, tiles, type ApprovalModel, type View } from './net/view';
 import { signUpdate, type UpdateActions } from './net/nodeUpdate';
-import { demoHubRelease, demoRelease, demoUpdate, demoUpdateActions, withDemoUpdates } from './demoUpdate';
+import { demoEverything, demoEverythingActions, demoHubRelease, demoRelease, demoUpdate, demoUpdateActions, withDemoUpdates } from './demoUpdate';
 import { approvalFailureKey, indexedDbStore, isUntrustedRefusal, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type RemoteGrantChoice } from './net/approval';
 import { answerFields, answerPlan } from './net/always';
 import type { StartChoice } from './components/StartApproval';
@@ -85,7 +85,8 @@ import { useRegisterTakeOver } from './net/standbyGrant';
 import { useRegisterStartGrants } from './net/startGrant';
 import { AUTO_TAKEOVER_CAPABILITY, useRegisterAutoTakeover } from './net/autoTakeover';
 import { QUOTA_SHARE_CAPABILITY, useRegisterProjectQuota } from './net/projectQuota';
-import { HUB_RELEASES_CHECK_CAPABILITY, releaseShownInline, setHubRelease, useRegisterHubRelease } from './net/hubRelease';
+import { HUB_RELEASES_CHECK_CAPABILITY, hubReleaseAccess, releaseShownInline, setHubRelease, useRegisterHubRelease } from './net/hubRelease';
+import { HUB_RESTART_CAPABILITY } from './net/updateEverything';
 import { QUOTA_VIEW_CAPABILITY, useRegisterQuotaView } from './net/quotaView';
 import { setTeamChatPostAccess, TEAM_CHAT_POST_CAPABILITY, useRegisterTeamChatPost } from './net/teamChatPost';
 import { canSignIn, opensSignInCard, SIGN_IN_CARD, signSignIn, type PendingSignIn, type SignInMethodV } from './net/signIn';
@@ -442,7 +443,16 @@ export function App() {
     update: async (node, offer) => {
       await api.command(node, { nodeUpdate: await signUpdate(device, node, offer) });
     },
-  } : (!hub && demoUpdate() ? demoUpdateActions : undefined)), [api, device, hub]);
+    // ADR-0019 Amendment C, C3c (t-5509): "Update everything", only from a hub that offers this window its restart.
+    ...(hubCapabilities.includes(HUB_RESTART_CAPABILITY) ? {
+      keep: async (version: string) => { await hubReleaseAccess(api.command).keep(version); },
+      restartHub: async () => {
+        const ok = await api.command('', { hubRestart: {} });
+        if (!ok.hubRestart) throw { code: 'protocol.invalid_message' };
+        return ok.hubRestart.version ?? '';
+      },
+    } : {}),
+  } : (!hub && demoUpdate() ? (demoEverything() ? demoEverythingActions : demoUpdateActions) : undefined)), [api, device, hub, hubCapabilities]);
   const workspaceActions = useMemo<WorkspaceActions | undefined>(() => (api && device ? {
     list: async (node) => {
       const authorization = await signDirectory(device, node, 'workspaces', '');

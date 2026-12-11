@@ -4884,6 +4884,29 @@ release-failed-gone = That version is no longer offered. Check again.
 release-failed-check = The new version did not pass its checks, so it was not kept.
 release-toast-open = Open
 release-toast-later = Later
+everything-open = Update everything
+everything-title = Update everything to Agora { $version }
+everything-explain = Your Agora goes first, with the machine it runs on; then the other machines follow one at a time. Agents keep running. The first step that does not work stops the rest.
+everything-row-keep = Download Agora { $version }
+everything-row-keep-detail = Your Agora downloads it and checks its signature before anything changes.
+everything-row-home-detail = Runs your Agora, so it goes first.
+everything-row-hub = Your Agora
+everything-row-hub-detail = Restarts with the new version, and this window reconnects by itself. If the new version does not start within a minute, your Agora and its machine go back to the version they run now.
+everything-hub-restarting = Restarting… this window reconnects by itself.
+everything-hub-done = Your Agora runs { $version } now.
+everything-hub-put-back = { $version } did not start, so your Agora went back to { $old }, and so did its machine.
+everything-home-went-back = Went back to { $old } with your Agora.
+everything-hub-gone = Your Agora has not answered since it restarted. Check the machine it runs on.
+everything-home-no-offer = The machine your Agora runs on cannot take { $version }: no download fits it.
+everything-others = { $count ->
+    [one] Then 1 more machine: { $names }.
+   *[other] Then { $count } more machines, one at a time: { $names }.
+}
+everything-others-none = No other machine takes updates from your Agora.
+everything-confirm = Update everything
+everything-running = Updating…
+everything-ended-failed = Stopped here. Nothing after this step was changed.
+everything-ended-done = Everything runs { $version } now.
 shell-settings-command-names = Show command names
 shell-settings-command-names-hint = Show the names used in the keybindings file.
 # t-5516 step 8: Settings → Advanced → Settings file.

@@ -2871,10 +2871,16 @@ Schema `release.proto`, additive; nothing offers the capabilities yet, so a wind
   Built (C3b): `agora supervise hub` sets those two variables for its hub. On the hub's end with 75 and a whole `run/hub.update` whose
   previous program is `<program>.previous` it starts the program again at once; when that hub does not write `run/hub.version` with
   the release and its own pid within 60 s, it renames `<program>.previous` back over the program, records the release as failed in the
-  home's node's data folder (`<home>/data/update-failed`), and ends that node when its `run/node.version` names the release put back,
-  so the node's own supervisor starts the program put back (after its restart wait). The window reads the put-back from the hub that
+  home's node's data folder (`<home>/data/update-failed`), and ends that node when its `run/node.version` names the release put back:
+  `run/node.back` names it first (release and pid), so the node's own supervisor starts the program put back at once, and the end
+  comes no sooner than 11 s after that node's start, so a node supervisor of an earlier release takes it for a crash (not a refusal)
+  and starts it after its restart wait. The window reads the put-back from the hub that
   comes back: its `ReleaseListResult.hub_version` is still the old one. A stop during that wait leaves `run/hub.update.unchecked` for
   the next supervisor, as a node's.
+  Built (C3c): the owner's window sends, on one confirm, `ReleaseKeep` (unless kept), the hub machine's signed `NodeUpdate`, then
+  `HubRestart`, and lists every 3 s until `ReleaseListResult.hub_version` is the release; an older one is a put-back only after the
+  link dropped since the answer or 120 s after it, and an answer lost as the hub exits (`node.offline`) is the restart. Then the
+  other machines get their usual `NodeUpdate`s, one at a time (ADR-0019 Amendment C).
 - Both commands are the hub's own: never forwarded to a node (`protocol.invalid_message`, `field` `command`, from the routing; a
   request that names a node, `field` `target_node`), only from the unscoped owner (`auth.forbidden` with `action` `release.keep` or
   `hub.restart` otherwise), audited, with no device signature: what a machine runs is still its own signed `NodeUpdate`. A hub not

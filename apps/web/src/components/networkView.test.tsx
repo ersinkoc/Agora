@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GALLERY_NOW, galleryMachineAgents, galleryMachines, galleryPairing } from '../fixtures';
 import { setLanguage } from '../i18n';
 import type { UpdateActions } from '../net/nodeUpdate';
+import { setHubRelease } from '../net/hubRelease';
 import type { MachineModel } from '../net/view';
 import { NetworkView } from './NetworkView';
 import type { PairingUi } from './Pairing';
@@ -393,6 +394,31 @@ describe('updating the whole fleet from the machines page', () => {
     expect(dialog.match(/The machine runs 0\.3\.50 now\./g)).toHaveLength(2);
     act(() => button('Close')!.click());
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  });
+
+  // ADR-0019 Amendment C, C3c: "Update everything" only with a hub that can restart into the update for this window, and its machine
+  // online and taking updates; it opens on the version the release line names.
+  it('offers Update everything only when your Agora can restart into it and its machine takes updates', async () => {
+    const base: UpdateActions = { releases: async () => ({ releases: [release], hubVersion: '0.3.49' }), update: async () => {} };
+    const restart = { ...base, keep: async () => {}, restartHub: async () => '0.3.50' };
+    act(() => setHubRelease({ list: async () => ({ hubVersion: '0.3.49' }), keep: async () => {} }, { hubVersion: '0.3.49', ready: '0.3.50', phase: 'idle' }));
+    const show = (updates: UpdateActions, fleet: MachineModel[]) =>
+      act(() => root.render(<NetworkView now={NOW} machines={fleet} agents={[]} hubName="h" updates={updates} />));
+    const offered = () => !!document.querySelector('[data-release-everything]');
+    show(base, [at('a-hub', { hubLocal: true }), at('b')]);
+    expect(offered()).toBe(false);
+    show(restart, [at('a-hub', { hubLocal: true, online: false }), at('b')]);
+    expect(offered()).toBe(false);
+    show(restart, [at('a-hub'), at('b')]);
+    expect(offered()).toBe(false);
+    show(restart, [at('a-hub', { hubLocal: true }), at('b')]);
+    expect(offered()).toBe(true);
+    act(() => document.querySelector<HTMLButtonElement>('[data-release-everything]')!.click());
+    const dialog = strip(document.querySelector('[data-everything-dialog]')?.textContent);
+    expect(dialog).toContain('Update everything to Agora 0.3.50');
+    expect(dialog).toContain('a-hub 0.3.49 → 0.3.50');
+    expect(dialog).toContain('Then 1 more machine: b.');
+    act(() => setHubRelease(undefined));
   });
 
   it("takes the machine the hub marked as its own last, and says so on its row", async () => {

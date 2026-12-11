@@ -46,12 +46,29 @@ describe('updating the whole fleet', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  // ADR-0019 Amendment C, C3c: the rest of "Update everything", already confirmed there, starts at once with every machine.
+  it('starts at once with every machine when it continues Update everything', async () => {
+    const update = vi.fn(async (_node: string) => {});
+    act(() => root.render(<FleetUpdate machines={ids.map((id) => m(id))} entries={entries} hubVersion="0.3.50" autoStart
+      actions={{ releases: async () => ({ releases: [], hubVersion: '0.3.50' }), update }} onClose={() => {}} />));
+    await settle();
+    expect(update.mock.calls.map((c) => c[0])).toEqual(['a']);
+    expect(button(/^Stop after this machine/)).toBeTruthy();
+  });
+
   it('takes the hub machine last and says what that does there', () => {
     show(ids.map((id) => m(id)), async () => {}, 'a');
     const rows = [...document.querySelectorAll('.fleet-update__row')].map((r) => r.textContent?.replace(/[⁨⁩]/g, '').split(' ')[0]);
     expect(rows).toEqual(['b', 'c', 'a']);
     expect(text()).toContain('Runs your Agora, so it goes last');
     expect(text()).not.toContain('If one of these machines also runs your Agora');
+  });
+
+  // The rest of "Update everything": the hub's machine is known and already done, so no machine here runs your Agora.
+  it('says nothing of your Agora when its machine is known and not in the list', () => {
+    show(ids.map((id) => m(id)), async () => {}, 'home');
+    expect(text()).not.toContain('If one of these machines also runs your Agora');
+    expect(text()).not.toContain('Runs your Agora');
   });
 
   it('stops after the machine in hand, never in the middle of it', async () => {

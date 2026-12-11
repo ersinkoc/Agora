@@ -10,6 +10,8 @@ import { assignMachineColours, chooseMachineColour, knownMachineIds, machineColo
 import { canCleanWorkspaces } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
 import { FleetUpdate } from './FleetUpdate';
+import { UpdateEverything } from './UpdateEverything';
+import { everythingHome } from '../net/updateEverything';
 import { MachineUpdate } from './MachineUpdate';
 import { localNetworkHint, offerFor, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { t } from '../i18n';
@@ -80,7 +82,12 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   // ADR-0086 Amendment E (t-3558 S3b): automatic take-over being set up or turned off.
   const [autoTakeover, setAutoTakeover] = useState<'set' | 'off'>();
   // The whole fleet (t-645 step 3): the machines with an offer, frozen when the dialog opens.
-  const [fleet, setFleet] = useState<{ entries: { machine: MachineModel; offer: UpdateOffer }[]; hubVersion: string }>();
+  const [fleet, setFleet] = useState<{ entries: { machine: MachineModel; offer: UpdateOffer }[]; hubVersion: string; autoStart?: boolean;
+    actions?: UpdateActions }>();
+  // ADR-0019 Amendment C, C3c (t-5509): "Update everything", frozen when it opens (the version, whether it is kept, your Agora's version,
+  // its machine and the actions), so it outlives the restart: the window forgets the hub's offers from the drop until the new `Welcome`.
+  const [everything, setEverything] = useState<{ version: string; kept: boolean; hubVersion: string; home: MachineModel;
+    actions: UpdateActions & Required<Pick<UpdateActions, 'keep' | 'restartHub'>> }>();
   const updateKey = all.filter(updatable).map((m) => `${m.id}:${m.build}:${m.releaseTarget}:${m.updateChannel}`).join('|');
   useEffect(() => {
     if (!updates || !updateKey) { setOffers(undefined); return; }
@@ -98,6 +105,12 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   const updating = opened ? (all.find((m) => m.id === opened.machine.id) ?? opened.machine) : undefined;
   // ADR-0019 Amendment A decision 9: the machine that runs from the hub's own home, as the hub marked it (or as the caller says).
   const hubHome = hubMachine ?? all.find((m) => m.hubLocal)?.id;
+  // The rest of "Update everything" keeps the actions it was opened with (the window forgets the hub's offers across a reconnect).
+  const fleetActions = fleet?.actions ?? updates;
+  // Offered only with a hub that can restart into an update for this window, and its machine online and taking updates.
+  const everythingHomeNow = updates?.keep && updates.restartHub ? everythingHome(all, hubHome) : undefined;
+  const everythingFrom = everythingHomeNow && updates?.keep && updates.restartHub
+    ? { home: everythingHomeNow, actions: { ...updates, keep: updates.keep, restartHub: updates.restartHub } } : undefined;
   const now = clock ?? ticked;
   // Arriving from the command palette: the machine asked for is brought into view and focused.
   useEffect(() => { if (focus) { const el = document.getElementById(`machine-${focus}`); el?.scrollIntoView?.({ block: 'center' }); el?.focus({ preventScroll: true }); } }, [focus, all.length]);
@@ -134,7 +147,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
     </div>
 
     {/* ADR-0019 Amendment C, C2 (t-5509 slice 3): a newer Agora your Agora knows of or keeps; the owner of the whole hub only. */}
-    <MachinesReleaseLine machines={all} />
+    <MachinesReleaseLine machines={all} onEverything={everythingFrom && ((version, kept, hubVersion) => setEverything({ version, kept, hubVersion, ...everythingFrom }))} />
     {/* ADR-0151 Amendment A (t-6046): the machines with one step as administrator left after an update. */}
     <RootStepLines machines={all} />
     {/* ADR-0019 Amendment C, C0 (t-5509): with no release kept the update items never show; this says why and what gives one. */}
@@ -203,7 +216,10 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
       {onForget && <div className="flex justify-end"><Button onClick={() => setForgetting({ list: old, cleanup: true })}>{t('old-machines-cleanup')}</Button></div>}
     </details>}
     {opened && updating && updates && <MachineUpdate machine={updating} offer={opened.offer} hubVersion={opened.hubVersion} hubMachine={hubHome} actions={updates} onClose={() => setOpened(undefined)} />}
-    {fleet && updates && <FleetUpdate machines={all} entries={fleet.entries} hubVersion={fleet.hubVersion} hubMachine={hubHome} actions={updates} onClose={() => setFleet(undefined)} />}
+    {fleet && fleetActions && <FleetUpdate machines={all} entries={fleet.entries} hubVersion={fleet.hubVersion} hubMachine={hubHome} actions={fleetActions} autoStart={fleet.autoStart} onClose={() => setFleet(undefined)} />}
+    {everything && <UpdateEverything {...everything} machines={all} live={linkLive}
+      onMachines={(entries, hubVersion) => { setFleet({ entries, hubVersion, autoStart: true, actions: everything.actions }); setEverything(undefined); }}
+      onClose={() => setEverything(undefined)} />}
     {cleaning && workspaces && <WorkspaceCleanup machine={cleaning} actions={workspaces} onClose={() => setCleaning(undefined)} />}
     {takingOver && <TakeOverConfirm ask={takingOver} onClose={() => setTakingOver(undefined)} />}
     {starting?.ask.what === 'set' && <StartGrantDialog ask={starting.ask} onClose={() => setStarting(undefined)} onDone={starting.reload} />}

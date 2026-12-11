@@ -4661,6 +4661,29 @@ release-failed-gone = Bu sürüm artık sunulmuyor. Yeniden bakın.
 release-failed-check = Yeni sürüm denetimlerden geçmedi, bu yüzden saklanmadı.
 release-toast-open = Aç
 release-toast-later = Sonra
+everything-open = Her şeyi güncelle
+everything-title = Her şeyi Agora { $version } sürümüne güncelle
+everything-explain = Önce Agora'nız, çalıştığı makineyle birlikte güncellenir; ardından diğer makineler sırayla gelir. Ajanlar çalışmaya devam eder. İşe yaramayan ilk adım kalanları durdurur.
+everything-row-keep = Agora { $version } sürümünü indir
+everything-row-keep-detail = Agora'nız onu indirir ve hiçbir şey değişmeden önce imzasını denetler.
+everything-row-home-detail = Agora'nızı çalıştırıyor, bu yüzden ilk o güncellenir.
+everything-row-hub = Agora'nız
+everything-row-hub-detail = Yeni sürümle yeniden başlar; bu pencere kendiliğinden yeniden bağlanır. Yeni sürüm bir dakika içinde başlamazsa Agora'nız ve makinesi şu an çalıştırdıkları sürüme döner.
+everything-hub-restarting = Yeniden başlıyor… bu pencere kendiliğinden yeniden bağlanır.
+everything-hub-done = Agora'nız artık { $version } çalıştırıyor.
+everything-hub-put-back = { $version } başlamadı, bu yüzden Agora'nız { $old } sürümüne döndü; makinesi de döndü.
+everything-home-went-back = Agora'nızla birlikte { $old } sürümüne döndü.
+everything-hub-gone = Agora'nız yeniden başladığından beri yanıt vermedi. Çalıştığı makineye bakın.
+everything-home-no-offer = Agora'nızın çalıştığı makine { $version } sürümünü alamıyor: ona uyan bir indirme yok.
+everything-others = { $count ->
+    [one] Sonra 1 makine daha: { $names }.
+   *[other] Sonra { $count } makine daha, sırayla: { $names }.
+}
+everything-others-none = Agora'nızdan güncelleme alan başka makine yok.
+everything-confirm = Her şeyi güncelle
+everything-running = Güncelleniyor…
+everything-ended-failed = Burada durdu. Bu adımdan sonrası değiştirilmedi.
+everything-ended-done = Artık her şey { $version } çalıştırıyor.
 shell-settings-command-names = Komut adlarını göster
 shell-settings-command-names-hint = Tuş atama dosyasındaki komut adlarını gösterir.
 settings-file = Ayarlar dosyası

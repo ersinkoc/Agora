@@ -405,8 +405,27 @@ Build notes (t-5509, agent-227; agent-224 OK'd them 2026-12-10, none changes a d
   check refused), that node runs ahead of its hub until the next "Update everything" or a restart by hand; the window says so.
 - **The home's node goes back with a hub put back (C3b, Q4).** `supervise hub` puts `<program>.previous` back, records the release as
   failed in that node's data folder (so neither a decision nor `update.auto` applies it there again), and ends the node's process (the
-  pid and start time its lock names). The node's supervisor, of any release, starts the program now on disk after its restart wait; the
-  node's clean stop keeps its agents. Its record shows one restart for that, not a put-back.
+  pid and start time its lock names), first naming it in `run/node.back` (release and pid): the node's supervisor starts the program
+  now on disk at once, counted as no restart. A node supervisor of an earlier release reads no such file (supervisors run on until
+  the machine's next start) and would take an end within 10 s of the start for a refusal, leaving the node stopped, so the node is
+  ended only once it has run 11 s; that supervisor then starts it after its restart wait. The node's clean stop keeps its agents.
+  The C3d drill found the refusal: the release's node had run about a second when its hub's put-back ended it. 0.3.68 never takes
+  that path: nothing sends `HubRestart` before C3c's window.
+- **The drill (C3d).** `scripts/e2e-update-everything.mjs` on disposable homes (the hub's machine by the front door, one more machine,
+  fake agents): a release whose node never starts stops the run before your Agora; one whose hub never starts brings your Agora and
+  its machine back; the good one reaches every machine with the agents running. Green on Linux, 19 of 19, after the fix above
+  (docs/reviews/2026-12-11-update-everything-drill.md); Windows and macOS not run yet.
+- **Update everything in the window (C3c).** Machines' release line offers one **Update everything** instead of Get it and the
+  `agora update` step, only from a hub that offers this window `hub.restart.v1` (the unscoped owner, under `supervise hub`) and with
+  the hub's machine (`hub_local`) online and taking updates; otherwise the line stays as in C2. The dialog says the steps in order
+  and starts on its one confirm: `ReleaseKeep` unless kept; the hub's machine's signed `NodeUpdate`, followed by its own word until it
+  runs the release (skipped when it does already); `HubRestart`; then `ReleaseList` every 3 s until `hub_version` is the release. An
+  older version counts as put back only after the window saw its link drop since the answer, or 120 s after it (the old program can
+  answer while it exits); a lost answer (`node.offline`) is the restart, and nothing new within 5 min says so. So here the hub's
+  machine goes first, not last as in a whole-fleet update; the other machines are then offered the release (capped by the hub, now on
+  it) and handed to the whole-fleet run of decision 8, which starts at once. The first step that fails stops the rest and says why.
+  The dialog keeps the actions it opened with, since the window forgets the hub's offers from a reconnect until its `Welcome`; a
+  person who reloads the window during the restart finds the remaining machines in Machines' "Update machines…".
 
 **Threat model (rows to add with the build; C1 is T134, C3 T138).**
 - A compromised release host can show a notice only for a manifest the release key signed.
