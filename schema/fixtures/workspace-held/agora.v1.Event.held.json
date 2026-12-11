@@ -1,0 +1,29 @@
+{
+  "producerId": "laptop",
+  "seq": "212",
+  "atMs": "1796960000000",
+  "workspaceHeldChanged": {
+    "workspaceId": "directory:/home/a/src/shop",
+    "heldPaths": 12,
+    "firstPaths": [
+      "README.md",
+      "docs/plan.md",
+      "src/a.rs",
+      "src/b.rs",
+      "src/c.rs",
+      "src/d.rs",
+      "src/e.rs",
+      "src/f.rs",
+      "src/g.rs",
+      "src/ğüş.rs"
+    ],
+    "oldestHeldMs": "1796950400000",
+    "aheadCommits": 3,
+    "aheadSinceMs": "1796952000000",
+    "thresholdMs": "7200000",
+    "agentIds": [
+      "agent-4",
+      "agent-7"
+    ]
+  }
+}

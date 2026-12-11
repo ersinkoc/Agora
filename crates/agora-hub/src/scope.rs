@@ -700,6 +700,10 @@ impl Scope {
             Body::WorkspaceStatusChanged(e) => {
                 self.granted(self.workspaces.get(&q(&e.workspace_id)))
             }
+            // ADR-0173: as the workspace's other events, the owner's and the project's members' (its paths are the folder's names).
+            Body::WorkspaceHeldChanged(e) => {
+                self.granted(self.workspaces.get(&q(&e.workspace_id)))
+            }
             Body::WorkspaceRegistered(e) => {
                 let p = pq(node, &e.project_id);
                 self.workspaces.insert(q(&e.workspace_id), p.clone());

@@ -32,7 +32,8 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate) and ADR-0019 Amendment C's `hub.restart.v1` (t-5509 schema step; it leaves with C3) and
 /// ADR-0169's `flow.v1`, `flow.give.v1` and `flow.check.v1` (t-6001 schema step; they leave with the runner and the node's check) and
-/// ADR-0172's `github.gh_read.v1` (t-6009 schema step; it leaves with the node step, a node offering it under its policy).
+/// ADR-0172's `github.gh_read.v1` (t-6009 schema step; it leaves with the node step, a node offering it under its policy) and
+/// ADR-0173's `workspace.held_notice.v1` (t-5974 schema step; it leaves with the node step 2a and the hub step 2b).
 /// Earlier ones left: ADR-0019 Amendment C's `hub.releases.check.v1` with C1 and `ReleaseKeep` (t-5509 slice 2b), ADR-0170's
 /// `agent.start_grant.v1` with its node step (t-5861 step 2), ADR-0171's
 /// `files.folder_create.v1` and `git.clone.v1` with their node step (t-5890 step 2a, a node offers them under its policy), ADR-0168's
@@ -57,6 +58,8 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::FLOW_CHECK_V1,
     // ADR-0172 (t-6009 schema step): a node offers it from the node step, under `github.gh_read`; the hub only relays.
     agora_protocol::handshake::GITHUB_GH_READ_V1,
+    // ADR-0173 (t-5974 schema step): a node offers it from the node step (2a), under `workspace.held_notice`; the hub agrees from 2b.
+    agora_protocol::handshake::WORKSPACE_HELD_NOTICE_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub

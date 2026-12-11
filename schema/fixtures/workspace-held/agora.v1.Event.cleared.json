@@ -1,0 +1,12 @@
+{
+  "producerId": "laptop",
+  "seq": "230",
+  "atMs": "1796961200000",
+  "workspaceHeldChanged": {
+    "workspaceId": "directory:/home/a/src/shop",
+    "thresholdMs": "7200000",
+    "agentIds": [
+      "agent-4"
+    ]
+  }
+}

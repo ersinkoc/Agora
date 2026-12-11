@@ -3958,6 +3958,27 @@ is the writer's own request. The TOML format of a flow is `docs/specs/flows.md`.
 - **Error codes**: `flow.not_enabled`, `flow.budget_spent` (`limit`), `flow.policy_off` (`policy`), `flow.check_refused` (`reason`),
   `flow.check_timeout` (`limit_s`), `flow.stale_version`; `docs/specs/error-codes.md`.
 
+### Work a shared folder holds too long (ADR-0173, t-5974)
+
+Capability `workspace.held_notice.v1` (schema step; a node offers it from the node step under its policy `workspace.held_notice`, and
+the hub agrees from its step). A *shared folder* is a selected folder (ADR-0052, not a worktree the node made) in which the node runs two
+or more agents now, or ran two or more in the last 2 hours. Every 5 minutes the node looks at each one (`git status --porcelain=v1 -z
+--untracked-files=all` and `git rev-list --count @{upstream}..HEAD`, through its bounded git runner) and keeps, on its own clock and in
+memory only, when each changed path no live lease of the project covers was first seen so, and when the folder was first seen ahead of
+its upstream. A path or a run of commits is *held* once that passes the threshold (`workspace.held_after`, 2 h by default, 30 min to 24 h).
+
+- **`WorkspaceHeldChanged`** (`Event` 133), recorded by the node on a link that agreed on the capability, when a folder's held state
+  changes (it starts holding, the held path count changes, the oldest age crosses another threshold, the ahead count changes, or it stops
+  holding), at most one per folder every 5 minutes: `workspace_id`; `held_paths` (counted past 2,000, not listed); `first_paths`, the
+  first 10, sorted, each at most 200 bytes, relative to the folder; `oldest_held_ms` and `ahead_since_ms`, times on the node's clock in
+  ms since the epoch (the event's own `at_ms` minus one is its age); `ahead_commits`; `threshold_ms`; and `agent_ids`, the agents running
+  in the folder now (never owners: nobody is said to have left the work). All zero (`held_paths`, `ahead_commits`) says the folder holds
+  nothing any more. It is seen as the workspace's other events are, by the owner and the project's members.
+- **The notice** (the node and hub steps): an ordinary hub `MeshPost` (origin `hub`, from `workspace`), or the node's own broker's post for
+  a one-machine project, to the project's running leader, else to every agent running in that folder: one when a folder starts holding,
+  then at most one every threshold while it holds, and one sooner only when the held path count grows by 10 or more or the ahead count
+  grows. No new command, error code or `MeshPost` field.
+
 ### A task handed on at a checkpoint (ADR-0156 slice 3, t-3205)
 
 Capability `task.transfer.v1`, offered by the hub and by a node that writes a board of its own (S5). Built so far: the owner's

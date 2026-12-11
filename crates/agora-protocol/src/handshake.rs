@@ -108,6 +108,10 @@ pub const GIT_CLONE_V1: &str = "git.clone.v1";
 /// (`ProjectGitHubConnectPlan`, `ProjectGitHubConnect`, `ProjectGitHubDisconnect`, `ProjectGitHubResult.read_only`). Named in the schema
 /// step; offered by nobody until the node step, and then only while the node's policy `github.gh_read` is not `off`.
 pub const GITHUB_GH_READ_V1: &str = "github.gh_read.v1";
+/// ADR-0173 (t-5974): a node records `WorkspaceHeldChanged` for its shared folders, and the hub keeps it and tells the project's leader.
+/// Named in the schema step; offered by nobody until the node step (a node offers it under its policy `workspace.held_notice`), and
+/// agreed by the hub from its step.
+pub const WORKSPACE_HELD_NOTICE_V1: &str = "workspace.held_notice.v1";
 /// ADR-0041 Amendment C: the node sends `NodeTyping` (how it gates typing into its terminals) only on a link that negotiated this; the
 /// hub keeps the newest in `NodeSnapshot.typing`, the reason for the owner's full window only.
 pub const NODE_TYPING_V1: &str = "node.typing.v1";
@@ -254,6 +258,7 @@ pub const NAMED: &[&str] = &[
     FILES_FOLDER_CREATE_V1,
     GIT_CLONE_V1,
     GITHUB_GH_READ_V1,
+    WORKSPACE_HELD_NOTICE_V1,
     NODE_TYPING_V1,
     SHARE_ITEMS,
     SHARE_ITEMS_NOT_GIVEN,

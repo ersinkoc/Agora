@@ -1,0 +1,14 @@
+{
+  "workspaceId": "x",
+  "heldPaths": 1,
+  "firstPaths": [
+    "x"
+  ],
+  "oldestHeldMs": "1",
+  "aheadCommits": 1,
+  "aheadSinceMs": "1",
+  "thresholdMs": "1",
+  "agentIds": [
+    "x"
+  ]
+}

@@ -130,6 +130,9 @@ message Event {
     RepoCloneFinished repo_clone_finished = 131; // ADR-0171, recorded by the node (the audit), the owner's only until the hub step.
     // ADR-0169 decision 7 (t-6001), capability `flow.v1`: the writer's audit of a flow enabled, stopped, paused, expired or replaced.
     FlowChanged flow_changed = 132;
+    // ADR-0173 (t-5974), capability `workspace.held_notice.v1`: a shared folder's unleased or unpushed work held past the node's
+    // threshold, from its node; all zero says it holds nothing any more.
+    WorkspaceHeldChanged workspace_held_changed = 133;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -733,6 +736,21 @@ message WorkspaceStatusChanged {
   uint32 insertions = 3;
   uint32 deletions = 4;
   string head_commit = 5;
+}
+
+// ADR-0173 (t-5974): what a shared folder (a selected folder two or more agents work in) holds past the node's threshold, as its node
+// last looked (every 5 minutes, at most one event a folder every 5 minutes). Recorded when that changes; all zero (`held_paths`,
+// `ahead_commits`) says the folder holds nothing any more. Who changed a file is never said: `agent_ids` are the agents working in the
+// folder now, never owners. Times are on the node's clock, in ms since the epoch: the event's own time minus one is its age.
+message WorkspaceHeldChanged {
+  string workspace_id = 1;
+  uint32 held_paths = 2;              // changed paths no live lease covers, held past the threshold (counted past 2000, not listed)
+  repeated string first_paths = 3;    // the first 10 of them, sorted, each at most 200 bytes, relative to the folder
+  uint64 oldest_held_ms = 4;          // when the oldest of them was first seen changed and unleased
+  uint32 ahead_commits = 5;           // commits its branch's upstream lacks, held past the threshold; 0 when not held
+  uint64 ahead_since_ms = 6;          // when the folder was first seen ahead
+  uint64 threshold_ms = 7;            // the node's threshold (`workspace.held_after`)
+  repeated string agent_ids = 8;      // the agents running in the folder now
 }
 
 enum TaskReviewState {
