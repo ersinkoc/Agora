@@ -184,3 +184,71 @@ proposal):
 3. The writer's runner on the node's broker (one-machine project) with fake agents; then on the hub for shared projects.
 4. The node's `FlowCheckRun`, policy key, confinement and redaction; threat-model rows.
 5. The window: enable and sign, the run view on cards, Stop; screenshots in both themes; locale strings. Then phase (b).
+
+## Amendment A: the hub runs a shared project's flow (Proposed 2026-12-11, t-6269)
+
+Proposed 2026-12-11 by mac/agent-75 for t-6269 (build step 3's second half, "then on the hub for shared projects"; the shape agreed
+with agent-224). Nothing below is built until the maintainer accepts it. Q1 (a task history kind for a flow's steps) was approved on
+2026-12-11 and is listed here only so the schema step is one.
+
+Today a flow runs only on a machine's own board (t-6003 S3b, S3b-3c). For a shared project the hub is the board's writer (decision 2), so
+it is the runner there, with `agora_core::flow_run::Runner` and the broker's flow helpers unchanged. The hub already holds the board, the
+team and the owner's devices; it lacks three things a node needs to check the hub's steps without trusting it.
+
+### Decisions
+
+1. **The nodes keep a shared project's flow from the owner's own statement, relayed (no new message).** When the hub takes the owner's
+   `FlowEnable` for a shared project, it relays the same `FlowEnable` (the signed `FlowStatement`) to each of the project's machines
+   that agreed on `flow.shared.v1` (decision 3), after the team statement, and again after the team statement on every new link; it
+   relays a `FlowStop` the same way.
+   - A node keeps the statement for that shared project only after it checks it as it checks a statement for its own board
+     (`flow_statement_vouched`: one of the owner's devices this node trusts, the hash, the expiry by its own clock), and only when its
+     `team_version` is not above the team version this node keeps for the project and not below the flow it already keeps (no roll
+     back). It keeps at most one flow per project, beside the kept team statements, across a restart.
+   - It drops it on a relayed `FlowStop` naming it, on a newer statement that replaces it, and at its expiry; dropping ends the flow's
+     running checks here with no answer (decision 7). A stop only narrows, so taking it from the hub widens nothing; a hub that withholds
+     it can only do what withholding a give already does.
+   - Rejected: a `TeamChanged.flow` field (a new field for what the existing signed message already carries).
+2. **A flow's give says it is the flow's: `TaskDispatch.flow_give = 10`.** `FlowGive { bytes flow_sha256 = 1; string slot = 2;
+   uint64 team_version = 3; }`, set only by the hub, beside `by_user` `flow:<name>`. The receiving node checks it against the statement
+   it keeps (decision 1), never against the hub's text: the machine's policy `flow` is `give` or `give_and_check`
+   (`flow.policy_off`); the kept flow's hash equals `flow_sha256` (`flow.stale_version`); not expired by its own clock; the agent is
+   bound to `slot` in the statement and running in the project; an agent that skips permissions only with `include_skip_permissions`;
+   and the gate as for any routed command (`approval.grant_required` where typing is gated: an enabled flow is not a person's typing
+   grant). A dispatch carrying it with `leader_give`, `leader_transfer` or a non-zero `replace_claim_revision` is refused. The node
+   records each flow give it delivered (task, agent, flow) as long as the flow is kept: that record is the holder of decision 4.
+3. **A node opts in to a shared project's flows: the capability `flow.shared.v1`.** Offered by a node whose policy `flow` is `give` or
+   `give_and_check` and that understands decisions 1, 2 and 4. The hub relays a shared project's `FlowEnable`/`FlowStop`, a flow give
+   and a `FlowCheckRun` only to a node that agreed on it, so a node of an older release, which would read a `flow_give` it does not
+   know as a plain dispatch, never gets one. The hub offers `flow.v1` to windows once it runs shared projects' flows.
+4. **A shared project's check is for the holder the node itself recorded.** The hub sends `FlowCheckRun` (unchanged) to the holder's
+   machine. The node takes it as today (T136), with its two node-board sources replaced for a shared project: the flow in force is the
+   statement it keeps (decision 1), and the holder is its own record of the flow give it delivered for that task to that agent under that
+   flow (decision 2), never the hub's word. A hub cannot aim a check at an agent the flow did not give the task to.
+5. **Q1: `TaskHistoryKind.TASK_HISTORY_KIND_FLOW_STEP = 20`** (approved 2026-12-11). The writer records each step it took on the task:
+   the actor `flow:<name>`, for the person who enabled it, and the text "<step> · <why> · went back <n>", where why is the check's outcome
+   or the board fact (decision 7's audit). A node's own board writes it too.
+
+### What the hub does (no schema)
+
+The hub handles `FlowEnable`/`FlowStop` for a shared project itself, from the unscoped owner only (as the team commands): the signature
+over `agora-flow-enable-v1` against the owner's devices it registered, `runnable`, the slots equal to the team's bindings, and the next
+team version; it keeps the flow with the team and records `FlowChanged` (writer empty) and `Snapshot.flows`. Its runner commits each run
+with the board change it makes in one transaction, so a restart resumes from the last committed step and never repeats a give or a
+check; it is driven by committed board changes and a timer. A message to the person is kept in the hub's log, as a node's board keeps
+it, until the window has a place for it (the follow-up stays); when the project shares its plan limits and the holder's route is
+`critical` or `exhausted`, the flow messages the leader instead of giving. Shared cards carry `TaskSnapshot.flow_run`.
+
+### Schema (the maintainer's OK)
+
+- `TaskDispatch.flow_give = 10` and the message `FlowGive` (decision 2), in `commands.proto`, with golden fixtures.
+- `TaskHistoryKind.TASK_HISTORY_KIND_FLOW_STEP = 20` (decision 5, approved).
+- The capability `flow.shared.v1` (decision 3) in `agora_protocol::handshake`.
+- Numbers checked against `main` at cdd53b406 and the proposals in flight (no other user of `TaskDispatch` 10 or history kind 20).
+
+### Build order
+
+S3d-1 the hub's enable and stop with the relay (decision 1) and the node keeping the flow; S3d-2 the hub's runner (take, move, message,
+wait, ask, branch, history); S3d-3 the give (decision 2); S3d-4 the check (decision 4); S3d-5 the hub offers `flow.v1`, an end-to-end
+test with fake agents on two machines, the docs and the threat-model rows (T136 for a shared project, and a row for a hub-carried give).
+The used counts on `FlowChanged` (tasks taken, checks this hour) stay a follow-up.

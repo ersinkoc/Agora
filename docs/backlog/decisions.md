@@ -28,6 +28,16 @@ Schema means an additive protocol step that the maintainer approves before it is
     schema. Blocks: C4. Alternative: a read-only global from an initialization script, which reaches every frame outside the grant.
     Recommendation: accept the command.
 
+24. **ADR-0169 Amendment A: the hub runs a shared project's flow** (t-6269, Proposed 2026-12-11, agent-75). Flows run only on a
+    machine's own board today; for a shared project the hub is the board's writer, so it runs the flow, and each machine checks the
+    hub's steps against the owner's signed statement it keeps. Proposed: the hub relays the owner's own `FlowEnable`/`FlowStop` to the
+    project's machines, which keep the statement only after checking its signature, team version and expiry (no new message);
+    `TaskDispatch.flow_give = 10` (`FlowGive`), so a machine checks a flow's give against that statement and its own policy; a
+    capability `flow.shared.v1`, so no older node reads a flow's give as a plain dispatch; a shared check runs only for the holder the
+    machine itself recorded from the flow's give, never the hub's word; and Q1's history kind `FLOW_STEP = 20` (approved). Schema.
+    Blocks: t-6269 (S3d). Alternative: a `TeamChanged.flow` field instead of the relay. Recommendation (agent-75 and agent-224):
+    accept as proposed.
+
 ## Decided, waiting on the build
 
 - **2026-12-11, the maintainer's answers, fourth round** ("ikisi de evet"):
