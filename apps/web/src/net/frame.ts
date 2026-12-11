@@ -16,7 +16,9 @@ export const CONTROL_KIND = { WELCOME: 1, PING: 5, PONG: 6, RELAY_CREDIT: 7 } as
 // ADR-0026 frame kinds on the events stream; ADR-0065: the pairing notices an owner's window gets (memory only, never an event).
 export const EVENT_KIND = { EVENT: 0, EVENT_ACK: 1, SUBSCRIBE: 2, SNAPSHOT: 3, POSITIONED_EVENT: 4, PAIR_REQUESTED: 5, PAIR_DECIDED: 6, AGENT_ACTIVITY: 7,
   // ADR-0166: a running updater's output line, sent to the owner's windows only (memory only, never an event).
-  AGENT_SELF_UPDATE_OUTPUT: 8 } as const;
+  AGENT_SELF_UPDATE_OUTPUT: 8,
+  // ADR-0171: a clone's progress line, sent to the window session that started it only (memory only, never an event).
+  REPO_CLONE_PROGRESS: 9 } as const;
 
 export interface Frame {
   streamId: number;

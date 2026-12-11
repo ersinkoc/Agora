@@ -43,6 +43,9 @@ export interface LiveOptions {
   // ADR-0065: what the hub tells an owner's window about machines asking to join. `reset` comes first on every new connection (the cards
   // held from the last one are stale until the hub sends the ones waiting now). Memory only: the caller must never store a note.
   onPair?: (n: PairNote) => void;
+  // ADR-0171 (t-5890): a clone this window started: its progress lines (frame kind 9, memory only) and its end (the event).
+  onCloneProgress?: (line: agora.v1.RepoCloneProgress) => void;
+  onCloneFinished?: (finished: agora.v1.IRepoCloneFinished) => void;
   // ADR-0106: the role of the person this window signed in as, as the hub's first frame on each connection names it (the hub ends a
   // connection whose role changed); `unspecified` from an older hub, which never says. Called when it changes.
   onRole?: (r: PersonRole) => void;
@@ -522,6 +525,13 @@ export function connectLive(o: LiveOptions): Live {
         }
         return;
       }
+      if (f.kind === EVENT_KIND.REPO_CLONE_PROGRESS) {
+        // ADR-0171: memory only, for this session's own clones; one that cannot be read is dropped.
+        let line: agora.v1.RepoCloneProgress | undefined;
+        try { line = agora.v1.RepoCloneProgress.decode(f.payload); } catch { return; }
+        o.onCloneProgress?.(line);
+        return;
+      }
       if (f.kind === EVENT_KIND.AGENT_ACTIVITY) {
         // ADR-0161: a line is memory only and changes nothing else; one that cannot be read is dropped, never a reason to start over
         // (a window that resumes is sent every line again).
@@ -542,6 +552,7 @@ export function connectLive(o: LiveOptions): Live {
           // A later log position also proves all same-cursor snapshot rows preceded it.
           if (pos > view.pos) snapshotInProgress = false;
           if (pe.event) applyEvent(view, pos, pe.event);
+          if (pe.event?.repoCloneFinished) o.onCloneFinished?.(pe.event.repoCloneFinished);
           synced = !snapshotInProgress;
         } else {
           return; // unknown kinds are ignored: a newer hub may add some

@@ -14,6 +14,8 @@ import { AgentAvatar, Button, Callout, SegmentedControl } from './kit';
 import { KindCards, NO_COLOUR } from './StartKinds';
 import { isBareName, machineFor, missingNote, shortBinary, trustCommand } from './startChoice';
 import { LaunchSettings } from './LaunchSettings';
+import { CloneRepo, NewFolder } from './FolderMake';
+import { FOLDER_CREATE_CAPABILITY, GIT_CLONE_CAPABILITY, type FolderActions } from '../net/repoClone';
 import { AccountPick } from './AccountPick';
 import type { AccountRow } from '../net/accounts';
 import { SessionPick } from './SessionPick';
@@ -111,7 +113,7 @@ function presetSettings(settings: readonly (readonly [string, string])[], listed
   return state;
 }
 
-export function StartAgent({ projects, machines, initialNode, initialPath, initialKind, forTask, ready, again, onAddAgent, trust, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, onStart, onClose }: {
+export function StartAgent({ projects, machines, initialNode, initialPath, initialKind, forTask, ready, again, onAddAgent, trust, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, folders, onStart, onClose }: {
   projects: readonly ProjectChoice[];
   machines: readonly MachineModel[];
   initialNode?: string;
@@ -146,6 +148,8 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   inspect: (node: string, path: string, createIdentity: boolean) => Promise<DirectoryInfo>;
   // ADR-0053: the sub-folders of a folder on the machine (empty path: its home folder). Missing, or refused by an older machine: the path is typed.
   list?: (node: string, path: string) => Promise<DirectoryListing>;
+  // ADR-0171: a new folder in the browser and a repository clone, each shown only when the chosen machine offers it (absent: neither).
+  folders?: FolderActions;
   // A failure is a Fluent message id, translated when rendered so an open form follows a language change.
   // `level` is the chosen kind's integration level as the machine listed it (3 ACP, 4 adapter: it has a conversation); it is not sent.
   // `launch.account`: an account id, or `none` (ADR-0134); absent, the machine's own choice as before.
@@ -295,7 +299,14 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
       }
     }
   };
-  useEffect(() => { lookGen.current++; setBrowse(undefined); setCanBrowse(!!list); }, [node, list]);
+  useEffect(() => { lookGen.current++; setBrowse(undefined); setCanBrowse(!!list); setCloning(false); }, [node, list]);
+  // ADR-0171: what the chosen machine offers from the dialog, and whether the clone form is open.
+  const offers = (cap: string) => !!online.find((m) => m.id === node)?.capabilities?.includes(cap);
+  const makeFolder = folders?.makeFolder && offers(FOLDER_CREATE_CAPABILITY) ? folders.makeFolder : undefined;
+  const cloneActions = folders?.clone && folders.board && offers(GIT_CLONE_CAPABILITY) ? { clone: folders.clone, board: folders.board, cancelClone: folders.cancelClone } : undefined;
+  const [cloning, setCloning] = useState(false);
+  const absolute = (p: string) => (p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p) ? p : '');
+  const cloned = (p: string) => { setCloning(false); setBrowse(undefined); changePath(p); void choose(p); };
   useEffect(() => {
     if (!node) return;
     let current = true;
@@ -468,9 +479,14 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
             </div> : <>
               <div className="flex gap-2">
                 <input value={path} disabled={busy} autoFocus className="min-w-0 flex-1 font-mono text-body" aria-label={t('start-directory')} onChange={e => { typed.current = true; changePath(e.target.value); }} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && path.trim() && !busyRef.current) void choose(); }} placeholder={t('start-directory-placeholder')} />
-                <Button variant="primary" disabled={!path.trim() || busy} onClick={() => void choose()}>{t('start-select-directory')}</Button>
+                {/* ADR-0171: while the clone form is open its Clone is the one primary action. */}
+                <Button variant={cloning || browse ? 'secondary' : 'primary'} disabled={!path.trim() || busy} onClick={() => void choose()}>{t('start-select-directory')}</Button>
               </div>
-              {canBrowse && !browse && <Button variant="ghost" size="sm" className="justify-self-start" disabled={busy} onClick={() => void look(path.trim().startsWith('/') || /^[A-Za-z]:[\\/]/.test(path.trim()) ? path.trim() : '')}><Icon name="folder" className="size-4" />{t('start-browse')}</Button>}
+              {((canBrowse && !browse) || (cloneActions && !cloning)) && <div className="flex flex-wrap gap-1">
+                {canBrowse && !browse && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void look(path.trim().startsWith('/') || /^[A-Za-z]:[\\/]/.test(path.trim()) ? path.trim() : '')}><Icon name="folder" className="size-4" />{t('start-browse')}</Button>}
+                {cloneActions && !cloning && <Button variant="ghost" size="sm" disabled={busy} onClick={() => setCloning(true)}><Icon name="download" className="size-4" />{t('start-clone-open')}</Button>}
+              </div>}
+              {cloneActions && cloning && <CloneRepo key={node} node={node} parent={browse?.listing?.path ?? absolute(path.trim())} actions={cloneActions} onCloned={cloned} onClose={() => setCloning(false)} />}
               {browse && <div className="grid gap-1 rounded-m border border-line bg-surface-1 p-2" aria-busy={browse.busy}>
                 <div className="flex items-center gap-1.5">
                   <button type="button" className="ide-iconbtn" disabled={!browse.listing?.parent || browse.busy} onClick={() => void look(browse.listing?.parent ?? '')} aria-label={t('start-browse-up')} title={t('start-browse-up')}><Icon name="chevron" className="size-4 rotate-180 rtl:rotate-0" /></button>
@@ -486,8 +502,9 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
                   </button></li>)}
                 </ul>
                 {browse.listing?.truncated && <p className="muted m-0 text-caption">{t('start-browse-more')}</p>}
+                {makeFolder && browse.listing && <NewFolder node={node} parent={browse.listing.path} busy={busy || browse.busy} make={makeFolder} onMade={(p) => void look(p)} />}
               </div>}
-              {known.length > 0 && !browse && <div className="grid gap-1">
+              {known.length > 0 && !browse && !cloning && <div className="grid gap-1">
                 <span className="text-caption text-muted">{t('ide-folder-known')}</span>
                 <ul className="m-0 grid max-h-44 list-none gap-0.5 overflow-y-auto p-0 min-[56rem]:max-h-80">
                   {known.map(p => <li key={p.path}><button type="button" className="kit-row py-1.5" disabled={busy} aria-current={p.path === path ? 'true' : undefined} onClick={() => { changePath(p.path); void choose(p.path); }}>

@@ -30,7 +30,8 @@ type Num = number | bigint | { toString(): string } | null | undefined;
 // Keep these negotiated opt-ins even on a machine that advertises many features.
 function nodeCapabilities(names: readonly string[]): string[] {
   const first = names.slice(0, 16);
-  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK].filter(cap => !first.includes(cap) && names.includes(cap))];
+  // ADR-0171 (t-5890): whether the machine makes folders and clones from the Start an agent dialog is kept wherever it stands.
+  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1'].filter(cap => !first.includes(cap) && names.includes(cap))];
 }
 
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.

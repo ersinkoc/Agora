@@ -139,6 +139,15 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
 
 **Browse folders** under the working-folder field opens a list of the machine's sub-folders (`directory.list`, ADR-0053; it starts in the home folder, or the typed path when there is one). Click a folder to step into it, the arrow goes up one, a Git project is marked, and **Use this folder** continues as if the path had been typed (the machine still resolves and shows it before anything starts). A machine without the command keeps the typed path.
 
+**New folder…** at the bottom of that list makes one folder inside the folder shown and steps into it (ADR-0171). **Clone a repository**
+beside Browse folders opens a short form: the address (`https://…`, `ssh://…`, `git@host:owner/repo` or GitHub's `owner/repo`), the folder
+to clone into (the one being browsed, or the typed path), a folder name (the repository's name when left empty), a branch (the default one
+when left empty) and **With submodules**. The machine clones with its own Git sign-in; the form shows git's progress line and a bar, and
+**Cancel the clone** stops it. When it finishes the dialog goes on with the new folder chosen, as if it had been browsed to; a refusal or a
+failure is said in words (an address with a password in it, a name already there, a host the machine cannot sign in to). Each choice shows
+only when the chosen machine offers it (its policy can switch either off), and only in the owner's window for now.
+Screens: `docs/ux/screens/start-new-folder-*.png`, `start-clone-*.png` (`scripts/screenshots-start-clone.mjs`).
+
 ## The side panel's lists
 
 ![Team chat, dark](screens/panels-redesign-team-chat-dark.png)

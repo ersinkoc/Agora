@@ -38,6 +38,8 @@ import { useGrantRereads } from './terminal/TypingGrantChip';
 import { useGrantFlow } from './net/useGrantFlow';
 import type { TerminalSource } from './terminal/source';
 import { signDirectory, signWorkspacesClean, type DirectoryInfo, type DirectoryListing } from './net/directory';
+import { CloneBoard, signFolderCreate, signRepoClone, type FolderActions } from './net/repoClone';
+import { demoFolderActions, withFolderActions } from './demoClone';
 import { outcomesOf, workspacesOf } from './net/workspaces';
 import { packagesOf, planOf, signInstall } from './net/agentInstall';
 import { settleInstalls, startInstall } from './net/installing';
@@ -358,6 +360,28 @@ export function App() {
     if (!i) throw { code: 'protocol.capability_missing' };
     return { path: i.path ?? '', projectId: i.projectId ?? '', gitRoot: i.gitRoot ?? '', branch: i.branch ?? '', portable: !!i.portable, previousProjectId: i.previousProjectId ?? '' };
   }, [api, device]);
+  // ADR-0171 (t-5890): a new folder and a repository clone from the Start dialog, each at this device's signature over exactly it; a
+  // clone's progress lines and end come over the link into this window's board. The owner's window only (the hub relays them from the
+  // unscoped owner alone).
+  const cloneBoard = useMemo(() => new CloneBoard(), [hub]);
+  const folderActions = useMemo<FolderActions | undefined>(() => (api && device && ownsMachines(role) ? {
+    board: cloneBoard,
+    makeFolder: async (node, parent, name) => {
+      const authorization = await signFolderCreate(device, node, parent, name);
+      const ok = await api.command(node, { folderCreate: { parent, name, authorization } });
+      if (!ok.folderCreate) throw { code: 'protocol.capability_missing' };
+      return ok.folderCreate.path ?? '';
+    },
+    clone: async (node, ask) => {
+      const authorization = await signRepoClone(device, node, ask);
+      const ok = await api.command(node, { repoClone: { ...ask, authorization } });
+      const s = ok.repoCloneStarted;
+      if (!s?.cloneId) throw { code: 'protocol.capability_missing' };
+      cloneBoard.started(node, s.cloneId, s.path ?? '');
+      return { cloneId: s.cloneId, path: s.path ?? '' };
+    },
+    cancelClone: async (node, cloneId) => { await api.command(node, { repoCloneCancel: { cloneId } }); },
+  } : undefined), [api, device, role, cloneBoard]);
   const listDirectory = useCallback(async (node: string, path: string): Promise<DirectoryListing> => {
     if (!api || !device) throw { code: 'approval.signature_invalid' };
     const authorization = await signDirectory(device, node, 'list', path);
@@ -858,6 +882,7 @@ export function App() {
     const bundle = watchBundle(bundleEntry(document));
     const c = connectLive({ url: hub.url, token: hub.token, onView: (v) => setLive(shown(v)),
       onState: (state) => { setLink(state); bundle.link(state === 'live'); }, onPair: pairing.dispatch, onRole: setRole, onCapabilities: setHubCapabilities,
+      onCloneProgress: (line) => cloneBoard.progress(line), onCloneFinished: (f) => cloneBoard.finished(f),
       onRejected: () => {
         forgetToken(hub.token);
         if (activeHub.current === hub) {
@@ -1445,12 +1470,12 @@ export function App() {
   const addAgent = () => { setStarting(false); go('#/device/agents'); };
   // ADR-0154: "Go to it" for an earlier conversation an agent of the machine holds: that agent, as a start opens the one it started.
   const openStartedAgent = (node: string, agentId: string) => { setStarting(false); window.location.hash = `#/agent/${encodeURIComponent(`${node}/${agentId}`)}`; };
-  const startWindow = !hub && import.meta.env.DEV && starting ? <StartAgent initialNode={starting.node} initialPath={starting.path} initialKind={starting.kind} ready={starting.ready} onAddAgent={addAgent} projects={demoProjects} machines={demoMachines}
+  const startWindow = !hub && import.meta.env.DEV && starting ? <StartAgent initialNode={starting.node} initialPath={starting.path} initialKind={starting.kind} ready={starting.ready} onAddAgent={addAgent} projects={demoProjects} machines={withFolderActions(demoMachines)} folders={demoFolderActions}
     loadKinds={async () => DEMO_KINDS}
     loadAccounts={async (node) => { rememberAccounts(node, demoAccounts); return demoAccounts; }}
     loadSessions={async () => demoSessions(Date.now())} onOpenAgent={openStartedAgent}
     list={async (_n, path) => demoList(path)} inspect={async (_n, path) => ({ path, projectId: 'demo', gitRoot: path, branch: 'main', portable: false })} onStart={async () => { setStarting(false); return undefined; }} onClose={() => setStarting(false)} /> : starting && live ? <StartAgent initialNode={starting ? starting.node : undefined} initialPath={starting ? starting.path : undefined} initialKind={starting ? starting.kind : undefined} ready={starting ? starting.ready : undefined} again={starting ? starting.again : undefined} onAddAgent={addAgent} trust={device ? { id: device.id, key: device.publicKeyHex } : undefined}
-    askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} loadKinds={loadKinds} loadAccounts={loadAccounts} loadSessions={loadAgentSessions} onOpenAgent={openStartedAgent} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
+    askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} folders={folderActions} loadKinds={loadKinds} loadAccounts={loadAccounts} loadSessions={loadAgentSessions} onOpenAgent={openStartedAgent} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
 
   // Served by the hub (a production build) and not signed in: ask for the code. Development keeps the demo data.
   const needsSignIn = (!hub || locked) && !import.meta.env.DEV && hash !== '#/gallery' && hash !== '#/demo' && !settingsDemo;
