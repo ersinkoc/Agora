@@ -470,6 +470,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   names `/usr/libexec/agora-step/agora`, 0.3.58, while the node runs `~/.local/bin/agora`) starts every confined agent in the
   fallback. Since t-5157, `agora doctor`, the last line of `agora update` and the node's log at its start say so, with the command;
   the machine's card and the window still say nothing. Owed (schema): show it where the window shows the machine's confinement.
+- **A machine with the root step still needs a restart after the administrator's install** (t-6046, gmktec/agent-42, 2026-12-11).
+  `agora update` names the install and the restart (`systemctl --user restart …`); the restart could go: the supervisor already sees
+  its program file replaced (`program_replaced`) and could restart the node and itself on the new copy, so the install is the only
+  step. It changes the services' lifecycle: an ADR first (agent-224's answer to the t-6046 design note, item 4).
 - **A confined agent reads every process's arguments on Linux** (t-4668, agent-207, 2026-12-09). `/proc/<pid>/cmdline` has no ptrace
   check, so Landlock cannot refuse it. What the node puts there today (read from the manifests and the launch code, not measured):
   - a kind's flags and paths (`--mcp-config <file>`, `--plugin-dir <path>`, a model);

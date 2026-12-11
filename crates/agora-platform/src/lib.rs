@@ -4679,6 +4679,34 @@ pub fn service_status(name: &str) -> io::Result<ServiceState> {
     }
 }
 
+/// t-6046: the program the registered login service `name` runs, as its registration says. Linux reads it back from the unit Agora
+/// wrote; elsewhere it is not read yet (`None`), and callers say only what holds without it.
+pub fn service_program(name: &str) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::service_program(name)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = name;
+        None
+    }
+}
+
+/// t-6046: the command a person runs to restart these registered login services, when this system has one to name (Linux:
+/// `systemctl --user restart …`); `None` elsewhere.
+pub fn service_restart_command(names: &[String]) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::service_restart_command(names)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = names;
+        None
+    }
+}
+
 /// Removes the app's own notifications the system still lists (the desktop shell, before it shows its next one, t-395 F6). On macOS
 /// each listed notification keeps a wait for its click (a thread, and a poll of the list on the main run loop) until it is clicked or
 /// removed: fifty cost about a fifth of a core, ten about 3 % (measured on macOS 27.2). The shell's newest notification stands for

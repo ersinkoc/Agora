@@ -35,6 +35,25 @@ pub(crate) fn any_registered() -> bool {
     })
 }
 
+/// t-6046: each registered login service of the three roles, with the program its registration runs when this system says
+/// (`agora_platform::service_program`): the hub first and the standby last.
+pub(crate) fn registered_programs() -> Vec<(String, Option<std::path::PathBuf>)> {
+    [Role::Hub, Role::Node, Role::Standby]
+        .into_iter()
+        .map(service_name)
+        .filter(|n| {
+            matches!(
+                agora_platform::service_status(n),
+                Ok(ServiceState::Installed { .. })
+            )
+        })
+        .map(|n| {
+            let program = agora_platform::service_program(&n);
+            (n, program)
+        })
+        .collect()
+}
+
 fn service_name(role: Role) -> String {
     format!("{NAME_PREFIX}-{}", role.name())
 }

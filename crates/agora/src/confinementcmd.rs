@@ -149,6 +149,41 @@ impl ProfileMoved {
         )
     }
 
+    /// The program the profile names.
+    pub(crate) fn named(&self) -> &Path {
+        &self.named
+    }
+
+    /// t-6046: what is left after an update when the login services run the root-owned copy the profile names and this update
+    /// replaced the person's own copy (a user-owned program): the install line, unless that copy already says it is `wanted`, then the
+    /// restart of those services. `None` (the caller says [`Self::say`]'s line) for a root-owned program, when no registered service
+    /// runs the named copy, or when this system names no restart command.
+    pub(crate) fn root_step(
+        &self,
+        services: &[(String, Option<PathBuf>)],
+        root_version: impl FnOnce() -> Option<String>,
+        wanted: &str,
+        restart: impl Fn(&[String]) -> Option<String>,
+    ) -> Option<RootStep> {
+        if self.root_owned {
+            return None;
+        }
+        let named = std::fs::canonicalize(&self.named).ok();
+        let runs_named =
+            |p: &Path| p == self.named || named.is_some() && std::fs::canonicalize(p).ok() == named;
+        let names: Vec<String> = services
+            .iter()
+            .filter(|(_, p)| p.as_deref().is_some_and(runs_named))
+            .map(|(n, _)| n.clone())
+            .collect();
+        if names.is_empty() {
+            return None;
+        }
+        let restart = restart(&names)?;
+        let install = (root_version().as_deref() != Some(wanted)).then(|| self.command());
+        Some(RootStep { install, restart })
+    }
+
     /// The exact command that gives confined agents their namespaces again.
     fn command(&self) -> String {
         let (named, program) = (self.named.display(), self.program.display());
@@ -187,6 +222,38 @@ impl ProfileMoved {
             self.program.display(),
             self.command()
         )
+    }
+}
+
+/// t-6046: an update's last lines on a machine whose login services run the root-owned copy ([`ProfileMoved::root_step`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RootStep {
+    /// The administrator's install line; `None` when that copy already is the new version.
+    install: Option<String>,
+    /// The command that restarts the services that run it.
+    restart: String,
+}
+
+impl RootStep {
+    /// One line for the install, when it is owed, then one for the restart.
+    pub(crate) fn say(&self, say: &Say) {
+        for line in self.lines(say) {
+            crate::out_line(&line);
+        }
+    }
+
+    fn lines(&self, say: &Say) -> Vec<String> {
+        let restart = [("command", self.restart.clone().into())];
+        match &self.install {
+            Some(install) => vec![
+                say.text(
+                    key!("cli-update-root-step"),
+                    &[("command", install.clone().into())],
+                ),
+                say.text(key!("cli-update-root-step-restart"), &restart),
+            ],
+            None => vec![say.text(key!("cli-update-root-step-done"), &restart)],
+        }
     }
 }
 
@@ -400,6 +467,97 @@ fn undo_folder(say: &Say, path: &Path) -> Result<ExitCode, PrepareRefusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// t-6046: gmktec's 0.3.66 update. The services run the root-owned copy the profile names and the update replaced the person's
+    /// own copy: two lines, the install and the restart; only the restart once that copy is already the new version; the old
+    /// paragraph when no service runs that copy, for a root-owned program, or with no restart command to name.
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    fn an_update_beside_a_root_owned_copy_ends_with_the_install_and_the_restart() {
+        let moved = |root_owned| ProfileMoved {
+            named: PathBuf::from("/usr/libexec/agora-step/agora"),
+            program: PathBuf::from("/home/u/.local/bin/agora"),
+            root_owned,
+        };
+        let services = vec![
+            (
+                "agora-node".to_string(),
+                Some(PathBuf::from("/usr/libexec/agora-step/agora")),
+            ),
+            (
+                "agora-standby".to_string(),
+                Some(PathBuf::from("/usr/libexec/agora-step/agora")),
+            ),
+        ];
+        let restart = |n: &[String]| Some(format!("restart {}", n.join(" ")));
+        let old = || Some("0.3.65".to_string());
+        let step = moved(false)
+            .root_step(&services, old, "0.3.66", restart)
+            .expect("the services run the root copy");
+        let install = "sudo install -o root -g root -m 0755 /home/u/.local/bin/agora /usr/libexec/agora-step/agora";
+        assert_eq!(
+            step,
+            RootStep {
+                install: Some(install.into()),
+                restart: "restart agora-node agora-standby".into(),
+            }
+        );
+        let en = Say(agora_i18n::Catalog::english());
+        assert_eq!(
+            step.lines(&en),
+            vec![
+                format!("One step left: run this as administrator: `{install}`"),
+                "Then restart the local service: `restart agora-node agora-standby`".to_string(),
+            ]
+        );
+        for line in step.lines(&Say(agora_i18n::Catalog::turkish())) {
+            assert!(!line.contains("cli-update-"), "{line}");
+        }
+        // The root copy already says it is the new version (someone ran the install): only the restart.
+        let done = moved(false)
+            .root_step(&services, || Some("0.3.66".into()), "0.3.66", restart)
+            .unwrap();
+        assert_eq!(done.install, None);
+        assert_eq!(done.lines(&en).len(), 1);
+        assert!(done.lines(&en)[0].ends_with("`restart agora-node agora-standby`"));
+        // A copy that cannot say its version is not taken as the new one.
+        assert!(moved(false)
+            .root_step(&services, || None, "0.3.66", restart)
+            .unwrap()
+            .install
+            .is_some());
+        // Only the services that run the named copy are restarted.
+        let mixed = vec![
+            services[0].clone(),
+            (
+                "agora-hub".to_string(),
+                Some(PathBuf::from("/home/u/.local/bin/agora")),
+            ),
+            ("agora-standby".to_string(), None),
+        ];
+        assert_eq!(
+            moved(false)
+                .root_step(&mixed, old, "0.3.66", restart)
+                .unwrap()
+                .restart,
+            "restart agora-node"
+        );
+        // The old paragraph otherwise.
+        let elsewhere = vec![("agora-node".to_string(), Some(PathBuf::from("/opt/agora")))];
+        assert_eq!(
+            moved(false).root_step(&elsewhere, old, "0.3.66", restart),
+            None
+        );
+        assert_eq!(moved(false).root_step(&[], old, "0.3.66", restart), None);
+        assert_eq!(
+            moved(true).root_step(&services, old, "0.3.66", restart),
+            None
+        );
+        assert_eq!(
+            moved(false).root_step(&services, old, "0.3.66", |_| None),
+            None
+        );
+    }
 
     /// t-5157: a profile in a temporary folder (never `/etc`) naming another program makes `agora update`'s last line and the node's
     /// start line; one naming this program, or none at all, makes neither.

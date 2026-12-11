@@ -485,6 +485,12 @@ const VERSION_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// [`VERSION_WAIT`]. Only run after its checksum (and, unless `--unsigned`, its signature) checked out.
 fn program_version(file: &Path) -> Option<String> {
     agora_platform::set_executable(file, true).ok()?;
+    installed_version(file)
+}
+
+/// The version an installed program says it is, as [`program_version`] reads it, without touching the file (t-6046: the root-owned
+/// copy the login services run, which this user cannot change).
+pub(crate) fn installed_version(file: &Path) -> Option<String> {
     let mut cmd = Command::new(file);
     cmd.arg("--version")
         .env("AGORA_LANG", "en")
@@ -690,8 +696,18 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             }
             // t-5157: an update that leaves the namespace profile naming another program ends namespace mode for confined agents;
             // said last, with the command that gives it back.
+            // t-6046: when the login services run the root-owned copy the profile names, that is all it is: one install line for
+            // an administrator, then the restart.
             if let Some(m) = crate::confinementcmd::ProfileMoved::here() {
-                m.say(say);
+                match m.root_step(
+                    &crate::servicecmd::registered_programs(),
+                    || installed_version(m.named()),
+                    &wanted,
+                    agora_platform::service_restart_command,
+                ) {
+                    Some(step) => step.say(say),
+                    None => m.say(say),
+                }
             }
             ExitCode::SUCCESS
         }

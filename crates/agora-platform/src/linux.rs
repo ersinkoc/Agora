@@ -1623,6 +1623,91 @@ pub(crate) fn service_status(name: &str) -> io::Result<crate::ServiceState> {
     Systemd::from_env()?.status(name)
 }
 
+/// t-6046: the program the login service `name` runs, the first word of `ExecStart=` in the unit file Agora wrote for it. A unit that
+/// does not start with Agora's marker is not Agora's and says nothing (`None`), as does a missing one.
+pub(crate) fn service_program(name: &str) -> Option<PathBuf> {
+    check_name(name).ok()?;
+    // SAFETY: plain call.
+    let euid = unsafe { libc::geteuid() };
+    let dir = unit_dir_for(
+        euid,
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    )
+    .ok()?;
+    let text = fs::read_to_string(dir.join(unit_name(name))).ok()?;
+    text.starts_with(UNIT_MARKER)
+        .then(|| exec_start_program(&text))?
+}
+
+/// The program of an `ExecStart=` line [`unit_text`] wrote: its first word, in double quotes with `%` as `%%` ([`exec_program`]; a
+/// program with a quote or backslash is refused before it is written).
+fn exec_start_program(unit: &str) -> Option<PathBuf> {
+    let line = unit.lines().find_map(|l| l.strip_prefix("ExecStart="))?;
+    let rest = line.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    let program = rest[..end].replace("%%", "%");
+    (!program.is_empty()).then(|| PathBuf::from(program))
+}
+
+/// t-6046: the command that restarts these login services, to say to a person: `systemctl --user restart <units>`.
+pub(crate) fn service_restart_command(names: &[String]) -> Option<String> {
+    if names.is_empty() || names.iter().any(|n| check_name(n).is_err()) {
+        return None;
+    }
+    let units: Vec<String> = names.iter().map(|n| unit_name(n)).collect();
+    Some(format!("systemctl --user restart {}", units.join(" ")))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod service_program_tests {
+    use super::*;
+
+    #[test]
+    fn the_program_is_read_back_from_the_unit_agora_wrote() {
+        let mut spec = crate::ServiceSpec {
+            name: "agora-node".into(),
+            description: "d".into(),
+            program: PathBuf::from("/usr/libexec/agora-step/agora"),
+            args: vec!["supervise".into(), "node".into()],
+            env: Vec::new(),
+            work_dir: PathBuf::from("/home/u/.agora"),
+            restart_supervisor_on_failure: true,
+            keep_children_on_stop: true,
+        };
+        let text = unit_text(&spec).unwrap();
+        assert_eq!(
+            exec_start_program(&text),
+            Some(PathBuf::from("/usr/libexec/agora-step/agora"))
+        );
+        // A `%` is written `%%` and read back as one; a space stays inside the quotes.
+        spec.program = PathBuf::from("/opt/my apps/50%/agora");
+        let text = unit_text(&spec).unwrap();
+        assert_eq!(
+            exec_start_program(&text),
+            Some(PathBuf::from("/opt/my apps/50%/agora"))
+        );
+    }
+
+    #[test]
+    fn a_unit_without_a_quoted_program_says_nothing() {
+        assert_eq!(exec_start_program("[Service]\nExecStart=/bin/true\n"), None);
+        assert_eq!(exec_start_program("[Service]\nType=simple\n"), None);
+        assert_eq!(exec_start_program("ExecStart=\"\" \"x\"\n"), None);
+    }
+
+    #[test]
+    fn the_restart_names_every_unit_and_refuses_a_name_agora_never_gives() {
+        assert_eq!(
+            service_restart_command(&["agora-node".into(), "agora-standby".into()]).as_deref(),
+            Some("systemctl --user restart agora-node.service agora-standby.service")
+        );
+        assert_eq!(service_restart_command(&[]), None);
+        assert_eq!(service_restart_command(&["a b".into()]), None);
+    }
+}
+
 /// [`crate::rename_no_replace`] on Linux: `renameat2(RENAME_NOREPLACE)`, made as a system call (a C library older than glibc 2.28
 /// has no wrapper). `ENOSYS` (a kernel before 3.15) and `EINVAL` (a file system without the flag) are `Unsupported`.
 pub(crate) fn rename_no_replace(from: &std::path::Path, to: &std::path::Path) -> io::Result<()> {

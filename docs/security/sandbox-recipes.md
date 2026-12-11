@@ -94,7 +94,9 @@ then make the node run that program (for the login service, `/usr/local/bin/agor
 program is replaced by an update only with root's rights too; after one moves it, run the step again. `agora doctor` says when, and so do the last line of `agora update` and the node's
 log at its start (`confined-namespaces-profile-moved`), each with the command: the step again for a root-owned program, or for a
 program you own, a root-owned copy put at the path the profile names (`sudo install -o root -g root -m 0755 <program> <that path>`),
-which the node must then run. Where namespaces do
+which the node must then run. When the login services already run that root-owned copy and `agora update` replaced your own, it ends
+with just two lines: the install to run as administrator, then the command that restarts those services (only the restart once that
+copy is already the new version). Where namespaces do
 not apply, the confined agents of one user **share** `/dev/shm`: one can read or replace another's shared-memory objects, and `agora
 doctor` says so; run agents that must not see each other as different OS users.
 
