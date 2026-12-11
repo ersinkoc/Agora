@@ -133,8 +133,11 @@ fn the_commands_answers_and_events_read_as_the_flow_arms() {
         hex(&s.flow_sha256),
         first["flow_sha256_hex"].as_str().expect("sha")
     );
-    // The flow's bytes are the template the format spec shows, exactly.
-    let spec = std::fs::read_to_string(dir().join("../../../docs/specs/flows.md")).expect("spec");
+    // The flow's bytes are the template the format spec shows, exactly. A Windows checkout may give the spec CRLF line ends (it is
+    // documentation, not a fixture): its lines are read as LF, as the fixture's bytes are.
+    let spec = std::fs::read_to_string(dir().join("../../../docs/specs/flows.md"))
+        .expect("spec")
+        .replace("\r\n", "\n");
     let start = spec.find("```toml\n").expect("template") + "```toml\n".len();
     let end = start + spec[start..].find("```").expect("end of template");
     assert_eq!(s.flow, &spec.as_bytes()[start..end]);
