@@ -1175,6 +1175,42 @@ impl ChatBoard {
         t.save = None;
     }
 
+    /// ADR-0168 (t-5520 S2c): an older page of a terminal agent's conversation, made from `pieces` of its session file (oldest
+    /// first): built in a ring of their own, so they get the live ring's cleaning, caps and tool results in place, then redacted with
+    /// the node's values held now (each entry, and the agent's words again as one stream). Oldest first; a piece the ring of 500
+    /// entries or 256 KiB had no room for is left out, the oldest first.
+    pub fn entries_of_pieces(
+        &self,
+        pieces: &[agora_adapters::transcript::Piece],
+        now_ms: u64,
+    ) -> Vec<ChatEntry> {
+        let scratch = ChatBoard::new();
+        let page = AgentId::new("page");
+        for piece in pieces {
+            scratch.push_piece(&page, piece, now_ms);
+        }
+        let g = scratch.lock();
+        let Some(t) = g.get(&page) else {
+            return Vec::new();
+        };
+        let sec = self.secrets().filter(|s| !s.is_empty());
+        let Some(sec) = sec else {
+            return t.entries.iter().cloned().collect();
+        };
+        let mut out: Vec<ChatEntry> = t
+            .entries
+            .iter()
+            .map(|e| redact_entry(e, t.side(e), &sec))
+            .collect();
+        let at: Vec<usize> = (0..out.len()).filter(|&i| in_run(&out[i])).collect();
+        let mut words: Vec<ChatEntry> = at.iter().map(|&i| out[i].clone()).collect();
+        redact_words_again(&mut words, &sec);
+        for (i, w) in at.into_iter().zip(words) {
+            out[i] = w;
+        }
+        out
+    }
+
     /// ADR-0168: whether anyone follows the agent's conversation now (a terminal agent's file is read only while someone does).
     pub fn followed(&self, agent: &AgentId) -> bool {
         self.lock()

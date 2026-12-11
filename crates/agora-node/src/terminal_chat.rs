@@ -17,6 +17,9 @@
 //! files in the order of their last change when first seen, then each new one after them) and the byte offset of the line. A piece
 //! at or below the last id kept is not kept again, so a second look never shows a line twice.
 //!
+//! **Older pages** (`chat.history`, [`TerminalChats::page`]) are read back from the place an entry id names, at most [`REACH`] a
+//! page, on the page's own thread, and made into entries in a ring of their own with the node's redaction; the node keeps no copy.
+//!
 //! **Not available.** A file that is gone, cannot be read, or holds a line too long to read gives one notice in the conversation,
 //! `agent.transcript_unavailable` with its `reason`; the terminal is unaffected. An agent whose run has no bound file yet (it has
 //! just started) has an empty conversation until the usage reader binds one.
@@ -29,8 +32,9 @@ use std::time::Duration;
 
 use agora_adapters::host::ChatItem;
 use agora_adapters::manifest::ReplySpec;
-use agora_adapters::transcript::{position, read_line, Format, Piece, Said};
+use agora_adapters::transcript::{place, position, read_line, Format, Piece, Said};
 use agora_core::AgentId;
+use agora_protocol::v1::ChatEntry;
 
 use crate::chat::{ChatBoard, MAX_ENTRIES};
 use crate::last_reply::ReplyFiles;
@@ -361,6 +365,126 @@ impl TerminalChats {
         }
     }
 
+    /// ADR-0168 (t-5520 S2c): an older page of a terminal agent's conversation, read from its session files back from `before` (an
+    /// entry id, a place in a file; 0: from where reading stands now): at most `limit` entries ([`HISTORY_MAX_ENTRIES`]) and
+    /// [`HISTORY_MAX_BYTES`], newest first, and whether older ones remain. A run's earlier file is read on from its end once a later
+    /// one's start is reached. At most [`REACH`] is read for one page, on the caller's thread (never the connection's reader): a
+    /// stretch that long with nothing to show ends the history there. An agent nobody opened yet has no pages, and a file the tool
+    /// deleted ends them; a file the node cannot read gives `Err` with the notice's reason.
+    ///
+    /// [`HISTORY_MAX_ENTRIES`]: crate::transcript::HISTORY_MAX_ENTRIES
+    /// [`HISTORY_MAX_BYTES`]: crate::transcript::HISTORY_MAX_BYTES
+    pub fn page(
+        &self,
+        agent: &AgentId,
+        before: u64,
+        limit: u32,
+        now_ms: u64,
+    ) -> Result<(Vec<ChatEntry>, bool), &'static str> {
+        use crate::transcript::{entry_json, HISTORY_MAX_BYTES, HISTORY_MAX_ENTRIES};
+        let limit = match usize::try_from(limit).unwrap_or(HISTORY_MAX_ENTRIES) {
+            0 => HISTORY_MAX_ENTRIES,
+            n => n.min(HISTORY_MAX_ENTRIES),
+        };
+        let Some(follow) = self
+            .agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(agent)
+            .cloned()
+        else {
+            return Ok((Vec::new(), false));
+        };
+        // What the read needs, taken under the reading's lock and read without it, so a tick is never held up by a page.
+        let (known, format, spec, glob, now_at) = {
+            let f = follow.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                f.known.clone(),
+                f.format,
+                f.spec.clone(),
+                f.glob.clone(),
+                f.file.map(|i| (i as u64 + 1, f.offset)),
+            )
+        };
+        let (mut ordinal, mut end, below) = if before == 0 {
+            match now_at {
+                Some((ordinal, offset)) => match position(ordinal, offset) {
+                    Some(below) => (ordinal, offset, below),
+                    None => return Ok((Vec::new(), false)),
+                },
+                None => return Ok((Vec::new(), false)),
+            }
+        } else {
+            let (ordinal, offset) = place(before);
+            (ordinal, offset, before)
+        };
+        // Pieces become fewer entries (a result joins its call), so twice the page is looked for.
+        let want = limit.saturating_mul(2);
+        let mut budget = REACH;
+        let mut pieces: Vec<Piece> = Vec::new();
+        let mut more;
+        loop {
+            let Some(path) = ordinal
+                .checked_sub(1)
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| known.get(i))
+            else {
+                more = false;
+                break;
+            };
+            let found = older(
+                path,
+                ordinal,
+                end,
+                below,
+                &mut budget,
+                want - pieces.len(),
+                format,
+                &spec,
+                &glob,
+            );
+            let (mut got, at_start) = match found {
+                Ok(x) => x,
+                Err("gone") => {
+                    more = false;
+                    break;
+                }
+                Err(reason) => return Err(reason),
+            };
+            got.append(&mut pieces);
+            pieces = got;
+            if pieces.len() >= want || budget == 0 {
+                more = !pieces.is_empty() && !(at_start && ordinal == 1);
+                break;
+            }
+            if !at_start || ordinal <= 1 {
+                more = false;
+                break;
+            }
+            ordinal -= 1;
+            end = u64::MAX;
+        }
+        let entries = self.board.entries_of_pieces(&pieces, now_ms);
+        let mut page = Vec::new();
+        let mut bytes = 0;
+        for e in entries.iter().rev() {
+            if page.len() == limit {
+                break;
+            }
+            let size = entry_json(e).to_string().len();
+            if !page.is_empty() && bytes + size > HISTORY_MAX_BYTES {
+                break;
+            }
+            bytes += size;
+            page.push(e.clone());
+        }
+        // Older pieces than the page's oldest entry remain (left out by the page's caps or the ring's): the next page reads them.
+        if let (Some(last), Some(first)) = (page.last(), pieces.first()) {
+            more |= last.entry_id > first.id;
+        }
+        Ok((page, more))
+    }
+
     /// The pieces of one line that starts at `offset` in the file `ordinal`.
     fn read(&self, f: &Follow, ordinal: u64, offset: u64, line: &[u8]) -> Vec<Piece> {
         let (Some(id), Ok(text)) = (position(ordinal, offset), std::str::from_utf8(line)) else {
@@ -451,6 +575,86 @@ fn open_bound(path: &std::path::Path, glob: &str) -> Result<std::fs::File, &'sta
     }
     below()?;
     Ok(file)
+}
+
+/// The pieces of the lines of the file `ordinal` (at `path`) that hold a place below `below`, read back from `end` (clamped to the
+/// file's length) 8 MiB at a time until `want` are found, the file's start, or `budget` (counted down) is spent: oldest first, and
+/// whether the file's start was reached. The line `end` falls inside of is read whole, so a page that begins after its first piece
+/// still gets the ones before. A line longer than [`MAX_LINE`] is left out. The file is opened as the live view opens it
+/// ([`open_bound`]); a refusal or a read that fails is the notice's reason.
+#[allow(clippy::too_many_arguments)]
+fn older(
+    path: &std::path::Path,
+    ordinal: u64,
+    end: u64,
+    below: u64,
+    budget: &mut u64,
+    want: usize,
+    format: Format,
+    spec: &ReplySpec,
+    glob: &str,
+) -> Result<(Vec<Piece>, bool), &'static str> {
+    let mut file = open_bound(path, glob)?;
+    let len = file.metadata().map_err(|e| reason_of(&e))?.len();
+    let mut end = end.min(len);
+    // The rest of the line `end` falls inside of, up to its line break (none: it is not ended yet, and is left out).
+    let mut tail = Vec::new();
+    file.seek(SeekFrom::Start(end)).map_err(|e| reason_of(&e))?;
+    file.by_ref()
+        .take(MAX_LINE as u64 + 1)
+        .read_to_end(&mut tail)
+        .map_err(|e| reason_of(&e))?;
+    match tail.iter().position(|&b| b == b'\n') {
+        Some(n) => tail.truncate(n + 1),
+        None => tail.clear(),
+    }
+    let mut steps: Vec<Vec<Piece>> = Vec::new();
+    let mut found = 0usize;
+    while end > 0 && found < want && *budget > 0 {
+        let start = end.saturating_sub(STEP.min(*budget));
+        let mut buf = Vec::new();
+        file.seek(SeekFrom::Start(start))
+            .map_err(|e| reason_of(&e))?;
+        file.by_ref()
+            .take(end - start)
+            .read_to_end(&mut buf)
+            .map_err(|e| reason_of(&e))?;
+        *budget = budget.saturating_sub(end - start);
+        buf.extend_from_slice(&tail);
+        let first = if start == 0 {
+            0
+        } else {
+            buf.iter()
+                .position(|&b| b == b'\n')
+                .map_or(buf.len(), |n| n + 1)
+        };
+        let mut pieces = Vec::new();
+        let mut at = first;
+        while let Some(n) = buf[at..].iter().position(|&b| b == b'\n') {
+            let line = &buf[at..at + n];
+            if line.len() <= MAX_LINE {
+                if let (Some(id), Ok(text)) = (
+                    position(ordinal, start + at as u64),
+                    std::str::from_utf8(line),
+                ) {
+                    pieces.extend(
+                        read_line(format, text.trim_end_matches('\r'), id, spec)
+                            .into_iter()
+                            .filter(|p| p.id < below),
+                    );
+                }
+            }
+            at += n + 1;
+        }
+        found += pieces.len();
+        steps.push(pieces);
+        tail = buf[..first].to_vec();
+        if tail.len() > MAX_LINE {
+            tail.clear();
+        }
+        end = start;
+    }
+    Ok((steps.into_iter().rev().flatten().collect(), end == 0))
 }
 
 #[cfg(test)]
@@ -604,6 +808,8 @@ mod tests {
         r.chats.tick(2);
         assert_eq!(reasons(&r), ["link"]);
         assert!(texts(&r).iter().all(|t| !t.2.contains("secret")));
+        // An older page is refused the same way.
+        assert_eq!(r.chats.page(&r.agent, 0, 200, 9), Err("link"));
         drop(sub);
     }
 
@@ -821,6 +1027,145 @@ mod tests {
         assert_eq!(texts(&r).len(), 3);
         assert_eq!(texts(&r)[2].2, "after");
         drop(sub);
+    }
+
+    /// Every older page from `before` until none remain, newest first.
+    fn all_pages(r: &Rig, mut before: u64) -> Vec<ChatEntry> {
+        let mut all = Vec::new();
+        loop {
+            let (page, more) = r.chats.page(&r.agent, before, 200, 9).unwrap();
+            assert!(page.len() <= 200);
+            assert!(page.iter().all(|e| before == 0 || e.entry_id < before));
+            assert!(
+                page.windows(2).all(|w| w[0].entry_id > w[1].entry_id),
+                "newest first"
+            );
+            if let Some(last) = page.last() {
+                before = last.entry_id;
+            }
+            let done = !more || page.is_empty();
+            all.extend(page);
+            if done {
+                return all;
+            }
+        }
+    }
+
+    #[test]
+    fn older_pages_are_read_back_from_the_file_until_its_start() {
+        let r = rig("pages");
+        let mut all = String::new();
+        for i in 0..(MAX_ENTRIES + 450) {
+            all.push_str(&person(&format!("q{i}")));
+            all.push('\n');
+        }
+        append(&r, &all);
+        open(&r);
+        let ring = r.board.snapshot(&r.agent);
+        assert_eq!(ring.len(), MAX_ENTRIES);
+        let older = all_pages(&r, ring[0].entry_id);
+        assert_eq!(older.len(), 450);
+        assert_eq!(older[0].text, "q449");
+        assert_eq!(older[449].text, "q0");
+        assert_eq!(older[449].entry_id, position(1, 0).unwrap());
+        // From 0: from where reading stands, the whole file.
+        assert_eq!(all_pages(&r, 0).len(), MAX_ENTRIES + 450);
+    }
+
+    /// A window can send any `before`: one past the end of a file reads up to its end, and one naming no file of the run (an ordinal
+    /// past them, ordinal 0, the highest id) is an empty page that says nothing more; never a panic or a read past the end.
+    #[test]
+    fn a_before_past_a_files_end_or_naming_no_file_gives_a_clamped_or_empty_page() {
+        use agora_adapters::transcript::{MAX_OFFSET, MAX_ORDINAL};
+        let r = rig("page-edges");
+        append(&r, &(person("one") + "\n" + &person("two") + "\n"));
+        open(&r);
+        let len = std::fs::metadata(&r.file).unwrap().len();
+        let texts = |before: u64| {
+            let (page, more) = r.chats.page(&r.agent, before, 200, 9).unwrap();
+            (
+                page.iter().map(|e| e.text.clone()).collect::<Vec<_>>(),
+                more,
+            )
+        };
+        let whole = (vec!["two".to_owned(), "one".to_owned()], false);
+        for before in [
+            position(1, len).unwrap(),
+            position(1, len + 5).unwrap(),
+            position(1, MAX_OFFSET).unwrap(),
+        ] {
+            assert_eq!(texts(before), whole, "{before:#x}");
+        }
+        for before in [
+            position(2, 0).unwrap(),
+            position(MAX_ORDINAL, MAX_OFFSET).unwrap(),
+            1,
+            u64::MAX,
+        ] {
+            assert_eq!(texts(before), (Vec::new(), false), "{before:#x}");
+        }
+    }
+
+    #[test]
+    fn a_page_holds_the_earlier_pieces_of_the_line_it_begins_in_and_reads_on_into_an_earlier_file()
+    {
+        let r = rig("inline");
+        append(&r, &(person("first file") + "\n"));
+        let next = r.dir.join("next.jsonl");
+        let two = r#"{"type":"assistant","userType":"external","message":{"role":"assistant","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}}"#;
+        std::fs::write(&next, format!("{}\n{two}\n", person("second file"))).unwrap();
+        // The tool begins its second file while followed: it is read from its end, after the first.
+        open(&r);
+        let (_s, sub) = r.board.follow(&r.agent);
+        r.files.set(HashMap::from([(
+            r.agent.clone(),
+            vec![r.file.clone(), next],
+        )]));
+        r.chats.tick(2);
+        drop(sub);
+        let ring = r.board.snapshot(&r.agent);
+        assert_eq!(
+            ring.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+            ["first file", "second file", "a", "b"]
+        );
+        // Before "b" (the line's second piece): "a" of the same line, then the earlier line, then the earlier file.
+        let older = all_pages(&r, ring[3].entry_id);
+        assert_eq!(
+            older.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+            ["a", "second file", "first file"]
+        );
+        assert_eq!(older[2].entry_id, position(1, 0).unwrap());
+    }
+
+    #[test]
+    fn a_page_joins_a_result_to_its_call_redacts_and_ends_where_the_file_went() {
+        let r = rig("page-tool");
+        let mut all = String::new();
+        all.push_str(&(call("toolu_9") + "\n"));
+        all.push_str(&(result("toolu_9", &format!("key {SECRET}")) + "\n"));
+        for i in 0..MAX_ENTRIES {
+            all.push_str(&(person(&format!("q{i}")) + "\n"));
+        }
+        append(&r, &all);
+        open(&r);
+        let ring = r.board.snapshot(&r.agent);
+        let (page, more) = r.chats.page(&r.agent, ring[0].entry_id, 200, 9).unwrap();
+        assert!(!more);
+        assert_eq!(page.len(), 1, "{page:?}");
+        assert_eq!(page[0].status, ToolStatus::Completed as i32);
+        assert!(!page[0].output.contains(SECRET), "{}", page[0].output);
+        std::fs::remove_file(&r.file).unwrap();
+        assert_eq!(
+            r.chats.page(&r.agent, ring[0].entry_id, 200, 9).unwrap(),
+            (Vec::new(), false)
+        );
+        // An agent nobody opened has no pages.
+        assert_eq!(
+            r.chats
+                .page(&AgentId::new("agent-other"), 0, 200, 9)
+                .unwrap(),
+            (Vec::new(), false)
+        );
     }
 
     #[test]

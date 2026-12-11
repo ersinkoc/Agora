@@ -55,7 +55,22 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     Error::new(ErrorCode::AgentNotFound).with("agent_id", h.agent_id.as_str())
                 );
             }
-            let (entries, more) = ctx.chat.history(&agent, h.before_entry_id, h.limit);
+            // ADR-0168 (t-5520 S2c): a terminal agent's older pages are read from its session file (the node keeps no copy).
+            let transcript = {
+                let sup = ctx.sup();
+                sup.list()
+                    .into_iter()
+                    .find(|v| v.id == agent && v.terminal)
+                    .and_then(|v| sup.transcript_spec(&v.kind))
+            };
+            let (entries, more) = match (transcript, ctx.terminal_chats.as_ref()) {
+                (Some(_), Some(chats)) => chats
+                    .page(&agent, h.before_entry_id, h.limit, crate::grants::now_ms())
+                    .map_err(|reason| {
+                        Error::new(ErrorCode::AgentTranscriptUnavailable).with("reason", reason)
+                    })?,
+                _ => ctx.chat.history(&agent, h.before_entry_id, h.limit),
+            };
             Ok(v1::CommandOk {
                 result: Some(Ok_::ChatHistory(v1::ChatHistoryResult {
                     entries,

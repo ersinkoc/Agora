@@ -704,9 +704,12 @@ terminal agent's `chat.subscribe` with an empty snapshot, as before. The window 
 The node reads the file only while someone follows the agent's conversation: a subscription first reads back from the file's end
 (8 MiB at a time, at most 64 MiB, until the ring's 500 entries are found) on its own thread, never on the connection's reader; then
 what the tool appends is read every 250 ms, at most 1 MiB an agent each time. A newer file the usage reader binds in the same run
-(the tool started another session) takes the next ordinal and is read from its end. Until t-5520 S2c, `chat.history` for such an
-agent answers an empty page with `more = false` (the window holds what the subscription sent, the ring's last 500 entries); reading
-further back in the file comes with S2c.
+(the tool started another session) takes the next ordinal and is read from its end. `chat.history` for such an
+agent reads back from the place its `before_entry_id` names, at most 64 MiB for one page, off the connection's reader. A run's
+earlier file is read on from its end once a later one's start is reached, and a stretch of 64 MiB with nothing to show ends the
+history there (`more = false`). A line without its own time is timed when it is read, so its time on a page can differ from the
+stream's. A tool result shown on the page joins its call when both are on that page. Pages follow a subscription: before any
+`chat.subscribe` has opened the agent's conversation on this node, its `chat.history` is an empty page.
 
 Earlier saved session (ADR-0089 decision 5, t-800): `ChatEarlierHistory` (`CommandRequest` 168, capability
 `chat.history.earlier.v1`) uses the same routed agent scope, page budget and redaction as `ChatHistory`. It reads only the

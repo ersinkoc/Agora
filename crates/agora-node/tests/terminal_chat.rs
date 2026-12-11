@@ -200,19 +200,41 @@ time = "timestamp"
     // Each id is the record's place in the file: the first bound file (ordinal 1), increasing with the offset.
     assert!(shown.iter().all(|e| e.entry_id >> 40 == 1), "{shown:?}");
     assert!(shown.windows(2).all(|w| w[0].entry_id < w[1].entry_id));
-    // The node keeps no copy on its own disk: its older page is empty.
-    let page = c
-        .call(Cmd::ChatHistory(v1::ChatHistory {
-            agent_id: agent.clone(),
-            before_entry_id: shown[0].entry_id,
-            limit: 50,
-        }))
-        .unwrap()
-        .unwrap();
-    let Some(Ok_::ChatHistory(page)) = page.result else {
-        panic!("not a page");
+    // Older pages are read from the file (the node keeps no copy): before the answer, the three earlier entries, newest first, as the
+    // stream showed them; before the first, nothing.
+    let page = |c: &mut Client, before: u64| {
+        let r = c
+            .call(Cmd::ChatHistory(v1::ChatHistory {
+                agent_id: agent.clone(),
+                before_entry_id: before,
+                limit: 50,
+            }))
+            .unwrap()
+            .unwrap();
+        let Some(Ok_::ChatHistory(page)) = r.result else {
+            panic!("not a page");
+        };
+        page
     };
-    assert!(page.entries.is_empty() && !page.more, "{page:?}");
+    let older = page(&mut c, shown[3].entry_id);
+    assert!(!older.more, "{older:?}");
+    // The same entries (a line without its own time is timed when it is read, so times are not compared).
+    let what = |e: &v1::ChatEntry| {
+        (
+            e.entry_id,
+            e.role,
+            e.kind,
+            e.text.clone(),
+            e.status,
+            e.output.clone(),
+        )
+    };
+    assert_eq!(
+        older.entries.iter().map(what).collect::<Vec<_>>(),
+        [&shown[2], &shown[1], &shown[0]].map(what)
+    );
+    let first = page(&mut c, shown[0].entry_id);
+    assert!(first.entries.is_empty() && !first.more, "{first:?}");
     // A kind without `[transcript]` keeps the empty conversation of a terminal agent.
     let other = start(&mut c, "plainsh");
     c.call_on(4, Cmd::ChatSubscribe(v1::ChatSubscribe { agent_id: other }))
