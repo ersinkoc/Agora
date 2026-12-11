@@ -4,8 +4,9 @@ import type { agora } from '../gen/agora.js';
 import { t } from '../i18n';
 import { toHex } from '../net/approval';
 import { writeClipboardText } from '../net/clipboard';
-import { generateClipboardDeviceKey, openClipboardBody, openClipboardPreview, sealClipboardItem, type ClipboardSealedPart, type ClipboardText } from '../net/clipboardCrypto';
+import { generateClipboardDeviceKey, openClipboardBody, openClipboardPreview, sealClipboardItem, type ClipboardText } from '../net/clipboardCrypto';
 import { clipboardPin, keepClipboardDeviceKey, readClipboardDeviceKey, type StoredClipboardDeviceKey } from '../net/clipboardDevice';
+import { envelope, fromEnvelope, keyFingerprint, recipientsOf } from '../net/sharedClipboard';
 import { clipboardTransport } from '../net/clipboardTransport';
 import type { ClipboardPaste } from '../net/clipboardTarget';
 import { hubNow } from '../net/hubClock';
@@ -16,27 +17,6 @@ type Transport = ReturnType<typeof clipboardTransport>;
 type Directory = agora.v1.IClipboardDevicesResult;
 type Listing = agora.v1.IClipboardListResult;
 type Entry = { id: Uint8Array; at: number; expires: number; preview: string; source?: string };
-
-function fromEnvelope(bytes?: Uint8Array | null): ClipboardSealedPart {
-  if (!bytes || bytes.length < 28) throw new TypeError('clipboard envelope');
-  return { iv: bytes.slice(0, 12), ciphertext: bytes.slice(12) };
-}
-
-function envelope(part: ClipboardSealedPart): Uint8Array {
-  const bytes = new Uint8Array(part.iv.length + part.ciphertext.length);
-  bytes.set(part.iv);
-  bytes.set(part.ciphertext, part.iv.length);
-  return bytes;
-}
-
-async function keyFingerprint(key: Uint8Array): Promise<string> {
-  return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(key)))).slice(0, 24);
-}
-
-function recipientsOf(directory: Directory) {
-  return (directory.devices ?? []).flatMap((device) => device.enrolled && device.deviceId && device.encryptionPublicKey
-    ? [{ deviceId: device.deviceId, publicKeySpki: device.encryptionPublicKey }] : []);
-}
 
 export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused, denied, close, onEnrollment }: {
   deviceId: string; send: Transport; initialDraft?: ClipboardText; paste?: ClipboardPaste; onRefused: () => void;
@@ -286,7 +266,7 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
             {opened !== undefined && <div className="flex flex-col gap-2">
               <textarea aria-label={t('clipboard-window-open-item')} value={opened.text} readOnly rows={3} className="rounded-s border border-line bg-surface-0 p-2" />
               <Button variant="primary" disabled={busy} onClick={() => run(async (turn) => {
-                await writeClipboardText(opened.text);
+                await writeClipboardText(opened.text, { shared: true });
                 if (valid(turn)) setNotice('clipboard-window-copied');
               })}>{t('clipboard-window-copy-here')}</Button>
               {paste && <Button disabled={busy} onClick={() => {

@@ -4980,6 +4980,23 @@ clipboard-paste-gone = { $name } can no longer take a paste. Pick another.
 clipboard-copied = Copied to this device.
 clipboard-copy-failed = This device’s clipboard refused the copy.
 clipboard-secret-masked = Hidden text that looks like a secret. Hover or focus to show it.
+clipboard-send = Send my copies to my other devices
+clipboard-send-hint = Copies that look like a password or key are not sent. Use Send on the copy to send one.
+clipboard-setup-line = Copies made here stay in this window. To have them on your other devices too, set up the shared clipboard.
+clipboard-setup = Set up
+clipboard-waiting-line = This device is waiting for one of your other devices to let it in.
+clipboard-open = Open
+clipboard-check-line = Copies are not sent until you check your devices.
+clipboard-check = Check devices
+clipboard-failed-line = Copies from your other devices could not be loaded. Trying again shortly.
+clipboard-from-devices = From your other devices
+clipboard-other-device = Another device
+clipboard-send-one = Send to my other devices
+clipboard-sent = Sent
+clipboard-sent-now = Sent to your other devices.
+clipboard-send-failed = Could not send it to your other devices.
+clipboard-send-large = Too large to send to your other devices (over 64 KB).
+clipboard-take-failed = It is no longer there: it expired or was cleared.
 
 # Settings defaults. $name is a row label and $value is the localized default.
 settings-value-on = On

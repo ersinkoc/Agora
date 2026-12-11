@@ -3,8 +3,9 @@ import { copyHistory } from './copyHistory';
 
 /** Copy text on the window's device after a user action, including on an HTTP LAN origin. Each copy also goes to the window's history of
  *  copies (t-6188), with the pane it was made in; `record: false` for a copy taken from that history itself. */
-export async function writeClipboardText(text: string, { record = true }: { record?: boolean } = {}): Promise<void> {
-  const where = record ? copiedFrom() : undefined;
+// `shared`: the text came from the person's other devices (the shared clipboard): it is kept in the tab's list but not sent back.
+export async function writeClipboardText(text: string, { record = true, shared = false }: { record?: boolean; shared?: boolean } = {}): Promise<void> {
+  const where = record ? (shared ? { shared } : copiedFrom()) : undefined;
   await writeSystemClipboard(text);
   if (record) copyHistory.record(text, where);
 }

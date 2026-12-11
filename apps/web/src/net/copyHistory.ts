@@ -1,5 +1,5 @@
 // t-6188: the copies made in this window, newest first, for the Clipboard tab. Kept in memory only, for this window's session: never in
-// localStorage, never sent anywhere by this module (ADR-0164; sending to the person's other devices is the tab's own, explicit step).
+// localStorage, never sent anywhere by this module (ADR-0164; sending to the person's other devices is net/sharedClipboard.ts's).
 // A lock, a sign-out and turning "Keep a history of copies" off empty it.
 import { looksSecret } from './secretText';
 
@@ -14,6 +14,8 @@ export interface CopyItem {
   readonly source?: string;
   readonly machine?: string;
   readonly secret: boolean;
+  /** It came from the person's other devices (t-6188 step 4): it is not sent back. */
+  readonly shared?: boolean;
 }
 
 export interface CopyHistoryState {
@@ -37,9 +39,10 @@ export function createCopyHistory(now: () => number = Date.now) {
     /** Called for each copy recorded (the tab's send step listens). */
     onRecord(listener: Recorded): () => void { recorded.add(listener); return () => { recorded.delete(listener); }; },
     /** A copy the person made in this window. The same text copied again moves to the top instead of being listed twice. */
-    record(text: string, where?: { source?: string; machine?: string }): void {
+    record(text: string, where?: { source?: string; machine?: string; shared?: boolean }): void {
       if (!state.keep || !text) return;
-      const item: CopyItem = { id: next++, text, at: now(), source: where?.source, machine: where?.machine, secret: looksSecret(text) };
+      const item: CopyItem = { id: next++, text, at: now(), source: where?.source, machine: where?.machine, secret: looksSecret(text),
+        ...(where?.shared ? { shared: true } : {}) };
       const items = [item, ...state.items.filter((x) => x.text !== text)].slice(0, MAX_COPIES);
       set({ ...state, items });
       for (const listener of [...recorded]) listener(item);

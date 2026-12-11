@@ -4749,6 +4749,23 @@ clipboard-paste-gone = { $name } artık yapıştırma alamıyor. Başka birini s
 clipboard-copied = Bu cihaza kopyalandı.
 clipboard-copy-failed = Bu cihazın panosu kopyalamayı reddetti.
 clipboard-secret-masked = Sır gibi görünen gizli metin. Göstermek için üzerine gelin ya da odaklayın.
+clipboard-send = Kopyalarımı diğer cihazlarıma gönder
+clipboard-send-hint = Parola ya da anahtar gibi görünen kopyalar gönderilmez. Birini göndermek için kopyadaki Gönder'i kullanın.
+clipboard-setup-line = Burada yapılan kopyalar bu pencerede kalır. Diğer cihazlarınızda da olması için paylaşılan panoyu kurun.
+clipboard-setup = Kur
+clipboard-waiting-line = Bu cihaz, diğer cihazlarınızdan birinin onu içeri almasını bekliyor.
+clipboard-open = Aç
+clipboard-check-line = Cihazlarınızı kontrol edene kadar kopyalar gönderilmez.
+clipboard-check = Cihazları kontrol et
+clipboard-failed-line = Diğer cihazlarınızdan gelen kopyalar yüklenemedi. Birazdan yeniden denenecek.
+clipboard-from-devices = Diğer cihazlarınızdan
+clipboard-other-device = Başka bir cihaz
+clipboard-send-one = Diğer cihazlarıma gönder
+clipboard-sent = Gönderildi
+clipboard-sent-now = Diğer cihazlarınıza gönderildi.
+clipboard-send-failed = Diğer cihazlarınıza gönderilemedi.
+clipboard-send-large = Diğer cihazlarınıza göndermek için çok büyük (64 KB'tan fazla).
+clipboard-take-failed = Artık yok: süresi doldu ya da temizlendi.
 
 # Ayar varsayılanları. $name satır etiketi, $value yerelleştirilmiş varsayılandır.
 settings-value-on = Açık

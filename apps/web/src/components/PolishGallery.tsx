@@ -28,7 +28,8 @@ import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { GuideSection, ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
 import { MachineKeptTeams } from './KeptTeam';
-import { ClipboardPanel } from './ClipboardPanel';
+import { ClipboardPanel, type SharedView } from './ClipboardPanel';
+import type { SharedState } from '../net/sharedClipboard';
 import { createCopyHistory } from '../net/copyHistory';
 import type { PasteTarget } from '../net/clipboardTarget';
 import type { TeamRefusalV } from '../net/teamRefused';
@@ -51,6 +52,17 @@ const clipboardSample = (() => {
   history.record('cargo test -p agora-node --lib private_ref', { source: 'claude · amber', machine: 'laptop' });
   return history;
 })();
+// Step 4: this device is in the shared clipboard: its sending switch, one copy marked sent, and an item from the phone.
+const fixedShared = (state: SharedState): SharedView => ({
+  subscribe: () => () => {}, state: () => state, refresh: async () => {}, share: async () => 'not-ready', setSend: () => {},
+  take: async () => undefined, hide: () => {}, expire: () => {}, open: () => {},
+});
+const clipboardShared = fixedShared({
+  status: 'ready', send: true, sent: new Set(['cargo test -p agora-node --lib private_ref']),
+  entries: [{ id: 'a1', at: AT - 5 * 60_000, expires: AT + 10 * 60_000, preview: 'ssh deploy@build -p 2222', source: { device: 'Phone' } }],
+});
+const clipboardEmpty = createCopyHistory(() => AT);
+const clipboardSetup = fixedShared({ status: 'setup', send: true, sent: new Set(), entries: [] });
 const clipboardTargets: PasteTarget[] = [
   { key: {}, label: 'claude · amber', machine: 'laptop', kind: 'terminal', last: true, paste: () => true },
   { key: {}, label: 'codex · teal', machine: 'build', kind: 'draft', last: false, paste: () => true },
@@ -329,7 +341,10 @@ export function PolishGallery() {
         </div>
       </div>
       <div data-polish-clipboard className="max-w-sm rounded-l border border-line bg-surface-1 p-3">
-        <ClipboardPanel now={AT} store={clipboardSample} fixedTargets={clipboardTargets} />
+        <ClipboardPanel now={AT} store={clipboardSample} shared={clipboardShared} fixedTargets={clipboardTargets} />
+      </div>
+      <div data-polish-clipboard-setup className="max-w-sm rounded-l border border-line bg-surface-1 p-3">
+        <ClipboardPanel now={AT} store={clipboardEmpty} shared={clipboardSetup} fixedTargets={clipboardTargets} />
       </div>
       <div data-polish-team-guide className="max-w-3xl">
         <GuideSection source={guideShared} projectId="auth" agents={guideAgents} />

@@ -12,6 +12,7 @@ import { readClipboardDeviceKey } from './net/clipboardDevice';
 import { focusedClipboardTarget } from './net/clipboardTarget';
 import { clipboardTransport } from './net/clipboardTransport';
 import { copyHistory } from './net/copyHistory';
+import { sharedClipboard } from './net/sharedClipboard';
 import { useOwnFrame, WindowFrame } from './net/desktopFrame';
 import { approvalName } from './net/approvalText';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
@@ -288,6 +289,15 @@ export function App() {
     }).catch(() => { /* An unavailable shared clipboard leaves the local Copy actions available. */ });
     return () => { active = false; };
   }, [clipboardOwnerNow, device]);
+  // t-6188 step 4: the Clipboard tab's shared part follows the same owner; its Set up and Check buttons open the shared clipboard's window.
+  useEffect(() => {
+    sharedClipboard.attach(clipboardOwnerNow, device?.id, clipboardOwnerNow ? () => {
+      if (clipboardOwner.current !== clipboardOwnerNow) return;
+      clipboardTarget.current = undefined;
+      setClipboardDenied(false);
+      setClipboardOpening({ owner: clipboardOwnerNow });
+    } : undefined);
+  }, [clipboardOwnerNow, device?.id]);
   const offerClipboard = useCallback((draft: ClipboardText) => {
     const owner = clipboardOwner.current;
     if (!owner || clipboardEnrollment?.owner !== owner || !draft.text || !fitsClipboardText(draft.text)) return false;
@@ -1704,7 +1714,7 @@ export function App() {
           if (clipboardOwner.current !== clipboardOwnerNow) return;
           setClipboardDenied(true);
           setClipboardOpening({ owner: clipboardOwnerNow });
-        }} close={() => { clipboardTarget.current = undefined; setClipboardOpening(undefined); }} />}
+        }} close={() => { clipboardTarget.current = undefined; setClipboardOpening(undefined); void sharedClipboard.refresh(); }} />}
       {palette && <CommandPalette items={needsSignIn ? items : [...items, ...settingsPaletteEntries({
         reach: settingsHost.reach,
         ...(shellDrawn ? {} : { legacy: { devices: deviceProps.device ? 'device' : deviceProps.others?.length ? 'devices' : undefined } }),
