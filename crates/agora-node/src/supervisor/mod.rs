@@ -57,7 +57,7 @@ pub use helpers::{
     QUOTA_REPORT_RATE, REPORT_RATE, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
 };
 use launch::*;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) use tests::fake_agent_bin;
 
 /// Restart policy for agents that die on their own (crash, non-zero exit, signal). A user stop is never

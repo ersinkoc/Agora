@@ -4,16 +4,11 @@ use super::tests::DeviceKey;
 use super::*;
 use crate::approvals::NodeApprovals;
 use crate::grants::{Grants, SignedCommands};
-#[cfg(unix)]
 use crate::supervisor::fake_agent_bin;
 use agora_core::{NodeId, ProjectId};
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 use v1::agent_prompt_bound_receipt::State;
-
-#[cfg(windows)]
-#[path = "../../../../agora-fake-agent/support/mod.rs"]
-mod fake_agent_bin;
 
 const NODE: &str = "fixture-node";
 const TEXT: &str = "Reviewed café\n\tKeep this layout.";

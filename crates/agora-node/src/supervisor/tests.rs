@@ -2272,7 +2272,7 @@ mod adapter_option_tests {
 }
 
 /// The fake agent, for the tests here that start a real adapter (the path is relative to this file's folder).
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "../../../agora-fake-agent/support/mod.rs"]
 pub(crate) mod fake_agent_bin;

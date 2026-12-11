@@ -396,7 +396,7 @@ impl Supervisor {
             kind,
             what: LaunchWhat::Terminal {
                 plan: Some(plan),
-                extras,
+                extras: Box::new(extras),
             },
             choice,
             worktree,
@@ -457,7 +457,9 @@ impl Supervisor {
                     } = *launch;
                     match (what, spawned.0) {
                         (LaunchWhat::Terminal { extras, .. }, SpawnedWhat::Terminal(t)) => {
-                            self.put_terminal(&id, agent, t, extras, choice, worktree, branch, now);
+                            self.put_terminal(
+                                &id, agent, t, *extras, choice, worktree, branch, now,
+                            );
                         }
                         (LaunchWhat::Adapter { spec, mesh, .. }, SpawnedWhat::Adapter(l)) => {
                             let (adapter, session_id, capabilities, git_config, confinement, _) =
@@ -1464,7 +1466,7 @@ impl LaunchStep {
 enum LaunchWhat {
     Terminal {
         plan: Option<SpawnPlan>,
-        extras: Extras,
+        extras: Box<Extras>,
     },
     Adapter {
         plan: Option<AdapterPlan>,
