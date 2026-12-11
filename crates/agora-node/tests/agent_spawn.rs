@@ -684,6 +684,27 @@ fn signed_grant(
     who: &str,
     skip_permissions: bool,
 ) -> v1::StartGrant {
+    signed_grant_of(
+        e,
+        project,
+        folders,
+        max_running,
+        who,
+        skip_permissions,
+        &["probe"],
+    )
+}
+
+/// [`signed_grant`] for these `kinds`.
+fn signed_grant_of(
+    e: &Env,
+    project: &str,
+    folders: &[&Path],
+    max_running: u32,
+    who: &str,
+    skip_permissions: bool,
+    kinds: &[&str],
+) -> v1::StartGrant {
     let now = wall_ms();
     let mut folders: Vec<String> = folders
         .iter()
@@ -709,7 +730,7 @@ fn signed_grant(
             )
         ),
         who: vec![who.into()],
-        kinds: vec!["probe".into()],
+        kinds: kinds.iter().map(|k| k.to_string()).collect(),
         folders,
         skip_permissions,
         max_running,
@@ -750,8 +771,37 @@ fn keep_start_grant(
     who: &str,
     skip_permissions: bool,
 ) -> String {
+    keep_start_grant_of(
+        e,
+        project,
+        folders,
+        max_running,
+        who,
+        skip_permissions,
+        &["probe"],
+    )
+}
+
+/// [`keep_start_grant`] for these `kinds`.
+fn keep_start_grant_of(
+    e: &mut Env,
+    project: &str,
+    folders: &[&Path],
+    max_running: u32,
+    who: &str,
+    skip_permissions: bool,
+    kinds: &[&str],
+) -> String {
     let now = wall_ms();
-    let g = signed_grant(e, project, folders, max_running, who, skip_permissions);
+    let g = signed_grant_of(
+        e,
+        project,
+        folders,
+        max_running,
+        who,
+        skip_permissions,
+        kinds,
+    );
     let grant_id = g.grant_id.clone();
     e.node = None;
     mark_owner(e);
@@ -2724,4 +2774,186 @@ fn a_helper_started_from_another_machine_stays_at_the_limit_after_a_restart() {
 #[test]
 fn an_older_ledger_without_the_asking_agent_still_holds_it_at_the_limit() {
     a_remote_helper_resumed_after_a_restart("remote-resumed-old", true);
+}
+
+/// t-6088 B1c: a node whose `slow` kind is an adapter whose session's start answers 2 s late (writing its pid to `slow.pid` first),
+/// with an owner's start grant covering it and `probe` in the folder; a `probe` parent running there.
+fn slow_helper_env(name: &str) -> (Env, String, PathBuf, String) {
+    let mut e = Env::new(name);
+    let pid_file = e.root.join("slow.pid");
+    std::fs::write(
+        e.root.join("manifests/slow.toml"),
+        format!(
+            "kind = \"slow\"\ndisplay_name = \"Slow\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {}\n",
+            serde_json::to_string(&[
+                fake(),
+                "--adapter".into(),
+                "--slow-start".into(),
+                format!("--pid-file={}", pid_file.display()),
+            ])
+            .unwrap()
+        ),
+    )
+    .unwrap();
+    let folder = e.folder.clone();
+    let project = project_of(&e, &folder);
+    keep_start_grant_of(
+        &mut e,
+        &project,
+        &[&folder],
+        3,
+        "any",
+        false,
+        &["probe", "slow"],
+    );
+    let parent = e.launch(&folder, "probe");
+    e.wait_running(&parent);
+    (e, parent, pid_file, project)
+}
+
+/// The helper starting just now, once its adapter runs (its pid), and how long the lock was held at most through its handshake.
+fn starting_helper(e: &Env, pid_file: &Path) -> (AgentId, u32, Duration) {
+    let end = Instant::now() + Duration::from_secs(30);
+    let helper = loop {
+        if let Some(id) = e.node().supervisor.lock().unwrap().starting().pop() {
+            break id;
+        }
+        assert!(Instant::now() < end, "the helper never began to start");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    while !pid_file.exists() {
+        assert!(Instant::now() < end, "the helper's adapter never ran");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let pid: u32 = std::fs::read_to_string(pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // Through its handshake (2 s): the lock is taken at once.
+    let mut longest = Duration::ZERO;
+    for _ in 0..10 {
+        let at = Instant::now();
+        let s = e.node().supervisor.lock().unwrap();
+        longest = longest.max(at.elapsed());
+        assert!(
+            s.still_starting(&helper),
+            "the helper was put back too soon"
+        );
+        drop(s);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    (helper, pid, longest)
+}
+
+/// t-6088 B1c: a helper an agent starts (under the owner's start grant) runs its adapter's handshake with the supervisor's lock let
+/// go. Its parent stopped meanwhile (alone): the helper's put-back finds the parent gone and ends it, so no helper runs under nothing.
+#[test]
+fn a_helpers_adapter_starts_without_the_lock_and_ends_when_its_parent_stopped_meanwhile() {
+    if !supported() {
+        return;
+    }
+    let (e, parent, pid_file, _) = slow_helper_env("helper-orphan");
+    let (helper, pid, longest) = std::thread::scope(|s| {
+        // Its parent's relay ends with the parent: the call's own answer is not waited for.
+        let asking = s.spawn(|| {
+            let mut m = e.mcp(&parent);
+            let call = m.call("agent_start", json!({"kind": "slow"}));
+            m.result(call)
+        });
+        let seen = starting_helper(&e, &pid_file);
+        let stopped = e
+            .client()
+            .call(Cmd::AgentStop(v1::AgentStop {
+                agent_id: parent.clone(),
+                stop_helpers: false,
+            }))
+            .unwrap();
+        assert!(stopped.is_ok(), "{stopped:?}");
+        let _ = asking.join();
+        seen
+    });
+    assert!(
+        longest < Duration::from_millis(500),
+        "the lock was held {longest:?} during the helper's handshake"
+    );
+    let end = Instant::now() + Duration::from_secs(20);
+    while agora_platform::process_exists(pid) {
+        assert!(
+            Instant::now() < end,
+            "the helper's adapter runs on without its parent"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!e.running(helper.as_str()));
+    assert!(e.node().supervisor.lock().unwrap().starting().is_empty());
+}
+
+/// t-6088 B1c: the parent's stop with its helpers, while a helper's adapter starts: the stop finds the starting helper and waits for its
+/// put-back, and when it answers that helper is ended too.
+#[test]
+fn a_parents_stop_with_its_helpers_waits_for_a_starting_helper_and_ends_it() {
+    if !supported() {
+        return;
+    }
+    let (e, parent, pid_file, _) = slow_helper_env("helper-stopped");
+    let (helper, pid) = std::thread::scope(|s| {
+        let asking = s.spawn(|| {
+            let mut m = e.mcp(&parent);
+            let call = m.call("agent_start", json!({"kind": "slow"}));
+            m.result(call)
+        });
+        let (helper, pid, _) = starting_helper(&e, &pid_file);
+        let stopped = e
+            .client()
+            .call(Cmd::AgentStop(v1::AgentStop {
+                agent_id: parent.clone(),
+                stop_helpers: true,
+            }))
+            .unwrap();
+        assert!(stopped.is_ok(), "{stopped:?}");
+        // Answered once the starting helper was put back (or ended): it is starting no more.
+        assert!(!e.node().supervisor.lock().unwrap().still_starting(&helper));
+        let _ = asking.join();
+        (helper, pid)
+    });
+    let end = Instant::now() + Duration::from_secs(20);
+    while agora_platform::process_exists(pid) {
+        assert!(
+            Instant::now() < end,
+            "the helper's adapter runs on after its parent's stop"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!e.running(helper.as_str()));
+}
+
+/// t-6088 B1c: the owner's start grant ends while a helper it covered starts its adapter: the helper's put-back finds the grant gone and
+/// refuses it (`agent.start_not_granted`, `ended`), its adapter ended, so nothing runs that the grant's end did not see.
+#[test]
+fn a_helper_whose_grant_ends_while_its_adapter_starts_is_refused_and_ended() {
+    if !supported() {
+        return;
+    }
+    let (e, parent, pid_file, project) = slow_helper_env("helper-grant-ended");
+    let ((v, is_error), pid) = std::thread::scope(|s| {
+        let asking = s.spawn(|| {
+            let mut m = e.mcp(&parent);
+            let call = m.call("agent_start", json!({"kind": "slow"}));
+            m.result(call)
+        });
+        let (_, pid, _) = starting_helper(&e, &pid_file);
+        e.node().spawner.start_grant_end(&project).unwrap();
+        (asking.join().unwrap(), pid)
+    });
+    assert!(is_error, "{v}");
+    assert_eq!(v["error"]["code"], "agent.start_not_granted", "{v}");
+    assert_eq!(v["error"]["params"]["reason"], "ended", "{v}");
+    let end = Instant::now() + Duration::from_secs(20);
+    while agora_platform::process_exists(pid) {
+        assert!(Instant::now() < end, "the refused helper's adapter runs on");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(e.running(&parent));
+    assert!(e.node().supervisor.lock().unwrap().starting().is_empty());
 }

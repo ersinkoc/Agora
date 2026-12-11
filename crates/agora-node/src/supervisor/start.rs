@@ -528,6 +528,24 @@ impl Supervisor {
         })
     }
 
+    /// t-6088 B1c: a launch its caller refuses at its put-back, for what the caller judges again there (a helper's parent no longer
+    /// runs, its start grant ended): what `put_back` does with a refusal of its own. The process and the worktree are handed out in the
+    /// error, ended once the lock is let go ([`FailedStart::undo`]); `error` is the error to hand back with them.
+    pub(crate) fn refuse_launch(
+        &mut self,
+        mut launch: Box<LaunchStep>,
+        spawned: Result<Spawned, SupervisorError>,
+        error: SupervisorError,
+    ) -> FailedStart {
+        self.abort_start(&launch.id);
+        self.cancelled_starts.remove(&launch.id);
+        FailedStart {
+            error,
+            undo: launch.undo.take(),
+            process: spawned.ok().map(Box::new),
+        }
+    }
+
     /// A terminal agent's entry, its process put in its place ([`Self::put_back`]).
     #[allow(clippy::too_many_arguments)] // each is one part of the entry
     fn put_terminal(
@@ -1414,7 +1432,6 @@ pub(crate) struct LaunchStep {
 
 impl LaunchStep {
     /// The agent's id, given at [`Supervisor::prepare_launch`].
-    #[cfg(test)]
     pub(crate) fn id(&self) -> &AgentId {
         &self.id
     }

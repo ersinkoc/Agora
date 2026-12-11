@@ -856,6 +856,8 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             ending.finish();
             let mut stopped = vec![(id, events)];
             for h in helpers {
+                // t-6088 B1c: a helper whose adapter is starting is put back (or, its parent now stopped, ended) first.
+                wait_while_starting(ctx, &h);
                 // One that ended meanwhile is simply not stopped again. Its ending runs with the lock let go, as the parent's.
                 let helper = ctx.sup().stop_detached(&h);
                 if let Ok((events, ending)) = helper {

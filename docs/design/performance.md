@@ -1380,6 +1380,14 @@ session's start answers 2 s late; interleaved twice, load 6–12): the lock held
 the checkout's `git` lookup. The helpers agents start (`spawn.rs`) still launch under the lock, an adapter helper's handshake included
 (t-6088 B1c: its put-back must judge again that the parent runs and the grant holds).
 
+**An adapter helper's start without the lock (t-6088 B1c, 2026-12-11).** A helper an agent starts (`spawn.rs`) ran its adapter's
+handshake under the lock. It now takes AgentLaunch's steps: the helper is recorded as starting under the lock that prepared it (a parent's
+stop finds it, `running_helpers`, and waits for its put-back), its adapter starts without the lock, and its put-back judges again that the
+node is not stopping, its parent still runs and its start grant is still the one in force (the grants' lock held from that check until the
+helper is marked as the grant's); a refusal ends its adapter. Through a 2 s handshake the lock is taken in under 500 ms
+(`agent_spawn::a_helpers_adapter_starts_without_the_lock_and_ends_when_its_parent_stopped_meanwhile`), where it was held 2 s; that test
+also closes a window older than t-6088: a parent stopped while its helper started left that helper running under nothing.
+
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 
 Rounds 3–5 changed Home, the pane head card, the status bar, Team chat and the shell's chrome. Measured on blackview (Linux 7.0,

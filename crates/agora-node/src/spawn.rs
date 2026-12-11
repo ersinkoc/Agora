@@ -40,7 +40,7 @@ use crate::approvals::{start_signed_message, HelperGrant, NodeApprovals, Pending
 use crate::daemon::EventSink;
 use crate::launch_options::Requested;
 use crate::mesh_server::{Helpers, StartArgs, StartOutcome};
-use crate::supervisor::{AgentView, ScreenCheck, StartRequest, Supervisor};
+use crate::supervisor::{AgentView, ScreenCheck, StartRequest, Supervisor, SupervisorError};
 
 mod granted;
 mod remote;
@@ -481,6 +481,9 @@ struct State {
     /// Agents with a start in progress or waiting for the user: the slot is reserved before the limits are checked and kept until
     /// the start ends, so two calls cannot both pass them.
     busy: HashSet<AgentId>,
+    /// t-6088 B1c: helpers whose adapter starts without the supervisor's lock, by their parent, until they are put in their place and
+    /// in `lineage`: a parent's stop finds them ([`Spawner::running_helpers`]) and waits for them.
+    starting: HashMap<AgentId, AgentId>,
     prompts: Vec<Prompt>,
     /// ADR-0119: starts other machines ask for (`remote`).
     remote: remote::RemoteState,
@@ -1344,8 +1347,8 @@ impl Spawner {
                 .map(|(id, _, value)| (id.clone(), value.clone()))
                 .collect(),
         };
-        let id = sup
-            .start_selected_with_options(
+        let prepared = sup
+            .prepare_selected(
                 &req,
                 project,
                 Path::new(&info.git_root),
@@ -1355,12 +1358,69 @@ impl Spawner {
                 Some(folder),
             )
             .map_err(|e| e.to_protocol())?;
+        // t-6088 B1c: an adapter helper's adapter and its handshake (seconds for a real agent) start without the supervisor's lock.
+        // The grants' lock, when the start was granted, is held from the put-back's check until the helper is marked as the grant's
+        // (lock order: grants, then supervisor, as `decide` takes them).
+        let mut granted_lock = None;
+        let id = match prepared {
+            crate::supervisor::DirectoryStep::Started(id) => id,
+            crate::supervisor::DirectoryStep::Launch(mut launch) => {
+                let id = launch.id().clone();
+                // Recorded as starting under the lock that prepared it: its parent's stop finds it and waits for it.
+                self.st().starting.insert(id.clone(), r.caller.clone());
+                drop(sup);
+                let spawned = launch.spawn();
+                granted_lock = self
+                    .granting
+                    .as_ref()
+                    .filter(|_| !r.grant_id.is_empty())
+                    .map(|g| g.grants.lock().unwrap_or_else(|e| e.into_inner()));
+                let in_force = granted_lock.as_ref().is_none_or(|grants| {
+                    grants.in_force(&r.grant_project, crate::grants::now_ms())
+                        && grants.grant_id(&r.grant_project) == Some(r.grant_id.as_str())
+                });
+                sup = self.sup();
+                // Judged again for what may have changed while it started: the node stops, its parent ended, its grant ended.
+                let refusal = if let Err(e) = self.stopping() {
+                    Some(e)
+                } else if remote.is_none()
+                    && !sup.list().iter().any(|v| v.id == r.caller && v.running)
+                {
+                    Some(not_found(r.caller.as_str()))
+                } else if !in_force {
+                    Some(Error::new(ErrorCode::AgentStartNotGranted).with("reason", "ended"))
+                } else {
+                    None
+                };
+                let put = match refusal {
+                    None => sup
+                        .put_back(launch, spawned, Instant::now())
+                        .map_err(|failed| (failed, None)),
+                    Some(why) => Err((
+                        sup.refuse_launch(launch, spawned, SupervisorError::NotFound(id.clone())),
+                        Some(why),
+                    )),
+                };
+                match put {
+                    Ok(id) => id,
+                    Err((failed, why)) => {
+                        drop(sup);
+                        drop(granted_lock);
+                        self.st().starting.remove(&id);
+                        // Its adapter (and a worktree made for it) ended with the lock let go.
+                        let e = failed.undo();
+                        return Err(why.unwrap_or_else(|| e.to_protocol()));
+                    }
+                }
+            }
+        };
         if remote.is_none() {
             sup.set_parent(&id, &r.caller);
         }
         // ADR-0170: the grant it started under, for the grant's `running` and the stop (decision 6); its `AgentStarted` says it too
         // (`LaunchChoice::start_grant`, below), which the ledger keeps across a restart.
         sup.set_start_grant(&id, &r.grant_id, &r.grant_project);
+        drop(granted_lock);
         let view = sup.list().into_iter().find(|v| v.id == id);
         let has_terminal = sup.terminal(&id).is_some();
         let session = sup.session_of(&id);
@@ -1374,16 +1434,21 @@ impl Spawner {
             let _ = reached.send(id.as_str().to_string());
             let _ = go.recv();
         }
-        self.st().lineage.insert(
-            id.clone(),
-            Lineage {
-                parent: r.caller.clone(),
-                depth: r.depth,
-                // ADR-0170: a granted helper is kept as any helper is: while the grant is in force it decides every start (`check`
-                // skips this), and once the grant ends the old rules hold again.
-                may_start: may_start && r.depth < MAX_DEPTH,
-            },
-        );
+        {
+            let mut st = self.st();
+            st.lineage.insert(
+                id.clone(),
+                Lineage {
+                    parent: r.caller.clone(),
+                    depth: r.depth,
+                    // ADR-0170: a granted helper is kept as any helper is: while the grant is in force it decides every start (`check`
+                    // skips this), and once the grant ends the old rules hold again.
+                    may_start: may_start && r.depth < MAX_DEPTH,
+                },
+            );
+            // t-6088 B1c: in `lineage` now, in the same hold: never in neither.
+            st.starting.remove(&id);
+        }
         let path = view
             .as_ref()
             .map(|v| v.worktree.to_string_lossy().into_owned())
@@ -1650,6 +1715,12 @@ impl Spawner {
                     if views.iter().any(|v| v.id == *child && v.running) {
                         out.push(child.clone());
                     }
+                }
+            }
+            // t-6088 B1c: a helper whose adapter is starting just now counts: its parent's stop waits for it, then stops it.
+            for (child, parent) in &st.starting {
+                if *parent == p && seen.insert(child.clone()) {
+                    out.push(child.clone());
                 }
             }
         }
