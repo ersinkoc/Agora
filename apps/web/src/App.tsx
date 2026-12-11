@@ -618,6 +618,11 @@ export function App() {
     if (!api) return 'hub.unreachable';
     try { await api.command('', { nodeRename: { nodeId, displayName } }); return undefined; } catch (e) { return (e as { code?: string }).code ?? 'hub.unreachable'; }
   }, [api]);
+  // ADR-0157 Amendment B: asks the hub to forget one known folder of a machine; undefined when it did, else the hub's code.
+  const forgetFolder = useCallback(async (nodeId: string, path: string): Promise<string | undefined> => {
+    if (!api) return 'hub.unreachable';
+    try { await api.command('', { knownFolderForget: { nodeId, path } }); return undefined; } catch (e) { return (e as { code?: string }).code ?? 'hub.unreachable'; }
+  }, [api]);
   // `always` (ADR-0101): the person pressed "Allow always"; sent so only for a request that offers it (`answerPlan`), never otherwise.
   // It says whether the answer went (Home's request cards re-arm at once after a failed one).
   const resolve = useCallback(async (a: ApprovalModel, approved: boolean, choice?: StartChoice, always = false): Promise<boolean> => {
@@ -1200,13 +1205,13 @@ export function App() {
   }, [hub, api, live, changes, agents, device, mine, askApproval, loadKinds, loadAccounts, inspectDirectory, listDirectory, launchAgent]);
   // Add a project to the left list (t-2306): where this window may start agents; a viewer gets none. The development page adds demo folders.
   const projectAdding = useMemo<ProjectAdding | undefined>(() => {
-    if (hub && api && live && changes) return { machines: machines(live), known: projectChoices(live), inspect: inspectDirectory, list: listDirectory };
+    if (hub && api && live && changes) return { machines: machines(live), known: projectChoices(live), inspect: inspectDirectory, list: listDirectory, ...(role === 'owner' ? { forgetFolder } : {}) };
     if (!hub && import.meta.env.DEV) return {
       machines: demoMachines, known: demoProjects, list: async (_n, path) => demoList(path),
       inspect: async (_n, path) => ({ path, projectId: `demo-${path.split(/[\\/]/).filter(Boolean).pop() ?? 'root'}`, gitRoot: path, branch: 'main', portable: false, previousProjectId: '' }),
     };
     return undefined;
-  }, [hub, api, live, changes, inspectDirectory, listDirectory]);
+  }, [hub, api, live, changes, inspectDirectory, listDirectory, role, forgetFolder]);
   // docs/ux/sidebar-projects.md (t-2307): a project row's + and its menu's start entries, where this window may start agents. The start is
   // `launchAgent`'s with the start window's defaults; the start window opens, filled in, whenever something is not clear.
   const projectStarting = useMemo<ProjectStarting | undefined>(() => {
@@ -1605,12 +1610,12 @@ export function App() {
   const addAgent = () => { setStarting(false); go('#/device/agents'); };
   // ADR-0154: "Go to it" for an earlier conversation an agent of the machine holds: that agent, as a start opens the one it started.
   const openStartedAgent = (node: string, agentId: string) => { setStarting(false); window.location.hash = `#/agent/${encodeURIComponent(`${node}/${agentId}`)}`; };
-  const startWindow = !hub && import.meta.env.DEV && starting ? <StartAgent initialNode={starting.node} initialPath={starting.path} initialKind={starting.kind} ready={starting.ready} onAddAgent={addAgent} projects={demoProjects} machines={withFolderActions(demoMachines)} folders={demoFolderActions}
+  const startWindow = !hub && import.meta.env.DEV && starting ? <StartAgent initialNode={starting.node} initialPath={starting.path} initialKind={starting.kind} ready={starting.ready} onAddAgent={addAgent} projects={demoProjects} machines={withFolderActions(demoMachines)} folders={demoFolderActions} forgetFolder={async () => undefined}
     loadKinds={async () => DEMO_KINDS}
     loadAccounts={async (node) => { rememberAccounts(node, demoAccounts); return demoAccounts; }}
     loadSessions={async () => demoSessions(Date.now())} onOpenAgent={openStartedAgent}
     list={async (_n, path) => demoList(path)} inspect={async (_n, path) => ({ path, projectId: 'demo', gitRoot: path, branch: 'main', portable: false })} onStart={async () => { setStarting(false); return undefined; }} onClose={() => setStarting(false)} /> : starting && live ? <StartAgent initialNode={starting ? starting.node : undefined} initialPath={starting ? starting.path : undefined} initialKind={starting ? starting.kind : undefined} ready={starting ? starting.ready : undefined} again={starting ? starting.again : undefined} onAddAgent={addAgent} trust={device ? { id: device.id, key: device.publicKeyHex } : undefined}
-    askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} folders={folderActions} loadKinds={loadKinds} loadAccounts={loadAccounts} loadSessions={loadAgentSessions} onOpenAgent={openStartedAgent} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
+    askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} folders={folderActions} forgetFolder={role === 'owner' ? forgetFolder : undefined} loadKinds={loadKinds} loadAccounts={loadAccounts} loadSessions={loadAgentSessions} onOpenAgent={openStartedAgent} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
 
   // Served by the hub (a production build) and not signed in: ask for the code. Development keeps the demo data.
   const needsSignIn = (!hub || locked) && !import.meta.env.DEV && hash !== '#/gallery' && hash !== '#/demo' && !settingsDemo;

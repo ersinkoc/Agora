@@ -122,3 +122,76 @@ describe('Start an agent: a known folder that is gone', () => {
       .toBe('/work/old/deep could not be opened on this machine, so the nearest folder above it is shown.');
   });
 });
+
+// ADR-0157 Amendment B: the owner's Forget on a known folder row: at once for one marked Not found, after a question for any other; a
+// window without it (a member's) shows no × there.
+describe('Start an agent: forgetting a known folder', () => {
+  const gone = () => ({ code: 'protocol.invalid_message', params: { field: 'directory.path' } });
+  async function start(forgetFolder?: (node: string, path: string) => Promise<string | undefined>) {
+    const machines: MachineModel[] = [{ id: 'm1', name: 'workstation', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: 0, missingProjects: ['/work/old'] }];
+    const known: ProjectChoice[] = ['/work/old', '/work/new'].map((path, i) => ({ node: 'm1', projectId: `p${i}`, label: `Checkout ${i + 1}`, path }));
+    await act(async () => root.render(<StartAgent projects={known} machines={machines} onClose={() => {}} {...(forgetFolder ? { forgetFolder } : {})}
+      list={async (_n, path) => (path === '/work/old' ? Promise.reject(gone()) : { path, parent: '/', entries: [], truncated: false })}
+      inspect={async (_node, path) => ({ path, projectId: 'p', gitRoot: path, branch: 'main', portable: false })}
+      loadKinds={async () => [{ kind: 'codex', name: 'Codex', installed: true }]} onStart={async () => undefined} />));
+    await act(async () => {});
+  }
+  const rows = () => [...document.querySelectorAll('[role=dialog] button')].filter((b) => b.textContent?.startsWith('Checkout ')).map((b) => b.textContent);
+  const cross = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="Forget ${label}"]`);
+  const forget = (label: string) => act(async () => { cross(label)?.click(); });
+  const press = (name: string) => act(async () => { [...document.body.querySelectorAll('button')].find((b) => b.textContent === name)?.click(); });
+
+  it('forgets a folder marked Not found at once, and the row leaves the list', async () => {
+    const forgetFolder = vi.fn(async () => undefined);
+    await start(forgetFolder);
+    expect(rows()).toEqual(['Checkout 2/work/new', 'Checkout 1/work/oldNot found']);
+    await forget('Checkout 1');
+    expect(forgetFolder).toHaveBeenCalledExactlyOnceWith('m1', '/work/old');
+    expect(rows()).toEqual(['Checkout 2/work/new']);
+  });
+
+  it('asks first for a folder that is not marked, and Keep forgets nothing', async () => {
+    const forgetFolder = vi.fn(async () => undefined);
+    await start(forgetFolder);
+    await forget('Checkout 2');
+    expect(forgetFolder).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('It is listed again when its machine reports it.');
+    await press('Keep');
+    expect(forgetFolder).not.toHaveBeenCalled();
+    expect(rows()).toHaveLength(2);
+    await forget('Checkout 2');
+    await act(async () => { [...document.body.querySelectorAll<HTMLButtonElement>('.kit-dialog__actions button')].find((b) => b.textContent === 'Forget')?.click(); });
+    expect(forgetFolder).toHaveBeenCalledExactlyOnceWith('m1', '/work/new');
+    expect(rows()).toEqual(['Checkout 1/work/oldNot found']);
+  });
+
+  it('says why when the hub refuses, and keeps the row', async () => {
+    await start(async () => 'auth.forbidden');
+    await forget('Checkout 1');
+    expect(document.querySelector('[role=dialog] [role=alert]')?.textContent).toBe('Only the owner can forget a known folder.');
+    expect(rows()).toHaveLength(2);
+  });
+
+  it('offers no Forget in a window without it', async () => {
+    await start();
+    expect(cross('Checkout 1')).toBeNull();
+    expect(document.body.textContent).not.toContain('Forget');
+    expect(rows()).toHaveLength(2);
+  });
+});
+
+describe('Add a project: forgetting a known folder', () => {
+  it('asks first (the dialog marks no folder Not found), then forgets it and the row leaves the list', async () => {
+    const machines: MachineModel[] = [{ id: 'm1', name: 'workstation', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: 0 }];
+    const known: ProjectChoice[] = ['/work/a', '/work/b'].map((path, i) => ({ node: 'm1', projectId: `p${i}`, label: `Checkout ${i + 1}`, path }));
+    const forgetFolder = vi.fn(async () => undefined);
+    const inspect = async (_n: string, path: string) => ({ path, projectId: 'p', gitRoot: path, branch: 'main', portable: false });
+    await act(async () => root.render(<AddProjectDialog adding={{ machines, known, inspect, forgetFolder }} onClose={() => {}} />));
+    const rows = () => [...document.querySelectorAll('[role=dialog] button')].filter((b) => b.textContent?.startsWith('Checkout ')).map((b) => b.textContent);
+    await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Forget Checkout 1"]')?.click(); });
+    expect(forgetFolder).not.toHaveBeenCalled();
+    await act(async () => { [...document.body.querySelectorAll<HTMLButtonElement>('.kit-dialog__actions button')].find((b) => b.textContent === 'Forget')?.click(); });
+    expect(forgetFolder).toHaveBeenCalledExactlyOnceWith('m1', '/work/a');
+    expect(rows()).toEqual(['Checkout 2/work/b']);
+  });
+});

@@ -10,6 +10,7 @@ import { isRegistryKind } from '../net/agentKinds';
 import { visible } from '../net/hidden';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, Button, Callout, SegmentedControl } from './kit';
+import { useKnownFolderForget, type ForgetFolder } from './KnownFolderForget';
 import { KindCards, NO_COLOUR } from './StartKinds';
 import { machineFor, missingNote } from './startChoice';
 import { TrustHint } from './TrustHint';
@@ -77,7 +78,7 @@ function presetSettings(settings: readonly (readonly [string, string])[], listed
   return state;
 }
 
-export function StartAgent({ projects, machines, initialNode, initialPath, initialKind, forTask, ready, readyIntro, again, onAddAgent, trust, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, folders, stacked, onStart, onClose }: {
+export function StartAgent({ projects, machines, initialNode, initialPath, initialKind, forTask, ready, readyIntro, again, onAddAgent, trust, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, folders, forgetFolder, stacked, onStart, onClose }: {
   projects: readonly ProjectChoice[];
   machines: readonly MachineModel[];
   initialNode?: string;
@@ -118,6 +119,9 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   list?: (node: string, path: string) => Promise<DirectoryListing>;
   // ADR-0171: a new folder in the browser and a repository clone, each shown only when the chosen machine offers it (absent: neither).
   folders?: FolderActions;
+  // ADR-0157 Amendment B: the owner's Forget for a known folder (the hub stops listing it); the answer is undefined when it did, else the
+  // hub's code. Absent in a member's or viewer's window: no Forget.
+  forgetFolder?: ForgetFolder;
   // A failure is a Fluent message id, translated when rendered so an open form follows a language change.
   // `level` is the chosen kind's integration level as the machine listed it (3 ACP, 4 adapter: it has a conversation); it is not sent.
   // `launch.account`: an account id, or `none` (ADR-0134); absent, the machine's own choice as before.
@@ -135,6 +139,8 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   // looked): never filled in, listed last and marked.
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
   const isGone = (n: string, p: string) => gone.has(`${n}\n${p}`) || !!machines.find((m) => m.id === n)?.missingProjects?.includes(p);
+  // ADR-0157 Amendment B: the owner's Forget on a known folder row.
+  const forgetting = useKnownFolderForget(forgetFolder);
   // The folder filled in for machine `n`: its first known folder not found gone (and not `skip`).
   const firstKnown = (n: string, skip = '') => projects.find((p) => p.node === n && !!p.path && p.path !== skip && !isGone(n, p.path))?.path ?? '';
   const [path, setPath] = useState(preset && initialPath ? initialPath : initialProject && initialProject.node === (preset ?? initialProject.node) ? firstKnown(initialProject.node) : '');
@@ -404,7 +410,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   const sending = chosenSettings(chosen, takes);
   const skips = skipping(offered), plain = harmless(offered);
   const pendingOption = offered.find((o) => o.id === launch.pending);
-  const listed = knownFolders(projects, node, machineOs);
+  const listed = knownFolders(projects, node, machineOs).filter((p) => forgetting.shown(node, p.path));
   const known = [...listed.filter((p) => !isGone(node, p.path)), ...listed.filter((p) => isGone(node, p.path))];
   const machineName = (m: MachineModel) => (sharesName(m, machines) ? t('machine-name-id', { name: visible(m.name), id: visible(m.id) }) : visible(m.name));
   // A folder of another project: the task could not be given to an agent started there.
@@ -504,11 +510,13 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
               {known.length > 0 && !browse && !cloning && <div className="grid gap-1">
                 <span className="text-caption text-muted">{t('ide-folder-known')}</span>
                 <ul className="m-0 grid max-h-44 list-none gap-0.5 overflow-y-auto p-0 min-[56rem]:max-h-80">
-                  {known.map(p => <li key={p.path}><button type="button" className="kit-row py-1.5" disabled={busy} aria-current={p.path === path ? 'true' : undefined} onClick={() => { changePath(p.path); void choose(p.path); }}>
+                  {known.map(p => <li key={p.path} className="flex items-center gap-1"><button type="button" className="kit-row min-w-0 flex-1 py-1.5" disabled={busy} aria-current={p.path === path ? 'true' : undefined} onClick={() => { changePath(p.path); void choose(p.path); }}>
                     <Icon name="folder" className="size-4 text-muted" /><span className="min-w-0 flex-1"><span className="block truncate">{visible(p.label)}</span><span className="block truncate font-mono text-caption text-muted">{visible(p.path)}</span></span>
                     {isGone(node, p.path) && <span data-start-known-missing="" className="kit-tag flex-none" title={t('start-known-missing-hint')}>{t('start-known-missing')}</span>}
-                  </button></li>)}
+                  </button>
+                  {forgetting.button(node, p, isGone(node, p.path), busy)}</li>)}
                 </ul>
+                {forgetting.error}
               </div>}
               {!forTask && <label className="touch-row flex items-start gap-2 text-body"><input type="checkbox" className="mt-0.5" checked={createIdentity} disabled={busy} onChange={e => setCreateIdentity(e.target.checked)} /><span>{t('start-portable')}{createIdentity && <span className="mt-0.5 block text-caption text-muted">{t('start-portable-explain')}</span>}</span></label>}
             </>}
@@ -605,6 +613,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
             ? <TrustHint machine={machineLabel} os={machineOs} binary={binary} askApproval={askApproval?.can(node) ? askApproval.ask : undefined} />
             : error && <p role="alert" className="m-0 text-danger">{t(...refusalWords(error, chosenKind?.program))}</p>}
         </div>}
+        {forgetting.dialog}
         <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-2.5 border-t border-line px-5 py-3">
           {info && startable && <div className="me-auto min-w-0 flex-1 basis-full sm:basis-56"><AppearsAs kind={kind} /></div>}
           <Button disabled={busy} onClick={onClose}>{t('start-cancel')}</Button>

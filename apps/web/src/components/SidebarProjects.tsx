@@ -16,6 +16,7 @@ import { refusalCode } from '../net/startRefusal';
 import type { MachineModel, ProjectChoice } from '../net/view';
 import { Icon } from './Icon';
 import { Button, SegmentedControl } from './kit';
+import { useKnownFolderForget, type ForgetFolder } from './KnownFolderForget';
 import { ProjectFolder, projectColourItems } from './ProjectMark';
 import { ProjectQuotaDialog } from './ProjectQuota';
 import { ProjectQuotaViewDialog } from './ProjectQuotaView';
@@ -27,6 +28,8 @@ export interface ProjectAdding {
   known: readonly ProjectChoice[];
   inspect: (node: string, path: string, createIdentity: boolean) => Promise<DirectoryInfo>;
   list?: (node: string, path: string) => Promise<DirectoryListing>;
+  // ADR-0157 Amendment B: the owner's Forget for a known folder; absent in a member's window.
+  forgetFolder?: ForgetFolder;
 }
 /** Present where this window may add projects (where it may start agents); absent for a viewer. */
 export const ProjectAddContext = createContext<ProjectAdding | undefined>(undefined);
@@ -143,7 +146,8 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
   const [browse, setBrowse] = useState<{ listing?: DirectoryListing; busy: boolean; failed?: boolean }>();
   const asked = useRef(0);
   useEffect(() => () => { asked.current++; }, []);
-  const known = knownFolders(adding.known, node, online.find((m) => m.id === node)?.os);
+  const forgetting = useKnownFolderForget(adding.forgetFolder);
+  const known = knownFolders(adding.known, node, online.find((m) => m.id === node)?.os).filter((p) => forgetting.shown(node, p.path));
   const changeNode = (id: string) => { asked.current++; setNode(id); setInfo(undefined); setError(undefined); setBrowse(undefined); setBusy(false); };
   const choose = async (at = path.trim()) => {
     if (!at || !node) return;
@@ -228,10 +232,12 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
               {known.length > 0 && !browse && <div className="grid gap-1">
                 <span className="text-caption text-muted">{t('ide-folder-known')}</span>
                 <ul className="m-0 grid max-h-44 list-none gap-0.5 overflow-y-auto p-0">
-                  {known.map((p) => <li key={p.path}><button type="button" className="kit-row py-1.5" disabled={busy} onClick={() => { setPath(p.path); void choose(p.path); }}>
+                  {known.map((p) => <li key={p.path} className="flex items-center gap-1"><button type="button" className="kit-row min-w-0 flex-1 py-1.5" disabled={busy} onClick={() => { setPath(p.path); void choose(p.path); }}>
                     <Icon name="folder" className="size-4 text-muted" /><span className="min-w-0 flex-1"><span className="block truncate">{visible(p.label)}</span><span className="block truncate font-mono text-caption text-muted">{visible(p.path)}</span></span>
-                  </button></li>)}
+                  </button>
+                  {forgetting.button(node, p, false, busy)}</li>)}
                 </ul>
+                {forgetting.error}
               </div>}
             </>}
           </div>
@@ -243,6 +249,7 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
             <Button variant="primary" disabled={!info || busy || !keepable(info.projectId)} onClick={add} data-project-add-confirm="">{t('project-add-confirm')}</Button>
           </div>
         </div>}
+        {forgetting.dialog}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;

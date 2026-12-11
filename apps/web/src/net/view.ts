@@ -915,6 +915,20 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       }
       break;
     }
+    // ADR-0157 Amendment B: only the hub writes it. The machine's checkouts (with their worktrees) and workspaces at exactly that path
+    // go; a later announcement of the same folder lists it again.
+    case 'knownFolderForgotten': {
+      if (producer !== 'hub') break;
+      const node = e.knownFolderForgotten.nodeId ?? '';
+      const path = e.knownFolderForgotten.path ?? '';
+      for (const [key, c] of [...v.checkouts]) {
+        if (c.nodeId !== node || c.path !== path) continue;
+        v.checkouts.delete(key);
+        for (const [w, wt] of [...v.worktrees]) if (wt.checkoutId === key) v.worktrees.delete(w);
+      }
+      for (const [key, w] of [...v.workspaces]) if (w.nodeId === node && w.path === path) v.workspaces.delete(key);
+      break;
+    }
     case 'nodeTrustedDevices': (v.trusted ??= new Map()).set(producer, [...(e.nodeTrustedDevices.deviceIds ?? [])]); break;
     // ADR-0041 Amendment C (t-3922): the producer's own machine (the event names none, so no machine reports another); one that says
     // nothing leaves a known report as it is.

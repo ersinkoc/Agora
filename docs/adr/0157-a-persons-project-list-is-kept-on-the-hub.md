@@ -201,3 +201,7 @@ never touches a folder, and a project can keep other folders that still exist.
 - CLI step: `agora hub folders [--machine ID]` lists each machine's known folders from the hub's file, and `agora hub folders forget
   --machine ID PATH [--yes]` sends `KnownFolderForget` to the running hub after the owner's yes (`hubcli.rs` `hub_folders`, test
   `known_folders_are_each_machines_checkouts_and_workspaces_once`). The machine is named by its id, as `agora hub machines forget` does.
+- Window step: the live window drops the folder on the hub's `KnownFolderForgotten` (`net/view.ts`, `forget-folder.test.ts`); each
+  known-folder row of Start an agent and Add a project has an × (**Forget**) for the owner (`KnownFolderForget.tsx`), at once for a
+  row marked Not found and after a question for any other (`knownFolders.test.tsx`). A button rather than decision 4's ⋯ item: the
+  rows sit in a modal dialog, where a menu list (in a portal outside it) gets no pointer and its Escape closes the dialog.
