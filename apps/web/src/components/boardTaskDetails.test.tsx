@@ -172,6 +172,27 @@ it('sends a new task with dependencies, priority and labels after explicit submi
   expect(edit).toHaveBeenCalledWith('p', { create: { title: 'Verify release', detail: 'Run the suite.', labels: ['release', 'QA'], priority: 3, dependsOn: ['t-1'] } });
 });
 
+it('adds a task inside To do from its column, where the hub keeps To do (ADR-0163 follow-up)', async () => {
+  const edit = vi.fn(async () => {});
+  // No To do on this hub (no board.stage.v1): only the board's Add task.
+  render(board([task('t-1')]), { edit });
+  expect(document.querySelector('[data-board-add-todo]')).toBeNull();
+  // Not this window's to edit: nothing to add.
+  render(board([task('t-1')]), { stage: true });
+  expect(document.querySelector('[data-board-add-todo]')).toBeNull();
+  render(board([task('t-1')]), { edit, stage: true });
+  const add = document.querySelectorAll('[data-board-add-todo]');
+  expect(add).toHaveLength(1);
+  expect(add[0]!.closest('[data-column]')?.getAttribute('data-column')).toBe('todo');
+  expect(add[0]!.getAttribute('aria-label')).toBe('Add a task to To do');
+  await act(async () => (add[0] as HTMLElement).click());
+  expect(document.querySelector('[data-board-task-dialog] h2')?.textContent).toBe('Add a task to To do');
+  const form = document.querySelector('form')!;
+  await act(async () => { inputValue(form.querySelector('input')!, 'Next up'); });
+  await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(edit).toHaveBeenCalledWith('p', { create: { title: 'Next up', detail: '', labels: [], priority: 0, dependsOn: [], stage: 1 } });
+});
+
 it('moves against the whole backlog and archives only after confirmation', async () => {
   const edit = vi.fn(async () => {});
   const read = vi.fn(async () => ({ detail: 'Keep this description' }));

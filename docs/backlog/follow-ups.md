@@ -14,10 +14,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A flow's checks used this hour are not shown** (t-6005, ADR-0169 decision 7, 2026-12-11). The board's flow line and the Flow page say
   "up to 20 checks an hour" because no message carries how many checks the writer ran this hour (`FlowInfo` and `FlowChanged` hold the
   state and the end only); the tasks taken are counted from the cards. Show "6 of 20 checks this hour" once the schema carries the use.
-- **ADR-0163 leaves two board parts for later** (t-5512, 2026-12-11). Add task inside To do: a task is added to the Backlog and moved,
-  because the window offers no add in To do. A machine's own board (ADR-0095 Amendment A) has no To do stage, reopen, Mark done or Send
-  to review: the hub refuses a stage or `waits` from a node (`valid_agent_task_fields`), so the step that brings them must loosen that
-  check for a person-set stage (ADR-0163 Build order step 2).
+- **ADR-0163 leaves a machine's own board for later** (t-5512, 2026-12-11). A machine's own board (ADR-0095 Amendment A) has no To do
+  stage, reopen, Mark done or Send to review: the hub refuses a stage or `waits` from a node (`valid_agent_task_fields`), so the step that
+  brings them must loosen that check for a person-set stage (ADR-0163 Build order step 2). (Add inside To do on the hub's board is done.)
 - **A release download stopped halfway leaves its staging folder** (t-5509 slice 2b, 2026-12-10, found by agent-227). `agora hub
   releases add`, `agora update` on the hub's machine (C0) and the hub's `ReleaseKeep` download into `<hub>/releases/agora-update-<hex>/`
   and rename it into place; a stop or a crash in between leaves the folder (up to every target's program). Nothing lists or serves it

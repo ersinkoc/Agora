@@ -69,9 +69,11 @@ type Detail = agora.v1.TaskReadResult.$Properties;
 type Draft = { title: string; detail: string; priority: agora.v1.TaskPriority; labels: string; dependsOn: string[] };
 const byteLength = (text: string) => new TextEncoder().encode(text).length;
 
-function TaskEditor({ board, task, detail, onDone, onCancel, edit }: {
+function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit }: {
   board: BoardModel;
   task?: BoardTaskModel;
+  /** A new task's stage (`TaskStage`): To do from its column's add; absent, the Backlog. */
+  stage?: number;
   detail?: Detail;
   onDone: () => void;
   onCancel: () => void;
@@ -110,7 +112,7 @@ function TaskEditor({ board, task, detail, onDone, onCancel, edit }: {
         };
         if (Object.keys(changes).length) await edit(board.projectId, { change: { taskId: task.taskId, ...changes } });
       } else {
-        await edit(board.projectId, { create: { title, detail: body, priority, labels, dependsOn } });
+        await edit(board.projectId, { create: { title, detail: body, priority, labels, dependsOn, ...(stage ? { stage } : {}) } });
       }
       onDone();
     } catch (error) {
@@ -385,12 +387,14 @@ function TaskLookup({ onPick }: { onPick: (id: string) => void }) {
   </form>;
 }
 
-export function BoardTaskDialog({ board, task, api, lookup, intent, onClose, onNavigate, returnFocus, fallbackFocus }: {
+export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClose, onNavigate, returnFocus, fallbackFocus }: {
   board: BoardModel;
   task?: BoardTaskModel;
   api: BoardEditApi;
   lookup?: boolean;
   intent?: TaskIntent;
+  /** ADR-0163: the new task is added in To do (its column's add), not the Backlog. */
+  todo?: boolean;
   onClose: () => void;
   /** Called after the details opened something elsewhere (the holder): the place the board sits in makes way for it. */
   onNavigate?: () => void;
@@ -403,11 +407,11 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, onClose, onN
   const opened = () => { navigated.current = true; onClose(); onNavigate?.(); };
   const [found, setFound] = useState<string>();
   const picked = task ?? (found ? { id: found, taskId: found, title: t('board-task-by-id', { id: found }), status: 'open' as const, owner: '' } : undefined);
-  const title = picked ? visible(picked.title).trim() || t('board-task-untitled') : t(lookup ? 'board-task-find' : 'board-task-add');
+  const title = picked ? visible(picked.title).trim() || t('board-task-untitled') : (lookup ? t('board-task-find') : todo ? t('board-task-add-to', { column: t('board-col-todo') }) : t('board-task-add'));
   let body: ReactNode;
   if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} />;
   else if (lookup) body = <TaskLookup onPick={setFound} />;
-  else if (!task && api.edit) body = <TaskEditor board={board} edit={api.edit} onDone={onClose} onCancel={onClose} />;
+  else if (!task && api.edit) body = <TaskEditor board={board} edit={api.edit} {...(todo ? { stage: STAGE_TODO } : {})} onDone={onClose} onCancel={onClose} />;
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />

@@ -4250,6 +4250,7 @@ board-priority-4 = Acil
 board-task-filter-priority = Tüm öncelikler
 board-task-filter-label = Tüm etiketler
 board-task-add = Görev ekle
+board-task-add-to = { $column } sütununa görev ekle
 board-task-edit = Görevi düzenle
 board-task-save = Değişiklikleri kaydet
 board-task-details = Ayrıntılar

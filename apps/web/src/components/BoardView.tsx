@@ -266,7 +266,17 @@ function Card({ task, at, projectId, writer, flowKey, frozen, give, review, colu
   );
 }
 
-function LaneHead({ lane, id, colours }: { lane: Lane; id: string; colours: ReadonlyMap<string, MachineColour> }) {
+/** ADR-0163 follow-up (t-5512): Add inside To do, where the hub keeps To do and this window edits the board. The new task lands there. */
+function AddToTodo({ onAdd, row }: { onAdd: (trigger: HTMLElement) => void; /** A phone's tab: a low-key row, like an empty lane's slot. */ row?: boolean }) {
+  const label = t('board-task-add-to', { column: t('board-col-todo') });
+  if (row) return <button type="button" data-board-add-todo="row" onClick={event => onAdd(event.currentTarget)}
+    className="flex w-full flex-none items-center justify-center gap-1.5 rounded-s border border-dashed border-line px-3 py-2 text-caption text-muted hover:border-line-strong hover:text-ink pointer-coarse:min-h-11">
+    <Icon name="plus" className="size-3.5" />{label}</button>;
+  return <button type="button" className="ide-iconbtn pointer-coarse:size-11" data-board-add-todo="" aria-label={label} title={label}
+    onClick={event => onAdd(event.currentTarget)}><Icon name="plus" /></button>;
+}
+
+function LaneHead({ lane, id, colours, onAdd }: { lane: Lane; id: string; colours: ReadonlyMap<string, MachineColour>; onAdd?: (trigger: HTMLElement) => void }) {
   const look = lane.by === 'column' ? COLUMN_LOOK[lane.column]
     : lane.by === 'machine' ? { tone: 'plain', icon: 'monitor' } as const
     : lane.agent ? { tone: 'working', icon: 'terminal' } as const : { tone: 'plain', icon: 'stack' } as const;
@@ -277,6 +287,7 @@ function LaneHead({ lane, id, colours }: { lane: Lane; id: string; colours: Read
       <span aria-hidden className="kit-chip size-6!"><Icon name={look.icon} className="size-3.5" /></span>
       {lane.by === 'machine' && lane.machine.id && <MachineDot id={lane.machine.id} colours={colours} />}
       <span className="min-w-0 flex-1 truncate" dir="auto" title={visible(name)}>{visible(name)}</span><Tag>{lane.total}</Tag>
+      {onAdd && <AddToTodo onAdd={onAdd} />}
     </h3>
   );
 }
@@ -420,7 +431,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   const api = board.writer ? undefined : editing;
   // ADR-0155 point 10: each card says its holder's team role, and the Board filters by it.
   const tasks = useBoardCards(board);
-  const [dialog, setDialog] = useState<{ task?: string; lookup?: boolean; intent?: TaskIntent; trigger: HTMLElement }>();
+  const [dialog, setDialog] = useState<{ task?: string; lookup?: boolean; intent?: TaskIntent; todo?: boolean; trigger: HTMLElement }>();
   // ADR-0163: To do shows where the hub keeps the stage; a machine's own board has none yet.
   const todo = !!board.shared && !!api?.stage;
   const [reviewMove, setReviewMove] = useState<{ task: string; ask: ReviewAsk }>();
@@ -436,8 +447,8 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   }, [anyClaims]);
   const dialogTask = dialog?.task ? board.tasks.find(task => task.id === dialog.task) : undefined;
   const activeDialog = dialog && api && (!dialog.task || dialogTask) &&
-    <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : 'create')} board={board} task={dialogTask} api={api}
-      lookup={dialog.lookup} intent={dialog.intent} returnFocus={dialog.trigger} fallbackFocus={() => root.current} onNavigate={onNavigate}
+    <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : dialog.todo ? 'create-todo' : 'create')} board={board} task={dialogTask} api={api}
+      lookup={dialog.lookup} intent={dialog.intent} todo={dialog.todo} returnFocus={dialog.trigger} fallbackFocus={() => root.current} onNavigate={onNavigate}
       onClose={() => setDialog(current => current === dialog ? undefined : current)} />;
   const projectMachines = useMemo(() => {
     const ids = new Set(board.folders.map(folder => folder.nodeId));
@@ -553,6 +564,8 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   // t-4357: with the second area holding the filter, Add task is its head's (the frame's one primary action), which asks for this dialog.
   const ask = useAddTaskAsk(queryKey);
   const adds = !!board.shared && !!api?.edit;
+  // ADR-0163: To do is the hub's (`board.stage.v1`): its column adds there.
+  const addTodo = adds && api?.stage ? (trigger: HTMLElement) => setDialog({ todo: true, trigger }) : undefined;
   useEffect(() => {
     if (!ask || !adds) return;
     takeAddTask();
@@ -600,7 +613,9 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
               data-column={lane.by === 'column' ? lane.column : undefined}
               data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
               className={`flex min-h-0 min-w-0 flex-col gap-2 rounded-m border border-line p-2 ${tabLane ? '' : columns > 0 ? 'flex-[1_0_15rem]' : 'flex-[1_0_16rem]'} ${drag.view?.allowed && lane.by === 'column' && drag.view.target?.column === lane.column ? 'ring-2 ring-accent' : ''}`}>
-              {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} />}
+              {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} onAdd={lane.by === 'column' && lane.column === 'todo' ? addTodo : undefined} />}
+              {/* A phone's tabs draw no head: the To do tab's panel has the add at its top. */}
+              {tabLane && lane.by === 'column' && lane.column === 'todo' && addTodo && <AddToTodo onAdd={addTodo} row />}
               <div data-lane-scroll="" className="-mx-1 grid min-h-0 flex-1 content-start gap-2 overflow-y-auto overscroll-y-contain px-1 py-0.5 [scrollbar-width:thin]">
               {lane.total === 0 && lane.by === 'column' ? <p className="m-0 rounded-s border border-dashed border-line px-3 py-4 text-center text-caption text-muted">{t(`board-col-${lane.column}-empty`)}</p> : <ul className="m-0 grid list-none gap-2 p-0">
                 {lane.cards.map((task) => {

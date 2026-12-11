@@ -4,7 +4,9 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
 
 - The web board opens from a project card. Its columns (ADR-0163) are **Backlog**, **To do** (where the hub keeps it:
   `board.stage.v1`), **Doing**, **Review** when available, **Blocked** and **Done**; each has an icon, a task count and an empty state.
-  To do holds the open tasks a person marked as next, and agents are told to take them first. Blocked holds the open tasks that wait on a
+  To do holds the open tasks a person marked as next, and agents are told to take them first; where this window may add tasks, its head
+  has a **+** ("Add a task to To do", at the top of its tab on a phone) that adds the new task there, while **Add task** adds to the
+  Backlog. Blocked holds the open tasks that wait on a
   task that is not done, the same rule `task_claim` keeps; its cards say so, and keep the column a person put them in for when the wait
   ends. A machine's own board has no To do yet. The columns follow the board's own width, not the window's (t-4304): they are one row,
   each at least 15rem wide and sharing the rest, that scrolls sideways when they do not all fit; at 1440 px beside both sidebars about

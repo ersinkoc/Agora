@@ -4397,6 +4397,7 @@ board-priority-4 = Urgent
 board-task-filter-priority = All priorities
 board-task-filter-label = All labels
 board-task-add = Add task
+board-task-add-to = Add a task to { $column }
 board-task-edit = Edit task
 board-task-save = Save changes
 board-task-details = Details
