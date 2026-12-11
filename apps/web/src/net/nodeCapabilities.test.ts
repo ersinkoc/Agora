@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { applyEvent, emptyView, fromSnapshot, machines } from './view';
 import { cannotTakeKey, forgetGiveSupport, noteCapabilities, noteRefusal, offersGive } from './give';
+import { startGrantOffered } from './startGrant';
 
 afterEach(() => forgetGiveSupport());
 
@@ -32,6 +33,17 @@ describe('published node capabilities', () => {
     expect(shown(v)).toBeUndefined();
     const s = fromSnapshot({ nodes: [{ nodeId: 'n1', hostname: 'a', online: true, capabilities: { names: ['task.dispatch'] } }, { nodeId: 'n2', online: true }] } as never);
     expect(machines(s).map((m) => m.capabilities)).toEqual([['task.dispatch'], undefined]);
+  });
+
+  // ADR-0170 (t-6280): a machine that keeps start grants is offered "Let agents start agents…", however many words come before it.
+  it('keep a machine\'s start grants past the first sixteen words', () => {
+    const v = emptyView();
+    applyEvent(v, 1, link(1, true, 1));
+    const many = Array.from({ length: 20 }, (_, i) => `a.word${String(i).padStart(2, '0')}.v1`);
+    applyEvent(v, 2, caps(2, 1, [...many, 'agent.start_grant.v1']));
+    const m = machines(v).find((x) => x.id === 'n1');
+    expect(m?.capabilities).toContain('agent.start_grant.v1');
+    expect(startGrantOffered({ online: true, capabilities: m?.capabilities })).toBe(true);
   });
 
   it('decide whether a machine is offered tasks, before any answer', () => {

@@ -133,6 +133,9 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::FLOW_V1,
     agora_protocol::handshake::FLOW_GIVE_V1,
     agora_protocol::handshake::FLOW_CHECK_V1,
+    // ADR-0170 (t-6280): the owner's window offers "Let agents start agents…" on a machine card only where that machine keeps start
+    // grants (t-5861 step 2); without it here the window never saw the word and never offered the permission.
+    agora_protocol::handshake::AGENT_START_GRANT_V1,
 ];
 // ADR-0132: a node's published list is kept to 32 words (protocol.md). Raised from 16 with its 17th word (t-4606): nothing reads the
 // number, the list is a `repeated string`, and dropping a word would hide a feature an older window still offers by it.
@@ -4104,6 +4107,21 @@ mod tests {
                 "team.move_on_quota.v1"
             ]
         );
+    }
+
+    /// ADR-0170 (t-6280): the window learns which machines keep agents' start grants, so it offers "Let agents start agents…" on their
+    /// cards; it was left out of the published list, and no card ever offered it.
+    #[test]
+    fn the_window_learns_which_machines_keep_start_grants() {
+        let names: Vec<String> = [
+            "directory.list",
+            agora_protocol::handshake::AGENT_START_GRANT_V1,
+            agora_protocol::handshake::MESH_SPAWN_REMOTE,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(published_capabilities(&names), ["agent.start_grant.v1"]);
     }
 
     /// ADR-0171 (t-5890): the window learns which machines make a new folder and clone a repository, whatever else they offer.
