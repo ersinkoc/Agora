@@ -124,6 +124,8 @@ pub(crate) fn keep(
     let releases = agora_hub::releases::dir_in(hub);
     // Private to the hub's user, like the hub's other data: the folder, its staging folder and every file kept in them.
     agora_platform::ensure_private_dir(&releases).map_err(|e| fail(e.to_string()))?;
+    // A keep that stopped or crashed earlier left a staging folder; only one older than KEEP_WAIT is swept, so this keep is safe.
+    prune(&releases);
     let staging = create_staging_dir(&releases).map_err(|e| fail(e.to_string()))?;
     let result = (|| {
         for t in &manifest.targets {

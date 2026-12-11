@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agora_protocol::release::{
     channel_of, order, version_shape, AGENT_LIST_FILE, MANIFEST_FILE, MAX_MANIFEST_BYTES,
@@ -51,8 +51,31 @@ pub fn kept(dir: &Path) -> Vec<String> {
     out
 }
 
-/// Keeps the newest [`KEEP_PER_CHANNEL`] of each channel in `dir`; the older ones are removed.
+/// Removes staging folders a keep left behind once they are older than [`KEEP_WAIT`], so one still running is never swept. `now`
+/// is passed in so the age rule is tested without moving file times.
+fn sweep_staging(dir: &Path, now: SystemTime) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if !e.file_name().to_string_lossy().starts_with("agora-update-")
+            || !e.file_type().is_ok_and(|t| t.is_dir())
+        {
+            continue;
+        }
+        let old = e
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|at| now.duration_since(at).ok())
+            .is_some_and(|age| age >= KEEP_WAIT);
+        if old {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// Keeps the newest [`KEEP_PER_CHANNEL`] of each channel in `dir`; the older ones are removed. A staging folder a keep left behind
+/// (a stop, a crash) is removed once it is older than [`KEEP_WAIT`], so one still running is never swept.
 pub fn prune(dir: &Path) {
+    sweep_staging(dir, SystemTime::now());
     for channel in ["stable", "preview"] {
         let of: Vec<String> = kept(dir)
             .into_iter()
@@ -683,6 +706,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// t-5509: a crash or stop between making a staging folder and renaming it into the version folder leaves it behind. Only one
+    /// older than `KEEP_WAIT` may be swept; a keep that is still running must not lose its download.
+    #[cfg(unix)]
+    #[test]
+    fn stale_staging_folders_are_swept_but_fresh_ones_are_not() {
+        use std::fs::FileTimes;
+
+        let dir = temp("releases-staging");
+        let stale = dir.join("agora-update-0123456789abcdef");
+        let fresh = dir.join("agora-update-abcdef0123456789");
+        for at in [&stale, &fresh] {
+            std::fs::create_dir_all(at).unwrap();
+            std::fs::write(at.join("partial"), b"downloaded part").unwrap();
+        }
+        let older = SystemTime::now()
+            .checked_sub(KEEP_WAIT + Duration::from_secs(60))
+            .unwrap();
+        std::fs::File::open(&stale)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(older))
+            .unwrap();
+
+        prune(&dir);
+
+        assert!(!stale.exists(), "the stale staging folder was not swept");
+        assert!(fresh.exists(), "a staging folder still in use was swept");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
