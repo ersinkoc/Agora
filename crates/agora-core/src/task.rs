@@ -10,6 +10,19 @@ pub enum TaskState {
     Done(AgentId),
 }
 
+impl TaskState {
+    /// The agent that holds, reported or finished the task. `None` while it is open, and when a person moved it to Review or Done
+    /// themselves (ADR-0163 Amendment A, [`Task::finish_by_person`]): no agent did that.
+    pub fn agent(&self) -> Option<&AgentId> {
+        match self {
+            TaskState::Open => None,
+            TaskState::Claimed(a) | TaskState::Review(a) | TaskState::Done(a) => {
+                Some(a).filter(|a| !a.as_str().is_empty())
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskError {
     /// Already claimed or done.
@@ -92,6 +105,24 @@ impl Task {
         }
     }
 
+    /// ADR-0163 Amendment A: a person's own move of an open task to Done, or to Review (`review`), without an agent's report. The
+    /// state then names no agent (an empty id: [`TaskState::agent`] is `None`). The caller authorizes it and ends a claim first, as
+    /// Take back does.
+    pub fn finish_by_person(&mut self, review: bool) -> Result<(), TaskError> {
+        match self.state {
+            TaskState::Open => {
+                let nobody = AgentId::new("");
+                self.state = if review {
+                    TaskState::Review(nobody)
+                } else {
+                    TaskState::Done(nobody)
+                };
+                Ok(())
+            }
+            _ => Err(TaskError::NotOpen),
+        }
+    }
+
     /// Give a claimed task back (also the first half of a handoff).
     pub fn release(&mut self, agent: &AgentId) -> Result<(), TaskError> {
         match &self.state {
@@ -120,6 +151,28 @@ mod tests {
         assert_eq!(t.claim(&b), Ok(()));
         assert_eq!(t.complete(&b), Ok(()));
         assert_eq!(t.state(), &TaskState::Done(b));
+        assert_eq!(t.claim(&a), Err(TaskError::NotOpen));
+    }
+
+    #[test]
+    fn a_person_finishes_only_an_open_task_and_no_agent_is_named() {
+        let a = AgentId::new("a");
+        let mut t = Task::new(TaskId::new("t"), "do it");
+        t.claim(&a).unwrap();
+        assert_eq!(t.state().agent(), Some(&a));
+        assert_eq!(t.finish_by_person(false), Err(TaskError::NotOpen));
+        t.release(&a).unwrap();
+        assert_eq!(t.finish_by_person(true), Ok(()));
+        assert!(matches!(t.state(), TaskState::Review(_)));
+        assert_eq!(t.state().agent(), None);
+        // Decided like any review: Accept makes it done, still with no agent.
+        t.decide_review(true).unwrap();
+        assert!(matches!(t.state(), TaskState::Done(_)));
+        assert_eq!(t.state().agent(), None);
+        assert_eq!(t.complete(&a), Err(TaskError::NotClaimedByAgent));
+        t.reopen().unwrap();
+        assert_eq!(t.finish_by_person(false), Ok(()));
+        assert_eq!(t.state().agent(), None);
         assert_eq!(t.claim(&a), Err(TaskError::NotOpen));
     }
 

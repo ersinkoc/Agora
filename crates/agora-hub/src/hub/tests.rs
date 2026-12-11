@@ -5457,6 +5457,150 @@ mod hub_tests {
         remove_db(&path);
     }
 
+    /// ADR-0163 Amendment A: the owner marks a claimed task done (its claim ends as on Take back, a stale claim revision is refused and
+    /// changes nothing, its former holder's report is refused) and sends an open one to review, decided after a restart like any review.
+    #[test]
+    fn a_person_marks_a_task_done_or_sends_one_to_review_and_both_outlive_a_restart() {
+        use agora_protocol::v1::{
+            board_edit::Edit, BoardEdit, BoardTaskFinish, BoardTaskReopen, TaskFinishTarget,
+            TaskHistoryKind as Kind, TaskRead, TaskReviewDecide, TaskReviewDecision,
+            TaskReviewState,
+        };
+        use agora_protocol::ErrorCode;
+        use serde_json::json;
+        let (hub, path) = hub_on_file("board-finish");
+        let (task, _links) = stage_handoff(&hub, Vec::new());
+        hub.store().enable_task_review("p").unwrap();
+        hub.refresh_task_review_projects(15).unwrap();
+        let edit = |hub: &Hub, edit| {
+            hub.board_edit(
+                "owner",
+                BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(edit),
+                },
+                30,
+            )
+        };
+        let finish = |task: &str, target: TaskFinishTarget, claim_revision, reason: &str| {
+            Edit::Finish(BoardTaskFinish {
+                task_id: task.into(),
+                target: target as i32,
+                claim_revision,
+                reason: reason.into(),
+            })
+        };
+        let read = |hub: &Hub, task: &str| {
+            hub.task_read(
+                &TaskRead {
+                    project_id: "p".into(),
+                    task_id: task.into(),
+                },
+                None,
+                31,
+            )
+            .unwrap()
+        };
+        let revision = read(&hub, &task).claim_revision;
+        assert_ne!(revision, 0);
+        let before = hub.view().1;
+        for stale in [0, revision + 1] {
+            let e = edit(&hub, finish(&task, TaskFinishTarget::Done, stale, "")).unwrap_err();
+            assert_eq!(e.code, ErrorCode::TaskFinishStale);
+        }
+        assert_eq!(hub.view().1, before, "a refused move changes nothing");
+        edit(
+            &hub,
+            finish(&task, TaskFinishTarget::Done, revision, "fixed by hand"),
+        )
+        .unwrap();
+        let key = format!("p/{task}");
+        let (view, _) = hub.view();
+        assert!(view.tasks[&key].done && view.tasks[&key].owner.is_empty());
+        let last = read(&hub, &task).history.last().cloned().unwrap();
+        assert_eq!(
+            (last.kind(), last.actor_user_id.as_str(), last.text.as_str()),
+            (Kind::MarkedDone, "owner", "fixed by hand")
+        );
+        assert!(last.actor_agent_id.is_empty());
+        let late = call_task_board(
+            &hub,
+            "giver",
+            "task_complete",
+            json!({"task_id": task, "summary": "late"}),
+        );
+        assert!(matches!(
+            late.verdict,
+            crate::board::Verdict::Done { is_error: true, .. }
+        ));
+
+        let other = board_result(call_task_board(
+            &hub,
+            "giver",
+            "task_create",
+            json!({"title": "copy"}),
+        ))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // An open task is moved with no claim revision; one named is stale.
+        let e = edit(&hub, finish(&other, TaskFinishTarget::Review, 7, "")).unwrap_err();
+        assert_eq!(e.code, ErrorCode::TaskFinishStale);
+        edit(
+            &hub,
+            finish(&other, TaskFinishTarget::Review, 0, "please check"),
+        )
+        .unwrap();
+        let other_key = format!("p/{other}");
+        let review = hub.view().0.task_reviews[&other_key].clone();
+        assert_eq!(
+            (
+                review.state(),
+                review.reported_by_user_id.as_str(),
+                review.reporting_agent_id.as_str()
+            ),
+            (TaskReviewState::Pending, "owner", "")
+        );
+        // One row for the move, never an agent's completion.
+        let kinds: Vec<_> = read(&hub, &other)
+            .history
+            .iter()
+            .map(|entry| entry.kind())
+            .collect();
+        assert_eq!(kinds, [Kind::Created, Kind::SentToReview]);
+        drop(hub);
+
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        for node in ["giver", "receiver"] {
+            hub.board_join_settled(node, "p");
+            hub.node_link_opened(node, Vec::new(), 40).unwrap();
+        }
+        hub.task_review_decide(
+            "owner",
+            &TaskReviewDecide {
+                project_id: "p".into(),
+                task_id: other.clone(),
+                report_revision: 1,
+                decision: TaskReviewDecision::Accept as i32,
+            },
+            41,
+        )
+        .unwrap();
+        let (view, _) = hub.view();
+        assert!(view.tasks[&other_key].done && view.tasks[&other_key].owner.is_empty());
+        // The restored board kept the task marked done: it reopens as a done task does.
+        edit(
+            &hub,
+            Edit::Reopen(BoardTaskReopen {
+                task_id: task.clone(),
+                stage: 0,
+            }),
+        )
+        .unwrap();
+        assert!(!hub.view().0.tasks[&key].done);
+        remove_db(&path);
+    }
+
     fn restart_receiver(hub: &Hub, evidence: &[u8]) {
         use agora_protocol::v1::{CheckoutDiscovered, RetainedAgentRun};
         for node in ["giver", "receiver"] {

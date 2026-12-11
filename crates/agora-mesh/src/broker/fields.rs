@@ -191,7 +191,7 @@ impl Mesh {
             .chain(live.filter(move |row| !own(row)))
             .map(|(id, row)| {
                 let owner = match row.task.state() {
-                    TaskState::Claimed(owner) | TaskState::Review(owner) => Some(owner),
+                    TaskState::Claimed(_) | TaskState::Review(_) => row.task.state().agent(),
                     _ => None,
                 };
                 (id.as_str(), row.task.title.as_str(), owner)
@@ -565,10 +565,74 @@ impl Mesh {
                 self.emit_dependents_fields(project, &id);
                 Ok(id)
             }
-            // ADR-0163 Amendment A's schema step (t-5961): the board's keeper answers Mark done and Send to review in the hub step.
-            // Until then no hub offers `board.finish.v1`, and a window that sends one anyway changes nothing.
-            Edit::Finish(_) => Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
-                .with("capability", agora_protocol::handshake::BOARD_FINISH_V1)),
+            // ADR-0163 Amendment A: a person's Mark done or Send to review. The hub checked the claim revision the window read and
+            // ended a claim first (as Take back does), so the task is open here; anything else changed since the window looked.
+            Edit::Finish(finish) => {
+                use agora_protocol::v1::{TaskFinishTarget, TaskReview, TaskReviewState};
+                let review = match TaskFinishTarget::try_from(finish.target) {
+                    Ok(TaskFinishTarget::Done) => false,
+                    Ok(TaskFinishTarget::Review) => true,
+                    _ => return Err(invalid("finish.target")),
+                };
+                // A board without Review has no review to wait in.
+                if review && !self.review_enabled(project) {
+                    return Err(invalid("finish.target"));
+                }
+                if finish.reason.len() > crate::mcp::TASK_RELEASE_REASON_BYTES {
+                    return Err(invalid("finish.reason"));
+                }
+                let reason = text::visible(finish.reason.trim());
+                let id = TaskId::new(&finish.task_id);
+                let stale = || {
+                    Error::new(ErrorCode::TaskFinishStale).with("task_id", finish.task_id.as_str())
+                };
+                let row = self.board_row(project, &id)?;
+                if row.is_archived() || !matches!(row.task.state(), TaskState::Open) {
+                    return Err(stale());
+                }
+                // ADR-0126: a parent is done only once each subtask it keeps on the board is.
+                if !review
+                    && self.tasks.values().any(|child| {
+                        child.project == project
+                            && child.parent_task_id.as_ref() == Some(&id)
+                            && !child.is_archived()
+                            && !matches!(child.task.state(), TaskState::Done(_))
+                    })
+                {
+                    return Err(Error::new(ErrorCode::TaskFinishHasOpenSubtasks)
+                        .with("task_id", finish.task_id.as_str()));
+                }
+                let next = row
+                    .review
+                    .as_ref()
+                    .map_or(Some(1), |r| r.metadata.report_revision.checked_add(1))
+                    .ok_or_else(stale)?;
+                let row = self
+                    .tasks
+                    .get_mut(&id)
+                    .ok_or_else(|| missing(&finish.task_id))?;
+                row.task.finish_by_person(review).map_err(|_| stale())?;
+                if review {
+                    row.review = Some(super::ReviewReport {
+                        metadata: TaskReview {
+                            report_revision: next,
+                            reported_at_ms: now,
+                            state: TaskReviewState::Pending as i32,
+                            reported_by_user_id: actor.to_owned(),
+                            ..TaskReview::default()
+                        },
+                        refs: Vec::new(),
+                        parent: None,
+                    });
+                    // The person's note is the report: untrusted text, shown as text.
+                    row.summary = Some(reason);
+                }
+                self.task_changed(&id);
+                if review {
+                    self.review_changed(&id);
+                }
+                Ok(id)
+            }
         }
     }
 
@@ -1116,34 +1180,182 @@ mod tests {
         assert!(valid_agent_task_fields(&fields));
     }
 
-    /// ADR-0163 Amendment A's schema step: until the hub step, the board's keeper refuses a person's Mark done and Send to review
-    /// and changes nothing, so no hub offers `board.finish.v1` yet.
+    fn finish(task: &TaskId, target: agora_protocol::v1::TaskFinishTarget, reason: &str) -> Edit {
+        Edit::Finish(agora_protocol::v1::BoardTaskFinish {
+            task_id: task.as_str().to_owned(),
+            target: target as i32,
+            claim_revision: 0,
+            reason: reason.into(),
+        })
+    }
+
+    /// ADR-0163 Amendment A: Mark done takes an open task to Done with no agent, frees what waits on it, and an agent can claim or
+    /// complete it no more; a claimed or reviewed one is stale here (the hub ends a claim first).
     #[test]
-    fn the_keeper_refuses_a_finish_until_the_hub_step() {
+    fn a_person_marks_an_open_task_done_and_no_agent_is_named() {
+        use agora_protocol::v1::TaskFinishTarget::{Done, Unspecified};
         let mut mesh = Mesh::new(Limits::default());
-        let task = mesh
-            .edit_board("p", "owner", new_task("Copy", &[]), 1)
+        let holder = agent(&mut mesh, "node/a");
+        let prep = mesh
+            .edit_board("p", "owner", new_task("prep", &[]), 0)
             .unwrap();
-        for target in [
-            agora_protocol::v1::TaskFinishTarget::Done,
-            agora_protocol::v1::TaskFinishTarget::Review,
-        ] {
-            mesh.take_events();
-            let e = mesh
-                .edit_board(
-                    "p",
-                    "owner",
-                    Edit::Finish(agora_protocol::v1::BoardTaskFinish {
-                        task_id: task.as_str().to_owned(),
-                        target: target as i32,
-                        ..Default::default()
-                    }),
-                    2,
-                )
-                .unwrap_err();
-            assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
-            assert_eq!(mesh.tasks[&task].task.state(), &TaskState::Open);
-            assert!(mesh.take_events().is_empty());
-        }
+        let work = mesh
+            .edit_board("p", "owner", new_task("work", &[prep.as_str()]), 0)
+            .unwrap();
+        let claimed = mesh
+            .edit_board("p", "owner", new_task("held", &[]), 0)
+            .unwrap();
+        mesh.task_claim(&holder, claimed.as_str()).unwrap();
+        mesh.take_events();
+        let e = mesh
+            .edit_board("p", "owner", finish(&claimed, Done, ""), 1)
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::TaskFinishStale);
+        assert!(mesh.take_events().is_empty());
+        assert!(mesh
+            .edit_board("p", "owner", finish(&prep, Unspecified, ""), 1)
+            .is_err());
+        let long = "x".repeat(crate::mcp::TASK_RELEASE_REASON_BYTES + 1);
+        assert!(mesh
+            .edit_board("p", "owner", finish(&prep, Done, &long), 1)
+            .is_err());
+
+        mesh.edit_board("p", "owner", finish(&prep, Done, "fixed by hand"), 2)
+            .unwrap();
+        assert!(matches!(mesh.tasks[&prep].task.state(), TaskState::Done(_)));
+        let events = mesh.take_events();
+        assert!(events.iter().any(|e| matches!(e, Body::TaskChanged(c)
+            if c.task_id == prep.as_str() && c.done && c.claimed_by_agent_id.is_empty())));
+        // Done for what waits on it, exactly as an Accept.
+        assert_eq!(sent_waits(&events, &work), Some(false));
+        let entry = mesh.board_task("p", prep.as_str()).unwrap();
+        assert_eq!((entry.status, entry.owner), (TaskStatus::Done, None));
+        assert!(entry.review.is_none());
+        assert!(mesh.task_claim(&holder, prep.as_str()).is_err());
+        // Done already: a second move read a state that changed.
+        let e = mesh
+            .edit_board("p", "owner", finish(&prep, Done, ""), 3)
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::TaskFinishStale);
+        // It reopens as any done task does.
+        mesh.edit_board("p", "owner", reopen(&prep, TaskStage::Todo), 4)
+            .unwrap();
+        assert_eq!(mesh.tasks[&prep].task.state(), &TaskState::Open);
+    }
+
+    /// ADR-0163 Amendment A: Send to review records a review by the person, with their note as its report, decided as any review.
+    /// A board without Review has nowhere for it to wait; from Review, Done stays Accept.
+    #[test]
+    fn a_person_sends_an_open_task_to_review_and_decides_it_like_any_review() {
+        use agora_protocol::v1::TaskFinishTarget::{Done, Review};
+        let mut mesh = Mesh::new(Limits::default());
+        let holder = agent(&mut mesh, "node/a");
+        let task = mesh
+            .edit_board("p", "owner", new_task("copy", &[]), 0)
+            .unwrap();
+        assert!(mesh
+            .edit_board("p", "owner", finish(&task, Review, ""), 1)
+            .is_err());
+        mesh.enable_review("p");
+        mesh.take_events();
+        mesh.edit_board("p", "owner", finish(&task, Review, " check\u{202e} it "), 2)
+            .unwrap();
+        let events = mesh.take_events();
+        let review = events
+            .iter()
+            .find_map(|e| match e {
+                Body::TaskReviewChanged(c) if c.task_id == task.as_str() => c.review.clone(),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(review.report_revision, 1);
+        assert_eq!(review.reported_by_user_id, "owner");
+        assert!(review.reporting_agent_id.is_empty());
+        assert_eq!(review.state(), agora_protocol::v1::TaskReviewState::Pending);
+        let entry = mesh.board_task("p", task.as_str()).unwrap();
+        assert_eq!(
+            (entry.status, entry.owner.clone()),
+            (TaskStatus::Review, None)
+        );
+        // The note is the report, with its hidden characters shown.
+        assert!(entry
+            .summary
+            .as_deref()
+            .is_some_and(|s| s.starts_with("check") && !s.contains('\u{202e}')));
+        assert!(mesh.task_claim(&holder, task.as_str()).is_err());
+        let e = mesh
+            .edit_board("p", "owner", finish(&task, Done, ""), 3)
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::TaskFinishStale);
+        // Returned, it is open again; sent again, its report revision moves on; accepted, it is done with no agent.
+        mesh.review_decide("p", task.as_str(), 1, "owner", false, 4)
+            .unwrap();
+        assert_eq!(mesh.tasks[&task].task.state(), &TaskState::Open);
+        mesh.edit_board("p", "owner", finish(&task, Review, ""), 5)
+            .unwrap();
+        mesh.review_decide("p", task.as_str(), 2, "owner", true, 6)
+            .unwrap();
+        let entry = mesh.board_task("p", task.as_str()).unwrap();
+        assert_eq!((entry.status, entry.owner), (TaskStatus::Done, None));
+
+        // What the board stores brings both back as they were.
+        let other = mesh
+            .edit_board("p", "owner", new_task("next", &[]), 7)
+            .unwrap();
+        mesh.edit_board("p", "owner", finish(&other, Review, "look"), 8)
+            .unwrap();
+        let (next, tasks) = mesh.export_tasks();
+        let mut again = Mesh::new(Limits::default());
+        again.enable_review("p");
+        again.import_tasks(next, &tasks);
+        assert!(matches!(
+            again.tasks[&task].task.state(),
+            TaskState::Done(_)
+        ));
+        assert!(matches!(
+            again.tasks[&other].task.state(),
+            TaskState::Review(_)
+        ));
+        assert_eq!(again.tasks[&other].task.state().agent(), None);
+    }
+
+    /// ADR-0163 Amendment A (ADR-0126): a parent with an unfinished subtask cannot be marked done; an archived one does not count.
+    #[test]
+    fn a_parent_is_marked_done_only_when_its_subtasks_are() {
+        use agora_protocol::v1::TaskFinishTarget::{Done, Review};
+        let mut mesh = Mesh::new(Limits::default());
+        mesh.enable_review("p");
+        let holder = agent(&mut mesh, "node/a");
+        let parent = mesh
+            .edit_board("p", "owner", new_task("parent", &[]), 0)
+            .unwrap();
+        let one = mesh
+            .task_create_subtask(&holder, "one", "", &[], parent.as_str())
+            .unwrap();
+        let two = mesh
+            .task_create_subtask(&holder, "two", "", &[], parent.as_str())
+            .unwrap();
+        let e = mesh
+            .edit_board("p", "owner", finish(&parent, Done, ""), 1)
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::TaskFinishHasOpenSubtasks);
+        assert_eq!(mesh.tasks[&parent].task.state(), &TaskState::Open);
+        // Send to review is not held back by its subtasks.
+        mesh.edit_board("p", "owner", finish(&one, Review, ""), 2)
+            .unwrap();
+        mesh.edit_board("p", "owner", archive(&two, true), 3)
+            .unwrap();
+        let e = mesh
+            .edit_board("p", "owner", finish(&parent, Done, ""), 4)
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::TaskFinishHasOpenSubtasks);
+        mesh.review_decide("p", one.as_str(), 1, "owner", true, 5)
+            .unwrap();
+        mesh.edit_board("p", "owner", finish(&parent, Done, ""), 6)
+            .unwrap();
+        assert!(matches!(
+            mesh.tasks[&parent].task.state(),
+            TaskState::Done(_)
+        ));
     }
 }

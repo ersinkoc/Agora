@@ -430,6 +430,10 @@ impl Hub {
                         continue;
                     }
                     let (kind, text) = match review.state() {
+                        // ADR-0163 Amendment A: a person's Send to review writes its own row; no agent completed anything.
+                        TaskReviewState::Pending if !review.reported_by_user_id.is_empty() => {
+                            continue
+                        }
                         TaskReviewState::Pending => (
                             Kind::Completed,
                             self.boards

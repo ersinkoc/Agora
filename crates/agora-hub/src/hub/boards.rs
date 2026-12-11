@@ -328,12 +328,37 @@ impl Hub {
                 .cloned(),
             _ => None,
         };
+        // ADR-0163 Amendment A: the reason of a Mark done or Send to review goes into its history row.
+        let finish_reason = match &edit {
+            Edit::Finish(finish) => finish.reason.clone(),
+            _ => String::new(),
+        };
         // This owner command clones and persists a whole board. Keep it off agent and terminal hot paths.
         let before = self.boards.checkpoint(&project);
+        // ADR-0163 Amendment A: a claimed task's claim ends first, as on Take back, in the same transaction as the move.
+        let released = match &edit {
+            Edit::Finish(finish) => self.finish_releases(&g, &project, finish),
+            _ => Ok(None),
+        };
+        let released = match released {
+            Ok(released) => released,
+            Err(e) => {
+                self.boards.restore(&project, before);
+                return Err(e);
+            }
+        };
+        let (mut prior, dispatch_ref) = released.unzip();
         let result = self
             .boards
             .edit_board(&g.view, &project, actor, edit, now_ms)
-            .and_then(|(id, mut events)| {
+            .and_then(|(id, events)| {
+                let mut events = match prior.take() {
+                    Some(mut prior) => {
+                        prior.extend(events);
+                        prior
+                    }
+                    None => events,
+                };
                 if let Some(row) = restored {
                     if let Some(anchor) = row.anchor {
                         events.push(crate::task_anchor::change(&project, &id, Some(anchor)));
@@ -360,19 +385,72 @@ impl Hub {
                         actor,
                         "",
                         "",
-                        "",
+                        &finish_reason,
                     ));
                 }
-                self.store_board(&mut g, &project, &key, events, (&[], None), now_ms)
-                    .map_err(|_| {
-                        Error::new(ErrorCode::Internal).with("incident_id", "board.store")
-                    })?;
+                self.store_board(
+                    &mut g,
+                    &project,
+                    &key,
+                    events,
+                    (&[], dispatch_ref.as_deref()),
+                    now_ms,
+                )
+                .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "board.store"))?;
                 Ok(id)
             });
         if result.is_err() {
             self.boards.restore(&project, before);
         }
         result
+    }
+
+    /// ADR-0163 Amendment A: what a Mark done or Send to review ends before it moves the task. The window names the claim revision it
+    /// read (0 for a task no agent held); a task claimed, taken back or reported since is refused as stale. A claimed task's claim
+    /// ends as on Take back: its events (the holder learns it the same way) and the dispatch reference to drop. `None`: it was open.
+    fn finish_releases(
+        &self,
+        g: &Inner,
+        project: &str,
+        finish: &agora_protocol::v1::BoardTaskFinish,
+    ) -> Result<Option<(Vec<Body>, String)>, agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let stale =
+            || Error::new(ErrorCode::TaskFinishStale).with("task_id", finish.task_id.as_str());
+        if finish.task_id.is_empty() || finish.task_id.len() > 128 {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "task_id"));
+        }
+        let row = g
+            .view
+            .tasks
+            .get(&format!("{project}/{}", finish.task_id))
+            .filter(|row| row.board_revision.is_some())
+            .ok_or_else(|| {
+                Error::new(ErrorCode::TaskNotFound).with("task_id", finish.task_id.as_str())
+            })?;
+        if row.owner.is_empty() {
+            return if finish.claim_revision == 0 {
+                Ok(None)
+            } else {
+                Err(stale())
+            };
+        }
+        if row.done
+            || finish.claim_revision == 0
+            || row.board_revision != Some(finish.claim_revision)
+        {
+            return Err(stale());
+        }
+        // Refused unless the task is still claimed by that agent (not reported to Review meanwhile).
+        let mut events = self
+            .boards
+            .take_back(project, &finish.task_id, &row.owner)
+            .map_err(|_| stale())?;
+        events.push(crate::task_anchor::change(project, &finish.task_id, None));
+        Ok(Some((
+            events,
+            crate::dispatch_ref::key(project, &finish.task_id),
+        )))
     }
 
     /// ADR-0039 amendment B: the `(node, project)` pairs that must hand over their local work now (see `Boards::membership`).

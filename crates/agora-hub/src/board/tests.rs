@@ -3007,28 +3007,21 @@ mod board_tests {
         assert_eq!(saved["tasks"][0]["done"], true);
         println!("CONTROL OK");
 
-        let damaged = Boards::new();
-        damaged.load(
+        // ADR-0163 Amendment A: a done task with no agent is a person's Mark done. It is restored done, with no agent, never reopened
+        // (before the amendment such a board was refused instead).
+        let marked = Boards::new();
+        marked.load(
             "p",
             json!({"next": 2, "tasks": [task(Value::Null)], "leases": []})
                 .to_string()
                 .as_bytes(),
             0,
         );
-        let actual = damaged.snapshot("p", 0).map_or(0, |bytes| {
-            serde_json::from_slice::<Value>(&bytes).unwrap()["tasks"]
-                .as_array()
-                .unwrap()
-                .len()
+        let tasks = marked.snapshot("p", 0).map_or(Value::Null, |bytes| {
+            serde_json::from_slice::<Value>(&bytes).unwrap()["tasks"].clone()
         });
-        println!("EXPECTED: 0 tasks");
-        println!("ACTUAL: {actual} tasks");
-        if actual == 0 {
-            println!("PROBLEM NOT REPRODUCED");
-        } else {
-            println!("PROBLEM CONFIRMED");
-        }
-        assert_eq!(actual, 0);
+        assert_eq!(tasks[0]["done"], true, "{tasks}");
+        assert!(tasks[0]["owner"].is_null());
     }
 
     #[test]
@@ -3261,7 +3254,10 @@ mod board_tests {
         let done = load(true, json!("alpha/a")).unwrap();
         assert_eq!(done[0]["done"], true);
         assert_eq!(done[0]["owner"], "alpha/a");
-        assert!(load(true, Value::Null).is_none());
+        // ADR-0163 Amendment A: a person's Mark done stays done and names no agent.
+        let marked = load(true, Value::Null).unwrap();
+        assert_eq!(marked[0]["done"], true);
+        assert!(marked[0]["owner"].is_null());
         println!("FIX VERIFIED");
     }
 

@@ -3404,9 +3404,16 @@ claimed task's claim ends as on Take back. The history gains `TASK_HISTORY_KIND_
 `TASK_HISTORY_KIND_SENT_TO_REVIEW` (19) with the person and the reason (bounded untrusted text), and the Team audit records the
 `board_edit`.
 
-A hub offers `board.finish.v1` in a window's `Welcome` once it answers the move; a window offers Mark done and Send to review only
-then. In the schema step (t-5961) no hub offers it yet: the board's keeper refuses the arm with `protocol.capability_missing`
-`board.finish.v1` and changes nothing.
+A task done or in review by a person's move names no agent: its `TaskChanged.claimed_by_agent_id` is empty, and a pending
+`TaskReview` with `reported_by_user_id` set writes no `COMPLETED` history row of its own (the move's row says it). Send to review is
+refused (`protocol.invalid_message` `finish.target`) on a board without Review, and from Review, Done stays Accept: a Mark done there
+is `task.finish_stale`. The Team audit row's action is `BoardEdit[mark_done,task=<id>]` or `BoardEdit[send_to_review,task=<id>]`.
+A hub offers `board.finish.v1` in every window's `Welcome`; a window offers Mark done and Send to review only then, and only to the
+unscoped owner (`dispatch::route` refuses any other `BoardEdit`).
+Downgrade: a hub older than this version (0.3.65 and before) can't read a board after a person's Mark done or Send to review. It
+refuses the saved board as damaged (a done task with no agent, or a review with no agent) and answers `board.unavailable`; the saved
+record is kept untouched, nothing writes over it, and the board is read again once the newer hub runs. Recovering the board there
+(ADR-0039 Amendment E) sets that record aside, so do not recover it on the older hub.
 
 ### Shared task detail, history and claim control (ADR-0148)
 

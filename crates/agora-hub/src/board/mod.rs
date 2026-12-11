@@ -1333,26 +1333,28 @@ impl Boards {
                     return Vec::new();
                 };
                 let r = &meta.metadata;
+                // ADR-0163 Amendment A: a person's Send to review names the person and no agent, and the task then has no owner.
+                let by_person = r.reporting_agent_id.is_empty()
+                    && !r.reported_by_user_id.is_empty()
+                    && r.reported_by_user_id.len() <= 256
+                    && !r.reported_by_user_id.chars().any(char::is_control);
+                let reporter = |owner: &Option<AgentId>| match owner {
+                    Some(a) => a.as_str() == r.reporting_agent_id,
+                    None => by_person,
+                };
                 let state_ok = match r.state() {
                     TaskReviewState::Pending => {
-                        !done
-                            && r.reviewer_id.is_empty()
-                            && owner
-                                .as_ref()
-                                .is_some_and(|a| a.as_str() == r.reporting_agent_id)
+                        !done && r.reviewer_id.is_empty() && reporter(&owner)
                     }
                     TaskReviewState::Accepted => {
-                        done && !r.reviewer_id.is_empty()
-                            && owner
-                                .as_ref()
-                                .is_some_and(|a| a.as_str() == r.reporting_agent_id)
+                        done && !r.reviewer_id.is_empty() && reporter(&owner)
                     }
                     TaskReviewState::Returned => !done && !r.reviewer_id.is_empty(),
                     TaskReviewState::Unspecified => false,
                 };
                 if !state_ok
                     || r.report_revision == 0
-                    || !qualified_agent(&r.reporting_agent_id)
+                    || !(by_person || qualified_agent(&r.reporting_agent_id))
                     || Limits::default()
                         .check_content(summary, &meta.refs)
                         .is_err()
@@ -1401,7 +1403,17 @@ impl Boards {
                     .unwrap_or_default(),
                 parent_task_id: t["parent_task_id"].as_str().map(TaskId::new),
                 status: match (&owner, done) {
-                    (None, _) => TaskStatus::Open,
+                    // ADR-0163 Amendment A: a person's Mark done, or their Send to review still pending, names no agent.
+                    (None, true) => TaskStatus::Done,
+                    (None, false)
+                        if review.as_ref().is_some_and(|r| {
+                            r.metadata.state() == TaskReviewState::Pending
+                                && r.metadata.reporting_agent_id.is_empty()
+                        }) =>
+                    {
+                        TaskStatus::Review
+                    }
+                    (None, false) => TaskStatus::Open,
                     (Some(_), true) => TaskStatus::Done,
                     (Some(_), false)
                         if review
@@ -1432,7 +1444,9 @@ impl Boards {
             return Vec::new();
         }
         let mut ids = BTreeMap::new();
-        for (value, task) in task_values.iter().zip(&tasks) {
+        // ADR-0163 Amendment A: a done task may name no agent (a person marked it done, or accepted their own Send to review); an agent's
+        // accepted report still names its agent (checked with the review above).
+        for task in &tasks {
             let Some(number) = task
                 .id
                 .as_str()
@@ -1442,9 +1456,6 @@ impl Boards {
                 return Vec::new();
             };
             if number == 0 || number >= next || ids.insert(task.id.clone(), number).is_some() {
-                return Vec::new();
-            }
-            if value["done"].as_bool() == Some(true) && task.owner.is_none() {
                 return Vec::new();
             }
         }

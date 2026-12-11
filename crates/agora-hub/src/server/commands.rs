@@ -483,7 +483,7 @@ where
         crate::dispatch::Route::BoardEdit(edit) => {
             let result = hub.board_edit(&who.user, edit, now_ms());
             let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
-            audit_command(hub, who, &req, "BoardEdit", outcome);
+            audit_command(hub, who, &req, &audit_action(&req), outcome);
             Some(match result {
                 Ok(task_id) => v1::CommandResponse {
                     request_id: client_request_id.clone(),

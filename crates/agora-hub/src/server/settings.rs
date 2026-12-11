@@ -954,6 +954,18 @@ pub(super) fn audit_action(req: &v1::CommandRequest) -> String {
             chosen.push(format!("session={}", clip_for_audit(&a.resume_session_id)));
         }
     }
+    // ADR-0163 Amendment A decision 7: a person's move names itself and its task, `BoardEdit[mark_done,task=t-5]`.
+    if let Some(command_request::Command::BoardEdit(v1::BoardEdit {
+        edit: Some(v1::board_edit::Edit::Finish(finish)),
+        ..
+    })) = &req.command
+    {
+        chosen.push(match finish.target() {
+            v1::TaskFinishTarget::Review => "send_to_review".to_string(),
+            _ => "mark_done".to_string(),
+        });
+        chosen.push(format!("task={}", clip_for_audit(&finish.task_id)));
+    }
     if chosen.is_empty() {
         name
     } else {

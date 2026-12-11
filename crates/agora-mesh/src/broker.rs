@@ -2153,9 +2153,10 @@ impl Mesh {
     fn entry(&self, id: &TaskId, t: &TaskRec) -> TaskEntry {
         let (status, owner) = match t.task.state() {
             TaskState::Open => (TaskStatus::Open, None),
-            TaskState::Claimed(a) => (TaskStatus::Claimed, Some(a.clone())),
-            TaskState::Review(a) => (TaskStatus::Review, Some(a.clone())),
-            TaskState::Done(a) => (TaskStatus::Done, Some(a.clone())),
+            TaskState::Claimed(_) => (TaskStatus::Claimed, t.task.state().agent().cloned()),
+            // ADR-0163 Amendment A: a person's own move names no agent.
+            TaskState::Review(_) => (TaskStatus::Review, t.task.state().agent().cloned()),
+            TaskState::Done(_) => (TaskStatus::Done, t.task.state().agent().cloned()),
         };
         TaskEntry {
             id: id.clone(),
@@ -2512,6 +2513,10 @@ impl Mesh {
                     }
                     _ => {}
                 }
+            }
+            // ADR-0163 Amendment A: a task a person moved to Done or Review themselves names no agent.
+            if e.owner.is_none() && matches!(e.status, TaskStatus::Done | TaskStatus::Review) {
+                let _ = task.finish_by_person(e.status == TaskStatus::Review);
             }
             self.tasks.insert(
                 e.id.clone(),

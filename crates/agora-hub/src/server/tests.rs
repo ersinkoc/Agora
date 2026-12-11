@@ -2991,6 +2991,41 @@ mod audit_cleanup_tests {
         );
     }
 
+    /// ADR-0163 Amendment A decision 7: a person's Mark done and Send to review name the move and the task in the audit row; any other
+    /// board edit is written as before.
+    #[test]
+    fn a_persons_move_names_itself_and_its_task_in_the_audit() {
+        let edit = |edit| v1::CommandRequest {
+            command: Some(command_request::Command::BoardEdit(v1::BoardEdit {
+                project_id: "p".into(),
+                edit: Some(edit),
+            })),
+            ..Default::default()
+        };
+        let finish = |target: v1::TaskFinishTarget| {
+            edit(v1::board_edit::Edit::Finish(v1::BoardTaskFinish {
+                task_id: "t-5".into(),
+                target: target as i32,
+                ..Default::default()
+            }))
+        };
+        assert_eq!(
+            audit_action(&finish(v1::TaskFinishTarget::Done)),
+            "BoardEdit[mark_done,task=t-5]"
+        );
+        assert_eq!(
+            audit_action(&finish(v1::TaskFinishTarget::Review)),
+            "BoardEdit[send_to_review,task=t-5]"
+        );
+        assert_eq!(
+            audit_action(&edit(v1::board_edit::Edit::Reopen(v1::BoardTaskReopen {
+                task_id: "t-5".into(),
+                stage: 0,
+            }))),
+            "BoardEdit"
+        );
+    }
+
     #[tokio::test]
     async fn a_window_that_disconnects_can_still_have_its_approval_decision_audited(
     ) -> Result<(), crate::store::StoreError> {
