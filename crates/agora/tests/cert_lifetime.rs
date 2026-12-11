@@ -960,3 +960,96 @@ fn an_answer_for_another_node_or_key_or_ca_is_rejected_and_the_pair_in_use_is_ke
     }
     assert_eq!(count(&rig, "enroll.renew", "m"), 0);
 }
+
+/// t-6183 (M7.3): the steps the window gives for a machine that needs to join again. The machine was offline past its certificate's end,
+/// so its running node is refused and keeps its events. The owner makes a code (`agora hub code`), and on the machine `agora node enroll`
+/// runs with the machine's own id: the hub revokes the ended certificate and issues a new one, the command writes the new pair into the
+/// link folder, and the node, never restarted, uses it at its next dial. The events it recorded while it was refused all arrive.
+#[test]
+fn a_machine_whose_certificate_ended_joins_again_under_its_id_without_a_restart_and_keeps_its_events(
+) {
+    let rig = rig("again", None, ROOM_TO_DIAL, &[("m", true)]);
+    let addr = rig.listen_with(rig.acceptor.clone());
+    let home = tmp("again-home");
+    std::fs::create_dir_all(&*home).unwrap();
+    let dir = home.join("link");
+    std::fs::rename(link_folder(&rig, "m", addr, "again"), &dir).unwrap();
+    // No renewal timer: the machine misses its renewal, as one that was offline does.
+    let r = renewer(&dir, real_ask(), 0);
+    rig.wait_past_expiry();
+
+    let sink_dir = tmp("again-sink");
+    let events = sink(&sink_dir, "m");
+    let m = rig.machines.iter().find(|m| m.id == "m").unwrap();
+    let link = HubLink {
+        shared: None,
+        mesh_out: None,
+        url: format!("wss://localhost:{}", addr.port()),
+        ca_pem: rig.ca_pem.clone(),
+        cert_pem: m.cert_pem.clone(),
+        key_pem: m.key_pem.clone(),
+        commands: None,
+        grants: None,
+        mesh: None,
+        devices: None,
+        state_dir: None,
+        certs: Some(Arc::clone(&r) as Arc<dyn CertSource>),
+        spawner: None,
+    };
+    let _node = spawn(Arc::clone(&events), link).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!rig.online("m"), "an ended certificate was accepted");
+    // What the machine does meanwhile waits in its buffer.
+    events.agent_launched(
+        &AgentId::new("a2"),
+        "proj",
+        "m",
+        Path::new("/w/proj"),
+        Path::new("/w/wt2"),
+        "agent/y",
+        "shell",
+        true,
+    );
+    assert_eq!(
+        events.acked(),
+        0,
+        "the hub took events from an ended certificate"
+    );
+
+    // The owner's code, then `agora node enroll` on the machine with its own id.
+    let code = Enrollment::new(rig.state.hub.store())
+        .create_code(server::now_ms())
+        .unwrap();
+    let ca_file = home.join("hub-ca.pem");
+    std::fs::write(&ca_file, &rig.ca_pem).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_agora"))
+        .args([
+            "node",
+            "enroll",
+            "--hub",
+            &format!("wss://localhost:{}", addr.port()),
+            "--ca",
+        ])
+        .arg(&ca_file)
+        .args(["--code", &code, "--id", "m"])
+        .env("AGORA_HOME", &*home)
+        .env("AGORA_LANG", "en")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "agora node enroll: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(file(&dir, "node-id"), "m", "the same machine");
+    assert!(cert_not_after_secs(&file(&dir, "cert.pem")).unwrap() > now_secs() + 24 * 3600);
+
+    // The node, not restarted, connects with the new pair and sends what it kept.
+    rig.wait_online("m");
+    let last = events.next_seq() - 1;
+    wait_for("the events kept while refused never arrived", || {
+        events.acked() >= last
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -34,6 +34,7 @@ import { Menu } from '../layout/Menu';
 import { contextMenu } from '../layout/ContextMenu';
 import { useAgentMenu } from '../components/agentMenu';
 import { machineRowMenu } from '../components/NetworkView';
+import { offlineWord } from '../components/JoinAgain';
 
 // What needs you: every request, and every agent that waits without one (the same count as the window's status line).
 export function needsCount(s: Pick<PanelState, 'approvals' | 'fleet'>): number {
@@ -128,7 +129,7 @@ function HomeSecond({ state, nav, actions }: PlaceProps) {
       </ProjectRow>)}
       <Group label={t('shell-machines')} count={`${online}/${state.machines.length}`} />
       {state.machines.map((m) => <ListRow key={m.id} href={`#/machines/${encodeURIComponent(m.id)}`} menu={machineRowMenu(m, actions.start)} leading={<span aria-hidden className={`shell-dot ${live && m.online ? 'shell-dot--on' : ''}`} />}
-        label={<span className="shell-two"><b>{m.name}</b><span>{m.online ? t('ide-status-agents', { count: state.fleet.filter((a) => !a.closed && a.machineId === m.id).length }) : t('shell-machine-offline')}</span></span>} />)}
+        label={<span className="shell-two"><b>{m.name}</b><span>{m.online ? t('ide-status-agents', { count: state.fleet.filter((a) => !a.closed && a.machineId === m.id).length }) : offlineWord(m)}</span></span>} />)}
     </div>
     {removal.dialog}
   </>;

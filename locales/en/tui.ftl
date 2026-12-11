@@ -37,6 +37,8 @@ tui-blocked = { $agent } is waiting for you
 tui-machines = Machines
 tui-online = online
 tui-offline = offline
+# t-6183: an offline machine whose certificate ended; it joins again with a new code (agora hub code, then agora node enroll there).
+tui-join-again = needs to join again (its certificate ended)
 tui-last-seen = last seen { $unit ->
         [s] { $n } s
         [min] { $n } min

@@ -308,6 +308,14 @@ machines-empty = No machines connected yet.
 machine-online = Online
 machine-offline = Offline
 machine-last-seen = last seen { $when }
+# t-6183: a machine whose certificate ended while it was offline. The owner sees the two commands that join it again under its own name.
+machine-join-again = Needs to join again
+machine-join-again-why = Its certificate ended on { $date }, so it cannot connect until it joins again.
+machine-join-again-member = The owner can join it again.
+machine-join-again-step-code = On the machine that runs your Agora, make a code:
+machine-join-again-step-code-on = On the machine that runs your Agora ({ $hub }), make a code:
+machine-join-again-step-enroll = On { $name }, run this with that code:
+machine-join-again-kept = Its agents and the work it kept stay. It connects again within a minute, with no restart.
 # The Agents list: an offline machine's row ends with how long it has been away ("offline · 2 hr").
 explorer-offline-for = offline · { $when }
 machine-agents =
@@ -4813,6 +4821,7 @@ shell-project-line =
        *[other] { $count } agents · { $machines }
     }
 shell-machine-offline = offline
+shell-machine-join-again = needs to join again
 shell-all-projects = All projects
 shell-all-machines = All machines
 # t-4422: the main-area heads of Machines ("Machines · 2 of 3 online") and Changes ("Changes · 2 agents · 5 files").

@@ -31,6 +31,7 @@ import type { InstallFinished } from './agentInstall';
 import type { SelfUpdateFinished, SelfUpdateLine } from './agentSelfUpdate';
 import { applyTeamChanged, keepTeam, roleOf, runHex, teamKey, teamOf, type TeamRoleName, type TeamV } from './team';
 import { applyTeamStatementRefused, keepRefusedBy, refusedOnMachine, type TeamRefusals, type TeamRefusalV } from './teamRefused';
+import { certEnded } from './certLapse';
 export { HIDDEN_RANGES, visible } from './hidden';
 
 type Ev = agora.v1.Event.$Properties;
@@ -79,7 +80,9 @@ export interface NodeV { hostname: string; displayName?: string; os: string; onl
   rootStep?: RootStep;
   // ADR-0041 Amendment C (t-3922): how it last reported it gates typing (machineTyping.ts), kept while it is offline and forgotten at
   // each new link until it says it again there, as the hub does; undefined: not known.
-  typing?: MachineTyping }
+  typing?: MachineTyping;
+  // t-6183 (M7.3): when its newest certificate ends, from the hub's own rows (the snapshot only; no event says it); undefined: not known.
+  certEndsMs?: number }
 
 /** ADR-0157 Amendment A: a machine's missing project folders as the window keeps them (the hub's caps: the first 64, an empty one or
  * one over 4,096 characters left out); `undefined` for none. */
@@ -463,6 +466,9 @@ export interface View {
   personalHint?: number;
   /** ADR-0161: hub-wide agent id -> what it is doing now, in one line (net/activity.ts); filled by the snapshot and the frames only. */
   activity?: Map<string, ActivityV>;
+  /** t-6183 (M7.3): when this window's latest snapshot arrived (its own clock; `net/live.ts`). A certificate end at or before it is the
+   * hub's word after that end, so a machine shown as needing to join again was not renewed meanwhile (`net/certLapse.ts`). */
+  snapshotAtMs?: number;
   /** t-606: the pending sign-ins of ACP agents (the owner's window), keyed `<node>/<agent>`, and how the latest ones ended. */
   signIns?: Map<string, PendingSignIn>;
   // ADR-0086 step 2: the hub record in force (the owner's full window only: it names internal addresses).
@@ -532,6 +538,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(missingOf(n.missingProjects) ? { missingProjects: missingOf(n.missingProjects) } : {}),
       ...(rootStepOf(n.rootStepBuild, n.rootStepCommand) ? { rootStep: rootStepOf(n.rootStepBuild, n.rootStepCommand) } : {}),
       ...(machineTypingOf(n.typing) ? { typing: machineTypingOf(n.typing) } : {}),
+      ...(num(n.certEndsAtMs) > 0 ? { certEndsMs: num(n.certEndsAtMs) } : {}),
     });
   }
   for (const n of s.nodes ?? []) if (n.trustedDeviceIds?.length) (v.trusted ??= new Map()).set(n.nodeId ?? '', [...n.trustedDeviceIds]);
@@ -852,7 +859,9 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         // ADR-0151 Amendment A: so is the root step: the start that runs the new build says none.
         ...(rootStepOf(b.rootStepBuild, b.rootStepCommand) ? { rootStep: rootStepOf(b.rootStepBuild, b.rootStepCommand) } : {}),
         // ADR-0041 Amendment C: how it gates typing is its own report, said after its start; only a new link forgets it.
-        ...(was?.typing ? { typing: was.typing } : {}) });
+        ...(was?.typing ? { typing: was.typing } : {}),
+        // t-6183: when its certificate ends is the hub's word, said by a snapshot only.
+        ...(was?.certEndsMs ? { certEndsMs: was.certEndsMs } : {}) });
       break;
     }
     // ADR-0070: the hub's record of a node's connection decides whether the machine is online; it never touches what the machine runs
@@ -1682,7 +1691,15 @@ export function quotaObs(v: View): QuotaObs[] {
 
 export interface MachineModel { id: string; name: string; /** ADR-0070: the generation of its latest link up, when known (a restart's new link is newer). */ linkGen?: number; /** ADR-0073 Amendment A: its host name, when the owner's name for it differs, and that name. */ hostname?: string; displayName?: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; missingProjects?: string[]; rootStep?: RootStep; typing?: MachineTyping;
   /** ADR-0174: the shared projects whose team this machine refuses, keeping a newer one (the owner's full window only). */
-  keptTeams?: TeamRefusalV[] }
+  keptTeams?: TeamRefusalV[];
+  /** t-6183 (M7.3): when its certificate ended, set only while it needs to join again (`net/certLapse.ts`): offline since before that
+   * end, and the end the hub's word after it. */
+  certEndedMs?: number }
+
+function certEndedOf(n: NodeV, snapshotAtMs: number | undefined): { certEndedMs?: number } {
+  const ended = certEnded(n, snapshotAtMs);
+  return ended === undefined ? {} : { certEndedMs: ended };
+}
 
 function keptTeamsOf(v: View, id: string): { keptTeams?: TeamRefusalV[] } {
   const kept = refusedOnMachine(v.teamRefusals, id);
@@ -1692,7 +1709,7 @@ function keptTeamsOf(v: View, id: string): { keptTeams?: TeamRefusalV[] } {
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.displayName || n.hostname || id), ...(n.displayName ? { displayName: visible(n.displayName) } : {}), ...(n.displayName && n.hostname && n.hostname !== n.displayName ? { hostname: visible(n.hostname) } : {}), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.rootStep && n.rootStep.build !== n.build ? { rootStep: { build: visible(n.rootStep.build), command: n.rootStep.command } } : {}), ...(n.typing ? { typing: n.typing } : {}), ...(n.linkGen ? { linkGen: n.linkGen } : {}), ...keptTeamsOf(v, id) }))
+    .map(([id, n]) => ({ id, name: visible(n.displayName || n.hostname || id), ...(n.displayName ? { displayName: visible(n.displayName) } : {}), ...(n.displayName && n.hostname && n.hostname !== n.displayName ? { hostname: visible(n.hostname) } : {}), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.rootStep && n.rootStep.build !== n.build ? { rootStep: { build: visible(n.rootStep.build), command: n.rootStep.command } } : {}), ...(n.typing ? { typing: n.typing } : {}), ...(n.linkGen ? { linkGen: n.linkGen } : {}), ...keptTeamsOf(v, id), ...certEndedOf(n, v.snapshotAtMs) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 

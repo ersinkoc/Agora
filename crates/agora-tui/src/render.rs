@@ -126,12 +126,18 @@ pub fn interrupted_text(a: &AgentSnapshot, t: Text<'_>) -> String {
 }
 
 /// ADR-0070: what a machine row says about its presence: "online", or "offline · last seen 3 min ago" from when the hub last heard
-/// from it (`last_event_ms`), relative to `now_ms`.
+/// from it (`last_event_ms`), relative to `now_ms`. t-6183 (M7.3): "needs to join again" instead of "offline" when its certificate
+/// ended (`cert_ends_at_ms`, the hub's word) after it was last heard from: it cannot connect until it joins again.
 pub fn presence_text(n: &agora_protocol::v1::NodeSnapshot, now_ms: u64, t: Text<'_>) -> String {
     if n.online {
         return t(key!("tui-online"), &[]);
     }
-    let offline = t(key!("tui-offline"), &[]);
+    let end = n.cert_ends_at_ms;
+    let offline = if end > 0 && end <= now_ms && n.last_event_ms < end {
+        t(key!("tui-join-again"), &[])
+    } else {
+        t(key!("tui-offline"), &[])
+    };
     if n.last_event_ms == 0 {
         return offline;
     }
@@ -1310,6 +1316,23 @@ mod tests {
         assert_eq!(
             presence_text(&node(false, now - 2 * 3_600_000), now, &t),
             "tui-offline[] · tui-last-seen[unit=h,n=2]"
+        );
+        // t-6183: its certificate ended after it was last heard from; not when the end is still to come or it was heard from since.
+        let ended = |end: u64, last: u64| NodeSnapshot {
+            cert_ends_at_ms: end,
+            ..node(false, last)
+        };
+        assert_eq!(
+            presence_text(&ended(now - 1_000, now - 2_000), now, &t),
+            "tui-join-again[] · tui-last-seen[unit=s,n=2]"
+        );
+        assert_eq!(
+            presence_text(&ended(now + 1_000, now - 2_000), now, &t),
+            "tui-offline[] · tui-last-seen[unit=s,n=2]"
+        );
+        assert_eq!(
+            presence_text(&ended(now - 3_000, now - 2_000), now, &t),
+            "tui-offline[] · tui-last-seen[unit=s,n=2]"
         );
         let mut s = snapshot();
         s.nodes[1].last_event_ms = 1_000;

@@ -13,6 +13,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`HelperGrants`) renders only in the layout's agent pane (`apps/web/src/layout/builtinPanels.tsx`), which Home's agent cards no
   longer show, and not in the agent's full view. Show it in the full view (or wherever the agent is opened) so the owner can end the
   grant before it is used up (`docs/reviews/2026-12-11-real-machine-windows.md`, RM-21).
+- **The TUI's "needs to join again" may follow an old certificate end** (t-6183, 2026-12-11). The window takes a fresh snapshot before
+  it says so (`net/certLapse.ts`); the TUI reads only its snapshot's end. A TUI open without a break since before a machine renewed,
+  whose machine went offline before the old end, says "needs to join again" after that old end until it reconnects.
 - **Self-update window, from its Linux real run** (ADR-0166, t-5518, 2026-12-11; `docs/reviews/2026-12-11-agent-self-update-linux.md`).
   - *One program, two rows:* Antigravity and WrongStack show twice in "Update agents on this machine" (their terminal and chat kinds
     run one program), and updating either updates both. The "Update all" dialog (t-5518) shows them as one row already.

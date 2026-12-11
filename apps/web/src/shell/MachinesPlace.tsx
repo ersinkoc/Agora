@@ -13,6 +13,7 @@ import { StateMark } from '../components/StateBadge';
 import { Button, EmptyState, ListRow, Pill, RoleBadge } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { JoinSteps } from '../components/FleetConsole';
+import { JoinAgain, offlineWord } from '../components/JoinAgain';
 import { visible } from '../net/hidden';
 import type { MachineModel } from '../net/view';
 import type { AgentTileModel } from '../model';
@@ -30,7 +31,10 @@ export function machineOrder(list: readonly MachineModel[]): MachineModel[] {
   return [...list].sort((a, b) => ROLE_ORDER[machineRole(a)] - ROLE_ORDER[machineRole(b)] || Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 
-function MachineRow({ m, agents, now, open, current, names }: { m: MachineModel; agents: readonly AgentTileModel[]; now: number; open: (id: string) => void; current: boolean;
+function MachineRow({ m, agents, now, open, current, names, owner, hub }: { m: MachineModel; agents: readonly AgentTileModel[]; now: number; open: (id: string) => void; current: boolean;
+  /** t-6183: the owner's window, shown how to join a machine again; anyone else reads that the owner can. `hub`: the name of the
+   * machine that runs your Agora, when known. */
+  owner: boolean; hub?: string;
   /** ADR-0174: each project's name, as all the window's agents give it (closed ones too), for a team this machine keeps newer. */
   names?: ReadonlyMap<string, string> }) {
   const roles = useAgentRoles();
@@ -43,9 +47,10 @@ function MachineRow({ m, agents, now, open, current, names }: { m: MachineModel;
           <OsTile os={m.os} />
           <MachineName m={m} id={`shell-m-${m.id}`} />
           <Pill tone={role === 'machine' ? 'plain' : 'accent'}>{t(`shell-machine-${role}`)}</Pill>
-          {!m.online && <Pill tone="plain">{t('shell-machine-offline')}</Pill>}
+          {!m.online && <Pill tone="plain">{offlineWord(m)}</Pill>}
         </div>
         <div className="text-xs text-muted"><MachineFacts m={m} now={now} /></div>
+        <JoinAgain m={m} owner={owner} hub={hub} />
         <MachineTypingLine typing={m.typing} online={m.online} lastSeenMs={m.lastSeenMs} now={now} />
         <MachineKeptTeams kept={m.keptTeams} machine={m.name} names={names} />
         <MachineGauges figures={m.machine} online={m.online} now={now} />
@@ -82,7 +87,7 @@ function MachinesSecond({ state, nav, actions }: PlaceProps) {
       <ListRow current={!chosen} onClick={() => nav.go('machines')} leading={<Icon name="machine" className="size-4 text-muted" />} label={t('shell-all-machines')}
         meta={<span className="shell-meta">{`${online}/${list.length}`}</span>} />
       {list.map((m) => <ListRow key={m.id} current={nav.item === m.id} onClick={() => nav.go('machines', m.id)} menu={machineRowMenu(m, actions.start)} leading={<span aria-hidden className={`shell-dot ${m.online ? 'shell-dot--on' : ''}`} />}
-        label={<span className="shell-two"><b>{visible(m.name)}</b><span>{m.online ? t('ide-status-agents', { count: agentsOn(m, state.fleet).length }) : t('shell-machine-offline')}</span></span>} />)}
+        label={<span className="shell-two"><b>{visible(m.name)}</b><span>{m.online ? t('ide-status-agents', { count: agentsOn(m, state.fleet).length }) : offlineWord(m)}</span></span>} />)}
     </div>
   </>;
 }
@@ -113,7 +118,7 @@ function MachinesMain({ state, actions, nav }: PlaceProps) {
   // t-4422: "Machines · 2 of 3 online", or the chosen machine with its state (how many agents run there, or offline).
   const chosen = one[0];
   const head = chosen
-    ? <MainHead title={visible(chosen.name)} facts={chosen.online ? t('ide-status-agents', { count: agentsOn(chosen, state.fleet).length }) : t('shell-machine-offline')} />
+    ? <MainHead title={visible(chosen.name)} facts={chosen.online ? t('ide-status-agents', { count: agentsOn(chosen, state.fleet).length }) : offlineWord(chosen)} />
     : <MainHead title={t('shell-place-machines')} facts={t('shell-machines-online', { online: all.filter((m) => m.online).length, count: all.length })} action={add.button} />;
   return (
     <div className="shell-scroll">
@@ -121,7 +126,7 @@ function MachinesMain({ state, actions, nav }: PlaceProps) {
       {!chosen && add.steps}
       <div className="shell-machines">
         {list.map((m) => <MachineRow key={m.id} m={m} now={state.now} current={nav.item === m.id} open={actions.openAgent}
-          agents={agentsOn(m, state.fleet)} names={keptNames} />)}
+          agents={agentsOn(m, state.fleet)} names={keptNames} owner={!state.guest && !state.watching} hub={all.find((x) => x.hubLocal)?.name} />)}
       </div>
     </div>
   );

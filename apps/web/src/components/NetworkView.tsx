@@ -20,6 +20,7 @@ import { contextMenu } from '../layout/ContextMenu';
 import { endedWithError, machineKey, type AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { bytesLabel, diskAlerts, isOld, type MachineModel } from '../net/view';
+import { JoinAgain } from './JoinAgain';
 import { RenameMachine } from './RenameMachine';
 import { RestartMachine } from './RestartMachine';
 import { restartable } from '../net/nodeRestart';
@@ -43,11 +44,13 @@ import { projectNames } from '../net/chatRooms';
 // everywhere. Nothing here moves on its own: the old diagram's animated links are gone (visual-language.md, "nothing decorative loops").
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
-export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart }: {
+export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, owner }: {
   /** ADR-0073 Amendment A (t-6196): the owner's rename of a machine (the hub keeps it); the answer is the error code, or undefined. */
   rename?: (id: string, name: string) => Promise<string | undefined>;
   /** ADR-0019 Amendment D (t-6297): the owner's signed restart of a machine's Agora; rejects with the refusal's code. */
   restart?: (node: string) => Promise<void>;
+  /** t-6183: the owner's window, shown how to join a machine again; when not said, an owner's session is one with `pairing`. */
+  owner?: boolean;
   /** ADR-0119: the standing grants a machine keeps for other machines' agents, and ending one there. */
   heldGrants?: (machine: string) => Promise<HelperGrant[]>;
   revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>;
@@ -126,8 +129,10 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   // The machine whose restart dialog is open, by id: the dialog follows the live machine (its link going away and coming back).
   const [restarting, setRestarting] = useState<string | undefined>();
   const restartingMachine = restarting === undefined ? undefined : all.find((x) => x.id === restarting);
-  const machines = all.filter((m) => !isOld(m, now));
-  const old = all.filter((m) => isOld(m, now));
+  // t-6183: a machine that needs to join again is the owner's to act on, so it stays among the cards however long it has been away.
+  const isOldHere = (m: MachineModel) => isOld(m, now) && m.certEndedMs === undefined;
+  const machines = all.filter((m) => !isOldHere(m));
+  const old = all.filter(isOldHere);
   const live = agents.filter((a) => !a.closed);
   const keptNames = all.some((m) => m.keptTeams) ? projectNames(agents) : undefined;
   // Running means on a machine that is online now; what runs on an offline one is told on its own card ("N agents were running").
@@ -191,7 +196,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
 
     <ul className="machines__grid">
       {machines.map((m) => <li key={m.id}>
-        <MachineCard m={m} now={now} focused={focus === m.id} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined}
+        <MachineCard m={m} now={now} focused={focus === m.id} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined} owner={owner ?? !!pairing} hubMachineName={all.find((x) => x.id === hubHome)?.name}
           onForget={onForget ? () => setForgetting({ list: [m], cleanup: false }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
           onRename={rename ? () => setRenaming(m) : undefined}
           onRestart={restart && restartable(m) ? () => setRestarting(m.id) : undefined}
@@ -282,8 +287,11 @@ export function machineMenuItems(m: MachineModel, a: MachineActs): MenuItem[] {
 export const machineRowMenu = (m: MachineModel, start?: (machine?: string) => void) =>
   contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, { onStart: start ? (id) => start(id) : undefined }));
 
-function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant, onRename, onRestart }: {
+function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant, onRename, onRestart, owner, hubMachineName }: {
   m: MachineModel; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
+  /** t-6183: the owner's window (it has the switch for new machines), shown how to join a machine again, and the name of the machine
+   * that runs your Agora, when known. */
+  owner: boolean; hubMachineName?: string;
   /** ADR-0174: each project's name, as all the window's agents give it (closed ones too), for a team this machine keeps newer. */
   keptNames?: ReadonlyMap<string, string>;
   onForget?: () => void; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: () => void;
@@ -351,6 +359,7 @@ function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onSt
         <Menu label={t('machine-more', { name: visible(m.name) })} items={more}><Icon name="more" /></Menu>
       </div>
     </> : <>
+      <JoinAgain m={m} owner={owner} hub={hubMachineName} />
       {m.machine && <MachineGauges figures={m.machine} online={false} now={now} />}
       {/* t-601: a Mac that has not come back from restarting into an update may lack the Local Network permission; the window can only guess. */}
       {localNetworkHint(m, now) && <Callout tone="info" icon="warn" title={t('machine-local-network-title', { name: isolated(m.name) })}>

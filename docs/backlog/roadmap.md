@@ -513,7 +513,8 @@ Items already in M2 and M3 are not repeated here.
 - [x] **M7.2 Leases across a node restart** (ADR-0039): #1243, in 0.3.40
 - [x] **M7.3 A node with a clock behind** (ADR-0085 Amendment A): keeps its request, accepts a certificate up to 24 h ahead, and
   `agora doctor` says the clock may be wrong.
-  - [ ] **Rejoin card** (**schema**): show in the window when the machine needs to join again.
+  - [x] **Rejoin card** (**schema**): show in the window when the machine needs to join again (t-6183: `NodeSnapshot.cert_ends_at_ms`
+    2479ac310, the hub 43aadc5e4, the window and TUI after it).
 - [x] **M7.4 Where am I signed in** (ADR-0067 rung 5): the session list with revoke; the rung-4 banner (2026-12-01, `scripts/e2e-sessions.mjs`)
 - [x] **M7.5 Pairing leftovers** (ADR-0065): the owner's devices trusted in the same step, the push notice, discovery over IPv6
   (**schema**): all three built 2026-12-02, Windows' IPv6 socket and index included (9586a7ba6). The typed number (decision 3b) waits

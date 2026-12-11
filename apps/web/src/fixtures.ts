@@ -123,6 +123,11 @@ function demoRootStep(): boolean {
   try { return new URLSearchParams(location.search).has('demo-root-step'); } catch { return false; }
 }
 
+/** `?demo-join-again` (screenshots only): the Windows PC's certificate ended three days ago, while it was offline (t-6183). */
+function demoJoinAgain(): boolean {
+  try { return new URLSearchParams(location.search).has('demo-join-again'); } catch { return false; }
+}
+
 // Development only (demo window without a hub): enough machines and folders to try the "Start an agent" window.
 /** `?demo-renamed` (screenshots only): the owner named the laptop "Build server" (its host name stays laptop; ADR-0073 Amendment A,
  * t-6196), and the window offers Rename with a stand-in hub that answers nothing went wrong. */
@@ -140,6 +145,7 @@ export const demoRestartMachine = async (): Promise<void> => undefined;
 export const demoMachines = [
   // ADR-0041 Amendment C (t-3922): what each demo machine reports of how it gates typing (the Windows PC is an older one: none).
   { id: 'laptop', name: 'Laptop', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: Date.now() - 4000, typing: { mode: 'asks' as const },
+    ...(demoJoinAgain() ? { hubLocal: true } : {}),
     ...(demoRootStep() ? { build: '0.3.67', rootStep: { build: '0.3.68', command: 'sudo install -o root -g root -m 0755 /home/dev/.local/bin/agora /usr/libexec/agora-step/agora' } } : {}),
     machine: { cpuCount: 16, cpuBusy: 372, memTotal: 32 * 1024 ** 3, memAvailable: 19 * 1024 ** 3, workspaces: 12 * 1024 ** 3, atMs: Date.now() - 20_000,
       disks: [{ mount: '/', total: 512 * 1024 ** 3, free: 140 * 1024 ** 3, data: true, workspaces: true }] } },
@@ -152,7 +158,8 @@ export const demoMachines = [
     following: demoStandbyBehind()
       ? { state: 'behind' as const, sinceMs: Date.now() - 120_000 }
       : { state: 'up-to-date' as const, sinceMs: Date.now() - 3_600_000 } },
-  { id: 'winpc', name: 'Windows PC', os: 'windows', online: false, agentsRunning: 0, lastSeenMs: 0 },
+  { id: 'winpc', name: 'Windows PC', os: 'windows', online: false, agentsRunning: 0, lastSeenMs: 0,
+    ...(demoJoinAgain() ? { lastSeenMs: Date.now() - 9 * 86_400_000, certEndedMs: Date.now() - 3 * 86_400_000 } : {}) },
 ];
 export const demoProjects = [
   { node: 'laptop', projectId: 'p1', label: 'login-fix', path: '/home/dev/login-fix' },

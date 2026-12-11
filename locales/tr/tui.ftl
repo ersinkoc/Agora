@@ -41,6 +41,7 @@ tui-blocked = { $agent } sizi bekliyor
 tui-machines = Makineler
 tui-online = çevrimiçi
 tui-offline = çevrimdışı
+tui-join-again = yeniden katılmalı (sertifikası sona erdi)
 tui-last-seen = son görülme { $unit ->
         [s] { $n } sn
         [min] { $n } dk

@@ -17,6 +17,7 @@ import { TypingHold } from '../terminal/typingHold';
 import { applyEvent, emptyView, fromSnapshot, num, type View } from './view';
 import { applyActivity } from './activity';
 import { addLine, keepRecentRuns, type SelfUpdateLine } from './agentSelfUpdate';
+import { lapseDue } from './certLapse';
 
 export type LinkState = 'connecting' | 'live' | 'offline';
 
@@ -103,6 +104,9 @@ const browserSocket: SocketFactory = (url, protocols) => new WebSocket(url, prot
 // A browser cannot see a connection that went silent (a frozen hub, a laptop that slept, a NAT that forgot the connection), so
 // the window pings the hub over the protocol's PING/PONG and starts over when nothing at all comes back in time.
 export const PING_EVERY_MS = 15_000;
+/** t-6183: how long a lapse check waits while a command is still waiting for its answer, and the longest one timer waits for an end. */
+export const LAPSE_RETRY_MS = 5_000;
+export const LAPSE_WAIT_MAX_MS = 6 * 3600_000;
 // ADR-0139: the window pays for relayed frames with credits as it reads them, at least every CREDIT_EVERY bytes and at most
 // CREDIT_WITHIN_MS after the first unpaid byte, so the hub (which keeps 256 KiB in flight) never waits on a credit for long.
 export const CREDIT_EVERY = 32 * 1024;
@@ -199,6 +203,29 @@ export function connectLive(o: LiveOptions): Live {
   };
   // `quiet`: a refusal for want of a grant is not asked about (the terminal's own replies, t-679).
   const pending = new Map<string, { resolve: (ok: agora.v1.CommandOk.$Properties) => void; reject: (e: CommandError) => void; node: string; body: CommandBody; quiet?: boolean }>();
+  // t-6183 (M7.3): the machine certificate ends this window already asked a fresh snapshot about (`<machine>@<end>`), for as long as it runs.
+  const lapseAsked = new Set<string>();
+  let lapseTimer: ReturnType<typeof setTimeout> | undefined;
+  // An offline machine's certificate end that this window holds from an older snapshot has passed: it may have renewed since, which only a
+  // snapshot says. One new connection without a position brings a fresh one; then the machine needs to join again if its end is still
+  // past (`net/certLapse.ts`). At most once per machine and end, never while a snapshot is coming, and not over a command still waiting.
+  const checkLapse = () => {
+    if (lapseTimer) clearTimeout(lapseTimer);
+    lapseTimer = undefined;
+    const s = sock;
+    if (closed || !s || !isOpen || !synced || snapshotInProgress) return;
+    const now = Date.now();
+    const { due, nextAt } = lapseDue(view, now, lapseAsked);
+    if (due.length > 0) {
+      if (pending.size > 0) { lapseTimer = later(LAPSE_RETRY_MS, checkLapse); return; }
+      for (const key of due) lapseAsked.add(key);
+      synced = false;
+      attempt = 0;
+      s.close();
+      return;
+    }
+    if (nextAt !== undefined) lapseTimer = later(Math.min(nextAt - now, LAPSE_WAIT_MAX_MS) + 1, checkLapse);
+  };
   // `size`: what fits the window's view of the terminal, said again after every (re)subscription: the hub counts a window's size
   // only while it watches the terminal, and forgets it with the connection (docs/specs/protocol.md "Shared terminal size").
   // `due`: the connection (generation) on which a resubscription is already scheduled for the stream, when it fires, and its timer.
@@ -497,6 +524,7 @@ export function connectLive(o: LiveOptions): Live {
         if (snapshotInProgress) {
           snapshotInProgress = false;
           synced = true;
+          checkLapse();
         }
         if (synced) {
           attempt = 0;
@@ -543,6 +571,7 @@ export function connectLive(o: LiveOptions): Live {
       try {
         if (f.kind === EVENT_KIND.SNAPSHOT) {
           view = fromSnapshot(agora.v1.Snapshot.decode(f.payload));
+          view.snapshotAtMs = Date.now();
           if (selfUpdateLog.size) view.selfUpdateLog = selfUpdateLog;
           snapshotInProgress = true;
           synced = false;
@@ -565,6 +594,7 @@ export function connectLive(o: LiveOptions): Live {
       attempt = 0;
       o.onState('live');
       o.onView(view);
+      checkLapse();
     };
     s.onclose = () => lost(s, true);
   };
@@ -675,6 +705,7 @@ export function connectLive(o: LiveOptions): Live {
       unwake();
       quiet();
       if (timer) clearTimeout(timer);
+      if (lapseTimer) clearTimeout(lapseTimer);
       if (opening) clearTimeout(opening);
       for (const t of terminals.values()) clearTimeout(t.timer);
       for (const c of chats.values()) clearTimeout(c.timer);
