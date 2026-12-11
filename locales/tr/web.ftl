@@ -2463,6 +2463,12 @@ machine-away-agents = { $count ->
 }
 machine-away-explain = { $name } üzerinde çalışmaya devam ederler. Yaptıkları, makine yeniden bağlandığında burada görünür.
 machine-not-back = Geri gelmeyecek mi?
+# ADR-0151 Amendment A (t-6046): one step as administrator left after an update, on the machine's card and in Machines.
+root-step-title = { $name } makinesinde bir adım kaldı: bunu yönetici olarak çalıştırın
+root-step-copy-label = yönetici olarak çalıştırılacak komut
+root-step-restart = Sonra o makinedeki yerel hizmeti yeniden başlatın; Agora { $version } çalışır.
+root-step-line = { $name } makinesinde Agora { $version } için bir adım kaldı: yönetici olarak çalıştırılacak bir komut.
+root-step-show = Göster
 machine-local-network-title = macOS, { $name } makinesini yerel ağdan uzak tutuyor olabilir
 machine-local-network-explain = Güncellemek için yeniden başladığından beri geri gelmedi. O Mac'te Sistem Ayarları › Gizlilik ve Güvenlik › Yerel Ağ'da “agora”ya izin verin, sonra o Mac'te Agora'yı yeniden başlatın.
 machine-clean-up = Çalışma alanlarını temizle

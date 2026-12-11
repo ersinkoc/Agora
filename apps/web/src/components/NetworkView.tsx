@@ -27,6 +27,7 @@ import { NoAskBadge } from './NoAskBadge';
 import { PairWindowControl, type PairingUi } from './Pairing';
 import { PairRequest } from './PairRequest';
 import { MachinesReleaseLine } from './ReleaseNotice';
+import { RootStepLines, RootStepNotice } from './RootStep';
 import { MachineFacts, MachineName, OsTile } from './machineFacts';
 import { MachineGauges } from './MachineGauges';
 import { isolated } from './pairChoice';
@@ -134,6 +135,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
 
     {/* ADR-0019 Amendment C, C2 (t-5509 slice 3): a newer Agora your Agora knows of or keeps; the owner of the whole hub only. */}
     <MachinesReleaseLine machines={all} />
+    {/* ADR-0151 Amendment A (t-6046): the machines with one step as administrator left after an update. */}
+    <RootStepLines machines={all} />
     {/* ADR-0019 Amendment C, C0 (t-5509): with no release kept the update items never show; this says why and what gives one. */}
     {offers?.noneKept && <p className="muted m-0 machines-updates-none">
       {t('machines-updates-none')} <code dir="ltr" className="machines-cmd whitespace-nowrap">{t('machines-updates-none-command')}</code>
@@ -298,6 +301,7 @@ function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onSt
       {/* ADR-0119: what other machines' agents may start here without asking, where that authority lives, with Revoke. */}
       {held && <div data-held-grants><HelperGrants view={m.id} list={held.list} revoke={held.revoke} refresh={m.agentsRunning} live={held.live} /></div>}
       <MachineGauges figures={m.machine} online now={now} />
+      <RootStepNotice m={m} />
       <SelfUpdate m={m} />
       <TakeOverLine m={m} />
       <StartGrantLines m={m} grants={startGrants} now={now} />

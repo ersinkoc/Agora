@@ -1,6 +1,7 @@
 // The client's copy of the hub's view (crates/agora-hub/src/projection.rs): built from a Snapshot, then advanced by
 // positioned events. Keys are hub-wide `<producer>/<local id>`. Pure: no sockets, no React.
 
+import { rootStepOf, type RootStep } from './rootStep';
 import type { TaskFlowRun } from '../flows/flow';
 import { applyFlowChanged, flowRunOf, type FlowChangedV } from './flowRun';
 /** A card's flow run as a spread: nothing when the task is in no flow. */
@@ -69,6 +70,9 @@ export interface NodeV { hostname: string; displayName?: string; os: string; onl
   following?: StandbyFollowing;
   // ADR-0157 Amendment A: the folders of its own projects it could not open at its latest start; the owner's full window only.
   missingProjects?: string[];
+  // ADR-0151 Amendment A (t-6046): the step left as administrator after an update, from its latest start (rootStep.ts keeps only the
+  // one install over the root copy); the owner's full window only.
+  rootStep?: RootStep;
   // ADR-0041 Amendment C (t-3922): how it last reported it gates typing (machineTyping.ts), kept while it is offline and forgotten at
   // each new link until it says it again there, as the hub does; undefined: not known.
   typing?: MachineTyping }
@@ -522,6 +526,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(takeOverOf(n.nodeId ?? '', n.standbyGrant) ? { takeOver: takeOverOf(n.nodeId ?? '', n.standbyGrant) } : {}),
       ...(followingOf(n.standbyFollowing, num(n.standbyFollowingSinceMs)) ? { following: followingOf(n.standbyFollowing, num(n.standbyFollowingSinceMs)) } : {}),
       ...(missingOf(n.missingProjects) ? { missingProjects: missingOf(n.missingProjects) } : {}),
+      ...(rootStepOf(n.rootStepBuild, n.rootStepCommand) ? { rootStep: rootStepOf(n.rootStepBuild, n.rootStepCommand) } : {}),
       ...(machineTypingOf(n.typing) ? { typing: machineTypingOf(n.typing) } : {}),
     });
   }
@@ -840,6 +845,8 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         ...(was?.takeOver ? { takeOver: was.takeOver } : {}), ...(was?.following ? { following: was.following } : {}),
         // ADR-0157 Amendment A: each start says them again, so a start that names none clears them.
         ...(missingOf(b.missingProjects) ? { missingProjects: missingOf(b.missingProjects) } : {}),
+        // ADR-0151 Amendment A: so is the root step: the start that runs the new build says none.
+        ...(rootStepOf(b.rootStepBuild, b.rootStepCommand) ? { rootStep: rootStepOf(b.rootStepBuild, b.rootStepCommand) } : {}),
         // ADR-0041 Amendment C: how it gates typing is its own report, said after its start; only a new link forgets it.
         ...(was?.typing ? { typing: was.typing } : {}) });
       break;
@@ -1655,7 +1662,7 @@ export function quotaObs(v: View): QuotaObs[] {
   return [...(v.quota?.values() ?? [])].flatMap((m) => [...m.values()]).map((q) => ({ machineId: q.nodeId, tool: q.tool, window: q.window, usedPercent: q.usedPercent, resetsAtMs: q.resetsAtMs, observedAtMs: q.observedAtMs }));
 }
 
-export interface MachineModel { id: string; name: string; /** ADR-0073 Amendment A: its host name, when the owner's name for it differs, and that name. */ hostname?: string; displayName?: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; missingProjects?: string[]; typing?: MachineTyping;
+export interface MachineModel { id: string; name: string; /** ADR-0073 Amendment A: its host name, when the owner's name for it differs, and that name. */ hostname?: string; displayName?: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; missingProjects?: string[]; rootStep?: RootStep; typing?: MachineTyping;
   /** ADR-0174: the shared projects whose team this machine refuses, keeping a newer one (the owner's full window only). */
   keptTeams?: TeamRefusalV[] }
 
@@ -1667,7 +1674,7 @@ function keptTeamsOf(v: View, id: string): { keptTeams?: TeamRefusalV[] } {
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.displayName || n.hostname || id), ...(n.displayName ? { displayName: visible(n.displayName) } : {}), ...(n.displayName && n.hostname && n.hostname !== n.displayName ? { hostname: visible(n.hostname) } : {}), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.typing ? { typing: n.typing } : {}), ...keptTeamsOf(v, id) }))
+    .map(([id, n]) => ({ id, name: visible(n.displayName || n.hostname || id), ...(n.displayName ? { displayName: visible(n.displayName) } : {}), ...(n.displayName && n.hostname && n.hostname !== n.displayName ? { hostname: visible(n.hostname) } : {}), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.rootStep && n.rootStep.build !== n.build ? { rootStep: { build: visible(n.rootStep.build), command: n.rootStep.command } } : {}), ...(n.typing ? { typing: n.typing } : {}), ...keptTeamsOf(v, id) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 

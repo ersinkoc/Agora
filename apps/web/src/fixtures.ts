@@ -117,6 +117,12 @@ function demoStandbyBehind(): boolean {
   try { return new URLSearchParams(location.search).has('demo-standby-behind'); } catch { return false; }
 }
 
+/** `?demo-root-step` (screenshots only, as `?demo-standby-behind`): the Laptop has one step as administrator left after an update
+ *  (ADR-0151 Amendment A, t-6046). */
+function demoRootStep(): boolean {
+  try { return new URLSearchParams(location.search).has('demo-root-step'); } catch { return false; }
+}
+
 // Development only (demo window without a hub): enough machines and folders to try the "Start an agent" window.
 /** `?demo-renamed` (screenshots only): the owner named the laptop "Build server" (its host name stays laptop; ADR-0073 Amendment A,
  * t-6196), and the window offers Rename with a stand-in hub that answers nothing went wrong. */
@@ -128,6 +134,7 @@ export const demoRenameMachine = async (): Promise<string | undefined> => undefi
 export const demoMachines = [
   // ADR-0041 Amendment C (t-3922): what each demo machine reports of how it gates typing (the Windows PC is an older one: none).
   { id: 'laptop', name: 'Laptop', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: Date.now() - 4000, typing: { mode: 'asks' as const },
+    ...(demoRootStep() ? { build: '0.3.67', rootStep: { build: '0.3.68', command: 'sudo install -o root -g root -m 0755 /home/dev/.local/bin/agora /usr/libexec/agora-step/agora' } } : {}),
     machine: { cpuCount: 16, cpuBusy: 372, memTotal: 32 * 1024 ** 3, memAvailable: 19 * 1024 ** 3, workspaces: 12 * 1024 ** 3, atMs: Date.now() - 20_000,
       disks: [{ mount: '/', total: 512 * 1024 ** 3, free: 140 * 1024 ** 3, data: true, workspaces: true }] } },
   { id: 'build', name: 'Build server', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: Date.now() - 4000, typing: { mode: 'team' as const },

@@ -396,6 +396,16 @@ A card whose machine may take over shows one muted line, "Can take over this Ago
 say standby, grant or serial. Screens: `screens/take-over-card-{dark,light}.png`, `take-over-menu-{dark,light}.png`,
 `take-over-confirm-{dark,light}.png` (`scripts/screenshots-standby.mjs`).
 
+One step left as administrator (ADR-0151 Amendment A, t-6046), in the owner's full window only: on a Linux machine whose local service
+runs the root-owned copy of Agora, an update leaves one install to run as administrator. The machine's card then says "One step left on
+<machine>: run this as administrator", with the exact command on one line that scrolls inside its copy box (never wrapped mid-word) and "Then restart the local service on that machine, and it
+runs Agora <version>." under it (in the accent tone: a fact to act on, never amber); Machines lists each such machine under its update line, with **Show**. The
+window runs nothing, and shows the command only when it is exactly that one install over `/usr/libexec/agora-step/agora`. It goes when
+the machine says it runs that version. Screens: `screens/root-step-card-{desktop,phone}-{dark,light}.png` and
+`root-step-line-{dark,light}.png` (the demo's `?demo-root-step`, `scripts/screenshots-root-step.mjs`).
+
+![One step left on a machine, on its card](screens/root-step-card-desktop-light.png)
+
 How the machine's copy follows (ADR-0086 step 4, t-947 4d-4), in the owner's window only, on the same card under that line:
 "Standby machine: up to date" (muted), "Standby machine: behind since today, 12:35 PM" or "Standby machine: not connected" (in the ink, with
 a warning sign; never amber, which means "needs you"). A machine that keeps no copy shows nothing, and so does any window that is not

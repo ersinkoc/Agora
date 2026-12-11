@@ -2539,6 +2539,12 @@ machine-away-agents = { $count ->
 }
 machine-away-explain = They keep going on { $name }. What they did appears here when it connects again.
 machine-not-back = Not coming back?
+# ADR-0151 Amendment A (t-6046): one step as administrator left after an update, on the machine's card and in Machines.
+root-step-title = One step left on { $name }: run this as administrator
+root-step-copy-label = the command to run as administrator
+root-step-restart = Then restart the local service on that machine, and it runs Agora { $version }.
+root-step-line = One step left on { $name } for Agora { $version }: a command to run as administrator.
+root-step-show = Show
 machine-local-network-title = macOS may be keeping { $name } off the local network
 machine-local-network-explain = It has not come back since it restarted to update. On that Mac, allow “agora” in System Settings › Privacy & Security › Local Network, then restart Agora on that Mac.
 machine-clean-up = Clean up workspaces
