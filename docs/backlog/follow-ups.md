@@ -31,11 +31,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and rename it into place; a stop or a crash in between leaves the folder (up to every target's program). Nothing lists or serves it
   (`releases::kept` takes only version names), but nothing removes it either, and a sweep at the start of one could remove another's
   that is still running. A sweep of folders older than the longest download (`KEEP_WAIT`) would do.
-- **Copy last reply counts WrongStack's note beside tool results as the person's** (t-5520 S4b, agent-41, 2026-12-11). WrongStack 1.8
-  sometimes puts a note of its own (a text part, with no `origin`) in the same `user` message as tool results, and the `[reply]`
-  rules take any person's-role message with text as a new turn, so the reply copied is cut there. The Chat view reads such a
-  message for its results alone (`wrongstack.jsonl.v1`). A `[reply]` rule that a message holding `tool_result` parts never starts a
-  turn would fix it for every kind (an engine change).
 - **Claude Code's todo tool is not yet a plan in its Chat view** (t-5520, ADR-0168, 2026-12-11). Its edit hunks are read (from
   `toolUseResult.structuredPatch`), but no session on gmktec uses a todo tool: Claude Code 2.1.345 offers none outside team mode, so
   its keys are unknown and a todo call shows as a plain step. When a Claude Code writes one again, capture one session's keys only (as

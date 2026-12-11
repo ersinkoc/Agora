@@ -25,7 +25,8 @@ use serde::Deserialize;
 /// 27: `[transcript]`, the format of the session file a terminal agent's Chat view is read from (ADR-0168, t-5520).
 /// 28: `[transcript] format = "codex.rollout.v1"`, Codex's rollout files (ADR-0168 step 4, t-5520).
 /// 29: `[transcript] format = "wrongstack.jsonl.v1"`, WrongStack's session files (ADR-0168 step 4, t-5520).
-pub const ENGINE_VERSION: u32 = 29;
+/// 30: `[reply] person_result_type`, a person's-role message holding tool output never starts a turn (ADR-0150, t-5520 S4b).
+pub const ENGINE_VERSION: u32 = 30;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -505,6 +506,8 @@ impl UpdateSpec {
 /// (Claude Code: a background task's end, a helper's report, a skill's text) names how to tell them apart (engine 16): with
 /// `person_origin` a record of the person's role whose value at its path is there and differs is not the person's (one without the
 /// path is, as older versions write none), and with `person_skip_flags` neither is one where any of these paths holds JSON `true`.
+/// With `person_result_type` (engine 30) a message of the person's role holding a part of that type (tool output) is not the
+/// person's either, whatever text is beside it (WrongStack writes a note of its own beside its tool results, with no origin).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplySpec {
@@ -523,6 +526,7 @@ pub struct ReplySpec {
     pub person_origin: Option<UsageSelect>,
     #[serde(default)]
     pub person_skip_flags: Vec<String>,
+    pub person_result_type: Option<String>,
 }
 
 fn reply_text() -> String {
@@ -1474,6 +1478,11 @@ impl Manifest {
                     [&o.path, &o.equals]
                         .iter()
                         .any(|f| f.is_empty() || f.len() > MAX_REPLY_FIELD)
+                })
+                || r.person_result_type.as_ref().is_some_and(|part_type| {
+                    self.min_engine < 30
+                        || part_type.is_empty()
+                        || part_type.len() > MAX_REPLY_FIELD
                 })
                 || r.person_skip_flags.len() > MAX_REPLY_SKIP_FLAGS
                 || r.person_skip_flags
@@ -2485,6 +2494,29 @@ mod launch_tests {
             "person_skip_flags = [\"a\", \"b\", \"c\", \"d\", \"e\"]\n".to_string(),
         ] {
             assert!(at(16, &format!("{usage}{reply}{bad}")).is_err(), "{bad}");
+        }
+        // Engine 30: a message holding tool output is not the person's.
+        assert_eq!(told.person_result_type, None);
+        let results = "person_result_type = \"tool_result\"\n";
+        assert!(
+            at(29, &format!("{usage}{reply}{results}")).is_err(),
+            "needs engine 30"
+        );
+        assert_eq!(
+            at(30, &format!("{usage}{reply}{results}"))
+                .unwrap()
+                .reply
+                .unwrap()
+                .person_result_type
+                .as_deref(),
+            Some("tool_result")
+        );
+        for invalid in [String::new(), long.clone()] {
+            assert!(at(
+                30,
+                &format!("{usage}{reply}person_result_type = \"{invalid}\"\n")
+            )
+            .is_err());
         }
         assert!(at(13, &format!("{usage}{reply}")).is_err(), "engine 14");
         assert!(at(14, reply).is_err(), "no usage file to read");

@@ -69,12 +69,26 @@ fn selected<'a>(record: &'a Value, spec: &ReplySpec) -> Option<(&'a str, &'a Val
     Some((role, at(record, &spec.parts).unwrap_or(&Value::Null)))
 }
 
+/// Whether a message's content holds a part of the `person_result_type` the manifest names (engine 30): tool output.
+fn holds_results(content: &Value, spec: &ReplySpec) -> bool {
+    let Some(result_type) = spec.person_result_type.as_deref() else {
+        return false;
+    };
+    content.as_array().is_some_and(|parts| {
+        parts
+            .iter()
+            .any(|p| p.get("type").and_then(Value::as_str) == Some(result_type))
+    })
+}
+
 /// Whether a selected record of `role` with `content` starts a turn: the person's own message with text in it. A notice the tool
-/// wrote in the person's role (engine 16) or one carrying only tool output does not.
+/// wrote in the person's role (engine 16), one carrying only tool output, or one holding tool output beside a note of the tool's
+/// (engine 30) does not.
 fn person_turn(record: &Value, role: &str, content: &Value, spec: &ReplySpec) -> bool {
     let person_text_type = spec.person_text_type.as_deref().unwrap_or(&spec.text_type);
     role == spec.person
         && is_the_persons(record, spec)
+        && !holds_results(content, spec)
         && text_parts(content, person_text_type, &spec.text)
             .iter()
             .any(|t| !t.trim().is_empty())
@@ -221,6 +235,7 @@ mod tests {
             time: "ts".into(),
             person_origin: None,
             person_skip_flags: Vec::new(),
+            person_result_type: None,
         }
     }
 
@@ -312,6 +327,36 @@ mod tests {
             panic!("expected a reply");
         };
         assert_eq!((r.text.as_str(), r.at_ms), ("after the cut", None));
+    }
+
+    /// Engine 30 (t-5520 S4b): a message of the person's role holding tool output with a note of the tool's beside it (WrongStack's
+    /// shape, no origin) neither starts a reply nor ends one; without `person_result_type` it still does, as before.
+    #[test]
+    fn a_note_beside_tool_output_does_not_start_a_reply() {
+        let lines = [
+            msg("user", &format!(r#"{T}"go"}}"#), "x"),
+            msg("assistant", &format!(r#"{T}"First."}}"#), "x"),
+            msg(
+                "user",
+                &format!(r#"{{"type":"tool_result","content":"ok"}},{T}"[2 matches]"}}"#),
+                "x",
+            ),
+            msg("assistant", &format!(r#"{T}"Done."}}"#), "x"),
+        ];
+        let read = |spec: &ReplySpec| last_reply(lines.iter().map(String::as_str), spec);
+        let told = ReplySpec {
+            person_result_type: Some("tool_result".into()),
+            ..spec()
+        };
+        let ReplyState::Ready(r) = read(&told) else {
+            panic!("expected a reply");
+        };
+        assert_eq!(r.text, "First.\n\nDone.");
+        assert!(!starts_turn(&lines[2], &told) && starts_turn(&lines[0], &told));
+        let ReplyState::Ready(r) = read(&spec()) else {
+            panic!("expected a reply");
+        };
+        assert_eq!(r.text, "Done.", "without the rule the note starts a turn");
     }
 
     /// A reply over 256 KiB is cut on a character boundary and says so.

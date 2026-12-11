@@ -1,7 +1,7 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.11.1"
-min_engine = 29
+version = "2026.12.11.2"
+min_engine = 30
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
 install_dirs = ["~/.wrongstack/bin"]
@@ -87,6 +87,9 @@ text_type = "text"
 text = "text"
 time = "ts"
 person_origin = { path = "message.origin", equals = "user_input" }
+# Engine 30 (t-5520 S4b): WrongStack 1.8 sometimes writes a note of its own (a text part, no origin) beside tool results in one
+# `user` message; a message holding tool results is never the person's.
+person_result_type = "tool_result"
 
 # ADR-0168: the Chat view reads the same file: the person's messages, the agent's text, thinking and tool calls, and the results.
 [transcript]

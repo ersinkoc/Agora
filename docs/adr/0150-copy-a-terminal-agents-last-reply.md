@@ -84,3 +84,7 @@ Claude Code is built with engine 16 (`person_origin`, `person_skip_flags`): it w
 background task's end, a helper's report, skill text, a compaction summary), and on 27 local transcripts (2.1.334, keys only) taking
 them as the person's gave a different reply at 39% of the points where the agent had written text. Only `origin.kind = "human"`, or a
 record with no origin that is not flagged, starts a reply.
+
+WrongStack is built with engine 30 (`person_result_type = "tool_result"`, t-5520 S4b): 1.8 sometimes writes a note of its own (a text
+part with no origin) beside its tool results in one `user` message, which the plain rule took as the person's and cut the reply there.
+A message holding tool output is never the person's.

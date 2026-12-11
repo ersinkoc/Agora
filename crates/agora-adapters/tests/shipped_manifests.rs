@@ -671,6 +671,37 @@ fn claude_code_last_reply_skips_the_notices_it_writes_as_the_person() {
     assert_eq!(read(usize::MAX), ReplyState::Pending);
 }
 
+/// t-5520 S4b: WrongStack's note beside its tool results (a text part with no origin, in the same `user` message) is not the person's,
+/// so the reply runs on past it from the person's request; its own runtime notice is not the person's either, and a message without
+/// an origin and without tool output (an older version) is.
+#[test]
+fn wrongstack_last_reply_runs_past_its_note_beside_tool_results() {
+    use agora_adapters::reply::ReplyState;
+    let root = root();
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root.join("wrongstack.toml")).unwrap()).unwrap();
+    let spec = manifest.reply.expect("WrongStack has [reply]");
+    let session =
+        std::fs::read_to_string(root.join("fixtures/wrongstack/transcript.jsonl")).unwrap();
+    let read = |count| agora_adapters::reply::last_reply(session.lines().take(count), &spec);
+    assert_eq!(
+        read(4),
+        ReplyState::Pending,
+        "the request and a runtime notice"
+    );
+    let note = session.lines().nth(8).unwrap();
+    assert!(note.contains(r#""type":"tool_result""#) && note.contains(r#""type":"text""#));
+    assert!(!agora_adapters::reply::starts_turn(note, &spec));
+    let ReplyState::Ready(reply) = read(19) else {
+        panic!("expected the reply to the request");
+    };
+    assert_eq!(
+        reply.text,
+        "I'll find every use first.\n\nRenamed parse_all to parse_items in both files; the 12 tests pass."
+    );
+    assert_eq!(read(usize::MAX), ReplyState::Pending, "the next request");
+}
+
 /// The usage files the manifests describe (ADR-0042): lines of the real shape (scrubbed) read through the manifest's own paths.
 #[test]
 fn the_usage_fixtures_add_up_to_what_the_files_say() {
