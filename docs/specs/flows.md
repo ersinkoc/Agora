@@ -129,6 +129,8 @@ only from the owner's devices or under the project leader's grant (ADR-0169), ne
 ## Running a flow on a node's board
 
 On a machine's own board the node's driver runs the flows enabled there (t-6003 S3b-3a, `crates/agora-node/src/mesh_server/flow_driver.rs`).
+What a step does is decided by `agora_mesh::flow_drive::decide` (t-6269 S3d-2a), which the hub's runner of a shared board uses too; the
+board's owner commits it under its own locks.
 About once a second, and for each flow, it reads the flow and its run as the board committed them, takes the runner's next step and
 writes the run with the card change that step makes in one durable commit; a notice goes out only after that. It reads facts from the
 committed board, never from an event or from what an agent wrote, so a restart misses none: a run goes on from the step it stood at,

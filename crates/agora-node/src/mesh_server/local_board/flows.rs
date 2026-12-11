@@ -30,36 +30,8 @@ fn card_note(run: &RunState) -> String {
     note
 }
 
-/// What a project's flow has done since it was enabled, as the board keeps it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::mesh_server) struct FlowRuntime {
-    /// The flow this is for (the team's [`KeptFlow::sha256`]).
-    pub sha256: [u8; 32],
-    pub state: FlowState,
-    pub used: FlowUse,
-    /// The task the flow has in hand, if any (one at a time, ADR-0169 phase a).
-    pub task: Option<String>,
-    /// That task's run (t-6003 S3b-3a): its step, phase, loops and notes.
-    pub run: Option<RunState>,
-    /// The agent the flow last gave the task (or its review task) to: held by another, the task left the run.
-    pub given_agent: Option<String>,
-    /// t-6003 Q7(a): the review task the flow made for the task in hand.
-    pub review_task: Option<String>,
-}
-
-impl FlowRuntime {
-    fn enabled(sha256: [u8; 32]) -> Self {
-        Self {
-            sha256,
-            state: FlowState::Enabled,
-            used: FlowUse::default(),
-            task: None,
-            run: None,
-            given_agent: None,
-            review_task: None,
-        }
-    }
-}
+/// What a project's flow has done since it was enabled, as the board keeps it: shared with the hub's runner (t-6269 S3d-2a).
+pub(in crate::mesh_server) use agora_mesh::flow_drive::FlowRuntime;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

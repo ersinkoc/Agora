@@ -19,15 +19,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
-use agora_core::flow::{AskFor, Flow, Kind, MessageTo, MoveColumn, TakeColumn, WaitFor};
-use agora_core::flow_run::{
-    Action, Budget, Done, EndWhy, Facts, GiveTarget, Holder, Idle, Note, Pause, Phase, RunState,
-    Runner, TaskFact,
-};
-use agora_core::team::{AgentIdentity, Role};
+use agora_core::flow::Flow;
+use agora_core::flow_run::{Budget, Note, Pause, Phase, Runner};
+use agora_core::team::AgentIdentity;
 use agora_core::AgentId;
-use agora_mesh::broker::{Mesh, TaskStatus};
-use agora_protocol::v1::{self, flow_role_binding::To, FlowState};
+use agora_mesh::broker::Mesh;
+use agora_mesh::flow_drive::{self, waits_on_check, Decision, Notice, Reach, StepIn};
+use agora_protocol::v1::{self, FlowState};
 
 use super::local_board::flows::{BoardChange, FlowRuntime};
 use super::{DispatchClaim, MeshServer};
@@ -36,10 +34,6 @@ use super::{DispatchClaim, MeshServer};
 pub(crate) const TICK: std::time::Duration = std::time::Duration::from_secs(1);
 /// The most steps one pass takes for one flow, so a busy flow never holds the board's lock for long; the next tick goes on.
 const STEPS_PER_PASS: usize = 16;
-/// The reason a flow's Blocked carries (fixed text: the window shows it as the flow's, ADR-0169).
-pub(crate) const BLOCKED_REASON: &str = "blocked";
-/// The leader's notice when the flow blocks a card (a loop used up, or a card given back with nowhere set to go).
-const BLOCKED_NOTICE: &str = "The flow moved this task to Blocked and stopped working on it: ";
 
 /// Why a flow's step may not run on this machine now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,14 +106,6 @@ impl FlowCache {
     }
 }
 
-/// A notice to send once the step is committed.
-struct Notice {
-    to: agora_core::AgentId,
-    /// The flow's name, which the notice names.
-    flow: String,
-    text: String,
-}
-
 /// What a step of a flow came to.
 enum Step {
     /// Written, with the notices to send after the commit.
@@ -148,15 +134,6 @@ pub(crate) struct CheckAnswer {
     result: Result<v1::FlowCheckResult, agora_protocol::Error>,
 }
 
-/// Whether `rt`'s run waits on a check it sent.
-fn waits_on_check(rt: &FlowRuntime) -> bool {
-    rt.state == FlowState::Enabled
-        && rt
-            .run
-            .as_ref()
-            .is_some_and(|r| r.paused.is_none() && matches!(r.phase, Phase::CheckSent { .. }))
-}
-
 /// A give the driver read under the board's lock, to be made after it is let go.
 struct PendingGive {
     project: String,
@@ -169,80 +146,6 @@ struct PendingGive {
     /// The flow's runtime as it was read, and as it is with the give recorded (its claim revision and agent filled in at the commit).
     before: FlowRuntime,
     after: FlowRuntime,
-}
-
-/// The state a pause of the whole flow leaves it in.
-fn flow_state_of(p: Pause) -> Option<FlowState> {
-    match p {
-        Pause::Expired => Some(FlowState::Expired),
-        Pause::TasksSpent => Some(FlowState::BudgetSpent),
-        _ => None,
-    }
-}
-
-/// What the task is to the run, from the board as it was committed (t-6003 Q9 and ADR-0169 "wait").
-fn fact_of(
-    mesh: &Mesh,
-    project: &str,
-    task: &str,
-    given_to: Option<&str>,
-    asking_review: bool,
-    review_on: bool,
-) -> TaskFact {
-    let Ok(entry) = mesh.board_task(project, task) else {
-        return TaskFact::Gone;
-    };
-    let fields = entry.fields.as_ref();
-    if fields.is_some_and(|f| f.archived) {
-        return TaskFact::Gone;
-    }
-    match entry.status {
-        // A returned Review opens the card again.
-        TaskStatus::Open if asking_review => TaskFact::ReviewReturned,
-        TaskStatus::Open if fields.is_some_and(|f| !f.release_reason.is_empty()) => {
-            TaskFact::GivenBack
-        }
-        // Open again after the flow gave it, with no reason: its give did not reach the agent, or a person took it back. The run
-        // reads it as given back, never as a card to give again by itself (t-6003 S3b-3b).
-        TaskStatus::Open if given_to.is_some() => TaskFact::GivenBack,
-        TaskStatus::Open => TaskFact::Open,
-        TaskStatus::Claimed => match (&entry.owner, given_to) {
-            (Some(owner), Some(given)) if owner.as_str() == given => TaskFact::Held,
-            _ => TaskFact::Gone,
-        },
-        TaskStatus::Review => TaskFact::Reported,
-        // Done by a person's own move (no agent) left the run; otherwise its Review was accepted, or there is none on this board.
-        TaskStatus::Done => match (&entry.owner, review_on) {
-            (None, _) => TaskFact::Gone,
-            (Some(_), true) => TaskFact::ReviewAccepted,
-            (Some(_), false) => TaskFact::Reported,
-        },
-    }
-}
-
-/// Whether `review` is a review task of `task` the flow may give now: open, given back by no one, not archived, and still reviewing it.
-fn ready_review(mesh: &Mesh, project: &str, review: &str, task: &str) -> bool {
-    mesh.board_task(project, review).is_ok_and(|e| {
-        e.status == TaskStatus::Open
-            && e.reviews.as_ref().is_some_and(|r| r.as_str() == task)
-            && e.fields
-                .as_ref()
-                .is_none_or(|f| !f.archived && f.release_reason.is_empty())
-    })
-}
-
-/// Whether the run stands at a step that waits for a person's Review decision.
-fn asks_review(flow: &Flow, run: &RunState) -> bool {
-    matches!(
-        flow.steps.get(run.step).map(|s| &s.kind),
-        Some(Kind::Ask {
-            on: AskFor::Review,
-            ..
-        }) | Some(Kind::Wait {
-            on: WaitFor::ReviewDecided,
-            ..
-        })
-    )
 }
 
 impl MeshServer {
@@ -363,322 +266,121 @@ impl MeshServer {
                 }
             }
         }
-        let b = statement.budget.unwrap_or_default();
-        let budget = Budget::resolve(b.tasks, b.steps_per_task, b.checks_per_hour)?;
-        let runner = Runner {
-            flow: &flow,
-            budget,
-            expires_at_ms: kept.expires_at_ms,
-            sends_reported_back: false,
-        };
         let review_on = !board.without_review(project);
         let team = board.team(project);
         let node = board.writer().to_string();
-        let mut rt = before.clone();
-        let mut change: Option<Box<BoardChange<'static>>> = None;
-        let mut notices = Vec::new();
-        let mut moved_task = None;
-        let name = statement.name.as_str();
-        match rt.run.take() {
-            None => match runner.idle(&rt.used, now_ms) {
-                Idle::Paused(p) => {
-                    rt.state = flow_state_of(p)?;
-                    crate::log_line!("flow: {project} {name}: paused ({p:?})");
-                }
-                Idle::Take { column, label } => {
-                    let found = self
-                        .mesh
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .flow_next_task(project, column == TakeColumn::Blocked, label.as_deref())?;
-                    crate::log_line!("flow: {project} {name}: took task {}", found.as_str());
-                    rt.run = Some(runner.start(&mut rt.used));
-                    rt.task = Some(found.as_str().to_string());
-                    rt.given_agent = None;
-                    rt.review_task = None;
-                }
-            },
-            Some(mut run) => {
-                let task = rt.task.clone()?;
-                let facts = {
-                    let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-                    let asking = asks_review(&flow, &run);
-                    let given = rt.given_agent.as_deref();
-                    Facts {
-                        task: fact_of(&mesh, project, &task, given, asking, review_on),
-                        review: rt
-                            .review_task
-                            .as_deref()
-                            .map(|r| fact_of(&mesh, project, r, given, false, review_on)),
-                    }
-                };
-                let step_id = flow
-                    .steps
-                    .get(run.step)
-                    .map(|s| s.id.clone())
-                    .unwrap_or_default();
-                match runner.advance(&mut run, facts, &mut rt.used, now_ms) {
-                    // The task itself: given outside the lock, the run that records it with its claim.
-                    Action::Give {
-                        slot,
-                        target: GiveTarget::Task { reopen: false },
-                        note,
-                    } => {
-                        let mut given = run.clone();
-                        let mut after = rt.clone();
-                        runner.complete(
-                            &mut given,
-                            Done::Given {
-                                claim_revision: 0,
-                                to: Holder::Task,
-                            },
-                            &mut after.used,
-                            now_ms,
-                        );
-                        after.run = Some(given);
-                        let candidates = {
-                            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-                            let mut c = slot_agents(&team, &statement, &slot, &node);
-                            c.sort_by_key(|i| mesh.claimed_task(&i.agent).is_some());
-                            c
-                        };
-                        return Some(Step::Give(Box::new(PendingGive {
-                            project: project.to_string(),
-                            task,
-                            sha256: kept.sha256,
-                            expires_at_ms: kept.expires_at_ms,
-                            statement,
-                            candidates,
-                            note,
-                            before,
-                            after,
-                        })));
-                    }
-                    // t-6003 Q7(a): the task was reported; a review task the flow made for it, open and given to no one, is given now;
-                    // none yet, it is made first, alone in its commit with the run that names it.
-                    Action::Give {
-                        slot,
-                        target: GiveTarget::Review,
-                        note,
-                    } => {
-                        let ready = {
-                            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-                            rt.review_task
-                                .clone()
-                                .filter(|r| ready_review(&mesh, project, r, &task))
-                        };
-                        let Some(review) = ready else {
-                            let mut made = rt.clone();
-                            made.run = Some(run);
-                            return match board
-                                .write_flow_review(&self.mesh, project, made, &task, now_ms)
-                            {
-                                Ok(review) => {
-                                    crate::log_line!("flow: {project} {name}: task {task} step {step_id}: review task {review} made");
-                                    Some(Step::Wrote(Vec::new()))
-                                }
-                                Err(error) => self
-                                    .give_refused_here(board, project, name, &task, before, &error),
-                            };
-                        };
-                        let mut given = run.clone();
-                        let mut after = rt.clone();
-                        runner.complete(
-                            &mut given,
-                            Done::Given {
-                                claim_revision: 0,
-                                to: Holder::Review,
-                            },
-                            &mut after.used,
-                            now_ms,
-                        );
-                        after.run = Some(given);
-                        let candidates = {
-                            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-                            let mut c = slot_agents(&team, &statement, &slot, &node);
-                            // One that held the task may not review it (the claim refuses it): the others first.
-                            c.sort_by_key(|i| {
-                                (
-                                    mesh.check_task_claim(&i.agent, &review).is_err(),
-                                    mesh.claimed_task(&i.agent).is_some(),
-                                )
-                            });
-                            c
-                        };
-                        return Some(Step::Give(Box::new(PendingGive {
-                            project: project.to_string(),
-                            task: review,
-                            sha256: kept.sha256,
-                            expires_at_ms: kept.expires_at_ms,
-                            statement,
-                            candidates,
-                            note,
-                            before,
-                            after,
-                        })));
-                    }
-                    // t-6003 S3b-3c: in the checkout of the agent the run last gave its task (or its review task) to.
-                    Action::Check { step_id } => {
-                        let checked = match run.given_to {
-                            Holder::Task => Some(task.clone()),
-                            Holder::Review => rt.review_task.clone(),
-                        };
-                        let mut run_id = [0u8; 16];
-                        ring::rand::SecureRandom::fill(
-                            &ring::rand::SystemRandom::new(),
-                            &mut run_id,
-                        )
-                        .ok()?;
-                        let mut sent = run.clone();
-                        let mut after = rt.clone();
-                        runner.complete(
-                            &mut sent,
-                            Done::CheckSent { run_id },
-                            &mut after.used,
-                            now_ms,
-                        );
-                        after.run = Some(sent);
-                        return Some(Step::Check(Box::new(PendingCheck {
-                            project: project.to_string(),
-                            name: name.to_string(),
-                            run_id,
-                            request: v1::FlowCheckRun {
-                                project_id: project.to_string(),
-                                flow_sha256: kept.sha256.to_vec(),
-                                step_id,
-                                task_id: checked.unwrap_or_default(),
-                                agent_id: rt.given_agent.clone().unwrap_or_default(),
-                                run_id: run_id.to_vec(),
-                                statement: Some(statement.clone()),
-                            },
-                            before,
-                            after,
-                        })));
-                    }
-                    // A reported task sent back is never given here (Q7(b) is off).
-                    Action::Wait { .. } | Action::Give { .. } => rt.run = Some(run),
-                    Action::Move { column } => {
-                        let reason = match column {
-                            MoveColumn::Blocked => Some(BLOCKED_REASON),
-                            // Refused at enable on this board (`runnable_on_node_board`); a give makes a card Doing.
-                            MoveColumn::Todo | MoveColumn::Doing => None,
-                        };
-                        let (p, t) = (project.to_string(), task.clone());
-                        change = Some(Box::new(move |m: &mut Mesh| {
-                            m.flow_set_aside(&p, &t, reason)
-                        }));
-                        crate::log_line!("flow: {project} {name}: task {task} step {step_id}: moved to {column:?}");
-                        moved_task = Some(task.clone());
-                        runner.complete(&mut run, Done::Moved, &mut rt.used, now_ms);
-                        rt.run = Some(run);
-                    }
-                    Action::Message { to, text } => {
-                        notices = recipients(&team, &statement, &to, &node)
-                            .into_iter()
-                            .map(|to| Notice {
-                                to,
-                                flow: name.to_string(),
-                                text: text.clone(),
-                            })
-                            .collect();
-                        if to == MessageTo::Person {
-                            // A machine's own board has no inbox for the person: the node's log keeps it (S5 shows it).
-                            crate::log_line!(
-                                "flow: {project} {name}: task {task}: to the person: {text}"
-                            );
-                        }
-                        runner.complete(&mut run, Done::Messaged, &mut rt.used, now_ms);
-                        rt.run = Some(run);
-                    }
-                    Action::BlockAndTell => {
-                        let (p, t) = (project.to_string(), task.clone());
-                        change = Some(Box::new(move |m: &mut Mesh| {
-                            m.flow_set_aside(&p, &t, Some(BLOCKED_REASON))
-                        }));
-                        notices = recipients(&team, &statement, &MessageTo::Leader, &node)
-                            .into_iter()
-                            .map(|to| Notice {
-                                to,
-                                flow: name.to_string(),
-                                text: format!("{BLOCKED_NOTICE}{task}"),
-                            })
-                            .collect();
-                        crate::log_line!(
-                            "flow: {project} {name}: task {task} step {step_id}: blocked"
-                        );
-                        moved_task = Some(task.clone());
-                        runner.complete(&mut run, Done::Blocked, &mut rt.used, now_ms);
-                        rt.run = Some(run);
-                    }
-                    Action::End(why) => {
-                        crate::log_line!(
-                            "flow: {project} {name}: task {task}: run ended ({why:?})"
-                        );
-                        rt.task = None;
-                        rt.given_agent = None;
-                        rt.review_task = None;
-                    }
-                    Action::Paused(p) => {
-                        if let Some(state) = flow_state_of(p) {
-                            rt.state = state;
-                        }
-                        if before.run.as_ref().and_then(|r| r.paused).is_none() {
-                            crate::log_line!("flow: {project} {name}: task {task} step {step_id}: paused ({p:?})");
-                        }
-                        rt.run = Some(run);
-                    }
-                }
-                // A run that just ended frees the flow for its next take.
-                if matches!(
-                    rt.run.as_ref().map(|r| &r.phase),
-                    Some(agora_core::flow_run::Phase::Ended(_))
-                ) {
-                    let why = match rt.run.as_ref().map(|r| &r.phase) {
-                        Some(agora_core::flow_run::Phase::Ended(why)) => *why,
-                        _ => EndWhy::Next,
-                    };
-                    crate::log_line!("flow: {project} {name}: task {task}: run ended ({why:?})");
-                    rt.run = None;
-                    rt.task = None;
-                    rt.given_agent = None;
-                    rt.review_task = None;
-                }
-            }
-        }
-        if rt == before {
-            return None;
-        }
-        let mesh = &self.mesh;
-        let written = match change.as_mut() {
-            Some(c) => board.write_flow(mesh, project, rt.clone(), Some(&mut **c)),
-            None => board.write_flow(mesh, project, rt.clone(), None),
+        let step = StepIn {
+            project,
+            flow: &flow,
+            statement: &statement,
+            sha256: kept.sha256,
+            expires_at_ms: kept.expires_at_ms,
+            team: &team,
+            review_on,
+            reach: Reach::Machine(&node),
+            now_ms,
         };
-        match written {
-            Ok(()) => {
-                self.end_left_check(project, &before, &rt);
-                Some(Step::Wrote(notices))
+        let mut new_run_id = || {
+            let mut id = [0u8; 16];
+            ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut id)
+                .ok()
+                .map(|()| id)
+        };
+        let mut log = Vec::new();
+        // The whole decision under one mesh lock, taken after the board's (the same order): `decide` must stay free of I/O, so this
+        // lock is held only for pure work.
+        let decision = {
+            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            flow_drive::decide(&step, &before, &mesh, &mut new_run_id, &mut log)
+        };
+        for line in log {
+            crate::log_line!("{line}");
+        }
+        match decision {
+            Decision::Wait => None,
+            // The task itself, or its review task: given outside the lock, the run that records it with its claim.
+            Decision::Give(g) => Some(Step::Give(Box::new(PendingGive {
+                project: project.to_string(),
+                task: g.task,
+                sha256: kept.sha256,
+                expires_at_ms: kept.expires_at_ms,
+                statement,
+                candidates: g.candidates,
+                note: g.note,
+                before,
+                after: g.after,
+            }))),
+            Decision::Check(c) => Some(Step::Check(Box::new(PendingCheck {
+                project: project.to_string(),
+                name: statement.name.clone(),
+                run_id: c.run_id,
+                request: c.request,
+                before,
+                after: c.after,
+            }))),
+            // t-6003 Q7(a): the review task is made first, alone in its commit with the run that names it.
+            Decision::MakeReview {
+                made,
+                task,
+                step_id,
+            } => {
+                let name = statement.name.as_str();
+                match board.write_flow_review(&self.mesh, project, made, &task, now_ms) {
+                    Ok(review) => {
+                        crate::log_line!("flow: {project} {name}: task {task} step {step_id}: review task {review} made");
+                        Some(Step::Wrote(Vec::new()))
+                    }
+                    Err(error) => {
+                        self.give_refused_here(board, project, name, &task, before, &error)
+                    }
+                }
             }
-            Err(error) => {
-                // The board refused the move (the card was reported or left meanwhile): the run waits for the person, refused, and
-                // the refusal is written alone. A board that cannot be written waits for the next pass.
-                let refused = moved_task.is_some()
-                    && error.code != agora_protocol::ErrorCode::BoardUnavailable
-                    && error.code != agora_protocol::ErrorCode::BoardFull;
-                crate::log_line!(
-                    "flow: {project} {name}: step not written ({:?})",
-                    error.code
-                );
-                if !refused {
-                    return None;
+            Decision::Write(w) => {
+                let name = statement.name.as_str();
+                let rt = w.runtime;
+                let moved = w.set_aside.is_some();
+                let mesh = &self.mesh;
+                let written = match w.set_aside {
+                    Some((task, reason)) => {
+                        let p = project.to_string();
+                        let mut change = move |m: &mut Mesh| m.flow_set_aside(&p, &task, reason);
+                        board.write_flow(
+                            mesh,
+                            project,
+                            rt.clone(),
+                            Some(&mut change as &mut BoardChange<'_>),
+                        )
+                    }
+                    None => board.write_flow(mesh, project, rt.clone(), None),
+                };
+                match written {
+                    Ok(()) => {
+                        self.end_left_check(project, &before, &rt);
+                        Some(Step::Wrote(w.notices))
+                    }
+                    Err(error) => {
+                        // The board refused the move (the card was reported or left meanwhile): the run waits for the person, refused,
+                        // and the refusal is written alone. A board that cannot be written waits for the next pass.
+                        let refused = moved
+                            && error.code != agora_protocol::ErrorCode::BoardUnavailable
+                            && error.code != agora_protocol::ErrorCode::BoardFull;
+                        crate::log_line!(
+                            "flow: {project} {name}: step not written ({:?})",
+                            error.code
+                        );
+                        if !refused {
+                            return None;
+                        }
+                        let mut paused = before;
+                        if let Some(run) = paused.run.as_mut() {
+                            run.paused = Some(Pause::Refused);
+                        }
+                        board
+                            .write_flow(mesh, project, paused, None)
+                            .ok()
+                            .map(|()| Step::Wrote(Vec::new()))
+                    }
                 }
-                let mut paused = before;
-                if let Some(run) = paused.run.as_mut() {
-                    run.paused = Some(Pause::Refused);
-                }
-                board
-                    .write_flow(mesh, project, paused, None)
-                    .ok()
-                    .map(|()| Step::Wrote(Vec::new()))
             }
         }
     }
@@ -1007,56 +709,6 @@ impl MeshServer {
                 previous,
             }),
         })
-    }
-}
-
-/// The agents of this node a flow's message reaches: the project's leader, or the team's agents bound to a slot (a role's, or the one
-/// named). Agents of other machines are told by their own node, never from here.
-fn recipients(
-    team: &agora_core::team::TeamState,
-    statement: &v1::FlowStatement,
-    to: &MessageTo,
-    node: &str,
-) -> Vec<agora_core::AgentId> {
-    let here = |i: &agora_core::team::AgentIdentity| i.node.as_str() == node;
-    match to {
-        MessageTo::Person => Vec::new(),
-        MessageTo::Leader => team
-            .leader()
-            .filter(|(i, _)| here(i))
-            .map(|(i, _)| vec![i.agent.clone()])
-            .unwrap_or_default(),
-        MessageTo::Slot(slot) => slot_agents(team, statement, slot, node)
-            .into_iter()
-            .map(|i| i.agent)
-            .collect(),
-    }
-}
-
-/// The team's agents of this node bound to `slot`: a role's members, in the team's order, or the one agent named.
-fn slot_agents(
-    team: &agora_core::team::TeamState,
-    statement: &v1::FlowStatement,
-    slot: &str,
-    node: &str,
-) -> Vec<AgentIdentity> {
-    let here = |i: &AgentIdentity| i.node.as_str() == node;
-    let Some(binding) = statement.bindings.iter().find(|b| b.slot == slot) else {
-        return Vec::new();
-    };
-    match &binding.to {
-        Some(To::Role(role)) => {
-            let role: Option<Role> = super::team_writer::role_of(*role);
-            team.members()
-                .filter(|(i, m)| here(i) && Some(m.role) == role)
-                .map(|(i, _)| i.clone())
-                .collect()
-        }
-        Some(To::Agent(agent)) => super::team_writer::identity_of(agent)
-            .filter(|i| here(i) && team.member(i).is_some())
-            .into_iter()
-            .collect(),
-        None => Vec::new(),
     }
 }
 
