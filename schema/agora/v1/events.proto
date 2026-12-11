@@ -139,6 +139,8 @@ message Event {
     // ADR-0073 Amendment A (t-6196): the owner renamed a machine (hub only, producer `hub`); the latest per machine is its display
     // name, and `NodeForgotten` drops it.
     NodeRenamed node_renamed = 135;
+    // ADR-0157 Amendment B (t-6195): the owner forgot a known folder of a machine (`KnownFolderForget`). Hub only (producer `hub`).
+    KnownFolderForgotten known_folder_forgotten = 136;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -547,6 +549,13 @@ message NodeForgotten {
 message NodeRenamed {
   string node_id = 1;
   string display_name = 2;
+}
+
+// ADR-0157 Amendment B (t-6195): the hub's view drops `node_id`'s checkouts and workspaces at exactly `path` (their worktrees with a
+// checkout); a later `CheckoutDiscovered` or `WorkspaceRegistered` of the same machine and path lists the folder again.
+message KnownFolderForgotten {
+  string node_id = 1;
+  string path = 2;
 }
 
 message TerminalOpened {

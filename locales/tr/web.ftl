@@ -1211,6 +1211,7 @@ audit-action-flowcheckrun = Bir akışın denetimini çalıştırdı
 audit-action-projectgithubconnectplan = Bir proje için bir makinenin GitHub girişini denetledi
 audit-action-projectgithubconnect = Bir projenin GitHub'ını bir makinenin girişiyle bağladı
 audit-action-projectgithubdisconnect = Bir projenin GitHub'ını bir makinenin girişinden ayırdı
+audit-action-knownfolderforget = Bir makinenin bilinen bir klasörünü unuttu
 audit-action-chathistory = Bir konuşmayı okudu
 audit-action-agentaccounts = Ajan hesaplarına baktı
 audit-action-chatearlierhistory = Bir konuşmanın öncesini okudu

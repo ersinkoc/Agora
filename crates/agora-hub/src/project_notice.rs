@@ -245,6 +245,7 @@ pub fn personal_pending(
         report_revision: revision,
         accepted_ms,
         created_ms: accepted_ms,
+        by_leader: false,
     };
     (
         format!("{}{id}", personal_glob(user)),

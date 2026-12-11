@@ -485,6 +485,8 @@ fn fitted_window_snapshot(
                 }),
                 // ADR-0073 Amendment A (t-6196): the owner's name for the machine, from the hub step; none yet.
                 display_name: String::new(),
+                // t-6183 (schema step): not known until the hub step fills it from its certificate rows.
+                cert_ends_at_ms: 0,
             })
             .collect(),
         checkouts: view

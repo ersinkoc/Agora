@@ -1,0 +1,9 @@
+{
+  "producerId": "hub",
+  "seq": "41",
+  "atMs": "1797001000000",
+  "knownFolderForgotten": {
+    "nodeId": "laptop",
+    "path": "/Users/fixture/code/moved-away"
+  }
+}

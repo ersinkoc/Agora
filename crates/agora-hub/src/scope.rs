@@ -910,6 +910,9 @@ impl Scope {
             Body::FlowChanged(e) => self.projects.contains(&pq(node, &e.project_id)),
             // ADR-0174 decision 3: a machine refusing the hub's team is the owner's to fix; a member's or scoped window never gets it.
             Body::TeamStatementRefused(_) => false,
+            // ADR-0157 Amendment B: forgetting a machine's folder is the owner's; its path is not a member's to learn (a scoped window
+            // drops the folder at its next snapshot).
+            Body::KnownFolderForgotten(_) => false,
             // t-606: signing an agent in acts for the machine's account: the owner's only, never a member's, even of the project.
             Body::AgentSignInRequired(_) | Body::AgentSignInEnded(_) => false,
             // ADR-0019 Amendment A: updating a machine's program is the owner's.

@@ -268,6 +268,12 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             node_id: f.node_id.clone(),
             refuse_return: f.refuse_return,
         },
+        // ADR-0157 Amendment B (t-6195, schema step): the hub's own record of a machine's folder; the command names the machine, not a
+        // target, and is never forwarded. Refused for everyone until the hub step forgets folders.
+        Some(C::KnownFolderForget(_)) if names_a_node => Route::TargetNotAllowed,
+        Some(C::KnownFolderForget(_)) => Route::Forbidden {
+            action: command_name(req),
+        },
         // ADR-0073 Amendment A (t-6196 schema step): naming a machine is the hub's own; until its hub step it names the capability.
         Some(C::NodeRename(_)) if names_a_node => Route::TargetNotAllowed,
         Some(C::NodeRename(_)) => {

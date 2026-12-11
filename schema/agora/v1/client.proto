@@ -89,6 +89,9 @@ message NodeSnapshot {
   // ADR-0073 Amendment A (t-6196): the owner's display name for the machine (`NodeRenamed`, the latest); empty when none. Shown before
   // its host name, with its id beside it wherever a machine is chosen or acted on.
   string display_name = 30;
+  // t-6183 (M7.3): when the machine's newest unrevoked certificate ends, from the hub's own device rows (never the node's word); 0: not
+  // known. A window shows "Needs to join again" for an offline machine whose certificate has ended.
+  uint64 cert_ends_at_ms = 31;
 }
 
 message CheckoutSnapshot {

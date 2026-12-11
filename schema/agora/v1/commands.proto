@@ -298,6 +298,8 @@ message CommandRequest {
     // ADR-0073 Amendment A (t-6196): the owner gives a machine a display name without changing its id; the hub's own command,
     // answered `empty`. Capability `node.rename.v1`.
     NodeRename node_rename = 222;
+    // ADR-0157 Amendment B (t-6195): the owner forgets a known folder of a machine. Answered by the hub (no node is asked), owner only.
+    KnownFolderForget known_folder_forget = 223;
   }
 }
 
@@ -1450,6 +1452,14 @@ message NodeForget {
   string node_id = 1;
   bool refuse_return = 2;
 }
+// ADR-0157 Amendment B (t-6195): the hub stops listing one known folder of a machine: its checkouts and workspaces at exactly `path`, as
+// the machine spelled it in `CheckoutDiscovered` or `WorkspaceRegistered`. The owner only (`auth.forbidden`, `action=KnownFolderForget`
+// for anyone else); a path the hub does not list for that machine is `protocol.invalid_message` with `field=path`. No device signature:
+// it changes only the hub's record. Answered with an empty `CommandOk`; the hub records `KnownFolderForgotten`.
+message KnownFolderForget {
+  string node_id = 1;
+  string path = 2;
+}
 // ADR-0073 Amendment A (t-6196). The owner's display name for a machine: trimmed, at most 64 characters, no control or hidden
 // characters; empty clears it (the host name shows again). Its id never changes. Answered by the hub (`node.rename.v1`), owner only.
 message NodeRename {
@@ -1957,6 +1967,9 @@ message PersonalNotice {
   uint64 report_revision = 4;
   uint64 accepted_ms = 5;
   uint64 created_ms = 6;
+  // t-6239 (ADR-0130 Amendment B, decision 13 a): the task was given by the leader the person granted (`task_give`), not by the person.
+  // False on every notice written before.
+  bool by_leader = 7;
 }
 
 message PersonalNoticesPageResult {

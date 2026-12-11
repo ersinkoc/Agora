@@ -59,6 +59,7 @@ fn older_dispatches_and_board_calls_carry_no_reference_and_the_new_fields_round_
             report_revision: 2,
             accepted_ms: 10,
             created_ms: 11,
+            by_leader: false,
         }],
         more: false,
     };

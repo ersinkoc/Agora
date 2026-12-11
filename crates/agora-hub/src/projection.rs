@@ -857,6 +857,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::PersonMessagePosted(_) => return Err("person_message_posted"),
         // ADR-0174: the hub's word on a machine that refuses its team; a node never writes it.
         Body::TeamStatementRefused(_) => return Err("team_statement_refused"),
+        // ADR-0157 Amendment B: the owner's forgetting of a machine's folder is the hub's word; a node never writes it.
+        Body::KnownFolderForgotten(_) => return Err("known_folder_forgotten"),
         // ADR-0155: a team change names its board, not a machine. The session takes it only from that board's writer and, until
         // this hub keeps teams, blanks every one (seq consumed), never a refusal: a refusal would end the node's session, and the
         // unacked event would come back at every reconnect.
@@ -2377,6 +2379,8 @@ impl View {
             Body::TaskCheckpointChanged(_) => {}
             // t-3741 (schema step): nothing is kept from a person's Team chat message in the view until the hub step.
             Body::PersonMessagePosted(_) => {}
+            // ADR-0157 Amendment B (schema step): the hub writes none yet; the view drops the folder in the hub step.
+            Body::KnownFolderForgotten(_) => {}
             Body::TaskFieldsChanged(e) if producer == RESERVED_HUB_ID => {
                 let key = format!("{}/{}", e.project_id, e.task_id);
                 if e.purged {

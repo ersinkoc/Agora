@@ -1273,6 +1273,7 @@ audit-action-flowcheckrun = Ran a flow's check
 audit-action-projectgithubconnectplan = Checked a machine's GitHub login for a project
 audit-action-projectgithubconnect = Connected a project's GitHub through a machine's login
 audit-action-projectgithubdisconnect = Disconnected a project's GitHub from a machine's login
+audit-action-knownfolderforget = Forgot a known folder of a machine
 audit-action-chathistory = Read a conversation
 audit-action-agentaccounts = Looked at agent accounts
 audit-action-chatearlierhistory = Read earlier in a conversation
