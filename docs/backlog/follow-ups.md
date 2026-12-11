@@ -20,6 +20,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     `[update].check`, and ends with "This agent cannot update itself on this machine", though Update works. The list would need to
     know which kinds have a check.
   - *An internal word:* the "Agents of this kind are running" refusal shows its detail word `agents` as a tag.
+- **The window cannot disconnect a project's read-only GitHub binding** (t-6009 window step, ADR-0172, 2026-12-11). The owner connects
+  through a machine's gh login from the GitHub tab, but removing it is still `agora node github disconnect` on that machine.
+  `ProjectGitHubDisconnect` (unsigned, it only narrows) is relayed by the hub; the tab could offer Disconnect on a read-only binding.
 - **A screen capture of a real Codex once updated a machine's global Codex** (t-6193, gmktec, 2026-12-11, **decision**). The capture
   script typed its test text and Enter into Codex 0.176's update menu, which came up just after the input box, and chose "Update now"
   (`npm install -g @openai/codex`, 0.175.0 → 0.177.1, reverted at once). Captures now turn the update check off in their throwaway

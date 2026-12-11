@@ -2,6 +2,7 @@ import { TaskAnchorAccess } from './components/TaskAnchor';
 import { BoardReviewContext } from './components/BoardReview';
 import { authorizeLocalReview } from './net/localReview';
 import { ProjectGitHubContext } from './components/ProjectGitHub';
+import { GitHubConnectDemo } from './components/GitHubConnectDemo';
 import { ShowAcceptedTasks } from './components/SharedBoards';
 import { AcknowledgeHandoffContext } from './components/BoardHandoffs';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
@@ -817,6 +818,10 @@ export function App() {
   // ADR-0086 step 2 (M3.9): the owner's full window asks the hub for the record it would publish next, when it connects, when the
   // record in force changes and now and then (the hub's addresses can change), and shows it to confirm when it says something new.
   const recordOwner = !!(hub && api && device && ownsMachines(role) && live !== undefined);
+  // ADR-0172 (t-6009): the GitHub tab names a binding's machine and offers the owner's connect through a machine's own gh login.
+  const githubMachines = useMemo(() => (live ? machines(live) : []), [live]);
+  const projectGitHub = useMemo(() => (api ? { command: api.command, live: link === 'live', device, machines: githubMachines, owner: ownsMachines(role) } : undefined),
+    [api, link, device, githubMachines, role]);
   useRegisterTakeOver(recordOwner ? api?.command : undefined, device, recordOwner, !hub); // ADR-0086 Amendment B (t-947): "Let this machine take over"
   // ADR-0170 (t-5861 step 4): "Let agents start agents" on the owner's machine cards, for the projects checked out on each machine.
   useRegisterStartGrants(recordOwner ? api?.command : undefined, device, recordOwner, (node) => (live ? projectChoices(live) : [])
@@ -1455,7 +1460,9 @@ export function App() {
   const phoneDetails = phone && screenNow.kind === 'details' ? screenNow.tab : undefined;
   // The 3D Office from the phone's Tools (option (b)): a screen of its own whose Answer opens the agent's screen.
   const phoneOffice = phone && screenNow.kind === 'office';
-  const settingsDemo = hash === '#/gallery/settings' || hash.startsWith('#/gallery/settings/');
+  // ADR-0172 (t-6009): the GitHub tab's connect on demo data, the review surface for its screenshots; treated as the Settings demo is.
+  const githubDemo = hash === '#/gallery/github';
+  const settingsDemo = hash === '#/gallery/settings' || hash.startsWith('#/gallery/settings/') || githubDemo;
   // ADR-0120: the Gallery of the community catalogs (#/catalog, #/catalog/plugins).
   const catalogTab = hash === '#/catalog' ? 'themes' as const : hash === '#/catalog/plugins' ? 'plugins' as const : undefined;
   // t-3703: under the shell Settings is a place. An old address (#/device[/<section>] or #/settings: a link, a bookmark, Settings >
@@ -1724,7 +1731,7 @@ export function App() {
     <BoardPickupContext.Provider value={boardPickup}>
     <BoardEditContext.Provider value={boardEditing}>
     <BoardRecoverContext.Provider value={boardRecover}>
-    <ProjectGitHubContext.Provider value={api ? { command: api.command, live: link === 'live', device } : undefined}>
+    <ProjectGitHubContext.Provider value={projectGitHub}>
     <PublicNames.Provider value={publicNames}>
     <ApprovalTrustProvider value={approvalTrustMap}>
     <ChannelNotices.Provider value={noticeRowList}>
@@ -1732,7 +1739,7 @@ export function App() {
     <TeamContext.Provider value={teamSource}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
-      {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoRenamed() ? demoMachines.map((m) => m.id === 'laptop' ? { ...m, name: 'Build server', displayName: 'Build server', hostname: 'Laptop' } : m) : demoRestart() ? demoMachines.map((m): MachineModel => m.online ? { ...m, capabilities: [NODE_RESTART_CAPABILITY] } : m) : demoMachines} agents={agents} onBack={() => go(phone ? PHONE_MORE : '#/')} backLabel={phone ? t('phone-back-more') : undefined} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} rename={hub && ownsMachines(role) && hubCapabilities.includes('node.rename.v1') ? renameMachine : (!hub && demoRenamed() ? demoRenameMachine : undefined)} restart={hub && changes && device && ownsMachines(role) ? restartMachine : (!hub && demoRestart() ? demoRestartMachine : undefined)} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined}
+      {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoRenamed() ? demoMachines.map((m) => m.id === 'laptop' ? { ...m, name: 'Build server', displayName: 'Build server', hostname: 'Laptop' } : m) : demoRestart() ? demoMachines.map((m): MachineModel => m.online ? { ...m, capabilities: [NODE_RESTART_CAPABILITY] } : m) : demoMachines} agents={agents} onBack={() => go(phone ? PHONE_MORE : '#/')} backLabel={phone ? t('phone-back-more') : undefined} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} rename={hub && ownsMachines(role) && hubCapabilities.includes('node.rename.v1') ? renameMachine : (!hub && demoRenamed() ? demoRenameMachine : undefined)} restart={hub && changes && device && ownsMachines(role) ? restartMachine : (!hub && demoRestart() ? demoRestartMachine : undefined)} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined}
         pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={hash.split('/').slice(2).join('/')} host={settingsHost} go={go} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demoMessages} onOpen={open} onBack={() => go(backOf(screenNow) ?? '#/')}
           {...(screenNow.kind === 'details' && screenNow.item !== undefined ? { item: screenNow.item } : {})}

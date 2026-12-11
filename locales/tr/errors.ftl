@@ -19,6 +19,7 @@ node-policy_denied = { $rule ->
         [git_clone_off] Bu makinenin politikası pencereden depo klonlanmasına izin vermiyor (`git.clone`: `off`).
         [release_check_off] Agora'nın hub-policy.toml dosyası sürüm denetimini kapatıyor (`hub.releases.check` `on` değil), bu yüzden hiçbir sürüm indirilmez. `agora hub releases add` bir sürümü elle saklar.
         [worktrees_not_owned] Bu makinenin ajan çalışma alanlarını tuttuğu klasör başka bir kullanıcıya ait; orada çalışma alanı açılmadı.
+        [gh_read_off] Bu makinenin politikası bir projenin GitHub'ı makinenin kendi gh oturumuyla okumasına izin vermiyor (`github.gh_read`: `off`).
        *[other] { $node_id } makinesi buna izin vermiyor (kural: { $rule }).
     }
 node-resource_limit = { $resource } için makine sınırına ulaşıldı (sınır: { $limit }).

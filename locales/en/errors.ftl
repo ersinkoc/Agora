@@ -20,6 +20,7 @@ node-policy_denied = { $rule ->
         [git_clone_off] This machine's policy does not allow cloning a repository from the window (`git.clone` is `off`).
         [release_check_off] Your Agora's hub-policy.toml turns the release check off (`hub.releases.check` is not `on`), so it downloads no release. `agora hub releases add` keeps one by hand.
         [worktrees_not_owned] The folder this machine keeps agents' workspaces in belongs to another user, so no workspace was made there.
+        [gh_read_off] This machine's policy does not let a project read GitHub with its own gh login (`github.gh_read` is `off`).
        *[other] Machine { $node_id } does not allow this (rule: { $rule }).
     }
 node-resource_limit = Machine limit reached for { $resource } (limit: { $limit }).

@@ -107,3 +107,17 @@ already names its repository in its `origin` remote. These two facts are enough 
     once per 10 s (`rate_limited`, before `gh` starts). The bound follows the repository, not the project id, since every spelling of
     a project reads the same folder; the machine's own CLI is held to it too. An unreadable policy file refuses the plan and the
     connect alike (decision 5), and the signed connect's checks have one test per refusal.
+- **Window step (t-6009, agent-227).**
+  - The empty tab of the owner's window (role owner) asks each machine the project's folders are on that is online and offers
+    `github.gh_read.v1` for a plan, once when the tab opens. A machine whose folder has no `origin` at all is left out; any other
+    refusal is shown in that machine's row in its error words. A plan asked again within the node's 10 s is "asked a few seconds ago",
+    with **Ask again**.
+  - **Connect with <machine>'s GitHub login** signs `project-github-connect-v1` for that machine, project and repository (the plan's
+    `owner/name`, unchanged), valid two minutes, and sends `ProjectGitHubConnect` to that machine. The tab reads again after it is
+    answered; a refusal stays in the row.
+  - The empty tab names both ways to connect (`gh auth login` and `agora node github connect`, or a GitHub App). A tab whose binding is
+    read only says "Read through <machine>'s GitHub login, read only", and `UNAUTHORIZED` says that machine's login does not work, with
+    `gh auth login`.
+  - Disconnect stays on the machine (`agora node github disconnect`); the window offers no Disconnect yet (follow-ups).
+  - Screenshots: `docs/ux/screens/github-connect-*.png` and `github-read-only-*.png`, from the demo page `#/gallery/github`
+    (`scripts/screenshots-github-connect.mjs`).

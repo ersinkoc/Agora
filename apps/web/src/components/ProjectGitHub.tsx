@@ -8,11 +8,18 @@ import { visible } from '../net/hidden';
 import { plain } from './boardColumns';
 import { EmptyState, Tag } from './kit';
 import { ProjectGitHubDrafts, type DraftTarget } from './ProjectGitHubDrafts';
+import { GitHubConnect } from './GitHubConnect';
+import { connectMachines } from '../net/githubConnect';
+import type { MachineModel } from '../net/view';
 
 export const ProjectGitHubContext = createContext<{
   command: (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
   live: boolean;
   device?: Device;
+  /** ADR-0172 (t-6009): the window's machines, for the binding's machine name and the owner's connect. */
+  machines?: readonly MachineModel[];
+  /** The window may offer the connect (the owner's; the hub still checks it is the owner of the whole hub). */
+  owner?: boolean;
 } | undefined>(undefined);
 
 const State = agora.v1.GitHubPollState;
@@ -25,6 +32,13 @@ const CHECK_LABEL = {
 };
 
 // Repo and item URLs are constructed from validated identifiers. External titles are just text.
+// A line whose commands are in backticks (the locale's): each command is shown as code, the rest as text.
+function CommandLine({ text }: { text: string }) {
+  return <>{text.split(/(`[^`\n]+`)/).map((part, i) => part.length > 2 && part.startsWith('`') && part.endsWith('`')
+    ? <code key={i} className="rounded-xs bg-surface-2 px-1 py-px font-mono text-[0.92em]">{part.slice(1, -1)}</code>
+    : part)}</>;
+}
+
 function repositoryUrl(name: string | null | undefined): string | undefined {
   const parts = name?.split('/');
   return parts?.length === 2 && parts.every(p => /^[A-Za-z0-9._-]+$/.test(p) && p !== '.' && p !== '..')
@@ -126,12 +140,17 @@ function Items({ repository, pull, items, partial, busy, onInvestigate, onDraft 
   </section>;
 }
 
-export function ProjectGitHub({ projectId, onInvestigated, showDrafts }: { projectId: string; onInvestigated?: () => void; showDrafts?: boolean }) {
+export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNodes = [] }: {
+  projectId: string; onInvestigated?: () => void; showDrafts?: boolean;
+  /** ADR-0172 (t-6009): the machines the project's folders are on, asked for a connect plan on the empty tab. */
+  folderNodes?: readonly string[];
+}) {
   const source = useContext(ProjectGitHubContext);
   const command = source?.command;
   const live = source?.live;
   const [result, setResult] = useState<agora.v1.ProjectGitHubResult.$Properties>();
   const [failed, setFailed] = useState(false);
+  const [offered, setOffered] = useState(false);
   const [refresh, setRefresh] = useState<'idle' | 'pending' | 'queued' | 'failed'>('idle');
   const refreshBusy = useRef(false);
   const generation = useRef(0);
@@ -139,6 +158,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts }: { proje
   const [adding, setAdding] = useState(false);
   const [investigationFailed, setInvestigationFailed] = useState(false);
   const [draftSelection, setDraftSelection] = useState<{ scope: string; target: DraftTarget }>();
+  const [reread, setReread] = useState(0);
   // F461: another project's page never shows under this one; a dropped link keeps the last page (agora-86's review).
   const shownFor = useRef(projectId);
   useEffect(() => {
@@ -170,7 +190,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts }: { proje
     };
     void read();
     return () => { generation.current++; clearTimeout(next); refreshBusy.current = false; boardBusy.current = false; setAdding(false); setRefresh('idle'); };
-  }, [command, live, projectId]);
+  }, [command, live, projectId, reread]);
   const summary = result?.summary;
   const checkedAt = num(summary?.checkedAtMs);
   const checkVersion = useRef(0);
@@ -209,7 +229,15 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts }: { proje
   } : undefined;
   const empty = failed ? 'github-unavailable' : !live ? 'github-offline' : !result ? 'github-loading'
     : result.conflictingBindings ? 'github-conflict' : 'github-unbound';
-  if (!summary) return <div className="grid flex-1 place-content-center p-4"><EmptyState icon="folder" title={t(empty)} line={empty === 'github-unbound' ? t('github-unbound-hint') : undefined} /></div>;
+  const connectable = empty === 'github-unbound' && source?.owner && source.device && command
+    ? connectMachines(folderNodes, source.machines ?? []) : [];
+  if (!summary) return <div className="grid flex-1 place-content-center justify-items-center gap-4 p-4">
+    <EmptyState icon="folder" title={t(empty)} line={empty === 'github-unbound'
+      ? <CommandLine text={t(offered && connectable.length > 0 ? 'github-unbound-short' : 'github-unbound-ways')} /> : undefined} />
+    {connectable.length > 0 && command && source?.device && <GitHubConnect projectId={projectId} machines={connectable} command={command}
+      device={source.device} onConnected={() => setReread((n) => n + 1)} onOffer={setOffered} />}
+  </div>;
+  const bindingMachine = source?.machines?.find((m) => m.id === result.nodeId)?.name ?? visible(result.nodeId ?? '');
   const repository = repositoryUrl(summary.repository);
   const drafts = showDrafts && live && command && result.canDraft && result.nodeId && summary.repositoryId && repository
     ? { projectId, repositoryId: summary.repositoryId, bindingNodeId: result.nodeId } : undefined;
@@ -217,6 +245,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts }: { proje
   const selectDraft = draftScope ? (target: DraftTarget) => setDraftSelection({ scope: draftScope, target }) : undefined;
   const time = checkedAt > 0 && checkedAt < 8.64e15 ? new Date(checkedAt) : undefined;
   const status = !live || !result.online ? 'github-offline' : summary.state === State.GIT_HUB_POLL_STATE_RATE_LIMITED ? 'github-rate-limited'
+    : summary.state === State.GIT_HUB_POLL_STATE_UNAUTHORIZED && result.readOnly ? 'github-unauthorized'
     : summary.state === State.GIT_HUB_POLL_STATE_UNAVAILABLE ? 'github-unavailable' : !checkedAt ? 'github-first-check'
     : summary.state === State.GIT_HUB_POLL_STATE_WAITING || Date.now() - checkedAt > 6 * 60_000 || checkedAt - Date.now() > 2 * 60_000 ? 'github-stale' : undefined;
   return <div className="mx-auto grid w-full max-w-5xl content-start gap-4 p-4">
@@ -224,7 +253,8 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts }: { proje
       <div className="grid min-w-0 gap-1">
         {repository && <a className="break-all font-semibold text-accent" href={repository} target="_blank" rel="noreferrer noopener">{summary.repository}</a>}
         {time && <p className="m-0 text-xs text-muted">{t('github-checked-at', { time: new Intl.DateTimeFormat(getLanguage(), { dateStyle: 'medium', timeStyle: 'short' }).format(time) })}</p>}
-        {status && <p className="m-0 text-xs text-muted" role="status">{t(status)}</p>}
+        {result.readOnly && <p className="m-0 text-xs text-muted" data-github-read-only="">{t('github-read-only', { machine: bindingMachine })}</p>}
+        {status && <p className="m-0 text-xs text-muted" role="status">{t(status, { machine: bindingMachine })}</p>}
       </div>
       {result.canRefresh && live && <button className="kit-btn kit-btn--sm" type="button" disabled={refresh === 'pending'} onClick={() => void request()}>{t('github-check-now')}</button>}
     </header>
