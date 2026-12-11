@@ -60,6 +60,7 @@ cli-usage =
       agora hub import FILE [--replace] [--hub-dir DIR]
       agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]
       agora hub machines rename ID "Name" [--hub-dir DIR]   (an empty name shows the host name again)
+      agora hub folders [--machine ID] | forget --machine ID PATH [--yes] [--hub-dir DIR]
       agora hub devices [forget DEVICE_ID] [--hub-dir DIR]
       agora hub releases add VERSION [--channel stable|preview] [--release-url URL] [--release-key FILE] | list | remove VERSION [--hub-dir DIR]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
@@ -1180,6 +1181,15 @@ cli-machine-not-forgotten = { $id } was not forgotten ({ $code }).
 cli-machine-renamed = { $id } is now shown as "{ $name }". Its id stays { $id }.
 cli-machine-name-cleared = { $id } is shown by its host name again.
 cli-machine-not-renamed = { $id } was not renamed ({ $code }).
+cli-folder-line = { $id } · { $path }
+cli-folders-none = Your Agora knows no folders of its machines yet.
+cli-folder-unknown = Your Agora knows no folder { $path } on that machine. "agora hub folders --machine ID" lists the ones it knows.
+cli-folders-question = Forget this folder? It leaves the known folders in every window; the machine's files are untouched, and it is listed again when its machine reports it. [y/N]
+cli-folders-declined = Nothing was forgotten.
+cli-folders-not-asked = Nothing was forgotten: this terminal cannot answer. Run it in a terminal, or add --yes.
+cli-folders-hub-unreachable = The running Agora service could not be reached from its folder ({ $reason }). Folders are forgotten by the running Agora service; start it with "agora" or "agora hub run".
+cli-folder-forgotten = { $path } on { $id } is forgotten.
+cli-folder-not-forgotten = { $path } on { $id } was not forgotten ({ $code }). A folder an agent runs in is kept.
 
 cli-metrics-token-created = Metrics token { $name }: { $token }  It is shown only now. It can read `/api/metrics` and nothing else (start your Agora with --metrics); `agora hub metrics-token revoke { $name }` ends it.
 cli-metrics-token-bad-name = A token name has 1 to 64 letters, digits, dots, dashes or underscores.

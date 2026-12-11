@@ -417,6 +417,8 @@ pub(crate) struct Opts {
     old_hub: Option<String>,
     /// ADR-0073: `agora hub machines forget --old` and `--refuse-return`.
     old: bool,
+    /// ADR-0157 Amendment B: `agora hub folders [--machine NAME]` and `agora hub folders forget --machine NAME PATH`.
+    machine: Option<String>,
     /// `agora down --agents`: also stops the agents the terminal holder keeps running (ADR-0079).
     agents: bool,
     /// t-2858: `agora confinement prepare-folder PATH --undo` puts back what the folder had.
@@ -553,6 +555,7 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--role" => o.role = Some(it.next()?.clone()),
             "--kind" => o.kind = Some(it.next()?.clone()),
             "--board" => o.board = Some(it.next()?.clone()),
+            "--machine" => o.machine = Some(it.next()?.clone()),
             "--to" => o.to = Some(it.next()?.clone()),
             "--claim" => o.claim = Some(parse_uint(it.next()?)?),
             "--root-key" => o.root_key = Some(it.next()?.into()),
@@ -817,8 +820,9 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         // A machine that does not run the hub (no hub folder) gets that said, not the database error these commands would hit.
         // The commands that create the hub folder themselves (`code`, `login`, `user`, `prices`, `ssh`, `notify`, `backup`,
         // `restore`) are not listed.
-        ["hub", "fingerprint" | "audit" | "devices" | "machines" | "fleet" | "remote-helpers"
-        | "task-review" | "themes" | "plugin" | "plugins" | "token" | "standby"]
+        ["hub", "fingerprint" | "audit" | "devices" | "machines" | "folders" | "fleet"
+        | "remote-helpers" | "task-review" | "themes" | "plugin" | "plugins" | "token"
+        | "standby"]
             if !hubcli::hub_dir(opts).is_dir() =>
         {
             Box::new(hubcli::not_here)
@@ -839,6 +843,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["hub", "standby"] => Box::new(standbycmd::hub_standby),
         ["hub", "devices"] => Box::new(hubcli::hub_devices),
         ["hub", "machines"] => Box::new(hubcli::hub_machines),
+        ["hub", "folders"] => Box::new(hubcli::hub_folders),
         ["hub", "ssh"] => Box::new(hubcli::hub_ssh),
         ["hub", "prices"] => Box::new(hubcli::hub_prices),
         ["hub", "themes"] => Box::new(themecmd::hub_themes),

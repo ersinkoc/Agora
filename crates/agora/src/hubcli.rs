@@ -5601,6 +5601,138 @@ pub fn hub_machines(say: &Say, o: &Opts) -> ExitCode {
     code
 }
 
+/// ADR-0157 Amendment B: each machine's known folders in the hub's view (its checkouts and workspaces), as (machine id, path), sorted
+/// and once each; with `machine`, only that machine's (by its id, as `machines forget` names one).
+fn known_folders(
+    view: &agora_hub::projection::View,
+    machine: Option<&str>,
+) -> Vec<(String, String)> {
+    let shown = view.shown();
+    let picked = |node: &str| machine.is_none_or(|m| node == m);
+    let mut out: Vec<(String, String)> = shown
+        .checkouts
+        .values()
+        .map(|(node, _, path)| (node.clone(), path.clone()))
+        .chain(
+            shown
+                .workspaces
+                .values()
+                .map(|w| (w.node_id.clone(), w.path.clone())),
+        )
+        .filter(|(node, path)| !path.is_empty() && picked(node))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// `agora hub folders [--machine NAME]`: each machine's known folders, read from the hub's file. `forget --machine NAME PATH` asks the
+/// running hub to forget one (ADR-0157 Amendment B), after the owner's yes on this terminal (`--yes` for a script), signed in from its
+/// folder as `machines forget` is, so every window hears of it. The machine's own folders and files are untouched.
+pub fn hub_folders(say: &Say, o: &Opts) -> ExitCode {
+    let dir = hub_dir(o);
+    let view = match SqliteStore::open(&dir.join("hub.db"))
+        .and_then(|s| agora_hub::projection::View::rebuild(&s))
+    {
+        Ok((view, _)) => view,
+        Err(e) => {
+            say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
+            return ExitCode::from(1);
+        }
+    };
+    let folders = known_folders(&view, o.machine.as_deref());
+    let line = |(node, path): &(String, String)| {
+        say.out(
+            key!("cli-folder-line"),
+            &[("id", node.clone().into()), ("path", path.clone().into())],
+        );
+    };
+    let (node, path) = match (o.positional.as_slice(), o.machine.as_deref()) {
+        ([], _) => {
+            if folders.is_empty() {
+                say.out(key!("cli-folders-none"), &[]);
+            }
+            folders.iter().for_each(line);
+            return ExitCode::SUCCESS;
+        }
+        ([verb, path], Some(_)) if verb == "forget" => {
+            match folders.iter().find(|(_, p)| p == path) {
+                Some(found) => found.clone(),
+                None => {
+                    say.err(key!("cli-folder-unknown"), &[("path", path.clone().into())]);
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        _ => {
+            say.err(key!("cli-bad-arguments"), &[]);
+            return ExitCode::from(2);
+        }
+    };
+    line(&(node.clone(), path.clone()));
+    if !o.yes {
+        use std::io::{BufRead, IsTerminal, Write};
+        if !std::io::stdin().is_terminal() {
+            say.out(key!("cli-folders-not-asked"), &[]);
+            return ExitCode::SUCCESS;
+        }
+        let mut out = std::io::stdout();
+        let _ = write!(out, "{} ", say.text(key!("cli-folders-question"), &[]));
+        let _ = out.flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().lock().read_line(&mut answer);
+        if !crate::trustcli::is_yes(&answer, &say.text(key!("cli-devices-yes"), &[])) {
+            say.out(key!("cli-folders-declined"), &[]);
+            return ExitCode::SUCCESS;
+        }
+    }
+    let session = (|| {
+        let hub = agora_tui::client::Hub {
+            addr: own_hub_addr(&dir).unwrap_or_else(|| DEFAULT_LISTEN.to_string()),
+            ca_pem: std::fs::read_to_string(dir.join("ca.pem")).map_err(|e| e.to_string())?,
+        };
+        let code = new_login_code(&dir)?;
+        let token = agora_tui::client::sign_in(&hub, &code).map_err(|e| format!("{e:?}"))?;
+        agora_tui::client::Session::connect(&hub, &token).map_err(|e| format!("{e:?}"))
+    })();
+    let mut session = match session {
+        Ok(s) => s,
+        Err(reason) => {
+            say.err(
+                key!("cli-folders-hub-unreachable"),
+                &[("reason", reason.into())],
+            );
+            return ExitCode::from(1);
+        }
+    };
+    let forget = agora_protocol::v1::command_request::Command::KnownFolderForget(
+        agora_protocol::v1::KnownFolderForget {
+            node_id: node.clone(),
+            path: path.clone(),
+        },
+    );
+    match session.command("", forget, std::time::Duration::from_secs(15)) {
+        Ok(()) => {
+            say.out(
+                key!("cli-folder-forgotten"),
+                &[("id", node.into()), ("path", path.into())],
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            say.err(
+                key!("cli-folder-not-forgotten"),
+                &[
+                    ("id", node.into()),
+                    ("path", path.into()),
+                    ("code", e.into()),
+                ],
+            );
+            ExitCode::from(1)
+        }
+    }
+}
+
 /// ADR-0073 Amendment A (t-6196): sends the owner's `NodeRename` to the running hub, signed in from its folder as `machines forget` is.
 fn rename_machine(say: &Say, dir: &Path, id: &str, name: &str) -> ExitCode {
     let session = (|| {
@@ -5662,6 +5794,45 @@ fn create_token(token_path: &Path) -> Result<String, String> {
     let t = random_token().ok_or("no system randomness")?;
     agora_platform::write_private(token_path, t.as_bytes()).map_err(|e| e.to_string())?;
     Ok(t)
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    /// ADR-0157 Amendment B: `agora hub folders` lists each machine's checkouts and workspaces once, sorted, without empty paths;
+    /// `--machine` keeps that machine's only.
+    #[test]
+    fn known_folders_are_each_machines_checkouts_and_workspaces_once() {
+        let mut view = agora_hub::projection::View::default();
+        for (id, node, path) in [
+            ("n2/c", "n2", "/code/a"),
+            ("n1/c1", "n1", "/code/b"),
+            ("n1/c2", "n1", "/code/a"),
+            ("n1/c3", "n1", ""),
+        ] {
+            view.checkouts
+                .insert(id.into(), (node.into(), "p".into(), path.into()));
+        }
+        view.workspaces.insert(
+            "n1/ws".into(),
+            agora_protocol::v1::WorkspaceRegistered {
+                workspace_id: "n1/ws".into(),
+                node_id: "n1".into(),
+                path: "/code/a".into(),
+                ..Default::default()
+            },
+        );
+        let pairs = |m: Option<&str>| {
+            known_folders(&view, m)
+                .into_iter()
+                .map(|(n, p)| format!("{n}:{p}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pairs(None), ["n1:/code/a", "n1:/code/b", "n2:/code/a"]);
+        assert_eq!(pairs(Some("n2")), ["n2:/code/a"]);
+        assert!(pairs(Some("n9")).is_empty());
+    }
 }
 
 #[cfg(test)]

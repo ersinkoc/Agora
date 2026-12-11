@@ -60,6 +60,7 @@ cli-usage =
       agora hub import DOSYA [--replace] [--hub-dir DİZİN]
       agora hub machines [forget AD | forget --old] [--refuse-return] [--yes] [--hub-dir DİZİN]
       agora hub machines rename KİMLİK "Ad" [--hub-dir DİZİN]   (boş ad yeniden ana makine adını gösterir)
+      agora hub folders [--machine KİMLİK] | forget --machine KİMLİK YOL [--yes] [--hub-dir DİZİN]
       agora hub devices [forget CİHAZ_ID] [--hub-dir DİZİN]
       agora hub releases add SÜRÜM [--channel stable|preview] [--release-url URL] [--release-key DOSYA] | list | remove SÜRÜM [--hub-dir DİZİN]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
@@ -1134,6 +1135,15 @@ cli-machine-not-forgotten = { $id } unutulamadı ({ $code }).
 cli-machine-renamed = { $id } artık "{ $name }" olarak gösteriliyor. Kimliği { $id } olarak kalıyor.
 cli-machine-name-cleared = { $id } yeniden ana makine adıyla gösteriliyor.
 cli-machine-not-renamed = { $id } yeniden adlandırılamadı ({ $code }).
+cli-folder-line = { $id } · { $path }
+cli-folders-none = Agora henüz makinelerinin hiçbir klasörünü bilmiyor.
+cli-folder-unknown = Agora o makinede { $path } diye bir klasör bilmiyor. Bildiklerini "agora hub folders --machine KİMLİK" listeler.
+cli-folders-question = Bu klasör unutulsun mu? Her pencerede bilinen klasörlerden çıkar; makinedeki dosyalara dokunulmaz ve makinesi bildirdiğinde yeniden listelenir. [e/H]
+cli-folders-declined = Hiçbir şey unutulmadı.
+cli-folders-not-asked = Hiçbir şey unutulmadı: bu terminal cevap veremiyor. Bir terminalde çalıştırın ya da --yes ekleyin.
+cli-folders-hub-unreachable = Çalışan Agora'ya klasöründen ulaşılamadı ({ $reason }). Klasörleri çalışan Agora unutur; "agora" ya da "agora hub run" ile başlatın.
+cli-folder-forgotten = { $id } üzerindeki { $path } unutuldu.
+cli-folder-not-forgotten = { $id } üzerindeki { $path } unutulamadı ({ $code }). İçinde ajan çalışan bir klasör tutulur.
 
 cli-metrics-token-created = Metrik anahtarı { $name }: { $token }  Yalnızca şimdi gösterilir. Yalnızca `/api/metrics` adresini okuyabilir (Agora'yı --metrics ile başlatın); `agora hub metrics-token revoke { $name }` onu sonlandırır.
 cli-metrics-token-bad-name = Anahtar adı 1 ile 64 arasında harf, rakam, nokta, tire veya alt çizgiden oluşur.

@@ -632,6 +632,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   S6, which changes no checkpoint code): "the log grew to 135832312 bytes", the never-started-over size. It passed alone 3 of 3 and in
   the next whole run. A starved checkpoint thread seems never to reach its pass in the writer's 8,000 commits; a fix makes the test
   wait for one pass (or count them) instead of hoping one runs.
+- `agora-hub`'s `standby_client::tests::a_standby_taking_a_long_snapshot_is_still_heard_within_the_lease_window` failed once
+  under two cargo runs plus e2e (agent-226, 2026-12-11, the whole `cargo test -p agora-hub --lib` on blackview, `f3b4d5e26` + the
+  ADR-0157 B hub step, which changes no standby code): "a standby busy with a snapshot went quiet for 635.357305ms, past the lease
+  window of 600ms". It passed alone 3 of 3. A fix proves whether the test's own threads are starved (not the standby's heartbeat), then
+  measures the quiet time from the standby's own clock or gives the window room for a loaded machine.
 - `apps/web`'s `src/net/skipApproval.test.ts` "importing the gallery does not make a machine called "demo" capable" timed out at
   vitest's 5 s twice in `npx vitest run src/i18n src/net` (134 files, default workers) on gmktec while a `cargo test -p agora-node`
   ran beside it (agent-42, 2026-12-10, `c28d51a8c` + t-5890 s1, which changes no web code). It passed alone (24/24) and with

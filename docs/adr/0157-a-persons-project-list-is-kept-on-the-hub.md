@@ -198,3 +198,6 @@ never touches a folder, and a project can keep other folders that still exist.
   announcement lists the folder again. A folder a running agent works in is refused (`protocol.invalid_message`, `field=path`,
   `reason=in_use`): it evidently exists. Tests: `hub/tests.rs` `the_owner_forgets_a_known_folder_until_its_machine_announces_it_again`
   and `a_folder_a_running_agent_works_in_is_not_forgotten_until_it_stops`.
+- CLI step: `agora hub folders [--machine ID]` lists each machine's known folders from the hub's file, and `agora hub folders forget
+  --machine ID PATH [--yes]` sends `KnownFolderForget` to the running hub after the owner's yes (`hubcli.rs` `hub_folders`, test
+  `known_folders_are_each_machines_checkouts_and_workspaces_once`). The machine is named by its id, as `agora hub machines forget` does.
