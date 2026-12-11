@@ -5110,6 +5110,8 @@ flow-edit-times = { $count ->
 }
 flow-edit-note = Not
 flow-edit-tail = Denetimin çıktısını ekle
+flow-edit-drag = Bu adımı taşımak için sürükle
+flow-edit-drag-end = Bu yolun gideceği adımın üzerine sürükle
 
 # Değişiklik dosyaları ve satır sayıları (t-5960).
 changes-show-files = Dosyaları göster

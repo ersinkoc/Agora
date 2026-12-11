@@ -4,7 +4,8 @@
 //   the team's roles from the CLI: L leads, D develops, R reviews.
 // - The owner opens the board's Flow page, sets up the template `lead-dev-review` with its check changed to one that passes while the
 //   project holds a file `pass` (`git ls-files --error-unmatch pass`), and starts it: the window signs it with its own device key, which
-//   desk trusts (the harness's `node trust`).
+//   desk trusts (the harness's `node trust`). The check is changed in the steps editor (t-6175), so desk runs the text the window wrote
+//   back; a row dragged above the branch first is refused there and changes nothing.
 // - Task 1: the flow gives it to D; D reports it; the check passes in D's folder; the flow makes a review task and gives it to R, never
 //   to D; R reports it; the owner accepts task 1 in the window; the leader is told.
 // - Task 2: `pass` is gone; the flow gives it to D, D reports it, the check fails: its card says the flow is paused, went back once,
@@ -172,13 +173,31 @@ try {
   await setup.waitFor();
   const choices = await setup.locator('[data-flow-machine]').evaluateAll((m) => m.map((x) => x.dataset.flowMachine));
   check(choices.includes('give_and_check'), `Set up a flow shows desk's own choice, give and check (${choices})`);
-  // The template, its check changed as text: the owner signs exactly what is shown.
+  // The template, its check changed in the steps editor (t-6175): the owner signs the text the editor wrote back, which is what is shown.
   await setup.locator('[data-flow-edit-text]').first().click();
   const text = setup.locator('[data-flow-text]');
   await text.waitFor();
   const template = await text.inputValue();
   check(template.includes('name = "lead-dev-review"') && template.includes('argv = ["cargo", "test"]'), 'the dialog starts from the template');
-  await text.fill(template.replace('argv = ["cargo", "test"]', CHECK));
+  await setup.locator('[data-flow-edit-text]').first().click();
+  // A drag that would change what the flow does is refused: give-reviewer (row 6) above the branch.
+  const grip = await setup.locator('[data-flow-edit-grip="5"]').boundingBox();
+  const branchRow = await setup.locator('[data-flow-step="tests-passed"]').boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, branchRow.y + 4, { steps: 8 });
+  await page.mouse.up();
+  const dragRefused = await setup.locator('[data-flow-edit-refused]').getAttribute('data-flow-edit-refused').catch(() => null);
+  const after = await setup.locator('[data-flow-steps] [data-flow-step]').evaluateAll((l) => l.map((x) => x.dataset.flowStep));
+  check(dragRefused === 'edge' && after[5] === 'give-reviewer', `dragging a step above the branch is refused and moves nothing (${dragRefused}; ${after.join(' ')})`);
+  // The check's command, typed in its step's details.
+  await setup.locator('[data-flow-edit-step="3"]').click();
+  const command = setup.locator('[data-flow-edit-field="argv"]');
+  await command.fill('git ls-files --error-unmatch pass');
+  await command.press('Enter');
+  await setup.locator('[data-flow-edit-text]').first().click();
+  const written = await text.inputValue();
+  check(written.includes(CHECK) && !(await setup.locator('[data-flow-refused]').count()), `the editor writes the check back into the text (${flat(written.split('\n').find((l) => l.startsWith('argv')))})`);
   await until(async () => !(await setup.locator('[data-flow-refused]').count()) && !(await setup.locator('[data-flow-start]').isDisabled()), 15000);
   const reason = await setup.locator('[data-flow-setup-reason]').innerText().catch(() => '');
   check(!(await setup.locator('[data-flow-start]').isDisabled()), `Start flow is offered with every part running (${flat(reason) || 'no reason shown'})`);

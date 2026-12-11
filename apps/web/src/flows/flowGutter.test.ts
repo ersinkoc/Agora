@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Flow } from './flow';
 import { connect, setEdge, type Edited } from './flowEdit';
-import { arcPath, arcsOf, arrowPath } from './flowGutter';
+import { arcPath, arcsOf, arrowPath, rowAt, slotAt } from './flowGutter';
 import { readFlow } from './flowRead';
 import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
 
@@ -43,5 +43,19 @@ describe('flowGutter (t-6175)', () => {
     expect(arcPath(30, 23, 50, 50)).toBe('M 30 45 Q 23 45 23 50 L 23 50 Q 23 55 30 55');
     expect(arrowPath(30, 20, true)).toBe('M 30 20 L 26 17 L 26 23 Z');
     expect(arrowPath(200, 20, false)).toBe('M 200 20 L 204 17 L 204 23 Z');
+  });
+
+  it('lands a dragged row before the first other row below the pointer, and finds the row under it', () => {
+    const mids = [20, 60, 100, 140];
+    expect(slotAt(mids, 1, 0)).toBe(0);
+    expect(slotAt(mids, 1, 50)).toBe(1); // its own place
+    expect(slotAt(mids, 1, 110)).toBe(2); // past row 2: after it
+    expect(slotAt(mids, 1, 500)).toBe(3); // the end
+    expect(slotAt(mids, 3, 30)).toBe(1);
+    const rows = [[0, 40], [40, 80], [80, 120]] as const;
+    expect(rowAt(rows, 45)).toBe(1);
+    expect(rowAt(rows, -5)).toBe(0);
+    expect(rowAt(rows, 999)).toBe(2);
+    expect(rowAt([], 10)).toBeUndefined();
   });
 });

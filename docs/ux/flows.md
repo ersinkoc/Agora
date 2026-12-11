@@ -112,7 +112,11 @@ and reads it again, as the machine will.
   - a Wait's time limit comes with its **If the time runs out** way, and goes with it;
   - **Move up**, **Move down**, **Add a step after** (a check comes with its branch), and **Remove** (what led to the step goes where
     it went).
-- **The keyboard:** Alt+↑ / Alt+↓ on a chosen step's row moves it, and every way has its choice, so nothing needs a pointer.
+- **Dragging:** a row's grip (at its start) drags the step to another place: the row fades and a line shows where it would land. Each
+  way's dot, before its **Goes to** choice, drags onto the step it should go to, which is outlined. A drop is the same change as the
+  buttons and choices, refused the same way.
+- **The keyboard:** Alt+↑ / Alt+↓ on a chosen step's row moves it, and every way has its choice, so nothing needs a pointer (the grip
+  and the dots are for a pointer only).
 - **A change the reading refuses** snaps back: the text stays as it was, and one line under the list says why, in the words Edit as
   text uses ("Not changed: Step `tests`: …"). A move that would turn a way between forward and back is refused: the order never
   changes what a flow does.

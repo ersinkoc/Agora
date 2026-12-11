@@ -73,3 +73,19 @@ export function arrowPath(x: number, y: number, fromLeft: boolean): string {
   const d = fromLeft ? -4 : 4;
   return `M ${x} ${y} L ${x + d} ${y - 3} L ${x + d} ${y + 3} Z`;
 }
+
+/** Where a row dragged from `from` lands, as `moveStep`'s `to`: before the first other row whose middle is below `y`. `mids` are every
+ *  row's middle, in order, in the same coordinates as `y`. */
+export function slotAt(mids: readonly number[], from: number, y: number): number {
+  let to = 0;
+  mids.forEach((m, i) => { if (i !== from && m < y) to++; });
+  return to;
+}
+
+/** The row under `y` (each row's `[top, bottom)`), or the nearest one. */
+export function rowAt(rows: readonly (readonly [number, number])[], y: number): number | undefined {
+  if (rows.length === 0) return undefined;
+  const i = rows.findIndex(([top, bottom]) => y >= top && y < bottom);
+  if (i >= 0) return i;
+  return y < rows[0]![0] ? 0 : rows.length - 1;
+}

@@ -3,14 +3,14 @@
 // "Goes to" choice, a loop's cap, note and way out beside it. Each change goes through flowEdit.ts, so it is written back as the TOML the
 // owner signs and read again as the node reads it; one the reading refuses snaps back with the reading's own words. Alt+↑/↓ moves the
 // chosen step, so nothing needs a pointer. A text with comments (#) asks first: a change rewrites it in the one canonical form.
-import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Button } from '../components/kit';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { Menu } from '../layout/Menu';
 import { commandLine, isBackEdge, loopMax, slotWord, stepSentence, type Flow, type FlowBinding, type FlowEdge, type FlowStep, type FlowStepKind } from './flow';
 import { connect, edgeAt, edgeKeysOf, insert, moveStep, remove, setEdge, setStep, type EdgeKey, type EdgePath, type Edited, type NewStep } from './flowEdit';
-import { arcPath, arcsOf, arrowPath, LANES } from './flowGutter';
+import { arcPath, arcsOf, arrowPath, LANES, rowAt, slotAt } from './flowGutter';
 import { MAX_LOOP, type FlowError } from './flowRead';
 import { STEP_ICON } from './FlowSteps';
 import { refusalLine } from './SetupFlow';
@@ -116,6 +116,42 @@ export function FlowEditor({ flow, text, bindings, disabled, onChange }: {
   // The rows' middles, for the gutters.
   const list = useRef<HTMLOListElement>(null);
   const heads = useRef(new Map<number, HTMLElement>());
+  const rows = useRef(new Map<number, HTMLElement>());
+
+  // Dragging (t-6175 S3b): a row by its grip to another place, or a way's end (its dot in the details) onto the step it should go to.
+  // The keyboard and the selects do the same, so the grip and the dots are pointer-only (aria-hidden).
+  const [drag, setDrag] = useState<{ row: number; to: number } | { end: EdgePath; over: number }>();
+  const rects = (): (readonly [number, number])[] => flow.steps.map((_, i) => {
+    const r = rows.current.get(i)?.getBoundingClientRect();
+    return r ? [r.top, r.bottom] as const : [0, 0] as const;
+  });
+  const dragging = (onMove: (y: number) => void, onDrop: () => void) => ({
+    onPointerDown: (e: ReactPointerEvent) => {
+      if (locked || e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+      onMove(e.clientY);
+    },
+    onPointerMove: (e: ReactPointerEvent) => { if ((e.currentTarget as Element).hasPointerCapture?.(e.pointerId) ?? drag) onMove(e.clientY); },
+    onPointerUp: (e: ReactPointerEvent) => { (e.currentTarget as Element).releasePointerCapture?.(e.pointerId); onDrop(); },
+    onPointerCancel: () => setDrag(undefined),
+    onClick: (e: ReactMouseEvent) => e.stopPropagation(),
+  });
+  const rowGrip = (i: number) => dragging(
+    (y) => setDrag({ row: i, to: slotAt(rects().map(([a, b]) => (a + b) / 2), i, y) }),
+    () => { setDrag(undefined); if (drag && 'row' in drag && drag.to !== drag.row) move(drag.row, drag.to); },
+  );
+  const wayEnd = (path: EdgePath) => dragging(
+    (y) => setDrag({ end: path, over: rowAt(rects(), y) ?? 0 }),
+    () => {
+      setDrag(undefined);
+      if (drag && 'end' in drag && chosen !== undefined && edgeAt(flow.steps[chosen]!, drag.end)?.to !== drag.over) apply(connect(flow, chosen, drag.end, drag.over));
+    },
+  );
+  // Where a dragged row would land: a line before the row it goes before, or after the last.
+  const others = drag && 'row' in drag ? flow.steps.map((_, i) => i).filter((i) => i !== drag.row) : [];
+  const dropBefore = drag && 'row' in drag && drag.to !== drag.row ? others[drag.to] : undefined;
+  const dropAfter = drag && 'row' in drag && drag.to !== drag.row && drag.to === others.length ? others.at(-1) : undefined;
   const [ys, setYs] = useState<number[]>([]);
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
@@ -173,7 +209,11 @@ export function FlowEditor({ flow, text, bindings, disabled, onChange }: {
             const s = stepSentence(flow, i, bindings);
             const open = chosen === i;
             return (
-              <li key={step.id} className={`flow-step flow-edit__row${open ? ' is-chosen' : ''}`} data-flow-step={step.id}>
+              <li key={step.id} data-flow-step={step.id} ref={(el) => { if (el) rows.current.set(i, el); else rows.current.delete(i); }}
+                className={`flow-step flow-edit__row${open ? ' is-chosen' : ''}${drag && 'row' in drag && drag.row === i ? ' is-dragged' : ''}${dropBefore === i ? ' is-drop-before' : ''}${dropAfter === i ? ' is-drop-after' : ''}${drag && 'end' in drag && drag.over === i ? ' is-drop-target' : ''}`}>
+                <span aria-hidden className="flow-edit__grip" data-flow-edit-grip={i} title={t('flow-edit-drag')} {...rowGrip(i)}>
+                  <Icon name="grip" className="size-3.5" />
+                </span>
                 <button type="button" className="flow-edit__head" aria-expanded={open} data-flow-edit-step={i}
                   ref={(el) => { if (el) heads.current.set(i, el); else heads.current.delete(i); }}
                   onClick={() => setChosen(open ? undefined : i)} onKeyDown={(e) => rowKey(e, i)}>
@@ -192,7 +232,7 @@ export function FlowEditor({ flow, text, bindings, disabled, onChange }: {
                   </span>
                   <Icon name="chevronDown" className={`size-3.5 flex-none text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
                 </button>
-                {open && <StepDetails flow={flow} index={i} bindings={bindings} locked={locked} apply={apply} move={move} refused={refused} />}
+                {open && <StepDetails flow={flow} index={i} bindings={bindings} locked={locked} apply={apply} move={move} refused={refused} wayEnd={wayEnd} />}
               </li>
             );
           })}
@@ -210,9 +250,12 @@ function Refused({ error }: { error: FlowError }) {
   </p>;
 }
 
-function StepDetails({ flow, index, bindings, locked, apply, move, refused }: {
+/** The pointer handlers that drag a way's end onto a step. */
+type WayEnd = (path: EdgePath) => Record<string, unknown>;
+
+function StepDetails({ flow, index, bindings, locked, apply, move, refused, wayEnd }: {
   flow: Flow; index: number; bindings?: readonly FlowBinding[]; locked: boolean;
-  apply: (e: Edited, choose?: number) => void; move: (from: number, to: number) => void; refused?: FlowError;
+  apply: (e: Edited, choose?: number) => void; move: (from: number, to: number) => void; refused?: FlowError; wayEnd: WayEnd;
 }) {
   const step = flow.steps[index]!;
   const set = (patch: Record<string, unknown>) => apply(setStep(flow, index, patch as Partial<FlowStep>));
@@ -230,7 +273,7 @@ function StepDetails({ flow, index, bindings, locked, apply, move, refused }: {
     <div className="flow-edit__details" data-flow-edit-details={step.id}>
       <div className="flow-edit__fields empty:hidden"><StepFields flow={flow} step={step} bindings={bindings} locked={locked} set={set}
         refuse={(key) => apply({ ok: false, error: { code: 'invalid', at: step.id, key } })} /></div>
-      {ways.map((path) => <Way key={path} flow={flow} index={index} path={path} locked={locked} apply={apply} />)}
+      {ways.map((path) => <Way key={path} flow={flow} index={index} path={path} locked={locked} apply={apply} end={wayEnd(path)} />)}
       {refused && <Refused error={refused} />}
       <div className="flow-edit__actions">
         <Button size="sm" variant="ghost" disabled={locked || index === 0} data-flow-edit-up="" onClick={() => move(index, index - 1)}>
@@ -344,7 +387,9 @@ function withSeconds(flow: Flow, index: number, seconds: number | undefined): Fl
 const NEW_WAIT_SECONDS = 600;
 
 /** One way of a step: where it goes, and for a loop its cap, note and way out. */
-function Way({ flow, index, path, locked, apply }: { flow: Flow; index: number; path: EdgePath; locked: boolean; apply: (e: Edited) => void }) {
+function Way({ flow, index, path, locked, apply, end }: {
+  flow: Flow; index: number; path: EdgePath; locked: boolean; apply: (e: Edited) => void; end: Record<string, unknown>;
+}) {
   const step = flow.steps[index]!;
   const edge: FlowEdge | undefined = edgeAt(step, path);
   const exhausted = path.endsWith('.exhausted');
@@ -359,7 +404,9 @@ function Way({ flow, index, path, locked, apply }: { flow: Flow; index: number; 
   return (
     <div className={`flow-edit__way${exhausted ? ' flow-edit__way--out' : ''}`} data-flow-edit-way={path}>
       <Field label={wayLabel(step, path)}>{(id) => (
-        <select id={id} value={edge ? String(edge.to) : ''} disabled={locked} data-flow-edit-goes="" className={FIELD_CLASS}
+        <span className="flex min-w-0 items-center gap-1.5">
+        <span aria-hidden className="flow-edit__end" data-flow-edit-end={path} title={t('flow-edit-drag-end')} {...end} />
+        <select id={id} value={edge ? String(edge.to) : ''} disabled={locked} data-flow-edit-goes="" className={`${FIELD_CLASS} flex-1`}
           onChange={(e) => {
             const to = e.target.value === '' ? undefined : Number(e.target.value);
             // A wait's time limit comes and goes with its way.
@@ -369,6 +416,7 @@ function Way({ flow, index, path, locked, apply }: { flow: Flow; index: number; 
           {optional && <option value="">{none}</option>}
           {flow.steps.map((_, i) => <option key={i} value={i}>{name(i)}</option>)}
         </select>
+        </span>
       )}</Field>
       {path === 'timeout' && step.kind === 'wait' && step.seconds !== undefined && (
         <TextField label={t('flow-edit-seconds')} value={String(step.seconds)} locked={locked} data="seconds"

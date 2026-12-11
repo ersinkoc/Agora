@@ -5344,6 +5344,8 @@ flow-edit-times = { $count ->
 }
 flow-edit-note = Note
 flow-edit-tail = Add the check’s output
+flow-edit-drag = Drag to move this step
+flow-edit-drag-end = Drag onto the step this way goes to
 
 # Changes file summaries and line counts (t-5960).
 changes-show-files = Show files

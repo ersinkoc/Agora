@@ -203,6 +203,54 @@ describe('the flow editor (t-6175)', () => {
   });
 });
 
+describe('dragging (t-6175 S3b)', () => {
+  // jsdom lays nothing out: each row is 40 px tall, one under the other.
+  const layOut = () => qa('[data-flow-step]').forEach((li, i) => {
+    li.getBoundingClientRect = () => ({ top: i * 40, bottom: i * 40 + 40, height: 40, left: 0, right: 300, width: 300, x: 0, y: i * 40, toJSON: () => ({}) });
+  });
+  const pointer = (el: Element | null, type: string, clientY: number) => act(() => {
+    el!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientY }));
+  });
+
+  it('drops a row by its grip where the line shows, and refuses a drop that changes what the flow does', () => {
+    mount(FORK);
+    layOut();
+    // `yes` (row 3) below `no` (row 4): the line shows after `no`, and the drop moves it.
+    const grip = q('[data-flow-edit-grip="3"]');
+    pointer(grip, 'pointerdown', 140);
+    pointer(grip, 'pointermove', 185);
+    expect(q('[data-flow-step="yes"]')!.classList.contains('is-dragged')).toBe(true);
+    expect(q('[data-flow-step="end"]')!.classList.contains('is-drop-before')).toBe(true);
+    pointer(grip, 'pointerup', 185);
+    expect(order()).toEqual(['take', 'c', 'b', 'no', 'yes', 'end']);
+    expect(document.querySelector('.is-dragged, .is-drop-before, .is-drop-after')).toBeNull();
+    // `end` above the branch would turn the ways that lead to it into loops.
+    layOut();
+    const end = q('[data-flow-edit-grip="5"]');
+    pointer(end, 'pointerdown', 220);
+    pointer(end, 'pointermove', 10);
+    expect(q('[data-flow-step="take"]')!.classList.contains('is-drop-before')).toBe(true);
+    pointer(end, 'pointerup', 10);
+    expect(order()).toEqual(['take', 'c', 'b', 'no', 'yes', 'end']);
+    expect(q('[data-flow-edit-refused]')!.dataset.flowEditRefused).toBe('edge');
+  });
+
+  it('points a way at the step its end is dropped on', () => {
+    mount();
+    click(q('[data-flow-edit-step="2"]'));
+    layOut();
+    // The wait's given-back way, dragged onto step 2 (Give it to Developer): a loop, drawn with its cap.
+    const end = q('[data-flow-edit-end="given_back"]');
+    pointer(end, 'pointerdown', 100);
+    pointer(end, 'pointermove', 55);
+    expect(q('[data-flow-step="give-developer"]')!.classList.contains('is-drop-target')).toBe(true);
+    pointer(end, 'pointerup', 55);
+    expect(latest).toContain('for = "reported"\nnext = "tests"\ngiven_back = "give-developer"');
+    expect(qa('[data-flow-arc]').map((g) => g.dataset.flowArc)).toContain('2:given_back:1');
+    expect(q('.is-drop-target')).toBeNull();
+  });
+});
+
 describe('the editor’s small readings', () => {
   it('finds a comment only outside strings', () => {
     expect(hasComment(LEAD_DEV_REVIEW_TOML)).toBe(false);

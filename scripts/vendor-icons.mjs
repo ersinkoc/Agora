@@ -16,6 +16,8 @@ const MAP = {
   palette: 'palette', phone: 'smartphone', clock: 'clock', puzzle: 'puzzle',
   // t-6005: a flow's steps (ADR-0169).
   flow: 'workflow', take: 'arrow-down-to-line', person: 'user-round', wentBack: 'undo-2', stopCircle: 'circle-stop', split: 'split',
+  // t-6175: the flow editor's handle for dragging a step.
+  grip: 'grip-vertical',
 };
 
 const pkg = process.argv[2];
