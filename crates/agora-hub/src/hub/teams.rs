@@ -17,7 +17,8 @@
 //! `team.leader_give.v1` and has an agent or a checkout of the project in the hub's view (`CommandRequest.team_statement`): at its
 //! Welcome, after each stored change, when a board is loaded or joined, and when such a machine starts an agent or finds a checkout of
 //! the project. The machine keeps it with the versions it saw (C2) and checks the grant itself; its answer changes nothing here (a
-//! machine of an older version answers a missing capability). A board the hub has only stored is not stated until it is loaded.
+//! machine of an older version answers a missing capability), but one that refuses it for keeping a newer version is said in the log
+//! and the audit trail ([`StatementAnswers`]). A board the hub has only stored is not stated until it is loaded.
 
 use agora_core::team::{
     AgentIdentity, LeaderGrant, Role, TeamApplied, TeamChange, TeamError, TeamState,
@@ -133,6 +134,84 @@ fn grant_expired(team: &mut TeamState, now_ms: u64) -> Option<TeamApplied> {
     let expected = team.version();
     team.apply(expected, &TeamChange::GrantEnd).ok()
 }
+
+/// t-2128 S7b: how many machines' answers to team statements the hub waits for at once, and how long for each.
+const MAX_WAITING_ANSWERS: usize = 256;
+const STATEMENT_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// t-2128 S7b: the machines' answers to the hub's team statements: how many it waits for, and per (project, machine) the refusal it
+/// said last, `(kept, stated)`, so a statement restated at every Welcome is said once; a statement the machine takes clears it.
+#[derive(Default)]
+pub(crate) struct StatementAnswers {
+    pub(super) waiting: std::sync::atomic::AtomicUsize,
+    said: Mutex<std::collections::HashMap<(String, String), (u64, u64)>>,
+}
+
+impl StatementAnswers {
+    /// `node`'s answer to the statement of `project` at `stated`: a refusal for its version is said once per pair, in the log and as
+    /// an audit row (`TeamStatement`, outcome `team.grant_refused`, the machine and the project); a statement taken clears it. Any
+    /// other answer (an older machine's missing capability, a project it does not keep) changes nothing.
+    pub(crate) fn answered(
+        &self,
+        store: &crate::store::SqliteStore,
+        node: &str,
+        project: &str,
+        stated: u64,
+        response: &v1::CommandResponse,
+        now_ms: u64,
+    ) {
+        let key = (project.to_string(), node.to_string());
+        let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
+        let err = match &response.result {
+            Some(v1::command_response::Result::Ok(_)) => {
+                said.remove(&key);
+                return;
+            }
+            Some(v1::command_response::Result::Err(err)) => err,
+            None => return,
+        };
+        let param = |name: &str| match err.params.get(name).and_then(|p| p.value.as_ref()) {
+            Some(v1::param_value::Value::Str(s)) => s.parse::<u64>().ok(),
+            Some(v1::param_value::Value::Int(n)) => u64::try_from(*n).ok(),
+            None => None,
+        };
+        let version = err.params.get("reason").and_then(|p| p.value.as_ref())
+            == Some(&v1::param_value::Value::Str("version".into()));
+        if err.code != ErrorCode::TeamGrantRefused.as_str() || !version {
+            return;
+        }
+        // A machine of an earlier build says no numbers: its kept version is unknown (0).
+        let pair = (
+            param("kept_version").unwrap_or(0),
+            param("team_version").unwrap_or(stated),
+        );
+        if said.get(&key) == Some(&pair) {
+            return;
+        }
+        if said.len() >= MAX_SAID_REFUSALS && !said.contains_key(&key) {
+            return;
+        }
+        said.insert(key, pair);
+        drop(said);
+        crate::log_line!(
+            "hub: machine {node} keeps team version {} of project {project}, newer than the hub's {}; it refuses the hub's team \
+             until the hub's changes pass it or its owner runs `team reset-kept` there",
+            pair.0,
+            pair.1
+        );
+        let _ = crate::audit::Audit::new(store).record_target(
+            "",
+            now_ms,
+            crate::ca::RESERVED_HUB_ID,
+            "TeamStatement",
+            ErrorCode::TeamGrantRefused.as_str(),
+            &crate::audit::Target::of_agent(node, "", project),
+        );
+    }
+}
+
+/// t-2128 S7b: the most (project, machine) refusals the hub remembers having said.
+const MAX_SAID_REFUSALS: usize = 4096;
 
 impl Hub {
     /// `req`'s answer when it is a team command for a project this hub's shared board writes (one loaded, or stored), `None`
@@ -398,8 +477,49 @@ impl Hub {
                 command: Some(C::TeamStatement(statement.clone())),
                 ..Default::default()
             };
-            let _ = self.router().send(node, request);
+            if let Ok(answer) = self.router().send(node, request) {
+                self.await_statement_answer(node, project, statement.team_version, answer);
+            }
         }
+    }
+
+    /// t-2128 S7b: waits, off every lock and the router, for `node`'s answer to the statement of `project` at `stated`, so a machine
+    /// that refuses it for keeping a newer team version is said in the log and the audit trail once (the hub lost versions: an older
+    /// store, a takeover that lost the last changes). At most [`MAX_WAITING_ANSWERS`] wait at once, each at most
+    /// [`STATEMENT_ANSWER_WAIT`]; past that, or with no runtime (a test), the answer is left unread as before. The machine stays
+    /// fail-closed: nothing here changes what it keeps.
+    pub(super) fn await_statement_answer(
+        &self,
+        node: &str,
+        project: &str,
+        stated: u64,
+        answer: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
+    ) {
+        use std::sync::atomic::Ordering;
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let answers = Arc::clone(&self.statement_answers);
+        if answers.waiting.fetch_add(1, Ordering::AcqRel) >= MAX_WAITING_ANSWERS {
+            answers.waiting.fetch_sub(1, Ordering::AcqRel);
+            return;
+        }
+        let store = Arc::clone(&self.store);
+        let (node, project) = (node.to_string(), project.to_string());
+        runtime.spawn(async move {
+            let got = tokio::time::timeout(STATEMENT_ANSWER_WAIT, answer).await;
+            answers.waiting.fetch_sub(1, Ordering::AcqRel);
+            if let Ok(Ok(response)) = got {
+                answers.answered(
+                    &store,
+                    &node,
+                    &project,
+                    stated,
+                    &response,
+                    crate::server::now_ms(),
+                );
+            }
+        });
     }
 
     /// t-2128 S7b: at `node`'s Welcome, the statement of each loaded shared board's team it keeps.

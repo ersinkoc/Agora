@@ -3695,14 +3695,17 @@ make it the only thing that gives a leader anything.
 - **The machines keep the hub's statement** (t-2128 S7b): the hub sends `CommandRequest.team_statement`, a full `TeamChanged` of a
   shared project's team (no writer, the grant in force), to every node that agreed `team.leader_give.v1` and has an agent or a checkout
   of the project in the hub's view: at its Welcome, after each stored change (a role, a grant, its end at expiry, a sweep), when the
-  board is joined or loaded, and to a node that announces its first agent or checkout there. It waits for no answer. A board the hub
+  board is joined or loaded, and to a node that announces its first agent or checkout there. Nothing waits on its answer: the hub reads
+  it off the router (at most 256 at once, 60 s each), and a refusal for its version is said once per pair of versions in the hub's
+  log and as an audit row (`TeamStatement`, outcome `team.grant_refused`, the node and the project); a statement the node takes clears
+  it. A board the hub
   stored but has not loaded, and a team at version 0, are not stated. A node takes one only for a project of its own whose team its own
   board does not write (`protocol.invalid_message` `field` `project_id` otherwise; `full`, `local_board_node_id`, `team_version`,
   `removed`, `upserted` for a statement that is not full, names a writer, is at version 0, removes members, or names members that do
   not hold). It is the hub's word, so the node takes it only on the hub link: its local control socket answers
   `protocol.capability_missing` `team.statement.local`, as for `MeshPost`.
   It keeps per project, in `hub-teams.json` in its data folder and on disk before it answers `empty`, the highest team version it took
-  (a lower one is `team.grant_refused` `reason` `version`), the newest grant version it saw, the last version it saw no grant in force,
+  (a lower one is `team.grant_refused` `reason` `version`, with `kept_version` and `team_version`, said once in its log), the newest grant version it saw, the last version it saw no grant in force,
   and the grant in force as the owner's signed bytes. A grant is kept only when its project is the statement's, its shape holds, it
   names the statement's leader bound to its run, its version is at most the statement's, at least the newest grant version and above
   the last end, the same bytes as a grant kept at that version, and one of the owner's devices this machine trusts vouches for it

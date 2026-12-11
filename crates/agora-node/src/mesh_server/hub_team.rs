@@ -69,6 +69,9 @@ pub(crate) struct HubTeams {
     /// This node's projects (folded ids): a statement of any other project is refused.
     ours: BTreeSet<String>,
     projects: Mutex<Option<BTreeMap<String, Kept>>>,
+    /// The last refusal for a lower version said in the log, per project: `(kept, stated)`, so a hub that restates the same
+    /// statement at every Welcome is said once (t-2128 S7b).
+    said: Mutex<BTreeMap<String, (u64, u64)>>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -176,6 +179,7 @@ impl HubTeams {
                 .map(|p| agora_core::fold_project_id(p).into_owned())
                 .collect(),
             projects: Mutex::new(projects),
+            said: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -275,10 +279,35 @@ impl HubTeams {
         }
         let before = projects.get(&project).cloned().unwrap_or_default();
         if change.team_version < before.team_version {
+            // Fail-closed (t-2128 S7b): the hub lost versions (an older store, a takeover that lost the last changes). The refusal
+            // says both numbers so the hub can say it, and the log says it once per pair; the owner resets the kept numbers on this
+            // machine (`agora team reset-kept`) or the hub's next changes move past them.
+            let pair = (before.team_version, change.team_version);
+            let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
+            if said.get(&project) != Some(&pair) {
+                crate::log_line!(
+                    "hub-teams: project {project}: the hub stated team version {} below the kept {}; refused",
+                    change.team_version,
+                    before.team_version
+                );
+                said.insert(project.clone(), pair);
+            }
             return Err(Error::new(ErrorCode::TeamGrantRefused)
                 .with("project_id", project.as_str())
-                .with("reason", "version"));
+                .with("reason", "version")
+                .with(
+                    "kept_version",
+                    i64::try_from(before.team_version).unwrap_or(i64::MAX),
+                )
+                .with(
+                    "team_version",
+                    i64::try_from(change.team_version).unwrap_or(i64::MAX),
+                ));
         }
+        self.said
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&project);
         let leader = members
             .iter()
             .find(|(_, m)| m.role == agora_core::team::Role::Leader)
@@ -527,6 +556,19 @@ mod tests {
         assert_eq!(numbers(&again), (2, 2, 0, Some(2)), "kept across a restart");
         let e = again.take(&statement(1, None), NOW).unwrap_err();
         assert_eq!(e.code, ErrorCode::TeamGrantRefused);
+        // t-2128 S7b: the refusal says both versions, so the hub can say them.
+        use agora_protocol::error::ParamValue;
+        assert_eq!(
+            e.params.get("reason"),
+            Some(&ParamValue::Str("version".into()))
+        );
+        assert_eq!(e.params.get("kept_version"), Some(&ParamValue::Int(2)));
+        assert_eq!(e.params.get("team_version"), Some(&ParamValue::Int(1)));
+        assert_eq!(
+            numbers(&again),
+            (2, 2, 0, Some(2)),
+            "a refusal keeps every number"
+        );
         // Ended at 3: the old grant is not taken at any later version, a new one is.
         again.take(&statement(3, None), NOW).unwrap();
         assert_eq!(numbers(&again), (3, 2, 3, None));

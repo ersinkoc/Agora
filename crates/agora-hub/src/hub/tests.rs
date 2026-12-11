@@ -1083,6 +1083,102 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-2128 S7b: a machine that refuses the hub's team statement for keeping a newer version is said once per pair of versions, in the
+    /// audit trail (and the log), off the router; a statement it takes clears it, so the same refusal later is said again. Any other
+    /// answer, or none within the wait, says nothing.
+    #[test]
+    fn a_machines_refusal_of_an_older_team_is_said_once_and_cleared_when_it_takes_one() {
+        use agora_protocol::v1 as v;
+        let dir = std::env::temp_dir().join(format!("hub-team-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        let param = |s: &str| v::ParamValue {
+            value: Some(v::param_value::Value::Str(s.into())),
+        };
+        let int = |n: i64| v::ParamValue {
+            value: Some(v::param_value::Value::Int(n)),
+        };
+        let refused = |kept: i64, stated: i64| v::CommandResponse {
+            result: Some(v::command_response::Result::Err(v::ErrorInfo {
+                code: "team.grant_refused".into(),
+                params: [
+                    ("project_id".to_string(), param("p")),
+                    ("reason".to_string(), param("version")),
+                    ("kept_version".to_string(), int(kept)),
+                    ("team_version".to_string(), int(stated)),
+                ]
+                .into(),
+            })),
+            ..Default::default()
+        };
+        let taken = v::CommandResponse {
+            result: Some(v::command_response::Result::Ok(v::CommandOk::default())),
+            ..Default::default()
+        };
+        let other = v::CommandResponse {
+            result: Some(v::command_response::Result::Err(v::ErrorInfo {
+                code: "protocol.capability_missing".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let rows = || {
+            crate::audit::Audit::new(hub.store())
+                .list(0, None, 100)
+                .unwrap()
+                .into_iter()
+                .filter(|e| e.action == "TeamStatement")
+                .map(|e| (e.node, e.project_id, e.outcome))
+                .collect::<Vec<_>>()
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // Each answer through the hub's own wait, as `carry_team_statement` hands it on.
+        let answer = |node: &str, stated: u64, response: Option<v::CommandResponse>| {
+            runtime.block_on(async {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                hub.await_statement_answer(node, "p", stated, rx);
+                match response {
+                    Some(r) => tx.send(r).unwrap(),
+                    None => drop(tx),
+                }
+                for _ in 0..50 {
+                    tokio::task::yield_now().await;
+                }
+            });
+        };
+        let said = vec![(
+            "n2".to_string(),
+            "p".to_string(),
+            "team.grant_refused".to_string(),
+        )];
+        answer("n2", 3, Some(refused(5, 3)));
+        assert_eq!(rows(), said);
+        // The same refusal at the next Welcome: not said again; another machine's is its own.
+        answer("n2", 3, Some(refused(5, 3)));
+        assert_eq!(rows(), said);
+        answer("n3", 3, Some(other.clone()));
+        answer("n3", 3, None);
+        assert_eq!(rows(), said, "another answer, or none, says nothing");
+        // A newer statement still below the kept one is a new pair; one the machine takes clears it.
+        answer("n2", 4, Some(refused(5, 4)));
+        assert_eq!(rows().len(), 2);
+        answer("n2", 6, Some(taken));
+        answer("n2", 4, Some(refused(5, 4)));
+        assert_eq!(rows().len(), 3, "said again after the machine took one");
+        // Nothing waits any more.
+        assert_eq!(
+            hub.statement_answers
+                .waiting
+                .load(std::sync::atomic::Ordering::Acquire),
+            0
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// t-2128 S7b: the hub states a shared project's team, whole and with the grant in force, to each machine that agreed
     /// `team.leader_give.v1` and has an agent or a checkout of the project: after each stored change, at its Welcome, and when a machine
     /// finds its first checkout of the project. A machine without the capability, or without the project, gets none.

@@ -326,6 +326,8 @@ pub struct Hub {
     dispatch_refs: Arc<crate::dispatch_ref::DispatchRefs>,
     /// ADR-0155 slice 2 (t-2128 S7c): the leaders' gives on shared projects counted against the writer's rates (memory only).
     leader_gives: Mutex<task_give::GiveRates>,
+    /// t-2128 S7b: the machines' answers to the hub's team statements it waits for, and the refusals it said.
+    statement_answers: Arc<teams::StatementAnswers>,
     /// ADR-0130 Amendment B: a counter per person, raised when their own notices change; each of their windows compares it with the one
     /// it last saw and tells its window to read them again (`PersonalNoticesChanged`, never in the log).
     personal_hints: Mutex<std::collections::HashMap<String, u64>>,
@@ -624,6 +626,7 @@ impl Hub {
             dispatches: crate::dispatch::DispatchRates::default(),
             dispatch_refs: Arc::default(),
             leader_gives: Mutex::default(),
+            statement_answers: Arc::default(),
             personal_hints: Mutex::new(std::collections::HashMap::new()),
             clone_watch: crate::clone_watch::CloneWatch::default(),
             starters: Mutex::new(std::collections::VecDeque::new()),
