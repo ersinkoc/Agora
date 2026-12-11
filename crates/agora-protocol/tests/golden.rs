@@ -95,6 +95,22 @@ fn to_json(msg: &DynamicMessage) -> String {
     s
 }
 
+/// The fixture's JSON with every number in its proto3 JSON string form (allowed for every numeric type). In a workspace build agora-hub
+/// turns on serde_json's `arbitrary_precision`, which hands a number to a `double` field as a map (as replica.rs, 27300f819); a string
+/// reads the same either way, and the fixture itself stays as published.
+fn numbers_as_strings(json: &str) -> String {
+    fn walk(v: serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        match v {
+            Value::Number(n) => Value::String(n.to_string()),
+            Value::Array(a) => Value::Array(a.into_iter().map(walk).collect()),
+            Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, walk(v))).collect()),
+            other => other,
+        }
+    }
+    walk(serde_json::from_str(json).expect("json")).to_string()
+}
+
 #[test]
 fn every_message_has_binary_and_json_fixtures_that_round_trip() {
     let pool = pool();
@@ -132,7 +148,8 @@ fn every_message_has_binary_and_json_fixtures_that_round_trip() {
             "{name}: JSON of the binary fixture differs from the JSON fixture"
         );
 
-        let mut de = serde_json::Deserializer::from_str(&json);
+        let parsed = numbers_as_strings(&json);
+        let mut de = serde_json::Deserializer::from_str(&parsed);
         let from_json = DynamicMessage::deserialize(desc.clone(), &mut de).expect("parse json");
         assert_eq!(
             from_json.encode_to_vec(),
