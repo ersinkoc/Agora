@@ -96,3 +96,14 @@ take over, and omitted Let agents start agents. The action stayed absent after a
 Both the node and hub advertise `agent.start_grant.v1` for their link. The allow-list in `crates/agora-hub/src/projection.rs` omits
 it from `NodeCapabilitiesChanged` and the machine snapshot. The window's `startGrantOffered` check therefore hides the menu entry.
 This prevents the owner from starting the grant procedure in the embedded window. The fix landed on `main` in `de302a51d` (`t-6280`).
+
+### Recheck on the 0.3.68 release candidate
+
+The debug build at `486a01ce0` embedded the web bundle from that commit. Its SHA-256 was
+`43740c95e348ec88348903e11c86372b8b94bec3bc451a5c0648f25792e8b34e`. The version string was still 0.3.67 at this
+pre-release commit.
+
+The receiving node's More menu offered “Let agents start agents…” as soon as the node was online and after a reload. The owner
+signed a grant for the fixture project and Shell kind on that node. A fake requester on the first node started one fake Shell
+on the second. Its machine card and agent list showed the new Shell. The owner ended the grant in the window, and the fixture
+was then stopped.
