@@ -224,9 +224,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   bundle's `CFBundleShortVersionString`, Windows the program's product version (agent-113), Linux a Tauri-named AppImage's name or the
   `.deb`'s dpkg record (agent-28). An AppImage under the release's own name (`agora-desktop-linux-x86_64.AppImage`) still gives nothing:
   its version is only inside the image (its packed `.desktop` entry), so the link there is worded "if it is older than X".
-- **Node-local board retention** (gmktec/agent-2's G020 (b) recheck, 2026-12-03). The shared board has per-project active and
-  archive limits (ADR-0148). The node-local broker keeps every task. Decide whether to add a retention limit for node-local boards.
-  The terminal client warns when its snapshot overflow limit or column page size leaves part of a board out of view.
+- **Node-local board retention, other projects** (t-6162). A full node store trims only the changed project's done cards before
+  `board.full`; a store full of another project's done cards still refuses until that project changes. A removed card's done
+  children keep a parent id that no longer resolves (both done, so nothing waits on it).
 - **Co-owners and the hub record** (ADR-0086 step 3; kept as it is by K21, 2026-12-03). Only the hub owner's own devices (the person `owner`) sign a hub
   record, for a publish or a takeover: machines mark only those as the owner's (`agora node trust --from-hub`), and a hub must not
   accept a record no machine would follow. Letting a co-owner (a person with the owner role) take over is a change to the machines'

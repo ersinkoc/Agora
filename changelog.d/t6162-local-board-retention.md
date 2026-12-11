@@ -1,0 +1,1 @@
+- A machine's own task board keeps each project's newest 500 finished cards. Older finished cards are removed when the project next changes, so a long-lived machine's board no longer fills up and refuses new cards. A card that unfinished work still needs is kept.

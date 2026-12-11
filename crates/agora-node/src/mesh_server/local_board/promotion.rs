@@ -28,6 +28,21 @@ pub(super) struct Transfer {
     outcome: Option<String>,
 }
 
+impl Transfer {
+    /// t-6162: a promotion of `project` still waiting for its outcome, for a test.
+    #[cfg(test)]
+    pub(super) fn pending_for_test(project: &str) -> Self {
+        Self {
+            authority: [7; 32],
+            project: project.to_owned(),
+            id: [9; 16],
+            snapshot: String::new(),
+            reserve: 0,
+            outcome: None,
+        }
+    }
+}
+
 pub(in crate::mesh_server) struct PreparedTransfer {
     pub(crate) snapshot: BoardJoinV2Result,
 }
@@ -95,6 +110,13 @@ impl LocalBoards {
                 })
             })
             .unwrap_or_default()
+    }
+
+    /// t-6162: whether a promotion of `project` is still waiting for its outcome (retention removes none of its cards meanwhile).
+    pub(super) fn transfer_pending(&self, project: &str) -> bool {
+        self.transfers
+            .iter()
+            .any(|entry| entry.project == project && entry.outcome.is_none())
     }
 
     fn account_for_transfers(&mut self) -> io::Result<()> {

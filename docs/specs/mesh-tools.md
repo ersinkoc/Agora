@@ -441,6 +441,14 @@ The legacy one-phase join reserves space for up to 500 cards before asking an ol
 until the node answers or disconnects. New writes and staged promotions are still subject to the 1,000-row limit and leave
 room for any outstanding legacy replies.
 
+A node-local board has no archive: it keeps the newest 500 done cards of each project (newest by when each became done) and removes
+older done cards when a card of that project next changes (t-6162; the maintainer's decision of 2026-12-11). It never removes a card
+that a card not yet done depends on, is a child of or reviews, nor a card the change itself touched, nor the task or review task the
+project's flow run names, nor (except at the store bound's last step) a card that answered a transfer and keeps its receipts; while a
+promotion of the project waits for its outcome it removes nothing. Cards that are not done are never removed. When the node's store (4,096 cards or 16 MiB across its projects) would refuse a change, that project's done cards are
+trimmed to 100, then to 0, before `board.full` is said; another project's done cards are not trimmed by it. The hub is told each
+removal (`LocalTaskBoardChanged.remove_task_id`), so the window drops the card too. A removed card is gone with its history.
+
 
 Project membership includes both startup checkouts and owner-selected workspaces (`WorkspaceRegistered`, ADR-0052), so
 folders selected after a node starts participate without a daemon restart. Membership is deduplicated by enrolled node ID;

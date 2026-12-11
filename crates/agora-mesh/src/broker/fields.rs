@@ -283,6 +283,55 @@ impl Mesh {
         Ok(eligible)
     }
 
+    /// Node-local board retention (G020 (b); decisions.md, the maintainer 2026-12-11; t-6162): removes the oldest done cards of `project` beyond the newest
+    /// `keep`, oldest by `done_at` (the node's board revision at which each became done) then task number, never one a card not done
+    /// depends on, is a child of or reviews, and never one in `protect`. No event is made: the node's board says the removal
+    /// (`LocalTaskBoardChanged.remove_task_id`). Returns what was removed, oldest first.
+    pub fn trim_done(
+        &mut self,
+        project: &str,
+        keep: usize,
+        protect: &BTreeSet<TaskId>,
+        done_at: impl Fn(&TaskId) -> u64,
+    ) -> Vec<TaskId> {
+        let rows: Vec<_> = self
+            .tasks
+            .iter()
+            .filter(|(_, row)| row.project == project)
+            .collect();
+        let done = |row: &TaskRec| matches!(row.task.state(), TaskState::Done(_));
+        let mut finished: Vec<TaskId> = rows
+            .iter()
+            .filter(|(_, row)| done(row))
+            .map(|(id, _)| (*id).clone())
+            .collect();
+        if finished.len() <= keep {
+            return Vec::new();
+        }
+        let needed: BTreeSet<&TaskId> = rows
+            .iter()
+            .filter(|(_, row)| !done(row))
+            .flat_map(|(_, row)| {
+                row.depends_on
+                    .iter()
+                    .chain(row.parent_task_id.iter())
+                    .chain(row.reviews.iter())
+            })
+            .collect();
+        finished.sort_by_key(|id| (done_at(id), number(id)));
+        let over = finished.len() - keep;
+        let gone: Vec<TaskId> = finished
+            .into_iter()
+            .filter(|id| !needed.contains(id) && !protect.contains(id))
+            .take(over)
+            .collect();
+        for id in &gone {
+            self.tasks.remove(id);
+            self.retained_claims.remove(id);
+        }
+        gone
+    }
+
     fn purge_archive(&mut self, project: &str, ids: Vec<TaskId>) {
         for id in ids {
             self.tasks.remove(&id);

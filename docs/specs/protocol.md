@@ -3041,6 +3041,8 @@ rows. A scoped update or removal replaces that writer's matching old row through
 hub keeps the window's cursor before the replacement for up to one second while it groups the new
 updates. Promotion retires that writer's remaining old rows and scoped board. The hub permanently
 ignores that writer's legacy `TaskChanged` for the promoted project. Other writers' rows stay visible.
+A writer removes a card with `remove_task_id`: today only its board retention does (t-6162, the newest 500 done cards per project
+are kept; `docs/specs/mesh-tools.md`), once per removed card, after the upserts of the same change.
 
 The node publishes changes only after the local board file commits. Startup and event-log resync
 restate the saved metadata and cards in revision order. If a board-file write has an uncertain

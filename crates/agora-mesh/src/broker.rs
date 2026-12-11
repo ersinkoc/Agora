@@ -2391,6 +2391,11 @@ impl Mesh {
         (self.next, rows)
     }
 
+    /// Whether a task by that id is on this broker (a staged copy: the project's tasks).
+    pub fn has_task(&self, id: &str) -> bool {
+        self.tasks.contains_key(&TaskId::new(id))
+    }
+
     /// The revision of the task rows, separate from ordinary mesh state.
     pub fn task_revision(&self) -> u64 {
         self.task_revision
