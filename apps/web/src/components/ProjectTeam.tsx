@@ -1,5 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { createContext, useContext, useEffect, useId, useState } from 'react';
+import { refusedByMachines, type TeamRefusals } from '../net/teamRefused';
+import { TeamKeptNotices } from './KeptTeam';
 import { t } from '../i18n';
 import type { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
@@ -44,6 +46,8 @@ export interface TeamSource {
   };
   /** ADR-0061: the devices each machine said it trusts (`NodeTrustedDevices`), by machine id; a machine that has not said is absent. */
   trusted?: ReadonlyMap<string, readonly string[]>;
+  /** ADR-0174: the machines that keep a newer team of a shared project than the hub's, by project id (the owner's full window only). */
+  refusals?: TeamRefusals;
 }
 
 export const TeamContext = createContext<TeamSource | undefined>(undefined);
@@ -451,6 +455,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId} data-team-version={team?.version ?? ''}>
     <p className="m-0 text-xs text-muted">{t('team-intro')}</p>
     {team?.stale && <Callout icon="warn" title={t('team-stale-title')}>{t('team-stale-line')}</Callout>}
+    {!target.writer && <TeamKeptNotices refusals={refusedByMachines(source?.refusals, target.projectId)} names={names} />}
     {error && !ask && !allowing && <Callout tone="danger" icon="warn" title={t('team-refused-title')} alert>{t(error)}</Callout>}
     <section className="kit-card min-w-0 gap-2" aria-labelledby={`team-leader-${board.projectId}`}>
       <h3 id={`team-leader-${board.projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-leader-heading')}</h3>

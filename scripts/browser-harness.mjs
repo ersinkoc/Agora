@@ -294,7 +294,8 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       await step('open the agent', () => page.waitForURL(/#\/agent\//, { timeout: 15000 }));
     };
     // A separately enrolled node, with its own home, policy, processes and cloned project folder. `policy` is its node policy's text,
-    // written before it starts; `restart` stops its process and starts it again on the same home (`stop` only ends it).
+    // written before it starts; `restart` stops its process and starts it again on the same home (`stop` only ends it), running
+    // `between` (if given) while it is stopped.
     const addNode = async ({ id, project, hostname: host, projects: extraProjects = [], policy }) => {
       if (remote) throw new Error('addNode needs the hub on this machine');
       const nodeHome = join(work, `node-${id}`);
@@ -316,8 +317,9 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       launch();
       await new Promise(resolve => setTimeout(resolve, 3000));
       nodeRun(['node', 'trust', trust[3], trust[4]]);
-      const restart = async () => {
+      const restart = async (between) => {
         await stopChild(child);
+        await between?.();
         launch();
         await new Promise(resolve => setTimeout(resolve, 3000));
       };

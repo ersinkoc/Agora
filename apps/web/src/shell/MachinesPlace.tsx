@@ -6,6 +6,8 @@ import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { MachineGauges } from '../components/MachineGauges';
 import { MachineTypingLine } from '../components/MachineTyping';
+import { MachineKeptTeams } from '../components/KeptTeam';
+import { projectNames } from '../net/chatRooms';
 import { MachineFacts, MachineName, OsTile } from '../components/machineFacts';
 import { StateMark } from '../components/StateBadge';
 import { Button, EmptyState, ListRow, Pill, RoleBadge } from '../components/kit';
@@ -28,7 +30,9 @@ export function machineOrder(list: readonly MachineModel[]): MachineModel[] {
   return [...list].sort((a, b) => ROLE_ORDER[machineRole(a)] - ROLE_ORDER[machineRole(b)] || Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 
-function MachineRow({ m, agents, now, open, current }: { m: MachineModel; agents: readonly AgentTileModel[]; now: number; open: (id: string) => void; current: boolean }) {
+function MachineRow({ m, agents, now, open, current, names }: { m: MachineModel; agents: readonly AgentTileModel[]; now: number; open: (id: string) => void; current: boolean;
+  /** ADR-0174: each project's name, as all the window's agents give it (closed ones too), for a team this machine keeps newer. */
+  names?: ReadonlyMap<string, string> }) {
   const roles = useAgentRoles();
   const role = machineRole(m);
   const projects = [...new Set(agents.map((a) => a.project).filter((p): p is string => !!p))].sort();
@@ -43,6 +47,7 @@ function MachineRow({ m, agents, now, open, current }: { m: MachineModel; agents
         </div>
         <div className="text-xs text-muted"><MachineFacts m={m} now={now} /></div>
         <MachineTypingLine typing={m.typing} online={m.online} lastSeenMs={m.lastSeenMs} now={now} />
+        <MachineKeptTeams kept={m.keptTeams} machine={m.name} names={names} />
         <MachineGauges figures={m.machine} online={m.online} now={now} />
         <a className="kit-btn kit-btn--sm self-start" href={`#/machines/${encodeURIComponent(m.id)}`}><Icon name="settings" className="size-3.5" />{t('shell-machine-manage')}</a>
       </div>
@@ -99,6 +104,7 @@ function useAddMachine({ state, actions }: Pick<PlaceProps, 'state' | 'actions'>
 
 function MachinesMain({ state, actions, nav }: PlaceProps) {
   const all = machineOrder(state.machines);
+  const keptNames = all.some((m) => m.keptTeams) ? projectNames(state.fleet) : undefined;
   // A chosen machine alone; All machines, or one that is gone, every one.
   const one = all.filter((m) => m.id === nav.item);
   const list = one.length ? one : all;
@@ -115,7 +121,7 @@ function MachinesMain({ state, actions, nav }: PlaceProps) {
       {!chosen && add.steps}
       <div className="shell-machines">
         {list.map((m) => <MachineRow key={m.id} m={m} now={state.now} current={nav.item === m.id} open={actions.openAgent}
-          agents={agentsOn(m, state.fleet)} />)}
+          agents={agentsOn(m, state.fleet)} names={keptNames} />)}
       </div>
     </div>
   );

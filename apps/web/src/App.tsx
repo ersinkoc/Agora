@@ -1127,6 +1127,8 @@ export function App() {
       teams: live.teams, agents, online,
       // t-2128 follow-up: whom each machine trusts, so the leader's permission names the machines that keep it out.
       ...(live.trusted ? { trusted: live.trusted } : {}),
+      // ADR-0174: the machines that keep a newer shared team than the hub's (only the owner's full window receives it).
+      ...(live.teamRefusals ? { refusals: live.teamRefusals } : {}),
       // Only the owner changes a team (the writer checks it too).
       ...(api && role === 'owner' ? { send: (request: { node: string; body: CommandBody }) => api.command(request.node, request.body) } : {}),
       speaks: () => hubCapabilities.includes(TEAM_CAPABILITY),

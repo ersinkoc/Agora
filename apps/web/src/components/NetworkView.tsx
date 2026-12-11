@@ -29,6 +29,8 @@ import { MachinesReleaseLine } from './ReleaseNotice';
 import { MachineFacts, MachineName, OsTile } from './machineFacts';
 import { MachineGauges } from './MachineGauges';
 import { isolated } from './pairChoice';
+import { MachineKeptTeams } from './KeptTeam';
+import { projectNames } from '../net/chatRooms';
 
 // My machines (redesign PR 9): every machine your Agora knows, as a card. What is connected now, what runs there, when it was last
 // heard, and the two things to do on it. A machine that asks to join is a request card at the top, with the same two presses as
@@ -102,6 +104,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   const machines = all.filter((m) => !isOld(m, now));
   const old = all.filter((m) => isOld(m, now));
   const live = agents.filter((a) => !a.closed);
+  const keptNames = all.some((m) => m.keptTeams) ? projectNames(agents) : undefined;
   // Running means on a machine that is online now; what runs on an offline one is told on its own card ("N agents were running").
   const online = new Set(machines.filter((m) => m.online).map((m) => m.id));
   const running = live.filter((a) => online.has(machineKey(a))).length;
@@ -161,7 +164,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
 
     <ul className="machines__grid">
       {machines.map((m) => <li key={m.id}>
-        <MachineCard m={m} now={now} focused={focus === m.id} agents={agents.filter((a) => machineKey(a) === m.id)} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined}
+        <MachineCard m={m} now={now} focused={focus === m.id} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined}
           onForget={onForget ? () => setForgetting({ list: [m], cleanup: false }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
           onCleanUp={workspaces && canCleanWorkspaces(m) ? () => setCleaning(m) : undefined}
           updateTo={offers?.byMachine.get(m.id)?.version} onUpdate={offers?.byMachine.has(m.id) ? () => { const offer = offers.byMachine.get(m.id); if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion }); } : undefined}
@@ -238,8 +241,10 @@ export function machineMenuItems(m: MachineModel, a: MachineActs): MenuItem[] {
 export const machineRowMenu = (m: MachineModel, start?: (machine?: string) => void) =>
   contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, { onStart: start ? (id) => start(id) : undefined }));
 
-function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant }: {
+function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant }: {
   m: MachineModel; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
+  /** ADR-0174: each project's name, as all the window's agents give it (closed ones too), for a team this machine keeps newer. */
+  keptNames?: ReadonlyMap<string, string>;
   onForget?: () => void; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: () => void;
   /** ADR-0019 Amendment A (t-645): the release this machine can be updated to, and opening its update. */
   updateTo?: string; onUpdate?: () => void;
@@ -285,6 +290,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
       <TakeOverLine m={m} />
       <StartGrantLines m={m} grants={startGrants} now={now} />
       <StandbyFollowingLine m={m} now={now} />
+      <MachineKeptTeams kept={m.keptTeams} machine={m.name} names={keptNames} />
       {colour && <FrameColour machine={m} colour={colour} />}
       {!!m.memoryBytes && <div className="machine-meter">
         <div className="machine-meter__row"><span>{t('machine-memory')}</span><span>{bytesLabel(m.memoryBytes)}{m.terminalsOpen ? ` · ${t('network-terminals', { count: m.terminalsOpen })}` : ''}</span></div>
@@ -308,6 +314,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
       {m.agentsRunning > 0 && <Callout tone="info" icon="clock" title={t('machine-away-agents', { count: m.agentsRunning })}>
         <span className="text-xs">{t('machine-away-explain', { name: isolated(m.name) })}</span>
       </Callout>}
+      <MachineKeptTeams kept={m.keptTeams} machine={m.name} names={keptNames} />
       {onForget && <div className="machine-card__foot machine-card__foot--away">
         <span className="text-xs text-muted">{t('machine-not-back')}</span>
         <span className="flex-1" />

@@ -476,6 +476,13 @@ team-permission-confirm = İzin ver
 team-permission-renew = Yenile
 team-permission-remove = Kaldır
 team-permission-until = { $time } saatine kadar
+# ADR-0174: Agora'nızın bildirdiğinden daha yeni bir ortak proje ekibi tutan makine (yalnızca sahibi görür). `kept` ve `hub` ekip
+# sürümleridir; -unknown satırları kendi sürümünü söylemeyen eski sürümlü makine içindir.
+machine-kept-team = { $project } için Agora'nızınkinden ({ $hub }) daha yeni bir ekip tutuyor (sürüm { $kept })
+machine-kept-team-unknown = { $project } için Agora'nızınkinden ({ $hub }) daha yeni bir ekip tutuyor
+team-kept-newer = { $machine }, Agora'nızınkinden ({ $hub }) daha yeni bir ekip tutuyor (sürüm { $kept })
+team-kept-newer-unknown = { $machine }, Agora'nızınkinden ({ $hub }) daha yeni bir ekip tutuyor
+team-kept-why = Agora'nızın sürümü onu geçene kadar bu ekibin kendi kopyasıyla çalışır. Agora'nızın ekibini şimdi alması için { $machine } üzerinde Agora'yı "agora down" ile durdurun, bunu orada çalıştırın, sonra "agora" ile yeniden başlatın:
 team-permission-kept-out = { $machines } üzerinde geçerli değil: izni veren cihaza güvenmiyor.
 team-permission-expired = Liderin izninin süresi doldu. Liderin devam edebilmesi için yenileyin.
 team-permission-other-run = Liderin önceki bir çalışmasına verilmişti. Şu anki çalışması için yeniden izin verin.

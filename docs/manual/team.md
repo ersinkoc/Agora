@@ -95,7 +95,7 @@ agora
 - Each machine keeps the newest team version of a shared project it took from the hub, and refuses an older one, so a hub restored
   from an older copy (or one that took over without the last changes) cannot bring back a grant that ended. Until the hub's own changes
   pass that version, the machine keeps the team it had; the hub's log and its activity record say which machine refuses, with both
-  versions.
+  versions. The owner's window says it on that machine's row and on the project's Team tab, with this command to copy.
 - `reset-kept`, run on that machine while its local service is stopped, drops what it kept of that project's team (`--data DIR` for
   another data folder). When the service starts again it takes the hub's next word on the team, whatever its version, and checks any
   grant in it again against your devices. It refuses while the local service runs and changes nothing then.

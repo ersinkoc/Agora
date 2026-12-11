@@ -92,6 +92,11 @@ team in the window do not.
    refusal said again after a restart (in the log and audit trail, as Part A does) adds no event, and a statement taken clears one
    recorded before the restart too; forgetting the machine clears its refusals under the forget's lock. A standby writes none.
 3. Window: the Machines row and the Team tab line with the command, both themes, an e2e step on a fake refusal.
+   Built (2026-12-11): the owner's window keeps the refusals by folded project id (`net/teamRefused.ts`), from the shared team's
+   `refused_by` and the hub's events; the machine's row and card and the shared project's Team tab show one line each, with the
+   `agora team reset-kept` command to copy (`components/KeptTeam.tsx`). `scripts/e2e-team.mjs` raises the version the second machine
+   keeps while it is stopped, sees both lines, runs `reset-kept` there and sees them go; `scripts/screenshots-kept-team.mjs` shoots
+   both in both themes (`docs/ux/screens/kept-team-*.png`).
 4. Only if (c2) is chosen: its schema, signing fixture, the node's check and the CLI path for a running node.
 
 ## Open questions

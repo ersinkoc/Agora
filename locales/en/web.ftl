@@ -495,6 +495,13 @@ team-permission-confirm = Allow
 team-permission-renew = Renew
 team-permission-remove = Remove
 team-permission-until = Until { $time }
+# ADR-0174: a machine that keeps a newer team of a shared project than your Agora states (only the owner sees it). `kept` and `hub` are
+# team versions; the -unknown lines are for a machine of an earlier build, which did not say its own.
+machine-kept-team = Keeps a newer team of { $project } (version { $kept }) than your Agora ({ $hub })
+machine-kept-team-unknown = Keeps a newer team of { $project } than your Agora ({ $hub })
+team-kept-newer = { $machine } keeps a newer team (version { $kept }) than your Agora ({ $hub })
+team-kept-newer-unknown = { $machine } keeps a newer team than your Agora ({ $hub })
+team-kept-why = It acts on its own copy of this team until your Agora's version passes it. To give it your Agora's team now, stop Agora on { $machine } with "agora down", run this there, then start it again with "agora":
 # t-2128 follow-up: the project's machines that keep the permission out ($machines, joined by commas) because they do not trust the
 # device that signed it.
 team-permission-kept-out = Not in force on { $machines }: { $count ->

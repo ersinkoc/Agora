@@ -29,6 +29,7 @@ import { applyForward, type Forward, type PreviewSuggestion } from './preview';
 import type { InstallFinished } from './agentInstall';
 import type { SelfUpdateFinished, SelfUpdateLine } from './agentSelfUpdate';
 import { applyTeamChanged, keepTeam, roleOf, runHex, teamKey, teamOf, type TeamRoleName, type TeamV } from './team';
+import { applyTeamStatementRefused, keepRefusedBy, refusedOnMachine, type TeamRefusals, type TeamRefusalV } from './teamRefused';
 export { HIDDEN_RANGES, visible } from './hidden';
 
 type Ev = agora.v1.Event.$Properties;
@@ -451,6 +452,8 @@ export interface View {
   signInsEnded?: { key: string; outcome: SignInOutcome }[];
   /** ADR-0155: each board's team (`teamKey`), as its writer stated it. */
   teams?: Map<string, TeamV>;
+  /** ADR-0174: the machines refusing a shared project's team (the owner's full window only), by project id then machine id. */
+  teamRefusals?: TeamRefusals;
   /** t-6005 S5b (ADR-0169): each board's flow as its writer last changed it since this window opened, by the board's flow key. No
    * snapshot carries it: a window that opens later learns only that a flow runs, from the cards' runs (`flowOf`). */
   flows?: Map<string, FlowChangedV>;
@@ -574,6 +577,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   for (const row of s.team ?? []) {
     const team = teamOf(row);
     if (team && !(team.writer && handedOver(v, team.writer, team.projectId))) keepTeam(v.teams ??= new Map(), team);
+    if (!row.localBoardNodeId && (row.refusedBy?.length ?? 0) > 0) keepRefusedBy(v.teamRefusals ??= new Map(), row);
   }
   for (const l of s.leases ?? []) {
     v.leases.set(leaseKey(l.agentId ?? '', l.path ?? ''), { agentId: l.agentId ?? '', path: l.path ?? '', expiresAtMs: num(l.expiresAtMs) });
@@ -979,6 +983,10 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       if (!(writer && handedOver(v, writer, e.teamChanged.projectId ?? ''))) applyTeamChanged(v.teams ??= new Map(), producer, e.teamChanged);
       break;
     }
+    // ADR-0174: a machine refusing the hub's shared team, or no longer; only the hub writes it, to the owner's full window only.
+    case 'teamStatementRefused':
+      applyTeamStatementRefused(v.teamRefusals ??= new Map(), producer, e.teamStatementRefused, at);
+      break;
     // ADR-0169: a board's flow, from its writer: a machine for its own board (once handed over, the hub's board has its own), the hub
     // for the shared one. Only the owner's windows get it.
     case 'flowChanged': {
@@ -1612,12 +1620,19 @@ export function quotaObs(v: View): QuotaObs[] {
   return [...(v.quota?.values() ?? [])].flatMap((m) => [...m.values()]).map((q) => ({ machineId: q.nodeId, tool: q.tool, window: q.window, usedPercent: q.usedPercent, resetsAtMs: q.resetsAtMs, observedAtMs: q.observedAtMs }));
 }
 
-export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; missingProjects?: string[]; typing?: MachineTyping }
+export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; missingProjects?: string[]; typing?: MachineTyping;
+  /** ADR-0174: the shared projects whose team this machine refuses, keeping a newer one (the owner's full window only). */
+  keptTeams?: TeamRefusalV[] }
+
+function keptTeamsOf(v: View, id: string): { keptTeams?: TeamRefusalV[] } {
+  const kept = refusedOnMachine(v.teamRefusals, id);
+  return kept.length > 0 ? { keptTeams: kept } : {};
+}
 
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.typing ? { typing: n.typing } : {}) }))
+    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.typing ? { typing: n.typing } : {}), ...keptTeamsOf(v, id) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 

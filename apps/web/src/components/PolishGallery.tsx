@@ -27,6 +27,8 @@ import { TeamChat } from './TeamChat';
 import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { GuideSection, ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { MachineKeptTeams } from './KeptTeam';
+import type { TeamRefusalV } from '../net/teamRefused';
 import { TeamMap } from './TeamMap';
 import { guideItem } from '../net/guide';
 import type { SharedItem, SharedSource } from '../net/share';
@@ -202,6 +204,8 @@ const teamSource: TeamSource = {
   grants: { offered: () => true, movesOnQuota: () => true, sign: async () => undefined },
 };
 const teamBoard: BoardModel = { projectId: 'auth', project: 'auth-service', folders: [], tasks: [], leases: [] };
+// ADR-0174: build kept the team at version 12 while your Agora lost versions and states 9.
+const keptSample: TeamRefusalV[] = [{ projectId: 'auth', node: 'build', kept: '12', hub: '9', sinceMs: AT - 600_000 }];
 // ADR-0155 point 11 (t-2983): Team's guide section with the guide shared, and an agent whose kind cannot load shared skills, named with
 // the line for the project's instruction file.
 const guideShared: SharedSource = {
@@ -294,6 +298,18 @@ export function PolishGallery() {
       </div>
       <div data-polish-team className="max-w-3xl rounded-l border border-line bg-surface-raised">
         <TeamContext.Provider value={teamSource}><ProjectTeam board={teamBoard} machines={[{ id: 'laptop', name: 'laptop' }, { id: 'build', name: 'build' }]} /></TeamContext.Provider>
+      </div>
+      {/* ADR-0174: a machine keeps a newer team of the shared project than your Agora: on its row, and on the project's Team tab. */}
+      <div data-polish-kept-team className="grid max-w-3xl gap-4">
+        <section className="kit-card min-w-0 gap-2" data-polish-kept-machine>
+          <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">build</h3>
+          <MachineKeptTeams kept={keptSample} machine="build" />
+        </section>
+        <div className="rounded-l border border-line bg-surface-raised" data-polish-kept-tab>
+          <TeamContext.Provider value={{ ...teamSource, refusals: new Map([['auth', new Map(keptSample.map((r) => [r.node, r]))]]) }}>
+            <ProjectTeam board={teamBoard} machines={[{ id: 'laptop', name: 'laptop' }, { id: 'build', name: 'build' }]} />
+          </TeamContext.Provider>
+        </div>
       </div>
       <div data-polish-team-guide className="max-w-3xl">
         <GuideSection source={guideShared} projectId="auth" agents={guideAgents} />

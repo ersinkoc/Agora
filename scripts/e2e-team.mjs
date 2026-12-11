@@ -8,13 +8,15 @@
 //   terminal key only desk trusts, `task_give` offered to the leader alone and a give made, `end`); the leader's run ends and comes back; its machine goes
 //   offline and starts again; the Agora guide is shared and reaches a kind that takes shared skills; on a project of two machines,
 //   the window allows the hub's team leader, its machine keeps that permission, and the leader gives a task through the hub (t-2128).
+//   Then that machine keeps a newer team than the hub states (ADR-0174): the window says so on the Team tab and the machine's row,
+//   and after `agora team reset-kept` there the line goes.
 // - Each check prints `ok` or `FAIL`; a FAIL names the card that tracks it when one does. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist). Runs under either frame
 // (AGORA_E2E_FRAME=shell or old, scripts/e2e-frame.mjs; unset is the app's default, the shell).
 // AGORA_SCREENSHOTS=<dir> also saves screenshots of the Team tab in both themes.
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -586,6 +588,37 @@ try {
     const sharedHeld = await until('claimed', async () => (await mo2.tool('task_list'))?.find?.((x) => x.task_id === SG && x.status === 'claimed'), 15000);
     check(!!sharedHeld && String(sharedHeld.owner).endsWith(farOther), `the task is claimed by the agent it was given to (${JSON.stringify(sharedHeld).slice(0, 160)}) [t-2128]`);
     await shoot('shared-permission', sharedBox);
+
+    // ---- ADR-0174: far keeps a newer team of the shared project than the hub states (as after the hub lost versions). It refuses the
+    //      hub's statement when it starts again, and the owner's window says so on the Team tab and on far's machine row, with the
+    //      command to run there. After `agora team reset-kept` on far, it takes the hub's team again and the line goes.
+    const keptFile = join(far.home, 'data', 'hub-teams.json');
+    let keptKey = '';
+    await far.restart(() => {
+      const saved = JSON.parse(readFileSync(keptFile, 'utf8'));
+      keptKey = Object.keys(saved.projects ?? {})[0] ?? '';
+      if (keptKey) saved.projects[keptKey].team_version = 999;
+      writeFileSync(keptFile, JSON.stringify(saved));
+    });
+    const keptTab = sharedBox.locator('[data-team-kept]');
+    const keptSaid = await until('kept on the Team tab', async () => (await keptTab.count()) && flat(await keptTab.innerText()), 30000);
+    check(!!keptKey && /keeps a newer team \(version 999\) than your Agora \(\d+\)/.test(keptSaid || '') && (keptSaid || '').includes(`agora team reset-kept ${keptKey}`),
+      `the Team tab says far keeps a newer team, with the command to run there (${(keptSaid || 'nothing').slice(0, 200)}) [ADR-0174]`);
+    await shoot('kept-team-tab', sharedBox);
+    // The project's dialog covers the window: close it, then open Machines.
+    await page.keyboard.press('Escape');
+    await sharedBox.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+    if (await shellShown(page)) await goPlace(page, 'Machines'); else await page.goto(`${origin}/#/machines`);
+    const keptRow = page.locator('[data-kept-teams]:visible').first();
+    const rowSaid = await until('kept on the machine', async () => (await keptRow.count()) && flat(await keptRow.innerText()), 15000);
+    // By the project's name, as the agents named it (theirs ended with far's restart), not its id.
+    check(/Keeps a newer team of \u2068?(dual|copy)\u2069? \(version 999\) than your Agora \(\d+\)/.test(rowSaid || ''), `far's machine row says it too, by the project's name (${(rowSaid || 'nothing').slice(0, 160)}) [ADR-0174]`);
+    await shoot('kept-team-machine', keptRow);
+    let resetSaid = '';
+    await far.restart(() => { resetSaid = flat(far.run(['team', 'reset-kept', keptKey])); });
+    check(resetSaid.includes('no longer keeps'), `agora team reset-kept on far while it is stopped (${resetSaid.slice(0, 160)}) [ADR-0174]`);
+    const gone = await until('kept line gone', async () => (await page.locator('[data-kept-teams]:visible').count()) === 0, 30000);
+    check(!!gone, 'far takes the hub\'s team again and the line goes [ADR-0174]');
   } else {
     console.log(`     a project of two machines has no Team tab (${tabs})`);
   }
