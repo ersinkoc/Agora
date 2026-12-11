@@ -629,10 +629,16 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
       {!agent ? <div className="grid justify-items-start gap-3 p-4"><p className="m-0">{t('focus-not-found')}</p><button type="button" className="button" onClick={onBack}>{t('phone-back')}</button></div> : <>
         <CloseConfirm agent={agent} where="pane" />
         {!agent.closed && (changed > 0 && loadDiff || files || switchable) && (
-          <div className="phone-tools">
+          // Beside the Terminal | Conversation switch the row stays one row on a phone: changes and files become icon buttons (the
+          // changes' count kept), their words in the label and the tooltip.
+          <div className={`phone-tools${switchable ? ' phone-tools--compact' : ''}`}>
             {switchable && <TerminalChatSwitch view={asChat ? 'chat' : 'terminal'} onView={(v) => setChatFor(v === 'chat' ? agent.id : undefined)} />}
-            {changed > 0 && loadDiff && <Button size="sm" onClick={() => setShown('changes')}><Icon name="diff" className="size-4" />{t('changes-files', { count: changed })}</Button>}
-            {files && <Button size="sm" onClick={() => setShown('files')}><Icon name="files" className="size-4" />{t('console-files')}</Button>}
+            {changed > 0 && loadDiff && (switchable
+              ? <Button size="sm" className="phone-tools__icon" aria-label={t('changes-files', { count: changed })} title={t('changes-files', { count: changed })} onClick={() => setShown('changes')}><Icon name="diff" className="size-4" />{changed}</Button>
+              : <Button size="sm" onClick={() => setShown('changes')}><Icon name="diff" className="size-4" />{t('changes-files', { count: changed })}</Button>)}
+            {files && (switchable
+              ? <Button size="sm" className="phone-tools__icon" aria-label={t('console-files')} title={t('console-files')} onClick={() => setShown('files')}><Icon name="files" className="size-4" /></Button>
+              : <Button size="sm" onClick={() => setShown('files')}><Icon name="files" className="size-4" />{t('console-files')}</Button>)}
           </div>
         )}
         {mine.length > 0 && <div className="phone-asks"><TrustCallout machines={distrusted} />{asks.map((a) => <PhoneRequest key={a.approval.id} ask={a} guard={guard} onResolve={onResolve} onFold={folds ? (folded) => unfold(a.approval.id, !folded) : undefined} />)}</div>}

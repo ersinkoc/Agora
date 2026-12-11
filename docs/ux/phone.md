@@ -42,7 +42,8 @@ terminals get the key bar when the screen is a touch screen.
    is its session row's above the log instead, as in the window, t-5434; and, while it works without
    a claimed task, what it is doing now, ADR-0161); anything it asks, with
    Allow and Deny; then its terminal, or its conversation for a chat agent. A terminal agent whose machine reads its conversation file
-   (ADR-0168) has **Terminal | Conversation** first in the row above it, each half a whole touch target; it starts on its terminal, and
+   (ADR-0168) has **Terminal | Conversation** first in the row above it, each half a whole touch target, with changes and files beside it as
+   icon buttons a finger wide (the changes' count kept, their words in the label) so the row stays one row; it starts on its terminal, and
    on its conversation the title bar leaves the state to the session row (screens `docs/ux/screens/terminal-chat-phone-{dark,light}.png`).
    **Next · N** in the top bar opens the next thing that
    needs you. Above the terminal, **N files changed** opens the review screen ([review.md](review.md)) and **Files** the file

@@ -53,6 +53,20 @@ describe('a terminal agent full size, with a conversation (ADR-0168)', () => {
     expect(title()).toBeNull();
   });
 
+  it('keeps the phone\'s tools to one row beside the switch: changes and files as labelled icon buttons', async () => {
+    const tools = () => host.querySelector('.phone-tools');
+    const props = { agents: [agent], machines, approvals: [], loadDiff: async () => ({}) as never, filesOf: () => ({}) as never, onOpen: () => {}, onBack: () => {} };
+    const busy = { ...agent, filesChanged: 2 };
+    await act(async () => root.render(<PhoneAgent {...props} agent={busy} agents={[busy]} chatSource={chat} />));
+    expect(tools()?.classList.contains('phone-tools--compact')).toBe(true);
+    const icons = [...host.querySelectorAll<HTMLButtonElement>('.phone-tools .phone-tools__icon')];
+    expect(icons.map((b) => [b.getAttribute('aria-label'), b.textContent])).toEqual([[t('changes-files', { count: 2 }), '2'], [t('console-files'), '']]);
+    // Without a conversation the row is as before: the words on the buttons.
+    await act(async () => root.render(<PhoneAgent {...props} agent={busy} agents={[busy]} />));
+    expect(tools()?.classList.contains('phone-tools--compact')).toBe(false);
+    expect(tools()?.textContent).toContain(t('changes-files', { count: 2 }));
+  });
+
   it('has no switch without a conversation, nor for a closed agent', async () => {
     await act(async () => root.render(<Focus agent={agent} onBack={() => {}} />));
     expect(switchOf()).toBeNull();
