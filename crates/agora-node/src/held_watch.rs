@@ -27,6 +27,59 @@ use crate::git::HeldLook;
 
 /// How often the watch notes which folders are shared and whether a look or an event is due.
 pub const TICK: Duration = Duration::from_secs(15);
+
+/// t-5974 step 4: how far the end-to-end check moved the watch's clock forward. Built only into this crate's own tests and the
+/// `test-clock` feature (turned on by its integration tests alone), so a program never has it.
+#[cfg(any(test, feature = "test-clock"))]
+static SKEW_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The watch's clock: the node's own (ms since the epoch), moved forward only by [`advance_clock_for_tests`] where that exists.
+pub fn now_ms() -> u64 {
+    #[cfg(any(test, feature = "test-clock"))]
+    {
+        crate::grants::now_ms().saturating_add(SKEW_MS.load(std::sync::atomic::Ordering::Acquire))
+    }
+    #[cfg(not(any(test, feature = "test-clock")))]
+    {
+        crate::grants::now_ms()
+    }
+}
+
+/// Moves the watch's clock `ms` forward, for the end-to-end check of held work aged past its threshold (t-5974 step 4).
+#[doc(hidden)]
+#[cfg(feature = "test-clock")]
+pub fn advance_clock_for_tests(ms: u64) {
+    SKEW_MS.fetch_add(ms, std::sync::atomic::Ordering::AcqRel);
+}
+
+/// The end-to-end check's tick in ms (0: [`TICK`]), so it waits seconds, not minutes.
+#[cfg(any(test, feature = "test-clock"))]
+static TICK_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How long the watch waits between ticks: [`TICK`], or the end-to-end check's own where that exists.
+pub fn tick() -> Duration {
+    #[cfg(any(test, feature = "test-clock"))]
+    {
+        match TICK_MS.load(std::sync::atomic::Ordering::Acquire) {
+            0 => TICK,
+            ms => Duration::from_millis(ms),
+        }
+    }
+    #[cfg(not(any(test, feature = "test-clock")))]
+    {
+        TICK
+    }
+}
+
+/// Sets the watch's tick for the end-to-end check (t-5974 step 4).
+#[doc(hidden)]
+#[cfg(feature = "test-clock")]
+pub fn set_tick_for_tests(tick: Duration) {
+    TICK_MS.store(
+        u64::try_from(tick.as_millis()).unwrap_or(u64::MAX).max(1),
+        std::sync::atomic::Ordering::Release,
+    );
+}
 /// ADR-0173 decision 3: each shared folder is looked at this often.
 pub const LOOK_EVERY_MS: u64 = 5 * 60 * 1000;
 /// The sender a notice names (origin `hub`), as the hub's own notice for a shared project does.

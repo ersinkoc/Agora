@@ -821,6 +821,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   worktrees are kept in use; its tests' nodes give their agents the same ids, so the fix may cover it. Not reproduced; the panic
   line was not kept.
 
+- `agora-node` lib `control::bound_prompt::terminal_tests`: `exact_terminal_payload_signatures_retries_and_restart_through_local_control`
+  (panicked at `control/bound_prompt/tests.rs:364`, the delivered state after a conflicting second prompt) and
+  `expired_input_releases_a_claimed_job_while_the_writer_is_blocked` (line 526), both in 1 full `-p agora-node --lib` run at 4 threads
+  on blackview beside local-ci's `cargo test --workspace` (agent-225, 2026-12-11, t-5974 step 4's gate); the module passed 8/8 three
+  times alone. Load timing in the writer hold or the delivered wait, likely; not reproduced yet.
+
 - `crates/agora/tests/hub_dial.rs` `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close`: 1 in 1 full
   `agora-platform` + `agora-node` + `agora` run on WHITE (Windows, 2026-11-28, 19094f5d + the M2.6 Hello/watch fix, 6 jobs), then 3 of
   3 alone and the whole file 37/37. Not looked into yet.

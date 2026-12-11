@@ -128,7 +128,7 @@ pub(super) fn watch_held(
     threshold_ms: u64,
     agreement: &crate::quota_routes::HubAgreement,
 ) {
-    use crate::held_watch::{HeldWatch, Out, Running, NOTICE_FROM, TICK as HELD_TICK};
+    use crate::held_watch::{HeldWatch, Out, Running, NOTICE_FROM};
     let mut watch = HeldWatch::new(threshold_ms);
     let mut world = HeldWorld { mesh, node, stop };
     while !stop.load(Ordering::Acquire) {
@@ -146,7 +146,7 @@ pub(super) fn watch_held(
             })
             .collect();
         for out in watch.tick(
-            crate::grants::now_ms(),
+            crate::held_watch::now_ms(),
             &running,
             agreement.current(),
             &mut world,
@@ -167,7 +167,7 @@ pub(super) fn watch_held(
                 }
             }
         }
-        let until = Instant::now() + HELD_TICK;
+        let until = Instant::now() + crate::held_watch::tick();
         while Instant::now() < until && !stop.load(Ordering::Acquire) {
             std::thread::sleep(TICK);
         }

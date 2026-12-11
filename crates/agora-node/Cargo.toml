@@ -41,7 +41,14 @@ serde = { version = "1", features = ["derive"] }
 toml = "1.2"
 base64 = "0.22"
 
+[features]
+# t-5974 step 4: the held-work watch's test clock (`held_watch::advance_clock_for_tests`), turned on only by this crate's own
+# integration tests (the dev-dependency on itself below); no program is built with it.
+test-clock = []
+
 [dev-dependencies]
+# Its own integration tests with the test clock of the held-work watch (t-5974 step 4).
+agora-node = { path = ".", features = ["test-clock"] }
 # The delivery checks are tested against certificates built to be wrong in one way each; already in the tree through the hub.
 rcgen = { version = "0.14", features = ["pem", "x509-parser"] }
 time = "0.3"
