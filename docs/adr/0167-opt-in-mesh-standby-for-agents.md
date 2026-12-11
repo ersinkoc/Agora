@@ -1,5 +1,5 @@
 # ADR-0167: Opt-in Mesh standby for agents
-Status: Accepted (the maintainer explicitly approved ADR-0167); Amendment A Accepted 2026-12-10
+Status: Accepted (the maintainer explicitly approved ADR-0167); Amendment A Accepted 2026-12-10; Amendment B Accepted 2026-12-11
 
 ## Context
 
@@ -94,3 +94,76 @@ are woken by their own node under that machine's policy.
 owners, with one more step for each. (c) Per-run enrollment only, as ADR-0167 stands with only the terminal route added: rejected by
 the maintainer's answer.
 
+## Amendment B (Accepted 2026-12-11): mail to an agent whose session ended resumes it, or its sender is told
+
+Status: **Accepted** 2026-12-11 (t-6322), on the maintainer's words relayed by agent-224 the same evening: "every kind of agent must
+be nudged somehow when mail comes, even if its session ended", and, on the cards that followed, "do whatever is needed; this is no
+joke; agents must always watch their mailbox over the Agora mesh". agent-224 gave the defaults below as the recommended ones and asked
+for the text as Accepted. Written on blackview (Claude Code, agent-225). [ADR-0175](0175-every-agent-stays-on-the-mesh.md) decision 3
+takes this amendment as its route for ended runs; its decision 6 (delivery states, the sender's notice) is the notice of point 6 here.
+
+**Why.** Amendment A wakes an idle terminal agent; nothing reaches an agent whose session ended. When its process ends (its own
+`/exit`, the end of its session, a crash the node gave up restarting), the node takes the agent off the mesh: the broker drops its
+inbox, and a message to it is refused (`mesh.recipient_unknown`) or, from another machine, comes back as `delivery_failed`. The
+sender learns only that the address is gone, not that the agent could be brought back, and the mail is lost. On 2026-12-11 the lead's
+assignments to agents on gmktec and WHITE sat unanswered for over an hour; some of those sessions had ended.
+
+**Decision.**
+
+1. **Consent.** The node policy line `mesh.wake_resume = off | leader | any`, default `leader`: an ended agent of this machine is
+   resumed for a direct item from its project's leader (`leader`, the leader known as in Amendment A, including the hub's board's
+   own answer, t-6321), or from anyone (`any`). Any other value, and a policy file the node cannot read, are `off`. The owner's file,
+   so neither the hub, the leader nor another agent can set it. `agora agent standby ID off` keeps an agent out, as for Amendment A.
+2. **Which agents.** Only an agent whose last run **ended by itself**: its process exited, or the node gave up restarting it. The node
+   records why each run ended in its session ledger: a person's stop (a window's, the terminal client's or `agora agent stop`), a
+   stop by the node's own policy (ADR-0090's refused settings, a start grant's end, the node's shutdown), or the run's own end.
+   Never an agent a person stopped, one the node stopped by policy, a forgotten or closed agent, or one whose folder or worktree is
+   gone (ADR-0060's resume refuses it the same way). Only kinds the node can resume (ADR-0060: the kind's own session resume, or a
+   fresh process in the same folder).
+3. **Mail is kept, not refused.** While an agent may be resumed under the line, the broker keeps its address and its inbox *dormant*
+   (registered as ended, no connection) instead of dropping them, for at most 7 days after the run ended and within the inbox's
+   usual capacity. Direct items are accepted into it as for a running agent. Forgetting or closing the agent, a person's stop, or the
+   line turned `off` (at the node's next start) drops the dormant inbox; items then are refused as today.
+4. **What resumes it.** A direct item (a message, a reply, a handoff or a task acceptance addressed to the agent) the line covers,
+   after a 20 s grace that coalesces several items into one resume. A channel post, a presence notice or a timeout resumes nothing.
+   The node resumes it as ADR-0060 does (`agora agent resume`): the same agent id, the kind's own session where it has one, in the
+   same folder. Once it is back on the mesh, the items are in its inbox, and the agent is told the way it is reached:
+   - an agent that waits on its inbox (`inbox_wait`) or reads it at its start sees them itself;
+   - a terminal agent gets Amendment A's fixed notice (`mesh.inbox_notice`) once its screen shows the kind's empty box. For a run the
+     node itself resumed for mail, Amendment C of ADR-0147's "never before the first finished turn" does not apply: no person opened
+     that session. The other gates hold: never within 120 s of a person's input, never while the box holds text, the typed check
+     before Enter.
+   Never a message's text, as everywhere in this ADR.
+5. **Bounds.**
+   - at most 3 resumes per agent an hour, and at most 10 per machine an hour;
+   - never while the agent's plan limit (ADR-0156) for its kind and account says `critical` or `exhausted`;
+   - one resume in flight per agent; a resume that fails (the folder gone, the start refused) is not tried again for the same items;
+   - each try is a line of `mesh-notices.log`: `resumed`, or `skipped reason=<why>` (`resume_budget`, `machine_budget`,
+     `plan_limit`, `stopped_by_person`, `not_resumable`, `failed`).
+6. **Otherwise, the sender is told.** When a direct item reaches an ended agent that the line does not cover, or that the bounds keep
+   from resuming, its sender gets one notice for that item: origin `hub`, from `wake`, a JSON body `{"agent", "unread", "reason"}`
+   (`ended` with the reason word of point 5, or `stopped_by_person`), the same notice t-6321 gives for a running agent that could not
+   be woken. Data only; the words are the reader's. An item to an agent that cannot be resumed at all is refused as today
+   (`mesh.recipient_unknown`, `delivery_failed`).
+7. **What the window and the tools say.** The agent's reach (decision 4, `agents_list`, `workspace_status`, the reach file) says
+   `resume` for an ended agent the line covers, and `ended` for one it does not, so a sender sees before writing whether its mail
+   will bring the agent back. `agora doctor` names the line's value and the agents held at a budget.
+
+**Security.** Mail from another agent can now start a process on this machine. The owner's line consents to it, by default only for
+the project's leader; the bounds cap how often; a person's stop always wins; and only the agent's own resume runs, in its own folder,
+with its own confinement and settings, never a command or text from the mail. A threat-model row goes with the build.
+
+**No schema change.** The line, the end cause, the dormant inbox, the audit words, the reach words and the notice's JSON body are node
+data on existing messages. If the build finds otherwise, it stops and asks.
+
+**Build order** (each step to agent-224):
+1. the session ledger's end cause;
+2. the broker's dormant inbox, and what drops it;
+3. the resume on mail, with its gates, bounds and audit;
+4. the sender's notice, shared with t-6321's;
+5. the reach words, `agora doctor`, mesh-tools.md;
+6. an end-to-end check with `agora-fake-agent`: a run that ended by itself is resumed by its leader's message and reads it; a run a
+   person stopped is not, and the sender is told.
+
+**Other options.** (b) Default `off`: the owner turns it on per machine. Rejected by the maintainer's answer. (c) Keep the agent
+running instead of resuming it (never let a session end): not within the node's reach for agents that end themselves.
