@@ -1,0 +1,138 @@
+// @vitest-environment jsdom
+// t-5518 step 2 (ADR-0166 item 6): an agent's own updater runs from its machine's page (#/machines/<id>), and "Update all agents" sits
+// on the Machines page's head; Settings → Agents only links there. A machine is asked what it has when its view opens or the button is pressed, never before.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setLanguage } from '../i18n';
+import { demoSettingsKinds } from '../fixtures';
+import { actionBytes, type SelfUpdateAction, type SelfUpdatePlan } from '../net/agentSelfUpdate';
+import type { MachineModel } from '../net/view';
+import { AgentsSettings } from './AgentsSettings';
+import { MachineAgentUpdates, UpdateAllAgentsButton, updateKinds, type AgentUpdates } from './MachineAgentUpdates';
+import { NetworkView } from './NetworkView';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); localStorage.clear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+const text = () => document.body.textContent?.replace(/[⁨⁩]/g, '') ?? '';
+const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await act(async () => { await new Promise((r) => setTimeout(r, 5)); }); };
+const button = (name: RegExp) => [...document.querySelectorAll('button')].find((b) => name.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+
+const SELF = 'agent.self_update.v1';
+const machine = (id: string, capabilities: string[] = [SELF], online = true): MachineModel =>
+  ({ id, name: id, os: 'linux', online, agentsRunning: 0, lastSeenMs: Date.now(), capabilities }) as MachineModel;
+
+async function planFor(node: string, kind: string, allow: boolean): Promise<SelfUpdatePlan> {
+  const action: SelfUpdateAction = { nodeId: node, kind, check: false, executable: `/usr/bin/${kind}`, argv: [kind, 'update'], fromVersion: '1.0.0', allowWhileRunning: allow };
+  return { action, running: [], hash: new Uint8Array(await crypto.subtle.digest('SHA-256', actionBytes(action) as BufferSource)) };
+}
+
+/** What each machine was asked for its agents, and for which plans. */
+function fake(kinds: (node: string) => Promise<typeof demoSettingsKinds> = async () => demoSettingsKinds) {
+  const asked: string[] = [];
+  const planned: string[] = [];
+  const updates: AgentUpdates = {
+    loadKinds: async (node) => { asked.push(node); return kinds(node); },
+    selfUpdates: {
+      actions: { plan: async (node, kind, _c, allow) => { planned.push(`${node}:${kind}`); return planFor(node, kind, allow); }, start: async (node, p) => `su-${node}-${p.action.kind}` },
+      log: undefined, finished: [],
+    },
+  };
+  return { updates, asked, planned };
+}
+
+describe('the agents a machine updates', () => {
+  it('are its installed agents, not the plain terminal or the public list\'s untested ones, one per kind and by name', () => {
+    expect(updateKinds([...demoSettingsKinds, { kind: 'shell', name: 'Terminal', installed: true }, { kind: 'codex', name: 'Codex', installed: true }]).map((k) => k.kind))
+      .toEqual(['antigravity-acp', 'claude-code', 'codex', 'fake-adapter', 'wrongstack']);
+  });
+});
+
+describe('Machines › a machine', () => {
+  it('asks the machine what it has once its view opens, and lists Check and Update for each, with "Update all"', async () => {
+    const { updates, asked } = fake();
+    await act(async () => root.render(<MachineAgentUpdates machine={machine('laptop')} updates={updates} />));
+    await until(() => text().includes('Update agents on this machine'));
+    expect(asked).toEqual(['laptop']);
+    expect(document.querySelectorAll('.install-row')).toHaveLength(5);
+    expect(button(/^Update all$/)).toBeTruthy();
+    // One filled button per list: "Update all"; each row's Update is the plain one, Check the quiet one.
+    expect([...document.querySelectorAll('[data-machine-agent-updates] [data-variant="primary"]')].map((b) => b.textContent)).toEqual(['Update all']);
+  });
+
+  it('says so when the machine does not answer, or has nothing that updates itself, and draws nothing on a machine that cannot', async () => {
+    await act(async () => root.render(<MachineAgentUpdates machine={machine('laptop')} updates={fake(async () => { throw new Error('gone'); }).updates} />));
+    await until(() => text().includes("didn't say"));
+    expect(text()).toContain("This machine didn't say which agents it has.");
+    await act(async () => root.render(<MachineAgentUpdates machine={machine('vps')} updates={fake(async () => demoSettingsKinds.filter((k) => k.kind.startsWith('registry-'))).updates} />));
+    await until(() => text().includes('No agent on this machine updates itself.'));
+    const old = fake();
+    await act(async () => root.render(<MachineAgentUpdates machine={machine('old', [])} updates={old.updates} />));
+    expect(host.innerHTML).toBe('');
+    expect(old.asked).toEqual([]);
+  });
+});
+
+describe('Update all agents', () => {
+  it('shows only with two machines that can, asks nobody before the press, then leaves out a machine that does not answer', async () => {
+    const one = fake();
+    await act(async () => root.render(<UpdateAllAgentsButton machines={[machine('laptop'), machine('old', [])]} updates={one.updates} />));
+    expect(button(/^Update all agents$/)).toBeUndefined();
+    const { updates, asked, planned } = fake(async (node) => { if (node === 'gone') throw new Error('gone'); return demoSettingsKinds.slice(0, 2); });
+    await act(async () => root.render(<UpdateAllAgentsButton machines={[machine('laptop'), machine('vps'), machine('gone')]} updates={updates} />));
+    expect(asked).toEqual([]);
+    await act(async () => { button(/^Update all agents$/)!.click(); });
+    await until(() => text().includes('Update all agents on 2 machines?'));
+    expect(asked.sort()).toEqual(['gone', 'laptop', 'vps']);
+    await until(() => button(/^Update \d+ agents?$/)?.disabled === false);
+    expect(planned.map((p) => p.split(':')[0]).filter((n, i, a) => a.indexOf(n) === i).sort()).toEqual(['laptop', 'vps']);
+  });
+
+  it('says so when no machine has an agent that updates itself', async () => {
+    const { updates } = fake(async () => []);
+    await act(async () => root.render(<UpdateAllAgentsButton machines={[machine('laptop'), machine('vps')]} updates={updates} />));
+    await act(async () => { button(/^Update all agents$/)!.click(); });
+    await until(() => text().includes('No machine has an agent that updates itself.'));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+});
+
+describe('Settings → Agents', () => {
+  it('links to the machine\'s own view instead of listing the updates, and offers no "Update all agents"', async () => {
+    const { updates } = fake();
+    await act(async () => root.render(<AgentsSettings machines={[machine('laptop'), machine('vps')]} loadKinds={updates.loadKinds as never} selfUpdates={updates.selfUpdates} />));
+    await until(() => !!document.querySelector('[data-self-update-link]'));
+    const link = document.querySelector('[data-self-update-link] a');
+    expect(link?.getAttribute('href')).toBe('#/machines/laptop');
+    expect(link?.textContent).toBe('Machines › laptop');
+    expect(text()).not.toContain('Update agents on this machine');
+    expect(button(/^Update all agents$/)).toBeUndefined();
+  });
+});
+
+describe('a machine\'s page', () => {
+  it('shows the updates of the machine a link chose, under the cards', async () => {
+    const { updates, asked } = fake();
+    await act(async () => root.render(<NetworkView machines={[machine('laptop'), machine('vps')]} agents={[]} hubName="hub" focus="vps" agentUpdates={updates} />));
+    await until(() => text().includes('Update agents on this machine'));
+    expect(asked).toEqual(['vps']);
+    expect(button(/^Update all agents$/)).toBeTruthy();
+    await act(async () => root.render(<NetworkView machines={[machine('laptop'), machine('vps')]} agents={[]} hubName="hub" agentUpdates={updates} />));
+    expect(document.querySelector('[data-machine-agent-updates]')).toBeNull();
+  });
+
+  it('offers nothing on an offline machine, while the link is down, or without the owner\'s updates', async () => {
+    const { updates, asked } = fake();
+    const two = [machine('laptop'), machine('away', [SELF], false)];
+    for (const props of [{ focus: 'away', agentUpdates: updates }, { focus: 'laptop', agentUpdates: updates, live: false }, { focus: 'laptop' }]) {
+      await act(async () => root.render(<NetworkView machines={two} agents={[]} hubName="hub" {...props} />));
+      expect(document.querySelector('[data-machine-agent-updates]')).toBeNull();
+    }
+    expect(button(/^Update all agents$/)).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+});

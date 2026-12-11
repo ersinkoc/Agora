@@ -1,4 +1,5 @@
 import { writeClipboardText } from '../net/clipboard';
+import { MachineAgentUpdates, UpdateAllAgentsButton, type AgentUpdates } from './MachineAgentUpdates';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { StandbyFollowingLine, StandbyWarning, takeOverItems, TakeOverConfirm, TakeOverLine, type TakeOverAsk } from './StandbyGrant';
 import { useTakeOverAccess } from '../net/standbyGrant';
@@ -44,7 +45,9 @@ import { projectNames } from '../net/chatRooms';
 // everywhere. Nothing here moves on its own: the old diagram's animated links are gone (visual-language.md, "nothing decorative loops").
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
-export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, owner }: {
+export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, owner, agentUpdates }: {
+  /** ADR-0166 item 6 (t-5518 step 2): the owner's updates of the agents on a machine, run from here; absent, not offered. */
+  agentUpdates?: AgentUpdates;
   /** ADR-0073 Amendment A (t-6196): the owner's rename of a machine (the hub keeps it); the answer is the error code, or undefined. */
   rename?: (id: string, name: string) => Promise<string | undefined>;
   /** ADR-0019 Amendment D (t-6297): the owner's signed restart of a machine's Agora; rejects with the refusal's code. */
@@ -148,6 +151,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   // Showing the steps never opens the switch for new machines: only its own button does (main-window.md).
   const add = () => { setAdding(true); requestAnimationFrame(() => { addPanel.current?.scrollIntoView?.({ block: 'nearest' }); addPanel.current?.focus({ preventScroll: true }); }); };
 
+  const focusedOnline = focus ? all.find((m) => m.id === focus && m.online) : undefined;
   return <div className="machines">
     <div className="machines__head">
       <p className="muted m-0 min-w-0 flex-1">{t('machines-intro')}</p>
@@ -155,6 +159,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
         entries: all.flatMap((m) => { const offer = offers.byMachine.get(m.id); return offer ? [{ machine: m, offer }] : []; }),
         hubVersion: offers.hubVersion,
       })}><Icon name="download" />{t('fleet-update-open')}</Button>}
+      {agentUpdates && linkLive && <UpdateAllAgentsButton machines={all.filter((m) => m.online)} updates={agentUpdates} />}
       <Button variant="primary" aria-expanded={adding} aria-controls="machines-add" onClick={() => (adding ? setAdding(false) : add())}><Icon name="plus" />{t('machines-add')}</Button>
     </div>
 
@@ -215,6 +220,11 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
         </button>
       </li>
     </ul>
+    {/* t-5518 step 2: the machine a link chose (Settings → Agents, the palette) shows its agents' updates under the cards. */}
+    {focusedOnline && agentUpdates && linkLive && <section aria-label={visible(focusedOnline.name)} className="grid gap-2">
+      <h2 className="m-0 text-base">{visible(focusedOnline.name)}</h2>
+      <MachineAgentUpdates machine={focusedOnline} updates={agentUpdates} />
+    </section>}
 
     {old.length > 0 && <details className="kit-card machines-old">
       <summary className="cursor-pointer text-sm font-semibold">{t('old-machines-title', { count: old.length })}</summary>

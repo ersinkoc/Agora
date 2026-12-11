@@ -383,6 +383,26 @@ restarts into an update", "its settings file could not be read"), and how its la
 whole-fleet order: the hub's own machine may update itself before the others (the hub keeps running). Screens:
 `screens/machines-self-update-{dark,light}.png`.
 
+**Agents' own updates** (ADR-0166 item 6, t-5518). A machine's page (`#/machines/<id>`: its **Manage** button in the Machines place,
+the palette, the link in Settings → Agents), when that machine is online and runs agents' own updaters (it offers
+`agent.self_update.v1` under its policy `agents.self_update`), shows, for the owner while the link is live, **Update agents on this
+machine** under the cards, headed with the machine's name: it asks the machine what it has when the view opens
+(never in the background) and lists each agent it has, not the public list's untested ones, with **Check for update** and **Update**.
+Either opens the machine's own plan (the agent, the program it found, the words it runs, the version now) with **Not now** focused;
+where agents of that kind are running it says how many, and **Update even while they run** asks the machine for a new plan that names
+that choice. The window signs only a plan whose hash it computed itself, then shows the updater's own lines as they come and how it
+ended (the new version, or why not). **Update all** on that list, and **Update all agents** beside **Add a machine** when two or
+more online machines run agents' own updaters (pressed, it asks each what it has; one that does not answer is left out), first ask
+every machine for every agent's plan, one agent at a time per machine and the machines at once, and show them in one dialog: agents
+whose plans run the same program with the same words are one row, a refusal says why in its own words (npm's in one line, its
+commands under **How to fix**), and a row with any agent running is left out unless **Also update agents that are running** is ticked
+(which asks for new plans naming that choice). Nothing runs before **Update N agents**; then every agent of a row is planned again just
+before it runs, and the row runs only when each plan still runs what was shown (signed then). A machine runs one at a time and starts
+the next once it says how the last ended; the machines go at once, one failing never stops another, and each row says how its run
+ended. Closing the dialog starts nothing more. Screens (the demo with `?demo-agent-updates`):
+`screens/machine-agent-updates-{dark,light}.png`, `screens/machine-agent-update-npm-{dark,light}.png` (npm's refusal),
+`screens/machine-agent-update-all{,-done}-{dark,light}.png` (the dialog), `screens/phone-machine-agent-updates-{dark,light}.png`.
+
 **Update machines…** (ADR-0019 Amendment A decision 8, t-645 step 3): beside **Add a machine**, for the owner, when two machines or more
 have an offer. The dialog lists them as they were when it opened (name and id, version now and new, the agents that keep running), the
 hub's version, and each one chosen (a box per machine; one that no longer fits cannot be chosen); **Cancel** is first and focused. Then

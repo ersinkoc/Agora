@@ -93,6 +93,9 @@ Amends [ADR-0087](0087-install-and-update-coding-agents-from-the-window.md) and 
    - **Machines → machine → Agents:** Shows each installed kind with its current version, a "Check / Update"
      action when `[update]` is declared, a small live output log, and the `from -> to` result.
    - **Fleet "Update all agents":** Collects per-node plans and signs per node with the owner's device key.
+   - Built (t-5518): a machine's page (`#/machines/<id>`) lists its agents with Check and Update (and "Update
+     all"); the fleet "Update all agents" sits on the Machines page's head. Settings → Agents links there. Versions in the list and a
+     result kept per kind are not built yet (docs/ux/main-window.md, "Agents' own updates").
 
 7. **Threat model (new row when built; next free: `T129`).**
    - The vendor self-updater fetches over the network and runs as the user—the same trust as running

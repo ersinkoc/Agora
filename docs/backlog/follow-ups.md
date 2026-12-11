@@ -28,6 +28,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     `[update].check`, and ends with "This agent cannot update itself on this machine", though Update works. The list would need to
     know which kinds have a check.
   - *An internal word:* the "Agents of this kind are running" refusal shows its detail word `agents` as a tag.
+  - *No version in the list* (t-5518 step 2): ADR-0166 item 6 has each agent's version now and its last from → to on the machine's
+    page; the list there shows names only, and the version shows only in a plan and its result.
 - **The window cannot disconnect a project's read-only GitHub binding** (t-6009 window step, ADR-0172, 2026-12-11). The owner connects
   through a machine's gh login from the GitHub tab, but removing it is still `agora node github disconnect` on that machine.
   `ProjectGitHubDisconnect` (unsigned, it only narrows) is relayed by the hub; the tab could offer Disconnect on a read-only binding.

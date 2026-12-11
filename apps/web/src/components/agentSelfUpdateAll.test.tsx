@@ -116,30 +116,3 @@ describe('updating all agents', () => {
     expect(started).toEqual(['codex']);
   });
 });
-
-describe('Settings → Agents', () => {
-  it('offers "Update all agents" when more than one machine can update its agents, and asks every one of them', async () => {
-    const { AgentsSettings } = await import('./AgentsSettings');
-    const { demoSettingsKinds } = await import('../fixtures');
-    localStorage.clear();
-    const asked = new Set<string>();
-    const actions: FleetActions = {
-      plan: async (node, kind, _c, allow) => { asked.add(node); return planFor(node, kind, allow); },
-      start: async (node, p) => `su-${node}-${p.action.kind}`,
-    };
-    const machine = (id: string, capabilities: string[]) => ({ id, name: id, os: 'linux', online: true, agentsRunning: 0, lastSeenMs: Date.now(), capabilities });
-    const draw = (machines: ReturnType<typeof machine>[]) => act(() => root.render(<AgentsSettings machines={machines} loadKinds={async () => demoSettingsKinds}
-      selfUpdates={{ actions, log: undefined, finished: [] }} />));
-    // One machine: its own list's "Update all" is enough.
-    draw([machine('laptop', ['agent.self_update.v1']), machine('old', [])]);
-    await until(() => !!document.querySelector('[data-update-all-agents]') || text().includes('Update agents on this machine'));
-    expect(document.querySelector('[data-update-all-agents]')).toBeNull();
-    draw([machine('laptop', ['agent.self_update.v1']), machine('vps', ['agent.self_update.v1'])]);
-    await until(() => !!document.querySelector('[data-update-all-agents]'));
-    expect(text()).toContain('2 machines can update their agents from here');
-    await act(async () => { button(/^Update all agents$/)!.click(); });
-    expect(text()).toContain('Update all agents on 2 machines?');
-    await until(() => button(/^Update \d+ agents?$/)?.disabled === false);
-    expect([...asked].sort()).toEqual(['laptop', 'vps']);
-  });
-});

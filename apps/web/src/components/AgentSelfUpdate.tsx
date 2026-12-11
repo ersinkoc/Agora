@@ -44,16 +44,18 @@ export function SelfUpdateList({ machine, kinds, actions, log, finished }: {
         <div className="flex items-center justify-between gap-2">
           <h4 id={`self-update-${machine.id}`} className="set-kinds-add__title">{t('self-update-list-title')}</h4>
           {/* t-5518 (1): every agent here, one after another, after one look at all the plans. */}
-          {kinds.length > 1 && <Button size="sm" onClick={() => setAll(true)}>{t('self-update-all-machine')}</Button>}
+          {kinds.length > 1 && <Button size="sm" variant="primary" onClick={() => setAll(true)}>{t('self-update-all-machine')}</Button>}
         </div>
         <p className="muted m-0">{t('self-update-list-desc')}</p>
       </div>
-      <ul className="install-list m-0 grid list-none gap-2 p-0">
+      {/* t-5518 step 2: on the machine's page the list scrolls with the page, not in a box of its own (no install-list height). */}
+      <ul className="m-0 grid list-none gap-2 p-0">
         {kinds.map((k) => (
           <li key={k.kind} className="install-row">
-            <span className="min-w-0 flex-1 truncate font-medium">{plainText(k.name || k.kind, 40)}</span>
-            <Button size="sm" onClick={() => setOpen({ kind: k, check: true })}>{t('self-update-check')}</Button>
-            <Button size="sm" variant="primary" onClick={() => setOpen({ kind: k, check: false })}>{t('self-update-update')}</Button>
+            {/* A name wraps rather than being cut (a phone's row is narrow); one filled button per list: "Update all" where there is one. */}
+            <span className="min-w-0 flex-1 break-words font-medium">{plainText(k.name || k.kind, 40)}</span>
+            <Button size="sm" variant="ghost" onClick={() => setOpen({ kind: k, check: true })}>{t('self-update-check')}</Button>
+            <Button size="sm" variant={kinds.length > 1 ? 'secondary' : 'primary'} onClick={() => setOpen({ kind: k, check: false })}>{t('self-update-update')}</Button>
           </li>
         ))}
       </ul>

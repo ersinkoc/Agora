@@ -1,0 +1,1 @@
+- An agent's own updates now run from its machine's page (Machines › a machine, its **Manage** button), and **Update all agents** sits beside **Add a machine**; Settings → Agents links there instead of listing them. (ADR-0166, t-5518)

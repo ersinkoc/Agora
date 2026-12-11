@@ -1,10 +1,11 @@
 import { StartApproval } from './components/StartApproval';
+import type { AgentUpdates } from './components/MachineAgentUpdates';
 import type { WorkspaceActions } from './components/WorkspaceCleanup';
 import type { UpdateActions } from './net/nodeUpdate';
 import type { InstallActions } from './components/AgentInstall';
 import { actionBytes, type InstallAction, type InstallFinished } from './net/agentInstall';
 import type { SelfUpdateActions, SelfUpdates } from './components/AgentSelfUpdate';
-import { actionBytes as selfUpdateActionBytes, addLine, type SelfUpdateAction, type SelfUpdateFinished, type SelfUpdateLine } from './net/agentSelfUpdate';
+import { actionBytes as selfUpdateActionBytes, addLine, SELF_UPDATE_CAPABILITY, type SelfUpdateAction, type SelfUpdateFinished, type SelfUpdateLine } from './net/agentSelfUpdate';
 import { HelperGrants, type HelperGrant } from './components/HelperGrants';
 import { DeviceRequest } from './components/DeviceRequest';
 import { HubRecordCard } from './components/HubRecordCard';
@@ -469,8 +470,8 @@ function useDemoSelfUpdates(): SelfUpdates {
       const to = demoUpdaters[plan.action.kind]?.to ?? plan.action.fromVersion;
       const words = ['Checking for updates...', `Current version: ${plan.action.fromVersion}`, plan.action.check ? `Update available: ${to}` : `Updated to ${to}`];
       words.forEach((line, i) => setTimeout(() => setLog((l) => addLine(l, { updateId, seq: i + 1, line })), 300 * (i + 1)));
-      // t-5518 (1): Antigravity on mac no longer starts after its update, so "Update all" ends with mixed results.
-      const broke = node === 'mac' && plan.action.kind === 'antigravity-acp' && !plan.action.check;
+      // t-5518: Antigravity on the build server no longer starts after its update, so "Update all" ends with mixed results.
+      const broke = node === 'build' && plan.action.kind === 'antigravity-acp' && !plan.action.check;
       setTimeout(() => setFinished((f) => [...f, {
         node, updateId, kind: plan.action.kind, check: plan.action.check, from: plan.action.fromVersion,
         to: broke ? '' : plan.action.check ? plan.action.fromVersion : to,
@@ -480,6 +481,17 @@ function useDemoSelfUpdates(): SelfUpdates {
     },
   }), []);
   return { actions, log, finished };
+}
+
+/** t-5518 step 2, for screenshots (`#/machines[/<id>]` or the shell's Machines with `?demo-agent-updates`): every online demo machine runs
+ *  its agents' own updaters, as Settings' demo does. Nothing is sent. */
+export const demoAgentUpdates = () => { try { return new URLSearchParams(location.search).has('demo-agent-updates'); } catch { return false; } };
+export const withAgentUpdates = <M extends { online: boolean; capabilities?: readonly string[] }>(list: readonly M[]): M[] =>
+  list.map((m) => (m.online ? { ...m, capabilities: [...(m.capabilities ?? []), SELF_UPDATE_CAPABILITY] } : m));
+export function useDemoAgentUpdates(): AgentUpdates {
+  const selfUpdates = useDemoSelfUpdates();
+  const loadKinds = useCallback(async (node: string) => (node === 'laptop' || node === 'blackview' ? demoSettingsKinds : demoSettingsKinds.slice(0, 3)), []);
+  return useMemo(() => ({ loadKinds, selfUpdates }), [loadKinds, selfUpdates]);
 }
 
 // The Settings page on demo data (#/gallery/settings[/section]): every section filled, nothing sent anywhere. The review surface for the
@@ -612,12 +624,12 @@ function GalleryStartGrants() {
 }
 
 // `pairing`: an owner's session (requests to join are shown here in full, not floating); `onStart` / `onNewTerminal`: a live link.
-export function MachinesPage({ machines, agents = [], onBack, backLabel, onForget, focus, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live, workspaces, updates, rename, restart, owner }: { rename?: (id: string, name: string) => Promise<string | undefined>;
+export function MachinesPage({ machines, agents = [], onBack, backLabel, onForget, focus, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live, workspaces, updates, rename, restart, owner, agentUpdates }: { agentUpdates?: AgentUpdates; rename?: (id: string, name: string) => Promise<string | undefined>;
   /** t-6183: the owner's window (the demo's too), shown how to join a machine again. */
   owner?: boolean; restart?: (node: string) => Promise<void>; focus?: string; machines: readonly MachineModel[]; agents?: readonly AgentTileModel[]; onBack: () => void; backLabel?: string; onForget?: (ids: string[], refuseReturn: boolean) => Promise<Map<string, string | undefined>>; pairing?: PairingUi; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; heldGrants?: (machine: string) => Promise<HelperGrant[]>; revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>; live?: boolean; workspaces?: WorkspaceActions; updates?: UpdateActions }) {
   return (
     <PageFrame wide title={t('machines-title')} onBack={onBack} backLabel={backLabel}>
-      <NetworkView machines={machines} agents={agents} hubName={window.location.host} onForget={onForget} focus={focus} pairing={pairing} owner={owner} onStart={onStart} onNewTerminal={onNewTerminal} heldGrants={heldGrants} revokeHeld={revokeHeld} live={live} workspaces={workspaces} updates={updates} rename={rename} restart={restart} />
+      <NetworkView machines={machines} agents={agents} hubName={window.location.host} onForget={onForget} focus={focus} pairing={pairing} owner={owner} onStart={onStart} onNewTerminal={onNewTerminal} heldGrants={heldGrants} revokeHeld={revokeHeld} live={live} workspaces={workspaces} updates={updates} rename={rename} restart={restart} agentUpdates={agentUpdates} />
     </PageFrame>
   );
 }
