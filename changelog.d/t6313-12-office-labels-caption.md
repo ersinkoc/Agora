@@ -1,0 +1,1 @@
+- The 3D Office's "Labels" caption has a backing, so it stays readable over a light floor in the dark theme.
