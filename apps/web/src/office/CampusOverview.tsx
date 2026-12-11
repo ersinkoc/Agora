@@ -16,6 +16,22 @@ import type { campusOverview, campusProjects } from './overview';
 type Overview = ReturnType<typeof campusOverview>;
 type Projects = ReturnType<typeof campusProjects>;
 
+/** t-5495/t-5498 polish: the line that opens the sidebar names who waits, not a count pointing elsewhere. One agent: its name and what its
+ *  first request asks, as its row does; more: how many and their names (the first three, then how many more). */
+function SidebarNeeds({ needsYou, asks }: { needsYou: Overview['needsYou']; asks?: (agentId: string) => { words?: string } | undefined }) {
+  const [first] = needsYou;
+  if (needsYou.length === 1 && first) {
+    const words = first.location.agent ? asks?.(first.location.agent)?.words : undefined;
+    return <span>{visible(first.name)}{words && <small className="office-needs-ask">{words}</small>}</span>;
+  }
+  // Each name holds together (no break at its " · "): the line breaks only between names.
+  const names = needsYou.slice(0, SIDEBAR_NAMES).map(({ name }) => visible(name).replace(/ /g, '\u00a0')).join(', ');
+  const more = needsYou.length - SIDEBAR_NAMES;
+  return <span>{more > 0 ? t('office-needs-wait-more', { count: needsYou.length, names, left: more }) : t('office-needs-wait', { count: needsYou.length, names })}</span>;
+}
+
+const SIDEBAR_NAMES = 3;
+
 export function CampusOverview({ overview, projects, removedProjects = [], fleet = [], project, route, changes, names, locations, now, sinceOf, endedOf, ask, asks, doing, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, inSidebar, onProject, onVisit, onRoute, onBoard }: {
   overview: Overview;
   projects: Projects;
@@ -117,9 +133,9 @@ export function CampusOverview({ overview, projects, removedProjects = [], fleet
 
     {needsYou.length > 0 && inSidebar && <section className="office-section" data-office-needs-sidebar="">
       <h3>{t('state-needs-you')}</h3>
-      <button type="button" className="office-row" onClick={inSidebar}>
+      <button type="button" className="office-row" onClick={inSidebar} title={t('office-needs-open-sidebar')}>
         <span className="office-dot" aria-hidden="true" data-state="needs-you" />
-        <span>{t('office-needs-in-sidebar', { count: needsYou.length })}</span><Icon name="chevron" />
+        <SidebarNeeds needsYou={needsYou} asks={asks} /><Icon name="chevron" />
       </button>
     </section>}
     {needsYou.length > 0 && !inSidebar && <section className="office-section" ref={needsList}>

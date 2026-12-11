@@ -129,12 +129,32 @@ describe('Campus "Needs you" beside an open sidebar', () => {
     expect(host.querySelector('[data-office-answer]')).toBeNull();
     expect(host.querySelector('.office-needs-row')).toBeNull();
     const line = host.querySelector('[data-office-needs-sidebar] button') as HTMLButtonElement;
-    expect(line.textContent).toBe('2 in the sidebar');
+    // t-5495/t-5498 polish: it names who waits.
+    expect(line.textContent).toBe('2 agents wait: codex\u00a0·\u00a0mint, claude\u00a0·\u00a0plum');
     act(() => line.click());
     expect(opened).toEqual(['needs']);
     act(() => root.render(<Campus needsYou={rows} asks={asks} />));
     expect(host.querySelector('[data-office-needs-sidebar]')).toBeNull();
     expect(host.querySelectorAll('[data-office-answer]').length).toBe(2);
+  });
+
+  it('names the one agent that waits and what it asks, and past three names says how many more', () => {
+    const asks = new Map([[ask().agentId, ask()]]);
+    const opened: string[] = [];
+    const words = (id: string) => (id === 'n1/a1' ? { words: 'wants to run a command' } : undefined);
+    act(() => root.render(<CampusOverview overview={overview([row('n1/a1', 'codex · mint')])} projects={[]} changes={[]} names={new Map()}
+      locations={new Map()} now={0} ask={(id) => (asks.has(id) ? <span /> : undefined)} asks={words} inSidebar={() => opened.push('needs')}
+      onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />));
+    const line = host.querySelector('[data-office-needs-sidebar] button') as HTMLButtonElement;
+    expect(line.textContent).toBe('codex · mintwants to run a command');
+    expect(line.querySelector('small')?.textContent).toBe('wants to run a command');
+    expect(line.title).toBe('Open Needs you in the sidebar');
+    act(() => line.click());
+    expect(opened).toEqual(['needs']);
+    const five = ['mint', 'plum', 'teal', 'amber', 'sky'].map((name, i) => row(`n1/a${i}`, `claude · ${name}`));
+    act(() => root.render(<Campus needsYou={five} asks={asks} inSidebar={() => {}} />));
+    expect((host.querySelector('[data-office-needs-sidebar] button') as HTMLButtonElement).textContent)
+      .toBe('5 agents wait: claude\u00a0·\u00a0mint, claude\u00a0·\u00a0plum, claude\u00a0·\u00a0teal and 2 more');
   });
 
   it('closes a card that was open when the sidebar opens', () => {

@@ -554,7 +554,8 @@ only, default **A card over the window**): a card, a small banner only, or nothi
   same requests: the side panel on Needs you, a panel of the layout showing it, or the 3D Office's Needs you for the rows it draws (not
   those past "Show more", and only while the list is in view). Under the window shell, while the right sidebar is open its Needs you tab
   draws the requests, so the 3D Office's campus column does not list them again (t-4478, one request never drawn twice, t-4267): its
-  Needs you is one line, "N in the sidebar", that opens the sidebar on Needs you, with no rows, Answer or card (a card open there closes);
+  Needs you is one line that names who waits (one agent: its name and what its first request asks, "claude · amber wants to run a
+  command"; more: "2 agents wait: …" with the first three names and how many more) and opens the sidebar on Needs you, with no rows, Answer or card (a card open there closes);
   closing the sidebar brings the rows back. That line is no copy of the banner. In the Office a state's mark keeps its state's colour
   (Working blue in Just now and on the building tags; [dark](screens/office-needs-sidebar-1280-dark.png), [light](screens/office-needs-sidebar-1280-light.png)). Anything no list shows keeps it: another project's request while the Office
   shows one project, or a machine asking to join. It comes back when the list closes. Nothing about a request is stored anywhere; only

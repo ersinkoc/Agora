@@ -37,8 +37,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `parent` against the member's project folders, as for a folder listing, the window session that started a clone follows it as now,
   and `RepoCloneFinished` reaches that member too (`agora_hub::scope`). The node already refuses a device limited to projects outside
   them (`grants::folder_action`).
-- **The Office's Campus › Needs you row "1 in the sidebar" reads oddly** (t-5495/t-5498 polish, agent-204, 2026-12-09). Where the
-  side panel already lists the requests, the row could name the agent (or say who waits) instead of a count pointing elsewhere.
+- **Docs shots `office-needs-sidebar-1280-{dark,light}.png` show the old Needs you line** (t-5495/t-5498 polish, 2026-12-11). The Office's
+  campus line beside an open sidebar now names who waits (main-window.md), but these two shots from t-4478 still read "1 in the
+  sidebar". No script makes them (t-4478 took them by hand at 1280 in the Office with the sidebar open): retake them that way.
 - **win: the node's refusal of a file symlink in a Git folder's logs and refs is untested on Windows** (t-5315/t-4618, 2026-12-09).
   `git::ref_paths::refuse_linked` refuses a symlinked or hard-linked log or ref file, but its symlink tests use
   `agora_platform::symlink`, which is Unix-only, so they never run on Windows; WHITE measured (agent-85) that git there follows a
