@@ -3,8 +3,8 @@
 Status: format 1, defined with the schema step (t-6001). The parser and validator, one shared implementation for the board's writer and
 the node with no I/O, are built (step 2, t-6002: `agora_core::flow::parse`); the runner comes with step 3 and a node's checks with step
 4 (the run itself is built, S4a). A node's own board takes and stops a flow (S3b-2) and drives its runs (S3b-3a, below) with their
-gives of the task itself (S3b-3b), except a give of a review task (S3b-3b part 2) and a `check` (S3b-3c), where a run waits for now;
-until then a node offers no `flow.v1` and only its own control socket brings a `FlowEnable`.
+gives (S3b-3b), except a `check` (S3b-3c), where a run waits for now; until then a node offers no `flow.v1` and only its own control
+socket brings a `FlowEnable`.
 
 A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
 whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language
@@ -150,6 +150,12 @@ reason the card was given back with is cleared. The prompt is the task's, then t
   given back: the `wait` takes its `given_back` edge, by default Blocked and the leader told. It is never given again by itself. This
   is the fail-closed reading (agent-224): the board cannot tell a prompt that never arrived from a person's take-back, so neither ends
   the run nor gives the card again.
+- **A give after the task was reported gives a review task** (t-6003 Q7(a), ADR-0155): the flow makes one for it, titled as the
+  task, linked to it (`reviews`) and created by `flow`, written in one commit with the run that names it, then gives it as above. Its
+  prompt says which task it reviews. An agent that held the task never takes it: the slot's other agents come first, and with only
+  such agents bound the run pauses (refused), the review task left open. A restart gives the review task the run made, never a
+  second; one still open and given back by no one is given again at the next give of that step. The `wait` after it reads the review
+  task's report. A reported task sent back along a back edge is not given at all (Q7(b) is off): the run pauses there.
 - Stop, another flow in its place and the expiry take back the gives not typed yet (a prompt held for its agent or still queued), and
   give their cards back open; one already typed stays with its agent, as a leader's (ADR-0169 decision 7).
 

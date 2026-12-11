@@ -804,6 +804,7 @@ impl Mesh {
             id,
             &rec.task.title,
             &rec.detail,
+            rec.reviews.as_ref().map(TaskId::as_str),
             note,
             tail,
             self.limits.max_body_bytes,
@@ -812,6 +813,42 @@ impl Mesh {
             self.emit_task_fields(&tid);
         }
         Ok(prompt)
+    }
+
+    /// ADR-0155 and t-6003 Q7(a): the review task a flow makes for task `reviews` of `project` (open, on the board, not archived), as
+    /// the board's own create makes a card (its limits and rates, by [`Self::FLOW_RELEASER`] as its creator), titled as the task it
+    /// reviews and linked to it: the reviewed task's holders so far may never take it.
+    pub fn flow_create_review(
+        &mut self,
+        project: &str,
+        reviews: &str,
+        now: u64,
+    ) -> Result<TaskId, Error> {
+        let (link, authors) = self
+            .review_link(project, reviews)
+            .map_err(|e| e.to_error(&self.limits))?;
+        let title = self
+            .tasks
+            .get(&link)
+            .map(|t| t.task.title.clone())
+            .ok_or_else(|| missing(reviews))?;
+        let id = self.edit_board(
+            project,
+            Self::FLOW_RELEASER,
+            Edit::Create(agora_protocol::v1::BoardTaskCreate {
+                title,
+                ..Default::default()
+            }),
+            now,
+        )?;
+        let row = self
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| missing(id.as_str()))?;
+        row.reviews = Some(link);
+        row.authors = authors;
+        self.task_changed(&id);
+        Ok(id)
     }
 
     pub fn give_back(&mut self, by: &AgentId, task: &str, raw: &str) -> Result<(), Error> {
@@ -1066,6 +1103,39 @@ mod tests {
             .flow_dispatch("p", &AgentId::new("node/x"), other.as_str(), None, None)
             .is_err());
         assert!(matches!(mesh.tasks[&other].task.state(), TaskState::Open));
+    }
+
+    /// t-6003 Q7(a): the flow's review task is titled as the task it reviews and linked to it; the task's holder may not take it, and
+    /// its prompt names the task it reviews. A task of no board here is refused.
+    #[test]
+    fn a_flows_review_task_names_its_task_and_keeps_its_holder_out() {
+        let mut mesh = Mesh::new(Limits::default());
+        let author = agent(&mut mesh, "node/a");
+        let reviewer = agent(&mut mesh, "node/b");
+        let work = mesh
+            .edit_board("p", "owner", new_task("work", &[]), 0)
+            .unwrap();
+        mesh.task_claim(&author, work.as_str()).unwrap();
+        mesh.task_complete(&author, work.as_str(), "done").unwrap();
+        let review = mesh.flow_create_review("p", work.as_str(), 0).unwrap();
+        let row = &mesh.tasks[&review];
+        assert_eq!(row.task.title, "work");
+        assert_eq!(row.reviews.as_ref(), Some(&work));
+        assert_eq!(row.fields.as_ref().unwrap().created_by, Mesh::FLOW_RELEASER);
+        assert!(mesh
+            .flow_dispatch("p", &author, review.as_str(), None, None)
+            .is_err());
+        let prompt = mesh
+            .flow_dispatch("p", &reviewer, review.as_str(), None, None)
+            .unwrap();
+        assert!(
+            prompt.contains(&format!(
+                "a review of task {} on the same board",
+                work.as_str()
+            )),
+            "{prompt}"
+        );
+        assert!(mesh.flow_create_review("q", work.as_str(), 0).is_err());
     }
 
     #[test]

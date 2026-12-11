@@ -155,19 +155,32 @@ pub fn build_prompt_with_note(
 const MAX_FLOW_NOTE: usize = 1024;
 const MAX_FLOW_TAIL: usize = 4096;
 
-/// ADR-0169 decision 2 (t-6003 S3b-3b): the prompt a flow's give sends: the task's own block as [`build_prompt`], then the note its last
-/// edge carried, in blocks of their own after it. `note` is the flow's fixed text, which the owner signed; `tail` is a check's output
-/// tail, untrusted data as task text is. At most `max_bytes` long: the tail goes first when it does not fit, then the note, so the task
-/// is always given.
+/// Agora's line for a review task a flow made (ADR-0155, t-6003 Q7(a)); `{task}` is the reviewed task's id, which the board made.
+const FLOW_REVIEW_LINE: &str = "This task is a review of task {task} on the same board, made by the project's flow: read that task and \
+     the work its holder reported (task_list shows it), and report what you find with task_complete on this task. You never held task \
+     {task}, which is why it is yours to review.\n";
+
+/// ADR-0169 decision 2 (t-6003 S3b-3b): the prompt a flow's give sends: the task's own block as [`build_prompt`], then, for a review
+/// task the flow made, Agora's line naming the task it reviews (`reviews`), then the note its last edge carried, in blocks of their own
+/// after it. `note` is the flow's fixed text, which the owner signed; `tail` is a check's output tail, untrusted data as task text is.
+/// At most `max_bytes` long: the tail goes first when it does not fit, then the note, so the task is always given.
+#[allow(clippy::too_many_arguments)]
 pub fn build_flow_prompt(
     project: &str,
     task_id: &str,
     title: &str,
     detail: &str,
+    reviews: Option<&str>,
     note: Option<&str>,
     tail: Option<&str>,
     max_bytes: usize,
 ) -> String {
+    let line = reviews
+        .map(|r| {
+            let r = clean(r, false);
+            FLOW_REVIEW_LINE.replace("{task}", cut(&r, 64))
+        })
+        .unwrap_or_default();
     let block = |intro: &str, tag: &str, text: &str, max: usize| {
         let text = clean(text, true);
         let text = cut(&text, max).to_string();
@@ -195,7 +208,9 @@ pub fn build_flow_prompt(
         [note.as_deref(), None],
         [None, None],
     ] {
-        let extra: String = blocks.into_iter().flatten().collect();
+        let extra: String = std::iter::once(line.as_str())
+            .chain(blocks.into_iter().flatten())
+            .collect();
         let prompt = build_prompt(
             project,
             task_id,
@@ -207,7 +222,13 @@ pub fn build_flow_prompt(
             return format!("{prompt}{extra}");
         }
     }
-    build_prompt(project, task_id, title, detail, max_bytes)
+    build_prompt(
+        project,
+        task_id,
+        title,
+        detail,
+        max_bytes.saturating_sub(line.len()),
+    ) + &line
 }
 
 /// ADR-0156 slice 3 (t-3205 S5): Agora's own words when a task is handed on at its last holder's checkpoint (template text, not UI
@@ -522,6 +543,7 @@ mod tests {
             "t-1",
             "Fix it",
             "the detail",
+            None,
             Some("The tests failed."),
             Some("```\nerror: boom"),
             64 * 1024,
@@ -543,6 +565,7 @@ mod tests {
                 "Fix it",
                 "the detail",
                 None,
+                None,
                 Some(" "),
                 64 * 1024
             ),
@@ -555,6 +578,7 @@ mod tests {
             "t-1",
             "Fix it",
             "the detail",
+            None,
             Some("short"),
             Some(&"x".repeat(4000)),
             small,
@@ -569,6 +593,7 @@ mod tests {
             "t-1",
             "Fix it",
             "the detail",
+            None,
             Some(&"n".repeat(1000)),
             None,
             task.len() + 10,
@@ -577,5 +602,13 @@ mod tests {
             bare,
             build_prompt("p", "t-1", "Fix it", "the detail", task.len() + 10)
         );
+        // A review task the flow made names the task it reviews, in Agora's own line after the task's block.
+        let review =
+            build_flow_prompt("p", "t-2", "Fix it", "", Some("t-1"), None, None, 64 * 1024);
+        assert!(
+            review.contains("This task is a review of task t-1 on the same board"),
+            "{review}"
+        );
+        assert!(review.starts_with(&build_prompt("p", "t-2", "Fix it", "", 64 * 1024)));
     }
 }

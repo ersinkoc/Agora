@@ -3,9 +3,10 @@
 //! makes in one durable commit ([`super::local_board::flows`]); a notice goes out only after that commit. Facts are read from the
 //! committed board, never from events or from what an agent wrote, so a restart misses none.
 //!
-//! This step drives `take`, `give` (of the task itself, S3b-3b), `wait`, `branch`, `message`, `move`, the block-and-tell of a spent loop
-//! or a give-back, `ask` for a Review, the end of a run, a spent budget and the expiry. A run at a `check`, or at a give of a review task
-//! (S3b-3b part 2), waits there.
+//! This step drives `take`, `give` (S3b-3b), `wait`, `branch`, `message`, `move`, the block-and-tell of a spent loop or a give-back,
+//! `ask` for a Review, the end of a run, a spent budget and the expiry. A run at a `check` waits there (S3b-3c). A give after the task
+//! was reported gives a review task the flow makes for it (t-6003 Q7(a), ADR-0155's review independence): made first, with the run that
+//! names it, then given as the task itself is.
 //!
 //! A give is made by the daemon's control layer ([`FlowGives`]) outside the board's lock, since a dispatch claims under it; its claim and
 //! the run that records it are one durable commit ([`super::local_board::LocalBoards::give_flow_claim`]), so a restart never gives twice.
@@ -184,6 +185,17 @@ fn fact_of(
             (Some(_), false) => TaskFact::Reported,
         },
     }
+}
+
+/// Whether `review` is a review task of `task` the flow may give now: open, given back by no one, not archived, and still reviewing it.
+fn ready_review(mesh: &Mesh, project: &str, review: &str, task: &str) -> bool {
+    mesh.board_task(project, review).is_ok_and(|e| {
+        e.status == TaskStatus::Open
+            && e.reviews.as_ref().is_some_and(|r| r.as_str() == task)
+            && e.fields
+                .as_ref()
+                .is_none_or(|f| !f.archived && f.release_reason.is_empty())
+    })
 }
 
 /// Whether the run stands at a step that waits for a person's Review decision.
@@ -402,7 +414,70 @@ impl MeshServer {
                             after,
                         })));
                     }
-                    // A review task's give (S3b-3b part 2) and a check (S3b-3c) wait here for their steps.
+                    // t-6003 Q7(a): the task was reported; a review task the flow made for it, open and given to no one, is given now;
+                    // none yet, it is made first, alone in its commit with the run that names it.
+                    Action::Give {
+                        slot,
+                        target: GiveTarget::Review,
+                        note,
+                    } => {
+                        let ready = {
+                            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+                            rt.review_task
+                                .clone()
+                                .filter(|r| ready_review(&mesh, project, r, &task))
+                        };
+                        let Some(review) = ready else {
+                            let mut made = rt.clone();
+                            made.run = Some(run);
+                            return match board
+                                .write_flow_review(&self.mesh, project, made, &task, now_ms)
+                            {
+                                Ok(review) => {
+                                    crate::log_line!("flow: {project} {name}: task {task} step {step_id}: review task {review} made");
+                                    Some(Step::Wrote(Vec::new()))
+                                }
+                                Err(error) => self
+                                    .give_refused_here(board, project, name, &task, before, &error),
+                            };
+                        };
+                        let mut given = run.clone();
+                        let mut after = rt.clone();
+                        runner.complete(
+                            &mut given,
+                            Done::Given {
+                                claim_revision: 0,
+                                to: Holder::Review,
+                            },
+                            &mut after.used,
+                            now_ms,
+                        );
+                        after.run = Some(given);
+                        let candidates = {
+                            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut c = slot_agents(&team, &statement, &slot, &node);
+                            // One that held the task may not review it (the claim refuses it): the others first.
+                            c.sort_by_key(|i| {
+                                (
+                                    mesh.check_task_claim(&i.agent, &review).is_err(),
+                                    mesh.claimed_task(&i.agent).is_some(),
+                                )
+                            });
+                            c
+                        };
+                        return Some(Step::Give(Box::new(PendingGive {
+                            project: project.to_string(),
+                            task: review,
+                            sha256: kept.sha256,
+                            expires_at_ms: kept.expires_at_ms,
+                            statement,
+                            candidates,
+                            note,
+                            before,
+                            after,
+                        })));
+                    }
+                    // A check (S3b-3c) waits here for its step; a reported task sent back is never given here (Q7(b) is off).
                     Action::Wait { .. } | Action::Give { .. } | Action::Check { .. } => {
                         rt.run = Some(run)
                     }
@@ -527,6 +602,36 @@ impl MeshServer {
                     .map(|()| Step::Wrote(Vec::new()))
             }
         }
+    }
+
+    /// A review task the board would not make for a give: a board that cannot be written waits for the next pass; any other refusal
+    /// pauses the run (refused), written alone.
+    fn give_refused_here(
+        &self,
+        board: &mut super::local_board::LocalBoards,
+        project: &str,
+        name: &str,
+        task: &str,
+        before: FlowRuntime,
+        error: &agora_protocol::Error,
+    ) -> Option<Step> {
+        use agora_protocol::ErrorCode;
+        crate::log_line!(
+            "flow: {project} {name}: task {task}: no review task made ({:?})",
+            error.code
+        );
+        if matches!(
+            error.code,
+            ErrorCode::BoardUnavailable | ErrorCode::BoardFull | ErrorCode::FlowNotEnabled
+        ) {
+            return None;
+        }
+        let mut paused = before;
+        paused.run.as_mut()?.paused = Some(Pause::Refused);
+        board
+            .write_flow(&self.mesh, project, paused, None)
+            .ok()
+            .map(|()| Step::Wrote(Vec::new()))
     }
 
     /// Makes the give `g` read under the board's lock: through the daemon's [`FlowGives`], with [`Self::flow_give_claim`] as its claim.

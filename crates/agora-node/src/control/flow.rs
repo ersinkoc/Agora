@@ -1085,4 +1085,166 @@ next = "take"
             (Err(FlowGiveRefusal::Wait("agent")), false)
         );
     }
+
+    /// t-6003 Q7(a): take → give the developer → wait for the report → give the reviewer (a review task) → wait for its report → tell.
+    const REVIEWED: &str = r#"format = 1
+name = "reviewed"
+slots = ["developer", "reviewer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "give-developer"
+
+[[steps]]
+id = "give-developer"
+kind = "give"
+slot = "developer"
+next = "wait-developer"
+
+[[steps]]
+id = "wait-developer"
+kind = "wait"
+for = "reported"
+next = "give-reviewer"
+
+[[steps]]
+id = "give-reviewer"
+kind = "give"
+slot = "reviewer"
+next = "wait-reviewer"
+
+[[steps]]
+id = "wait-reviewer"
+kind = "wait"
+for = "reported"
+next = "tell"
+
+[[steps]]
+id = "tell"
+kind = "message"
+to = "leader"
+text = "Reviewed."
+next = "take"
+"#;
+
+    /// `giving`'s node with `REVIEWED` enabled instead, its reviewer slot bound as `reviewer`.
+    fn reviewing(tag: &str, reviewer: v1::FlowRoleBinding) -> (Node, Arc<ClaimFirst>) {
+        let n = led(tag);
+        guarded(&n);
+        n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
+            .unwrap();
+        let enable = signed(
+            &n.owner,
+            "dev-1",
+            REVIEWED.into(),
+            vec![role("developer", v1::TeamRole::Developer), reviewer],
+            2,
+            |s| s.name = "reviewed".into(),
+        );
+        info(&n, enable).unwrap();
+        let gives = Arc::new(ClaimFirst::default());
+        n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
+        (n, gives)
+    }
+
+    fn task_of(n: &Node, task: &str) -> agora_mesh::broker::TaskEntry {
+        let mesh = n.mesh.mesh();
+        let m = mesh.lock().unwrap();
+        m.board_task(P, task).unwrap()
+    }
+
+    /// t-6003 Q7(a) (ADR-0155): once the developer reported the task, the flow's next give is of a review task it makes for it, titled
+    /// as the task and linked to it, written with the run that names it before it is given; the reviewer's prompt names the task it
+    /// reviews, and its report moves the run on.
+    #[test]
+    fn a_give_after_the_report_gives_a_review_task_the_flow_made() {
+        let reviewer = v1::FlowRoleBinding {
+            slot: "reviewer".into(),
+            to: Some(To::Agent(who("a", 1))),
+        };
+        let (n, gives) = reviewing("flow-review-give", reviewer);
+        let task = agent_task(&n, "work");
+        let stored = |n: &Node| -> serde_json::Value {
+            serde_json::from_slice(&n.store().unwrap()).unwrap()
+        };
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        n.mesh.drive_flows(now, &mut cache);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_complete(&AgentId::new("b"), &task, "done")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        assert!(
+            n.mesh.drive_flows(now + 1000, &mut cache) >= 3,
+            "made, given, waiting"
+        );
+        let review = stored(&n)["flows"][0]["review_task"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let entry = task_of(&n, &review);
+        assert_eq!(entry.title, "work");
+        assert_eq!(
+            entry.reviews.as_ref().map(|r| r.as_str()),
+            Some(task.as_str())
+        );
+        assert_eq!(entry.owner.as_ref().map(|a| a.as_str()), Some("a"));
+        assert_eq!(stored(&n)["flows"][0]["given_agent"], "a");
+        let prompt = gives.prompts.lock().unwrap()[1].clone();
+        assert!(
+            prompt.contains(&format!("a review of task {task} on the same board")),
+            "{prompt}"
+        );
+        // Its report moves the run on: the leader is told.
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_complete(&AgentId::new("a"), &review, "fine")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        assert!(n.mesh.drive_flows(now + 2000, &mut cache) >= 1);
+        assert_eq!(
+            flow_notices(&n, "a"),
+            vec!["[flow reviewed] Reviewed.".to_string()]
+        );
+    }
+
+    /// ADR-0155 decision 5: an agent that held the task never reviews it. With only the task's own developer bound to the reviewer slot,
+    /// the review task is made, its give is refused by the board and the run pauses (refused); the review task stays open.
+    #[test]
+    fn a_review_task_is_never_given_to_the_tasks_own_holder() {
+        let (n, gives) = reviewing(
+            "flow-review-author",
+            role("reviewer", v1::TeamRole::Developer),
+        );
+        let task = agent_task(&n, "work");
+        let stored = |n: &Node| -> serde_json::Value {
+            serde_json::from_slice(&n.store().unwrap()).unwrap()
+        };
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        n.mesh.drive_flows(now, &mut cache);
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_complete(&AgentId::new("b"), &task, "done")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        let flow = stored(&n)["flows"][0].clone();
+        assert_eq!(flow["run"]["paused"], "refused", "{flow}");
+        let review = flow["review_task"].as_str().unwrap().to_string();
+        assert_eq!(task_of(&n, &review).owner, None);
+        assert_eq!(
+            gives.prompts.lock().unwrap().len(),
+            1,
+            "the developer's give only"
+        );
+        // Paused: no second review task is made.
+        assert_eq!(n.mesh.drive_flows(now + 2000, &mut cache), 0);
+    }
 }

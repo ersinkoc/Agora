@@ -422,6 +422,52 @@ impl LocalBoards {
         written
     }
 
+    /// t-6003 Q7(a): the review task a flow makes for its task `reviews` before it gives it, written with `runtime` (the flow kept for
+    /// `project`, as the driver read it), which then names it as its `review_task`, in one durable commit: a restart finds the review
+    /// task the run made and gives that one, never a second. Returns its id. Nothing changes on an error.
+    pub(in crate::mesh_server) fn write_flow_review(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        mut runtime: FlowRuntime,
+        reviews: &str,
+        now: u64,
+    ) -> Result<String, agora_protocol::Error> {
+        let not_enabled = || agora_protocol::Error::new(agora_protocol::ErrorCode::FlowNotEnabled);
+        let kept = self
+            .teams
+            .get(project)
+            .and_then(|t| t.flow())
+            .map(|k| k.sha256);
+        let previous = self.flows.get(project).cloned().ok_or_else(not_enabled)?;
+        if kept != Some(runtime.sha256) || previous.sha256 != runtime.sha256 {
+            return Err(not_enabled());
+        }
+        if self.failed {
+            return Err(super::super::board_unavailable(project));
+        }
+        let made = std::cell::RefCell::new(None::<String>);
+        let written = self.mutate_and_commit(
+            mesh,
+            project,
+            None,
+            |m| {
+                let id = m.flow_create_review(project, reviews, now)?;
+                *made.borrow_mut() = Some(id.as_str().to_string());
+                Ok(id.as_str().to_string())
+            },
+            |board, candidate| {
+                runtime.review_task = made.borrow().clone();
+                board.flows.insert(project.to_string(), runtime);
+                board.commit_project(project, candidate, None)
+            },
+        );
+        if written.is_err() {
+            self.flows.insert(project.to_string(), previous);
+        }
+        written
+    }
+
     fn commit_flows_alone(&mut self, mesh: &Mutex<Mesh>) -> io::Result<()> {
         let next = mesh.lock().unwrap_or_else(|e| e.into_inner()).next_id();
         let rows = self.committed_rows.values().cloned().collect();
