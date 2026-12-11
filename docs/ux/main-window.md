@@ -766,6 +766,11 @@ See `experience.md`. Command palette, attention flow, and fleet view are part of
 
 One window: **Machine**, then **Working folder** (a known folder in one click, or a typed path), then **Agent** and options. Choosing the folder shows the resolved folder, branch and the rule that nothing is changed before anything starts.
 
+A known folder its machine cannot open (moved or deleted, t-6195, #1269) is never filled in: the window looks at the folder it would fill
+in on its machine first, as **Browse** does, and fills in the next known folder instead. A folder the machine reported missing at its
+start is skipped without a look. Such a folder is listed last under the known folders, marked **Not found**. **Browse** on a path that
+is gone opens the nearest folder above it that the machine can open (else its home) and says so.
+
 On a window 900 px wide or more (t-4533) the start window is wide and in three columns side by side, so nothing falls out of view at
 1280×800. **Where** has the machine, the folder (or the known folders) and its options. **Agent** has the agent cards, then
 **Conversation**: that list takes the rest of the column and scrolls inside itself. **How it acts** has the account, the kind's

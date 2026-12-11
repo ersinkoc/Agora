@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { sharesName } from '../model';
 import type { MachineModel, ProjectChoice } from '../net/view';
-import { childPath, directoryReasonKey, knownFolders, type DirectoryInfo, type DirectoryListing } from '../net/directory';
+import { childPath, directoryReasonKey, folderGone, knownFolders, parentPath, type DirectoryInfo, type DirectoryListing } from '../net/directory';
 import { ROLE_REFUSAL, refusalCode } from '../net/startRefusal';
 import { isRegistryKind } from '../net/agentKinds';
 import { visible } from '../net/hidden';
@@ -131,7 +131,13 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   // ADR-0069: where the chosen machine's program runs from, when that folder is not on its PATH.
   const binary = online.find(m => m.id === node)?.binary || undefined;
   const machineOs = online.find(m => m.id === node)?.os;
-  const [path, setPath] = useState(preset && initialPath ? initialPath : initialProject && initialProject.node === (preset ?? initialProject.node) ? initialProject.path ?? '' : '');
+  // t-6195 (#1269): known folders found gone on their machine (its own missing projects, and a folder it could not open when the window
+  // looked): never filled in, listed last and marked.
+  const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
+  const isGone = (n: string, p: string) => gone.has(`${n}\n${p}`) || !!machines.find((m) => m.id === n)?.missingProjects?.includes(p);
+  // The folder filled in for machine `n`: its first known folder not found gone (and not `skip`).
+  const firstKnown = (n: string, skip = '') => projects.find((p) => p.node === n && !!p.path && p.path !== skip && !isGone(n, p.path))?.path ?? '';
+  const [path, setPath] = useState(preset && initialPath ? initialPath : initialProject && initialProject.node === (preset ?? initialProject.node) ? firstKnown(initialProject.node) : '');
   const [kinds, setKinds] = useState<KindChoice[] | 'loading' | 'failed'>('loading');
   const [kind, setKind] = useState('');
   const [info, setInfo] = useState<DirectoryInfo>();
@@ -236,21 +242,24 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   // The folder picker: what the machine answered for the folder being looked at.
-  const [browse, setBrowse] = useState<{ listing?: DirectoryListing; busy: boolean; failed?: boolean; reason?: string } | undefined>();
+  // `nearest`: the folder asked for, when it could not be opened and the nearest one above it that could is shown instead (t-6195).
+  const [browse, setBrowse] = useState<{ listing?: DirectoryListing; busy: boolean; failed?: boolean; reason?: string; nearest?: string } | undefined>();
   const [canBrowse, setCanBrowse] = useState(!!list);
   const lookGen = useRef(0);
-  const look = async (at: string) => {
+  const look = async (at: string, asked?: string) => {
     if (!list) return;
-    const gen = ++lookGen.current;
+    const gen = asked === undefined ? ++lookGen.current : lookGen.current;
     setBrowse((b) => ({ listing: b?.listing, busy: true }));
     // Looking again (the machine may trust this browser by now) clears that notice; it comes back if it still holds.
     setError((e) => e === 'approval-not-trusted' ? undefined : e);
     try {
       const listing = await list(node, at);
-      if (lookGen.current === gen) setBrowse({ listing, busy: false });
+      if (lookGen.current === gen) setBrowse({ listing, busy: false, ...(asked !== undefined ? { nearest: asked } : {}) });
     }
     catch (e) {
       if (lookGen.current !== gen) return;
+      // t-6195 (#1269): a folder the machine cannot open (moved or deleted) opens the nearest one above it that it can, else its home.
+      if (at && folderGone(e)) { await look(parentPath(at), asked ?? at); return; }
       // A machine without the command: keep the typed path, and do not offer the picker again.
       if ((e as { code?: string }).code === 'protocol.capability_missing') { setCanBrowse(false); setBrowse(undefined); }
       // RM-26: a machine that does not trust this browser yet says so as it does for a chosen folder (the notice and the command that
@@ -294,8 +303,26 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   const chooseGen = useRef(0);
   const busyRef = useRef(false);
   useEffect(() => () => { lookGen.current++; chooseGen.current++; busyRef.current = false; }, []);
+  const markGone = (n: string, p: string) => setGone((g) => (g.has(`${n}\n${p}`) ? g : new Set(g).add(`${n}\n${p}`)));
+  // t-6195 (#1269): a known folder filled in by the window (never one the person typed or picked) is looked at on its machine first, as
+  // Browse looks; one the machine cannot open is marked and the next known folder is filled in instead. A machine or window that
+  // cannot list leaves it as it was.
+  useEffect(() => {
+    if (!list || !node || !path || typed.current || info || busyRef.current) return;
+    if (!projects.some((p) => p.node === node && p.path === path) || isGone(node, path)) return;
+    let current = true;
+    // Filled in again only when nothing was chosen meanwhile (a task's folder chosen by itself says why it failed instead).
+    const chosen = chooseGen.current;
+    list(node, path).catch((e) => {
+      if (!current || !folderGone(e)) return;
+      markGone(node, path);
+      // A folder the window was opened on (`initialPath`) stays, marked: another project's folder is not put in its place.
+      if (!typed.current && chooseGen.current === chosen && !(preset === node && initialPath === path)) changePath(firstKnown(node, path));
+    });
+    return () => { current = false; };
+  }, [node, path, list]); // eslint-disable-line react-hooks/exhaustive-deps
   const changePath = (value: string) => { chooseGen.current++; busyRef.current = false; setPath(value); setInfo(undefined); setError(undefined); setBusy(false); setSeparate(false); setAcceptIdentityChange(false); };
-  const changeNode = (id: string) => { setNode(id); changePath(projects.find(p => p.node === id)?.path ?? ''); };
+  const changeNode = (id: string) => { setNode(id); changePath(firstKnown(id)); };
   // The machine and its project can reach the view after the window opened (a node that has just dialed in). Then the window
   // selects that machine, and fills in its project folder unless the user has typed a path of their own.
   const typed = useRef(false);
@@ -304,10 +331,10 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
     const next = machineFor(node, online.map(m => m.id), initialNode, projects);
     if (next === node) return;
     setNode(next);
-    if (!typed.current) changePath(projects.find(p => p.node === next)?.path ?? '');
+    if (!typed.current) changePath(firstKnown(next));
     // Keyed on which machines are online, not on every new array.
   }, [onlineKey]);
-  const projectPath = projects.find(p => p.node === node)?.path ?? '';
+  const projectPath = firstKnown(node);
   useEffect(() => {
     if (!typed.current && !path && !info && projectPath) setPath(projectPath);
     // Only when the machine's project path appears or changes.
@@ -327,6 +354,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
       }
     }
     catch (e) {
+      if (folderGone(e)) markGone(node, at);
       if (chooseGen.current === gen) setError(directoryReasonKey(refusalCode(e, 'DirectoryInspect')));
     }
     finally {
@@ -376,7 +404,8 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   const sending = chosenSettings(chosen, takes);
   const skips = skipping(offered), plain = harmless(offered);
   const pendingOption = offered.find((o) => o.id === launch.pending);
-  const known = knownFolders(projects, node, machineOs);
+  const listed = knownFolders(projects, node, machineOs);
+  const known = [...listed.filter((p) => !isGone(node, p.path)), ...listed.filter((p) => isGone(node, p.path))];
   const machineName = (m: MachineModel) => (sharesName(m, machines) ? t('machine-name-id', { name: visible(m.name), id: visible(m.id) }) : visible(m.name));
   // A folder of another project: the task could not be given to an agent started there.
   const otherProject = !!forTask && !!info && info.projectId !== forTask.projectId;
@@ -462,6 +491,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
                   <button type="button" className="ide-iconbtn" onClick={() => setBrowse(undefined)} aria-label={t('start-browse-close')} title={t('start-browse-close')}><Icon name="close" className="size-4" /></button>
                 </div>
                 {browse.failed && <p role="alert" className="m-0 text-caption text-danger">{t(browse.reason ?? 'start-browse-failed')}</p>}
+                {browse.nearest && !browse.failed && <p role="status" data-start-browse-nearest="" className="m-0 break-words text-caption text-muted">{t('start-browse-nearest', { path: visible(browse.nearest) })}</p>}
                 <ul className="m-0 grid max-h-52 list-none gap-0.5 overflow-y-auto p-0">
                   {browse.listing?.entries.length === 0 && <li className="muted px-2 py-1 text-caption">{t('start-browse-empty')}</li>}
                   {browse.listing?.entries.map((e) => <li key={e.name}><button type="button" className="kit-row" disabled={browse.busy} onClick={() => void look(childPath(browse.listing?.path ?? '', e.name))}>
@@ -476,6 +506,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
                 <ul className="m-0 grid max-h-44 list-none gap-0.5 overflow-y-auto p-0 min-[56rem]:max-h-80">
                   {known.map(p => <li key={p.path}><button type="button" className="kit-row py-1.5" disabled={busy} aria-current={p.path === path ? 'true' : undefined} onClick={() => { changePath(p.path); void choose(p.path); }}>
                     <Icon name="folder" className="size-4 text-muted" /><span className="min-w-0 flex-1"><span className="block truncate">{visible(p.label)}</span><span className="block truncate font-mono text-caption text-muted">{visible(p.path)}</span></span>
+                    {isGone(node, p.path) && <span data-start-known-missing="" className="kit-tag flex-none" title={t('start-known-missing-hint')}>{t('start-known-missing')}</span>}
                   </button></li>)}
                 </ul>
               </div>}

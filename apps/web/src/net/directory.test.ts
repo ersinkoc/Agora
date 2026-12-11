@@ -181,3 +181,21 @@ it('signs a workspace clean-up over its exact paths and flags (ADR-0064 decision
   const l = await signDirectory(device, 'node', 'workspaces', '');
   expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.publicKey, l.signature as BufferSource, directoryMessage('node', 'workspaces', '', '', '', false, false, l.nonce, l.expiresAtMs) as BufferSource)).toBe(true);
 });
+
+// t-6195 (#1269): the folder Browse falls back to, spelled as the machine spells paths, and which refusals say the folder is gone.
+it('finds the folder a path is in on every machine, and tells a gone folder from other refusals', async () => {
+  const { parentPath, folderGone } = await import('./directory');
+  expect(parentPath('/work/old/deep')).toBe('/work/old');
+  expect(parentPath('/work/old/')).toBe('/work');
+  expect(parentPath('/work')).toBe('/');
+  expect(parentPath('/')).toBe('');
+  expect(parentPath('C:\\Users\\me\\old')).toBe('C:\\Users\\me');
+  expect(parentPath('C:\\Users')).toBe('C:\\');
+  expect(parentPath('C:\\')).toBe('');
+  expect(parentPath('D:/work/x')).toBe('D:/work');
+  expect(parentPath('relative')).toBe('');
+  expect(folderGone({ code: 'protocol.invalid_message', params: { field: 'directory.path' } })).toBe(true);
+  expect(folderGone({ code: 'protocol.invalid_message', params: { field: 'directory.protected' } })).toBe(false);
+  expect(folderGone({ code: 'auth.forbidden', params: {} })).toBe(false);
+  expect(folderGone(undefined)).toBe(false);
+});

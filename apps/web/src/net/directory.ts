@@ -87,6 +87,26 @@ export function knownFolders(choices: readonly ProjectChoice[], node: string, os
   return folders;
 }
 
+/** t-6195 (#1269): the machine could not open the folder at all (`protocol.invalid_message` for `directory.path`): it is gone from there,
+ * or is no folder the machine can open. Any other refusal (a signature, a role, a protected folder) says nothing about the folder. */
+export function folderGone(e: unknown): boolean {
+  if (typeof e !== 'object' || e === null) return false;
+  const { code, params } = e as { code?: string; params?: Record<string, string> };
+  return code === 'protocol.invalid_message' && params?.field === 'directory.path';
+}
+
+/** The folder `path` is in, spelled as the machine spells it: `/` and a drive (`C:\`) are their own tops, and a top's parent is empty (the
+ * machine's home, for a listing). */
+export function parentPath(path: string): string {
+  const trimmed = path.replace(/(?<=.)[\\/]+$/, '');
+  if (trimmed === '/' || /^[A-Za-z]:[\\/]?$/.test(trimmed)) return '';
+  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+  if (cut < 0) return '';
+  const head = trimmed.slice(0, cut);
+  if (head === '') return '/';
+  return /^[A-Za-z]:$/.test(head) ? head + trimmed.charAt(cut) : head;
+}
+
 /** Why a folder could not be selected (`directory.inspect`) or looked into (`directory.list`), as one of the web's own texts.
  * `auth.forbidden`: the machine limits this device to other projects; `ROLE_REFUSAL`: the hub does not let this person's role choose
  * folders (#1044). Both are lasting refusals, not a bad path. `approval.expired` (t-2937): a trusted device whose signature fell outside
