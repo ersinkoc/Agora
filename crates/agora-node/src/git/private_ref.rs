@@ -14,11 +14,19 @@
 //!   never removes a lock it did not make: it may be a git's that is still writing.
 //! - Windows: renaming over the ref fails instead of replacing it while another process (a git reading the ref) holds it open; the
 //!   rename is tried again for up to [`LOCK_WAIT`] (never past the deadline), then the write is refused and the lock removed.
+//!
+//! Removal ([`remove_folder`], t-5325): a checkpoint's refs are removed the same way, never by `git update-ref -d`, `branch -D`, prune
+//! or gc, which unlink the ref's log by path and so delete through a folder link planted at the log's place. The ref folder and the
+//! log folder of the same name are opened from the held common Git folder without following a link (none made), every entry is
+//! checked first (a link, a folder or anything that is not a plain file anywhere refuses the whole removal; a `.lock` in it is a
+//! writer at work, so nothing is removed), then the files are unlinked through the held folders and the empty folders removed.
+//! `packed-refs` is never read or written: a checkpoint ref a `git pack-refs` or gc packed stays there until the person deletes
+//! `refs/agora` (it keeps a few objects alive; rewriting the person's packed refs by hand is the one place a mistake corrupts them).
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use agora_platform::ConfinedDir;
 
@@ -59,15 +67,7 @@ fn parts(name: &str) -> Result<(Vec<&str>, &str), GitError> {
         return Err(refused(PrivateRefRefusal::Name));
     }
     let all: Vec<&str> = name.split('/').collect();
-    let plain = |c: &&str| {
-        !c.is_empty()
-            && *c != "."
-            && *c != ".."
-            && !c.ends_with(".lock")
-            && c.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    };
-    if !all.iter().all(plain) {
+    if !all.iter().all(|c| parts_plain(c)) {
         return Err(refused(PrivateRefRefusal::Name));
     }
     let (leaf, dirs) = all
@@ -159,6 +159,173 @@ fn rename_waiting(
             Err(e) => return Err(io(e)),
         }
     }
+}
+
+/// What [`remove_folder`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Removal {
+    /// Neither the ref folder nor its log folder is there.
+    Nothing,
+    Done,
+    /// A ref in it was written after the cutoff: kept.
+    Young,
+}
+
+/// The most entries one checkpoint's folder may hold for a removal (a checkpoint has its branch, or one ref per commit).
+const MAX_REMOVED: usize = 1024;
+
+/// The existing folder `dirs` below `root`, each step opened without following a link and none made (`None`: a step is missing).
+fn walk_existing(root: &ConfinedDir, dirs: &[&str]) -> Result<Option<ConfinedDir>, GitError> {
+    let mut cur: Option<ConfinedDir> = None;
+    for d in dirs {
+        let here = cur.as_ref().unwrap_or(root);
+        match here.entry(OsStr::new(d)).map_err(io)? {
+            None => return Ok(None),
+            Some(e) if e.kind == agora_platform::EntryKind::Folder => {
+                cur = Some(here.subdir(OsStr::new(d), false).map_err(io)?);
+            }
+            Some(_) => return Err(refused(PrivateRefRefusal::Link)),
+        }
+    }
+    Ok(cur)
+}
+
+/// A checked folder and its entries (name, last written).
+type Checked = (ConfinedDir, Vec<(OsString, SystemTime)>);
+
+/// The folder `leaf` in `parent` with its entries, each a plain file with a plain name (when it is there): anything else refuses.
+fn checked(parent: &ConfinedDir, leaf: &str) -> Result<Option<Checked>, GitError> {
+    match parent.entry(OsStr::new(leaf)).map_err(io)? {
+        None => return Ok(None),
+        Some(e) if e.kind == agora_platform::EntryKind::Folder => {}
+        Some(_) => return Err(refused(PrivateRefRefusal::Link)),
+    }
+    let dir = parent.subdir(OsStr::new(leaf), false).map_err(io)?;
+    let mut items = Vec::new();
+    let mut too_many = false;
+    dir.visit(|item| {
+        if items.len() >= MAX_REMOVED {
+            too_many = true;
+            return std::ops::ControlFlow::Break(());
+        }
+        items.push((item.name, item.modified));
+        std::ops::ControlFlow::Continue(())
+    })
+    .map_err(io)?;
+    if too_many {
+        return Err(refused(PrivateRefRefusal::Name));
+    }
+    for (name, _) in &items {
+        let text = name
+            .to_str()
+            .ok_or_else(|| refused(PrivateRefRefusal::Name))?;
+        if text.ends_with(".lock") {
+            let at = dir
+                .real_path()
+                .map(|p| p.join(text))
+                .unwrap_or_else(|_| PathBuf::from(text));
+            return Err(GitError::PrivateRefLocked(at));
+        }
+        if !parts_plain(text) {
+            return Err(refused(PrivateRefRefusal::Name));
+        }
+        match dir.entry(name).map_err(io)? {
+            Some(e) if e.kind == agora_platform::EntryKind::File => {}
+            // Gone since it was listed: nothing to remove.
+            None => {}
+            Some(_) => return Err(refused(PrivateRefRefusal::Link)),
+        }
+    }
+    Ok(Some((dir, items)))
+}
+
+/// One plain ref name component, as [`parts`] takes them.
+fn parts_plain(c: &str) -> bool {
+    !c.is_empty()
+        && c != "."
+        && c != ".."
+        && !c.ends_with(".lock")
+        && c.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The folders right inside the node's private ref folder `folder` (e.g. each checkpoint's in `refs/agora/checkpoint`), by name: none
+/// when it is not there. A link on the way refuses; an entry that is not a folder with a plain name is left out.
+pub(crate) fn subfolders(common: &ConfinedDir, folder: &str) -> Result<Vec<String>, GitError> {
+    let (dirs, leaf) = parts(folder)?;
+    let mut path = dirs.clone();
+    path.push(leaf);
+    let Some(dir) = walk_existing(common, &path)? else {
+        return Ok(Vec::new());
+    };
+    let mut names = Vec::new();
+    dir.visit(|item| {
+        if names.len() >= MAX_REMOVED {
+            return std::ops::ControlFlow::Break(());
+        }
+        if let Some(name) = item.name.to_str().filter(|n| item.is_dir && parts_plain(n)) {
+            names.push(name.to_string());
+        }
+        std::ops::ControlFlow::Continue(())
+    })
+    .map_err(io)?;
+    Ok(names)
+}
+
+/// Removes the node's private ref folder `folder` (`refs/agora/...`, e.g. one checkpoint's `refs/agora/checkpoint/<hex>`) and the log
+/// folder of the same name below `common`, the checkout's held common Git folder, as the module documentation describes. With `cutoff`,
+/// a folder holding a ref written after it is kept ([`Removal::Young`]). [`GitError::PrivateRef`] when a link or anything that is not
+/// a plain file stands on the way or in either folder (nothing is removed then), [`GitError::PrivateRefLocked`] when a `.lock` is in
+/// one (a writer at work). `packed-refs` is never touched.
+pub(crate) fn remove_folder(
+    common: &ConfinedDir,
+    folder: &str,
+    cutoff: Option<SystemTime>,
+) -> Result<Removal, GitError> {
+    let (dirs, leaf) = parts(folder)?;
+    let mut log_dirs = vec!["logs"];
+    log_dirs.extend_from_slice(&dirs);
+    // Every check before any removal: a link in either tree refuses the whole of it.
+    let refs_parent = walk_existing(common, &dirs)?;
+    let logs_parent = walk_existing(common, &log_dirs)?;
+    let refs = match &refs_parent {
+        Some(p) => checked(p, leaf)?,
+        None => None,
+    };
+    let logs = match &logs_parent {
+        Some(p) => checked(p, leaf)?,
+        None => None,
+    };
+    if refs.is_none() && logs.is_none() {
+        return Ok(Removal::Nothing);
+    }
+    if let (Some(cutoff), Some((_, items))) = (cutoff, &refs) {
+        if items.iter().any(|(_, modified)| *modified > cutoff) {
+            return Ok(Removal::Young);
+        }
+    }
+    for (parent, found) in [(refs_parent, refs), (logs_parent, logs)] {
+        let (Some(parent), Some((dir, items))) = (parent, found) else {
+            continue;
+        };
+        for (name, _) in &items {
+            match dir.remove_file(name) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io(e)),
+            }
+        }
+        dir.sync().map_err(io)?;
+        drop(dir);
+        // A file a git wrote there since the check keeps the folder; it is removed at a later removal.
+        match parent.remove_dir(OsStr::new(leaf)) {
+            Ok(()) => parent.sync().map_err(io)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
+            Err(e) => return Err(io(e)),
+        }
+    }
+    Ok(Removal::Done)
 }
 
 #[cfg(test)]
@@ -399,6 +566,143 @@ mod tests {
         let e = write_ref(&held(&common), NAME, &head, later()).unwrap_err();
         assert_eq!(refusal(&e), Some(PrivateRefRefusal::Link), "{e:?}");
         assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// t-5325: a checkpoint's refs and their log folder are removed through the held folders; other refs stay, and `packed-refs` is
+    /// never touched, byte for byte (a packed checkpoint ref stays packed: the module's residual).
+    #[test]
+    fn a_checkpoints_refs_go_through_held_folders_and_packed_refs_is_never_touched() {
+        let (dir, common, head) = repo("remove");
+        let folder = "refs/agora/checkpoint/742d31";
+        write_ref(&held(&common), NAME, &head, later()).unwrap();
+        write_ref(
+            &held(&common),
+            &format!("{folder}/commit-0"),
+            &head,
+            later(),
+        )
+        .unwrap();
+        let other = "refs/agora/checkpoint/aa/branch";
+        write_ref(&held(&common), other, &head, later()).unwrap();
+        // A log a person's git wrote, and a packed checkpoint ref of another task.
+        std::fs::create_dir_all(common.join("logs").join(folder)).unwrap();
+        std::fs::write(common.join("logs").join(NAME), "log\n").unwrap();
+        let packed = "refs/agora/checkpoint/bb/branch";
+        write_ref(&held(&common), packed, &head, later()).unwrap();
+        git(&dir, &["pack-refs", "--no-prune", "--include", packed]);
+        std::fs::remove_file(common.join(packed)).unwrap();
+        let before = std::fs::read(common.join("packed-refs")).unwrap();
+        assert_eq!(
+            subfolders(&held(&common), "refs/agora/checkpoint")
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            remove_folder(&held(&common), folder, None).unwrap(),
+            Removal::Done
+        );
+        assert!(!common.join(folder).exists() && !common.join("logs").join(folder).exists());
+        assert_eq!(git(&dir, &["rev-parse", other]), head);
+        assert_eq!(std::fs::read(common.join("packed-refs")).unwrap(), before);
+        assert_eq!(
+            remove_folder(&held(&common), folder, None).unwrap(),
+            Removal::Nothing
+        );
+        // The packed one: nothing loose to remove, and it stays packed.
+        remove_folder(&held(&common), "refs/agora/checkpoint/bb", None).unwrap();
+        assert_eq!(std::fs::read(common.join("packed-refs")).unwrap(), before);
+        assert_eq!(git(&dir, &["rev-parse", packed]), head);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The design's red test: a folder link planted at the log's place over a canary refuses the whole removal (the canary and the
+    /// ref stay), where `git update-ref -d` deletes the canary through it.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_link_at_the_log_refuses_the_whole_removal() {
+        let (dir, common, head) = repo("remove-link");
+        let folder = "refs/agora/checkpoint/742d31";
+        write_ref(&held(&common), NAME, &head, later()).unwrap();
+        let canary = dir.join("canary");
+        std::fs::create_dir_all(&canary).unwrap();
+        std::fs::write(canary.join("branch"), "precious").unwrap();
+        std::fs::create_dir_all(common.join("logs/refs/agora/checkpoint")).unwrap();
+        std::os::unix::fs::symlink(&canary, common.join("logs").join(folder)).unwrap();
+        let e = remove_folder(&held(&common), folder, None).unwrap_err();
+        assert_eq!(refusal(&e), Some(PrivateRefRefusal::Link), "{e:?}");
+        assert_eq!(
+            std::fs::read_to_string(canary.join("branch")).unwrap(),
+            "precious"
+        );
+        assert_eq!(git(&dir, &["rev-parse", NAME]), head, "the ref stays too");
+        // What the removal must never be: git's own deletes the canary through the link.
+        git(&dir, &["update-ref", "-d", NAME]);
+        assert!(
+            !canary.join("branch").exists(),
+            "git follows the planted link"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A link on the ref's own way, anything but a plain file in the folder, or a writer's `.lock` there refuses, and nothing goes; with
+    /// a cutoff a folder holding a ref written after it is kept.
+    #[test]
+    fn a_removal_refuses_what_is_not_its_own_and_keeps_young_refs() {
+        let (dir, common, head) = repo("remove-refuse");
+        let folder = "refs/agora/checkpoint/742d31";
+        write_ref(&held(&common), NAME, &head, later()).unwrap();
+        std::fs::create_dir_all(common.join(folder).join("sub")).unwrap();
+        let e = remove_folder(&held(&common), folder, None).unwrap_err();
+        assert_eq!(refusal(&e), Some(PrivateRefRefusal::Link), "{e:?}");
+        std::fs::remove_dir(common.join(folder).join("sub")).unwrap();
+        std::fs::write(common.join(format!("{NAME}.lock")), "theirs").unwrap();
+        let e = remove_folder(&held(&common), folder, None).unwrap_err();
+        assert!(matches!(e, GitError::PrivateRefLocked(_)), "{e:?}");
+        assert_eq!(git(&dir, &["rev-parse", NAME]), head);
+        std::fs::remove_file(common.join(format!("{NAME}.lock"))).unwrap();
+        let now = std::time::SystemTime::now();
+        assert_eq!(
+            remove_folder(
+                &held(&common),
+                folder,
+                Some(now - Duration::from_secs(3600))
+            )
+            .unwrap(),
+            Removal::Young
+        );
+        assert_eq!(git(&dir, &["rev-parse", NAME]), head);
+        assert_eq!(
+            remove_folder(
+                &held(&common),
+                folder,
+                Some(now + Duration::from_secs(3600))
+            )
+            .unwrap(),
+            Removal::Done
+        );
+        let e = remove_folder(&held(&common), "refs/heads/main", None).unwrap_err();
+        assert_eq!(
+            refusal(&e),
+            Some(PrivateRefRefusal::Name),
+            "never a ref outside refs/agora"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_link_on_the_refs_way_refuses_a_removal() {
+        let (dir, common, head) = repo("remove-way");
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("742d31")).unwrap();
+        std::fs::write(elsewhere.join("742d31/branch"), format!("{head}\n")).unwrap();
+        std::fs::create_dir_all(common.join("refs/agora")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, common.join("refs/agora/checkpoint")).unwrap();
+        let e = remove_folder(&held(&common), "refs/agora/checkpoint/742d31", None).unwrap_err();
+        assert_eq!(refusal(&e), Some(PrivateRefRefusal::Link), "{e:?}");
+        assert!(elsewhere.join("742d31/branch").exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

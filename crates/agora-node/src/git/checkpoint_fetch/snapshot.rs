@@ -334,6 +334,17 @@ fn copy_pack_file(
     result
 }
 
+/// t-5325: `checkout`'s common Git folder, held as the fetch holds it (the pin checked, the handle's real place the pin's).
+pub(super) fn held_common(checkout: &Path) -> Result<ConfinedDir, GitError> {
+    let command = git_in(checkout);
+    command.verify()?;
+    match &command.pinned {
+        Pin::Plain(git, ..) => held_dir(git),
+        Pin::Dirs(_, common, ..) => held_dir(common),
+        _ => Err(refused("repository")),
+    }
+}
+
 fn held_dir(path: &Path) -> Result<ConfinedDir, GitError> {
     let held = ConfinedDir::open_root(path).map_err(io_error)?;
     // The kernel's spelling (`\\?\` on Windows) against the pin's plain one, as `ref_paths::refuse_linked` compares.

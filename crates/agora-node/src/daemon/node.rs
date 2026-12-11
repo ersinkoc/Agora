@@ -257,6 +257,14 @@ impl Node {
                 root: info.root,
             });
         }
+        // t-5325: the checkpoints' private refs in the projects that were not written for 14 days, removed through held folders, off
+        // the start's path.
+        {
+            let roots: Vec<PathBuf> = projects.iter().map(|p| p.root.clone()).collect();
+            let _ = std::thread::Builder::new()
+                .name("checkpoint-refs".into())
+                .spawn(move || git::sweep_private_refs(&roots, std::time::SystemTime::now()));
+        }
 
         // Every agent that launches joins the mesh and, if its manifest has `[mcp]`, is handed its own endpoint. Set before the holder's
         // agents are taken up: each joins the mesh again at the same path through this hook, so its running bridge reconnects (#906).

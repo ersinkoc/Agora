@@ -68,11 +68,14 @@ steps follow, and neither touches the network:
   the fetch's deadline), then is refused, the transfer answers `task.checkpoint_ref_locked` with the lock's path, and the person
   removes the lock; the node never removes a lock it did not make. On Windows a rename over a ref another process holds open is
   retried for 2 s (never past the deadline).
-- No private ref is ever deleted by the node. A cleanup added later must not run `update-ref -d` alone: it unlinks the ref's log
-  by path, so a folder link planted at the log's place would delete a file elsewhere. It removes the loose ref and the log name
-  through held folders (a link anywhere on the way refuses the whole removal), and runs `update-ref -d` only for a `packed-refs`
-  entry, after the same check; its red test plants a folder link at `logs/refs/agora/checkpoint/<hex>` over a canary that must
-  survive.
+- The node removes a checkpoint's private refs (`git/private_ref.rs` `remove_folder`, t-5325) when a later look finds the checkout
+  holds the checkpoint without them, and at node start for those not written for 14 days. Never by `update-ref -d`, which unlinks the
+  ref's log by path, so a folder link planted at the log's place would delete a file elsewhere (git 2.53 does: the red test shows it).
+  It removes the loose refs and the log folder of the same name through held folders, every entry checked first: a link, a folder or
+  anything that is not a plain file anywhere on the way or in either folder refuses the whole removal, and a `.lock` there (a writer at
+  work) keeps it. `packed-refs` is never read or written: a checkpoint ref a `git pack-refs` or gc packed stays until the person
+  deletes `refs/agora`; it only keeps a few objects alive. Its red test plants a folder link at `logs/refs/agora/checkpoint/<hex>`
+  over a canary that survives.
 
 Then `checkpoint_reach_at` looks as it does now, and the node's directory is deleted. Node startup removes checkpoint directories
 left by an interrupted run after acquiring the node data lock.

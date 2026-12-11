@@ -63,11 +63,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `hub.json` stayed the saved hub. Not reproduced. At the next sighting, read `connect.log`: a `connected` line for the asked hub says
   which pid saved it and with which cause (`submit` is a Connect or an Enter in the form; `other` is a caller this list does not know).
 
-- **A cleanup of the checkpoint fetch's private refs must remove them through held folders** (t-5325, 2026-12-09): nothing deletes
-  `refs/agora/checkpoint/...` today; they keep the fetched objects until the person deletes them. Any cleanup of `refs/agora/*`
-  goes through `git/private_ref.rs` (a ConfinedDir unlink), never `git update-ref -d`, `branch -D`, prune or gc, which unlink the
-  ref's log by path and so delete through a folder link planted at the log's place. [The design](../design/checkpoint-fetch-config-snapshot.md)
-  says how, with its red test.
+- **Packed checkpoint refs are left** (t-5325, agent-224's decision, 2026-12-11): the node removes a checkpoint's loose private refs
+  through held folders (once the checkout holds the checkpoint, or after 14 days), but never touches `packed-refs`, so a checkpoint
+  ref a `git pack-refs` or gc packed keeps its objects until the person deletes `refs/agora` (`git update-ref -d`, by hand). Hand-
+  writing the person's packed refs is the one place a mistake corrupts them; the gain is a few objects.
 - **A machine refuses a shared team's statements after the hub lost versions** (t-2128 S7b, 2026-12-06): a node keeps the highest
   team version of a shared project in `hub-teams.json` and refuses a lower statement (`team.grant_refused` `reason` `version`), so a
   hub restored from an older store, or a takeover that lost the last changes, gets refusals until a change moves its version past the

@@ -115,6 +115,10 @@ pub(crate) fn checkpoint_look(
     now_ms: u64,
 ) -> Result<CheckpointReach, GitError> {
     let first = checkpoint_reach(checkout, commits, branch)?;
+    if first == CheckpointReach::Reachable {
+        // t-5325: the checkout holds the checkpoint without the private refs an earlier fetch wrote, so they have served.
+        drop_private_refs(checkout, task);
+    }
     let (CheckpointReach::Missing(_), Some(fetch)) = (&first, fetch) else {
         return Ok(first);
     };
@@ -137,6 +141,69 @@ pub(crate) fn checkpoint_look(
     }
 }
 
+/// How long a checkpoint's private refs are kept after they were last written, at most (the sweep at node start, t-5325).
+pub(crate) const PRIVATE_REF_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+
+/// The node's private ref folder of task `task`'s checkpoint.
+fn private_folder(task: &str) -> String {
+    format!("refs/agora/checkpoint/{}", hex(task))
+}
+
+/// t-5325: removes task `task`'s private refs from `checkout` (its common Git folder), through held folders ([`private_ref`]); said in
+/// the log, never an error for the look: refs it cannot remove stay.
+fn drop_private_refs(checkout: &Path, task: &str) {
+    if task.is_empty() || task.len() > MAX_TASK_BYTES {
+        return;
+    }
+    let folder = private_folder(task);
+    match snapshot::held_common(checkout)
+        .and_then(|common| super::private_ref::remove_folder(&common, &folder, None))
+    {
+        Ok(super::private_ref::Removal::Done) => {
+            crate::log_line!("checkpoint refs: removed {folder}, the checkout holds the checkpoint")
+        }
+        Ok(_) => {}
+        Err(e) => crate::log_line!("checkpoint refs: {folder} not removed ({e:?})"),
+    }
+}
+
+/// t-5325: at node start, removes from each of `checkouts` the checkpoints' private refs not written for [`PRIVATE_REF_AGE`] (a ref a
+/// `git pack-refs` packed is left: `packed-refs` is never touched). Said in the log; a checkout it cannot hold is skipped.
+pub(crate) fn sweep_private_refs(checkouts: &[PathBuf], now: std::time::SystemTime) {
+    let Some(cutoff) = now.checked_sub(PRIVATE_REF_AGE) else {
+        return;
+    };
+    for checkout in checkouts {
+        let Ok(common) = snapshot::held_common(checkout) else {
+            continue;
+        };
+        let names = match super::private_ref::subfolders(&common, "refs/agora/checkpoint") {
+            Ok(names) => names,
+            Err(e) => {
+                crate::log_line!(
+                    "checkpoint refs in {}: not swept ({e:?})",
+                    checkout.display()
+                );
+                continue;
+            }
+        };
+        for name in names {
+            let folder = format!("refs/agora/checkpoint/{name}");
+            match super::private_ref::remove_folder(&common, &folder, Some(cutoff)) {
+                Ok(super::private_ref::Removal::Done) => crate::log_line!(
+                    "checkpoint refs in {}: removed {folder}, not written for 14 days",
+                    checkout.display()
+                ),
+                Ok(_) => {}
+                Err(e) => crate::log_line!(
+                    "checkpoint refs in {}: {folder} not removed ({e:?})",
+                    checkout.display()
+                ),
+            }
+        }
+    }
+}
+
 /// One fetch of the checkpoint from the checkout's remote (see the module): the branch into its private ref, or, for a checkpoint with
 /// no branch, its commits. The private ref of the branch when one was fetched.
 fn fetch_checkpoint(
@@ -151,7 +218,7 @@ fn fetch_checkpoint(
     if task.is_empty() || task.len() > MAX_TASK_BYTES {
         return Err(refused("task"));
     }
-    let private = format!("refs/agora/checkpoint/{}", hex(task));
+    let private = private_folder(task);
     super::with_links(checkout, || {
         let snapshot = Snapshot::prepare(checkout, fetch.data_dir.as_deref(), deadline)?;
         let remote = remote_of(checkout, branch, deadline)?.ok_or_else(|| refused("remote"))?;
@@ -700,6 +767,46 @@ mod tests {
             CheckpointReach::Fetched(format!("refs/agora/checkpoint/{}/branch", hex("t-1")))
         );
         assert_eq!(std::fs::read(boundary).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-5325: once the checkout holds the checkpoint without them (here a branch made from the private ref), the next look removes
+    /// the task's private refs; the sweep at node start removes another task's only once they were not written for 14 days.
+    #[test]
+    fn a_checkpoints_private_refs_go_once_the_checkout_holds_it_or_they_age() {
+        let (root, tip) = remote_and_clone("drop-refs");
+        let down = root.join("down");
+        let fetch = CheckpointFetch::with_transports("file");
+        let private = format!("refs/agora/checkpoint/{}", hex("t-1"));
+        assert_eq!(
+            look(&down, Some(&fetch), &tip, 0),
+            CheckpointReach::Fetched(format!("{private}/branch"))
+        );
+        // Another task's refs, as an earlier fetch left them.
+        let other = format!("refs/agora/checkpoint/{}/branch", hex("t-2"));
+        git(&down, &["update-ref", "--no-deref", &other, &tip]);
+        git(&down, &["branch", "feat", &format!("{private}/branch")]);
+        assert_eq!(
+            look(&down, Some(&fetch), &tip, 0),
+            CheckpointReach::Reachable
+        );
+        assert!(!down.join(".git").join(&private).exists(), "removed");
+        assert_eq!(
+            git(&down, &["rev-parse", &other]),
+            tip,
+            "another task's stays"
+        );
+        let now = std::time::SystemTime::now();
+        sweep_private_refs(std::slice::from_ref(&down), now);
+        assert_eq!(git(&down, &["rev-parse", &other]), tip, "written today");
+        sweep_private_refs(
+            std::slice::from_ref(&down),
+            now + PRIVATE_REF_AGE + Duration::from_secs(60),
+        );
+        assert!(
+            !down.join(".git").join(&other).exists(),
+            "not written for 14 days"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

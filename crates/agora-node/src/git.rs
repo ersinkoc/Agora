@@ -18,7 +18,9 @@ pub mod trusted_alternates;
 mod utf16;
 
 use agora_protocol::{Error, ErrorCode};
-pub(crate) use checkpoint_fetch::{checkpoint_look, sweep_fetch_snapshots, CheckpointFetch};
+pub(crate) use checkpoint_fetch::{
+    checkpoint_look, sweep_fetch_snapshots, sweep_private_refs, CheckpointFetch,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitError {
