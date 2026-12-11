@@ -142,3 +142,57 @@ to say where the namespace applies.
   the acceptance on the step's socket. Landlock grants the private `/dev/pts` and `/dev/ptmx`; the machine's `/dev/pts` is hidden and
   never granted. The node's probe also makes a terminal there, so a kernel where `/dev/ptmx` does not reach the private instance gets
   no namespaces rather than agents without a terminal.
+
+## Amendment A (Proposed, 2026-12-11): the window says when one root step is left after an update
+
+Status of this amendment: **Proposed** by gmktec/agent-42 for t-6046, with agent-224's answers to the design note (2026-12-11). It adds
+fields to published messages, so it waits for the maintainer's decision. Nothing here may be built before then.
+
+### Context
+
+On a machine with the root step (decision 4), the login services run the root-owned copy the profile names
+(`/usr/libexec/agora-step/agora` on gmktec), while `agora update` replaces the person's own copy (`~/.local/bin/agora`). The services
+keep running the old version until someone runs one install as administrator and restarts them. In the 0.3.66 rollout (2026-12-11)
+gmktec stayed on 0.3.65 that way until the maintainer ran the install by hand.
+
+Since t-6046 step a, `agora update` ends with exactly that install line and the restart command. It says so only when a registered
+login service runs the profile's root copy, and leaves out the install once that copy is the new version. Nobody may be at that
+terminal, though: the update can come from the window or from an agent. The window knows the node's `build` and `binary`, but not that
+a newer build waits for this step. Follow-ups' "The window does not say when namespace mode ended…" (t-5130) owes a field of the same
+kind.
+
+### Decision
+
+1. **The update leaves a note.** When `agora update` prints the install line, it also writes `<home>/update/root-step.json`: owner-only,
+   written atomically, `{ "build": "<the version installed>", "command": "<the exact install line>" }`. A later update replaces it.
+2. **The node reports it, and only while it holds.** At each start and resync the node reads the note.
+   - The note holds while the node's own running build is not the note's build. If the node already runs that build, the step was
+     taken (and the restart done), and the node removes the note.
+   - A note that cannot be read, or holds more than 4 KiB, or a build or command with a control character, is ignored and logged.
+     It is never shown.
+3. **Schema** (append-only; needs the maintainer's explicit OK):
+   - `NodeOnline`: `string root_step_build = 13;` and `string root_step_command = 14;`. Both are empty when no step is left, or from
+     an older node.
+   - `NodeSnapshot`: the same two, as 30 and 31: this node's latest start, the owner's full snapshot only.
+   - Like `binary`, the command names the machine's folders, so only the owner's full window receives it. The hub clears both for every
+     other window, an owner's device limited to some projects too. No new command, capability or error code: a window that does not
+     know the fields shows nothing new.
+4. **The window.** While `root_step_build` is set, the machine's card and the Machines page's update line say "One step left on
+   <machine>: run this as administrator" with the command in a copy box. The card adds that the local service needs a restart
+   afterwards. The line goes away when the node announces itself running that build. The window runs nothing.
+5. **What stays.** The node still never runs `sudo` itself and never asks for a password (decision 4). `agora doctor`'s lines are
+   unchanged. A self-restart of the services after the install (the supervisor sees its program file replaced) and an opt-in sudoers
+   rule are out of scope. The first is a follow-up for its own ADR; the second widens what the account may do as root.
+
+### Consequences
+
+- An update started from the window, or by an agent, on a machine with the root step tells the owner what is left, on that machine's
+  card, until it is done.
+- The note is the node's own file in its home. A confined agent is not given that folder (ADR-0047). The fields carry only a version
+  and the install line `agora update` already printed.
+
+### Steps
+
+- b1: this amendment, then the schema (fixtures, protocol.md, the hub's clearing for non-owners).
+- b2: `agora update` writes the note; the node reads, reports and removes it. Tests use a scratch home.
+- b3: the window: the card and the Machines line with the copy box, screenshots in both themes.
