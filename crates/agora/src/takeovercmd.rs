@@ -592,6 +592,107 @@ pub(crate) fn take_over_from(
     Ok(())
 }
 
+/// What an unattended takeover from this machine's standby copy reads, for [`auto_refusal`] (ADR-0086 Amendment E, t-3558 S6a).
+pub(crate) struct AutoLook<'a> {
+    /// The standby folder: the copy, and where the look at it is made (private, removed after).
+    pub standby_dir: &'a Path,
+    /// The node's folder (its trusted devices, its kept record), the hub folder the takeover would fill, the terminal key that would
+    /// sign, and the node's link folder (its node id, the CA it pinned, the hub's URL).
+    pub data: &'a Path,
+    pub hub_dir: &'a Path,
+    pub device_key: &'a Path,
+    pub link_dir: &'a Path,
+}
+
+/// The copy's side of [`auto_refusal`], which does not change while the hub is silent: the addresses the old hub's probe asks, or the
+/// first refusal as a word.
+pub(crate) fn auto_refusal_copy(a: &AutoLook<'_>) -> Result<Vec<String>, &'static str> {
+    // `standbyrun::take_over`'s folder rule (`Made::prepare`): there, the hub folder is taken only when absent or empty.
+    match std::fs::metadata(a.hub_dir) {
+        Ok(m) if m.is_dir() => {
+            if std::fs::read_dir(a.hub_dir).map_or(true, |mut d| d.next().is_some()) {
+                return Err("hub_dir");
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Err("hub_dir"),
+    }
+    let device = std::fs::read(a.device_key)
+        .ok()
+        .and_then(|b| agora_tui::device::Device::from_pkcs8(&b))
+        .ok_or("owner_key")?;
+    let read = |name: &str| std::fs::read_to_string(a.link_dir.join(name)).ok();
+    let (Some(pinned), Some(node_id)) = (read("ca.pem"), read("node-id")) else {
+        return Err("other_group");
+    };
+    let devices = agora_node::device_trust::DeviceTrust::new(
+        node_id.trim(),
+        &a.data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+    );
+    match devices.owner_signer(&device.id, agora_hub::server::now_ms()) {
+        Ok(key) if key == device.public_key() => {}
+        _ => return Err("owner_key"),
+    }
+    // The copy, looked at as a hub, as the takeover looks at its export.
+    let look = Look {
+        path: a.standby_dir.join("takeover-look.db"),
+    };
+    drop(Look {
+        path: look.path.clone(),
+    });
+    let looked =
+        agora_hub::store::open_reader(&a.standby_dir.join(agora_hub::standby_copy::COPY_FILE))
+            .and_then(|reader| agora_hub::store::export_from(&reader, &look.path))
+            .ok()
+            .and_then(|()| SqliteStore::open(&look.path).ok())
+            .and_then(|store| Hub::open(store).ok());
+    let old = looked.ok_or("copy")?;
+    let before = old.hub_record().ok_or("no_record")?;
+    if old.owner_device_key(&device.id) != Some(device.public_key()) {
+        return Err("owner_key");
+    }
+    drop(old);
+    // The node's kept record: a newer epoch, or one there that cannot be read, means someone took over already.
+    let kept_file = a.data.join(agora_node::hub_record::FILE);
+    let kept = agora_node::hub_record::read(a.data);
+    let unreadable = match std::fs::symlink_metadata(&kept_file) {
+        Ok(_) => kept.is_none(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    };
+    if unreadable {
+        return Err("kept_record");
+    }
+    if kept.as_ref().is_some_and(|r| r.epoch > before.epoch) {
+        return Err("newer");
+    }
+    let pinned_ok = agora_node::hub_record::fingerprints(&pinned).contains(&before.ca_fingerprint);
+    if kept.map(|r| r.group_id).as_deref() != Some(before.group_id.as_str()) && !pinned_ok {
+        return Err("other_group");
+    }
+    let mut addresses = before.addresses.clone();
+    if let Some(u) = read("url").and_then(|u| url_address(&u)) {
+        addresses.push(u);
+    }
+    Ok(addresses)
+}
+
+/// ADR-0086 Amendment E (t-3558 S6a, agent-224's answer 2): the first refusal of an unattended takeover from the standby copy that can
+/// be known before a candidate asks for votes, as a word for its log; `None` when none would refuse. The copy's side comes from
+/// `copy` ([`auto_refusal_copy`], which the caller may keep while the copy does not change); the old hub is probed each time. The
+/// standby's own state and lag are the caller's (`standbyrun::could_take_over`). What only the takeover itself can know (its new CA,
+/// its certificate's names, writing its folder) is not checked here.
+pub(crate) fn auto_refusal(copy: &Result<Vec<String>, &'static str>) -> Option<&'static str> {
+    let addresses = match copy {
+        Ok(a) => a,
+        Err(why) => return Some(why),
+    };
+    match probe(addresses) {
+        Probe::Silent => None,
+        Probe::Answers => Some("old_hub_answers"),
+        Probe::Unknown => Some("old_hub_unknown"),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

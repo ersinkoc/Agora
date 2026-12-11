@@ -966,7 +966,8 @@ pub fn run(say: &Say, o: &Opts) -> ExitCode {
         key!("cli-standby-run-start"),
         &[("dir", dir.display().to_string().into())],
     );
-    rt.block_on(follow_forever(say, &dir, &data, &socket));
+    let hub_dir = crate::hubcli::hub_dir(o);
+    rt.block_on(follow_forever(say, &dir, &data, &socket, &hub_dir));
     rt.shutdown_timeout(Duration::from_secs(2));
     ExitCode::SUCCESS
 }
@@ -1056,30 +1057,33 @@ fn vote_log(line: &str) {
     eprintln!("{line}");
 }
 
-/// ADR-0086 Amendment E (t-3558 S5a): this machine's answers to candidates' vote requests on 7446 (`agora_hub::vote_answer`), with its
-/// sockets open only while it is listed in a takeover part in force. A port it cannot bind or a book it cannot read is said once.
-async fn listen_for_votes(
-    dir: PathBuf,
-    data: PathBuf,
-    socket: PathBuf,
+/// How long this machine's standby has not heard its hub, in monotonic ms (since the run's start before the first frame).
+fn silent_for(base: Instant, heard_at: &AtomicU64) -> u64 {
+    let now = mono_ms(base);
+    match heard_at.load(Ordering::SeqCst) {
+        NOT_HEARD => now,
+        at => now.saturating_sub(at),
+    }
+}
+
+/// ADR-0086 Amendment E (t-3558 S5a): this machine's vote listener on 7446 (`agora_hub::vote_answer`), shared by its answers to other
+/// candidates and by its own candidacy (S6a), which keeps its own vote in the same book.
+fn vote_listener(
+    dir: &Path,
+    data: &Path,
+    socket: &Path,
     base: Instant,
     heard_at: Arc<AtomicU64>,
-) {
-    let facts = (data.clone(), socket.clone());
-    let sign_socket = socket.clone();
+) -> Arc<agora_hub::vote_answer::Listener> {
+    let facts = (data.to_path_buf(), socket.to_path_buf());
+    let sign_socket = socket.to_path_buf();
     let copy = dir.join(standby_copy::COPY_FILE);
-    let listener = agora_hub::vote_answer::Listener::new(agora_hub::vote_answer::Config {
+    agora_hub::vote_answer::Listener::new(agora_hub::vote_answer::Config {
         port: agora_hub::discovery::DISCOVERY_PORT,
         bind: std::net::Ipv4Addr::UNSPECIFIED,
         ipv6: Some(crate::hubcli::discovery_ipv6()),
         facts: Box::new(move || vote_facts(&facts.0, &facts.1)),
-        silent_for_ms: Box::new(move || {
-            let now = mono_ms(base);
-            match heard_at.load(Ordering::SeqCst) {
-                NOT_HEARD => now,
-                at => now.saturating_sub(at),
-            }
-        }),
+        silent_for_ms: Box::new(move || silent_for(base, &heard_at)),
         enrolled: Box::new(move |serial: &str, node: &str, key: &[u8; 32]| {
             agora_hub::vote_answer::copy_holds(&copy, serial, node, key)
         }),
@@ -1087,7 +1091,12 @@ async fn listen_for_votes(
         book: dir.join(VOTES_FILE),
         write: agora_platform::write_private_durable,
         log: vote_log,
-    });
+    })
+}
+
+/// ADR-0086 Amendment E (t-3558 S5a): this machine's answers to candidates' vote requests on 7446, with its sockets open only while it
+/// is listed in a takeover part in force. A port it cannot bind or a book it cannot read is said once.
+async fn listen_for_votes(listener: Arc<agora_hub::vote_answer::Listener>) {
     let mut said = false;
     loop {
         let l = Arc::clone(&listener);
@@ -1100,6 +1109,268 @@ async fn listen_for_votes(
             _ => {}
         }
         tokio::time::sleep(VOTE_SYNC).await;
+    }
+}
+
+/// The copy's side of the takeover's refusals, kept while the copy is as it was when it was looked at (the hub is silent while a
+/// candidate asks, so the copy does not change): what it was looked at under, and what it came to.
+type CopyLook = Option<(String, Result<Vec<String>, &'static str>)>;
+
+/// What the takeover's checks read now, for [`CopyLook`]: the copy's acknowledged position and head, and the size and time of the
+/// copy and of each file they read (the node's trusted devices and kept record, the terminal key, the link), and the hub folder's.
+fn look_key(look: &crate::takeovercmd::AutoLook<'_>) -> String {
+    let stamp = |p: &Path| {
+        std::fs::metadata(p)
+            .ok()
+            .map(|m| (m.len(), m.modified().ok()))
+    };
+    let dir = look.standby_dir;
+    let files = [
+        dir.join(standby_copy::COPY_FILE),
+        look.data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+        look.data.join(agora_node::hub_record::FILE),
+        look.device_key.to_path_buf(),
+        look.link_dir.join("node-id"),
+        look.link_dir.join("ca.pem"),
+        look.link_dir.join("url"),
+        look.hub_dir.to_path_buf(),
+    ];
+    format!(
+        "{:?} {:?} {:?}",
+        read_line(dir, ACKED_FILE),
+        read_line(dir, standby_copy::HEAD_FILE),
+        files.iter().map(|f| stamp(f)).collect::<Vec<_>>(),
+    )
+}
+
+/// ADR-0086 Amendment E (t-3558 S6a, agent-224's answer 2): whether the takeover this machine would run once it won a vote passes
+/// every refusal that can be known before it runs, since the votes of an epoch are given once and must not be spent on a takeover that
+/// would refuse. Here: a copy a takeover takes (not revoked, withdrawn, fenced, diverged or unsure) and its lag known and none at the
+/// last contact (the unattended takeover's own bound); then the takeover's own checks (`takeovercmd::auto_refusal`): a hub folder
+/// absent or empty, the terminal key `look.device_key` one of the owner's devices both the node and the copy hold, the copy's record
+/// there, of this machine's group, not older than the record its node keeps, and the old hub's addresses silent. `Err` names which,
+/// for the log. What only the takeover can know (its new CA, its certificate's names) is not checked.
+fn could_take_over(
+    look: &crate::takeovercmd::AutoLook<'_>,
+    cache: &mut CopyLook,
+) -> Result<(), &'static str> {
+    let dir = look.standby_dir;
+    let files = Files::read(dir);
+    if unpromotable(&files, dir).is_some() {
+        return Err("copy");
+    }
+    let lag = behind(
+        read_head(dir),
+        files.acked,
+        running_since(dir),
+        head_on_stream(dir),
+    );
+    if !matches!(lag, Lag::Known { positions: 0, .. }) {
+        return Err("lag");
+    }
+    let key = look_key(look);
+    if cache.as_ref().is_none_or(|(k, _)| *k != key) {
+        *cache = Some((key, crate::takeovercmd::auto_refusal_copy(look)));
+    }
+    match cache
+        .as_ref()
+        .map(|(_, c)| crate::takeovercmd::auto_refusal(c))
+    {
+        Some(Some(why)) => Err(why),
+        _ => Ok(()),
+    }
+}
+
+/// Log lines of the candidate, each kind at most once a minute.
+struct CandidateLog {
+    last: Option<(String, Instant)>,
+}
+
+impl CandidateLog {
+    fn say(&mut self, kind: &str, line: &str) {
+        let again = self
+            .last
+            .as_ref()
+            .is_some_and(|(k, at)| k == kind && at.elapsed() < Duration::from_secs(60));
+        if !again {
+            vote_log(line);
+            self.last = Some((kind.to_string(), Instant::now()));
+        }
+    }
+}
+
+/// What one look of the candidate came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    /// Nothing to do: not listed as a candidate of a part in force, its wait not over, the copy fenced, a round too recent, or this
+    /// epoch already won.
+    Idle,
+    /// Amendment E lets it ask, but the takeover would refuse (the word): no vote is asked, its own included.
+    Refused(&'static str),
+    /// A round ran.
+    Ran(Result<agora_hub::vote_ask::Round, agora_hub::vote_ask::NotRun>),
+}
+
+/// The candidate's state between its looks.
+#[derive(Default)]
+struct Candidacy {
+    last_round: Option<Instant>,
+    won: Option<u64>,
+    copy: CopyLook,
+}
+
+impl Candidacy {
+    /// ADR-0086 Amendment E (t-3558 S6a): one look, in this order: Amendment E lets it ask (`may_ask`: a candidate of the part in force
+    /// the listener keeps, the copy not fenced, silent for its wait), the last round at least [`agora_hub::vote_ask::ROUND_EVERY`]
+    /// ago, the takeover it would run passes its refusals ([`could_take_over`]); only then a round (its own vote, the requests, the
+    /// count). Blocking: the round waits for its answers.
+    #[allow(clippy::too_many_arguments)]
+    fn step(
+        &mut self,
+        listener: &agora_hub::vote_answer::Listener,
+        look: &crate::takeovercmd::AutoLook<'_>,
+        standing: agora_core::auto_takeover::Standing,
+        targets: &dyn Fn() -> agora_hub::vote_ask::Targets,
+        enrolled: &dyn Fn(&str, &str, &[u8; 32]) -> bool,
+        sign: &dyn Fn(&[u8]) -> Option<Vec<u8>>,
+        wait: Duration,
+    ) -> Step {
+        let Some(facts) = listener.facts() else {
+            return Step::Idle;
+        };
+        let me = agora_core::ids::NodeId::new(&facts.node_id);
+        if self.won == Some(facts.epoch)
+            || !agora_core::auto_takeover::may_ask(&facts.part, &facts.hub, &me, now_ms(), standing)
+            || self
+                .last_round
+                .is_some_and(|at| at.elapsed() < agora_hub::vote_ask::ROUND_EVERY)
+        {
+            return Step::Idle;
+        }
+        if let Err(why) = could_take_over(look, &mut self.copy) {
+            return Step::Refused(why);
+        }
+        self.last_round = Some(Instant::now());
+        let r = agora_hub::vote_ask::round(listener, &targets(), enrolled, sign, wait);
+        if let Ok(won) = r.as_ref() {
+            if won.reached() {
+                self.won = Some(won.epoch);
+            }
+        }
+        Step::Ran(r)
+    }
+}
+
+/// ADR-0086 Amendment E (t-3558 S6a): this machine as a candidate, a [`Candidacy::step`] every [`VOTE_SYNC`], each kind of line logged
+/// at most once a minute. Inert until S6b: a won round is logged, and nothing is taken over.
+async fn ask_for_votes(
+    listener: Arc<agora_hub::vote_answer::Listener>,
+    dir: PathBuf,
+    data: PathBuf,
+    socket: PathBuf,
+    hub_dir: PathBuf,
+    base: Instant,
+    heard_at: Arc<AtomicU64>,
+) {
+    use agora_hub::vote_ask::{NotRun, ANSWER_WAIT};
+    let mut log = CandidateLog { last: None };
+    let mut candidacy = Some(Candidacy::default());
+    loop {
+        tokio::time::sleep(VOTE_SYNC).await;
+        let Some(mut c) = candidacy.take() else {
+            return;
+        };
+        let standing = agora_core::auto_takeover::Standing {
+            silent_for_ms: silent_for(base, &heard_at),
+            fenced: Files::read(&dir).fenced.is_some(),
+        };
+        let (l, dir, data, socket, hub_dir) = (
+            Arc::clone(&listener),
+            dir.clone(),
+            data.clone(),
+            socket.clone(),
+            hub_dir.clone(),
+        );
+        let looked = tokio::task::spawn_blocking(move || {
+            let (device_key, link_dir) = (
+                crate::home().join("tui-device.p8"),
+                crate::hubcli::link_dir(),
+            );
+            let look = crate::takeovercmd::AutoLook {
+                standby_dir: &dir,
+                data: &data,
+                hub_dir: &hub_dir,
+                device_key: &device_key,
+                link_dir: &link_dir,
+            };
+            let copy = dir.join(standby_copy::COPY_FILE);
+            let step = c.step(
+                &l,
+                &look,
+                standing,
+                &lan_targets,
+                &|serial: &str, node: &str, key: &[u8; 32]| {
+                    agora_hub::vote_answer::copy_holds(&copy, serial, node, key)
+                },
+                &|bytes: &[u8]| node_sign(&socket, bytes),
+                ANSWER_WAIT,
+            );
+            (c, step, l.facts().map(|f| f.epoch))
+        })
+        .await;
+        let Ok((c, step, epoch)) = looked else {
+            return;
+        };
+        candidacy = Some(c);
+        let epoch = epoch.unwrap_or(0);
+        match step {
+            Step::Idle => {}
+            Step::Refused(why) => log.say(
+                why,
+                &format!(
+                    "standby: may ask for votes to take over epoch {epoch}, but its takeover would refuse ({why}): not asking"
+                ),
+            ),
+            Step::Ran(Ok(r)) if r.reached() => vote_log(&format!(
+                "standby: {} of {} voted for this machine to take over epoch {} ({})",
+                r.granted,
+                r.needed,
+                r.epoch,
+                r.voters.join(", ")
+            )),
+            Step::Ran(Ok(r)) => {
+                let refused: Vec<String> =
+                    r.refused.iter().map(|(v, c)| format!("{v}: {c}")).collect();
+                log.say(
+                    "short",
+                    &format!(
+                        "standby: {} of {} votes to take over epoch {} (refused: {})",
+                        r.granted,
+                        r.needed,
+                        r.epoch,
+                        refused.join(", ")
+                    ),
+                );
+            }
+            Step::Ran(Err(NotRun::OwnVote)) => log.say(
+                "own_vote",
+                &format!(
+                    "standby: not asking for votes at epoch {epoch}: its own vote is not for itself"
+                ),
+            ),
+            Step::Ran(Err(NotRun::NotCandidate)) => {}
+        }
+    }
+}
+
+/// Where a candidate's round asks: the LAN as `AGORA-FIND1` reaches it (IPv4 limited and directed broadcast from each interface, the
+/// IPv6 group on each interface), on 7446.
+fn lan_targets() -> agora_hub::vote_ask::Targets {
+    let list = agora_platform::interface_addresses().unwrap_or_default();
+    agora_hub::vote_ask::Targets {
+        v4: crate::joincmd::queries(),
+        v6: agora_hub::discovery::askable(&crate::joincmd::ipv6_interfaces(&list)),
+        port: agora_hub::discovery::DISCOVERY_PORT,
     }
 }
 
@@ -1124,7 +1395,7 @@ async fn watch_silences(dir: PathBuf, base: Instant, heard_at: Arc<AtomicU64>) {
     }
 }
 
-async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path) {
+async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path, hub_dir: &Path) {
     let replace: fn() -> Box<standby_copy::Replace> =
         || Box::new(|from: &Path, to: &Path| agora_platform::rename_replace_durable(from, to));
     let mut attempt = 0u32;
@@ -1143,11 +1414,15 @@ async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path) {
         Arc::clone(&heard_at),
     )));
     // ADR-0086 Amendment E (t-3558 S5a): this machine's vote, asked by a candidate on 7446, while it is listed in a takeover part in
-    // force; the silence it votes on is the one counted above.
-    let _votes = AbortOnDrop(tokio::spawn(listen_for_votes(
+    // force; the silence it votes on is the one counted above. S6a: its own candidacy, on the same listener and book.
+    let listener = vote_listener(dir, data, socket, base, Arc::clone(&heard_at));
+    let _votes = AbortOnDrop(tokio::spawn(listen_for_votes(Arc::clone(&listener))));
+    let _candidacy = AbortOnDrop(tokio::spawn(ask_for_votes(
+        listener,
         dir.to_path_buf(),
         data.to_path_buf(),
         socket.to_path_buf(),
+        hub_dir.to_path_buf(),
         base,
         Arc::clone(&heard_at),
     )));
@@ -1778,6 +2053,264 @@ mod tests {
         assert!(vote_facts_of(&plain, "laptop", &cert_pem, &file, now).is_none());
         assert!(vote_facts_of(&record, "laptop", "", &file, now).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A standby of machine `mac` whose copy holds the owner's terminal key and a record of epoch 1 whose hub's address nothing answers,
+    /// caught up at its last contact, kept by this very run; its node pinned the record's CA. The owner's key is not trusted by the
+    /// node yet.
+    struct Standby {
+        root: PathBuf,
+        dir: PathBuf,
+        data: PathBuf,
+        hub_dir: PathBuf,
+        link: PathBuf,
+        key_file: PathBuf,
+        device: agora_tui::device::Device,
+        ca: agora_hub::ca::Ca,
+        old_port: u16,
+    }
+
+    impl Standby {
+        fn new(name: &str) -> Self {
+            let root = scratch(name);
+            let (dir, data, hub_dir, link) = (
+                root.join("standby"),
+                root.join("data"),
+                root.join("hub"),
+                root.join("link"),
+            );
+            for f in [&dir, &data, &link] {
+                std::fs::create_dir_all(f).unwrap();
+            }
+            let key_file = root.join("tui-device.p8");
+            let (device, pkcs8) = agora_tui::device::Device::generate().unwrap();
+            std::fs::write(&key_file, &pkcs8).unwrap();
+            let ca = agora_hub::ca::Ca::generate("blackview").unwrap();
+            let old_port = {
+                let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                l.local_addr().unwrap().port()
+            };
+            {
+                let hub = agora_hub::hub::Hub::open(
+                    agora_hub::store::SqliteStore::open(&dir.join(standby_copy::COPY_FILE))
+                        .unwrap(),
+                )
+                .unwrap();
+                agora_hub::devices::Devices::new(hub.store())
+                    .register("owner", &device.registration("Terminal", 1).unwrap(), 1)
+                    .unwrap();
+                let mut r = v1::HubRecord {
+                    group_id: hub.group_id().unwrap(),
+                    epoch: 1,
+                    serial: 1,
+                    hub_name: "blackview".into(),
+                    addresses: vec![format!("127.0.0.1:{old_port}")],
+                    ca_fingerprint: agora_hub::hub_record::ca_fingerprint(ca.cert_pem()).unwrap(),
+                    ca_cert_pem: ca.cert_pem().to_string(),
+                    issued_at_ms: 1,
+                    signer_device_id: device.id.clone(),
+                    ..Default::default()
+                };
+                r.signature = device
+                    .sign(&agora_protocol::hub_record::signed_message(&r))
+                    .unwrap();
+                hub.publish_hub_record(r, 1).unwrap();
+            }
+            std::fs::write(link.join("node-id"), "mac").unwrap();
+            std::fs::write(link.join("ca.pem"), ca.cert_pem()).unwrap();
+            write_state(&dir, "down", "");
+            let now = now_ms();
+            std::fs::write(
+                dir.join(standby_copy::HEAD_FILE),
+                format!("10 {}\n", now - 1_000),
+            )
+            .unwrap();
+            std::fs::write(dir.join(standby_copy::HEAD_STREAM_FILE), b"").unwrap();
+            std::fs::write(dir.join(ACKED_FILE), format!("10 3 {now}\n")).unwrap();
+            let pid = std::process::id();
+            let start = agora_platform::process_start_time(pid).unwrap();
+            std::fs::write(
+                dir.join(SESSION_FILE),
+                format!("{pid} {start} {}\n", now - 5_000),
+            )
+            .unwrap();
+            Standby {
+                root,
+                dir,
+                data,
+                hub_dir,
+                link,
+                key_file,
+                device,
+                ca,
+                old_port,
+            }
+        }
+
+        fn look(&self) -> crate::takeovercmd::AutoLook<'_> {
+            crate::takeovercmd::AutoLook {
+                standby_dir: &self.dir,
+                data: &self.data,
+                hub_dir: &self.hub_dir,
+                device_key: &self.key_file,
+                link_dir: &self.link,
+            }
+        }
+
+        fn trust(&self, owner: bool) {
+            agora_node::device_trust::confirm(
+                &self.data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+                &self.device.id,
+                &self.device.public_key(),
+                owner,
+            )
+            .unwrap();
+        }
+    }
+
+    impl Drop for Standby {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S6a, agent-224's answer 2): a candidate asks for votes only when the takeover it would then run
+    /// passes each refusal that can be known before it runs, read from the copy as the takeover reads it.
+    #[test]
+    fn a_candidate_asks_only_when_its_takeover_would_pass() {
+        let s = Standby::new("could-take-over");
+        let look = s.look();
+        let mut cache: CopyLook = None;
+        let mut check = || could_take_over(&look, &mut cache);
+        // The terminal key is not one of the owner's devices on this machine's node yet.
+        assert_eq!(check(), Err("owner_key"));
+        s.trust(false);
+        assert_eq!(check(), Err("owner_key"), "trusted, but not as the owner's");
+        s.trust(true);
+        assert_eq!(check(), Ok(()));
+        // One position short at the last contact: the unattended takeover refuses, so no vote is asked.
+        let now = now_ms();
+        std::fs::write(s.dir.join(ACKED_FILE), format!("9 3 {now}\n")).unwrap();
+        assert_eq!(check(), Err("lag"));
+        std::fs::write(s.dir.join(ACKED_FILE), format!("10 3 {now}\n")).unwrap();
+        // No head on the stream: the lag is a lower bound only.
+        std::fs::remove_file(s.dir.join(standby_copy::HEAD_STREAM_FILE)).unwrap();
+        assert_eq!(check(), Err("lag"));
+        std::fs::write(s.dir.join(standby_copy::HEAD_STREAM_FILE), b"").unwrap();
+        assert_eq!(check(), Ok(()));
+        // A hub folder with anything in it (the takeover takes only an absent or empty one).
+        std::fs::create_dir_all(&s.hub_dir).unwrap();
+        std::fs::write(s.hub_dir.join("hub.db"), b"").unwrap();
+        assert_eq!(check(), Err("hub_dir"));
+        std::fs::remove_file(s.hub_dir.join("hub.db")).unwrap();
+        assert_eq!(check(), Ok(()), "an empty one");
+        std::fs::remove_dir(&s.hub_dir).unwrap();
+        // A kept record there that cannot be read could be a newer epoch's.
+        let kept = s.data.join(agora_node::hub_record::FILE);
+        std::fs::write(&kept, b"not a record").unwrap();
+        assert_eq!(check(), Err("kept_record"));
+        std::fs::remove_file(&kept).unwrap();
+        assert_eq!(check(), Ok(()));
+        // The old hub's address answers: it is not lost.
+        let answering = std::net::TcpListener::bind(("127.0.0.1", s.old_port)).unwrap();
+        assert_eq!(check(), Err("old_hub_answers"));
+        drop(answering);
+        assert_eq!(check(), Ok(()));
+        // The node pinned another CA and keeps no record of this group.
+        let other = agora_hub::ca::Ca::generate("elsewhere").unwrap();
+        std::fs::write(s.link.join("ca.pem"), other.cert_pem()).unwrap();
+        assert_eq!(check(), Err("other_group"));
+        std::fs::write(s.link.join("ca.pem"), s.ca.cert_pem()).unwrap();
+        assert_eq!(check(), Ok(()));
+        // A fenced copy, and a missing key.
+        std::fs::write(s.dir.join(FENCED_FILE), format!("older_epoch {now}\n")).unwrap();
+        assert_eq!(check(), Err("copy"));
+        std::fs::remove_file(s.dir.join(FENCED_FILE)).unwrap();
+        std::fs::remove_file(&s.key_file).unwrap();
+        assert_eq!(check(), Err("owner_key"));
+        // The look at the copy is gone each time.
+        assert!(!s.dir.join("takeover-look.db").exists());
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S6a): a candidate whose takeover would refuse spends no vote (its own book untouched) and sends
+    /// nothing; one that may not ask yet does not even look.
+    #[test]
+    fn a_refused_takeover_spends_no_vote_and_sends_nothing() {
+        use agora_core::auto_takeover::{Standing, TakeoverMember, TakeoverPart, HUB_SILENCE_MS};
+        let s = Standby::new("candidacy");
+        let (key_pem, csr) = agora_hub::ca::new_device_request().unwrap();
+        let cert = s.ca.issue_node("mac", &csr).unwrap().cert_pem;
+        let der = agora_hub::vote_answer::pem_der(&cert).unwrap();
+        let book = s.dir.join(VOTES_FILE);
+        let listener = agora_hub::vote_answer::Listener::new(agora_hub::vote_answer::Config {
+            port: 0,
+            bind: std::net::Ipv4Addr::LOCALHOST,
+            ipv6: None,
+            facts: Box::new(move || {
+                let m = |n: &str| TakeoverMember {
+                    node_id: agora_core::ids::NodeId::new(n),
+                    candidate: true,
+                };
+                Some(agora_hub::vote_answer::Facts {
+                    group_id: "0123456789abcdef0123456789abcdef".into(),
+                    ca_pem: String::new(),
+                    node_id: "mac".into(),
+                    cert_der: der.clone(),
+                    hub: agora_core::ids::NodeId::new("hub"),
+                    epoch: 1,
+                    record_hash: "ab".repeat(32),
+                    part: TakeoverPart {
+                        members: vec![m("mac"), m("gmktec"), m("white")],
+                        until_ms: u64::MAX,
+                        signature_verified: true,
+                    },
+                })
+            }),
+            silent_for_ms: Box::new(|| HUB_SILENCE_MS + 1),
+            enrolled: Box::new(|_: &str, _: &str, _: &[u8; 32]| true),
+            sign: Box::new(move |b: &[u8]| sign_with(&key_pem, b)),
+            book: book.clone(),
+            write: agora_platform::write_private_durable,
+            log: |_: &str| {},
+        });
+        listener.sync().unwrap();
+        let asked = std::cell::Cell::new(0);
+        let targets = || {
+            asked.set(asked.get() + 1);
+            agora_hub::vote_ask::loopback(&[])
+        };
+        let mut c = Candidacy::default();
+        let step = |c: &mut Candidacy, silent_for_ms: u64| {
+            c.step(
+                &listener,
+                &s.look(),
+                Standing {
+                    silent_for_ms,
+                    fenced: false,
+                },
+                &targets,
+                &|_: &str, _: &str, _: &[u8; 32]| true,
+                &|_: &[u8]| None,
+                Duration::from_millis(100),
+            )
+        };
+        // Its wait not over: nothing is looked at.
+        assert_eq!(step(&mut c, 1_000), Step::Idle);
+        // The owner's key not trusted here: refused before any vote, its own included.
+        assert_eq!(step(&mut c, HUB_SILENCE_MS + 1), Step::Refused("owner_key"));
+        assert!(!book.exists());
+        assert_eq!(asked.get(), 0);
+        // Trusted: a round runs, its own vote is kept first.
+        s.trust(true);
+        let ran = step(&mut c, HUB_SILENCE_MS + 1);
+        assert!(
+            matches!(ran, Step::Ran(Ok(ref r)) if r.granted == 1 && !r.reached()),
+            "{ran:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&book).unwrap(), "1 mac\n");
+        assert_eq!(asked.get(), 1);
+        // The next round waits its turn.
+        assert_eq!(step(&mut c, HUB_SILENCE_MS + 1), Step::Idle);
     }
 
     /// `head` is exactly two integers; anything else (one, three, a word, a link, too long) is not known.

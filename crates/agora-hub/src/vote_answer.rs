@@ -501,6 +501,58 @@ impl Listener {
         }
     }
 
+    /// ADR-0086 Amendment E (t-3558 S6a): the facts as the last [`Self::sync`] kept them, `None` while this machine is not listed in a
+    /// takeover part in force. The candidate asks on these, never on a record of its own reading.
+    pub fn facts(&self) -> Option<std::sync::Arc<Facts>> {
+        self.facts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S6a): this machine's own vote, for itself as the candidate at the epoch of `facts` (the ones the
+    /// round counts on, as [`Self::facts`] gave them), decided by the same rules and kept in the same book as the votes it gives others
+    /// (one vote per epoch: a machine that voted for another candidate there never votes for itself), written durably before it
+    /// counts. `false` while it does not listen (a book that could not be read keeps it closed), or when the rules refuse.
+    pub fn vote_for_self(&self, facts: &Facts) -> bool {
+        // `running` before `state`, never both held: `sync` takes them in that order.
+        if self.bound().is_none() {
+            return false;
+        }
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(state) = state.as_mut() else {
+            return false;
+        };
+        let view = VoterView {
+            hub: &facts.hub,
+            epoch: facts.epoch,
+            record_hash: &facts.record_hash,
+            part: Some(&facts.part),
+            now_wall_ms: crate::server::now_ms(),
+            silent_for_ms: (self.cfg.silent_for_ms)(),
+        };
+        let asked = VoteRequest {
+            epoch: facts.epoch,
+            candidate: NodeId::new(&facts.node_id),
+            record_hash: facts.record_hash.clone(),
+        };
+        match state.book.decide(&view, &asked) {
+            VoteAnswer::Regrant => true,
+            VoteAnswer::Grant => {
+                let next = state.book.with_vote(asked.epoch, &asked.candidate);
+                if (self.cfg.write)(&self.cfg.book, render_book(&next).as_bytes()).is_err() {
+                    return false;
+                }
+                state.book = next;
+                true
+            }
+            VoteAnswer::Refuse(_) => false,
+        }
+    }
+
     /// One datagram from `source`: the answer to send, if any.
     fn datagram(&self, datagram: &[u8], source: IpAddr) -> Option<Vec<u8>> {
         let facts = self
@@ -574,8 +626,12 @@ impl Listener {
                 Some(datagram)
             }
             Outcome::Silent(why) => {
-                // Only what a group member could have sent is worth a line: a wrong tag or a stranger's datagram is not.
-                let worth = !matches!(why, Silent::NotARequest | Silent::Tag | Silent::Limited);
+                // Only what a group member could have sent is worth a line: a wrong tag or a stranger's datagram is not, nor this
+                // machine's own request as a candidate (S6a), which its broadcast brings back here.
+                let worth = !matches!(
+                    why,
+                    Silent::NotARequest | Silent::Tag | Silent::Limited | Silent::Itself
+                );
                 if worth && state.logged.allow(source, now) {
                     (self.cfg.log)(&format!(
                         "standby: a vote request from {source} got no answer ({why:?})"

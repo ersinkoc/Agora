@@ -208,6 +208,16 @@ Each gap below needs new protocol messages (schema, the maintainer's OK), and G1
   would pause and nobody would take over, so the window's option appears only once takeover works end to end.
 - **S6, the candidate.** After 90 s of silence, in the record's order with the tie-break of section 2, it asks for votes. With a
   majority it runs the existing `take_over` with the votes as its proof, and audits `hub.takeover_auto[epoch=N]` with the voters.
+  Design (agent-224, 2026-12-10): requests go to the LAN as `AGORA-FIND1` does (answer 1; members on another network are a
+  follow-up); every refusal of the takeover is checked before any vote is asked (answer 2), since an epoch's votes are given once;
+  the takeover runs as a detached `agora hub takeover --from-standby --yes --auto`, refused unless the standby's fresh, private and
+  matching `auto-takeover` file is there, never skipping the old hub's probe (answer 3); the new record carries none of the part's
+  four fields. S6a and S6b land inert; **S6c, stating the capability, waits for the maintainer's drill** (a manual takeover and back
+  on the real machines). **S6a built:** `agora_hub::vote_ask` (the round: its own vote through the voter's book, one request per
+  socket with a nonce of its own, the count) and `ask_for_votes` in `agora hub standby run`, with every refusal that can be known
+  before the takeover runs checked first (`could_take_over` and `takeovercmd::auto_refusal`, which looks at the copy as the
+  takeover does and probes the old hub); a won round is logged only. Open for S8's A5: a SIGSTOPped hub's kernel still accepts TCP,
+  so the probe finds it answering and no takeover starts.
 - **S7, the window and status lines.** The machine card shows candidate, voter or neither, and the time of the last lease lapse.
 - **S8, the drill.** `crates/agora/tests/takeover_auto_drill.rs`, real processes on three machines plus a node with `agora-fake-agent`;
   every case asserts the agent keeps answering and no revoked device comes back:

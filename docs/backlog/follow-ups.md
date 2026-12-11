@@ -102,6 +102,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A command-line way to sign a record's takeover part** (ADR-0086 Amendment E, t-3558 S3, agent-226, 2026-12-10). Only the owner's
   window signs the list and its end (S3b). A terminal on the hub's machine could do it as `agora hub standby allow` signs a grant
   (`tui-device.p8`), for an owner without a window open there.
+- **`AGORA-VOTE1` and `AGORA-VOTE1A` overlap** (ADR-0086 Amendment E, t-3558 S6a; agent-224, 2026-12-11). A request is the prefix
+  `AGORA-VOTE1` and then a random nonce, so one whose nonce began with `A` read as an answer (`AGORA-VOTE1A`) and every voter left it
+  unanswered: 1 round in 256 got no vote. The candidate now never sends such a nonce (`vote_ask::nonce_on`), which keeps the voters
+  released with S5a working. A later wire version should tell a request from an answer by tags neither of which is a prefix of the
+  other.
+- **A candidate's vote requests reach only members on its LAN or link** (ADR-0086 Amendment E, t-3558 S6a, agent-226, 2026-12-10;
+  agent-224's answer 1). A candidate asks as `AGORA-FIND1` finds hubs: IPv4 broadcast and the IPv6 group. Nothing holds the members'
+  addresses, so a member on another network (a VPS, a machine on a VPN) never gets the request and counts as not answering. A way:
+  the hub tells each standby the other members' addresses as it sees their replication connections, kept with the copy, and the
+  candidate also sends to those (a schema message, so an ADR note and the maintainer's OK).
 - **`agora hub takeover --accept-unknown-lag` goes once every supported hub sends its head** (ADR-0086 Amendment D item 5, t-2320,
   2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
   kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest

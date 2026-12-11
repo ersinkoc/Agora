@@ -528,11 +528,14 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
   - **Limits.** The same per-source rate limit applies. Like DISCO's, its table of at most 32 sources forgets the ones whose window
     has passed when a new source finds it full, so addresses that asked long ago never shut the record out (t-832).
   - **Vectors:** `schema/fixtures/signing/hub-find-v1.json`.
-- **`AGORA-VOTE1`: a candidate asks the members for votes (ADR-0086 Amendment E; answered since t-3558 S5a, not sent yet).** With automatic
+- **`AGORA-VOTE1`: a candidate asks the members for votes (ADR-0086 Amendment E; answered since t-3558 S5a, asked since S6a; both
+  inert until the capability is stated).** With automatic
   takeover on (a hub record whose takeover part is in force), a listed candidate whose own standby has not heard the hub for 90 s asks
   each listed member for its vote, on the same port as FIND. A standby listens for these requests only, and only while its machine is
   listed in a takeover part in force.
-  - **The request** is **1200 bytes**, zero-padded: the 11 bytes `AGORA-VOTE1`, a 16-byte random nonce, the 32-byte tag
+  - **The request** is **1200 bytes**, zero-padded: the 11 bytes `AGORA-VOTE1`, a 16-byte random nonce whose first byte is never `A`
+    (0x41: the request would begin `AGORA-VOTE1A` and read as an answer, which a voter leaves unanswered; a candidate turns that byte
+    into another), the 32-byte tag
     `HMAC-SHA256(key, "AGORA-VOTE1" || nonce || length || body)` under the group key (as FIND's), the body's length (2 bytes, big
     endian) and the body, a `TakeoverVoteRequest` (`pairing.proto`): the epoch the candidate follows, its node id, the record hash
     (SHA-256 of the takeover part's signed bytes, `agora-hub-record-takeover-v1`, docs/specs/protocol.md "The hub record"), its node
@@ -564,6 +567,21 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
     while it stops and starts listening. A candidate's certificate is checked against the copy's enrollment table (its serial, node
     and key hash, not revoked); a candidate with a certificate of the CA before a takeover, or with no key hash on record, gets no
     answer.
+  - **The candidate as built** (`agora_hub::vote_ask`, run by `agora hub standby run` beside the voter, S6a): every 5 s it checks
+    whether Amendment E lets its machine ask (a candidate of the part in force it keeps, its copy not fenced, its standby silent for
+    90 s plus 30 s for each candidate before it), and then whether the takeover it would run passes every refusal that can be known
+    before it runs (`could_take_over`, `takeovercmd::auto_refusal`): a copy a takeover takes (not revoked, withdrawn, fenced, diverged
+    or unsure), its lag known and none at the last contact, a hub folder absent or empty, this machine's terminal key one of the
+    owner's devices both its node and the copy hold, the copy's record there and of this machine's group (the node keeps that group's
+    record or pinned its CA), the node's kept record readable and not of a newer epoch, and none of the old hub's addresses answering
+    (the copy is looked at as the takeover looks at it, once while it does not change). What only the takeover can know (its new CA,
+    its certificate's names) is not checked. Only then, at most every 11 s, a round: its own vote, kept in the voter's book
+    (a machine that voted for another candidate at the epoch never asks there), one request per socket with a nonce of its own
+    (IPv4 limited and directed broadcast from each interface and the IPv6 group on each interface, as `AGORA-FIND1` reaches the LAN;
+    each sent once, since a nonce is answered once), and the answers for 3 s, counted as above on a new tally each round; only an
+    answer that echoes one of the round's nonces takes one of the 256 places a round reads. **The
+    members must share a LAN or link with the candidate**: nothing holds their addresses (a follow-up). Until S6b a won round is
+    logged and nothing is taken over.
   - **Vectors:** `schema/fixtures/signing/takeover-vote-request-v1.json` (the request's signed bytes, and one request and answer
     datagram with its tag) and `schema/fixtures/signing/takeover-vote-v1.json` (the vote's signed bytes). The schema supplement
     (`docs/reviews/2026-12-06-auto-takeover-schema-supplement.md`) named `schema/fixtures/hub-record/` for the takeover vectors; they are

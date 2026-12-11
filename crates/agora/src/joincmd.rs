@@ -104,7 +104,7 @@ pub(crate) fn find_group_hubs(group_id: &str, _epoch: u64) -> Vec<String> {
 
 /// The queries this machine sends: from each IPv4 address of each interface that is up (not loopback, not link-local), to that
 /// network's broadcast address and to the limited broadcast address, on the discovery port.
-fn queries() -> Vec<(std::net::Ipv4Addr, Vec<std::net::SocketAddr>)> {
+pub(crate) fn queries() -> Vec<(std::net::Ipv4Addr, Vec<std::net::SocketAddr>)> {
     use agora_hub::discovery::{directed_broadcast, DISCOVERY_PORT};
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
     let Ok(list) = agora_platform::interface_addresses() else {
