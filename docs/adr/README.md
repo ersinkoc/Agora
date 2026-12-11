@@ -189,3 +189,4 @@ Date: YYYY-MM-DD
 | 0171 | Make a folder or clone a repository when starting an agent | Accepted |
 | 0172 | Read a project's GitHub through the machine's own `gh` login | Accepted |
 | 0173 | The leader is told when a shared folder holds unleased or unpushed work too long | Proposed |
+| 0174 | A machine that refuses the hub's team says so in the window | Proposed |
