@@ -97,7 +97,7 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
   const chassis = b.figure(body, false, detail ? 'bevel' : 'box');
   human.add(chassis);
   const cadence = { visor: 13, pilot: 9, survey: 10.5, orb: 7.5, console: 12 }[profile];
-  const pose = detail && online ? avatarMotion(chassis, firstLimb, limbs, shoulder, cadence) : undefined;
+  const pose = online ? avatarMotion(chassis, firstLimb, limbs, shoulder, cadence) : undefined;
   // Both marks are made, one shown: "needs you" (an exclamation) or the plain state block. A change of state shows the other and
   // paints it, with no rebuild.
   const marker = new Group();
