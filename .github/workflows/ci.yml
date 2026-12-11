@@ -293,6 +293,9 @@ jobs:
       - name: Panes move by pointer events, so the desktop app's native file drop can stay on (t-3078)
         run: node scripts/e2e-pane-move.mjs
         timeout-minutes: 5
+      - name: Start an agent makes a folder and clones a repository on the machine, with a token refused and written nowhere (ADR-0171)
+        run: node scripts/e2e-start-clone.mjs
+        timeout-minutes: 5
       - name: A plugin's sandboxed frame reaches nothing and cannot stall or cover the window (ADR-0114)
         run: node scripts/e2e-plugin-sandbox.mjs --engine chromium
         timeout-minutes: 10

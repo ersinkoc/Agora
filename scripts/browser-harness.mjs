@@ -15,7 +15,7 @@
 import { chooseFrame, goPlace, shellShown } from './e2e-frame.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { connect, createServer } from 'node:net';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -79,7 +79,7 @@ const stopChild = (c) => new Promise((resolve) => {
   c.kill();
 });
 
-export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {} } = {}) {
+export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir } = {}) {
   const bin = binary ?? process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
   const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
@@ -107,6 +107,12 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
   const proj = join(work, 'proj');
   const env = { ...process.env, ...(hostname ? { HOSTNAME: hostname } : {}), AGORA_HOME: home, AGORA_LANG: 'en', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
   const run = (args) => execFileSync(bin, args, { env }).toString();
+  // `logDir`: the hub's and the first node's output go to <logDir>/{hub,node}.log (appended), for a script that reads them afterwards.
+  const output = (name) => {
+    if (!logDir) return 'ignore';
+    const fd = openSync(join(logDir, `${name}.log`), 'a');
+    return ['ignore', fd, fd];
+  };
   const children = [];
   // A script stopped with Ctrl-C (or SIGTERM) must not leave its hub on the port for the next run, nor its temp folder.
   const onSignal = () => {
@@ -142,7 +148,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env });
     // The hub can be stopped and started again on the same data and port (outage scripts); `close` stops whichever runs.
     let hub;
-    const startHub = remote ? () => {} : (assets = web) => { hub = spawn(bin, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, ...(assets ? ['--web', assets] : [])], { env, stdio: 'ignore' }); children.push(hub); };
+    const startHub = remote ? () => {} : (assets = web) => { hub = spawn(bin, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, ...(assets ? ['--web', assets] : [])], { env, stdio: output('hub') }); children.push(hub); };
     const stopHub = remote ? async () => {} : () => new Promise(resolve => { if (hub.exitCode !== null || hub.signalCode !== null) { resolve(); return; } hub.once('exit', () => resolve()); hub.kill('SIGKILL'); });
     startHub();
     // Wait until the hub accepts connections (a slow runner needs more than a fixed pause), then give it a moment to write its files.
@@ -171,7 +177,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       run(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', 'laptop']);
     }
     // `nodeEnv`: variables for the node alone, such as a HOME of the script's own whose files the node's readers find (e2e-terminal-chat).
-    const node = spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env: { ...env, ...nodeEnv }, stdio: 'ignore' });
+    const node = spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env: { ...env, ...nodeEnv }, stdio: output('node') });
     children.push(node);
     await new Promise((r) => setTimeout(r, 3000));
     browser = webkit
