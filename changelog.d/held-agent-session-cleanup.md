@@ -1,0 +1,1 @@
+- On Linux, closing a held agent terminal ends the background jobs in its session. Jobs launched in a person's Shell keep their existing behavior.

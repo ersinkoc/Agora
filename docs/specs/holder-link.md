@@ -564,3 +564,20 @@ its environment; the route follows the version and the platform (`login_route`);
 3 (refused `Hello(4)`, then `Hello(3)` with its proof) and passes it nothing; a start with a login that fails after its spawn ends the
 link and one without stays `Failed`; a passing start that never reached the holder is `NotSent` and leaves the pipe whole; and every
 answer to a passing start maps to try again, the node's own start or fail (`after_passing_try`).
+
+## Terminal agent cleanup (December decision 2(a), link version 5)
+
+Version 5 adds `StartAgent` (tag 16). It takes the existing `Start` fields followed by `pass_env: option<text>`. If the option
+is present, a login descriptor travels beside the frame under the same rules as `StartPassing`. The holder refuses a descriptor
+without its variable name and refuses a request with a name but no matching descriptor. The reply is the existing `Started`.
+
+The node offers version 5 with the holder proof. An older holder can refuse it with `VersionMismatch`. The node then offers
+version 4 and continues the existing version fallback. A node uses `StartAgent` for terminal agents on a version 5 link. A
+person's Shell and starts on older links use the existing requests. A holder accepts all previous versions and keeps the
+lifecycle each terminal started with when another node takes it up.
+
+On Linux, when the agent's leader exits, the holder signals its process group and the members of its session with `SIGKILL`
+before collecting the leader. The unreaped leader keeps its PID as the session ID throughout cleanup. The same wait is used
+after a forced group kill. Jobs started with job control, `nohup` or `disown` are covered while they remain in the session.
+A job that creates a new session with `setsid` remains outside it. A person's Shell retains its existing process-group behavior.
+macOS also retains group-only cleanup for terminal and pipe agents. Windows already supervises held terminals with job objects.

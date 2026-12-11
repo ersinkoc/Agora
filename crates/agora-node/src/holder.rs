@@ -125,26 +125,30 @@ impl HolderSession {
 
     /// Starts an agent in the holder: its pid and its terminal, ready to read (the master is close-on-exec).
     pub fn start(&self, request: &StartRequest) -> Result<(u32, TerminalHandle), LinkError> {
-        let started = self.call(|c| c.start(request));
-        if started.is_ok() && self.lose_reply.swap(false, Ordering::AcqRel) {
-            // The agent runs in the holder; the node never learns it (what a link that fails after the start looks like).
-            return Err(LinkError::Io(io::Error::from(io::ErrorKind::TimedOut)));
-        }
-        started
+        self.start_terminal(request, false, None)
     }
 
-    /// ADR-0162 (b): [`Self::start`] whose agent reads `pass` from a descriptor. A copy goes to the holder; `pass` keeps its own for the
-    /// caller to close once the agent runs, or to pass to its own start when the holder refuses.
+    /// ADR-0162 (b): [`Self::start`] with a descriptor for the agent to read. The caller retains its own descriptor.
     pub fn start_passing(
         &self,
         request: &StartRequest,
         pass: &agora_platform::PassedFd,
     ) -> Result<(u32, TerminalHandle), LinkError> {
-        if !self.passing {
+        self.start_terminal(request, false, Some(pass))
+    }
+
+    pub(crate) fn start_terminal(
+        &self,
+        request: &StartRequest,
+        terminal_agent: bool,
+        pass: Option<&agora_platform::PassedFd>,
+    ) -> Result<(u32, TerminalHandle), LinkError> {
+        if pass.is_some() && !self.passing {
             return Err(LinkError::Refused(Refusal::BadRequest, 0));
         }
-        let started = self.call(|c| c.start_passing(request, pass));
+        let started = self.call(|c| c.start_terminal(request, terminal_agent, pass));
         if started.is_ok() && self.lose_reply.swap(false, Ordering::AcqRel) {
+            // The agent runs in the holder; the node never learns it (what a link that fails after the start looks like).
             return Err(LinkError::Io(io::Error::from(io::ErrorKind::TimedOut)));
         }
         started

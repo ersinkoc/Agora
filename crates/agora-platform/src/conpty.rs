@@ -701,6 +701,11 @@ impl HeldTerminal {
         })
     }
 
+    /// Agent terminals already run in a kill-on-close job, just like all other held terminals.
+    pub fn start_agent(config: &PtyConfig) -> io::Result<Self> {
+        Self::start(config)
+    }
+
     pub fn pid(&self) -> u32 {
         self.inner.pid
     }

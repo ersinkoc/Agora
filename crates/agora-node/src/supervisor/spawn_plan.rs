@@ -113,7 +113,10 @@ fn spawn_planned(
         stamp: _,
     } = p;
     if let Some(hub) = &holder {
-        if let Some(started) = Supervisor::launch_held(hub, terminal, &id, &cfg, folder) {
+        let terminal_agent = kind != crate::manifests::SHELL_KIND;
+        if let Some(started) =
+            Supervisor::launch_held(hub, terminal, &id, terminal_agent, &cfg, folder)
+        {
             return started.map(|t| t.scoped(scoped).with_report_token(report_token));
         }
     }

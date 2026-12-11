@@ -33,12 +33,16 @@ pub const LINK_VERSION_PROOF: u16 = 3;
 /// proof (ADR-0137) is asked as for 3.
 pub const LINK_VERSION_PASS: u16 = 4;
 
+/// Version 5 adds `StartAgent`, so the holder can apply the session cleanup only to terminal agents.
+pub const LINK_VERSION_TERMINAL_AGENT: u16 = 5;
+
 /// Whether this build speaks link version `v`.
 pub fn version_spoken(v: u16) -> bool {
     v == LINK_VERSION
         || v == LINK_VERSION_PIPES
         || v == LINK_VERSION_PROOF
         || v == LINK_VERSION_PASS
+        || v == LINK_VERSION_TERMINAL_AGENT
 }
 
 /// Whether a link of version `v` asks the holder's proof (ADR-0137): 3 and every later version.
@@ -322,6 +326,11 @@ pub enum Request {
         start: StartPipeRequest,
         pass_env: String,
     },
+    /// Version 5: starts a terminal agent, with a login descriptor if `pass_env` is present.
+    StartAgent {
+        start: StartRequest,
+        pass_env: Option<String>,
+    },
     /// ADR-0093: hand over every pipe agent with everything kept of its output (a replay); one `PipeData` each, then `AttachDone`.
     AttachPipes,
     /// ADR-0093: the pipe agent's output no node had yet. Answered `PipeData`.
@@ -409,6 +418,7 @@ const T_PIPE_WRITE: u8 = 12;
 const T_CHALLENGE: u8 = 13;
 const T_START_PASSING: u8 = 14;
 const T_START_PIPE_PASSING: u8 = 15;
+const T_START_AGENT: u8 = 16;
 const T_HELLO_OK: u8 = 64;
 const T_REFUSED: u8 = 65;
 const T_OK: u8 = 66;
@@ -660,6 +670,11 @@ impl Request {
                 encode_start_pipe(&mut e, start);
                 e.str(pass_env);
             }
+            Self::StartAgent { start, pass_env } => {
+                e.u8(T_START_AGENT);
+                encode_start(&mut e, start);
+                e.opt_str(pass_env);
+            }
             Self::Resize { agent, cols, rows } => {
                 e.u8(T_RESIZE);
                 e.str(agent);
@@ -716,6 +731,10 @@ impl Request {
             T_START_PIPE_PASSING => Self::StartPipePassing {
                 start: decode_start_pipe(&mut d)?,
                 pass_env: d.str()?,
+            },
+            T_START_AGENT => Self::StartAgent {
+                start: decode_start(&mut d)?,
+                pass_env: d.opt_str()?,
             },
             T_RESIZE => Self::Resize {
                 agent: d.str()?,
@@ -1297,6 +1316,11 @@ impl Client {
     /// Connects and says hello with the newest version this build speaks; a holder that answers `VersionMismatch` with an older
     /// version of its own (one built before ADR-0093) is greeted again with that one.
     pub fn connect(socket: &Path) -> Result<Self, LinkError> {
+        match Self::connect_with_version(socket, LINK_VERSION_TERMINAL_AGENT) {
+            Err(LinkError::Refused(Refusal::VersionMismatch, v))
+                if v < LINK_VERSION_TERMINAL_AGENT => {}
+            other => return other,
+        }
         // ADR-0162 (b): a holder of version 3 answers `Hello(4)` with `VersionMismatch` and is greeted again as before.
         match Self::connect_with_version(socket, LINK_VERSION_PASS) {
             Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_PASS => {
@@ -1470,7 +1494,30 @@ impl Client {
 
     /// Starts an agent; returns its pid and its terminal.
     pub fn start(&mut self, request: &StartRequest) -> Result<(u32, TerminalHandle), LinkError> {
-        match self.call(&Request::Start(request.clone()))? {
+        self.start_terminal(request, false, None)
+    }
+
+    /// Starts a terminal, choosing the lifecycle request supported by the negotiated holder.
+    pub(crate) fn start_terminal(
+        &mut self,
+        request: &StartRequest,
+        terminal_agent: bool,
+        pass: Option<&agora_platform::PassedFd>,
+    ) -> Result<(u32, TerminalHandle), LinkError> {
+        let start = request.clone();
+        let pass_env = pass.map(|pass| pass.env().to_owned());
+        let frame = if terminal_agent && self.version >= LINK_VERSION_TERMINAL_AGENT {
+            Request::StartAgent { start, pass_env }
+        } else if let Some(pass_env) = pass_env {
+            Request::StartPassing { start, pass_env }
+        } else {
+            Request::Start(start)
+        };
+        let reply = match pass {
+            Some(pass) => self.call_passing(&frame, pass),
+            None => self.call(&frame),
+        }?;
+        match reply {
             (Reply::Started { pid, .. }, Some(t)) => Ok((pid, t)),
             _ => Err(LinkError::Malformed("answer to start")),
         }
@@ -1506,14 +1553,7 @@ impl Client {
         request: &StartRequest,
         pass: &agora_platform::PassedFd,
     ) -> Result<(u32, TerminalHandle), LinkError> {
-        let frame = Request::StartPassing {
-            start: request.clone(),
-            pass_env: pass.env().to_string(),
-        };
-        match self.call_passing(&frame, pass)? {
-            (Reply::Started { pid, .. }, Some(t)) => Ok((pid, t)),
-            _ => Err(LinkError::Malformed("answer to start")),
-        }
+        self.start_terminal(request, false, Some(pass))
     }
 
     /// ADR-0162 (b), link version 4: [`Self::start_pipe`] whose program reads `pass` from a descriptor, as [`Self::start_passing`].
@@ -1768,11 +1808,12 @@ mod holder_identity_tests {
         (path, serve)
     }
 
-    /// ADR-0137 and ADR-0162 (b): a holder at a fresh endpoint that proves it holds the key and speaks link version 4. It answers the
-    /// node's `Hello(4)` and `Challenge` with `HelloOkProof`, then reads frames until the node closes the link and returns how many
-    /// came after the hello.
+    /// A version 4 holder that proves it holds the key and records requests after the hello.
     #[cfg(unix)]
-    fn proving_holder(name: &str) -> (std::path::PathBuf, std::thread::JoinHandle<usize>) {
+    fn proving_holder(
+        name: &str,
+        refuse_v5: bool,
+    ) -> (std::path::PathBuf, std::thread::JoinHandle<Vec<Request>>) {
         let me = std::process::id();
         let dir = std::env::temp_dir().join(format!("agora-hl-pf-{me}-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1782,13 +1823,27 @@ mod holder_identity_tests {
         agora_platform::write_private(&key_path(&path), &key).unwrap();
         let listener = agora_platform::local_listen(&path).unwrap();
         let serve = std::thread::spawn(move || {
-            let mut s = listener.accept().unwrap();
             let next = |s: &mut LocalStream| {
                 read_frame(s, Duration::from_secs(10))
                     .ok()
                     .flatten()
                     .map(|(p, _)| Request::decode(&p).unwrap())
             };
+            if refuse_v5 {
+                let mut newer = listener.accept().unwrap();
+                assert_eq!(
+                    next(&mut newer),
+                    Some(Request::Hello {
+                        version: LINK_VERSION_TERMINAL_AGENT
+                    })
+                );
+                let refusal = Reply::Refused {
+                    code: Refusal::VersionMismatch,
+                    holder_version: LINK_VERSION,
+                };
+                write_frame(&mut newer, &refusal.encode(), None).unwrap();
+            }
+            let mut s = listener.accept().unwrap();
             assert_eq!(
                 next(&mut s),
                 Some(Request::Hello {
@@ -1806,13 +1861,49 @@ mod holder_identity_tests {
                 proof: holder_proof(&key, &nonce, me, start),
             };
             write_frame(&mut s, &ok.encode(), None).unwrap();
-            let mut after = 0;
-            while next(&mut s).is_some() {
-                after += 1;
+            let refusal = Reply::Refused {
+                code: Refusal::Failed,
+                holder_version: LINK_VERSION,
+            };
+            let mut requests = Vec::new();
+            while let Some(request) = next(&mut s) {
+                requests.push(request);
+                write_frame(&mut s, &refusal.encode(), None).unwrap();
             }
-            after
+            requests
         });
         (path, serve)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn v5_node_uses_legacy_start_requests_after_downgrading_to_v4() {
+        let (path, serve) = proving_holder("v4-downgrade", true);
+        let mut client = Client::connect(&path).unwrap();
+        assert_eq!(client.version, LINK_VERSION_PASS);
+
+        let request = StartRequest {
+            agent: "a".into(),
+            argv: vec!["true".into()],
+            ..StartRequest::default()
+        };
+        let pass = agora_platform::pass_bytes("LOGIN_FD", b"x".to_vec()).unwrap();
+        for descriptor in [None, Some(&pass)] {
+            let got = client.start_terminal(&request, true, descriptor);
+            assert!(matches!(got, Err(LinkError::Refused(Refusal::Failed, _))));
+        }
+        drop(client);
+        assert_eq!(
+            serve.join().unwrap(),
+            [
+                Request::Start(request.clone()),
+                Request::StartPassing {
+                    start: request,
+                    pass_env: "LOGIN_FD".into(),
+                },
+            ]
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     /// agent-204's review of t-5136 1b: a passing start that provably never reached the holder whole is `NotSent` (the caller may try
@@ -1827,19 +1918,19 @@ mod holder_identity_tests {
             ..StartRequest::default()
         };
         // A login already spent: nothing goes out.
-        let (path, serve) = proving_holder("spent");
+        let (path, serve) = proving_holder("spent", false);
         let mut c = Client::connect_with_version(&path, LINK_VERSION_PASS).unwrap();
         let spent = agora_platform::pass_bytes("LOGIN_FD", b"x".to_vec()).unwrap();
         spent.close();
         let got = c.start_passing(&request, &spent);
         assert!(matches!(got, Err(LinkError::NotSent(_))), "{:?}", got.err());
         drop(c);
-        assert_eq!(serve.join().unwrap(), 0, "a frame went out");
+        assert!(serve.join().unwrap().is_empty(), "a frame went out");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
 
         // A link that can no longer send (shut down on the node's own side, so the outcome does not hang on when the peer's end goes:
         // a child forked by another test can hold a copy of it for a moment): the frame cannot be written, and the login stays whole.
-        let (path, serve) = proving_holder("broken");
+        let (path, serve) = proving_holder("broken", false);
         let mut c = Client::connect_with_version(&path, LINK_VERSION_PASS).unwrap();
         c.stream.shutdown().unwrap();
         let pass = agora_platform::pass_bytes("LOGIN_FD", b"x".to_vec()).unwrap();
@@ -1848,7 +1939,7 @@ mod holder_identity_tests {
         assert!(pass.share().is_ok(), "the caller's pipe was taken");
         pass.close();
         drop(c);
-        assert_eq!(serve.join().unwrap(), 0, "a frame went out");
+        assert!(serve.join().unwrap().is_empty(), "a frame went out");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -1921,11 +2012,11 @@ mod holder_identity_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("hold.sock");
         let listener = agora_platform::local_listen(&path).unwrap();
-        // ADR-0162 (b): the node says `Hello(4)` first, then 3, as to any holder below version 4.
+        // The node offers versions 5, 4 and 3 before versions that do not support the holder proof.
         let hellos = if agora_platform::HOLDER_PROOF_REQUIRED {
-            2
-        } else {
             3
+        } else {
+            4
         };
         let serve = std::thread::spawn(move || {
             let mut seen = Vec::new();
@@ -1973,7 +2064,11 @@ mod holder_identity_tests {
         drop(got);
         let seen = serve.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let mut expected = vec![LINK_VERSION_PASS, LINK_VERSION_PROOF];
+        let mut expected = vec![
+            LINK_VERSION_TERMINAL_AGENT,
+            LINK_VERSION_PASS,
+            LINK_VERSION_PROOF,
+        ];
         if !agora_platform::HOLDER_PROOF_REQUIRED {
             expected.push(LINK_VERSION_PIPES);
         }

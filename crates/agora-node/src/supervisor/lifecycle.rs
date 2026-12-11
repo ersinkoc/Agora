@@ -297,6 +297,7 @@ impl Supervisor {
         hub: &HolderHub,
         terminal_options: TerminalOptions,
         id: &AgentId,
+        terminal_agent: bool,
         cfg: &PtyConfig,
         folder: Option<&agora_platform::HeldFolder>,
     ) -> Option<Result<TerminalHandle, SupervisorError>> {
@@ -341,8 +342,10 @@ impl Supervisor {
         for _ in 0..2 {
             let session = hub.session()?;
             let attempt = match pass {
-                None => session.start(&request),
-                Some(p) if session.passing => session.start_passing(&request, p),
+                None => session.start_terminal(&request, terminal_agent, None),
+                Some(p) if session.passing => {
+                    session.start_terminal(&request, terminal_agent, Some(p))
+                }
                 // The route is chosen from the holder's link version before a pipe is made (`holder::login_route`): a login for an older
                 // holder goes in the environment and makes none. One that meets such a holder all the same (it was replaced between the
                 // choice and here) fails the start: never run without its login, never moved out of the holder for it.

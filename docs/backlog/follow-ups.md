@@ -162,15 +162,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora doctor` asks for the node's restart then (`confined-namespaces-node-replaced`) and such a failed start answers
   `agent.node_restart_needed`, both from `agora_platform::program_replaced`. Still owed: the real case, as root on a machine with the
   profile (replace the program, start a confined agent), to show the start fails and says so; never on a machine's live install.
-- **A terminal agent's background jobs can outlive it** (agent-86, 2026-12-04, found while fixing F2453; **decision**). A held terminal
-  (`HeldTerminal`, a PTY agent or a person's Shell) is ended by its process group only: `kill_and_reap` and `try_wait` have no session
-  walk, unlike a pipe agent's (F2453). When a PTY session's leader ends, the kernel sends `SIGHUP` only to the terminal's foreground
-  group (and `SIGHUP` with `SIGCONT` to a group left orphaned with a stopped member); a background job running in a group of its own (an
-  interactive shell gives every job one), and any job started with `nohup`, `disown` or `setsid`, keeps running after the terminal
-  ends. For an agent that is a process nobody can name any more; for a person's Shell it may be on purpose. Proposal (needs the
-  maintainer's decision): agent terminals get the same session walk as pipe agents (killpg, then every process whose session is the
-  leader's, while the leader is not collected), and a plain Shell terminal keeps today's behaviour, its jobs left to the person; a job
-  that left the session (`setsid`) is never found either way. Not built.
+- **A macOS held agent's jobs in separate process groups can outlive it** (t-6236, 2026-12-11). Linux applies the same
+  session cleanup to held terminal agents and pipe agents. macOS still ends only the process group. A macOS session walk needs a
+  decision on sending signals by PID between process-identity checks, or an approach that can hold the target's identity through
+  the signal. A job that calls `setsid` leaves the original session on either system and would need separate containment.
 - **A process a node killed mid-start may outlive it unrecorded** (t-6088, agent-224's review, 2026-12-11). The session ledger takes
   an agent's process from the supervision tick after the agent is in its place (`record_new_processes`: a scope's helper becomes the
   program a moment later, so it is read again until it has), so a node killed (`kill -9`) between a terminal agent's spawn and that

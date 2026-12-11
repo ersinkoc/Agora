@@ -116,6 +116,7 @@ pub struct HeldTerminal {
     master: File,
     child: Child,
     exit: Option<ExitStatus>,
+    end_session: bool,
 }
 
 impl HeldTerminal {
@@ -124,11 +125,21 @@ impl HeldTerminal {
     /// with no node attached): call this from a thread that lives as long as the holder, for the kernel ties the signal to the
     /// thread that forked.
     pub fn start(config: &PtyConfig) -> io::Result<Self> {
+        Self::start_with_cleanup(config, false)
+    }
+
+    /// Starts an agent's held terminal. A person's Shell uses [`Self::start`], leaving its background jobs to the person.
+    pub fn start_agent(config: &PtyConfig) -> io::Result<Self> {
+        Self::start_with_cleanup(config, true)
+    }
+
+    fn start_with_cleanup(config: &PtyConfig, end_session: bool) -> io::Result<Self> {
         let (child, master) = crate::unix::start_child(config, None, true, true, None)?;
         Ok(Self {
             master,
             child,
             exit: None,
+            end_session: end_session && cfg!(target_os = "linux"),
         })
     }
 
@@ -136,11 +147,17 @@ impl HeldTerminal {
         self.child.id()
     }
 
-    /// Ends the agent's process group with `SIGKILL` and reaps its leader, so that no zombie is left (an agent that never got to be
-    /// handed to a node).
+    /// Ends the process group with `SIGKILL` and reaps its leader. For an agent this also ends the rest of the session.
     pub fn kill_and_reap(&mut self) {
+        if self.exit.is_some() {
+            return;
+        }
         let _ = self.signal(HeldSignal::Kill);
-        let _ = self.child.wait();
+        if self.end_session {
+            reap_session_leader(&mut self.child);
+        } else {
+            let _ = self.child.wait();
+        }
         self.exit = Some(ExitStatus {
             code: None,
             signal: Some(libc::SIGKILL),
@@ -167,7 +184,11 @@ impl HeldTerminal {
     /// The agent's exit status once it ended, kept from then on.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         if self.exit.is_none() {
-            self.exit = self.child.try_wait()?.map(status);
+            self.exit = if self.end_session {
+                try_wait_and_end_session(&mut self.child)?
+            } else {
+                self.child.try_wait()?.map(status)
+            };
         }
         Ok(self.exit)
     }
@@ -1448,6 +1469,101 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn held_terminal_ends_jobs_only_for_an_agent() {
+        use std::time::Instant;
+
+        struct Job(crate::ProcessIdentity);
+        impl Drop for Job {
+            fn drop(&mut self) {
+                let _ = crate::kill_process_if_same(&self.0);
+            }
+        }
+
+        for (agent, force) in [(true, false), (true, true), (false, true)] {
+            let path = std::env::temp_dir().join(format!(
+                "agora-held-terminal-jobs-{}-{agent}-{force}",
+                std::process::id()
+            ));
+            // The first two jobs are in distinct process groups in the terminal's session. A real setsid escapes that
+            // session and is a negative control. Turn job control off for its launch so setsid can use the reported pid.
+            let mut cfg = sh_config(
+                "set -m; sleep 60 </dev/null >/dev/null 2>&1 & first=$!; \
+                 nohup sleep 60 </dev/null >/dev/null 2>&1 & second=$!; disown \"$second\"; \
+                 set +m; setsid sleep 60 </dev/null >/dev/null 2>&1 & detached=$!; \
+                 printf '%s %s %s\n' \"$first\" \"$second\" \"$detached\" > \"$1\"; read -r done; exit 7",
+            );
+            cfg.argv[0] = "/bin/bash".into();
+            cfg.argv
+                .extend(["bash".into(), path.to_str().unwrap().into()]);
+            let mut term = if agent {
+                HeldTerminal::start_agent(&cfg)
+            } else {
+                HeldTerminal::start(&cfg)
+            }
+            .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let jobs: Vec<_> = loop {
+                let jobs: Vec<_> = std::fs::read_to_string(&path)
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .filter_map(|s| crate::process_identity(s.parse().ok()?).ok())
+                    .filter(|id| id.name == "sleep")
+                    .collect();
+                if jobs.len() == 3 {
+                    break jobs.into_iter().map(Job).collect();
+                }
+                assert!(Instant::now() < deadline, "the terminal jobs did not start");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            std::fs::remove_file(path).unwrap();
+            for job in &jobs[..2] {
+                // SAFETY: getsid takes an integer pid.
+                assert_eq!(
+                    unsafe { libc::getsid(job.0.pid as libc::pid_t) },
+                    term.pid() as libc::pid_t
+                );
+                assert_ne!(job.0.group, term.pid());
+            }
+            let detached = jobs[2].0.pid as libc::pid_t;
+            // SAFETY: getsid takes an integer pid.
+            assert_eq!(unsafe { libc::getsid(detached) }, detached);
+
+            let deadline = Instant::now() + Duration::from_secs(5);
+            if force {
+                term.kill_and_reap();
+                assert_eq!(
+                    term.try_wait().unwrap().unwrap().signal,
+                    Some(libc::SIGKILL)
+                );
+            } else {
+                io::Write::write_all(&mut term.master, b"done\n").unwrap();
+                loop {
+                    if let Some(status) = term.try_wait().unwrap() {
+                        assert_eq!(status.code, Some(7));
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "the agent terminal did not exit");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+
+            for job in &jobs[..2] {
+                let pid = job.0.pid as libc::pid_t;
+                if agent {
+                    while !ended(pid) {
+                        assert!(Instant::now() < deadline, "terminal job {pid} survived");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                } else {
+                    assert!(!ended(pid), "the person's shell job {pid} was killed");
+                }
+            }
+            assert!(!ended(detached), "the detached session was killed");
+        }
+    }
+
     /// A held terminal as the node reads and writes it: its output arrives, its input reaches the program, and the end of the terminal
     /// closes the output channel.
     #[test]
@@ -1716,44 +1832,19 @@ impl HeldProcess {
     /// collected, and the holder never signals it again afterwards ([`Self::signal`] does nothing once the end is collected).
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         if self.exit.is_none() {
-            let pid = self.child.id() as libc::pid_t;
-            match child_state(pid)? {
-                // An exit after a live observation is handled on the next poll. Calling try_wait now could reap it before cleanup.
-                // The old interval was between two kernel calls, with no synchronization point for a deterministic test.
-                ChildState::Running => return Ok(None),
-                ChildState::Ended => {
-                    // SAFETY: the leader has ended but has not been collected, so the group number is still its own.
-                    let _ = unsafe { libc::killpg(pid, libc::SIGKILL) };
-                    kill_rest_of_session(pid);
-                }
-                ChildState::Collected => {}
-            }
-            self.exit = self.child.try_wait()?.map(status);
+            self.exit = try_wait_and_end_session(&mut self.child)?;
         }
         Ok(self.exit)
     }
 
-    /// Ends the agent's process group with `SIGKILL`, and the rest of its session with it, and reaps its leader, so that no zombie
-    /// and no process the holder can no longer name is left (F2453: a member job control moved into a group of its own outlived the
-    /// agent here). The leader's end is waited for through [`Self::try_wait`], which ends the rest of the session while the leader is
-    /// ended but **not yet collected** (its pid, the session's number, cannot be given to another process until then) and only then
-    /// collects it; the leader is never collected first. Waited for at most [`KILL_REAP_WAIT`]: past it (a leader stuck in the kernel)
-    /// it is collected as before, without the walk. An end collected before the call keeps its own status. It blocks its caller as long as the plain wait it replaces did, at most that bound;
-    /// its callers are the holder's own single-threaded loop and its drops (`crates/agora/src/hold.rs`), with no lock held and on no
-    /// async worker.
+    /// Signals the agent's group with `SIGKILL` and reaps its leader. While the leader is ended and still owns the
+    /// session number, the holder ends the jobs it left there, including jobs in their own process groups (F2453).
+    /// If the leader has yet to exit after five seconds, this falls back to the original blocking wait. An exit
+    /// collected before this call retains its status.
     pub fn kill_and_reap(&mut self) {
         if self.exit.is_none() {
             let _ = self.signal(HeldSignal::Kill);
-            let began = std::time::Instant::now();
-            while self.exit.is_none() && began.elapsed() < KILL_REAP_WAIT {
-                match self.try_wait() {
-                    Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-                    Ok(Some(_)) | Err(_) => break,
-                }
-            }
-            if self.exit.is_none() {
-                let _ = self.child.wait();
-            }
+            reap_session_leader(&mut self.child);
             // Ended by this call's SIGKILL (or at the same moment): recorded so, as before.
             self.exit = Some(ExitStatus {
                 code: None,
@@ -1763,9 +1854,34 @@ impl HeldProcess {
     }
 }
 
-/// How long [`HeldProcess::kill_and_reap`] waits for a leader killed with `SIGKILL` to end before collecting it without ending the rest
-/// of its session.
-const KILL_REAP_WAIT: Duration = Duration::from_secs(5);
+/// Ends the group and the rest of the session before collecting an ended leader, while its PID still names that session.
+fn try_wait_and_end_session(child: &mut Child) -> io::Result<Option<ExitStatus>> {
+    let pid = child.id() as libc::pid_t;
+    match child_state(pid)? {
+        // An exit after a live observation is handled on the next poll. Polling Child now could reap it before cleanup.
+        ChildState::Running => return Ok(None),
+        ChildState::Ended => {
+            // SAFETY: the ended leader has not been collected, so the group number is still its own.
+            let _ = unsafe { libc::killpg(pid, libc::SIGKILL) };
+            kill_rest_of_session(pid);
+        }
+        ChildState::Collected => {}
+    }
+    Ok(child.try_wait()?.map(status))
+}
+
+/// After signalling the group, gives its leader up to five seconds to end before falling back to an ordinary wait.
+fn reap_session_leader(child: &mut Child) {
+    let began = std::time::Instant::now();
+    while began.elapsed() < Duration::from_secs(5) {
+        match try_wait_and_end_session(child) {
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Ok(Some(_)) => return,
+            Err(_) => break,
+        }
+    }
+    let _ = child.wait();
+}
 
 /// `siginfo_t.si_code` of a child that ended: exited, killed by a signal, killed with a core dump (the same values on Linux and macOS,
 /// which the `libc` crate names on Linux only).
@@ -1853,11 +1969,11 @@ pub(crate) fn collected(pid: libc::pid_t) -> bool {
     }
 }
 
-/// `SIGKILL` to every process still in the session `sid`: the session the holder made for a pipe agent (`setsid`), whose leader has
-/// ended but is not collected yet. What the agent moved into process groups of their own (job control, `setpgid`) is not in its group but is
-/// still in its session, and would otherwise run on unnamed and hold the agent's output open. The session's number is the uncollected
-/// leader's pid, so no other session can have it. Linux only (it reads `/proc`); elsewhere only the group is ended (macOS has no such walk,
-/// so a member in a group of its own outlives the agent there). A process that left the session (`setsid`) is not found.
+/// Sends `SIGKILL` to every process still in the agent's session. Its leader has exited and remains uncollected,
+/// so its PID still names that session. The walk reaches other process groups within the session, including jobs
+/// that would otherwise keep the agent's output open. It runs on Linux using `/proc`. macOS ends only the original
+/// group. A process that created a different session with `setsid` stays outside the walk.
+///
 ///
 /// Linux: each process is named by a pidfd before its session is read (`pidfd_open`), and the signal goes through that pidfd
 /// (`pidfd_send_signal`): a member that ends between the read and the signal, its pid at once given to another process, is never

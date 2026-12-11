@@ -1,4 +1,4 @@
-//! Golden fixtures of the holder link's passing starts (ADR-0162 (b), link version 4, `docs/specs/holder-link.md`). As for the first
+//! Golden fixtures of the holder link's passing and terminal agent starts (`docs/specs/holder-link.md`). As for the first
 //! fixtures (`holder_link_format.rs`): a fixture is the hex of one frame's payload, a published one is never edited, only added. Set
 //! `AGORA_NEW_FIXTURES=1` to write the files that are missing (it never overwrites one). The descriptor travels beside the frame, so
 //! it is in no fixture.
@@ -110,6 +110,28 @@ fn the_passing_starts_keep_their_published_form() {
             assert!(Request::decode(&now[..n]).is_err(), "{name} cut at {n}");
         }
         let mut long = now.clone();
+        long.push(0);
+        assert!(Request::decode(&long).is_err(), "{name} with a byte more");
+    }
+}
+
+#[test]
+fn the_terminal_agent_start_keeps_its_published_form_with_or_without_a_descriptor() {
+    for (name, pass_env) in [
+        ("start-agent", None),
+        ("start-agent-passing", Some("AGORA_LOGIN_FD".into())),
+    ] {
+        let request = Request::StartAgent {
+            start: start(),
+            pass_env,
+        };
+        let now = request.encode();
+        assert_eq!(stored(name, &now), now, "{name}");
+        assert_eq!(Request::decode(&now).unwrap(), request);
+        for n in 0..now.len() {
+            assert!(Request::decode(&now[..n]).is_err(), "{name} cut at {n}");
+        }
+        let mut long = now;
         long.push(0);
         assert!(Request::decode(&long).is_err(), "{name} with a byte more");
     }

@@ -19,8 +19,8 @@ use agora_i18n::key;
 use agora_node::holder_link::{
     agent_id_fits, holder_proof, key_path, proof_asked, read_frame, socket_path, write_frame,
     AgentInfo, AgentState, PipeData, Refusal, Reply, Request, StartPipeRequest, StartRequest,
-    TerminalInfo, LINK_VERSION, LINK_VERSION_PASS, LINK_VERSION_PIPES, MAX_FRAME, MAX_HELD_AGENTS,
-    PROOF_KEY_LEN, WRITE_SLICE,
+    TerminalInfo, LINK_VERSION, LINK_VERSION_PASS, LINK_VERSION_PIPES, LINK_VERSION_TERMINAL_AGENT,
+    MAX_FRAME, MAX_HELD_AGENTS, PROOF_KEY_LEN, WRITE_SLICE,
 };
 use agora_node::holder_note::info_path;
 pub(crate) use agora_node::holder_note::read_identity;
@@ -645,7 +645,7 @@ impl Holder {
             }
             Request::Attach if attached => self.refuse(Refusal::BadRequest),
             Request::Attach => return self.attach(),
-            Request::Start(s) => self.start(&s, None),
+            Request::Start(s) => self.start(&s, None, false),
             // ADR-0162 (b): only on a link of version 4, and only with the read end of a pipe beside the frame under a variable's name.
             // Every refusal closes the descriptor (it is dropped with `beside`) and starts nothing.
             Request::StartPassing { .. } | Request::StartPipePassing { .. }
@@ -658,10 +658,26 @@ impl Holder {
             }
             Request::StartPassing { start, pass_env } => {
                 match received(&start.agent, &pass_env, beside) {
-                    Some(pass) => self.start(&start, Some(&pass)),
+                    Some(pass) => self.start(&start, Some(&pass), false),
                     None => self.refuse(Refusal::BadRequest),
                 }
             }
+            Request::StartAgent { .. }
+                if self
+                    .node
+                    .as_ref()
+                    .is_none_or(|n| n.version < LINK_VERSION_TERMINAL_AGENT) =>
+            {
+                self.refuse(Refusal::BadRequest);
+            }
+            Request::StartAgent { start, pass_env } => match (pass_env, beside) {
+                (Some(env), beside) => match received(&start.agent, &env, beside) {
+                    Some(pass) => self.start(&start, Some(&pass), true),
+                    None => self.refuse(Refusal::BadRequest),
+                },
+                (None, None) => self.start(&start, None, true),
+                (None, Some(_)) => self.refuse(Refusal::BadRequest),
+            },
             Request::StartPipePassing { start, pass_env } => {
                 match received(&start.agent, &pass_env, beside) {
                     Some(pass) => self.start_pipe(&start, Some(&pass)),
@@ -741,7 +757,7 @@ impl Holder {
         }
     }
 
-    fn start(&mut self, s: &StartRequest, pass: Option<&PassedFd>) {
+    fn start(&mut self, s: &StartRequest, pass: Option<&PassedFd>, terminal_agent: bool) {
         // An id longer than `MAX_AGENT_ID` would make every later reply that names it (`Attach`, `List`) larger than a frame (#929).
         if !agent_id_fits(&s.agent) || s.argv.is_empty() {
             return self.refuse(Refusal::BadRequest);
@@ -768,7 +784,12 @@ impl Holder {
             env_remove: s.env_remove.clone(),
             pass: pass.cloned(),
         };
-        let term = match HeldTerminal::start(&config) {
+        let started = if terminal_agent {
+            HeldTerminal::start_agent(&config)
+        } else {
+            HeldTerminal::start(&config)
+        };
+        let term = match started {
             Ok(t) => t,
             Err(e) => {
                 eprintln!(
@@ -1151,6 +1172,7 @@ mod tests {
             LINK_VERSION_PIPES,
             LINK_VERSION_PROOF,
             LINK_VERSION_PASS,
+            LINK_VERSION_TERMINAL_AGENT,
         ] {
             let home = std::env::temp_dir().join(format!("agora-hold-v{version}-{me}"));
             let _ = std::fs::remove_dir_all(&home);
@@ -1449,7 +1471,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_passing_start_hands_the_agent_its_bytes_and_keeps_no_copy() {
-        let (mut holder, mut node, home) = passing_holder("ok", LINK_VERSION_PASS);
+        let (mut holder, mut node, home) = passing_holder("ok", LINK_VERSION_TERMINAL_AGENT);
         let script = |out: &Path| {
             vec![
                 "sh".to_string(),
@@ -1464,7 +1486,7 @@ mod tests {
         let (term_out, pipe_out) = (home.join("term"), home.join("pipe"));
         let pass = agora_platform::pass_bytes("LOGIN_FD", b"login-123".to_vec()).unwrap();
         let pipe = pipe_of(&pass);
-        let request = Request::StartPassing {
+        let request = Request::StartAgent {
             start: StartRequest {
                 agent: "t1".into(),
                 argv: script(&term_out),
@@ -1473,7 +1495,7 @@ mod tests {
                 rows: 24,
                 ..StartRequest::default()
             },
-            pass_env: "LOGIN_FD".into(),
+            pass_env: Some("LOGIN_FD".into()),
         };
         let reply = served(
             &mut holder,

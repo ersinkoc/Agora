@@ -72,6 +72,10 @@ impl HeldTerminal {
     pub fn start(_config: &PtyConfig) -> io::Result<Self> {
         Err(unsupported())
     }
+    pub fn start_agent(config: &PtyConfig) -> io::Result<Self> {
+        Self::start(config)
+    }
+
     pub fn pid(&self) -> u32 {
         0
     }
