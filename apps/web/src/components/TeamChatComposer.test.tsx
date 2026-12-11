@@ -203,4 +203,28 @@ describe('the Team chat composer in a room (t-4360)', () => {
     expect(status()).toBe('That agent is not running in this project any more.');
     expect(host.querySelector('[data-team-to]')?.textContent).toBe('Choose');
   });
+
+  // t-6063: the phone's message screen folds the composer to one line until Reply.
+  it('folded, is one line saying whom it replies to, opens on it, and stays open while it holds a draft', () => {
+    setTeamChatPostAccess({ post: vi.fn() });
+    const onOpen = vi.fn();
+    const draw = (open: boolean, nonce = 0) => act(() => root.render(
+      <TeamChatComposer fleet={fleet} place="chat" replyToAgentId="n/b" replyNonce={nonce} folded={{ open, onOpen }} />,
+    ));
+    draw(false);
+    const bar = host.querySelector<HTMLButtonElement>('[data-team-composer-bar]');
+    expect(bar?.textContent).toBe('Reply to codex · teal');
+    expect(host.querySelector('form')).toBeNull();
+    act(() => bar!.click());
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    draw(true, 1);
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('codex · teal');
+    expect(document.activeElement).toBe(host.querySelector('textarea'));
+    type(host.querySelector('textarea')!, 'Looks good.');
+    // Folded again (another message) with a draft: the draft stays in sight.
+    draw(false, 1);
+    expect(host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Looks good.');
+    type(host.querySelector('textarea')!, '');
+    expect(host.querySelector('[data-team-composer-bar]')).not.toBeNull();
+  });
 });

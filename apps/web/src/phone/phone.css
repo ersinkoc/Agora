@@ -369,3 +369,18 @@ body {
 .phone-chat .chat-mailbox__search { height: auto; min-height: var(--tap); }
 /* The phone's bar goes back from a message to its folder; the mailbox's own Back would be a second one. */
 .phone-chat .chat-mailbox__back { display: none; }
+/* A message scrolls as one screen with its composer pinned at the bottom: on a short screen (a phone held sideways, the keyboard up)
+   the header and the toolbar scroll away instead of pushing the composer off. Below 420px of height the composer takes three short
+   rows: the recipient beside Send, the text, the hint (t-6063). */
+.phone-chat .chat-mailbox__reader-pane { overflow-y: auto; }
+.phone-chat .chat-mailbox__reader-scroll { flex: 1 0 auto; overflow: visible; }
+.phone-chat .chat-mailbox__compose { position: sticky; bottom: 0; }
+@media (max-height: 420px) {
+  .phone-chat .chat-mailbox__compose { padding: var(--space-2) var(--space-3); }
+  .phone-chat .team-composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-2); }
+  .phone-chat .team-composer__to { grid-column: 1; grid-row: 1; min-width: 0; }
+  .phone-chat .team-composer__body { grid-column: 1 / -1; grid-row: 2; height: var(--tap); min-height: var(--tap); resize: none; }
+  .phone-chat .team-composer__foot { display: contents; }
+  .phone-chat .team-composer__foot > button { grid-column: 2; grid-row: 1; }
+  .phone-chat .team-composer__said { grid-column: 1 / -1; grid-row: 3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}

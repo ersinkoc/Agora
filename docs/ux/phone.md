@@ -92,7 +92,11 @@ terminals get the key bar when the screen is a touch screen.
    its sender's name with the folder in a small line beneath: who
    sent it to whom and from which machine, its subject with task, file and commit chips, Reply, Mark unread and Archive, its text and
    attachment cards, and up to four messages of its thread. Opening it marks it read. **Back to messages** returns to the list, as do
-   the phone's back and Archive; a message the folder no longer holds shows the list.
+   the phone's back and Archive; a message the folder no longer holds shows the list. Under the message, the composer is one line,
+   **Reply to <sender>**, until it or Reply is tapped: then it opens addressed to the sender with the text box focused, and folds again
+   on another message or the list unless it holds a draft. The message scrolls as one screen with the composer pinned at its bottom, so
+   with the keyboard up (the window follows the visible part of the screen) the header scrolls away and Send stays in sight; below
+   420px of height the composer is three short rows (the recipient beside Send, the text, the hint).
    The board, Changes and Usage draw the same content as the side panel. A project's board shows one column at a time behind tabs that say each
    column's count (Backlog 2, Doing 1, …; t-4141): it opens on the first column that holds a task, a tab stays chosen while a filter
    empties it, and grouping by agent or machine keeps its lanes one under another. **Preview** (`#/preview`) lets an owner choose an app

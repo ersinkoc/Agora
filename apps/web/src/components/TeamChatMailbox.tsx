@@ -76,6 +76,7 @@ export function TeamChatMailbox({
   machineTags = true,
   hideComposer = false,
   titled = true,
+  foldComposer = false,
   open,
   onOpenAgent,
   onOpenBoard,
@@ -94,6 +95,8 @@ export function TeamChatMailbox({
   hideComposer?: boolean;
   /** t-6063: false where the screen's own top bar already names the folder (the phone): the list keeps the title as its name. */
   titled?: boolean;
+  /** t-6063: the composer is one line, Reply to the sender, until Reply opens it (the phone, where it would cover the message). */
+  foldComposer?: boolean;
   /** t-6063: the open message comes from outside (the phone's address): `key` is the one open (none: the list), `onOpen` opens one or,
    * with none, goes back to the list. Without it the mailbox keeps its own (the window). */
   open?: { key: string | undefined; onOpen: (key: string | undefined) => void };
@@ -111,6 +114,8 @@ export function TeamChatMailbox({
   const [selectedKey, setSelectedKey] = useState<string | undefined>();
   const [mobileReading, setMobileReading] = useState(false);
   const [replyNonce, setReplyNonce] = useState(0);
+  const [composing, setComposing] = useState(false);
+  const reply = () => { setReplyNonce((n) => n + 1); setComposing(true); };
   const rootRef = useRef<HTMLDivElement>(null);
   const readerRef = useRef<HTMLDivElement>(null);
 
@@ -143,6 +148,9 @@ export function TeamChatMailbox({
   const active = open?.key !== undefined ? parsed.find((x) => x.key === open.key) : parsed.find((x) => x.key === selectedKey) ?? parsed[0];
   const reading = open ? open.key !== undefined && active !== undefined : mobileReading;
   // A message opened from the address is read, as one tapped.
+  // Another message, or the list, folds the composer again (a draft keeps it open: TeamChatComposer).
+  const activeKey = active?.key;
+  useEffect(() => { setComposing(false); }, [activeKey, reading]);
   const openKey = open?.key;
   useEffect(() => {
     if (openKey === undefined) return;
@@ -230,7 +238,7 @@ export function TeamChatMailbox({
       archive(active.key);
     } else if (e.key === 'r') {
       e.preventDefault();
-      setReplyNonce((n) => n + 1);
+      reply();
     }
   };
 
@@ -351,7 +359,7 @@ export function TeamChatMailbox({
               </div>
             </header>
             <div className="chat-mailbox__reader-toolbar">
-              <button type="button" className="kit-btn kit-btn--sm" onClick={() => setReplyNonce((n) => n + 1)}>{t('team-chat-reply')}</button>
+              <button type="button" className="kit-btn kit-btn--sm" onClick={reply}>{t('team-chat-reply')}</button>
               <button type="button" className="kit-btn kit-btn--sm" onClick={() => markUnread(key)}>{t('team-chat-mark-unread')}</button>
               <button type="button" className="kit-btn kit-btn--sm" onClick={() => archive(key)}>{t('team-chat-archive')}</button>
             </div>
@@ -380,7 +388,8 @@ export function TeamChatMailbox({
         )}
         {!hideComposer && (
           <div className="chat-mailbox__compose">
-            <TeamChatComposer place="chat" fleet={fleet} replyToAgentId={active?.m.fromId} replyNonce={replyNonce} {...(roomProjectId ? { room: { projectId: roomProjectId } } : {})} />
+            <TeamChatComposer place="chat" fleet={fleet} replyToAgentId={active?.m.fromId} replyNonce={replyNonce} {...(roomProjectId ? { room: { projectId: roomProjectId } } : {})}
+              {...(foldComposer ? { folded: { open: composing, onOpen: reply } } : {})} />
           </div>
         )}
       </section>

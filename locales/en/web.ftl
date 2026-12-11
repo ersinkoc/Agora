@@ -4609,6 +4609,8 @@ team-chat-folder-direct = Direct
 team-chat-search = Search
 team-chat-search-hint = Search text, sender, task or hash
 team-chat-reply = Reply
+# t-6063: the phone's folded composer under a message, before Reply opens it.
+team-chat-reply-to = Reply to { $name }
 team-chat-parts-of = { $count } of { $total } parts
 team-chat-show-activity = Show activity
 team-chat-mark-all-read = Mark all read

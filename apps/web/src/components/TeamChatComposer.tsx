@@ -49,7 +49,8 @@ const newKey = (): string => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()
 /** `room` (the Team chat place's chosen room, t-4360): its Everyone is the target until the person picks another or starts typing, which
  *  pins the target, so a draft is never sent where it was not written (another room chosen meanwhile, an agent gone). A room no running
  *  agent offers a target for gets no composer: it never falls back to another project. */
-export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentId, replyNonce }: { fleet: readonly AgentTileModel[]; room?: { projectId: string }; place?: 'sidebar' | 'chat'; replyToAgentId?: string; replyNonce?: number }) {
+// t-6063: `folded` (the phone's message screen) draws one line, Reply to the sender, until it is opened; a draft keeps it open.
+export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentId, replyNonce, folded }: { fleet: readonly AgentTileModel[]; room?: { projectId: string }; place?: 'sidebar' | 'chat'; replyToAgentId?: string; replyNonce?: number; folded?: { open: boolean; onOpen: () => void } }) {
   const access = useTeamChatPostAccess();
   const groups = useMemo(() => recipients(fleet), [fleet]);
   const roles = useAgentRoles();
@@ -96,6 +97,12 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentI
   const bytes = postBytes(body);
   const tooLong = bytes > TEAM_CHAT_MAX_BYTES;
   const canSend = !state.busy && bytes > 0 && !tooLong && chosen !== undefined;
+  if (folded && !folded.open && body === '' && !state.busy) {
+    return <button type="button" className="team-composer-bar" onClick={folded.onOpen} data-team-composer-bar>
+      <Icon name="chat" className="size-4 flex-none text-muted" />
+      <span className="min-w-0 truncate">{replyTarget ? t('team-chat-reply-to', { name: replyTarget.label }) : t('team-chat-post-placeholder')}</span>
+    </button>;
+  }
   // A changed draft is a new post: it gets a new key.
   const edit = (f: () => void) => { f(); draftKey.current = newKey(); setState({ busy: false }); };
   const send = async () => {

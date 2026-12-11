@@ -4462,6 +4462,7 @@ team-chat-folder-direct = Doğrudan
 team-chat-search = Ara
 team-chat-search-hint = Metin, gönderen, görev veya hash ara
 team-chat-reply = Yanıtla
+team-chat-reply-to = Yanıtla: { $name }
 team-chat-parts-of = { $total } parçadan { $count } tanesi
 team-chat-show-activity = Etkinliği göster
 team-chat-mark-all-read = Tümünü okundu işaretle

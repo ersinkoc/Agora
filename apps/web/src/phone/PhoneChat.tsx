@@ -45,7 +45,7 @@ export function PhoneChat({ item, message, fleet, messages, onFolder, onBack, on
   return <div className="phone-chat" data-phone-chat="folder">
     <TeamChatMailbox messages={view.shown} notices={view.shownNotices} fleet={fleet} now={now} title={view.title} facts={view.facts}
       folderKey={view.folderKey} {...(view.roomProjectId ? { roomProjectId: view.roomProjectId } : {})} machineTags={view.machineTags}
-      hideComposer={view.hideComposer} titled={false} onOpenAgent={onOpen}
+      hideComposer={view.hideComposer} titled={false} foldComposer onOpenAgent={onOpen}
       open={{ key: message, onOpen: (key) => (key === undefined ? onBack() : onFolder(item as string, key)) }} />
   </div>;
 }
