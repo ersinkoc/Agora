@@ -86,9 +86,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A machine refuses a shared team's statements after the hub lost versions** (t-2128 S7b, 2026-12-06): a node keeps the highest
   team version of a shared project in `hub-teams.json` and refuses a lower statement (`team.grant_refused` `reason` `version`), so a
   hub restored from an older store, or a takeover that lost the last changes, gets refusals until a change moves its version past the
-  kept one; the fail-closed direction stays. The refusal now says both versions and reaches the hub's log and audit trail (agent-41,
-  2026-12-11). Still to do (agent-224's plan): `agora team reset-kept <project>` on the machine while its node is stopped, and a
-  Proposed ADR for the window's line "This machine keeps a newer team version (N) than the hub (M)" (a published event).
+  kept one; the fail-closed direction stays. The refusal now says both versions and reaches the hub's log and audit trail, and the
+  owner drops a machine's numbers with `agora team reset-kept` while its node is stopped (agent-41, 2026-12-11). Still to do
+  (agent-224's plan): a Proposed ADR for the window's line "This machine keeps a newer team version (N) than the hub (M)" (a
+  published event).
 - **`BoardCall.from_run_id`'s schema comment is stale** (t-2128 S8 plan, agora-ac, 2026-12-07): `schema/agora/v1/commands.proto` says
   it is read for `task_take_next` only ("ignored for every other tool"), but `task_claim` (ADR-0130 Amendment B), `task_checkpoint`
   (ADR-0156 slice 3 S8a) and, from t-2128 S7c, `task_give` read it too, each as the calling run its node stamps. Reword the comment in the

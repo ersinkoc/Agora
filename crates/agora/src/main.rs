@@ -209,6 +209,7 @@ mod takeovercmd;
 mod taskcmd;
 mod teamcmd;
 mod teamgrant;
+mod teamkept;
 mod themecmd;
 mod trustcli;
 mod tuicmd;
@@ -762,6 +763,8 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         }
         // ADR-0155 slice 2 (t-2128 S5b): the owner's grant to the project's leader, signed by this machine's terminal key.
         ["team", "grant"] => Box::new(teamgrant::grant),
+        // t-2128 S7b (c1): the owner drops what this machine kept of a shared team, while its local service is stopped.
+        ["team", "reset-kept"] => Box::new(teamkept::reset),
         // ADR-0156 slice 1 (t-2286): the owner's quota groups and a project's quota settings, signed by this machine's terminal key.
         ["quota", word @ ("group" | "project")] => {
             Box::new(move |say, o| quotacmd::quota(say, o, word))

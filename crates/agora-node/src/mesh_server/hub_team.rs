@@ -21,6 +21,8 @@
 //!
 //! The file is `hub-teams.json` in the data folder. A missing file is a fresh node; a file this node cannot read keeps nothing and takes
 //! no statement (the numbers it held are lost, so no grant can be trusted again until the owner removes the file), said in the log.
+//! The owner drops one project's numbers with `agora team reset-kept` while the node is stopped ([`reset_kept`]), after the hub lost
+//! versions (a refusal for its version names both).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -363,6 +365,74 @@ impl HubTeams {
     }
 }
 
+/// t-2128 S7b (c1): the numbers `agora team reset-kept` dropped for a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptNumbers {
+    pub team_version: u64,
+    pub newest_grant: u64,
+    pub last_end: u64,
+    /// A grant in force was kept with them.
+    pub grant: bool,
+}
+
+/// t-2128 S7b (c1): why `agora team reset-kept` changed nothing.
+#[derive(Debug)]
+pub enum ResetKeptRefused {
+    /// A node runs on this data folder (it holds its lock), and keeps the numbers in memory.
+    Running,
+    /// The file could not be read: the node takes no statement until it is removed.
+    Unreadable,
+    /// The lock or the file could not be opened, read or written.
+    Io(std::io::Error),
+}
+
+/// t-2128 S7b (c1): the owner drops what this machine kept of `project`'s team from the hub (any spelling of its id; `None`: nothing
+/// was kept), so a hub that lost versions is taken again at its next statement, at any version. Only while no node runs on
+/// `data_dir`: the lock that makes the folder a node's is held through the rewrite, so a node cannot start in between, and the file
+/// is written durably and private as the node writes it. A grant the hub states again is checked as any (the owner's signature, its
+/// shape and its expiry); the reset lowers only the versions that kept an older one out.
+pub fn reset_kept(data_dir: &Path, project: &str) -> Result<Option<KeptNumbers>, ResetKeptRefused> {
+    use std::io::ErrorKind;
+    let file = data_dir.join(FILE);
+    match std::fs::metadata(&file) {
+        Ok(_) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(ResetKeptRefused::Io(e)),
+    }
+    let lock = agora_platform::open_lock_private(&data_dir.join(crate::daemon::HOME_LOCK_FILE))
+        .map_err(ResetKeptRefused::Io)?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Err(ResetKeptRefused::Running),
+        Err(std::fs::TryLockError::Error(e)) => return Err(ResetKeptRefused::Io(e)),
+    }
+    let bytes = match std::fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(ResetKeptRefused::Io(e)),
+    };
+    let mut saved = match serde_json::from_slice::<Saved>(&bytes) {
+        Ok(s) if s.projects.len() <= MAX_PROJECTS => s,
+        _ => return Err(ResetKeptRefused::Unreadable),
+    };
+    let Some(kept) = saved
+        .projects
+        .remove(agora_core::fold_project_id(project).as_ref())
+    else {
+        return Ok(None);
+    };
+    let bytes =
+        serde_json::to_vec(&saved).map_err(|e| ResetKeptRefused::Io(std::io::Error::other(e)))?;
+    agora_platform::write_private_durable(&file, &bytes).map_err(ResetKeptRefused::Io)?;
+    drop(lock);
+    Ok(Some(KeptNumbers {
+        team_version: kept.team_version,
+        newest_grant: kept.newest_grant,
+        last_end: kept.last_end,
+        grant: kept.grant.is_some(),
+    }))
+}
+
 impl super::MeshServer {
     /// Sets where this node keeps the hub's team statements (once, at startup; a later call changes nothing).
     pub(crate) fn set_hub_statements(&self, teams: Arc<HubTeams>) {
@@ -579,6 +649,73 @@ mod tests {
             .unwrap();
         assert_eq!(numbers(&again), (5, 5, 4, Some(5)));
         assert_eq!(numbers(&teams(&d.0)), (5, 5, 4, Some(5)));
+    }
+
+    /// t-2128 S7b (c1): the owner drops one project's kept numbers only while no node runs on the folder (its lock is free); the next
+    /// node then takes the hub's statement at a lower version, and every other project keeps its numbers. A file it cannot read, or
+    /// nothing kept, changes nothing.
+    #[test]
+    fn the_owner_resets_a_projects_kept_numbers_only_while_the_node_is_stopped() {
+        let d = dir("reset");
+        assert!(
+            reset_kept(&d.0, "p").unwrap().is_none(),
+            "no file: nothing kept"
+        );
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        t.take(&statement(5, Some(grant(&owner, "d1", "p", 5, 2))), NOW)
+            .unwrap();
+        drop(t);
+        // Another project's numbers, as a node with it would keep them.
+        let file = d.0.join(FILE);
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        saved["projects"]["q"] =
+            serde_json::json!({"team_version": 9, "newest_grant": 0, "last_end": 9});
+        std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let before = std::fs::read(&file).unwrap();
+        // A node runs on the folder: it holds the lock.
+        let node =
+            agora_platform::open_lock_private(&d.0.join(crate::daemon::HOME_LOCK_FILE)).unwrap();
+        node.try_lock().unwrap();
+        assert!(matches!(
+            reset_kept(&d.0, "p"),
+            Err(ResetKeptRefused::Running)
+        ));
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "nothing changed while it runs"
+        );
+        drop(node);
+        assert_eq!(
+            reset_kept(&d.0, "p").unwrap(),
+            Some(KeptNumbers {
+                team_version: 5,
+                newest_grant: 5,
+                last_end: 0,
+                grant: true
+            })
+        );
+        assert!(reset_kept(&d.0, "p").unwrap().is_none(), "dropped once");
+        let after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(
+            after["projects"]["q"]["team_version"], 9,
+            "another project keeps its numbers"
+        );
+        // The next node takes the hub's statement below the old numbers.
+        let t = teams(&d.0);
+        t.take(&statement(2, None), NOW).unwrap();
+        assert_eq!(numbers(&t), (2, 0, 2, None));
+        drop(t);
+        std::fs::write(&file, b"{not json").unwrap();
+        assert!(matches!(
+            reset_kept(&d.0, "p"),
+            Err(ResetKeptRefused::Unreadable)
+        ));
+        assert_eq!(std::fs::read(&file).unwrap(), b"{not json");
     }
 
     /// ADR-0170 (t-5861, agent-224): the leader a start grant's `who = leader` checks is the newest statement's, kept across a restart; an

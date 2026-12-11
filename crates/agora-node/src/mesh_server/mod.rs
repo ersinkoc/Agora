@@ -31,6 +31,7 @@ mod connection;
 pub(crate) mod flow_driver;
 pub(crate) mod flow_writer;
 pub(crate) mod hub_team;
+pub use hub_team::{reset_kept, KeptNumbers, ResetKeptRefused};
 mod leases;
 mod local_board;
 mod replies;

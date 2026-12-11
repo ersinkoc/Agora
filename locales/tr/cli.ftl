@@ -64,6 +64,7 @@ cli-usage =
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
       agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
       agora team grant PROJECT_ID [--hours N] [--actions create,give,take_back_stale] [--include-skip-permissions] | grant PROJECT_ID end [--hub-dir DIR]
+      agora team reset-kept PROJECT_ID [--data DIR]
       agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]
       agora quota show [--project PROJECT_ID] [--hub-dir DIR]
       agora task advice TASK_ID --project PROJECT_ID [--board MACHINE] [--kind KIND] [--role ROLE] [--hub-dir DIR]
@@ -1633,4 +1634,11 @@ cli-team-grant-no-leader = { $project } projesinde şu an çalışan bir lider y
 cli-team-grant-bad-hours = Liderin izni 1 ile 24 saat arası sürer.
 cli-team-grant-bad-actions = { $actions } bir liderin yapabilecekleri listesi değil. create, give ve take_back_stale kullanın, virgülle ayırarak.
 cli-team-grant-no-key = Bu makinenin terminal anahtarı yok (tui-device.p8). Bu makineden sahip olarak bir kez `agora tui` ile oturum açın, sonra yeniden deneyin.
+# t-2128 S7b (c1): `agora team reset-kept`, sahibin bu makinenin Agora'dan tuttuğu ekibi bırakması.
+cli-team-reset-kept-usage = Kullanım: agora team reset-kept PROJE_KİMLİĞİ [--data KLASÖR]
+cli-team-reset-kept-done = Bu makine { $project } projesinin Agora'nızdan aldığı ekibini artık tutmuyor (takım sürümü { $version }). Yerel hizmet yeniden başladığında ("agora"), Agora'nızın o ekip hakkındaki bir sonraki bildirimini sürümü ne olursa olsun alır ve içindeki lider iznini yeniden denetler.
+cli-team-reset-kept-none = Bu makine { $project } projesinin ekibinden Agora'nızdan hiçbir şey tutmuyor. Hiçbir şey değiştirilmedi.
+cli-team-reset-kept-running = Yerel hizmet bu makinede çalışıyor, bu yüzden ekibi olduğu gibi tutuyor. "agora down" ile durdurun, bunu yeniden çalıştırın, sonra "agora" ile başlatın. Hiçbir şey değiştirilmedi.
+cli-team-reset-kept-unreadable = { $path } okunamadı, bu yüzden bu makine Agora'nızdan hiçbir ekip almıyor. Yerel hizmet durmuşken o dosyayı kaldırın. Hiçbir şey değiştirilmedi.
+cli-team-reset-kept-failed = Bu makinenin { $dir } içinde tuttuğu ekip değiştirilemedi. Hiçbir şey değiştirilmedi.
 cli-team-grant-skip-disclosure = Lider, sizin onayınızı sormadan çalışan ajanlara da görev verebilir.

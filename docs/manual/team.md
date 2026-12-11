@@ -84,12 +84,28 @@ agora team grant github.com/acme/shop#9f1c2d end
   that window's device, which the leader's machine must trust). **Move a task when an agent's plan runs out**
   (`move_on_quota`) appears only where the machine that keeps the team acts on it, and is never chosen by default (ADR-0156).
 
+## When a machine refuses the hub's team
+
+```
+agora down
+agora team reset-kept github.com/acme/shop#9f1c2d
+agora
+```
+
+- Each machine keeps the newest team version of a shared project it took from the hub, and refuses an older one, so a hub restored
+  from an older copy (or one that took over without the last changes) cannot bring back a grant that ended. Until the hub's own changes
+  pass that version, the machine keeps the team it had; the hub's log and its activity record say which machine refuses, with both
+  versions.
+- `reset-kept`, run on that machine while its local service is stopped, drops what it kept of that project's team (`--data DIR` for
+  another data folder). When the service starts again it takes the hub's next word on the team, whatever its version, and checks any
+  grant in it again against your devices. It refuses while the local service runs and changes nothing then.
+
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | Done. |
-| 1 | The hub is not running here, does not keep teams yet, or refused the change. The line says why. |
+| 1 | The hub is not running here, does not keep teams yet, or refused the change; for `reset-kept`, the local service runs or the file could not be read or written. The line says why. |
 | 2 | The command line was not understood, or the role does not exist. |
 
 ## Example

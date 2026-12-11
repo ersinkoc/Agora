@@ -64,6 +64,7 @@ cli-usage =
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
       agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
       agora team grant PROJECT_ID [--hours N] [--actions create,give,take_back_stale] [--include-skip-permissions] | grant PROJECT_ID end [--hub-dir DIR]
+      agora team reset-kept PROJECT_ID [--data DIR]
       agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]
       agora quota show [--project PROJECT_ID] [--hub-dir DIR]
       agora task advice TASK_ID --project PROJECT_ID [--board MACHINE] [--kind KIND] [--role ROLE] [--hub-dir DIR]
@@ -1658,4 +1659,11 @@ cli-team-grant-no-leader = { $project } has no leader running now, so there is n
 cli-team-grant-bad-hours = The leader's permission lasts 1 to 24 hours.
 cli-team-grant-bad-actions = { $actions } is not a list of what a leader may do. Use create, give and take_back_stale, separated by commas.
 cli-team-grant-no-key = This machine has no terminal key (tui-device.p8). Sign in once with `agora tui` from this machine as the owner, then try again.
+# t-2128 S7b (c1): `agora team reset-kept`, the owner drops what this machine kept of a shared team from the hub.
+cli-team-reset-kept-usage = Usage: agora team reset-kept PROJECT_ID [--data DIR]
+cli-team-reset-kept-done = This machine no longer keeps the team of { $project } it had from your Agora (team version { $version }). When the local service starts again ("agora"), it takes your Agora's next word on that team, whatever its version, and checks the leader's permission in it again.
+cli-team-reset-kept-none = This machine keeps nothing of the team of { $project } from your Agora. Nothing was changed.
+cli-team-reset-kept-running = The local service runs on this machine, so it keeps the team as it is. Stop it with "agora down", run this again, then start it with "agora". Nothing was changed.
+cli-team-reset-kept-unreadable = { $path } could not be read, so this machine takes no team from your Agora at all. Remove that file while the local service is stopped. Nothing was changed.
+cli-team-reset-kept-failed = The team this machine keeps in { $dir } could not be changed. Nothing was changed.
 cli-team-grant-skip-disclosure = The leader may also give tasks to agents that act without asking for your OK.
