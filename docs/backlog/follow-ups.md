@@ -452,10 +452,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   first load frame black before the theme's surface; Chromium paints the surface at once. Likely a headless artefact. Look once in the
   desktop app (WKWebView, WebKitGTK); if it is real, give `apps/web/index.html` a `color-scheme` meta and an inline background per
   scheme, so the page has its colour before the CSS loads.
-- **Under WebKit a live agent pane's header has no running-time chip** (seen in t-5483's and t-5476's shots, 2026-12-09). A terminal
-  agent's pane on a throw-away hub, link live: Chromium shows "⏱ 0 s" after the branch and the people icon, headless WebKit shows
-  nothing there, on main as well (`layout/builtinPanels.tsx`, the `elapsed` chip needs `startedMs`). Not yet known whether WebKit lacks
-  `startedMs` at that moment or the chip row folds it away; look once with the chip row's fit and the agent's `startedMs` logged.
 - **In namespace mode a confined agent's memory is open to the user's unconfined processes** (t-5130, gmktec/agent-28, 2026-12-09).
   Measured on gmktec with the probe at `Yes` (sysctl `apparmor_restrict_unprivileged_userns` 0 for the run): an unconfined agent opened
   a confined agent's `/proc/<pid>/mem`; in the fallback the same open is refused (EACCES). The agent's user namespace is owned by the
