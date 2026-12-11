@@ -579,6 +579,12 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
     if (team && !(team.writer && handedOver(v, team.writer, team.projectId))) keepTeam(v.teams ??= new Map(), team);
     if (!row.localBoardNodeId && (row.refusedBy?.length ?? 0) > 0) keepRefusedBy(v.teamRefusals ??= new Map(), row);
   }
+  // ADR-0169 (t-6005): each board's flow in force (enabled, or paused with its budget spent), as its writer's last change left it; a
+  // change seen live after this snapshot moves it as usual. The statement comes in the owner's full window only.
+  for (const f of s.flows ?? []) {
+    const writer = f.localBoardNodeId ?? '';
+    if (f.change && !(writer && handedOver(v, writer, f.change.projectId ?? ''))) applyFlowChanged(v.flows ??= new Map(), writer || 'hub', f.change, 0);
+  }
   for (const l of s.leases ?? []) {
     v.leases.set(leaseKey(l.agentId ?? '', l.path ?? ''), { agentId: l.agentId ?? '', path: l.path ?? '', expiresAtMs: num(l.expiresAtMs) });
   }

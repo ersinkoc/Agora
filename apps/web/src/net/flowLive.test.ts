@@ -169,3 +169,28 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect(src.flow(alpha)?.state).toBe('expired');
   });
 });
+
+describe('the flow in force from the snapshot (t-6005, Snapshot.flows)', () => {
+  it('a window that opens later knows each board flow: whole in the owner\'s window, by name and state in a member\'s', () => {
+    const owner = fromSnapshot({ pos: 9, flows: [
+      { localBoardNodeId: '', change: changed(S.FLOW_STATE_ENABLED, 3, { statement: statement() }) },
+      { localBoardNodeId: 'laptop', change: changed(S.FLOW_STATE_BUDGET_SPENT, 4, { flowSha256: SHA2, statement: statement() }) },
+    ] });
+    const shared = flowOf(P, owner.flows, [], { id: 'web-me', name: 'Chrome' });
+    expect(shared).toMatchObject({ key: P, sha: HEX, state: 'enabled', limits: { tasks: 4 }, setBy: { you: true } });
+    expect(shared?.known).toBeUndefined();
+    const machine = teamKey(P, 'laptop');
+    expect(flowOf(machine, owner.flows, [])).toMatchObject({ key: machine, sha: 'cd'.repeat(32), state: 'budget_spent' });
+    // A member's snapshot carries the flow without its statement: the name, version and state, and nothing it cannot show.
+    const member = fromSnapshot({ pos: 9, flows: [{ localBoardNodeId: '', change: changed(S.FLOW_STATE_ENABLED, 3) }] });
+    expect(flowOf(P, member.flows, [])).toMatchObject({ name: 'lead-dev-review', sha: HEX, state: 'enabled', known: 'state' });
+  });
+
+  it('a change seen live after the snapshot moves the flow it carried', () => {
+    const v = fromSnapshot({ pos: 9, flows: [{ localBoardNodeId: '', change: changed(S.FLOW_STATE_ENABLED, 3, { statement: statement() }) }] });
+    applyEvent(v, 10, { producerId: 'hub', atMs: 700, body: 'flowChanged' as const, flowChanged: changed(S.FLOW_STATE_STOPPED, 3) });
+    expect(flowOf(P, v.flows, [])).toMatchObject({ state: 'stopped', changedAtMs: 700 });
+    // It keeps what the snapshot's enable said.
+    expect(flowOf(P, v.flows, [])?.limits.tasks).toBe(4);
+  });
+});

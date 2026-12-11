@@ -516,6 +516,11 @@ pub struct View {
     /// `TeamStatementRefused` for each left it (a cleared one is gone). The owner's full snapshot only (`ProjectTeam.refused_by`); a
     /// member's or scoped cut never copies it.
     pub(crate) team_refusals: BTreeMap<String, BTreeMap<String, agora_protocol::v1::TeamRefusal>>,
+    /// ADR-0169 (t-6005): the flow in force on each board, keyed as [`Self::teams`] (authenticated writer, folded project; the hub's
+    /// shared board has no writer), as its writer's last `FlowChanged` left it: enabled, or paused with its budget spent. A stop, an
+    /// expiry or a replacement of that version removes it ([`Self::flow`]). The statement and the actor go to the owner's full window
+    /// only (the snapshot and [`crate::scope::redact_account`] clear them for every other window).
+    pub(crate) flows: BTreeMap<(String, String), agora_protocol::v1::FlowChanged>,
     /// t-606: the pending sign-ins, keyed `<node>/<agent>`: the node's announcement, as it said it (at most
     /// [`SIGN_INS_PER_NODE`] per node). The owner's only ([`Self::sign_ins`] is read for an owner's snapshot alone).
     pub(crate) sign_ins: BTreeMap<String, agora_protocol::v1::AgentSignInRequired>,
@@ -923,6 +928,14 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
     }))
 }
 
+/// ADR-0169 (t-6005): a flow change as a window other than the owner's full one sees it: without the statement (the owner's
+/// signature, nonce and signing device) and without who changed it.
+pub(crate) fn cut_flow(change: &mut agora_protocol::v1::FlowChanged) {
+    change.statement = None;
+    change.actor_person_id.clear();
+    change.actor_device_id.clear();
+}
+
 /// Whether a stored event is one the session now refuses (T19): a node's record naming another node, or one only the hub writes. The
 /// one rule for live ingestion and for history; `View::rebuild` and the replay barrier ask it, so they cannot drift. The hub's own
 /// events (producer `hub`) are never forged: they may name any node.
@@ -963,6 +976,50 @@ impl View {
                 since_ms,
             },
         );
+    }
+
+    /// ADR-0169 (t-6005): takes a board's `FlowChanged` from its writer `producer` (the hub for its shared board). An enabled flow is
+    /// kept whole; one whose budget is spent stays, paused, keeping the statement it was enabled with (that change carries none); a
+    /// stop, an expiry or a replacement removes the flow only when it names the version kept, so an older version's end never clears a
+    /// newer one. A machine that handed its board to the hub writes no flow of it any more.
+    fn flow(&mut self, producer: &str, change: &agora_protocol::v1::FlowChanged) {
+        use agora_protocol::v1::FlowState;
+        if change.project_id.is_empty() {
+            return;
+        }
+        let writer = if producer == RESERVED_HUB_ID {
+            ""
+        } else {
+            producer
+        };
+        let project = agora_core::fold_project_id(&change.project_id).into_owned();
+        if !writer.is_empty() && teams::handed_over(self, writer, &project) {
+            return;
+        }
+        let key = (writer.to_owned(), project);
+        let same = |kept: &agora_protocol::v1::FlowChanged| kept.flow_sha256 == change.flow_sha256;
+        match FlowState::try_from(change.state) {
+            Ok(FlowState::Enabled) => {
+                self.flows.insert(key, change.clone());
+            }
+            Ok(FlowState::BudgetSpent) => {
+                let mut paused = change.clone();
+                if paused.statement.is_none() {
+                    paused.statement = self
+                        .flows
+                        .get(&key)
+                        .filter(|kept| same(kept))
+                        .and_then(|kept| kept.statement.clone());
+                }
+                self.flows.insert(key, paused);
+            }
+            Ok(FlowState::Stopped | FlowState::Expired | FlowState::Replaced) => {
+                if self.flows.get(&key).is_some_and(same) {
+                    self.flows.remove(&key);
+                }
+            }
+            Ok(FlowState::Unspecified) | Err(_) => {}
+        }
     }
 
     /// ADR-0174: the machines refusing shared project `project`'s team, by node id (the owner's alone).
@@ -1157,6 +1214,8 @@ impl View {
         v.agents.retain(|k, _| keep(k));
         v.sign_ins.retain(|k, _| keep(k));
         Arc::make_mut(&mut v.local_boards)
+            .retain(|(writer, _), _| !hidden.contains(writer.as_str()));
+        v.flows
             .retain(|(writer, _), _| !hidden.contains(writer.as_str()));
         v.trusted_devices
             .retain(|id, _| !hidden.contains(id.as_str()));
@@ -2326,8 +2385,8 @@ impl View {
             Body::AgentSelfUpdateFinished(_) => {}
             // ADR-0171: the outcome of a clone; the view keeps nothing of it (the window that asked follows it).
             Body::RepoCloneFinished(_) => {}
-            // ADR-0169 (t-6001): the view keeps nothing of a flow until the runner (build step 3).
-            Body::FlowChanged(_) => {}
+            // ADR-0169 (t-6005): the flow in force on the producer's own board (the hub's for its shared board).
+            Body::FlowChanged(change) => self.flow(producer, change),
             // ADR-0173 (t-5974): the view keeps the latest per folder from the hub step (2b); nothing yet.
             Body::WorkspaceHeldChanged(_) => {}
             // ADR-0174: a machine refusing the hub's shared team, or no longer; only the hub writes it (`named_node`).

@@ -362,6 +362,22 @@ fn fitted_window_snapshot(
                 wire
             })
             .collect(),
+        // ADR-0169 (t-6005): each board's flow in force (a scoped window's view holds only its boards' flows, cut:
+        // `Scope::filter_view`); its statement and actor go to the owner's full window only, as the live `FlowChanged` does.
+        flows: view
+            .flows
+            .iter()
+            .map(|((writer, _), change)| {
+                let mut change = change.clone();
+                if !owner {
+                    crate::projection::cut_flow(&mut change);
+                }
+                v1::FlowInForce {
+                    local_board_node_id: writer.clone(),
+                    change: Some(change),
+                }
+            })
+            .collect(),
         // ADR-0086 step 2: the owner's only (a member's or scoped window's cut never holds it: `Scope::filter_view`).
         hub_record: if owner { view.hub_record.clone() } else { None },
         // t-606: the pending sign-ins, the owner's only (signing an agent in acts for the machine's account).
@@ -2639,6 +2655,64 @@ mod local_board_snapshot_tests {
             .find(|t| t.local_board_node_id == "a" && t.task_id == "t-1")
             .unwrap();
         assert_eq!(card.flow_run, Some(run));
+    }
+
+    /// ADR-0169 (t-6005): the snapshot carries each board's flow in force, named by its writer; the owner's full window gets the
+    /// statement and who enabled it, every other window the flow without them.
+    #[test]
+    fn the_snapshot_carries_each_boards_flow_and_its_statement_only_to_the_owner() {
+        let mut view = View::default();
+        let enabled = v1::FlowChanged {
+            project_id: "p".into(),
+            name: "lead-dev-review".into(),
+            flow_sha256: vec![1; 32],
+            state: v1::FlowState::Enabled as i32,
+            team_version: 3,
+            actor_person_id: "owner".into(),
+            actor_device_id: "web-1".into(),
+            statement: Some(v1::FlowStatement {
+                project_id: "p".into(),
+                name: "lead-dev-review".into(),
+                flow_sha256: vec![1; 32],
+                signature: vec![9; 64],
+                ..Default::default()
+            }),
+        };
+        view.apply(&v1::Event {
+            producer_id: "a".into(),
+            seq: 1,
+            body: Some(Body::FlowChanged(enabled.clone())),
+            ..Default::default()
+        });
+        let owner = snapshot_for_client(&view, 9, true);
+        assert_eq!(
+            owner.flows,
+            vec![v1::FlowInForce {
+                local_board_node_id: "a".into(),
+                change: Some(enabled.clone()),
+            }]
+        );
+        let member = snapshot_for_client(&view, 9, false);
+        let cut = member.flows[0].change.clone().unwrap();
+        assert_eq!(member.flows[0].local_board_node_id, "a");
+        assert!(
+            cut.statement.is_none()
+                && cut.actor_person_id.is_empty()
+                && cut.actor_device_id.is_empty()
+        );
+        assert_eq!(cut.flow_sha256, enabled.flow_sha256);
+        // Ended, it is gone from the next snapshot.
+        view.apply(&v1::Event {
+            producer_id: "a".into(),
+            seq: 2,
+            body: Some(Body::FlowChanged(v1::FlowChanged {
+                state: v1::FlowState::Stopped as i32,
+                statement: None,
+                ..enabled
+            })),
+            ..Default::default()
+        });
+        assert!(snapshot_for_client(&view, 10, true).flows.is_empty());
     }
 
     /// t-2887: a kept legacy refresh goes only to a window that has not read past it and is like the window it was built for.

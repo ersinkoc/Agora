@@ -60,7 +60,8 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
 /// (`TeamChanged.grant`: its signature, nonce and signer device id are the owner's alone). ADR-0157 Amendment A (agora-ac F1): so are
 /// the folders a machine could not open (`NodeOnline.missing_projects`), as the snapshot holds them for the owner's full window only:
 /// they can name the machine's user and projects outside a scoped window's grant, and have no short form; the owner's full window
-/// gets them within [`agora_protocol::missing_projects_kept`]'s caps. ADR-0041 Amendment C (t-3922): so is the reason a machine gives for
+/// gets them within [`agora_protocol::missing_projects_kept`]'s caps. ADR-0169 (t-6005): so are a flow's statement and actor
+/// (`FlowChanged`). ADR-0041 Amendment C (t-3922): so is the reason a machine gives for
 /// gating typing (`NodeTyping.reason`, a code about the owner's policy file); the owner's full window gets it only as the hub keeps it
 /// ([`crate::projection::typing_reason_kept`]). `None` when nothing needs to change.
 pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
@@ -79,6 +80,20 @@ pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
                 } else {
                     Vec::new()
                 };
+            }
+            Some(shown)
+        }
+        // ADR-0169 (t-6005): so are a flow's statement (the owner's signature, nonce and device) and who changed it, as the snapshot's
+        // flows hold them for the owner's full window only.
+        Some(Body::FlowChanged(c))
+            if !owner_window
+                && (c.statement.is_some()
+                    || !c.actor_person_id.is_empty()
+                    || !c.actor_device_id.is_empty()) =>
+        {
+            let mut shown = ev.clone();
+            if let Some(Body::FlowChanged(c)) = &mut shown.body {
+                crate::projection::cut_flow(c);
             }
             Some(shown)
         }
@@ -661,6 +676,23 @@ impl Scope {
                     (key.clone(), team)
                 }),
         );
+        // ADR-0169 (t-6005): so does its flow in force, without the statement and actor (the owner's full window's alone).
+        out.flows.extend(
+            view.flows
+                .iter()
+                .filter(|((writer, project), _)| {
+                    if writer.is_empty() {
+                        self.shared_boards && self.has_shared_project(project)
+                    } else {
+                        self.projects.contains(&pq(writer, project))
+                    }
+                })
+                .map(|(key, flow)| {
+                    let mut cut = flow.clone();
+                    crate::projection::cut_flow(&mut cut);
+                    (key.clone(), cut)
+                }),
+        );
         // ADR-0103: the messages a member would have got live (`admit`): placed by their sender, in a granted project. A recipient's
         // copy and the messages placed in no project stay the owner's.
         // t-3741: a person's Team chat messages as the live rule gives them (`sees_person_message`).
@@ -867,9 +899,13 @@ impl Scope {
             // ADR-0171 decision 5 (t-5890 step 3): a clone's outcome, to whoever holds the project its folder is in (the member who
             // asked for it among them); its progress lines go to the asking window session only (`clone_watch`).
             Body::RepoCloneFinished(e) => self.granted_folder(node, &e.path).is_some(),
-            // ADR-0169 (t-6001): a flow's statement carries the owner's signature; the owner's until the runner (S3) decides what a
-            // project's members see of it.
-            Body::FlowChanged(_) => false,
+            // ADR-0169 (t-6005): a board's flow goes where its board goes (`LocalTaskBoardChanged`, `TeamChanged`): a node's own to whoever
+            // holds that project on it, the hub's shared board's to a window that opted in. Its statement and actor are cut on the way
+            // ([`redact_account`]): they carry the owner's signature.
+            Body::FlowChanged(e) if node == crate::ca::RESERVED_HUB_ID => {
+                self.shared_boards && self.has_shared_project(&e.project_id)
+            }
+            Body::FlowChanged(e) => self.projects.contains(&pq(node, &e.project_id)),
             // ADR-0174 decision 3: a machine refusing the hub's team is the owner's to fix; a member's or scoped window never gets it.
             Body::TeamStatementRefused(_) => false,
             // t-606: signing an agent in acts for the machine's account: the owner's only, never a member's, even of the project.
@@ -1401,6 +1437,118 @@ mod tests {
             granted.iter().map(ToString::to_string).collect(),
             &View::default(),
         )
+    }
+
+    fn flow(state: v1::FlowState, sha: u8, statement: bool) -> Body {
+        Body::FlowChanged(v1::FlowChanged {
+            project_id: "p".into(),
+            name: "lead-dev-review".into(),
+            flow_sha256: vec![sha; 32],
+            state: state as i32,
+            team_version: 4,
+            actor_person_id: if statement {
+                "owner".into()
+            } else {
+                String::new()
+            },
+            actor_device_id: if statement {
+                "web-1".into()
+            } else {
+                String::new()
+            },
+            statement: statement.then(|| v1::FlowStatement {
+                project_id: "p".into(),
+                name: "lead-dev-review".into(),
+                flow_sha256: vec![sha; 32],
+                signature: vec![9; 64],
+                ..Default::default()
+            }),
+        })
+    }
+
+    // ADR-0169 (t-6005): the flow in force on a board, as its writer's changes leave it; a rebuild from the same events holds the same.
+    #[test]
+    fn a_boards_flow_is_kept_while_enabled_or_paused_and_ended_only_by_its_own_version() {
+        use v1::FlowState::{BudgetSpent, Enabled, Replaced, Stopped};
+        let key = ("laptop".to_string(), "p".to_string());
+        let mut view = View::default();
+        view.apply(&ev("laptop", flow(Enabled, 1, true)));
+        assert_eq!(view.flows[&key].flow_sha256, vec![1; 32]);
+        // Paused with its budget spent: kept, with the statement it was enabled with (the change carries none).
+        view.apply(&ev("laptop", flow(BudgetSpent, 1, false)));
+        assert_eq!(view.flows[&key].state, BudgetSpent as i32);
+        assert!(view.flows[&key].statement.is_some());
+        // A newer version replaces it; the older version's end does not clear the newer one.
+        view.apply(&ev("laptop", flow(Enabled, 2, true)));
+        view.apply(&ev("laptop", flow(Replaced, 1, false)));
+        assert_eq!(view.flows[&key].flow_sha256, vec![2; 32]);
+        view.apply(&ev("laptop", flow(Stopped, 1, false)));
+        assert!(view.flows.contains_key(&key));
+        view.apply(&ev("laptop", flow(Stopped, 2, false)));
+        assert!(!view.flows.contains_key(&key));
+        // The hub's shared board has no writer; another machine's board of the project is its own.
+        view.apply(&ev(crate::ca::RESERVED_HUB_ID, flow(Enabled, 3, true)));
+        view.apply(&ev("desktop", flow(Enabled, 4, true)));
+        assert_eq!(
+            view.flows[&(String::new(), "p".to_string())].flow_sha256,
+            vec![3; 32]
+        );
+        assert_eq!(
+            view.flows[&("desktop".to_string(), "p".to_string())].flow_sha256,
+            vec![4; 32]
+        );
+        let mut rebuilt = View::default();
+        for (node, body) in [
+            ("laptop", flow(Enabled, 1, true)),
+            ("laptop", flow(BudgetSpent, 1, false)),
+            ("laptop", flow(Enabled, 2, true)),
+            ("laptop", flow(Replaced, 1, false)),
+            ("laptop", flow(Stopped, 1, false)),
+            ("laptop", flow(Stopped, 2, false)),
+            (crate::ca::RESERVED_HUB_ID, flow(Enabled, 3, true)),
+            ("desktop", flow(Enabled, 4, true)),
+        ] {
+            rebuilt.apply(&ev(node, body));
+        }
+        assert_eq!(rebuilt.flows, view.flows);
+    }
+
+    // ADR-0169 (t-6005): the owner's full window gets a flow whole; a member who holds the project gets it without the statement and
+    // the actor, live and in the snapshot's view; a window without the project gets nothing of it.
+    #[test]
+    fn a_flow_goes_where_its_board_goes_and_its_statement_only_to_the_owners_full_window() {
+        let mut view = View::default();
+        view.apply(&checkout("laptop", "c1", "p"));
+        view.apply(&checkout("laptop", "c2", "q"));
+        let enabled = ev("laptop", flow(v1::FlowState::Enabled, 1, true));
+        view.apply(&enabled);
+        let Some(Body::FlowChanged(whole)) =
+            redact_account(&enabled, true).map_or(enabled.body.clone(), |e| e.body)
+        else {
+            panic!("expected the flow change");
+        };
+        assert!(whole.statement.is_some());
+        assert_eq!(whole.actor_person_id, "owner");
+        let Some(Body::FlowChanged(cut)) = redact_account(&enabled, false).and_then(|e| e.body)
+        else {
+            panic!("expected a cut flow change");
+        };
+        assert!(cut.statement.is_none());
+        assert!(cut.actor_person_id.is_empty() && cut.actor_device_id.is_empty());
+        assert_eq!(
+            (cut.name.as_str(), cut.flow_sha256.clone()),
+            ("lead-dev-review", vec![1; 32])
+        );
+        let mut member = Scope::from_view(["laptop/p".into()].into(), &view);
+        assert!(member.admit(&enabled));
+        let held = member.filter_view(&view);
+        let kept = &held.flows[&("laptop".to_string(), "p".to_string())];
+        assert!(kept.statement.is_none() && kept.actor_person_id.is_empty());
+        let mut other = Scope::from_view(["laptop/q".into()].into(), &view);
+        assert!(!other.admit(&enabled));
+        assert!(other.filter_view(&view).flows.is_empty());
+        let mut elsewhere = Scope::from_view(["desktop/p".into()].into(), &view);
+        assert!(!elsewhere.admit(&enabled));
     }
 
     #[test]

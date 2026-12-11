@@ -1,8 +1,9 @@
 // t-6005 S5b (ADR-0169 decisions 5 to 7): a project's flow as a live window knows it, and the owner's FlowEnable and FlowStop to the
 // board's writer. One function, `flowOf`, says what the window knows of a board's flow, best source first:
-//   (i) the last `FlowChanged` seen since this window opened (the owner's windows get its statement: parts, limits, end);
+//   (i) the last `FlowChanged` seen since this window opened, else the flow in force its snapshot carried (`Snapshot.flows`, kept
+//       as a change at no time): the owner's full window gets its statement (parts, limits, end), every other window its name,
+//       version and state;
 //   (ii) the cards' `TaskSnapshot.flow_run`: a flow is running, by its name and version, and nothing more.
-// No snapshot carries the flow in force yet (agent-224, to the maintainer: `TeamSnapshot.flow`); that source would come first.
 import type { agora } from '../gen/agora.js';
 import type { Flow, FlowBinding, TaskFlowRun } from '../flows/flow';
 import { readFlow } from '../flows/flowRead';

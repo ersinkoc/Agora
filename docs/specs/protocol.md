@@ -3984,8 +3984,15 @@ is the writer's own request. The TOML format of a flow is `docs/specs/flows.md`.
   4 KiB with the node's known secret values replaced, untrusted text), or `flow.check_timeout` `limit_s`. The writer takes one result
   per `run_id`, from the machine it asked, once.
 - **`FlowChanged`** (`Event` 132): the writer's audit of a flow `ENABLED`, `STOPPED`, `BUDGET_SPENT`, `EXPIRED` or `REPLACED`, with the
-  person and device who did it (empty for the writer's own change) and, when enabled, the statement in force. As for the leader's grant,
-  the statement's signature, nonce and signer device id go only to the owner's windows.
+  person and device who did it (empty for the writer's own change) and, when enabled, the statement in force. It goes where its board
+  goes (a machine's own board to the windows holding that project on it, the hub's shared board to the windows that opted in). As for
+  the leader's grant, the statement and the person and device who changed it go only to the owner's full window; every other window gets
+  the change without them (t-6005).
+- **`Snapshot.flows`** (19, `FlowInForce`, t-6005): each board's flow in force, so that a window that opens later knows it:
+  `local_board_node_id` (1, the board's writer, empty for the hub's shared board) and `change` (2, the writer's last `FlowChanged` that
+  left the flow `ENABLED`, or `BUDGET_SPENT` with the statement it was enabled with). A `STOPPED`, `EXPIRED` or `REPLACED` change of
+  that version removes it; one of another version leaves it. Scoped and cut as the live `FlowChanged`. The hub keeps it in memory,
+  rebuilt from the log.
 - **`TaskSnapshot.flow_run`** (18, `TaskFlowRun`): a card's place in a flow: the flow's `name` and `flow_sha256`, the current `step_id`,
   `loop_count` (how many times the task went back along a loop edge in this run), `last_note` (the last edge's note, at most 1 KiB,
   untrusted) and `state` (`RUNNING`, `WAITING`, `PAUSED`, `ENDED`). Absent when the task is in no flow.

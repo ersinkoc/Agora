@@ -109,6 +109,17 @@ message FlowChanged {
   FlowStatement statement = 8;
 }
 
+// ADR-0169 (t-6005; the maintainer approved it as "TeamSnapshot.flow", 584ff3969): the flow in force on one board, for a window that opens
+// later (`Snapshot.flows`): the writer's last `FlowChanged` that left a flow enabled, or paused with its budget spent (it keeps the
+// statement it was enabled with). A stop, an expiry or a replacement of that version removes it. `change.statement`,
+// `change.actor_person_id` and `change.actor_device_id` are in the owner's full window only, as the live `FlowChanged` is cut for
+// every other window.
+message FlowInForce {
+  // The board's writer: a machine's own board, or empty for the hub's shared board (as `ProjectTeam.local_board_node_id`).
+  string local_board_node_id = 1;
+  FlowChanged change = 2;
+}
+
 // ADR-0169 decision 4 (`CommandRequest.flow_check_run`): the writer asks the task holder's machine to run one of the flow's checks. The
 // node runs it only under its own policy (`flow = give_and_check`), after checking `statement` itself (the owner's signature against its
 // own trusted devices, `flow_sha256`, the expiry by its own clock), and only the `argv` of the `check` step `step_id` read from the signed

@@ -1,0 +1,36 @@
+{
+  "localBoardNodeId": "x",
+  "change": {
+    "projectId": "x",
+    "name": "x",
+    "flowSha256": "AQID",
+    "state": "FLOW_STATE_ENABLED",
+    "teamVersion": "1",
+    "actorPersonId": "x",
+    "actorDeviceId": "x",
+    "statement": {
+      "projectId": "x",
+      "name": "x",
+      "flow": "AQID",
+      "flowSha256": "AQID",
+      "bindings": [
+        {
+          "slot": "x",
+          "role": "TEAM_ROLE_LEADER"
+        }
+      ],
+      "budget": {
+        "tasks": 1,
+        "stepsPerTask": 1,
+        "checksPerHour": 1
+      },
+      "includeSkipPermissions": true,
+      "teamVersion": "1",
+      "issuedAtMs": "1",
+      "expiresAtMs": "1",
+      "nonce": "x",
+      "signerDeviceId": "x",
+      "signature": "AQID"
+    }
+  }
+}

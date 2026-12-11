@@ -103,11 +103,11 @@ it takes a text the node refuses, the node's code is what the window shows at en
 
 ## What the window knows
 
-No snapshot carries the flow in force yet. A window knows a board's flow from two sources, best first (`flowOf`,
-`apps/web/src/net/flowLive.ts`):
+A window knows a board's flow from two sources, best first (`flowOf`, `apps/web/src/net/flowLive.ts`):
 
-1. The last `FlowChanged` it saw since it opened. Only the owner's windows get it. An enable carries the signed statement, and a later
-   stop or end of the same flow keeps it, so the window shows the parts, the limits and the end.
+1. The last `FlowChanged` it saw since it opened, else the flow in force its snapshot carried (`Snapshot.flows`). Every window that
+   sees the board gets it. In the owner's full window an enable carries the signed statement, and a later stop or end of the same flow
+   keeps it, so the window shows the parts, the limits and the end. Every other window gets the flow's name, version and state.
 2. The cards' `TaskSnapshot.flow_run`. A card running or waiting on a flow says that the flow runs, by its name and version, and nothing
    more.
 
