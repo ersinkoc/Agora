@@ -93,6 +93,29 @@ fn parse<'a>(op: &str, args: &'a [String]) -> Result<Ask<'a>, Said> {
     }
 }
 
+/// t-6375 (RM-66): the project's team the change goes to, as the window picks it: the one `machine` writes as its own board when the
+/// snapshot holds it (the hub forwards the change there, even when it has a board of the project too), else the hub's (no writer).
+/// With no machine named (`show`), a machine's own one first: that is the team the window shows.
+fn team_of<'a>(
+    snapshot: &'a v1::Snapshot,
+    project_id: &str,
+    machine: &str,
+) -> Option<&'a v1::ProjectTeam> {
+    let of_project = || {
+        snapshot
+            .team
+            .iter()
+            .filter(move |t| agora_core::fold_project_id(&t.project_id) == project_id)
+    };
+    let mine = |t: &&v1::ProjectTeam| {
+        !t.local_board_node_id.is_empty()
+            && (machine.is_empty() || t.local_board_node_id == machine)
+    };
+    of_project()
+        .find(mine)
+        .or_else(|| of_project().find(|t| t.local_board_node_id.is_empty()))
+}
+
 /// Leave the target empty so the hub routes the change to the project's board writer. It answers for its shared boards itself
 /// (ADR-0155, t-2931), and routes a node-local team's change to the agent's machine (t-2125).
 fn writer_target(_team: Option<&v1::ProjectTeam>) -> String {
@@ -176,10 +199,11 @@ pub(crate) fn team(say: &Say, o: &Opts, op: &str) -> ExitCode {
         Ask::Show(p) | Ask::Role(p, ..) | Ask::Unbind(p, _) => *p,
     };
     let project_id = agora_core::fold_project_id(project);
-    let team = snapshot
-        .team
-        .iter()
-        .find(|t| agora_core::fold_project_id(&t.project_id) == project_id);
+    let machine = match &ask {
+        Ask::Role(_, (node, _), _) | Ask::Unbind(_, (node, _)) => *node,
+        Ask::Show(_) => "",
+    };
+    let team = team_of(&snapshot, project_id.as_ref(), machine);
     if let Ask::Show(_) = ask {
         return show(say, o, &snapshot, project_id.as_ref(), team);
     }
@@ -557,6 +581,43 @@ mod tests {
                 "{op} {w:?}"
             );
         }
+    }
+
+    /// t-6375 (RM-66): a project whose machine still writes its board as its own while the hub has a copy too: a change for that
+    /// machine's agent reads the machine's team and version, which the hub forwards it to; `show` shows the machine's, as the window.
+    #[test]
+    fn the_team_a_machine_writes_is_the_one_read_beside_the_hubs_copy() {
+        let team = |writer: &str, version: u64| v1::ProjectTeam {
+            project_id: "p".into(),
+            local_board_node_id: writer.into(),
+            team_version: version,
+            ..Default::default()
+        };
+        let snap = v1::Snapshot {
+            team: vec![team("", 9), team("rm-three", 0), team("other", 4)],
+            ..Default::default()
+        };
+        let version = |machine: &str| team_of(&snap, "p", machine).map(|t| t.team_version);
+        assert_eq!(
+            version("rm-three"),
+            Some(0),
+            "the writer's own, not the hub's 9"
+        );
+        assert_eq!(
+            version("mac"),
+            Some(9),
+            "a machine with no board of its own: the hub's"
+        );
+        assert_eq!(version(""), Some(0), "show: a machine's own first");
+        let hub_only = v1::Snapshot {
+            team: vec![team("", 9)],
+            ..Default::default()
+        };
+        assert_eq!(
+            team_of(&hub_only, "p", "rm-three").map(|t| t.team_version),
+            Some(9)
+        );
+        assert!(team_of(&hub_only, "q", "").is_none());
     }
 
     #[test]

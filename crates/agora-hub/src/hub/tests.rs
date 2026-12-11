@@ -579,6 +579,136 @@ mod hub_tests {
         assert_eq!(queue.drafts[1].input.as_ref().unwrap().text, text);
     }
 
+    /// t-6375 (RM-66): a machine that still writes a project's board as its own writes its team, even when the hub has a board of the
+    /// project too: the owner's change naming that machine (by target or by its agent) and a grant's end are left to it, so the window's
+    /// version and the writer's are one. The hub answers again once that board is handed to it, and for an agent of another machine.
+    #[test]
+    fn a_team_a_machine_still_writes_is_left_to_it_while_the_hub_has_a_board_too() {
+        use agora_protocol::v1 as v;
+        let (hub, support) = (hub(), support());
+        let now = crate::server::now_ms() + crate::board::JOIN_WAIT_MS + 100;
+        let event = |node: &str, seq, body| {
+            Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: seq,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        let checkout = |node: &str| {
+            Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                checkout_id: "c".into(),
+                node_id: node.into(),
+                project_id: "p".into(),
+                path: "/project".into(),
+            })
+        };
+        let local_board = |state: v::LocalTaskBoardState, revision| {
+            Body::LocalTaskBoardChanged(v::LocalTaskBoardChanged {
+                team_only: true,
+                project_id: "p".into(),
+                revision,
+                state: state as i32,
+                task: None,
+            })
+        };
+        let (mut n1, mut n2) = (
+            open_session(&hub, &support, "n1"),
+            open_session(&hub, &support, "n2"),
+        );
+        hub.ingest(&mut n1, &online("n1", 1)).unwrap();
+        hub.ingest(&mut n1, &event("n1", 2, checkout("n1")))
+            .unwrap();
+        hub.ingest(&mut n2, &online("n2", 1)).unwrap();
+        hub.ingest(&mut n2, &event("n2", 2, checkout("n2")))
+            .unwrap();
+        for (node, session, seq) in [("n1", &mut n1, 3), ("n2", &mut n2, 3)] {
+            let mut started = Event::decode(agent(node, seq, "lead").as_slice()).unwrap();
+            if let Some(Body::AgentStarted(a)) = &mut started.body {
+                a.first_run_id = vec![1; 16];
+                a.run_id = vec![2; 16];
+            }
+            hub.ingest(session, &started.encode_to_vec()).unwrap();
+        }
+        let list = v::BoardCall {
+            from_agent: "lead".into(),
+            project_id: "p".into(),
+            tool: "task_list".into(),
+            arguments_json: "{}".into(),
+            ..Default::default()
+        };
+        let _ = hub.board_call("n2", &list, now);
+        assert!(hub.boards.has("p"), "the hub's board of p");
+        let set = |node: &str, target: &str| v::CommandRequest {
+            target_node: target.into(),
+            command: Some(v::command_request::Command::TeamRoleSet(v::TeamRoleSet {
+                project_id: "p".into(),
+                expected_team_version: 0,
+                agent: Some(v::TeamAgentIdentity {
+                    node_id: node.into(),
+                    agent_id: "lead".into(),
+                    first_run_id: vec![1; 16],
+                }),
+                expected_run_id: vec![2; 16],
+                change: Some(v::team_role_set::Change::Role(v::TeamRole::Leader as i32)),
+            })),
+            ..Default::default()
+        };
+        let end = v::CommandRequest {
+            command: Some(v::command_request::Command::TeamGrantSet(v::TeamGrantSet {
+                project_id: "p".into(),
+                expected_team_version: 0,
+                change: Some(v::team_grant_set::Change::End(true)),
+            })),
+            ..Default::default()
+        };
+        // n2 still writes p's board as its own (Review off, its team only): the change goes to it, the CLI's (no target) too.
+        hub.ingest(
+            &mut n2,
+            &event("n2", 4, local_board(v::LocalTaskBoardState::Writable, 1)),
+        )
+        .unwrap();
+        assert!(hub
+            .view()
+            .0
+            .local_boards
+            .contains_key(&("n2".to_string(), "p".to_string())));
+        assert!(hub
+            .shared_team_command(&set("n2", ""), "owner", now)
+            .is_none());
+        assert!(hub
+            .shared_team_command(&set("n2", "n2"), "owner", now)
+            .is_none());
+        assert!(
+            hub.shared_team_command(&end, "owner", now).is_none(),
+            "a grant's end names no machine"
+        );
+        // n1 writes no board of its own: the hub answers for its agent, as before.
+        assert!(hub
+            .shared_team_command(&set("n1", ""), "owner", now)
+            .is_some());
+        // Frozen while it is being handed over: still n2's.
+        hub.ingest(
+            &mut n2,
+            &event("n2", 5, local_board(v::LocalTaskBoardState::Frozen, 2)),
+        )
+        .unwrap();
+        assert!(hub
+            .shared_team_command(&set("n2", ""), "owner", now)
+            .is_none());
+        // Handed to the hub: the hub writes the team.
+        hub.ingest(
+            &mut n2,
+            &event("n2", 6, local_board(v::LocalTaskBoardState::Promoted, 3)),
+        )
+        .unwrap();
+        assert!(hub
+            .shared_team_command(&set("n2", "n2"), "owner", now)
+            .is_some());
+        assert!(hub.shared_team_command(&end, "owner", now).is_some());
+    }
+
     /// ADR-0155 (t-2931 slices 3b, 3c): the hub writes the team of a project its shared board writes. The named agent must be the one
     /// its machine announced under that first run, in that project, and a bound run its live run; the change is stored with the board
     /// and stated by the hub (no writer), so the view and the snapshot hold it. When the bound run ends the hub unbinds it at the

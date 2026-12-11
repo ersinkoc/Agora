@@ -230,6 +230,19 @@ pub(super) fn apply(view: &mut View, producer: &str, change: &TeamChanged) {
 
 /// t-2931 slice 3d-2: whether machine `writer` handed its board of `project` to the hub (`LocalTaskBoardState::Promoted`, final), so
 /// its own statements of that project's team are not taken nor shown.
+/// t-6375 (RM-66): whether `writer` (any machine, when empty) keeps a node-local board of `project` it has not handed to this hub. Such
+/// a machine writes the project's team, and the view shows its copy (not [`handed_over`]), so the owner's change to that team goes to
+/// it, even when this hub has a board of the project too (a Review turned on with `agora hub task-review enable`, or a project shared
+/// before): [`crate::hub::Hub::shared_team_command`] leaves it alone.
+pub(crate) fn kept_by_a_machine(view: &View, writer: &str, project: &str) -> bool {
+    let project = agora_core::fold_project_id(project);
+    view.local_boards.iter().any(|((w, p), board)| {
+        p.as_str() == project.as_ref()
+            && (writer.is_empty() || w == writer)
+            && board.state != agora_protocol::v1::LocalTaskBoardState::Promoted
+    })
+}
+
 pub(crate) fn handed_over(view: &View, writer: &str, project: &str) -> bool {
     let project = agora_core::fold_project_id(project);
     view.local_boards

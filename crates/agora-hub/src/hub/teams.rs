@@ -284,6 +284,17 @@ impl Hub {
             return None;
         }
         let mut g = self.lock();
+        // t-6375 (RM-66): a machine that still writes this project's board as its own writes its team, which is what the window shows
+        // and the version it asks at: the change goes to that machine (`dispatch::team_target`), never to the hub's copy, which nobody
+        // would see. The machine is the one the request names, else the named agent's; a grant's end names neither, so any.
+        let named = if req.target_node.is_empty() {
+            agent.map_or("", |a| a.node_id.as_str())
+        } else {
+            req.target_node.as_str()
+        };
+        if crate::projection::teams::kept_by_a_machine(&g.view, named, &project) {
+            return None;
+        }
         let stored = self
             .store
             .setting(&format!("board.{project}"))

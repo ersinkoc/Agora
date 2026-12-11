@@ -3709,6 +3709,12 @@ Routing (t-2125 slice 2b-1): the hub sends `TeamRoleSet` and `TeamUnbind` to the
 is an identity whose machine is not the writer of a node-local board of that project the hub has seen (an agent that moved). A
 machine that has not agreed `team.v1` gets nothing: `protocol.capability_missing` for `team.v1`. The node refuses a project the
 hub's shared board writes (`field = project_id`): the hub answers those itself.
+Which one writes (t-6375, RM-66): a machine that still writes the project's board as its own (its `LocalTaskBoardChanged` state not
+`PROMOTED`) writes its team, even when the hub has a board of the project too (Review turned on with `agora hub task-review enable`,
+or a project shared before). The snapshot shows that machine's team (`local_board_node_id` set) until the board is handed to the hub,
+so the owner's `TeamRoleSet`, `TeamUnbind` and `TeamGrantSet` naming that machine (its `target_node`, else the identity's machine; a
+grant's end names neither, so any such machine) go to it, never to the hub's copy. `agora team` reads the team of the agent's machine
+when the snapshot holds one, else the hub's.
 The node also refuses a project that is not its own (`field = project_id`). Its own projects are those it was started with
 (`node_projects`), those its node-local board has, and those whose folder the owner confirmed on it (agents launched from a chosen
 folder), compared folded (ADR-0115; t-6016). The same check applies to `TeamGrantSet`, `TaskTransfer`, `TaskTakeBack` and
