@@ -333,9 +333,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         // hands it on as `MeshPost.from_person`). It names no machine.
         Some(C::TeamChatPost(_)) if names_a_node => Route::TargetNotAllowed,
         Some(C::TeamChatPost(c)) => Route::TeamChatPost(c.clone()),
-        Some(C::BoardEdit(_) | C::TaskRead(_) | C::TaskTakeBack(_)) if names_a_node => {
-            Route::TargetNotAllowed
-        }
+        // ADR-0163 (t-6186): the owner's edit of a card on a machine's own board goes to that machine (the unscoped owner's, checked
+        // above); the router sends it only to a node that offers `board.stage.v1`, and the node refuses what its board does not take.
+        Some(C::BoardEdit(_)) if names_a_node => Route::Forward,
+        Some(C::TaskRead(_) | C::TaskTakeBack(_)) if names_a_node => Route::TargetNotAllowed,
         Some(C::TaskRead(read)) => Route::TaskRead(read.clone()),
         Some(C::TaskTakeBack(take)) => Route::TaskTakeBack(take.clone()),
         Some(C::BoardEdit(edit)) => Route::BoardEdit(edit.clone()),
@@ -1439,11 +1440,9 @@ mod tests {
             route(&who(Role::Owner), None, &req),
             Route::BoardEdit(_)
         ));
+        // ADR-0163 (t-6186): naming a machine, it goes to that machine's own board.
         req.target_node = "machine".into();
-        assert_eq!(
-            route(&who(Role::Owner), None, &req),
-            Route::TargetNotAllowed
-        );
+        assert_eq!(route(&who(Role::Owner), None, &req), Route::Forward);
         let mut scoped = who(Role::Owner);
         scoped.projects = Some(["p".to_owned()].into_iter().collect());
         for target in ["", "machine"] {

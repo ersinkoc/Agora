@@ -1069,6 +1069,10 @@ impl Router {
             Some(
                 command_request::Command::FlowEnable(_) | command_request::Command::FlowStop(_),
             ) => Some(flow),
+            // ADR-0163 (t-6186): the owner's edit of a card on a machine's own board goes only to a node that takes it there.
+            Some(command_request::Command::BoardEdit(_)) => {
+                Some(agora_protocol::handshake::BOARD_STAGE_V1)
+            }
             // t-606: a sign-in goes only to a node that keeps pending sign-ins.
             Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
             Some(command_request::Command::AgentDefaultLogin(_)) => {
@@ -1852,6 +1856,39 @@ mod tests {
         assert!(policy_rx.try_recv().is_err());
         assert!(matches!(runs_rx.try_recv(), Ok(ToNode::Command { .. })));
         assert!(matches!(runs_rx.try_recv(), Ok(ToNode::Command { .. })));
+    }
+
+    /// ADR-0163 (t-6186): the owner's edit of a card on a machine's own board goes only to a node that offers `board.stage.v1`; one that
+    /// offers only its Review (`board.local_review.v1`) is refused before anything is sent.
+    #[test]
+    fn a_board_edit_goes_only_to_a_node_that_edits_its_own_board() {
+        use agora_protocol::handshake::{BOARD_LOCAL_REVIEW_V1, BOARD_STAGE_V1};
+        let r = Router::new();
+        let (_edits, mut edits_rx) =
+            r.register_with_capabilities("edits", vec![BOARD_STAGE_V1.into()]);
+        let (_older, mut older_rx) =
+            r.register_with_capabilities("older", vec![BOARD_LOCAL_REVIEW_V1.into()]);
+        let edit = command_request::Command::BoardEdit(v1::BoardEdit {
+            project_id: "p".into(),
+            edit: Some(v1::board_edit::Edit::Create(v1::BoardTaskCreate {
+                title: "next".into(),
+                stage: v1::TaskStage::Todo as i32,
+                ..Default::default()
+            })),
+        });
+        let mut request = req("older");
+        request.command = Some(edit.clone());
+        let refused = r.send("older", request).err().unwrap();
+        assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+        assert!(
+            format!("{refused:?}").contains(BOARD_STAGE_V1),
+            "{refused:?}"
+        );
+        let mut request = req("edits");
+        request.command = Some(edit);
+        assert!(r.send("edits", request).is_ok());
+        assert!(older_rx.try_recv().is_err());
+        assert!(matches!(edits_rx.try_recv(), Ok(ToNode::Command { .. })));
     }
 
     /// ADR-0172: a GitHub connect, its plan and its removal go only to a node that offers `github.gh_read.v1`.
