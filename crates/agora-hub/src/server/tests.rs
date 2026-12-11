@@ -5117,8 +5117,8 @@ mod clone_progress_tests {
         assert_eq!(hub.clone_watch().watched(), 0);
     }
 
-    /// A member's window is refused a clone outright (2b keeps it the unscoped owner's), so it follows none and is sent no line, even
-    /// one for a clone another session follows.
+    /// A member's window is refused a clone into a folder outside their projects (t-5890 step 3; here the hub knows no folder of
+    /// theirs at all), so it follows none and is sent no line, even one for a clone another session follows.
     #[tokio::test]
     async fn a_members_window_never_receives_a_clone_line() {
         let hub =
@@ -5209,5 +5209,127 @@ mod clone_progress_tests {
             0,
             "a closed session's clones are forgotten"
         );
+    }
+    /// ADR-0171 decision 5 (t-5890 step 3): a machine stops a clone by its id alone, so a member's window may stop only a clone that
+    /// very session asked for. Another session's clone (the owner's here) and an id the hub does not follow are refused at the hub,
+    /// never sent to the machine.
+    #[tokio::test]
+    async fn a_members_window_stops_no_clone_it_did_not_ask_for() {
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        let owner_session = hub.clone_watch().open();
+        hub.clone_watch().watch(
+            "laptop",
+            "cl-1-0",
+            owner_session.key(),
+            std::time::Instant::now(),
+        );
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let serve_hub = Arc::clone(&hub);
+        let _serving = tokio::spawn(async move {
+            let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+            let access = || {
+                Some(crate::users::Access {
+                    role: crate::users::Role::Member,
+                    user: "member".into(),
+                    projects: Some(["laptop/visible".into()].into_iter().collect()),
+                    session: String::new(),
+                })
+            };
+            serve_client_loop(
+                conn,
+                &serve_hub,
+                frame(
+                    STREAM_EVENTS,
+                    kinds::SUBSCRIBE,
+                    v1::Subscribe::default().encode_to_vec(),
+                ),
+                &access,
+                &mut Vec::new(),
+            )
+            .await
+        });
+        let mut window = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        for (n, id) in ["cl-1-0", "cl-9-9"].into_iter().enumerate() {
+            let ask = v1::CommandRequest {
+                request_id: format!("cancel-{n}"),
+                target_node: "laptop".into(),
+                command: Some(command_request::Command::RepoCloneCancel(
+                    v1::RepoCloneCancel {
+                        clone_id: id.into(),
+                    },
+                )),
+                ..Default::default()
+            };
+            window
+                .send(&frame(STREAM_COMMANDS, 0, ask.encode_to_vec()))
+                .await
+                .unwrap();
+            let until = tokio::time::Instant::now() + Duration::from_secs(3);
+            let answer = loop {
+                let Ok(Ok(Some(f))) = tokio::time::timeout_at(until, window.recv()).await else {
+                    panic!("no answer to the cancel of {id}");
+                };
+                if (f.stream_id, f.kind) == (STREAM_COMMANDS, 1) {
+                    break v1::CommandResponse::decode(f.payload.as_slice()).unwrap();
+                }
+            };
+            assert!(
+                matches!(&answer.result, Some(command_response::Result::Err(e))
+                    if e.code == "auth.forbidden"
+                        && format!("{:?}", e.params.get("action")).contains("\"RepoCloneCancel\"")),
+                "{id}: {answer:?}"
+            );
+        }
+        // Its own clone is passed on to the machine (no machine is connected here, so the answer is not the hub's refusal).
+        let until = tokio::time::Instant::now() + Duration::from_secs(3);
+        let mine = loop {
+            match hub.clone_watch().newest_session() {
+                Some(k) if k != owner_session.key() => break k,
+                _ if tokio::time::Instant::now() > until => {
+                    panic!("the window's session never opened")
+                }
+                _ => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        };
+        hub.clone_watch()
+            .watch("laptop", "cl-5-0", mine, std::time::Instant::now());
+        let ask = v1::CommandRequest {
+            request_id: "cancel-own".into(),
+            target_node: "laptop".into(),
+            command: Some(command_request::Command::RepoCloneCancel(
+                v1::RepoCloneCancel {
+                    clone_id: "cl-5-0".into(),
+                },
+            )),
+            ..Default::default()
+        };
+        window
+            .send(&frame(STREAM_COMMANDS, 0, ask.encode_to_vec()))
+            .await
+            .unwrap();
+        let answer = loop {
+            let Ok(Ok(Some(f))) =
+                tokio::time::timeout_at(until + Duration::from_secs(30), window.recv()).await
+            else {
+                panic!("no answer to the cancel of its own clone");
+            };
+            if (f.stream_id, f.kind) == (STREAM_COMMANDS, 1) {
+                break v1::CommandResponse::decode(f.payload.as_slice()).unwrap();
+            }
+        };
+        assert!(
+            !matches!(&answer.result, Some(command_response::Result::Err(e)) if e.code == "auth.forbidden"),
+            "{answer:?}"
+        );
+        // The owner's clone is still followed: the member's cancel did not reach it.
+        assert!(hub.clone_watch().asked_in(
+            "laptop",
+            "cl-1-0",
+            owner_session.key(),
+            std::time::Instant::now()
+        ));
     }
 }

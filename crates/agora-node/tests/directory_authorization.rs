@@ -519,6 +519,7 @@ mod limited_device {
         let bindings = m.bindings.clone();
         g.set_place_resolver(Box::new(move |place| match place {
             Place::Folder(path) => known_project(&bindings, &[], path),
+            Place::Opened(path) => agora_node::directory::known_project_at(&bindings, &[], path),
             Place::Agent("agent-1") => Some("id:own".into()),
             Place::Agent("agent-2") => Some("id:other".into()),
             Place::Agent(_) => None,

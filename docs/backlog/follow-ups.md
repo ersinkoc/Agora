@@ -11,6 +11,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A flow's message to the person on a machine's own board is only in the node's log** (t-6003 Q9, t-6005 S5, 2026-12-11). That board
   has no inbox for the person (`docs/specs/flows.md` "Running a flow on a node's board"); the window shows nothing of it. (A card the flow
   set aside there now says "Blocked by the flow" in Backlog.)
+- **A clone can be stopped only from the window that started it** (t-5890 step 3, agent-226, 2026-12-11). A member who reloads the
+  page, or opens the project in another window, sees the clone's outcome when it ends but cannot press Stop on it: the hub passes a
+  member's stop only for a clone that very window session asked for (`CloneWatch::asked_in`), since a machine stops a clone by its id
+  alone. The owner's full window stops any. Keeping who asked (the person) for the clone's life would let the same person's other
+  windows stop it too.
+- **git is given a clone's target by its path** (t-5890 step 3, agent-226, 2026-12-11; T133 residual). The node makes or checks the
+  target folder through the parent's open handle, then runs `git clone -- ADDRESS TARGET` by path; now that a member clones into their
+  project, an agent of that project could swap a folder above the target for a link in the moment git starts and move where git writes.
+  A fix hands git the folder the node holds (on Linux `/proc/self/fd/N` of the held target, on macOS and Windows a held handle's own
+  path checked again after git ends), or clones into a node-made folder outside the project and moves it into place through the handle.
 - **A flow's checks used this hour are not shown** (t-6005, ADR-0169 decision 7, 2026-12-11). The board's flow line and the Flow page say
   "up to 20 checks an hour" because no message carries how many checks the writer ran this hour (`FlowInfo` and `FlowChanged` hold the
   state and the end only); the tasks taken are counted from the cards. Show "6 of 20 checks this hour" once the schema carries the use.
@@ -31,12 +41,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `toolUseResult.structuredPatch`), but no session on gmktec uses a todo tool: Claude Code 2.1.345 offers none outside team mode, so
   its keys are unknown and a todo call shows as a plain step. When a Claude Code writes one again, capture one session's keys only (as
   ADR-0150 did), then make it the PLAN row (`plan_steps`) in `claude_code` (`crates/agora-adapters/src/transcript.rs`).
-- **A member cannot make a folder or clone a repository yet** (t-5890 step 2b, agent-42, 2026-12-10). ADR-0171 decision 5 says the
-  people who may start an agent in a place may make a folder or clone there; until then the hub relays `FolderCreate`, `RepoClone`
-  and `RepoCloneCancel` from the unscoped owner only (`agora_hub::dispatch`). Its own step after the window (step 3): the hub judges
-  `parent` against the member's project folders, as for a folder listing, the window session that started a clone follows it as now,
-  and `RepoCloneFinished` reaches that member too (`agora_hub::scope`). The node already refuses a device limited to projects outside
-  them (`grants::folder_action`).
 - **Docs shots `office-needs-sidebar-1280-{dark,light}.png` show the old Needs you line** (t-5495/t-5498 polish, 2026-12-11). The Office's
   campus line beside an open sidebar now names who waits (main-window.md), but these two shots from t-4478 still read "1 in the
   sidebar". No script makes them (t-4478 took them by hand at 1280 in the Office with the sidebar open): retake them that way.
@@ -616,6 +620,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `crates/agora/src/mcpbridge.rs`'s `the_servers_own_stream_is_carried_or_left_and_the_session_ends_with_a_delete` failed once in a
+  whole `cargo test -p agora` on blackview under load (agent-226, 2026-12-11, `0bb4f4369` + t-5890 step 3, which changes no bridge
+  code): `read_to_string(dir.join("pid"))` found no file (mcpbridge.rs:1013). The test stops the listener 200 ms after it starts, and
+  under load the fake curl had not written its pid by then. It passed 3 of 3 alone. Wait for the pid file before stopping.
+- `crates/agora-node/tests/terminal_chat.rs`'s `a_terminal_agents_conversation_streams_from_its_session_file` timed out once in a
+  whole `cargo test -p agora-node` on blackview with another cargo run beside it (agent-226, 2026-12-11, `0bb4f4369` + t-5890 step 3,
+  which changes no chat code): "the answer never arrived: []" after its 30 s (the test took 51 s against the usual 5). It passed 3 of
+  3 alone. A fix reproduces it under load first; the window covers the node's start, the agent's start and the first read of its file.
 - `crates/agora-node/tests/usage_files_last.rs`'s `what_an_agent_wrote_just_before_it_exited_is_still_reported` failed once in a whole
   `cargo test -p agora-node` on blackview with two other cargo runs beside it (agent-226, 2026-12-11, `b4dd54823` + t-6004 S4b-2a, which
   changes no usage code): no usage reported in its 20 s (`left: 0`, the test took 42 s against the usual 1). It passed 5 of 5 alone.

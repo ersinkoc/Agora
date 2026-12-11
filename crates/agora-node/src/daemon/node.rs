@@ -500,6 +500,9 @@ impl Node {
                 crate::grants::Place::Folder(path) => {
                     crate::directory::known_project(&bindings, &known, path)
                 }
+                crate::grants::Place::Opened(path) => {
+                    crate::directory::known_project_at(&bindings, &known, path)
+                }
                 crate::grants::Place::Agent(agent) => ledger.get(agent).map(|e| e.project_id),
             }));
         }
@@ -891,6 +894,13 @@ impl Node {
                     // Kept for the hub link only while it agreed on `git.clone.v1` (step 2b).
                     let events = Arc::clone(&events);
                     Arc::new(move |line| events.push_clone_line(line))
+                })
+                // t-5890 step 3: a member's device acts only in a folder of its projects, judged again by the parent's open handle.
+                .with_opened_check({
+                    let grants = Arc::clone(&grants);
+                    Arc::new(move |authorization, real| {
+                        grants.opened_folder_allowed(authorization, real)
+                    })
                 }),
             )
         };

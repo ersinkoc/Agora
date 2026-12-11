@@ -190,10 +190,13 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // the grant's signature against its own owner devices.
             && (!matches!(c, C::StartGrantSet(_) | C::StartGrantEnd(_) | C::StartedAgentsStop(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
-            // ADR-0171 (t-5890): making a folder or cloning on a machine is the unscoped owner's until the node step places folders for
-            // the people who may start agents there (said outright, not left to the scope's default).
+            // ADR-0171 decision 5 (t-5890 step 3): making a folder or cloning on a machine is for the people who may start an agent
+            // there: the unscoped owner anywhere the machine allows, a member (or an owner's device limited to projects) inside a folder
+            // of their projects only (`Scope::command_allowed`; the machine checks the signer's device against its own records too). A
+            // viewer never. A member stops only a clone that window session asked for (`CloneWatch::asked_in`, server/commands.rs).
             && (!matches!(c, C::FolderCreate(_) | C::RepoClone(_) | C::RepoCloneCancel(_))
-                || (who.role == Role::Owner && who.projects.is_none()))
+                || (who.role == Role::Owner && who.projects.is_none())
+                || (matches!(who.role, Role::Owner | Role::Member) && scope.is_some()))
             // ADR-0172 (t-6009): connecting a project to a machine's own GitHub login (or planning or removing it) is the unscoped
             // owner's, said outright: the binding reads with the person's whole `gh` account.
             && (!matches!(
@@ -1778,10 +1781,6 @@ mod tests {
             C::StartGrantSet(v1::StartGrantSet::default()),
             C::StartGrantEnd(v1::StartGrantEnd::default()),
             C::StartedAgentsStop(v1::StartedAgentsStop::default()),
-            // ADR-0171 (t-5890): so are a new folder and a clone, until the node step.
-            C::FolderCreate(v1::FolderCreate::default()),
-            C::RepoClone(v1::RepoClone::default()),
-            C::RepoCloneCancel(v1::RepoCloneCancel::default()),
             // ADR-0172 (t-6009): so is connecting a project to a machine's GitHub login.
             C::ProjectGithubConnectPlan(v1::ProjectGitHubConnectPlan::default()),
             C::ProjectGithubConnect(v1::ProjectGitHubConnect::default()),
@@ -1812,6 +1811,68 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// ADR-0171 decision 5 (t-5890 step 3): a new folder, a clone and a clone's stop go from the unscoped owner, and from a member or an
+    /// owner's device limited to projects through their scope (inside their projects' folders); never from a viewer, nor from a
+    /// member whose scope was not applied.
+    #[test]
+    fn a_member_makes_folders_and_clones_through_their_scope_and_a_viewer_never() {
+        let mut view = crate::projection::View::default();
+        view.checkouts
+            .insert("n/c1".into(), ("n".into(), "p".into(), "/srv/p".into()));
+        let scope = Scope::from_view(["n/p".to_string()].into(), &view);
+        for c in [
+            C::FolderCreate(v1::FolderCreate {
+                parent: "/srv/p".into(),
+                name: "new".into(),
+                authorization: None,
+            }),
+            C::RepoClone(v1::RepoClone {
+                address: "owner/repo".into(),
+                parent: "/srv/p".into(),
+                ..Default::default()
+            }),
+            C::RepoCloneCancel(v1::RepoCloneCancel {
+                clone_id: "cl-1-0".into(),
+            }),
+        ] {
+            let request = CommandRequest {
+                command: Some(c),
+                target_node: "n".into(),
+                ..Default::default()
+            };
+            let mut owner = who(Role::Owner);
+            owner.projects = None;
+            assert_eq!(route(&owner, None, &request), Route::Forward);
+            for role in [Role::Owner, Role::Member] {
+                let limited = Access {
+                    projects: Some(["n/p".to_string()].into()),
+                    ..who(role)
+                };
+                assert_eq!(
+                    route(&limited, Some(&scope), &request),
+                    Route::Forward,
+                    "{role:?}"
+                );
+                assert!(
+                    matches!(route(&limited, None, &request), Route::Forbidden { .. }),
+                    "{role:?}"
+                );
+            }
+            let viewer = Access {
+                projects: Some(["n/p".to_string()].into()),
+                ..who(Role::Viewer)
+            };
+            assert!(matches!(
+                route(&viewer, Some(&scope), &request),
+                Route::Forbidden { .. }
+            ));
+            assert!(matches!(
+                route(&viewer, None, &request),
+                Route::Forbidden { .. }
+            ));
         }
     }
 

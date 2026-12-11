@@ -153,11 +153,26 @@ impl CloneWatch {
         tx.try_send(line).is_ok()
     }
 
+    /// ADR-0171 decision 5 (t-5890 step 3): did `session` ask for `clone_id` on `node`, and is it still followed? Only then may a
+    /// window limited to projects stop it (a machine stops a clone by its id alone). A session that ended forgot its clones.
+    pub fn asked_in(&self, node: &str, clone_id: &str, session: u64, now: Instant) -> bool {
+        self.lock()
+            .watched
+            .get(&(node.to_string(), clone_id.to_string()))
+            .is_some_and(|w| w.session == session && now.saturating_duration_since(w.since) < KEEP)
+    }
+
     /// The clone ended (its `RepoCloneFinished`): no more lines of it pass.
     pub fn finished(&self, node: &str, clone_id: &str) {
         self.lock()
             .watched
             .remove(&(node.to_string(), clone_id.to_string()));
+    }
+
+    /// The newest window session still open (tests: a served window's own key).
+    #[cfg(test)]
+    pub(crate) fn newest_session(&self) -> Option<u64> {
+        self.lock().sessions.keys().max().copied()
     }
 
     /// How many clones are followed (metrics, tests).
@@ -219,6 +234,30 @@ mod tests {
         // Another node's line with the same id, or an id nobody asked for, goes nowhere.
         assert!(!w.deliver("desk", line("cl-1-0", "x"), t + LINE_GAP));
         assert!(!w.deliver("laptop", line("cl-9-9", "x"), t + LINE_GAP));
+    }
+
+    /// t-5890 step 3: only the session that asked for a clone may stop it from a window limited to projects, while it is followed.
+    #[test]
+    fn only_the_asking_session_counts_as_the_clones_asker() {
+        let w = CloneWatch::default();
+        let asked = w.open();
+        let other = w.open();
+        let t = Instant::now();
+        w.watch("laptop", "cl-1-0", asked.key(), t);
+        assert!(w.asked_in("laptop", "cl-1-0", asked.key(), t));
+        assert!(!w.asked_in("laptop", "cl-1-0", other.key(), t));
+        assert!(!w.asked_in("desk", "cl-1-0", asked.key(), t));
+        assert!(!w.asked_in("laptop", "cl-9-9", asked.key(), t));
+        assert!(!w.asked_in("laptop", "cl-1-0", asked.key(), t + KEEP));
+        w.finished("laptop", "cl-1-0");
+        assert!(!w.asked_in("laptop", "cl-1-0", asked.key(), t));
+        w.watch("laptop", "cl-2-0", asked.key(), t);
+        let key = asked.key();
+        drop(asked);
+        assert!(
+            !w.asked_in("laptop", "cl-2-0", key, t),
+            "a closed session asks for nothing"
+        );
     }
 
     #[test]

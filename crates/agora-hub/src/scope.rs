@@ -176,6 +176,12 @@ struct Folder {
 /// ordinary character of a name), on `/` and `\` on Windows, empty parts dropped (`/a//b/` is `/a/b`). `None` for a relative path or
 /// one with a `.` or `..` part, so a path names a folder only by going down from the root; on Windows also for a part that ends in a
 /// dot or a space (which Windows drops, so `mine.` would be `mine`) and for a `:` anywhere but a drive (an alternate data stream).
+/// ADR-0171 (t-5890 step 3): a folder name that is one plain part on any machine: no separator, no NUL, not `.` or `..`. The machine
+/// applies its own, stricter rule (`clones::folder_name_refusal`).
+fn plain_name(name: &str) -> bool {
+    !matches!(name, "." | "..") && !name.contains(['/', '\\', '\0'])
+}
+
 fn path_parts(path: &str, unix: bool) -> Option<Vec<&str>> {
     if path.contains('\0') {
         return None;
@@ -854,8 +860,9 @@ impl Scope {
             Body::AgentInstallFinished(_) => false,
             // ADR-0166 item 3: running an agent's own updater on a machine is the owner's.
             Body::AgentSelfUpdateFinished(_) => false,
-            // ADR-0171: a clone's outcome names a machine's folder and an address: the owner's until the hub step gives it to the asker.
-            Body::RepoCloneFinished(_) => false,
+            // ADR-0171 decision 5 (t-5890 step 3): a clone's outcome, to whoever holds the project its folder is in (the member who
+            // asked for it among them); its progress lines go to the asking window session only (`clone_watch`).
+            Body::RepoCloneFinished(e) => self.granted_folder(node, &e.path).is_some(),
             // ADR-0169 (t-6001): a flow's statement carries the owner's signature; the owner's until the runner (S3) decides what a
             // project's members see of it.
             Body::FlowChanged(_) => false,
@@ -1117,6 +1124,22 @@ impl Scope {
             C::DirectoryInspect(c) => {
                 !c.create_project_id && self.granted_folder(node, &c.path).is_some()
             }
+            // ADR-0171 decision 5 (t-5890 step 3): a new folder or a clone goes into a folder of a project granted on this machine, or
+            // one below it, as a listing is judged (never the home folder, a relative path, a `.` or `..` part). The new folder's
+            // name is one plain part. The machine makes it only in the folder spelled as its real path (no link on the way, as a
+            // start's), so a link inside the project that leads out of it is refused there; a device it limits to some projects is
+            // judged again by the folder it has open (`grants::folder_action`, `clones`).
+            C::FolderCreate(c) => {
+                !c.name.is_empty()
+                    && plain_name(&c.name)
+                    && self.granted_folder(node, &c.parent).is_some()
+            }
+            C::RepoClone(c) => {
+                (c.name.is_empty() || plain_name(&c.name))
+                    && self.granted_folder(node, &c.parent).is_some()
+            }
+            // Only on a machine they work on; that this session asked for the clone is checked where it is sent (`CloneWatch::asked_in`).
+            C::RepoCloneCancel(_) => self.node_visible(node),
             // A start names the project of its folder: the machine starts only in the exact real folder named (a path through a link
             // is refused there) and only when that folder is of the project named.
             // ADR-0134 decision 4: an account (or `none`) is the owner's to choose; sharing accounts with members is a decision of its own.
@@ -3321,6 +3344,100 @@ mod tests {
             r"D:\Users\eda\mine",
         ] {
             assert!(!s.command_allowed("w1", &list(path)), "{path}");
+        }
+    }
+
+    /// ADR-0171 decision 5 (t-5890 step 3): a member makes a folder or clones only into a folder of a project granted on that machine
+    /// (or below it), judged as a listing is; a stop goes only to a machine they work on (whose clone it is is the hub's next check).
+    #[test]
+    fn a_member_makes_a_folder_or_clones_only_inside_their_projects_folders() {
+        let mut s = scope(&["n1/mine"]);
+        s.admit(&checkout_at("n1", "c1", "mine", "/srv/mine"));
+        s.admit(&checkout_at("n1", "c2", "other", "/srv/other"));
+        let make = |parent: &str, name: &str| {
+            Command::FolderCreate(v1::FolderCreate {
+                parent: parent.into(),
+                name: name.into(),
+                authorization: None,
+            })
+        };
+        let clone = |parent: &str, name: &str| {
+            Command::RepoClone(v1::RepoClone {
+                address: "owner/repo".into(),
+                parent: parent.into(),
+                name: name.into(),
+                ..Default::default()
+            })
+        };
+        for parent in ["/srv/mine", "/srv/mine/libs", "/srv/mine/libs/"] {
+            assert!(s.command_allowed("n1", &make(parent, "new")), "{parent}");
+            assert!(s.command_allowed("n1", &clone(parent, "")), "{parent}");
+            assert!(s.command_allowed("n1", &clone(parent, "repo")), "{parent}");
+        }
+        for parent in [
+            "/srv",
+            "/srv/other",
+            "/srv/other/libs",
+            "/srv/mine/..",
+            "/srv/mine/../other",
+            "/srv/mine/./libs",
+            "srv/mine",
+            "",
+            "/srv/mine\0",
+        ] {
+            assert!(!s.command_allowed("n1", &make(parent, "new")), "{parent:?}");
+            assert!(!s.command_allowed("n1", &clone(parent, "")), "{parent:?}");
+        }
+        // The same folder on a machine the project is not granted on.
+        assert!(!s.command_allowed("n2", &make("/srv/mine", "new")));
+        assert!(!s.command_allowed("n2", &clone("/srv/mine", "")));
+        // A new folder's name is one plain part; a clone's may be left to the repository's name.
+        for name in ["", ".", "..", "../x", "a/b", "a\\b", "x\0"] {
+            assert!(
+                !s.command_allowed("n1", &make("/srv/mine", name)),
+                "{name:?}"
+            );
+            if !name.is_empty() {
+                assert!(
+                    !s.command_allowed("n1", &clone("/srv/mine", name)),
+                    "{name:?}"
+                );
+            }
+        }
+        let stop = Command::RepoCloneCancel(v1::RepoCloneCancel {
+            clone_id: "cl-1-0".into(),
+        });
+        assert!(s.command_allowed("n1", &stop));
+        assert!(!s.command_allowed("n2", &stop));
+    }
+
+    /// t-5890 step 3: a clone's outcome reaches whoever holds the project its folder is in, and nobody else.
+    #[test]
+    fn a_clones_outcome_reaches_the_project_whose_folder_it_went_into() {
+        let mut s = scope(&["n1/mine"]);
+        s.admit(&checkout_at("n1", "c1", "mine", "/srv/mine"));
+        s.admit(&checkout_at("n1", "c2", "other", "/srv/other"));
+        let finished = |node: &str, path: &str| {
+            ev(
+                node,
+                Body::RepoCloneFinished(v1::RepoCloneFinished {
+                    clone_id: "cl-1-0".into(),
+                    node_id: node.into(),
+                    address: "https://github.com/owner/repo.git".into(),
+                    path: path.into(),
+                    ..Default::default()
+                }),
+            )
+        };
+        assert!(s.admit(&finished("n1", "/srv/mine/repo")));
+        for (node, path) in [
+            ("n1", "/srv/other/repo"),
+            ("n1", "/srv/repo"),
+            ("n1", "/srv/mine/../other/repo"),
+            ("n2", "/srv/mine/repo"),
+            ("n1", ""),
+        ] {
+            assert!(!s.admit(&finished(node, path)), "{node} {path}");
         }
     }
 

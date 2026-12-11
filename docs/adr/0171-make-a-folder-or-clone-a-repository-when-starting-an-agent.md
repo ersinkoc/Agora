@@ -71,6 +71,15 @@ These narrow decision 4 and change nothing the maintainer accepted:
 - **Who, in step 1.** The hub relays the three commands only from the unscoped owner until the node step places folders for the people
   who may start agents there (fails closed).
 
+### Build note: members (t-5890 step 3, 2026-12-11)
+
+Decision 5 as built (agent-224's review): the hub relays a new folder or a clone from a member, or an owner's device limited to
+projects, only for a parent in a folder of their projects on that machine, judged as a folder listing is, and their stop only for a
+clone that window session asked for; never from a viewer. A clone's outcome (`RepoCloneFinished`) reaches whoever holds the project its
+folder is in. The node takes a routed parent only when it is spelled as its real path (as a start's folder), so the place the hub judged
+is the place it opens, and judges a device it limits to projects again by the real path of the folder it has open.
+`docs/specs/protocol.md` has the details; git naming a clone's target by its path is a residual in T133.
+
 ## Consequences
 
 - A person can go from a repository address to a running agent in one dialog, on any of their machines.

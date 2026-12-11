@@ -186,6 +186,9 @@ pub enum Place<'a> {
     Folder(&'a str),
     /// The node's own id of an agent (`agent.resume`).
     Agent(&'a str),
+    /// ADR-0171 (t-5890 step 3): the real path of a folder the node has open (a new folder's or a clone's parent), as its handle
+    /// says; placed as it is, never resolved again, so a link swapped in after the request's check cannot move it.
+    Opened(&'a std::path::Path),
 }
 
 /// The project a [`Place`] belongs to by the node's own records (never by what the request or the folder claims), or `None` when
@@ -723,6 +726,37 @@ impl Grants {
             .map_err(|_| bad())?;
         self.approvals.renew_use(&a.device_id);
         Ok(())
+    }
+
+    /// ADR-0171 decision 5 (t-5890 step 3): the second look at a new folder's or a clone's parent, once the node has it open: a
+    /// request signed by a device limited to some projects ([`Self::folder_action`] verified it on the hub's path) acts only when the
+    /// folder its handle really holds is in one of them. The first look placed the folder as the request spelled it; an agent of the
+    /// project can swap a link in between, so this one is what decides. A request with no signer (the local socket, the owner) or one
+    /// from a device limited to nothing passes.
+    pub fn opened_folder_allowed(
+        &self,
+        authorization: Option<&v1::DirectoryAuthorization>,
+        real: &std::path::Path,
+    ) -> Result<(), Error> {
+        let Some(device) = authorization
+            .map(|a| a.device_id.as_str())
+            .filter(|d| !d.is_empty())
+        else {
+            return Ok(());
+        };
+        if !self.limits.is_limited(device) {
+            return Ok(());
+        }
+        let guard = self.places.lock().unwrap_or_else(|e| e.into_inner());
+        let allowed = guard
+            .as_ref()
+            .and_then(|place_of| place_of(Place::Opened(real)))
+            .is_some_and(|project| self.limits.allows_project(device, &project));
+        if allowed {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorCode::AuthForbidden).with("action", "directory"))
+        }
     }
 
     /// ADR-0134 decision 4 (M3.10): checks an `AgentAccounts` the hub routed here: a device this node trusts signed exactly it (over

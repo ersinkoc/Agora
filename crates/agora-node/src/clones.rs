@@ -381,7 +381,13 @@ pub struct Clones {
     run_limit: Duration,
     runs: AtomicU64,
     running: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    opened: Option<Arc<OpenedFn>>,
 }
+
+/// ADR-0171 decision 5 (t-5890 step 3): judges the folder a request's parent really is once the node has it open, by the request's
+/// signer ([`crate::grants::Grants::opened_folder_allowed`]).
+pub type OpenedFn =
+    dyn Fn(Option<&v1::DirectoryAuthorization>, &Path) -> Result<(), Error> + Send + Sync;
 
 impl Clones {
     pub fn new(
@@ -404,7 +410,31 @@ impl Clones {
             run_limit: RUN_LIMIT,
             runs: AtomicU64::new(0),
             running: Arc::new(Mutex::new(HashMap::new())),
+            opened: None,
         }
+    }
+
+    /// ADR-0171 decision 5 (t-5890 step 3): the second look at an opened parent for a device limited to some projects. Without it
+    /// (tests, a node with no grants) every opened parent passes, as the local socket's do.
+    #[must_use]
+    pub fn with_opened_check(mut self, check: Arc<OpenedFn>) -> Self {
+        self.opened = Some(check);
+        self
+    }
+
+    /// The parent as its handle holds it now, judged by the request's signer.
+    fn opened_allowed(
+        &self,
+        dir: &agora_platform::ConfinedDir,
+        authorization: Option<&v1::DirectoryAuthorization>,
+    ) -> Result<(), Error> {
+        let Some(check) = &self.opened else {
+            return Ok(());
+        };
+        let real = dir
+            .real_path()
+            .map_err(|_| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "parent"))?;
+        check(authorization, &real)
     }
 
     /// Reads `files.folder_create` and `git.clone` from the node's policy file at each command.
@@ -459,8 +489,15 @@ impl Clones {
             .with("node_id", self.node_id.as_str())
     }
 
-    /// The parent folder as its open handle really holds it: absolute, canonical, a folder, never one of the node's own.
-    fn parent(&self, requested: &str) -> Result<(agora_platform::ConfinedDir, PathBuf), Error> {
+    /// The parent folder as its open handle really holds it: absolute, canonical, a folder, never one of the node's own. `exact`
+    /// (a request routed through the hub, t-5890 step 3): it must also be spelled as its real path, so no link and no `..` on the way,
+    /// as a start's folder must (the hub judged that spelling against the person's projects; a link inside a project that leads out
+    /// of it is refused here for every device, one the node does not limit included).
+    fn parent(
+        &self,
+        requested: &str,
+        exact: bool,
+    ) -> Result<(agora_platform::ConfinedDir, PathBuf), Error> {
         let invalid = || Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "parent");
         if requested.is_empty() || requested.len() > 4096 || requested.contains('\0') {
             return Err(invalid());
@@ -472,6 +509,9 @@ impl Clones {
         let real = std::fs::canonicalize(&asked).map_err(|_| invalid())?;
         let dir = agora_platform::ConfinedDir::open_root(&real).map_err(|_| invalid())?;
         if dir.real_path().map_err(|_| invalid())? != real {
+            return Err(invalid());
+        }
+        if exact && asked != agora_platform::plain_spelling(real.clone()) {
             return Err(invalid());
         }
         self.not_protected(&real)?;
@@ -496,7 +536,8 @@ impl Clones {
         if let Some(reason) = folder_name_refusal(&req.name) {
             return Err(name_error(&req.name, reason));
         }
-        let (dir, real) = self.parent(&req.parent)?;
+        let (dir, real) = self.parent(&req.parent, req.authorization.is_some())?;
+        self.opened_allowed(&dir, req.authorization.as_ref())?;
         let name = OsStr::new(&req.name);
         let target = real.join(name);
         self.not_protected(&target)?;
@@ -535,7 +576,8 @@ impl Clones {
         if let Some(reason) = folder_name_refusal(name) {
             return Err(name_error(name, reason));
         }
-        let (dir, real) = self.parent(&req.parent)?;
+        let (dir, real) = self.parent(&req.parent, req.authorization.is_some())?;
+        self.opened_allowed(&dir, req.authorization.as_ref())?;
         let target = real.join(name);
         self.not_protected(&target)?;
         let target_error = |reason: &str| {

@@ -808,6 +808,23 @@ where
     if let Some(resp) = resp {
         return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
+    // ADR-0171 decision 5 (t-5890 step 3): a machine stops a clone by its id alone, so a window limited to projects stops only a clone
+    // this very session asked for and the hub still follows; the unscoped owner stops any.
+    if let (Some(_), Some(v1::command_request::Command::RepoCloneCancel(c))) = (scope, &req.command)
+    {
+        if !hub.clone_watch().asked_in(
+            &req.target_node,
+            &c.clone_id,
+            clone_session,
+            std::time::Instant::now(),
+        ) {
+            audit_command(hub, who, &req, "RepoCloneCancel", "auth.forbidden");
+            let error = Error::new(ErrorCode::AuthForbidden).with("action", "RepoCloneCancel");
+            conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
+                .await?;
+            return Ok(());
+        }
+    }
     // ADR-0155 (t-2125 slice 2b-1): a team command goes to the machine of the agent it names, only one that agreed on `team.v1`.
     if let Some(error) = crate::dispatch::team_target(
         &mut req,

@@ -333,6 +333,21 @@ pub fn known_project(
         return None;
     }
     let path = agora_platform::canonicalize_plain(Path::new(requested)).ok()?;
+    known_project_at(bindings_file, projects, &path)
+}
+
+/// ADR-0171 (t-5890 step 3): as [`known_project`] for a folder's real path as the node already has it (an open handle's), placed as
+/// it is and never resolved again. The known roots are the node's own, canonical as [`known_project`] compares them.
+pub fn known_project_at(
+    bindings_file: &Path,
+    projects: &[(String, String, PathBuf)],
+    path: &Path,
+) -> Option<String> {
+    if !path.is_absolute() {
+        return None;
+    }
+    // Spelled as the roots are (on Windows a handle's path may carry the verbatim prefix); no file system lookup.
+    let path = agora_platform::plain_spelling(path.to_path_buf());
     let bindings = Bindings::load(bindings_file.to_path_buf());
     if !bindings.valid {
         return None;

@@ -369,10 +369,11 @@ export function App() {
     return { path: i.path ?? '', projectId: i.projectId ?? '', gitRoot: i.gitRoot ?? '', branch: i.branch ?? '', portable: !!i.portable, previousProjectId: i.previousProjectId ?? '' };
   }, [api, device]);
   // ADR-0171 (t-5890): a new folder and a repository clone from the Start dialog, each at this device's signature over exactly it; a
-  // clone's progress lines and end come over the link into this window's board. The owner's window only (the hub relays them from the
-  // unscoped owner alone).
+  // clone's progress lines and end come over the link into this window's board. Decision 5 (step 3): whoever may start an agent there,
+  // so a member too, in the folders of their projects the dialog's browser shows (the hub and the machine check the place); a viewer
+  // never. An older hub refuses a member's (`auth.forbidden`).
   const cloneBoard = useMemo(() => new CloneBoard(), [hub]);
-  const folderActions = useMemo<FolderActions | undefined>(() => (api && device && ownsMachines(role) ? {
+  const folderActions = useMemo<FolderActions | undefined>(() => (api && device && mayChange(role) ? {
     board: cloneBoard,
     makeFolder: async (node, parent, name) => {
       const authorization = await signFolderCreate(device, node, parent, name);
@@ -380,7 +381,12 @@ export function App() {
       if (!ok.folderCreate) throw { code: 'protocol.capability_missing' };
       return ok.folderCreate.path ?? '';
     },
-    clone: async (node, ask) => {
+    clone: async (node, typed) => {
+      // t-5890 step 3: a routed clone goes only into the folder as the machine really spells it (no link on the way, as a start), so
+      // a typed folder is looked up first and its real path signed; a member's lookup outside their projects is refused here already.
+      const signDir = await signDirectory(device, node, 'list', typed.parent);
+      const listed = await api.command(node, { directoryList: { path: typed.parent, authorization: signDir } });
+      const ask = { ...typed, parent: listed.directoryEntries?.path || typed.parent };
       const authorization = await signRepoClone(device, node, ask);
       const ok = await api.command(node, { repoClone: { ...ask, authorization } });
       const s = ok.repoCloneStarted;

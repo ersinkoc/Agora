@@ -2594,8 +2594,9 @@ queues at most 256 lines for its link (more are dropped) and sends them after it
 
 ### A new folder or a clone from the Start an agent dialog (ADR-0171; t-5890, schema step)
 
-Three commands, client → hub → node, relayed by the hub only from the unscoped owner's session until the node step places folders for
-the people who may start agents there (refused outright for anyone else), and only to a node with the capability named (else
+Three commands, client → hub → node, relayed by the hub from the people who may start an agent in that place (ADR-0171 decision 5:
+the unscoped owner, and a member or an owner's device limited to projects inside a folder of their projects, step 3 below; a viewer
+never, `auth.forbidden`), and only to a node with the capability named (else
 `protocol.capability_missing`). Both capabilities are named in this step and offered by no node or hub until their build steps; a node
 will offer each only while its policy key (`files.folder_create`, `git.clone`; `on` by default) is on.
 
@@ -2653,8 +2654,7 @@ itself and never follows one).
 A clone the node's stop cut off is recorded at its next start as `git.clone_failed` (`interrupted`). Until the hub step agrees on the
 capabilities a node's progress lines go nowhere and the hub sends it neither command.
 
-**The hub step (t-5890 step 2b, `crates/agora-hub/src/clone_watch.rs`).** The hub agrees on both capabilities and still relays the
-three commands from the unscoped owner only (members are a later step, `docs/backlog/follow-ups.md`). When a node's `RepoCloneStarted`
+**The hub step (t-5890 step 2b, `crates/agora-hub/src/clone_watch.rs`).** The hub agrees on both capabilities. When a node's `RepoCloneStarted`
 answer passes back to the window session that sent the `RepoClone`, the hub follows that node's clone id for that session (memory
 only, at most 64 clones, each at most 35 minutes). A node sends its progress lines as kind 9 frames only on a link that agreed on
 `git.clone.v1` (lines made while no such link is up are dropped, at most 64 kept for it). The hub takes a kind 9 frame only from such
@@ -2662,6 +2662,26 @@ a link, names it as that link's node whatever it says, drops control characters 
 one line per 400 ms of each clone, and puts it in that session's inbox (16 lines; a full one drops). A line for a clone no session
 follows, or from another machine, goes nowhere. The node's `RepoCloneFinished` ends the following; so does the session's end, so a
 window that connects again is not sent lines meant for its earlier session.
+
+**Members (t-5890 step 3, ADR-0171 decision 5).** A member's session, or an owner's device limited to projects, is relayed a
+`FolderCreate` or `RepoClone` only when `parent` lies in a folder of a project granted to it on that machine, judged as a folder listing
+is (`Scope::command_allowed`: an absolute path, no `.` or `..` part, the project of the nearest folder the machine reported, none when
+two projects share that depth), and a `FolderCreate` name (or a non-empty `RepoClone` name) is one plain part; else `auth.forbidden`
+(the command's name). Its `RepoCloneCancel` is relayed only for a clone the hub follows for that very session (`CloneWatch::asked_in`),
+else `auth.forbidden` (`RepoCloneCancel`), since a machine stops a clone by its id alone; the unscoped owner stops any. A
+`RepoCloneFinished` reaches every window that holds the project its `path` is in (the asker among them); progress lines still go to
+the asking session only. The machine stays the final judge. A routed `FolderCreate` or `RepoClone` (one that carries an
+`authorization`) goes only into a parent spelled as its real path, no link and no `..` on the way, as a start's folder must (else
+`protocol.invalid_message`, `parent`), for every device, so the spelling the hub judged is the folder the machine opens; the local
+socket (the owner) still follows links. A device the machine limits to projects is judged twice by its own records: as the request
+spells the parent (`grants::folder_action`) and by the real path of the parent it has open (`Grants::opened_folder_allowed`,
+`Place::Opened`, never resolved again; the handle's path from `/proc/self/fd` on Linux, `F_GETPATH` on macOS and
+`GetFinalPathNameByHandleW` on Windows), else `auth.forbidden` (`action: directory`). A new folder is made through the parent's open
+handle; a clone's target folder is made or checked through it too, but git is given the target by its path, so an agent of the project
+that swaps a folder above the target for a link in the moment git starts could move where git writes (a residual, T133).
+The window offers the dialog's
+new folder and clone to every person who may change things (not a viewer), and looks a typed clone folder up first
+(`DirectoryList`) to sign its real path; an older hub refuses a member's with `auth.forbidden`.
 
 ### Signing an ACP agent in from the window (ADR-0092 decision 4, option A; t-606)
 
