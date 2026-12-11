@@ -5,7 +5,8 @@ which systems it applies to, what to do on a real machine with the released Agor
 written down in this repository. The entries added after 0.3.33 need a newer release, named in each one's **Builds:** line: RM-64
 needs 0.3.34, RM-62 0.3.35, RM-63 and RM-65 0.3.36, and RM-61 0.3.38; on an older release they are recorded as **skip**. A run on a
 newer release builds `agora-fake-agent` from that release's tag (S2). When a row is added to `docs/capabilities.md`, add its entry
-here in the same pull request.
+here in the same change. The release-specific checks in RM-66 through RM-73 cover the features added after the 2026-12-03 runs.
+Use the tagged executable and its embedded web window for those checks. Record separately any capability that the tag does not offer.
 
 This is a first draft written from the docs and the code, not from a run. Where a step turns out to be wrong on a real machine, fix
 the step in the same pull request as the run's note. A step that ends in **(unverified)** could not be proved from the code or the
@@ -891,3 +892,77 @@ not built (the window says how many files are not shown): nothing to check.
 - **Evidence so far:** LAN run 2026-11-11, L1 and L2 (lan-test-findings): the macOS app on the LAN and the desktop shell's hub check,
   both fixed. [Windows 2026-11-21](2026-11-21-real-machine-windows.md): the app (unpacked from the 0.3.33 installer, not installed:
   a 0.3.3 install was on the machine): the hub check refuses another hub's CA, the page opens and stays remembered.
+
+## Release checks added after 2026-12-03
+
+Use a disposable hub and node on loopback and the fake agents from S2. Use a second disposable node or browser profile where a row asks
+for one. Record the version's unavailable parts as skips, with the part that was exercised recorded separately.
+
+### RM-66 Flows on a machine's board
+- **OS:** Linux, macOS, Windows.
+- **Builds:** 0.3.67 contains the TOML reader and runner. End-to-end setup and execution require a release that offers Flows on
+  the test board. See [Flows](../specs/flows.md).
+- **Do:** If Flows is offered, set up a flow from the spec's template on a disposable board, bind a fake agent to a role, and move a
+  test card through a wait and a report. Reload the window after an advance.
+- **See:** the card shows the same flow and step after reload. A version without the offer has no working setup path.
+
+### RM-67 Team chat rooms and mailbox
+- **OS:** Linux, macOS, Windows. Use a phone-sized viewport for the folder navigation check.
+- **Builds:** 0.3.67.
+- **Do:** With fake agents in two projects, send a project post from Team chat's mailbox and open that project and a different
+  project. Read the message at desktop and phone widths. Reload and reopen the same project.
+- **See:** mailbox folders and their unread counts match the intended recipients. The post is still visible in the correct project
+  after reload.
+
+### RM-68 Agents start agents under an owner's grant
+- **OS:** Linux, macOS, Windows.
+- **Builds:** 0.3.67 (ADR-0170).
+- **Do:** On a disposable pair of nodes, set a signed grant for a test project and fake kind on the receiving machine. Use the
+  fake parent from the ADR-0170 end-to-end fixture to request one start under that grant. Verify on the two machines' agent lists.
+- **See:** the receiving machine starts one fake agent and the window identifies its requester and machine. End the grant on the
+  disposable node and clean up its test agents.
+
+### RM-69 Clone from the start window
+- **OS:** Linux, macOS, Windows.
+- **Builds:** 0.3.67 (ADR-0171).
+- **Do:** Serve a small, generated Git repository over HTTPS on loopback. Use Start an agent → Clone a repository and clone it to a
+  new folder inside the run folder. Start a fake agent in that folder. Repeat with a slow fixture and cancel from the same
+  signed-in browser after a reload.
+- **See:** a completed clone has the fixture's committed content and the fake agent runs there. The in-progress job is visible
+  after reload, and cancelling leaves no completed checkout for that job.
+
+### RM-70 The signed automatic takeover part
+- **OS:** Linux, macOS, Windows.
+- **Builds:** 0.3.67 (ADR-0086 Amendment E).
+- **Do:** Create a record for a disposable three-machine group. Check its state before consent. Use the owner key created only for
+  that group to sign a takeover part using the machine settings or `agora hub record --takeover`. Inspect the record and status.
+- **See:** the signed record names the chosen machines and status reflects the owner's recorded choice. A real network partition
+  and failover belong to the separate [takeover drill](2026-12-07-live-takeover-checklist.md).
+
+### RM-71 Release check and update from the window
+- **OS:** Linux, macOS, Windows.
+- **Builds:** 0.3.67 includes the release check, Get it and existing machine update UI. Hub restart and Update everything need a
+  release that offers those controls.
+- **Do:** In the test deployment, use Check now with an isolated release fixture. Verify that Get it keeps the test release. If
+  testing a machine update, use a copied executable, supervised test node and fake agent as in RM-30. Use a copied hub executable
+  for a hub update when available.
+- **See:** the result identifies the offered or kept release. An update completes against the copied program and the fake agent
+  stays available. Record separately which update controls were available and which update paths ran.
+
+### RM-72 A terminal agent's Conversation
+- **OS:** Linux, macOS, Windows.
+- **Builds:** 0.3.67 (ADR-0168).
+- **Do:** Start a fake terminal kind that writes a session transcript under the run's disposable home. In the window switch from
+  Terminal to Conversation, send a test line, then open the same agent in a pane. Use the transcript fixture in
+  `scripts/e2e-terminal-chat.mjs`.
+- **See:** the first reply and the new exchange appear in file order, once each, in both views. A plain shell without a transcript
+  keeps its ordinary terminal.
+
+### RM-73 Private Clipboard in the window
+- **OS:** Linux, macOS, Windows (secure browser context).
+- **Builds:** 0.3.67 (ADR-0164).
+- **Do:** Sign two disposable browser profiles in as the same test person, enable Clipboard on each, and confirm their
+  enrollment. Copy a made-up string from a fake agent and paste it into a draft in the other profile. Clear the saved item and
+  check both profiles.
+- **See:** the second profile receives the same string, with nothing sent to the agent until the person chooses Send. The item
+  disappears from both profiles after Clear.
