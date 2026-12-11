@@ -15,7 +15,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   grant before it is used up (`docs/reviews/2026-12-11-real-machine-windows.md`, RM-21).
 - **Self-update window, from its Linux real run** (ADR-0166, t-5518, 2026-12-11; `docs/reviews/2026-12-11-agent-self-update-linux.md`).
   - *One program, two rows:* Antigravity and WrongStack show twice in "Update agents on this machine" (their terminal and chat kinds
-    run one program), and updating either updates both.
+    run one program), and updating either updates both. The "Update all" dialog (t-5518) shows them as one row already.
   - *Check where there is none:* "Check for update" is offered for Claude Code, Codex and Antigravity, which declare no
     `[update].check`, and ends with "This agent cannot update itself on this machine", though Update works. The list would need to
     know which kinds have a check.

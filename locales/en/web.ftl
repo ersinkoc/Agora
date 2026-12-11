@@ -4396,6 +4396,37 @@ self-update-exit = exit code { $code }
 self-update-done-check = Checked { $agent }. Version now: { $version }.
 self-update-done = Updated { $agent } from { $from } to { $to }.
 self-update-done-same = { $agent } is up to date ({ $version }).
+self-update-all = Update all agents
+self-update-all-machine = Update all
+self-update-all-fleet-desc = { $count } machines can update their agents from here, all at once.
+self-update-all-title = Update all agents on { $count } machines?
+self-update-all-title-one = Update all agents on { $name }?
+self-update-all-explain = Each agent updates with its own updater; your device signs each one just before it runs.
+self-update-all-collecting = { $count ->
+        [one] Asking the machine how it would update its agents…
+       *[other] Asking { $count } machines how they would update their agents…
+    }
+self-update-all-machine-none = No agents here to update.
+self-update-all-version = Version now: { $version }
+self-update-all-running-skip = { $count ->
+        [one] Left out: one of these agents is running.
+       *[other] Left out: { $count } of these agents are running.
+    }
+self-update-all-allow = Also update agents that are running (they keep their current program until they start again)
+self-update-all-none = Nothing here can be updated now.
+self-update-all-go = { $count ->
+        [one] Update 1 agent
+       *[other] Update { $count } agents
+    }
+self-update-all-waiting = Waiting for its turn
+self-update-all-working = Updating…
+self-update-all-working-from = Updating from { $version }…
+self-update-all-npm = Needs one npm setting first.
+self-update-all-how-to-fix = How to fix
+self-update-all-changed = Something changed on the machine since you looked, so this was not run.
+self-update-all-no-answer = The machine did not say how this ended, so nothing more runs there.
+self-update-all-stopped = Not started.
+self-update-all-stop = Stop after the current ones
 self-update-err-plan = What the machine sent does not match its own summary, so nothing was signed.
 self-update-err-no-updater = This agent cannot update itself on this machine.
 self-update-err-policy-off = This machine's owner switched agent updates off here (agents.self_update = off).

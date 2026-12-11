@@ -438,6 +438,13 @@ export function Gallery() {
 
 /** ADR-0166 in the gallery: the machine's plan for an agent's own updater (hashed here as a machine would), a run whose lines arrive one
  * by one, and its end. Nothing is sent anywhere. */
+const demoUpdaters: Record<string, { program: string; from: string; to: string }> = {
+  'claude-code': { program: 'claude', from: '2.1.341', to: '2.1.400' },
+  codex: { program: 'codex', from: '0.9.0', to: '0.9.1' },
+  'antigravity-acp': { program: 'agy', from: '1.5.24', to: '1.5.29' },
+  wrongstack: { program: 'wstack', from: '1.8.7', to: '1.8.8' },
+};
+let demoRuns = 0;
 function useDemoSelfUpdates(): SelfUpdates {
   const [finished, setFinished] = useState<SelfUpdateFinished[]>([]);
   const [log, setLog] = useState(new Map<string, SelfUpdateLine[]>());
@@ -447,20 +454,27 @@ function useDemoSelfUpdates(): SelfUpdates {
       if (kind === 'claude-code' && !check) {
         throw { code: 'agent.update.no_updater', params: { kind, detail: 'npm_scripts', package: '@anthropic-ai/claude-code', allowed: 'canvas' } };
       }
-      const program = kind === 'codex' ? 'codex' : 'claude';
+      // t-5518 (1): each agent its own program and version; the fake chat agent has no updater of its own.
+      const demo = demoUpdaters[kind];
+      if (!demo) throw { code: 'agent.update.no_updater', params: { kind } };
+      const program = demo.program;
       const action: SelfUpdateAction = {
         nodeId: node, kind, check, executable: `/home/you/.local/bin/${program}`, argv: check ? [program, 'update', '--check'] : [program, 'update'],
-        fromVersion: kind === 'codex' ? '0.9.0' : '2.1.341', allowWhileRunning,
+        fromVersion: demo.from, allowWhileRunning,
       };
       return { action, running: kind === 'codex' ? ['agent-4'] : [], hash: new Uint8Array(await crypto.subtle.digest('SHA-256', selfUpdateActionBytes(action) as BufferSource)) };
     },
     start: async (node, plan) => {
-      const updateId = `su-${Date.now()}-0`;
-      const words = ['Checking for updates...', 'Current version: 2.1.341', plan.action.check ? 'Update available: 2.1.400' : 'Updated to 2.1.400'];
+      const updateId = `su-${Date.now()}-${demoRuns++}`;
+      const to = demoUpdaters[plan.action.kind]?.to ?? plan.action.fromVersion;
+      const words = ['Checking for updates...', `Current version: ${plan.action.fromVersion}`, plan.action.check ? `Update available: ${to}` : `Updated to ${to}`];
       words.forEach((line, i) => setTimeout(() => setLog((l) => addLine(l, { updateId, seq: i + 1, line })), 300 * (i + 1)));
+      // t-5518 (1): Antigravity on mac no longer starts after its update, so "Update all" ends with mixed results.
+      const broke = node === 'mac' && plan.action.kind === 'antigravity-acp' && !plan.action.check;
       setTimeout(() => setFinished((f) => [...f, {
-        node, updateId, kind: plan.action.kind, check: plan.action.check, from: plan.action.fromVersion, to: plan.action.check ? plan.action.fromVersion : '2.1.400',
-        code: '', detail: '', exitCode: 0,
+        node, updateId, kind: plan.action.kind, check: plan.action.check, from: plan.action.fromVersion,
+        to: broke ? '' : plan.action.check ? plan.action.fromVersion : to,
+        code: broke ? 'agent.update.probe_failed' : '', detail: broke ? 'no_longer_starts' : '', exitCode: 0,
       }]), 1500);
       return updateId;
     },

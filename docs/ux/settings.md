@@ -57,7 +57,16 @@ the same entries when you search from elsewhere in the window.
   agents it has with **Check for update** and **Update**: either opens the machine's own plan (the agent, the program it found, the words
   it runs, the version now) with **Not now** focused; where agents of that kind are running it says how many, and **Update even while
   they run** asks the machine for a new plan that names that choice. The window signs only a plan whose hash it computed itself, then
-  shows the updater's own lines as they come and how it ended (the new version, or why not). Not built yet: saved defaults per agent.
+  shows the updater's own lines as they come and how it ended (the new version, or why not). **Update all** on that list, and **Update all
+  agents** at the top of Agents when more than one machine runs agents' own updaters (t-5518), first asks every machine for every agent's
+  plan, one agent at a time per machine and the machines at once, and shows them in one dialog: agents whose plans run the same program
+  with the same words are one row, a refusal says why in its own words (npm's in one line, its commands under **How to fix**), and a
+  row with any agent running is left out unless **Also update agents that are running** is ticked (which asks for new plans naming that
+  choice). Nothing runs before **Update N agents**; then every agent of a row is planned again just before it runs, and the row runs only
+  when each plan still runs what was shown (signed then). A machine
+  runs one at a time and starts the next once it says how the last ended; the machines go at once, one failing never stops another, and
+  each row says how its run ended (`settings-agent-update-all-*.png`). Closing the dialog starts nothing more. Not built yet: saved
+  defaults per agent.
 - **Shared with agents** (ADR-0122, owner only): MCP servers and skills every agent gets at its start, on every machine that trusts
   the device that published them. In the web window today: Settings → Shared with agents (`#/device/shared`) lists each item (a
   server's program or address, or a skill; every project or one) with what each machine refused, in words; **Add** and **Change** open

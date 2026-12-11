@@ -8,6 +8,7 @@ import { registryInfo, type RegistryInfo } from '../net/registryCatalog';
 import { Icon } from './Icon';
 import { InstallDialog, InstallList, type InstallActions } from './AgentInstall';
 import { SelfUpdateList, type SelfUpdates } from './AgentSelfUpdate';
+import { SelfUpdateAllDialog } from './AgentSelfUpdateAll';
 import { canSelfUpdate } from '../net/agentSelfUpdate';
 import { canInstallAgents, installable, type InstallFinished, type Package } from '../net/agentInstall';
 import { AgentAvatar, Button, KeyValue, Pill, SegmentedControl, Tag, Tooltip } from './kit';
@@ -48,6 +49,12 @@ export function AgentsSettings({ machines, loadKinds, installs, installsFinished
   }, [online, loadKinds]);
   const machine = machines.find((m) => m.id === chosen) ?? machines[0];
   const name = (m: MachineModel) => plainText(m.name, 24);
+  // t-5518 (1): "Update all agents" on every machine that runs agents' own updaters and whose agents this window knows now.
+  const fleet = useMemo(() => (selfUpdates ? machines.filter((m) => canSelfUpdate(m) && !failed.has(m.id)).map((m) => ({
+    id: m.id, name: m.name,
+    kinds: groupKinds(known.get(m.id)?.kinds ?? []).installed.filter((k) => !isRegistryKind(k.kind)).map((k) => ({ kind: k.kind, name: k.name })),
+  })).filter((m) => m.kinds.length > 0) : []), [machines, known, failed, selfUpdates]);
+  const [updatingAll, setUpdatingAll] = useState(false);
   const picker = machines.length < 2 ? (machine ? <Tag>{name(machine)}</Tag> : undefined)
     : machines.length <= SEGMENTS_MAX ? <SegmentedControl label={t('agents-machine')} value={machine?.id ?? ''} onChange={setChosen} items={machines.map((m) => ({ value: m.id, label: name(m) }))} />
     : (
@@ -57,6 +64,16 @@ export function AgentsSettings({ machines, loadKinds, installs, installsFinished
     );
   return (
     <SettingsCard icon="terminal" title={t('settings-agents')} description={t('agents-desc')} end={picker}>
+      {selfUpdates && fleet.length > 1 && (
+        <SettingsBlock>
+          <div className="flex flex-wrap items-center justify-between gap-2" data-update-all-agents>
+            <p className="muted m-0 text-sm">{t('self-update-all-fleet-desc', { count: fleet.length })}</p>
+            <Button size="sm" onClick={() => setUpdatingAll(true)}><Icon name="download" className="size-3.5" />{t('self-update-all')}</Button>
+          </div>
+        </SettingsBlock>
+      )}
+      {selfUpdates && updatingAll && <SelfUpdateAllDialog machines={fleet} actions={selfUpdates.actions}
+        finished={selfUpdates.finished ?? []} onClose={() => setUpdatingAll(false)} />}
       {machine ? <MachineAgents key={machine.id} machine={machine} known={known.get(machine.id)} failed={failed.has(machine.id)} now={Date.now()} installs={installs} installsFinished={installsFinished ?? []} selfUpdates={selfUpdates} />
         : <SettingsBlock><p className="muted m-0">{t('machines-empty')}</p></SettingsBlock>}
     </SettingsCard>

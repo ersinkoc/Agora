@@ -4248,6 +4248,37 @@ self-update-exit = çıkış kodu { $code }
 self-update-done-check = { $agent } kontrol edildi. Şu anki sürüm: { $version }.
 self-update-done = { $agent }, { $from } sürümünden { $to } sürümüne güncellendi.
 self-update-done-same = { $agent } güncel ({ $version }).
+self-update-all = Tüm ajanları güncelle
+self-update-all-machine = Tümünü güncelle
+self-update-all-fleet-desc = { $count } makine ajanlarını buradan, hep birlikte güncelleyebilir.
+self-update-all-title = { $count } makinedeki tüm ajanlar güncellensin mi?
+self-update-all-title-one = { $name } üzerindeki tüm ajanlar güncellensin mi?
+self-update-all-explain = Her ajan kendi güncelleyicisiyle güncellenir; cihazınız her birini çalışmadan hemen önce imzalar.
+self-update-all-collecting = { $count ->
+        [one] Makineye ajanlarını nasıl güncelleyeceği soruluyor…
+       *[other] { $count } makineye ajanlarını nasıl güncelleyecekleri soruluyor…
+    }
+self-update-all-machine-none = Burada güncellenecek ajan yok.
+self-update-all-version = Şu anki sürüm: { $version }
+self-update-all-running-skip = { $count ->
+        [one] Dışarıda bırakıldı: bu ajanlardan biri çalışıyor.
+       *[other] Dışarıda bırakıldı: bu ajanlardan { $count } tanesi çalışıyor.
+    }
+self-update-all-allow = Çalışan ajanları da güncelle (yeniden başlayana kadar şu anki programlarıyla devam ederler)
+self-update-all-none = Burada şu anda güncellenebilecek bir şey yok.
+self-update-all-go = { $count ->
+        [one] 1 ajanı güncelle
+       *[other] { $count } ajanı güncelle
+    }
+self-update-all-waiting = Sırasını bekliyor
+self-update-all-working = Güncelleniyor…
+self-update-all-working-from = { $version } sürümünden güncelleniyor…
+self-update-all-npm = Önce bir npm ayarı gerekiyor.
+self-update-all-how-to-fix = Nasıl düzeltilir
+self-update-all-changed = Siz baktıktan sonra makinede bir şey değişti, bu yüzden bu çalıştırılmadı.
+self-update-all-no-answer = Makine bunun nasıl bittiğini söylemedi, bu yüzden orada başka bir şey çalışmayacak.
+self-update-all-stopped = Başlatılmadı.
+self-update-all-stop = Sürenlerden sonra dur
 self-update-err-plan = Makinenin gönderdiği, kendi özetiyle uyuşmuyor; bu yüzden hiçbir şey imzalanmadı.
 self-update-err-no-updater = Bu ajan bu makinede kendini güncelleyemez.
 self-update-err-policy-off = Bu makinenin sahibi burada ajan güncellemelerini kapattı (agents.self_update = off).

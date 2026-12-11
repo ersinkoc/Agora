@@ -42,7 +42,10 @@ describe('updating an agent from the window', () => {
     const actions: SelfUpdateActions = { plan: async () => PLAN, start: async () => 'su-1-0' };
     act(() => root.render(<SelfUpdateList machine={MACHINE} kinds={[KIND, { kind: 'codex', name: 'Codex' }]} actions={actions} log={undefined} finished={[]} />));
     expect(text()).toContain('Update agents on this machine');
-    expect([...document.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Check for update', 'Update', 'Check for update', 'Update']);
+    // t-5518 (1): with more than one agent, "Update all" too.
+    expect([...document.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Update all', 'Check for update', 'Update', 'Check for update', 'Update']);
+    act(() => root.render(<SelfUpdateList machine={MACHINE} kinds={[KIND]} actions={actions} log={undefined} finished={[]} />));
+    expect([...document.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Check for update', 'Update']);
   });
 
   it('shows the plan, signs it, then shows the updater\'s lines and how it ended', async () => {

@@ -1,6 +1,7 @@
 // Screenshots of an agent's own update from the window (ADR-0166; Settings → Agents, "Update agents on this machine"), in both themes,
 // from the web app's gallery (nothing is sent: the gallery's machine answers with its own plans). t-6307: Claude Code's Update is
-// refused there as npm 12 would refuse it, with the command that updates it by hand. Needs the dev server or a built app, and
+// refused there as npm 12 would refuse it, with the command that updates it by hand. t-5518 (1): "Update all agents", its plans and how
+// each ended. Needs the dev server or a built app, and
 // playwright-core with a Chromium:
 //   cd apps/web && npx vite --port 5199 &
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chrome> node scripts/screenshots-agent-self-update.mjs http://127.0.0.1:5199/ [outdir]
@@ -24,6 +25,18 @@ for (const scheme of ['dark', 'light']) {
   await dialog.getByText('was installed with npm').waitFor({ timeout: 5000 });
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, `settings-agent-self-update-npm-${scheme}.png`) });
+  await page.keyboard.press('Escape');
+  // t-5518 (1): "Update all agents": every plan first, then how each ended.
+  await page.locator('[data-update-all-agents]').scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: 'Update all agents' }).click();
+  const all = page.locator('[data-self-update-all]');
+  await all.getByRole('button', { name: /^Update \d+ agents?$/ }).and(all.locator('button:not([disabled])')).waitFor({ timeout: 15000 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, `settings-agent-update-all-${scheme}.png`) });
+  await all.getByRole('button', { name: /^Update \d+ agents?$/ }).click();
+  await all.getByRole('button', { name: 'Close' }).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, `settings-agent-update-all-done-${scheme}.png`) });
   await page.keyboard.press('Escape');
   await ctx.close();
 }
