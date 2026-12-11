@@ -111,6 +111,9 @@ terminals get the key bar when the screen is a touch screen.
    ([phone audit](../reviews/2026-12-06-office-phone-audit.md); screens
    [Office](screens/office-audit/2026-12-06-phone-office-dark.png), [Tools](screens/office-audit/2026-12-06-phone-office-tools-light.png),
    [after Answer](screens/office-audit/2026-12-06-phone-office-answer-light.png)).
+   With more than three machines its campus tags only the two that matter most (someone waiting first, then the busiest), and leaves
+   out the hub's and GitHub's tags (GitHub stays in the list below); the hint says how many more machines there are, with **Show in
+   Places**, and a machine without a tag is still a tap on the map (t-6313 O3).
 
 A notice's link to an approval (`#/approvals/<node>%2F<id>`, ADR-0046) opens the agent that asks once the window knows the request;
 one already answered opens the list. A notice about an agent that waits or finished links to that agent (`#/agent/<node>%2F<id>`),

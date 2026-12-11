@@ -195,6 +195,23 @@ export function buildingCounts(building: OfficeBuilding): StateCounts {
   return stateCounts(building.floors.flatMap((floor) => floor.agents));
 }
 
+/** t-6313 O3: a narrow campus of up to NARROW_CAMPUS_ROOM machines tags them all, with the hub and GitHub (the phone audit's 0
+ *  overlaps); a larger one is drawn smaller, and only NARROW_CAMPUS_TAGS machines keep a tag (with the needs-you chip, between its
+ *  title and its controls). The rest are a tap on the map or Places away, so the tags never pile over the campus. */
+export const NARROW_CAMPUS_ROOM = 3;
+export const NARROW_CAMPUS_TAGS = 2;
+
+/** The buildings that keep their tag when only `max` fit: those with an agent who needs you first (online; the most waiting first),
+ *  then the busiest (most working), then the campus's own order. */
+export function campusTagged(buildings: readonly OfficeBuilding[], max: number): Set<string> {
+  const ranked = buildings.map((building, index) => {
+    const counts = buildingCounts(building);
+    return { id: building.id, index, waiting: building.online ? counts.needsYou : 0, working: building.online ? counts.working : 0 };
+  });
+  ranked.sort((a, b) => b.waiting - a.waiting || b.working - a.working || a.index - b.index);
+  return new Set(ranked.slice(0, Math.max(0, max)).map((entry) => entry.id));
+}
+
 /** One floor's row in the building rail (audit Round 2 Gap 10): its tally, the tasks in progress its agents hold and when it last
  *  changed. Office round 5: the tasks its own agents hold, not its board's: a project on several machines has one board, and every
  *  machine's floor said that board's whole count. */

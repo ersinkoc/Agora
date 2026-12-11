@@ -3948,6 +3948,10 @@ office-more-agents = { $count ->
     [one] One more agent here has no desk on the map.
    *[other] { $count } more agents here have no desk on the map.
 }
+office-more-tags = { $count ->
+    [one] One more machine
+   *[other] { $count } more machines
+}
 office-more-show = Show in Places
 office-agents = { $count ->
     [one] One agent

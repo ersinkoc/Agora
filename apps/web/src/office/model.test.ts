@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, mapLabelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, campusTagged, mapLabelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 import { campusOverview } from './overview';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
@@ -206,6 +206,19 @@ describe('what a place and a desk say', () => {
     expect(officeLabels(agents, 'needs-you', 4, 21).more).toBe(0);
     expect(officeLabels(agents, 'none', 4, 21).more).toBe(0);
     expect(officeLabels(agents, 'busiest', 4, -1).more).toBe(2);
+  });
+
+  it('tags on a narrow campus the buildings with someone waiting, then the busiest, then the campus\'s order (t-6313 O3)', () => {
+    const agent = (id: string, state: OfficeAgent['state']): OfficeAgent => ({ id, name: id, state });
+    const host = (id: string, online: boolean, states: OfficeAgent['state'][]): OfficeBuilding =>
+      ({ id, name: id, online, floors: [{ id: 'p', name: 'p', tasks: [], agents: states.map((state, i) => agent(`${id}/${i}`, state)) }] });
+    const fleet = [host('a', true, ['idle']), host('b', true, ['working', 'working']), host('c', true, ['working']),
+      host('d', true, ['needs-you', 'idle']), host('e', false, ['needs-you', 'working', 'working', 'working']), host('f', true, ['idle'])];
+    expect([...campusTagged(fleet, 3)]).toEqual(['d', 'b', 'c']);
+    // An offline machine's states are unknown: its "needs you" and "working" count for nothing; ties keep the campus's order.
+    expect([...campusTagged(fleet, 5)]).toEqual(['d', 'b', 'c', 'a', 'e']);
+    expect(campusTagged(fleet, 0).size).toBe(0);
+    expect(campusTagged([], 3).size).toBe(0);
   });
 
   // t-5495: the campus's and a building's tags have their own choice, compact unless the person chose the whole tag or none; a floor's

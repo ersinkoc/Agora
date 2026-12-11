@@ -17,7 +17,7 @@ import { agoShort } from '../net/time';
 import type { UiState } from '../model';
 import { attentionList } from '../net/fleet';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, mapLabelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type MapLabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
+import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, campusTagged, NARROW_CAMPUS_ROOM, NARROW_CAMPUS_TAGS, mapLabelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type MapLabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
@@ -520,9 +520,13 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
 
   const total = sceneBuildings.reduce((sum, item) => sum + item.floors.reduce((n, level) => n + level.agents.length, 0), 0);
   // t-6313 O2: past a limit the hint says how much the map leaves out and offers Places, where all of it is; an agent's close-up has none.
-  const leftOut = !building ? sceneBuildings.length - CAMPUS_LIMIT : !floor ? building.floors.length - FLOOR_LIMIT
+  // t-6313 O3: a narrow stage tags only the campus's buildings that matter most (NARROW_CAMPUS_TAGS); the rest are a tap or Places away.
+  const campusShown = shownBuildings(sceneBuildings);
+  const campusTags = narrowStage && !building && campusShown.length > NARROW_CAMPUS_ROOM ? campusTagged(campusShown, NARROW_CAMPUS_TAGS) : undefined;
+  const leftOut = !building ? sceneBuildings.length - (campusTags?.size ?? CAMPUS_LIMIT) : !floor ? building.floors.length - FLOOR_LIMIT
     : !agent ? floor.agents.length - DESK_LIMIT : 0;
-  const hint = leftOut <= 0 ? undefined : !building ? 'office-more-buildings' : !floor ? 'office-more-floors' : 'office-more-agents';
+  const hint = leftOut <= 0 ? undefined : !building ? (campusTags ? 'office-more-tags' : 'office-more-buildings')
+    : !floor ? 'office-more-floors' : 'office-more-agents';
   const showPlaces = () => {
     setPane('places');
     if (panel !== 'open') setPanel('open');
@@ -554,13 +558,14 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                 </button>
               ))}
               {!unavailable && !walking && !route && !building && <>
-                {mapLabels !== 'none' && <>
+                {/* t-6313 O3: a crowded narrow campus keeps its room for the machines; GitHub stays in the rail below. */}
+                {mapLabels !== 'none' && !campusTags && <>
                   <span className="office-tag office-hub" data-point="hub" hidden>{t('map-hub')}</span>
                   <button className="office-tag office-repository-tag" data-point="repository" type="button" hidden onClick={showRepository}>
                     <Icon name="branch" />GitHub
                   </button>
                 </>}
-                {shownBuildings(sceneBuildings).map((entry) => {
+                {campusShown.map((entry) => {
                   if (entry.id === investigationTarget?.machine) return null;
                   const counts = buildingCounts(entry);
                   const chips = projectChips(buildingProjects(entry));
@@ -569,7 +574,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   const words = mapLabels === 'full' && sceneBuildings.length <= TALLY_WORDS_LIMIT;
                   const unread = buildingUnread(entry, (id) => tiles.get(id));
                   return <Fragment key={entry.id}>
-                    {mapLabels !== 'none' && <button type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
+                    {mapLabels !== 'none' && (!campusTags || campusTags.has(entry.id)) && <button type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
                       data-online={entry.online} data-changed={changed !== undefined && now - changed < 60_000 ? 'true' : undefined}
                       data-sig={JSON.stringify([entry.online, counts, chips, seen, changed ?? 0, words, unread, mapLabels])}
                       onClick={() => enterMachine(entry, scopedCampus)}>

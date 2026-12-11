@@ -3802,6 +3802,10 @@ office-more-agents = { $count ->
     [one] Buradaki bir ajanın daha haritada masası yok.
    *[other] Buradaki { $count } ajanın daha haritada masası yok.
 }
+office-more-tags = { $count ->
+    [one] Bir makine daha
+   *[other] { $count } makine daha
+}
 office-more-show = Rehber'de göster
 office-agents = { $count } ajan
 office-back-floor = { $name } katına dön
