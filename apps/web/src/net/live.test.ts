@@ -1038,6 +1038,18 @@ it('derives direct subtask progress from snapshot links and trusted positioned r
   expect(tasks()[2]).toMatchObject({ status: 'open', parent: { title: 'Parent' } });
 });
 
+// ADR-0163 Amendment A: a subtask a person marked done (done, no agent) counts as accepted for its parent; an agent's done subtask still
+// counts only once its review is accepted, and a scoped window's hidden owner is not taken for a person.
+it('counts a subtask a person marked done as accepted for its parent', () => {
+  const v = fromSnapshot({ pos: 7, tasks: [
+    { projectId: 'p', taskId: 't-1', title: 'Parent' },
+    { projectId: 'p', taskId: 't-2', title: 'Marked done', parentTaskId: 't-1', done: true },
+    { projectId: 'p', taskId: 't-3', title: 'Done by an agent', parentTaskId: 't-1', done: true, claimedByAgentId: 'n/a' },
+    { projectId: 'p', taskId: 't-4', title: 'Hidden owner', parentTaskId: 't-1', done: true, ownerRedacted: true },
+  ] });
+  expect(boards(v)[0]!.tasks[0]?.subtasks).toEqual({ accepted: 1, total: 3 });
+});
+
 it('folds handoff delivery status from snapshot and hub events without changing the task owner', () => {
   const row = { deliveryId: 'one', projectId: 'p', taskId: 't-1', receiverAgentId: 'west/a', state: 1 };
   const view = fromSnapshot({

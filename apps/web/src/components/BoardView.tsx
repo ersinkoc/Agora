@@ -137,8 +137,8 @@ function HeldFiles({ paths }: { paths: string[] }) {
   </details>;
 }
 
-const MOVE_HINT = { give: 'board-menu-move-give', 'take-back': 'board-menu-move-take-back', return: 'board-menu-move-return', accept: 'board-menu-move-accept', stage: 'board-menu-move-stage', reopen: 'board-menu-move-reopen' } as const;
-const MENU_DESTINATIONS = ['backlog', 'todo', 'doing', 'done'] as const;
+const MOVE_HINT = { give: 'board-menu-move-give', 'take-back': 'board-menu-move-take-back', return: 'board-menu-move-return', accept: 'board-menu-move-accept', stage: 'board-menu-move-stage', reopen: 'board-menu-move-reopen', 'mark-done': 'board-menu-move-mark-done', 'send-to-review': 'board-menu-move-send-to-review' } as const;
+const MENU_DESTINATIONS = ['backlog', 'todo', 'doing', 'review', 'done'] as const;
 /** The column a person put the task in (Backlog or To do), which a Blocked task keeps. */
 const stageOf = (task: BoardTaskModel): 'backlog' | 'todo' => task.fields?.stage === STAGE_TODO ? 'todo' : 'backlog';
 
@@ -217,6 +217,10 @@ function Card({ task, at, projectId, writer, frozen, give, review, column, onNav
         {stale && <Tag><span className="text-risk">{t('board-task-stale')}</span></Tag>}
       </div>
       {task.fields?.createdBy && <span className="text-caption text-muted wrap-anywhere">{t('board-task-created-by', { name: visible(task.fields.createdBy) })}</span>}
+      {/* ADR-0163 Amendment A: a person's own move is never shown as an agent's reviewed work. */}
+      {task.status === 'review' && task.review?.byPerson && <span className="text-caption text-muted">{t('board-card-sent-to-review-by-person')}</span>}
+      {task.status === 'done' && !task.owner && !task.ownerId && !task.ownerHidden && !!task.taskId && !task.taskId.startsWith('local:') && task.review?.state !== 'accepted'
+        && <span className="text-caption text-muted">{t('board-card-marked-done-by-person')}</span>}
       {task.fields?.releaseReason && <p dir="auto" className="m-0 line-clamp-2 border-s-2 border-line ps-2 text-caption text-muted wrap-anywhere"
         title={visible(task.fields.releaseReason)}>{t('board-task-release-reason', { text: visible(task.fields.releaseReason) })}</p>}
       {task.waitsOnArchived ? <span className="text-caption text-muted">{t('board-card-waits-on-archived')}</span>
@@ -477,8 +481,12 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
     const recorded = !!task.taskId && !task.taskId.startsWith('local:');
     const review = !!task.taskId && task.review?.state === 'pending' && reviewMayDecide(reviewApi, board.writer?.id, board.frozen);
     const shapes = recorded && !!board.shared && !!api?.edit && !board.frozen;
+    // ADR-0163 Amendment A: the owner's own Mark done and Send to review, on a hub that takes them; Review needs a board with Review.
+    // A machine's own board (a writer) keeps today's rule (decision 9).
+    const finishes = recorded && !!board.shared && !board.writer && !!api?.finish && !board.frozen;
     return { give: canGive && !board.frozen, 'take-back': recorded && !!api?.takeBack && !board.frozen,
-      return: review, accept: review, place: shapes && inOrder, stage: shapes && todo, reopen: shapes && todo };
+      return: review, accept: review, place: shapes && inOrder, stage: shapes && todo, reopen: shapes && todo,
+      'mark-done': finishes, 'send-to-review': finishes && !!board.reviewEnabled };
   };
   const moveFor = (task: BoardCard, target: BoardDrop) => dropFor(columnOf(task, todo), target.column, rightsFor(task), stageOf(task));
   const sendEdit = async (request: Parameters<NonNullable<BoardEditApi['edit']>>[1]) => {
@@ -502,6 +510,8 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
     const stage = target === 'todo' ? STAGE_TODO : 0;
     if (move === 'give') giveAsk.ask(giveTaskOf(board, task));
     if (move === 'take-back') setDialog({ task: task.id, intent: target === 'todo' ? 'take-back-todo' : 'take-back', trigger });
+    // ADR-0163 Amendment A: asked in the details, where the claim revision is read and the person presses the button.
+    if (move === 'mark-done' || move === 'send-to-review') setDialog({ task: task.id, intent: move, trigger });
     if (move === 'stage') void sendEdit({ change: { taskId, stage } });
     if (move === 'reopen') void sendEdit({ reopen: { taskId, stage } });
     if (move === 'return' || move === 'accept') {

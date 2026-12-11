@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { BOARD_EDIT_CAPABILITY, BOARD_HISTORY_CAPABILITY, boardEditApi, type BoardEditApi } from '../net/boardEdit';
+import { BOARD_EDIT_CAPABILITY, BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILITY, boardEditApi, type BoardEditApi } from '../net/boardEdit';
 import { giveAsk, giveRequest } from '../net/give';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardEditContext, taskIsStale } from './BoardTaskDetails';
@@ -66,6 +66,36 @@ it('routes board reads and edits to the hub and exposes writes only to the owner
   await owner.edit?.('p', { place: { taskId: 't-3', beforeTaskId: 't-4' } });
   expect(command).toHaveBeenLastCalledWith('', { boardEdit: { projectId: 'p', place: { taskId: 't-3', beforeTaskId: 't-4' } } });
   expect(boardEditApi(command, [], 'owner')).toEqual({});
+});
+
+it('says on the card when a person, not an agent, marked a task done or sent it to review (ADR-0163 Amendment A)', () => {
+  render(board([
+    task('t-1', { status: 'done' }),
+    task('t-2', { status: 'done', owner: 'claude · violet', ownerId: 'n/a' }),
+    task('t-3', { status: 'review', review: { revision: 1, state: 'pending', byPerson: true } }),
+    task('t-4', { status: 'review', owner: 'claude · violet', ownerId: 'n/a', review: { revision: 1, state: 'pending' } }),
+  ], { reviewEnabled: true }));
+  const text = (id: string) => document.querySelector(`[data-task-id="p/${id}"]`)?.textContent ?? '';
+  expect(text('t-1')).toContain(t('board-card-marked-done-by-person'));
+  expect(text('t-2')).not.toContain(t('board-card-marked-done-by-person'));
+  expect(text('t-3')).toContain(t('board-card-sent-to-review-by-person'));
+  expect(text('t-4')).not.toContain(t('board-card-sent-to-review-by-person'));
+});
+
+it('offers Mark done and Send to review only to the owner on a hub that takes them (ADR-0163 Amendment A)', async () => {
+  const command = vi.fn(async () => ({}));
+  const caps = [BOARD_EDIT_CAPABILITY, BOARD_HISTORY_CAPABILITY];
+  expect(boardEditApi(command, caps, 'owner').finish).toBeUndefined();
+  expect(boardEditApi(command, [...caps, BOARD_FINISH_CAPABILITY], 'member').finish).toBeUndefined();
+  const owner = boardEditApi(command, [...caps, BOARD_FINISH_CAPABILITY], 'owner');
+  await owner.finish?.('p', 't-3', 'review', 0, 'check the copy');
+  expect(command).toHaveBeenLastCalledWith('', { boardEdit: { projectId: 'p', finish: {
+    taskId: 't-3', target: agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_REVIEW, claimRevision: 0, reason: 'check the copy',
+  } } });
+  await owner.finish?.('p', 't-4', 'done', 9, '');
+  expect(command).toHaveBeenLastCalledWith('', { boardEdit: { projectId: 'p', finish: {
+    taskId: 't-4', target: agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_DONE, claimRevision: 9, reason: '',
+  } } });
 });
 
 it('shows plain-text detail and history to a member, with no writes or local board reads', async () => {

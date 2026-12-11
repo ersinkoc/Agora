@@ -3,14 +3,14 @@ import type { ColumnId } from './boardColumns';
 import { dropFor, type BoardMove, type BoardMoveRights } from './boardMoves';
 
 const columns: ColumnId[] = ['backlog', 'todo', 'doing', 'review', 'blocked', 'done'];
-const rights: BoardMoveRights = { place: true, give: true, 'take-back': true, return: true, accept: true, stage: true, reopen: true };
+const rights: BoardMoveRights = { place: true, give: true, 'take-back': true, return: true, accept: true, stage: true, reopen: true, 'mark-done': true, 'send-to-review': true };
 // ADR-0163's table, row by row: to Backlog, To do, Doing, Review, Blocked, Done.
 const cases: [ColumnId, (BoardMove | undefined)[]][] = [
-  ['backlog', ['place', 'stage', 'give', undefined, undefined, undefined]],
-  ['todo', ['stage', 'place', 'give', undefined, undefined, undefined]],
-  ['doing', ['take-back', 'take-back', undefined, undefined, undefined, undefined]],
+  ['backlog', ['place', 'stage', 'give', 'send-to-review', undefined, 'mark-done']],
+  ['todo', ['stage', 'place', 'give', 'send-to-review', undefined, 'mark-done']],
+  ['doing', ['take-back', 'take-back', undefined, 'send-to-review', undefined, 'mark-done']],
   ['review', ['return', 'return', undefined, undefined, undefined, 'accept']],
-  ['blocked', [undefined, 'stage', undefined, undefined, undefined, undefined]],
+  ['blocked', [undefined, 'stage', undefined, 'send-to-review', undefined, 'mark-done']],
   ['done', ['reopen', 'reopen', undefined, undefined, undefined, undefined]],
 ];
 
@@ -28,6 +28,14 @@ describe('board moves (ADR-0163)', () => {
     expect(dropFor('review', 'backlog', { return: true })).toBe('return');
     expect(dropFor('backlog', 'backlog', { give: true })).toBeUndefined();
     expect(dropFor('done', 'backlog', { reopen: true })).toBe('reopen');
+  });
+
+  it('marks done or sends to review only with those rights, and from Review only Accept makes a task done (Amendment A)', () => {
+    expect(dropFor('doing', 'done', { 'mark-done': true })).toBe('mark-done');
+    expect(dropFor('doing', 'review', { 'mark-done': true })).toBeUndefined();
+    expect(dropFor('todo', 'review', { 'send-to-review': true })).toBe('send-to-review');
+    expect(dropFor('review', 'done', { 'mark-done': true })).toBeUndefined();
+    expect(dropFor('done', 'review', rights)).toBeUndefined();
   });
 
   it('moves a waiting task only to the stage it does not have', () => {

@@ -107,8 +107,13 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   until its wait ends). A claimed task moved to Backlog or To do opens Take back, and after it the task goes there. A Review task moved
   to Backlog or To do opens its report and focuses Return (after it, the task goes there); to Done, Accept. A Done task moved to
   Backlog or To do is **reopened** there: open again with no holder, its report and history kept, for an agent to claim again (the
-  hub owner only). Nothing moves to Review or Blocked, a Blocked task is not given, and only Accept makes a task done: those drops say
-  that the card can't move there and send nothing. The existing permissions and confirmations still apply. In the unfiltered board
+  hub owner only). On a hub that takes them (ADR-0163 Amendment A), the hub owner may also move an open or claimed task (Backlog, To
+  do, Blocked or Doing) to **Done**, which opens **Mark done**, or to **Review** on a board with Review, which opens **Send to
+  review**: each asks first, with an optional reason or note, and names the agent that stops holding a claimed task. The card then
+  says **Marked done by a person** or **Sent to review by a person**, and its history keeps the move; it is never shown as an
+  agent's accepted work. Nothing moves to Blocked, a Blocked task is not given, and from Review only Accept makes a task done; a
+  member, or an older hub, keeps the earlier rule (nothing moves to Review, only Accept makes a task done). Those drops say that the
+  card can't move there and send nothing. The existing permissions and confirmations still apply. In the unfiltered board
   ordered by **Added**, a card can be placed before or after another card of its own Backlog or To do. The card menu offers **Move up**
   and **Move down** in that same order, and **Move to** for the available moves. Touch input scrolls the Board. Use the card menu to
   move a task on a phone.

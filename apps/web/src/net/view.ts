@@ -307,6 +307,8 @@ export interface TaskReviewModel {
   reportRevision?: NonNullable<agora.v1.TaskReview.$Properties['reportRevision']>;
   state: 'pending' | 'accepted' | 'returned';
   decidedAtMs?: number;
+  /** ADR-0163 Amendment A: a person sent the task to review themselves; no agent reported it. */
+  byPerson?: true;
 }
 
 function reviewOf(row: agora.v1.TaskReview.$Properties): TaskReviewModel | undefined {
@@ -317,7 +319,8 @@ function reviewOf(row: agora.v1.TaskReview.$Properties): TaskReviewModel | undef
     : row.state === states.TASK_REVIEW_STATE_RETURNED ? 'returned' : undefined;
   if (revision > 0 && state) {
     const decidedAtMs = num(row.decidedAtMs);
-    return { revision, state, ...(decidedAtMs > 0 && decidedAtMs <= 8.64e15 ? { decidedAtMs } : {}) };
+    const byPerson = !!row.reportedByUserId && !row.reportingAgentId;
+    return { revision, state, ...(decidedAtMs > 0 && decidedAtMs <= 8.64e15 ? { decidedAtMs } : {}), ...(byPerson ? { byPerson: true as const } : {}) };
   }
 }
 
@@ -1914,7 +1917,8 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
     const parentKey = `${task.projectId}/${task.parentTaskId}`;
     const progress = subtasks.get(parentKey) ?? { accepted: 0, total: 0 };
     progress.total += 1;
-    if (v.reviews.get(id)?.state === 'accepted') progress.accepted += 1;
+    // ADR-0163 Amendment A: a subtask a person marked done (done, no agent) counts as accepted for its parent.
+    if (v.reviews.get(id)?.state === 'accepted' || (task.done && !task.ownerId && !task.ownerHidden)) progress.accepted += 1;
     subtasks.set(parentKey, progress);
   }
   for (const [id, t] of v.tasks) {

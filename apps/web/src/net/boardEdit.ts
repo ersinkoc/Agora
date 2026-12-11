@@ -7,6 +7,9 @@ export const BOARD_EDIT_CAPABILITY = 'board.edit.v1';
 export const BOARD_HISTORY_CAPABILITY = 'board.history.v1';
 /** ADR-0163: the hub keeps To do (`TaskFields.stage`), says which tasks wait (`waits`), and reopens a done task. */
 export const BOARD_STAGE_CAPABILITY = 'board.stage.v1';
+/** ADR-0163 Amendment A: the hub takes the owner's own Mark done and Send to review (`BoardTaskFinish`). */
+export const BOARD_FINISH_CAPABILITY = 'board.finish.v1';
+export type FinishTarget = 'done' | 'review';
 export const PRIORITIES = [
   agora.v1.TaskPriority.TASK_PRIORITY_UNSPECIFIED,
   agora.v1.TaskPriority.TASK_PRIORITY_LOW,
@@ -31,6 +34,9 @@ export interface BoardEditApi {
   transferShared?: boolean;
   /** ADR-0163: the hub keeps To do and reopens a done task (`board.stage.v1`); every window shows To do, the owner's moves cards there. */
   stage?: boolean;
+  /** ADR-0163 Amendment A: the owner's Mark done or Send to review, naming the claim revision read (0 for a task no agent holds) and an
+   *  optional reason. */
+  finish?: (projectId: string, taskId: string, target: FinishTarget, claimRevision: ClaimRevision, reason: string) => Promise<void>;
 }
 
 export function boardEditApi(command: Live['command'], caps: readonly string[], role: 'owner' | 'member'): BoardEditApi {
@@ -49,6 +55,12 @@ export function boardEditApi(command: Live['command'], caps: readonly string[], 
     ...(owner && caps.includes(BOARD_EDIT_CAPABILITY) ? {
       edit: async (projectId, edit) => { await command('', { boardEdit: { ...edit, projectId } }); },
     } : {}),
+    ...(owner && caps.includes(BOARD_EDIT_CAPABILITY) && caps.includes(BOARD_FINISH_CAPABILITY) ? {
+      finish: async (projectId, taskId, target, claimRevision, reason) => {
+        const finishTarget = target === 'review' ? agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_REVIEW : agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_DONE;
+        await command('', { boardEdit: { projectId, finish: { taskId, target: finishTarget, claimRevision, reason } } });
+      },
+    } : {}),
     ...(owner && history ? {
       takeBack: async (projectId, taskId, claimRevision) => { await command('', { taskTakeBack: { projectId, taskId, claimRevision } }); },
     } : {}),
@@ -66,6 +78,8 @@ export function boardEditApi(command: Live['command'], caps: readonly string[], 
 export function boardEditError(error: unknown): string {
   const { code, params } = (error ?? {}) as { code?: string; params?: Record<string, string> };
   if (code === 'protocol.invalid_message' && params?.field === 'claim_revision') return 'board-task-claim-changed';
+  // ADR-0163 Amendment A: the task or its claim changed since the window read it.
+  if (code === 'task.finish_stale') return 'board-task-claim-changed';
   if (code === 'board.full') return 'board-task-board-full';
   if (code === 'auth.forbidden') return 'board-task-forbidden';
   return (code && refusalKey(code)) || 'board-task-request-failed';

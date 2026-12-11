@@ -85,6 +85,8 @@ const boardEditing: BoardEditApi = {
   }),
   edit: async () => {},
   takeBack: async () => {},
+  // ADR-0163 Amendment A: Mark done (and, on a board with Review, Send to review) from the card's Move to.
+  finish: async () => {},
 };
 const give: GiveApi = { agents: [chatAgent({ id: 'laptop/a1' })], online: new Set(['laptop']), replacementNodes: new Set(['laptop']), machines: [{ id: 'laptop', name: 'laptop' }], send: async () => ({ ok: true, queued: false }) };
 

@@ -102,6 +102,61 @@ describe("a board card's Move to", () => {
     expect(confirmShown()).toBe(false);
   });
 
+  // ADR-0163 Amendment A: the owner's own Mark done and Send to review, asked in the details; the person presses the button.
+  const typeIn = (el: HTMLTextAreaElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const press = (name: string) => act(() => [...document.body.querySelectorAll('button')].find((b) => b.textContent === name)?.click());
+
+  it('marks a held task done at the claim it read, with the reason, ending the claim', async () => {
+    const read = vi.fn(async () => ({ claimRevision: 3 }));
+    const finish = vi.fn(async () => undefined);
+    drawEdit(boardOf(claimed, { shared: true, reviewEnabled: true }), { read, takeBack: vi.fn(), finish } as unknown as BoardEditApi);
+    rightClick(card());
+    choose('Move to');
+    expect(names().filter(Boolean)).toEqual(['Backlog', 'Review', 'Done']);
+    choose('Done');
+    await flush();
+    expect(document.body.textContent).toContain('Mark this task done yourself? Ada stops holding it');
+    expect(finish).not.toHaveBeenCalled();
+    typeIn(document.body.querySelector('[data-board-task-dialog] textarea') as HTMLTextAreaElement, '  fixed by hand ');
+    press('Mark done');
+    await flush();
+    expect(finish).toHaveBeenCalledWith('p', 't-7', 'done', 3, 'fixed by hand');
+  });
+
+  it('sends an open task to review with no claim, only on a board with Review and a hub that takes it', async () => {
+    const open = { ...claimed, status: 'open', owner: '', ownerId: undefined } as unknown as BoardTaskModel;
+    const read = vi.fn(async () => ({ claimRevision: 0 }));
+    const finish = vi.fn(async () => undefined);
+    drawEdit(boardOf(open, { shared: true }), { read, edit: vi.fn(), finish } as unknown as BoardEditApi);
+    rightClick(card());
+    choose('Move to');
+    expect(names()).not.toContain('Review');
+    expect(names()).toContain('Done');
+    act(() => closeContextMenu());
+    drawEdit(boardOf(open, { shared: true, reviewEnabled: true }), { read, edit: vi.fn() } as unknown as BoardEditApi);
+    rightClick(card());
+    choose('Move to');
+    expect(names()).not.toContain('Done');
+    act(() => closeContextMenu());
+    drawEdit(boardOf(open, { shared: true, reviewEnabled: true }), { read, edit: vi.fn(), finish } as unknown as BoardEditApi);
+    rightClick(card());
+    choose('Move to');
+    choose('Review');
+    await flush();
+    expect(document.body.textContent).toContain('Send this task to Review yourself?');
+    // A reason over the limit is not sent.
+    const note = document.body.querySelector('[data-board-task-dialog] textarea') as HTMLTextAreaElement;
+    typeIn(note, 'é'.repeat(300));
+    expect([...document.body.querySelectorAll('button')].find((b) => b.textContent === 'Send to review')?.disabled).toBe(true);
+    typeIn(note, '');
+    press('Send to review');
+    await flush();
+    expect(finish).toHaveBeenCalledWith('p', 't-7', 'review', 0, '');
+  });
+
   it('is not offered on a frozen board, without take back, or for a done task', () => {
     drawEdit(boardOf(claimed, { frozen: true }), { read: vi.fn(), takeBack: vi.fn() } as unknown as BoardEditApi);
     rightClick(card());

@@ -1,17 +1,18 @@
 import type { ColumnId } from './boardColumns';
 
-export type BoardMove = 'place' | 'give' | 'take-back' | 'return' | 'accept' | 'stage' | 'reopen';
+export type BoardMove = 'place' | 'give' | 'take-back' | 'return' | 'accept' | 'stage' | 'reopen' | 'mark-done' | 'send-to-review';
 export type BoardMoveRights = Partial<Record<BoardMove, boolean>>;
 
 // ADR-0163's table: from the column a card shows in, to a column, the one action that move is. A pair not listed is refused: nothing goes
-// to Review (only the holder's completion) or to Blocked (only what a task waits on), a waiting task is not given (`task.blocked`), only a
-// person's Accept makes a task done, and Doing, Review and Done keep the agents' order.
+// to Blocked (only what a task waits on), a waiting task is not given (`task.blocked`), and Doing, Review and Done keep the agents' order.
+// Amendment A: the owner moves an open or claimed task to Done (Mark done) or to Review (Send to review) themselves; from Review, Done
+// stays Accept, so a report is always decided through it.
 const moves: Record<ColumnId, Partial<Record<ColumnId, BoardMove>>> = {
-  backlog: { backlog: 'place', todo: 'stage', doing: 'give' },
-  todo: { todo: 'place', backlog: 'stage', doing: 'give' },
-  doing: { backlog: 'take-back', todo: 'take-back' },
+  backlog: { backlog: 'place', todo: 'stage', doing: 'give', review: 'send-to-review', done: 'mark-done' },
+  todo: { todo: 'place', backlog: 'stage', doing: 'give', review: 'send-to-review', done: 'mark-done' },
+  doing: { backlog: 'take-back', todo: 'take-back', review: 'send-to-review', done: 'mark-done' },
   review: { backlog: 'return', todo: 'return', done: 'accept' },
-  blocked: { backlog: 'stage', todo: 'stage' },
+  blocked: { backlog: 'stage', todo: 'stage', review: 'send-to-review', done: 'mark-done' },
   done: { backlog: 'reopen', todo: 'reopen' },
 };
 

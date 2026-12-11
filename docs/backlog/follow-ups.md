@@ -46,10 +46,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   proof against the agent's own reader (a person's run, or a reader the agent's makers publish). Not a stricter node rule without that
   proof (agent-204, 2026-12-09): one could refuse legitimate nested values. Record: `docs/reviews/2026-12-09-evidence-audit-shared-items.md`.
 
-- **A person cannot reopen a done task, or move one to Review or Done themselves** (t-3918, 2026-12-07). The card's **Move to**
-  lists only the columns an existing action reaches (give, take back, the review's Accept and Return). Reopening a done task, or a
-  person moving a Backlog or Doing task to Review or Done without an agent, needs a new `BoardEdit` arm (a schema step) and a
-  **decision**: ADR-0148 keeps moves to their meaning, only an agent claims and only a person accepts. Wait for the maintainer to ask.
 - **The desktop app twice saved the hub `agora desktop` asked for with no Connect** (t-4246, white/agent-85 on WHITE, 2026-12-08; seen
   twice, unexplained). With a saved hub that did not answer, `hub.json` became the asked hub (localhost:17446) once during the 0.3.61
   check and once at 13:35:08, while a CDP script that had timed out waiting for the form touched nothing. Five watched runs since, with

@@ -37,6 +37,8 @@ const KEYS: Record<string, string> = {
   // their parameters or that only giving a task gives, such as `mesh.recipient_unknown`).
   'task.not_open': 'refusal-task-taken',
   'task.blocked': 'refusal-task-blocked',
+  // ADR-0163 Amendment A: Mark done on a parent whose subtasks are not all done.
+  'task.finish_has_open_subtasks': 'refusal-task-open-subtasks',
   'task.not_found': 'refusal-task-gone',
   'board.unavailable': 'refusal-board-unavailable',
 };

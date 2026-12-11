@@ -2,7 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
-import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi, type ClaimRevision } from '../net/boardEdit';
+import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi, type ClaimRevision, type FinishTarget } from '../net/boardEdit';
 import { giveAsk, giveCandidates, giveTaskOf } from '../net/give';
 import { hasHidden, visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
@@ -197,12 +197,15 @@ function History({ entries, nameOf }: {
 }
 
 type ReadState = { detail: Detail } | { error: string };
-type Confirmation = { kind: 'archive' } | { kind: 'take-back'; revision: ClaimRevision; todo?: boolean };
+type Confirmation = { kind: 'archive' } | { kind: 'take-back'; revision: ClaimRevision; todo?: boolean }
+  // ADR-0163 Amendment A: the claim revision read (0 for a task no agent held) and the status it was read in.
+  | { kind: 'finish'; target: FinishTarget; revision: ClaimRevision; status: BoardTaskModel['status'] };
 
 /** What the details open at: `take-back` asks the take-back question as soon as the claim's revision is read (the card's "Move to ›
  *  Backlog", t-3918). Asked once; Cancel, an error or a re-read never ask it again. */
 /** ADR-0163: a card dropped from Doing on To do is taken back (asked here), then put in To do. */
-export type TaskIntent = 'take-back' | 'take-back-todo';
+/** ADR-0163 Amendment A: a card dropped on Done or Review (or moved there) asks Mark done or Send to review here. */
+export type TaskIntent = 'take-back' | 'take-back-todo' | 'mark-done' | 'send-to-review';
 
 function TaskDetails({ api, board, task, close, intent, onOpened }: { api: BoardEditApi; board: BoardModel; task: BoardTaskModel & { taskId: string }; close: () => void; intent?: TaskIntent; onOpened: () => void }) {
   const give = useContext(GiveContext);
@@ -214,6 +217,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
   const [confirm, setConfirm] = useState<Confirmation>();
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState('');
+  const [reason, setReason] = useState('');
   const busy = useRef(false);
   const intentLeft = useRef(intent);
   const read = api.read;
@@ -257,12 +261,21 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
   const revision = detail?.claimRevision;
   const canTakeBack = takeBack && task.status === 'claimed' && revision != null && revision.toString() !== '0';
   const ownerId = task.ownerId;
+  // ADR-0163 Amendment A: an open task needs no claim; a claimed one is moved at the claim read, which ends it as Take back does.
+  const finish = api.finish;
+  const canFinish = !!finish && (task.status === 'open' || canTakeBack);
   useEffect(() => {
     const wanted = intentLeft.current;
-    if ((wanted !== 'take-back' && wanted !== 'take-back-todo') || !state) return;
+    if (!wanted || !state) return;
     intentLeft.current = undefined;
-    if (canTakeBack && revision != null) setConfirm({ kind: 'take-back', revision, todo: wanted === 'take-back-todo' && !!edit && !!api.stage });
-  }, [state, canTakeBack, revision, edit, api.stage]);
+    if ((wanted === 'take-back' || wanted === 'take-back-todo') && canTakeBack && revision != null) {
+      setConfirm({ kind: 'take-back', revision, todo: wanted === 'take-back-todo' && !!edit && !!api.stage });
+    }
+    if ((wanted === 'mark-done' || wanted === 'send-to-review') && canFinish) {
+      setReason('');
+      setConfirm({ kind: 'finish', target: wanted === 'mark-done' ? 'done' : 'review', revision: task.status === 'claimed' && revision != null ? revision : 0, status: task.status });
+    }
+  }, [state, canTakeBack, canFinish, revision, edit, api.stage, task.status]);
   const canReassign = canTakeBack && give && ownerId &&
     giveCandidates(give.agents, projectId, give.online).some(({ agent }) => canReplaceOn(give, agent, ownerId));
   const queue = canEdit ? backlog(board.tasks) : [];
@@ -275,7 +288,18 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
 
   if (editing && canEdit && edit) return <TaskEditor board={board} task={editing.task} detail={editing.detail} edit={edit}
     onDone={() => { setEditing(undefined); setRetry(value => value + 1); }} onCancel={() => setEditing(undefined)} />;
-  const claimChanged = confirm?.kind === 'take-back' && !!state && revision?.toString() !== confirm.revision.toString();
+  const claimChanged = (confirm?.kind === 'take-back' && !!state && revision?.toString() !== confirm.revision.toString())
+    || (confirm?.kind === 'finish' && !!state && (task.status !== confirm.status
+      || (confirm.status === 'claimed' && revision?.toString() !== confirm.revision.toString())));
+  const holder = task.owner || ownerId || '';
+  const reasonTooLong = byteLength(reason) > 512;
+  const confirmLine = (c: Confirmation) => {
+    if (c.kind === 'archive') return t('board-task-archive-confirm');
+    if (c.kind === 'take-back') return t(c.todo ? 'board-task-take-back-confirm-todo' : 'board-task-take-back-confirm');
+    const held = c.status === 'claimed';
+    if (c.target === 'done') return held ? t('board-task-mark-done-confirm-held', { agent: visible(holder) }) : t('board-task-mark-done-confirm');
+    return held ? t('board-task-send-to-review-confirm-held', { agent: visible(holder) }) : t('board-task-send-to-review-confirm');
+  };
 
   const nameOf = (id: string) => give?.agents.find(agent => agent.id === id)?.name ?? id;
   return <div className="grid gap-4">
@@ -296,8 +320,14 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
     </>}
     {problem && <p role="alert" className="m-0 text-sm text-danger">{t(problem)}</p>}
     {confirm ? <div className="grid gap-2 rounded-m border border-line bg-surface-1 p-3">
-      <p className="m-0 text-sm">{t(claimChanged ? 'board-task-claim-changed'
-        : confirm.kind === 'archive' ? 'board-task-archive-confirm' : confirm.todo ? 'board-task-take-back-confirm-todo' : 'board-task-take-back-confirm')}</p>
+      <p className="m-0 text-sm">{claimChanged ? t('board-task-claim-changed') : confirmLine(confirm)}</p>
+      {confirm.kind === 'finish' && !claimChanged && <label className="grid min-w-0 gap-1 text-sm font-medium">
+        {t(confirm.target === 'done' ? 'board-task-finish-reason' : 'board-task-review-note')}
+        <textarea rows={2} dir="auto" maxLength={512} value={reason} disabled={pending} aria-invalid={reasonTooLong}
+          className="min-h-11 w-full rounded-s border border-line bg-surface-0 px-2 py-1 text-body"
+          onChange={event => setReason(event.target.value)} />
+        {reasonTooLong && <span role="alert" className="text-caption text-danger">{t('board-task-finish-reason-limit')}</span>}
+      </label>}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={pending} onClick={() => setConfirm(undefined)}>{t('give-cancel')}</Button>
         {confirm.kind === 'archive' && canArchive && edit && <Button size="sm" variant="danger" disabled={pending}
@@ -308,6 +338,10 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
             // The take-back left it open in the Backlog; the drop asked for To do.
             if (confirm.todo && edit) await edit(projectId, { change: { taskId, stage: STAGE_TODO } });
           })}>{t('board-task-take-back')}</Button>}
+        {/* ADR-0163 Amendment A: the person presses it; a held Enter never decides (t-3918). */}
+        {confirm.kind === 'finish' && canFinish && finish && !claimChanged && <Button size="sm" variant="primary" disabled={pending || reasonTooLong}
+          onClick={() => void run(() => finish(projectId, taskId, confirm.target, confirm.revision, reason.trim()), true)}>
+          {t(confirm.target === 'done' ? 'board-task-mark-done' : 'board-task-send-to-review')}</Button>}
       </div>
     </div> : <div className="flex flex-wrap gap-2 empty:hidden">
       {canEdit && detail && <Button size="sm" disabled={pending} onClick={() => { setProblem(''); setEditing({ task, detail }); }}>{t('board-task-edit')}</Button>}
