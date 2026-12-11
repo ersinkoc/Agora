@@ -130,8 +130,8 @@ pub enum SignInReply {
     Token(String),
     /// A wrong, expired or used code, or a wrong or missing password: one answer on purpose.
     Refused,
-    /// Too many wrong tries from here (or from everywhere); try later.
-    TooMany,
+    /// Too many wrong tries from here (or from everywhere); try again in this many milliseconds (t-6158: said as `Retry-After`).
+    TooMany(u64),
     /// All screen-password workers for this client are occupied.
     Busy,
     /// The hub could not do it (its store failed).
@@ -773,6 +773,8 @@ where
         }
         body.truncate(length);
         let json = serde_json::from_slice::<serde_json::Value>(&body).ok();
+        // t-6158: how long a locked-out code sign-in waits, said as `Retry-After` (whole seconds, rounded up).
+        let mut retry_after: Option<u64> = None;
         let (status, out) = if path == "/api/preview/enter" {
             match (sessions, json) {
                 (Some(api), Some(j)) => {
@@ -816,7 +818,10 @@ where
                             (200, serde_json::json!({ "token": t }).to_string())
                         }
                         SignInReply::Refused => (401, String::new()),
-                        SignInReply::TooMany => (429, String::new()),
+                        SignInReply::TooMany(ms) => {
+                            retry_after = Some(ms.div_ceil(1000).max(1));
+                            (429, String::new())
+                        }
                         SignInReply::Busy => (503, String::new()),
                         SignInReply::Failed => (500, String::new()),
                     }
@@ -830,13 +835,15 @@ where
             tokio::time::sleep(FAILURE_DELAY).await;
         }
         // A session token, a preview ticket or a passkey's answer: never stored by a browser or a cache on the way (review of t-576).
-        respond_as(
+        let extra = retry_after.map_or_else(String::new, |s| format!("Retry-After: {s}\r\n"));
+        respond_extra(
             &mut stream,
             status,
             "application/json",
             out.as_bytes(),
             false,
             Page::Private,
+            &extra,
         )
         .await?;
         return Ok(First::Answered);
@@ -1156,6 +1163,19 @@ async fn respond_as<S: AsyncWrite + Unpin>(
     head_only: bool,
     page: Page,
 ) -> io::Result<()> {
+    respond_extra(stream, status, content_type, body, head_only, page, "").await
+}
+
+/// [`respond_as`] with `extra` header lines (each ending in CR LF) after the fixed ones.
+async fn respond_extra<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    head_only: bool,
+    page: Page,
+    extra: &str,
+) -> io::Result<()> {
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
@@ -1184,7 +1204,7 @@ async fn respond_as<S: AsyncWrite + Unpin>(
     let head = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
          X-Content-Type-Options: nosniff\r\nX-Frame-Options: {frame_options}\r\nReferrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: {csp}\r\nCache-Control: {cache}\r\nConnection: close\r\n\r\n",
+         Content-Security-Policy: {csp}\r\nCache-Control: {cache}\r\n{extra}Connection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes()).await?;
@@ -2264,6 +2284,19 @@ mod tests {
             out.starts_with("HTTP/1.1 401") || out.starts_with("HTTP/1.1 429"),
             "{out}"
         );
+        // t-6158: the lockout says how long it lasts, in whole seconds (the first lockout is a minute); a refusal says no wait.
+        let wait = out
+            .lines()
+            .find_map(|l| l.strip_prefix("Retry-After: "))
+            .map(|s| s.trim().parse::<u64>().unwrap());
+        if out.starts_with("HTTP/1.1 429") {
+            assert!(
+                wait.is_some_and(|s| (1..=crate::password::MAX_LOCKOUT_MS / 1000).contains(&s)),
+                "{out}"
+            );
+        } else {
+            assert_eq!(wait, None, "{out}");
+        }
         out.starts_with("HTTP/1.1 429")
     }
 

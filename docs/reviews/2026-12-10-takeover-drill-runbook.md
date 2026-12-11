@@ -72,8 +72,10 @@ clears all four of its fields. So no vote is asked and no hub lease pauses eithe
 1. **Versions.** `agora --version` prints 0.3.65 (or the same newer version) on all four. **Stop** if not: update first.
 2. **[M] An owner key on gmktec.**
    - On blackview: `agora hub login --hub-dir ~/.agora/hub-lan`. It prints an owner sign-in code.
-   - On gmktec: `agora tui --hub blackview.dolphin-economy.ts.net:7444 --ca ~/.agora/link/ca.pem --code CODE`, then quit once it
-     shows the hub. This writes `~/.agora/tui-device.p8` and registers it under the owner.
+   - On gmktec: `agora tui --hub blackview:7444 --ca ~/.agora/link/ca.pem --code CODE`, then quit once it shows the hub. Use a name
+     in the hub's certificate (`blackview`, as the record lists it); the hub has a screen password, which the terminal asks for
+     before it sends the code (t-6158; before that fix every try was refused as a wrong password and the address was locked out).
+     This writes `~/.agora/tui-device.p8` and registers it under the owner.
    - **Check** on blackview: `agora hub devices --hub-dir ~/.agora/hub-lan` lists "Terminal on gmktec-ubuntu · FP · … · owner". Note
      FP and the device id (`tui-…`).
 3. **[M] Every machine trusts that key.** On each of the four, in the home its node uses (mac's and WHITE's from section 0):

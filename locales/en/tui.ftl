@@ -3,6 +3,15 @@ tui-connecting = Connecting to { $hub }…
 tui-lost = The connection to { $hub } was lost. Trying again…
 tui-signin-failed-local = Could not sign in to Agora on this machine. Run `agora` again; `agora status` shows whether it is running and where its log is.
 tui-signin-failed = Your Agora did not accept the code. Make a new one with "agora hub login".
+# t-6158: a code sign-in from another machine to an Agora with a screen password.
+tui-password-prompt = Screen password for { $hub } (not shown as you type):
+tui-password-needs-terminal = This Agora asks for its screen password, and it can only be typed in a terminal. Run the command again in one; nothing was sent.
+tui-signin-failed-password = Your Agora did not accept the code or the screen password. The code may be wrong, expired or already used ("agora hub login" makes a new one), or the password may be wrong.
+tui-signin-too-many = Too many wrong tries from this machine. Try again in { $minutes ->
+        [one] 1 minute
+       *[other] { $minutes } minutes
+    }, with a new code from "agora hub login".
+tui-signin-too-many-unsaid = Too many wrong tries from this machine. Wait at least a minute (each further wrong try makes the wait longer, up to an hour), then try again with a new code.
 tui-need-hub = Tell me where your Agora is: run this on the machine it runs on, or pass --hub HOST:PORT --ca FILE --code CODE.
 tui-quit-hint = Ctrl-C to quit
 tui-header = Agora · { $online } of { $total } machines online · { $agents } agents running

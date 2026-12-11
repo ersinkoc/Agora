@@ -375,7 +375,10 @@ Screen password (ADR-0067, `agora-hub::password`; additive JSON on the same HTTP
 `{"passwordRequired": bool, "passwordSet": bool}` (required only when one is set and the TCP peer is not loopback). `POST /api/session`
 also takes `"password"`; without the right one from a non-loopback peer it is 401 like a bad code (the code is not spent). Wrong codes,
 passwords and passkeys are limited per address (5 tries, then 1 minute doubling to 1 hour; loopback at most 1 minute) and codes and
-passwords also hub-wide (50), 429 while locked out; every 401/429 is answered after 250 ms. `DELETE /api/session` with a bearer ends that
+passwords also hub-wide (50), 429 while locked out; every 401/429 is answered after 250 ms. A 429 to `POST /api/session` carries
+`Retry-After: <seconds>`, the time left of the lockout rounded up (t-6158). The terminal client does as the window: with `--code` from
+another machine it reads `passwordRequired` first, and when it is true it asks for the password (echo off, from a terminal only;
+without one nothing is sent) and sends it with the code. `DELETE /api/session` with a bearer ends that
 session ("Lock"). `POST /api/password` (`{"password", "current"?}`, owner session; `current` needed when one is set) sets it and ends
 every other session (400 `{"code":"password.too_short"|"password.too_long"}`, 401 wrong current, 403 not the owner).
 From a non-loopback peer with a password set, `POST /api/passkey/register-begin` and `register-finish` also need `"password"` (401

@@ -127,34 +127,103 @@ async fn tls(hub: &Hub) -> Result<TlsStream<TcpStream>, ClientError> {
 
 /// Trades a one-time sign-in code (`agora hub login`) for a session token.
 pub fn sign_in(hub: &Hub, code: &str) -> Result<String, ClientError> {
+    sign_in_with(hub, code, None).map_err(SignInError::client)
+}
+
+/// Why a code sign-in was not answered with a token (t-6158).
+#[derive(Debug, PartialEq, Eq)]
+pub enum SignInError {
+    /// The hub could not be reached or spoke something else.
+    Unreachable,
+    /// The code, or the screen password when one was sent, was not accepted; the hub never says which (ADR-0067).
+    Refused,
+    /// Too many wrong tries from this address: the hub's `Retry-After`, in seconds, when it said one.
+    TooMany { wait_s: Option<u64> },
+}
+
+impl SignInError {
+    /// As a [`ClientError`], dropping the wait.
+    pub fn client(self) -> ClientError {
+        match self {
+            Self::Unreachable => ClientError::Unreachable,
+            Self::Refused => ClientError::Refused,
+            Self::TooMany { .. } => ClientError::TooMany,
+        }
+    }
+}
+
+/// t-6158: whether the hub asks this client for its screen password at a code sign-in (`GET /api/session`'s `passwordRequired`;
+/// never on the hub's own machine, ADR-0067).
+pub fn password_required(hub: &Hub) -> Result<bool, ClientError> {
+    let (status, body) = http(hub, "GET", None)?;
+    if status != "200" {
+        return Err(ClientError::Unreachable);
+    }
+    serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|v| {
+            v.get("passwordRequired")
+                .and_then(serde_json::Value::as_bool)
+        })
+        .ok_or(ClientError::Unreachable)
+}
+
+/// [`sign_in`] with the hub's screen password when it asks for one (t-6158). The password goes only into this one request's body.
+pub fn sign_in_with(hub: &Hub, code: &str, password: Option<&str>) -> Result<String, SignInError> {
+    let mut body = serde_json::json!({ "code": code });
+    if let Some(p) = password {
+        body["password"] = serde_json::Value::from(p);
+    }
+    let (status, text) =
+        http(hub, "POST", Some(&body.to_string())).map_err(|_| SignInError::Unreachable)?;
+    match status.as_str() {
+        "200" => serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| v.get("token").and_then(|t| t.as_str()).map(str::to_string))
+            .ok_or(SignInError::Unreachable),
+        "401" => Err(SignInError::Refused),
+        "429" => Err(SignInError::TooMany {
+            wait_s: retry_after(&text),
+        }),
+        _ => Err(SignInError::Unreachable),
+    }
+}
+
+/// One request to `/api/session` on a connection of its own: the status and, for a 429, the head (where `Retry-After` is), else the
+/// body.
+fn http(hub: &Hub, method: &str, body: Option<&str>) -> Result<(String, String), ClientError> {
     run_on(runtime()?, async {
         let mut s = tls(hub).await?;
-        let body = serde_json::json!({ "code": code }).to_string();
         let host = hub.addr.clone();
-        let req = format!(
-            "POST /api/session HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
+        let req = match body {
+            Some(body) => format!(
+                "{method} /api/session HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+            None => format!("{method} /api/session HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"),
+        };
         s.write_all(req.as_bytes()).await.map_err(|_| ClientError::Unreachable)?;
         let mut raw = Vec::new();
         // The hub closes after answering; a missing close_notify after the answer is not an error here.
         let _ = tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut raw)).await;
         let text = String::from_utf8_lossy(&raw);
-        let status = text.split_whitespace().nth(1).unwrap_or("");
-        match status {
-            "200" => {
-                let json = text.split_once("\r\n\r\n").map_or("", |(_, b)| b);
-                serde_json::from_str::<serde_json::Value>(json)
-                    .ok()
-                    .and_then(|v| v.get("token").and_then(|t| t.as_str()).map(str::to_string))
-                    .ok_or(ClientError::Unreachable)
-            }
-            "401" => Err(ClientError::Refused),
-            "429" => Err(ClientError::TooMany),
-            _ => Err(ClientError::Unreachable),
-        }
+        let status = text.split_whitespace().nth(1).unwrap_or("").to_string();
+        let (head, rest) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let out = if status == "429" { head } else { rest };
+        Ok((status, out.to_string()))
     })
-    .map(|(_, token)| token)
+    .map(|(_, answer)| answer)
+}
+
+/// The `Retry-After` seconds in a response head, when it has a plain number there.
+fn retry_after(head: &str) -> Option<u64> {
+    head.lines().find_map(|l| {
+        let (name, value) = l.split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case("retry-after")
+            .then(|| value.trim().parse().ok())
+            .flatten()
+    })
 }
 
 /// ADR-0139: the terminal client pays for relayed frames with credits as it reads them. A credit goes out once this many bytes are
@@ -4361,5 +4430,23 @@ mod repaint_tests {
         ));
         assert!(!machine_repaints_in_band(&with(None), "laptop/a1"));
         assert!(!machine_repaints_in_band(&with(Some(&[word])), "server/a1"));
+    }
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+
+    /// t-6158: the wait a locked-out sign-in is told, read from the response head in any case.
+    #[test]
+    fn retry_after_is_read_from_the_head() {
+        let head = "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nRetry-After: 61\r\nConnection: close";
+        assert_eq!(retry_after(head), Some(61));
+        assert_eq!(retry_after("HTTP/1.1 429 x\r\nretry-after:  5 "), Some(5));
+        assert_eq!(retry_after("HTTP/1.1 429 x\r\nContent-Length: 0"), None);
+        assert_eq!(
+            retry_after("HTTP/1.1 429 x\r\nRetry-After: Wed, 21 Oct 2026"),
+            None
+        );
     }
 }

@@ -5,6 +5,16 @@ tui-lost = { $hub } ile bağlantı koptu. Yeniden deneniyor…
 tui-signin-failed-local = Bu makinedeki Agora'da oturum açılamadı. `agora` komutunu yeniden çalıştırın; `agora status` çalışıp çalışmadığını ve günlüğünün yerini gösterir.
 # t-935: changed with the English text; needs a native read.
 tui-signin-failed = Agora'nız kodu kabul etmedi. "agora hub login" ile yeni bir kod alın.
+# t-6158: needs a native read.
+tui-password-prompt = { $hub } için ekran parolası (yazarken gösterilmez):
+# t-6158: needs a native read.
+tui-password-needs-terminal = Bu Agora ekran parolasını soruyor ve parola yalnızca bir terminalde yazılabilir. Komutu bir terminalde yeniden çalıştırın; hiçbir şey gönderilmedi.
+# t-6158: needs a native read.
+tui-signin-failed-password = Agora'nız kodu ya da ekran parolasını kabul etmedi. Kod yanlış, süresi dolmuş ya da kullanılmış olabilir ("agora hub login" yenisini verir) veya parola yanlış olabilir.
+# t-6158: needs a native read.
+tui-signin-too-many = Bu makineden çok fazla yanlış deneme oldu. { $minutes } dakika sonra "agora hub login" ile alacağınız yeni bir kodla yeniden deneyin.
+# t-6158: needs a native read.
+tui-signin-too-many-unsaid = Bu makineden çok fazla yanlış deneme oldu. En az bir dakika bekleyin (her yeni yanlış deneme bekleme süresini bir saate kadar uzatır), sonra yeni bir kodla yeniden deneyin.
 # t-935: changed with the English text; needs a native read.
 tui-need-hub = Agora'nızın nerede olduğunu belirtin: bu komutu onun çalıştığı makinede çalıştırın ya da --hub ADRES:PORT --ca DOSYA --code KOD verin.
 tui-quit-hint = Çıkmak için Ctrl-C

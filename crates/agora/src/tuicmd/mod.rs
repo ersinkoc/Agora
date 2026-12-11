@@ -16,7 +16,10 @@ use agora_tui::app::{
     Action, App, Area, Ctx, Event as AppEvent, Row, Screen as AppScreen, ALLOW_ALWAYS, LAST_REPLY,
     START_HELPER,
 };
-use agora_tui::client::{sign_in, Answer, ChatEvent, ClientError, Hub, Session, TermEvent, Update};
+use agora_tui::client::{
+    password_required, sign_in_with, Answer, ChatEvent, ClientError, Hub, Session, SignInError,
+    TermEvent, Update,
+};
 use agora_tui::device::Device;
 use agora_tui::input::Parser;
 use agora_tui::pane::ColorMode;
@@ -348,6 +351,30 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
     let hub_arg = [("hub", Arg::Str(addr))];
+    // t-6158: a code sign-in from another machine gives the hub's screen password when the hub asks for one (ADR-0067), read here with
+    // echo off before the console takes the terminal. Without a terminal nothing is sent, so no try is spent. The password is kept only
+    // until the one sign-in that uses it reaches the hub.
+    let mut password: Option<String> = None;
+    if !local && o.code.is_some() && matches!(password_required(&hub), Ok(true)) {
+        if !std::io::stdin().is_terminal() {
+            say.err(key!("tui-password-needs-terminal"), &[]);
+            return ExitCode::from(2);
+        }
+        match agora_platform::read_secret_line_with_prompt(
+            &say.text(key!("tui-password-prompt"), &hub_arg),
+        ) {
+            Ok(p) => password = Some(p),
+            // Ctrl-C: the terminal is already back to normal; stop as an interrupted program does.
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => return ExitCode::from(130),
+            Err(_) => {
+                say.err(key!("tui-password-needs-terminal"), &[]);
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let password_sent = password.is_some();
+    // Why the last code sign-in was refused, for the words said when it ends the client.
+    let mut refused: Option<SignInError> = None;
 
     // Keys come from the terminal in raw mode (only when there is one); a thread hands them over so the loop never blocks on them.
     let raw = std::io::stdin()
@@ -478,11 +505,20 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                         (_, true) => new_login_code(&dir).map_err(|_| ClientError::Refused)?,
                         _ => return Err(ClientError::Refused),
                     };
-                    let signed = sign_in(&hub, &code);
-                    if !matches!(signed, Err(ClientError::Unreachable)) {
+                    let signed = sign_in_with(&hub, &code, password.as_deref());
+                    if !matches!(signed, Err(SignInError::Unreachable)) {
                         code_used = true;
+                        password = None;
                     }
-                    signed?
+                    signed.map_err(|e| {
+                        let client = match e {
+                            SignInError::Unreachable => ClientError::Unreachable,
+                            SignInError::Refused => ClientError::Refused,
+                            SignInError::TooMany { .. } => ClientError::TooMany,
+                        };
+                        refused = Some(e);
+                        client
+                    })?
                 }
             };
             let mut s = Session::connect(&hub, &t)?;
@@ -502,7 +538,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     let message = if local {
                         say.text(key!("tui-signin-failed-local"), &[])
                     } else {
-                        say.text(key!("tui-signin-failed"), &[])
+                        signin_refused_text(say, refused.take(), password_sent)
                     };
                     // The message is for the screen the person came from: the console's screen is left first (it would not be seen
                     // on the alternate screen), and a line ends with CR LF while the keyboard is still in raw mode.
@@ -1344,3 +1380,22 @@ fn terminal_gone() -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// t-6158: what a refused code sign-in from another machine says. The hub never says whether the code or the screen password was
+/// wrong (ADR-0067), so with a password sent both are named; a lockout says how long it lasts when the hub said so.
+fn signin_refused_text(say: &Say, why: Option<SignInError>, password_sent: bool) -> String {
+    match why {
+        Some(SignInError::TooMany { wait_s: Some(s) }) => say.text(
+            key!("tui-signin-too-many"),
+            &[(
+                "minutes",
+                Arg::Num(i64::try_from(s.div_ceil(60).max(1)).unwrap_or(i64::MAX)),
+            )],
+        ),
+        Some(SignInError::TooMany { wait_s: None }) => {
+            say.text(key!("tui-signin-too-many-unsaid"), &[])
+        }
+        _ if password_sent => say.text(key!("tui-signin-failed-password"), &[]),
+        _ => say.text(key!("tui-signin-failed"), &[]),
+    }
+}

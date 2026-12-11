@@ -840,9 +840,9 @@ impl HubSessions {
         let Ok(check) = self.remote_password_work(client) else {
             return SignInReply::Busy;
         };
-        if self.guard.attempt(client, Scope::All, now).is_err() {
+        if let Err(wait_ms) = self.guard.attempt(client, Scope::All, now) {
             self.audit_failure("sign_in", "code", client, now, LOCKED_OUT);
-            return SignInReply::TooMany;
+            return SignInReply::TooMany(wait_ms);
         }
         // The password is checked before the code, and whenever one is asked for, so the time taken says nothing about the code.
         if let Some((stored, slot)) = check {
@@ -1763,7 +1763,7 @@ mod tests {
             // Locked: even the right password and code are refused, as "too many".
             assert!(matches!(
                 sign_in(&api, &c, Some(PW), &away(9)).await,
-                SignInReply::TooMany
+                SignInReply::TooMany(ms) if ms > 0 && ms <= crate::password::FIRST_LOCKOUT_MS
             ));
             assert!(
                 token(sign_in(&api, &c, Some(PW), &away(10)).await).is_some(),
