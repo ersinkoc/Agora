@@ -254,15 +254,20 @@ Reduced motion and "Pause motion" stop all of it, and the scene then draws only 
 - Agent count costs nothing in the scene past the desk limit: one-10 and one-100 draw the same.
 - Machine count is what costs: about **23 draw calls and 50k triangles per building**, with no batching across buildings. The
   12-machine campus is the heaviest view in the Office, about 10× a single building.
-- The shadow pass is counted in these numbers when it runs. Whether it ran in each capture (animating vs. paused) is checked in the
-  perf window.
+- The shadow pass is counted in these numbers when it runs, and these captures were animating, so it ran in each. Paused, the
+  same views draw about 40% fewer calls (table below).
 
-### P1 — The cat keeps the Office drawing 30 times a second, with its shadows, forever (new, medium; numbers pending)
+### P1 — The Office keeps drawing about 22 times a second, with its shadows, forever (new, medium; measured)
 
 `scene.ts:1029–1042`: while motion is allowed, the loop draws at 30 fps whenever **any** figure, flight **or the cat** exists. Each of
 those draws sets `shadowMap.needsUpdate = true`, re-rendering the sun's 1024² PCF-soft shadow map (512² under 700 px). The campus
 always has the courtyard cat. So a campus with one idle agent, or none, draws at 30 fps with shadows for as long as the Office is on
 screen. The page being hidden or the Office scrolled away does stop it (`visibilitychange`, `IntersectionObserver`).
+
+**Measured** (blackview's own GPU, see "Measured in the perf window" below): animating, every view draws 22 renders a second, and
+every one of them renders the shadow map: 1, 8 and 100 agents, a floor, 5 machines and 12. Paused, the same campus draws nothing.
+The loop goes on for **any figure**, not only the cat: an idle agent at its desk keeps it going as much as the cat does. So M1 alone
+(the cat sleeps) stops the loop only on a campus with no agents. Step 5 has to stop it when nothing moves, figures included.
 
 **Fix, in order of cost.**
 1. M1: the cat sleeps when nothing happens, so the loop stops.
@@ -270,8 +275,8 @@ screen. The page being hidden or the Office scrolled away does stop it (`visibil
    doesn't need a new shadow map every frame; the contact shadows already follow figures.
 3. With only small idle motion (typing, sway, the halo), draw at 15 fps, and keep 30 for walking and flights.
 
-**Cost.** About 45 min each. They need the perf window's frames-per-second and frame time with the cat alone, then with 8 typing
-figures, before and after.
+**Cost.** About 45 min each. Their before numbers are below. The after numbers are renders and shadow passes per second with the
+same fixture: the goal is 0 on a campus where nothing happens, and fewer shadow passes than renders where figures only type.
 
 ### P2 — The 12-machine campus has no level of detail (new, medium; numbers pending)
 
@@ -286,17 +291,50 @@ instanced dot per agent. Desks, screens and plants are skipped. A target: under 
 
 - **Phone:** the same scene at `setPixelRatio(min(devicePixelRatio, 1.5))` with a 512² shadow map. P1 and P2 matter most there.
   Pending: a real phone or mac Safari frame time at 5 and 12 machines.
-- **Hidden:** the loop stops (code). To be measured in the perf window: rAF callbacks per 10 s with the tab hidden, the Office
-  scrolled away, paused, reduced motion, and animating.
+- **Hidden:** the loop stops, measured: 0 renders and 0 rAF with the tab hidden, the Office off screen, paused, under reduced
+  motion and with the Office left (table below).
+
+### Measured in the perf window (2026-12-12)
+
+**How.** On 6b5084ed0 with the throwaway fleet fixture, in the Vite dev window. Headless Chromium drew through ANGLE on blackview's
+own GPU (AMD Radeon, Renoir: `--use-angle=gl-egl --ignore-gpu-blocklist`). The default SwiftShader drew only 3 frames a second,
+which says nothing about the loop. The window was 1440 × 900, dark, and each window measured 10 s:
+- **renders:** `renderer.render` calls;
+- **shadow passes:** renders with the shadow map due;
+- **rAF:** every animation-frame callback of the page;
+- **render time:** the CPU time of `renderer.render`.
+Load average was 8 to 10 from two cargo gates, so times are an upper bound; the counts don't depend on load.
+
+| View | Renders/s | Shadow passes/s | rAF/s | Draw calls (paused) | Triangles (paused) | Render p50 / p95 / max |
+| --- | --- | --- | --- | --- | --- | --- |
+| Campus, 1 machine, 1 agent | 22.2 | 22.2 | 60 | 25 (16) | 85k (44k) | 0.6 / 1.1 / 2.0 ms |
+| Campus, 1 machine, 8 agents | 22.2 | 22.2 | 60 | 31 (20) | 88k (45k) | 0.6 / 0.8 / 0.9 ms |
+| Campus, 1 machine, 100 agents | 22.3 | 22.3 | 60 | 33 (21) | 88k (45k) | 0.5 / 0.7 / 0.9 ms |
+| Floor, 8 agents | 22.5 | 22.5 | 60 | 49 | 77k | 0.5 / 0.8 / 0.9 ms |
+| Floor, 100 agents (9 desks) | 21.6 | 21.6 | 53 | 54 | 83k | 0.7 / 0.9 / 1.1 ms |
+| Campus, 5 machines | 22.6 | 22.6 | 60 | 119 (75) | 303k (155k) | 1.1 / 1.6 / 2.8 ms |
+| Campus, 12 machines | 19.8 | 19.8 | **41** | 281 (174) | 633k (324k) | 3.2 / **6.5** / 9.4 ms |
+
+In each scenario, the cases that should draw nothing drew nothing: 0 renders and 0 rAF a second, paused, under reduced motion, with
+the tab hidden, with the Office moved off screen, and with the Office left for Home (its canvas is gone).
+
+**Reading.**
+- The loop draws about 22 times a second, not 30. The 30 fps gate (`now − lastFrame ≥ 33.3 ms`) on a 60 Hz rAF often waits a
+  third frame.
+- **The shadow pass is about 40% of the draw calls and half the triangles of every render.** The paused render skips it: 174
+  against 281 calls at 12 machines. Step 6 (shadows only on real movement) is the cheapest large win.
+- At 12 machines the page's own rAF falls from 60 to 41 a second, so the window's other work loses frames while the Office is on
+  screen. Step 8 (campus level of detail) is what brings the 281 calls down.
+- Agent count still costs nothing past the desk limit.
 
 ### Pending numbers (marked in the plan)
 
 | Measurement | Where | Status |
 | --- | --- | --- |
-| rAF callbacks per 10 s: animating, paused, reduced, Office off screen, tab hidden; at 1, 8 and 12 machines | blackview perf window, after "TAGGED v0.3.68" | pending |
-| `scripts/perf-office.mjs` 8 and 100 flip agents, campus and floor (`AGORA_PERF_FLOOR`), p95 and long tasks | same window | pending |
-| Same on a real GPU | mac (agent-75), WHITE (agent-127) | asked, pending |
-| Frame time of the 12-machine campus | blackview window via the fixture. perf-office runs one real machine, so a real-GPU 12-machine number needs the fixture there too | pending |
+| Renders, shadow passes and rAF per 10 s: animating, paused, reduced, Office off screen, tab hidden, Office left; at 1 machine with 1, 8 and 100 agents, and at 5 and 12 machines | blackview perf window, real GPU | **done**: table above |
+| Same counts before and after steps 5, 6 and 8 | blackview, the same fixture and script | with each step |
+| Same on a real GPU elsewhere | mac (agent-75), WHITE (agent-127) | asked, pending |
+| Frame time on a phone at 5 and 12 machines | a real phone or mac Safari | pending |
 
 ## 7. Plan, ranked (each step one push, under 1 h)
 
@@ -306,7 +344,7 @@ instanced dot per agent. Desks, screens and plants are skipped. A target: under 
 | 2 | Say what is left out, with a way there: "8 more machines · Show in Places", "+6 floors", no hint in a close-up | O2, O6 | `Office.tsx:521`, `web.ftl` en/tr | no |
 | 3 | "+N" counts the whole floor ("+5 · 21 more in Places") | O4 | `Office.tsx:299`, `scene.ts` placeLabels | no |
 | 4 | Phone campus with five or more machines: full tags for needs-you and the busiest two, state dots for the rest, "+N machines" | O3 | `Office.tsx`, `scene.ts` placeLabels, `office.css` | no (phone-frame e2e, both themes) |
-| 5 | The cat sleeps when nothing happens and goes to the agent who needs you; the loop stops when it sleeps | M1, P1 (1) | `cat.ts`, `scene.ts` tick | yes: frames per 10 s before and after |
+| 5 | The loop stops when nothing moves (idle figures hold still, the cat sleeps) and the cat goes to the agent who needs you | M1, P1 (1) | `cat.ts`, `scene.ts` tick | yes: frames per 10 s before and after |
 | 6 | Shadows re-render only on real movement | P1 (2) | `scene.ts` tick, figures | yes |
 | 7 | Camera eases between poses, damping on | N1 | `scene.ts` reset | no |
 | 8 | Campus level of detail past four buildings | P2 | `scene.ts`, `campus.ts` | yes: sets the threshold |
