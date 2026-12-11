@@ -382,7 +382,11 @@ pub fn skill_header_ok(skill: &v1::SkillDef) -> bool {
         }
         keyed = true;
         match line.split_once(':') {
-            Some((key, _)) if key == "name" || key == "description" => {}
+            // YAML needs a space after a mapping key's colon: `description:b` is not a key. A colon at
+            // the end is an empty value, which is still only the allowed key (t-5148).
+            Some((key, value))
+                if (key == "name" || key == "description")
+                    && (value.is_empty() || value.starts_with(' ')) => {}
             _ => return false,
         }
     }
@@ -3765,6 +3769,7 @@ mod tests {
         };
         for ok in [
             "---\nname: r\ndescription: x\n---\nbody",
+            "---\nname: r\ndescription:\n---\nbody",
             "---\r\nname: r\r\ndescription: >\r\n  folded\r\n# note\r\n\r\n---\r\n",
             "---\nname: r\n  # indented note\u{a0}too\ndescription: x\n---\n",
         ] {
@@ -3779,6 +3784,10 @@ mod tests {
             "---\n? allowed-tools\n---\n",
             "---\nname: r\n",
             "---\nnamex: r\n---\n",
+            // t-5148: a colon without a following space is not a YAML mapping key.
+            "---\nname: r\ndescription:b\n---\n",
+            "---\nname:b\ndescription: x\n---\n",
+            "---\nname: r\ndescription:\tx\n---\n",
             "---\n allowed-tools: Bash\n name: x\n description: y\n---\n",
             "---\n# note\n  allowed-tools: Bash\nname: x\n---\n",
             "---\n---\n",

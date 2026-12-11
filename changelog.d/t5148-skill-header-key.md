@@ -1,0 +1,1 @@
+- A shared skill whose `SKILL.md` header has a colon without the space that makes `name` or `description` a YAML key is not given to agents, so a malformed header cannot be read as permission to ask for more (t-5148).
