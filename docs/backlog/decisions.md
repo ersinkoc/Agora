@@ -19,7 +19,14 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-Nothing waits for an answer today.
+23. **ADR-0048 Amendment H: the hub's page may ask the desktop app for its own version and release page** (t-5509, Proposed
+    2026-12-11, agent-227). ADR-0019 Amendment C's C4 (accepted) has the desktop app say that a newer desktop app is out, with a link to
+    that release, but the page that would say it is the hub's page, and it cannot read the app's version. Every new command for that
+    remote page has been its own amendment (A notify, B open in the browser, C zoom). Proposed: a fourth command, `app_release`. It
+    takes nothing, answers the app's version and the release-list page (a constant in the shell), and opens nothing. Settings › About
+    gains a "Desktop app" row, which adds "{version} is out" with a link when a newer release is known (owner of the whole hub). No
+    schema. Blocks: C4. Alternative: a read-only global from an initialization script, which reaches every frame outside the grant.
+    Recommendation: accept the command.
 
 ## Decided, waiting on the build
 

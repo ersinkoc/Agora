@@ -393,3 +393,34 @@ Amendments A to E say. When a tunnel opens, the shell grants them at run time fo
 `http://127.0.0.1:{port}/{index.html}?` (`nav::page_pattern`, `hub_page_grant`), and the window grants of Amendments D and E use the same
 pattern. This narrows how the grant is made, not what it grants: a plugin's frame page from the same origin is not granted
 ([the round's record](../reviews/2026-12-09-evidence-audit-desktop-surface.md), F1804).
+
+## Amendment H (Proposed 2026-12-11, t-5509): the hub's page may ask the app for its own version and release page
+
+Status of this amendment: **Proposed** (agent-227 for t-5509's C4, ADR-0019 Amendment C, accepted 2026-12-09; agent-224 asked for it
+to go to the maintainer). Nothing in it is built before the maintainer's answer.
+
+**Why.** C4 has the desktop app say that a newer desktop app is out, with a link to that release. The page that would say it is the hub's
+page. That page knows the hub's version and the releases the hub knows of (`ReleaseList`), but not the app's own version, so it cannot
+compare the two. The app's version is in its About box only.
+
+**Decision.** A fourth command for the hub's page, `app_release`, granted beside the other three (`HUB_PAGE_COMMANDS`, at run time
+for the tunnel's page only):
+- It takes nothing. It answers the app's own version (its package version, as About shows it) and the page where releases are listed,
+  `https://github.com/<owner>/<repo>/releases`, a constant in the shell. The page links to `<that page>/tag/v<version>` for the
+  release it names.
+- It opens nothing and reads no file. The link opens in the person's browser as any web link from the page does (`nav`: `Nav::Open`).
+- The shell's own screen does not get it.
+- An app built before this one refuses the command. Its page then shows no desktop line, as before.
+
+The window shows it in Settings › About. A "Desktop app" row gives the app's version. When the newest release the window knows of is
+newer than the app (the hub's own version, or one the hub knows of or keeps; a preview only to an app that runs one), the row adds
+"{version} is out" with a link to its release page. Only the owner of the whole hub sees `ReleaseList` (Amendment C), so for anyone else
+the row shows the version alone. There is no toast, and no download (C4's verified in-app download stays a later step under its own
+review).
+
+**What it costs.** A remote page can read two constants from the shell. A compromised hub (T55 already gives it the page) learns the
+app's version, which it could also guess from its behaviour. It cannot use the command to reach anything else.
+
+**Alternative considered.** An initialization script could set a read-only global (`window.<name> = { version, page }`) with no command
+at all. That gives every page and frame the window loads the same two constants, outside the grant that limits the other commands to the
+tunnel's page, and its test is weaker. The command is recommended.
