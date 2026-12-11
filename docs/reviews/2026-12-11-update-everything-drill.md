@@ -8,8 +8,8 @@ the fix below: every machine starts on 0.3.67, and 0.3.69 is the same tree stamp
 hub runs it without `--web`. No release was cut and nothing of this machine's own Agora was touched: every file lived under a
 temporary folder in `~/.cache` (`TMPDIR`), removed at the end, with no process left.
 
-**Result: green, 19 of 19 checks, after one fix to C3b that the drill found.** Windows and macOS: not run yet. WHITE matters for
-`replace_executable` over a running hub's program.
+**Result: green, 19 of 19 checks, after one fix to C3b that the drill found.** macOS: green, 19 of 19 (see [macOS](#macos)).
+Windows: not run yet. WHITE matters for `replace_executable` over a running hub's program.
 
 ## What it does (`scripts/e2e-update-everything.mjs`)
 
@@ -65,3 +65,24 @@ temporary folder in `~/.cache` (`TMPDIR`), removed at the end, with no process l
 
 Runs: two before the fix, both stopping at (b)'s wait for the hub's machine (the refusal above); one stopped at setup (load); one
 after the fix, green.
+
+## macOS
+
+Date: 2026-12-11. Machine: the Mac, macOS 27.2.1 (26B131), arm64, Google Chrome 158. Debug builds of `main` at 4cb224634, by
+`scripts/e2e-node-update-build.sh` (0.3.67, and 0.3.69 stamped and stripped). Both builds' web also carried the then-unpushed t-6175
+flow editor (web assets only, nothing the drill uses).
+
+**Result: green, 19 of 19 checks, on the first run.** Every check in the table above passed as on Linux. The stripped 0.3.69 still
+runs and still verifies (`codesign -v`). The run's screenshots show the same window as on Linux: at the end of (c), the other machine
+"0.3.67 → 0.3.69", "Its 1 agent keeps running.", "The machine runs 0.3.69 now.".
+
+This Mac's own Agora runs as a login service (`~/Library/LaunchAgents/agora-node.plist`), so the drill was kept off launchd:
+
+- The macOS login-service seam of debug builds (t-6052) was set: `AGORA_LAUNCH_AGENTS` to an empty scratch folder, and
+  `AGORA_LAUNCHCTL` to the fake the standby tests use (it logs each call, knows no job, and refuses every change).
+- The whole drill ran under `sandbox-exec`, which denied writes to `~/Library/LaunchAgents`, `~/.agora-lan` and `~/.agora`, and
+  denied running `/bin/launchctl`. `TMPDIR` was a short folder in the home (Unix socket paths).
+- Before and after, `~/Library/LaunchAgents` listed the same files and `launchctl list` the same Agora labels. The fake `launchctl`
+  was never called, and its LaunchAgents folder stayed empty: the front door (`agora --ui none`) and both supervisors reach no login
+  service. No process of the drill was left, and its temporary folder was removed.
+
