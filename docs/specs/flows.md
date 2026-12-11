@@ -87,9 +87,19 @@ owner's own devices it trusts and has not limited to projects (`approval.signatu
 
 ## How a node runs a check
 
-Build step 4 (t-6004). S4a, built: how the check runs once the node took the request (`crates/agora-node/src/flow_checks.rs`); nothing
-sends one yet. S4b: the request itself (the machine's `flow` policy, the owner's statement the node keeps, the step read from the
-signed TOML, the task's holder and checkout, a `run_id` once, one check per agent).
+Build step 4 (t-6004), in `crates/agora-node/src/flow_checks.rs`. S4a, built: how the check runs once the node took the request. S4b:
+the request itself (`FlowChecks`, built; nothing sends one yet), then its wiring to the node's broker, the control command and the
+`flow.check.v1` offer.
+
+- **Taking the request.** In this order, each refusal at once and before anything runs: the machine's `flow` policy is
+  `give_and_check` (`flow.policy_off` `policy`); a `run_id` of 16 bytes, a `flow_sha256` of 32 and a statement
+  (`protocol.invalid_message`); a flow in force for the project on this machine (`flow.not_enabled`) that is exactly the statement the
+  request carries (`flow.stale_version`); not past its end by this machine's clock (`flow.check_refused` `expired`); its `flow` hashing
+  to its version and the owner's device still trusted for it, with no issue window since the node kept it while fresh (`signature`); a
+  `check` step `step_id` in its TOML (`step`); `agent_id` a running agent of the project here holding `task_id` (`checkout`); no check of
+  that agent running (`busy`); fewer of the project's checks in the last hour than the statement's `checks_per_hour` (20 when unset,
+  120 at most) by this machine's own count (`flow.budget_spent` `limit` `checks`); and the `run_id` not taken before (`replayed`),
+  spent only when all the rest passed. A refused request starts nothing and counts for nothing.
 
 - **Where.** `dir` below the task holder's checkout, with every link resolved, and still inside the checkout: a folder outside it, one
   reached through a link that leads out, or one that is not there is refused (`flow.check_refused` `reason` `checkout`).

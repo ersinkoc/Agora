@@ -11,11 +11,14 @@
 //! - All output is read (a full pipe never stops the check), and the last [`KEPT_OUTPUT`] bytes are kept: the declared metric is
 //!   read from them, and their last [`MAX_TAIL`] bytes, with the node's known secret values replaced first, are the untrusted tail.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use agora_protocol::{v1, Error, ErrorCode};
 
 /// How much of a check's output is kept (ADR-0169 decision 4: output capped at 64 KiB). Older output is dropped as more comes.
 pub const KEPT_OUTPUT: usize = 64 * 1024;
@@ -323,6 +326,257 @@ pub fn run(
         exit_status,
         tail: tail(output, redact),
     })
+}
+
+/// Where the task's holder runs a check (S4b): its checkout and, when it runs confined, its confinement.
+pub struct Holder {
+    pub checkout: PathBuf,
+    pub sandbox: Option<agora_platform::Sandbox>,
+}
+
+/// The flow in force for a project: (team version, the owner's statement).
+pub type InForce = Box<dyn Fn(&str) -> Option<(u64, v1::FlowStatement)> + Send + Sync>;
+/// Whether the owner's device still vouches for a kept statement at a time.
+pub type Vouched = Box<dyn Fn(&v1::FlowStatement, u64) -> Result<(), Error> + Send + Sync>;
+/// The task's holder: (agent, project, task).
+pub type HolderOf = Box<dyn Fn(&str, &str, &str) -> Option<Holder> + Send + Sync>;
+/// Spends a run id until a time.
+pub type Spend = Box<dyn Fn(&[u8], u64) -> bool + Send + Sync>;
+
+/// What [`FlowChecks`] reads, each when a request comes (so a policy edited or a flow stopped since is seen at once). Given by the
+/// node when it starts the service; none of them waits on the hub.
+pub struct Sources {
+    /// This machine's `flow` policy word: `off`, `give` or `give_and_check`.
+    pub policy: Box<dyn Fn() -> &'static str + Send + Sync>,
+    /// The flow in force on this node for a project: the team version it was kept at and the owner's statement, as the node took it
+    /// while it was fresh (`None`: none in force, or stopped, spent or expired).
+    pub in_force: InForce,
+    /// The owner's device still vouches for a kept statement now (no issue window, no renewal; `grants::flow_statement_vouched`).
+    pub vouched: Vouched,
+    /// The task's holder on this machine: `agent_id` a running agent of `project_id` here holding `task_id`.
+    pub holder: HolderOf,
+    /// Spends a run id once, kept until `until_ms` across a restart: false when it was spent.
+    pub spend: Spend,
+    /// Replaces the node's known secret values.
+    pub redact: Box<dyn Fn(&str) -> String + Send + Sync>,
+    pub path: Option<std::ffi::OsString>,
+    pub home: Option<std::ffi::OsString>,
+}
+
+/// A check that runs: whose, and how to end it.
+struct Running {
+    project_id: String,
+    flow_sha256: Vec<u8>,
+    task_id: String,
+    stop: Arc<AtomicBool>,
+}
+
+/// The answer to one check, called once on the check's own thread, never for a stopped one.
+pub type Done = Box<dyn FnOnce(Result<v1::FlowCheckResult, Error>) + Send>;
+
+/// ADR-0169 decision 4 (t-6004 S4b): the node's flow checks. `start` takes a writer's `FlowCheckRun` (its own broker's, or the hub's for
+/// a shared project) and runs the check on a thread of its own; `end` ends a flow's checks when it is stopped, replaced or expires.
+pub struct FlowChecks {
+    sources: Arc<Sources>,
+    running: Arc<Mutex<BTreeMap<String, Running>>>,
+    /// When each project's checks started in the last hour (taken under `running`'s lock, after it).
+    started: Mutex<BTreeMap<String, VecDeque<u64>>>,
+    now: fn() -> u64,
+}
+
+/// The default and the most of a statement's `checks_per_hour` (protocol.md "Flows").
+const CHECKS_PER_HOUR: u32 = 20;
+const MAX_CHECKS_PER_HOUR: u32 = 120;
+const HOUR_MS: u64 = 3_600_000;
+
+/// Takes an agent's check off the running ones when its thread ends, also when it panics, so the agent is never left `busy`.
+struct Leave {
+    running: Arc<Mutex<BTreeMap<String, Running>>>,
+    agent: String,
+}
+
+impl Drop for Leave {
+    fn drop(&mut self) {
+        self.running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.agent);
+    }
+}
+
+fn refused(reason: &str) -> Error {
+    Error::new(ErrorCode::FlowCheckRefused).with("reason", reason)
+}
+
+impl FlowChecks {
+    pub fn new(sources: Sources, now: fn() -> u64) -> Self {
+        Self {
+            sources: Arc::new(sources),
+            running: Arc::new(Mutex::new(BTreeMap::new())),
+            started: Mutex::new(BTreeMap::new()),
+            now,
+        }
+    }
+
+    /// Takes the request, or refuses it at once: this machine's policy (`flow.policy_off`), the request's shape, the flow in force here
+    /// being exactly the statement the request carries, so its flow and the team version it was enabled at (`flow.stale_version`; none
+    /// in force: `flow.not_enabled`), not expired by this machine's clock, the owner's device still vouching for it and its flow hashing
+    /// to its version (`signature`), a `check` step of that id in the signed TOML (`step`), the task's holder here (`checkout`), no other
+    /// check of that agent (`busy`), the statement's checks per hour for the project not spent on this machine (`flow.budget_spent`
+    /// `limit` `checks`: the writer counts them too, but a node does not take the writer's word for it), and the run id new (`replayed`). The
+    /// check then runs on its own thread and `done` gets its answer.
+    pub fn start(&self, req: &v1::FlowCheckRun, done: Done) -> Result<(), Error> {
+        let src = &self.sources;
+        let policy = (src.policy)();
+        if policy != "give_and_check" {
+            return Err(Error::new(ErrorCode::FlowPolicyOff).with("policy", policy));
+        }
+        if req.run_id.len() != 16 || req.flow_sha256.len() != 32 || req.statement.is_none() {
+            return Err(
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "flow_check_run")
+            );
+        }
+        let now = (self.now)();
+        let Some((_, kept)) = (src.in_force)(&req.project_id) else {
+            return Err(
+                Error::new(ErrorCode::FlowNotEnabled).with("project_id", req.project_id.as_str())
+            );
+        };
+        let wire = req.statement.as_ref().map(prost::Message::encode_to_vec);
+        if kept.project_id != req.project_id
+            || kept.flow_sha256 != req.flow_sha256
+            || wire.as_deref() != Some(prost::Message::encode_to_vec(&kept).as_slice())
+        {
+            return Err(Error::new(ErrorCode::FlowStaleVersion));
+        }
+        if kept.expires_at_ms <= now {
+            return Err(refused("expired"));
+        }
+        let hash = ring::digest::digest(&ring::digest::SHA256, &kept.flow);
+        if hash.as_ref() != kept.flow_sha256.as_slice() || (src.vouched)(&kept, now).is_err() {
+            return Err(refused("signature"));
+        }
+        let check = agora_core::flow::parse(&kept.flow)
+            .ok()
+            .and_then(|f| f.check(&req.step_id).cloned())
+            .ok_or_else(|| refused("step"))?;
+        let holder = (src.holder)(&req.agent_id, &req.project_id, &req.task_id)
+            .ok_or_else(|| refused("checkout"))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+            if running.contains_key(&req.agent_id) {
+                return Err(refused("busy"));
+            }
+            let limit = match kept.budget.as_ref().map_or(0, |b| b.checks_per_hour) {
+                0 => CHECKS_PER_HOUR,
+                n => n.min(MAX_CHECKS_PER_HOUR),
+            };
+            let mut started = self.started.lock().unwrap_or_else(|e| e.into_inner());
+            started.retain(|_, times| {
+                while times
+                    .front()
+                    .is_some_and(|t| t.saturating_add(HOUR_MS) <= now)
+                {
+                    times.pop_front();
+                }
+                !times.is_empty()
+            });
+            let times = started.entry(req.project_id.clone()).or_default();
+            if times.len() >= limit as usize {
+                return Err(Error::new(ErrorCode::FlowBudgetSpent).with("limit", "checks"));
+            }
+            // Spent only once everything else passed, so a refused request leaves its run id for a corrected one.
+            if !(src.spend)(&req.run_id, kept.expires_at_ms) {
+                return Err(refused("replayed"));
+            }
+            times.push_back(now);
+            running.insert(
+                req.agent_id.clone(),
+                Running {
+                    project_id: req.project_id.clone(),
+                    flow_sha256: req.flow_sha256.clone(),
+                    task_id: req.task_id.clone(),
+                    stop: stop.clone(),
+                },
+            );
+        }
+        let (sources, running) = (self.sources.clone(), self.running.clone());
+        let (agent, run_id) = (req.agent_id.clone(), req.run_id.clone());
+        let started = std::thread::Builder::new()
+            .name("agora-flow-check".into())
+            .spawn(move || {
+                let leave = Leave { running, agent };
+                let place = Place {
+                    checkout: &holder.checkout,
+                    sandbox: holder.sandbox.as_ref(),
+                    path: sources.path.clone(),
+                    home: sources.home.clone(),
+                };
+                let ended = run(&of_step(&check), &place, &*sources.redact, &stop);
+                drop(leave);
+                match ended {
+                    Ended::Ran(o) => done(Ok(v1::FlowCheckResult {
+                        run_id,
+                        outcome: o.outcome,
+                        has_metric: o.metric.is_some(),
+                        metric: o.metric.unwrap_or_default(),
+                        exit_status: o.exit_status,
+                        output_tail: o.tail,
+                    })),
+                    Ended::Refused(r) => done(Err(refused(r.reason()))),
+                    Ended::Timeout { limit_s } => {
+                        done(Err(Error::new(ErrorCode::FlowCheckTimeout)
+                            .with("limit_s", i64::try_from(limit_s).unwrap_or(i64::MAX))))
+                    }
+                    Ended::Stopped => {}
+                }
+            });
+        if started.is_err() {
+            self.running
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&req.agent_id);
+            return Err(refused("start"));
+        }
+        Ok(())
+    }
+
+    /// Ends the running checks of a flow (one task's with `task_id`): stopped, replaced or expired. They answer nothing.
+    pub fn end(&self, project_id: &str, flow_sha256: &[u8], task_id: Option<&str>) {
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        for r in running.values() {
+            if r.project_id == project_id
+                && r.flow_sha256 == flow_sha256
+                && task_id.is_none_or(|t| t == r.task_id)
+            {
+                r.stop.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// How many checks run now (for a test or a status line).
+    pub fn running(&self) -> usize {
+        self.running.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+}
+
+/// A signed `check` step as [`run`] takes it.
+fn of_step(c: &agora_core::flow::Check) -> Check {
+    use agora_core::flow::Bound as B;
+    Check {
+        argv: c.argv.clone(),
+        dir: c.dir.clone(),
+        timeout: Duration::from_secs(u64::from(c.timeout_s)),
+        env: c.env.clone(),
+        metric: c.metric.as_ref().map(|m| Metric {
+            after: m.after.clone(),
+            bound: match m.bound {
+                B::AtLeast(v) => Bound::AtLeast(v),
+                B::AtMost(v) => Bound::AtMost(v),
+            },
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -678,5 +932,344 @@ mod tests {
             &o.tail[o.tail.len().saturating_sub(40)..]
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A flow whose `tests` step runs `line` through a shell (the tests' own flow; a real flow's check has no shell).
+    fn statement(line: &str, timeout_s: u32) -> v1::FlowStatement {
+        let argv = sh(line)
+            .iter()
+            .map(|w| format!("{w:?}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let flow = format!(
+            "format = 1\nname = \"t\"\nslots = [\"dev\"]\n\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n[[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"dev\"\nnext = \"tests\"\n\n[[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = [{argv}]\ntimeout_s = {timeout_s}\nnext = \"b\"\n\n[[steps]]\nid = \"b\"\nkind = \"branch\"\nif_true = \"take\"\nif_false = \"give\"\n"
+        );
+        let hash = ring::digest::digest(&ring::digest::SHA256, flow.as_bytes());
+        v1::FlowStatement {
+            project_id: "p".into(),
+            name: "t".into(),
+            flow: flow.into_bytes(),
+            flow_sha256: hash.as_ref().to_vec(),
+            team_version: 4,
+            issued_at_ms: 1_000,
+            expires_at_ms: 1_000_000,
+            ..Default::default()
+        }
+    }
+
+    fn now() -> u64 {
+        2_000
+    }
+
+    struct Rig {
+        checks: FlowChecks,
+        policy: Arc<Mutex<&'static str>>,
+        kept: Arc<Mutex<Option<v1::FlowStatement>>>,
+        vouch: Arc<AtomicBool>,
+        holder: Arc<AtomicBool>,
+        dir: PathBuf,
+    }
+
+    fn rig(tag: &str, s: v1::FlowStatement) -> Rig {
+        rig_at(tag, s, now)
+    }
+
+    fn rig_at(tag: &str, s: v1::FlowStatement, now: fn() -> u64) -> Rig {
+        let dir = temp(tag);
+        let policy = Arc::new(Mutex::new("give_and_check"));
+        let kept = Arc::new(Mutex::new(Some(s)));
+        let vouch = Arc::new(AtomicBool::new(true));
+        let holder = Arc::new(AtomicBool::new(true));
+        let spent = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let (p, k, v, h, d) = (
+            policy.clone(),
+            kept.clone(),
+            vouch.clone(),
+            holder.clone(),
+            dir.clone(),
+        );
+        let checks = FlowChecks::new(
+            Sources {
+                policy: Box::new(move || *p.lock().unwrap()),
+                in_force: Box::new(move |project| {
+                    k.lock()
+                        .unwrap()
+                        .clone()
+                        .filter(|s| s.project_id == project)
+                        .map(|s| (4, s))
+                }),
+                vouched: Box::new(move |_, _| {
+                    if v.load(Ordering::SeqCst) {
+                        Ok(())
+                    } else {
+                        Err(Error::new(ErrorCode::ApprovalSignatureInvalid))
+                    }
+                }),
+                holder: Box::new(move |agent, project, task| {
+                    (h.load(Ordering::SeqCst) && agent == "a1" && project == "p" && task == "t-1")
+                        .then(|| Holder {
+                            checkout: d.clone(),
+                            sandbox: None,
+                        })
+                }),
+                spend: Box::new(move |id, _| {
+                    let mut s = spent.lock().unwrap();
+                    if s.iter().any(|x| x == id) {
+                        return false;
+                    }
+                    s.push(id.to_vec());
+                    true
+                }),
+                redact: Box::new(|t| {
+                    // A redaction that fails takes the check's thread down with it (the panic test).
+                    assert!(!t.contains("PANIC"), "the redaction's own panic");
+                    t.replace("hunter2", "[redacted]")
+                }),
+                path: std::env::var_os("PATH"),
+                home: Some(dir.as_os_str().to_owned()),
+            },
+            now,
+        );
+        Rig {
+            checks,
+            policy,
+            kept,
+            vouch,
+            holder,
+            dir,
+        }
+    }
+
+    fn request(s: &v1::FlowStatement, run: u8) -> v1::FlowCheckRun {
+        v1::FlowCheckRun {
+            project_id: "p".into(),
+            flow_sha256: s.flow_sha256.clone(),
+            step_id: "tests".into(),
+            task_id: "t-1".into(),
+            agent_id: "a1".into(),
+            run_id: vec![run; 16],
+            statement: Some(s.clone()),
+        }
+    }
+
+    fn answer() -> (Done, mpsc::Receiver<Result<v1::FlowCheckResult, Error>>) {
+        let (tx, rx) = mpsc::channel();
+        (
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+            rx,
+        )
+    }
+
+    fn code(e: &Error) -> (String, String) {
+        let reason = ["reason", "policy", "limit_s"]
+            .iter()
+            .find_map(|k| e.params.get(*k).map(|v| format!("{v:?}")))
+            .unwrap_or_default();
+        (e.code.as_str().to_string(), reason)
+    }
+
+    #[test]
+    fn a_check_runs_only_when_everything_the_node_keeps_says_so() {
+        let s = statement("echo ok", 30);
+        let r = rig("admit", s.clone());
+        let refuse = |req: &v1::FlowCheckRun| {
+            let (done, _rx) = answer();
+            code(&r.checks.start(req, done).unwrap_err())
+        };
+        *r.policy.lock().unwrap() = "give";
+        assert_eq!(refuse(&request(&s, 1)).0, "flow.policy_off");
+        assert!(refuse(&request(&s, 1)).1.contains("give"));
+        *r.policy.lock().unwrap() = "give_and_check";
+        let mut bad = request(&s, 1);
+        bad.run_id = vec![1; 15];
+        assert_eq!(refuse(&bad).0, "protocol.invalid_message");
+        // Another statement than the one kept, even for the same flow: stale.
+        let mut other = s.clone();
+        other.nonce = "f".repeat(32);
+        let mut req = request(&s, 1);
+        req.statement = Some(other);
+        assert_eq!(refuse(&req).0, "flow.stale_version");
+        let mut req = request(&s, 1);
+        req.flow_sha256 = vec![0; 32];
+        assert_eq!(refuse(&req).0, "flow.stale_version");
+        // The owner's device no longer vouches for it.
+        r.vouch.store(false, Ordering::SeqCst);
+        assert!(refuse(&request(&s, 1)).1.contains("signature"));
+        r.vouch.store(true, Ordering::SeqCst);
+        // Not a check step.
+        let mut req = request(&s, 1);
+        req.step_id = "give".into();
+        assert!(refuse(&req).1.contains("step"));
+        // Not the task's holder here.
+        r.holder.store(false, Ordering::SeqCst);
+        assert!(refuse(&request(&s, 1)).1.contains("checkout"));
+        r.holder.store(true, Ordering::SeqCst);
+        // None in force any more.
+        *r.kept.lock().unwrap() = None;
+        assert_eq!(refuse(&request(&s, 1)).0, "flow.not_enabled");
+        // None of the refusals spent the run id: the first request that passes runs.
+        *r.kept.lock().unwrap() = Some(s.clone());
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 1), done).unwrap();
+        let result = rx.recv_timeout(Duration::from_secs(30)).unwrap().unwrap();
+        assert_eq!(result.run_id, vec![1; 16]);
+        assert!(result.outcome && !result.has_metric);
+        assert!(
+            result.output_tail.starts_with("ok"),
+            "{:?}",
+            result.output_tail
+        );
+        // The same run id again: refused, and nothing runs.
+        assert!(refuse(&request(&s, 1)).1.contains("replayed"));
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    #[test]
+    fn an_expired_or_altered_flow_runs_nothing() {
+        let mut s = statement("echo ok", 30);
+        s.expires_at_ms = now();
+        let r = rig("expired", s.clone());
+        let (done, _rx) = answer();
+        assert!(code(&r.checks.start(&request(&s, 2), done).unwrap_err())
+            .1
+            .contains("expired"));
+        // Its bytes no longer hash to its version.
+        let mut s = statement("echo ok", 30);
+        s.flow.push(b'\n');
+        let r = rig("altered", s.clone());
+        let (done, _rx) = answer();
+        assert!(code(&r.checks.start(&request(&s, 3), done).unwrap_err())
+            .1
+            .contains("signature"));
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    #[test]
+    fn one_check_per_agent_and_an_ended_flow_answers_nothing() {
+        let s = statement(
+            if cfg!(windows) {
+                "ping -n 30 127.0.0.1 >NUL"
+            } else {
+                "sleep 30"
+            },
+            60,
+        );
+        let r = rig("busy", s.clone());
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 4), done).unwrap();
+        assert_eq!(r.checks.running(), 1);
+        let (done2, _rx2) = answer();
+        assert!(code(&r.checks.start(&request(&s, 5), done2).unwrap_err())
+            .1
+            .contains("busy"));
+        // Another flow's end leaves it; its own flow's end (here, its task's) ends it with no answer.
+        r.checks.end("p", &[0; 32], None);
+        r.checks.end("p", &s.flow_sha256, Some("t-2"));
+        assert_eq!(r.checks.running(), 1);
+        r.checks.end("p", &s.flow_sha256, Some("t-1"));
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(15)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(r.checks.running(), 0);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    #[test]
+    fn a_check_past_its_limit_answers_the_timeout_and_its_tail_is_redacted() {
+        let s = statement(
+            if cfg!(windows) {
+                "ping -n 5 127.0.0.1 >NUL"
+            } else {
+                "sleep 5"
+            },
+            1,
+        );
+        let r = rig("limit", s.clone());
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 6), done).unwrap();
+        let e = rx
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(code(&e).0, "flow.check_timeout");
+        assert!(code(&e).1.contains('1'));
+        let s = statement("echo token hunter2 && exit 4", 30);
+        let r = rig("redact", s.clone());
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 7), done).unwrap();
+        let result = rx.recv_timeout(Duration::from_secs(30)).unwrap().unwrap();
+        assert!(!result.outcome);
+        assert_eq!(result.exit_status, 4);
+        assert!(
+            result.output_tail.contains("[redacted]") && !result.output_tail.contains("hunter2")
+        );
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    static CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(2_000);
+
+    fn clock() -> u64 {
+        CLOCK.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn a_project_runs_no_more_checks_an_hour_than_its_statement_allows() {
+        let mut s = statement("echo ok", 30);
+        s.budget = Some(v1::FlowBudget {
+            tasks: 10,
+            steps_per_task: 50,
+            checks_per_hour: 2,
+        });
+        s.expires_at_ms = 2 * HOUR_MS;
+        let r = rig_at("hourly", s.clone(), clock);
+        for run in [10, 11] {
+            let (done, rx) = answer();
+            r.checks.start(&request(&s, run), done).unwrap();
+            assert!(
+                rx.recv_timeout(Duration::from_secs(30))
+                    .unwrap()
+                    .unwrap()
+                    .outcome
+            );
+        }
+        let (done, _rx) = answer();
+        let e = r.checks.start(&request(&s, 12), done).unwrap_err();
+        assert_eq!(code(&e).0, "flow.budget_spent");
+        // The refusal spent nothing: an hour on, the same run id runs.
+        CLOCK.store(2_000 + HOUR_MS, Ordering::SeqCst);
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 12), done).unwrap();
+        assert!(
+            rx.recv_timeout(Duration::from_secs(30))
+                .unwrap()
+                .unwrap()
+                .outcome
+        );
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    #[test]
+    fn a_check_whose_thread_panics_leaves_its_agent_free() {
+        let s = statement("echo PANIC", 30);
+        let r = rig("panic", s.clone());
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 20), done).unwrap();
+        // Its thread ended without an answer.
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(30)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let until = Instant::now() + Duration::from_secs(30);
+        while r.checks.running() > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(r.checks.running(), 0);
+        // The agent is not left busy: its next check is taken (and goes the same way).
+        let (done, _rx) = answer();
+        r.checks.start(&request(&s, 21), done).unwrap();
+        let _ = std::fs::remove_dir_all(&r.dir);
     }
 }
