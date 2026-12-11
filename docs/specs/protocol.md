@@ -4035,6 +4035,18 @@ else to every agent running in that folder; its body is JSON data, `{"workspace"
 oldest_held_ms, ahead_commits, ahead_since_ms, threshold_ms, agents_working_here}`, each listed path's control characters escaped
 (`\u{1b}`).
 
+**The hub step (2b, `crates/agora-hub/src/hub/held_notices.rs`).** The hub agrees on `workspace.held_notice.v1`, so it keeps Event 133's
+body from a link that agreed. Its view keeps the latest event of each folder that holds (`View::workspace_held`, keyed as the folder's
+workspace): an all-zero event, or a new process of that node (its clocks start again), drops it, and a forgotten machine's are hidden as
+its workspaces are. Every minute, off the runtime's threads, each kept folder whose project's board is in use (the rule a node's own
+board calls are answered by: two online machines, or a task not done or a lease not ended, the board restored first) and whose event is
+no older than two thresholds is given to the same tracker the node uses (`agora_core::held::NoticeTracker`). When it says so, a hub
+`MeshPost` (origin `hub`, from `workspace`) carries the same JSON body as the node's own notice to the project's running leaders, else
+to the running agents the event names, each only on a machine that agreed on `workspace.held_notice.v1`. On a project that lives on
+one machine the hub says nothing (its node does), so a folder's work is told once, by one of them. The event's times are its node's
+clock and the hub compares them with its own: clock skew between the machines shifts "no older than two thresholds" by that much,
+which is small against a threshold of 30 minutes or more.
+
 - **`WorkspaceHeldChanged`** (`Event` 133), recorded by the node on a link that agreed on the capability, when a folder's held state
   changes (it starts holding, the held path count changes, the oldest age crosses another threshold, the ahead count changes, or it stops
   holding), at most one per folder every 5 minutes: `workspace_id`; `held_paths` (counted past 2,000, not listed); `first_paths`, the

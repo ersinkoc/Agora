@@ -60,19 +60,21 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
-/// yet: ADR-0173's `workspace.held_notice.v1` (t-5974 step 2a, under `workspace.held_notice`; the hub agrees from step 2b). Earlier
-/// ones left: ADR-0171's `files.folder_create.v1` and `git.clone.v1` are agreed on since t-5890 step 2b; ADR-0166's
-/// `agent.self_update.v1` since t-5518 step 3a; ADR-0156 slice 1's `usage.quota_routes.v1` since t-2809; ADR-0155 slice 2's
-/// `team.leader_give.target.v1` since t-2128 S7c; ADR-0156 slice 3's `team.move_on_quota.target.v1` since t-3205 S11b.
+/// yet. None now: ADR-0173's `workspace.held_notice.v1` is agreed on since t-5974 step 2b; ADR-0171's `files.folder_create.v1` and
+/// `git.clone.v1` since t-5890 step 2b; ADR-0166's `agent.self_update.v1` since t-5518 step 3a; ADR-0156 slice 1's
+/// `usage.quota_routes.v1` since t-2809; ADR-0155 slice 2's `team.leader_give.target.v1` since t-2128 S7c; ADR-0156 slice 3's
+/// `team.move_on_quota.target.v1` since t-3205 S11b.
 #[cfg(test)]
-const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] =
-    &[agora_protocol::handshake::WORKSPACE_HELD_NOTICE_V1];
+const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's
 /// `directory.list` was missing once, #378); `the_hub_agrees_on_every_capability_a_node_offers` checks it. A capability added here
 /// that no node offers (only the hub or clients use it) is not covered by that check: give it a test of its own.
 const HUB_CAPABILITIES: &[&str] = &[
+    // ADR-0173 (t-5974 step 2b): the hub keeps the latest `WorkspaceHeldChanged` per folder and tells a shared project's leader; a
+    // node offers it only under its policy `workspace.held_notice`, and records the event only on a link that agreed.
+    agora_protocol::handshake::WORKSPACE_HELD_NOTICE_V1,
     // ADR-0170 (t-5861 step 3): the owner's start grants (`StartGrantSet`, `StartGrantEnd`, `StartedAgentsStop`) go to a node that keeps
     // them, from the unscoped owner only; a member's grant list never shows them; a carried start names its asker's project as the hub
     // knows it.
@@ -5138,6 +5140,28 @@ mod tests {
                 "the hub does not agree on {c}"
             );
         }
+    }
+
+    /// ADR-0173 (t-5974 step 2b): the hub agrees on a folder's held work, which a node offers only under its policy (never in its
+    /// fixed list); and the hub's notice says it in the very bytes the node's own notice for a one-machine project does.
+    #[test]
+    fn the_hub_agrees_on_held_work_and_says_it_as_the_node_does() {
+        let c = agora_protocol::handshake::WORKSPACE_HELD_NOTICE_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
+        let held = agora_core::held::Held {
+            held_paths: 3,
+            first_paths: vec!["src/a.rs".into(), "\\u{1b}x".into()],
+            oldest_held_ms: 5,
+            ahead_commits: 2,
+            ahead_since_ms: 7,
+        };
+        let agents = ["agent-1".to_string(), "agent-2".to_string()];
+        assert_eq!(
+            agora_hub::hub::held_notices::notice_body("/w", &held, 9, &agents),
+            agora_node::held_watch::notice_body("/w", &held, 9, &agents)
+        );
     }
 
     /// ADR-0155 (t-2125 slice 2b-3b): the hub agrees on teams, which a node offers while its mesh writes them.

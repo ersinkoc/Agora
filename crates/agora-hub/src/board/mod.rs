@@ -2149,6 +2149,13 @@ impl Boards {
         Ok(())
     }
 
+    /// ADR-0173 (t-5974 step 2b): whether `project`'s board is in use, by the rule `board_call` answers a node's call with (two
+    /// online nodes, or a task not done or a lease not ended), so the hub tells a folder's held work exactly where a node's look took
+    /// its leases from this board and kept still itself.
+    pub(crate) fn board_in_use(&self, view: &View, project: &str, now_ms: u64) -> bool {
+        nodes_with(view, project).len() >= 2 || self.holds_unfinished_work(project, now_ms)
+    }
+
     pub(crate) fn github_board_ready(&self, view: &View, project: &str, now_ms: u64) -> bool {
         !self.joining(project, now_ms)
             && (nodes_with(view, project).len() >= 2 || self.holds_unfinished_work(project, now_ms))

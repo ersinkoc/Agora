@@ -489,6 +489,10 @@ pub struct View {
     /// Held paths, keyed `<agent>\0<path>` → expiry (ms).
     pub leases: BTreeMap<String, (String, String, u64)>,
     pub workspaces: BTreeMap<String, agora_protocol::v1::WorkspaceRegistered>,
+    /// ADR-0173 (t-5974 step 2b): the latest `WorkspaceHeldChanged` of each shared folder that still holds, keyed as `workspaces`
+    /// (`<node>/<workspace id>`), with when its node recorded it. An all-zero event, or a new process of that node (its clocks start
+    /// again), drops it.
+    pub(crate) workspace_held: BTreeMap<String, (agora_protocol::v1::WorkspaceHeldChanged, u64)>,
     pub agent_workspaces: BTreeMap<String, String>,
     pub nodes: BTreeMap<String, NodeView>,
     /// ADR-0124: positions of startup events, used to replay cleanup a stored board has yet to apply.
@@ -1209,6 +1213,7 @@ impl View {
         v.workspaces
             .retain(|k, w| keep(k) && !hidden.contains(w.node_id.as_str()));
         v.agent_workspaces.retain(|k, _| keep(k));
+        v.workspace_held.retain(|k, _| keep(k));
         v.terminals.retain(|k, _| keep(k));
         v.approvals.retain(|k, _| keep(k));
         v.agents.retain(|k, _| keep(k));
@@ -1567,6 +1572,10 @@ impl View {
                 // t-606: a node's pending sign-ins live in its process only; a start forgets them.
                 let prefix = format!("{producer}/");
                 self.sign_ins.retain(|k, _| !k.starts_with(&prefix));
+                // ADR-0173 (t-5974): a new process of the node starts every folder's clocks again, so what it said before is gone.
+                if new_process {
+                    self.workspace_held.retain(|k, _| !k.starts_with(&prefix));
+                }
                 if self.github.keys().any(|(node, _)| node == producer) {
                     Arc::make_mut(&mut self.github).retain(|(node, _), _| node != producer);
                 }
@@ -2387,8 +2396,17 @@ impl View {
             Body::RepoCloneFinished(_) => {}
             // ADR-0169 (t-6005): the flow in force on the producer's own board (the hub's for its shared board).
             Body::FlowChanged(change) => self.flow(producer, change),
-            // ADR-0173 (t-5974): the view keeps the latest per folder from the hub step (2b); nothing yet.
-            Body::WorkspaceHeldChanged(_) => {}
+            // ADR-0173 (t-5974 step 2b): the latest per folder, while it holds.
+            Body::WorkspaceHeldChanged(e) => {
+                let key = q(&e.workspace_id);
+                if e.held_paths == 0 && e.ahead_commits == 0 {
+                    self.workspace_held.remove(&key);
+                } else {
+                    let mut kept = e.clone();
+                    kept.workspace_id = key.clone();
+                    self.workspace_held.insert(key, (kept, ev.at_ms));
+                }
+            }
             // ADR-0174: a machine refusing the hub's shared team, or no longer; only the hub writes it (`named_node`).
             Body::TeamStatementRefused(e) => {
                 if producer == RESERVED_HUB_ID && !e.node_id.is_empty() && !e.project_id.is_empty() {

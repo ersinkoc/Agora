@@ -29,6 +29,7 @@ mod activity;
 mod board_recover;
 mod boards;
 mod github_drafts;
+pub mod held_notices;
 mod ingest;
 pub(crate) mod leader_transfer;
 pub(crate) use leader_transfer::moved_answer as leader_transfer_answer;

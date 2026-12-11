@@ -523,6 +523,7 @@ pub(super) async fn run_with(
         () = promote_local_boards(&state.hub) => {}
         () = flush_audit_rollups(Arc::clone(&state.hub)) => {}
         () = send_quota_notices(Arc::clone(&state.hub)) => {}
+        () = send_held_notices(Arc::clone(&state.hub)) => {}
         () = end_expired_grants(Arc::clone(&state.hub)) => {}
         () = record_team_refusals(Arc::clone(&state.hub)) => {}
         () = accept_connections(listener, Arc::clone(&state), tls) => {}
@@ -547,6 +548,27 @@ pub(super) async fn send_quota_notices(hub: Arc<Hub>) {
         .await
         .ok()
         .or_else(|| Some(crate::quota_notices::Tracker::default()));
+    }
+}
+
+/// ADR-0173 (t-5974 step 2b): every minute, each shared folder the view keeps as holding is looked at, and the project's leader (or
+/// the folder's agents) is told as the tracker says (`Hub::held_notice_tick`), off the runtime's threads (it may restore a board).
+pub(super) async fn send_held_notices(hub: Arc<Hub>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(60));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut tracker = Some(agora_core::held::NoticeTracker::new());
+    loop {
+        tick.tick().await;
+        let (Some(mut t), hub) = (tracker.take(), Arc::clone(&hub)) else {
+            continue;
+        };
+        tracker = tokio::task::spawn_blocking(move || {
+            hub.held_notice_tick(&mut t, now_ms());
+            t
+        })
+        .await
+        .ok()
+        .or_else(|| Some(agora_core::held::NoticeTracker::new()));
     }
 }
 
