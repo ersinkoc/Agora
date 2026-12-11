@@ -2558,6 +2558,36 @@ machine-update-err-channel = Makine başka bir kanalı izliyor.
 machine-update-err-limited = Bu cihaz bazı projelerle sınırlı, bu yüzden bir makineyi güncelleyemez.
 machine-update-err-capability = Makine Agora'nızdan güncelleme almıyor.
 machine-update-err-offline = Makine bağlı değil.
+machine-restart-menu = Bu makinede Agora'yı yeniden başlat
+machine-restart-title = { $name } üzerinde Agora yeniden başlatılsın mı?
+machine-restart-explain = Agora makinede şu an çalıştırdığı sürümle yeniden başlar. Makine bu cihazın imzasını kendisi denetler.
+machine-restart-agents-kept = { $count ->
+    [0] Şu an orada çalışan ajan yok.
+    [one] Orada çalışan ajan çalışmaya devam eder; Agora geri gelince onu yeniden üstlenir.
+   *[other] Orada çalışan { $count } ajan çalışmaya devam eder; Agora geri gelince onları yeniden üstlenir.
+}
+machine-restart-agents-windows = { $count ->
+    [0] Şu an orada çalışan ajan yok.
+    [one] Orada çalışan ajan durur ve makinenin Sürdürme ayarının dediği gibi geri gelir.
+   *[other] Orada çalışan { $count } ajan durur ve makinenin Sürdürme ayarının dediği gibi geri gelir.
+}
+machine-restart-waiting = İstendi. Agora makinede yeniden başlıyor…
+machine-restart-back = Yeniden başladı. Makine geri geldi.
+machine-restart-late = { $name } henüz geri gelmedi. O makineye bakın: `agora status` orada Agora'nın çalışıp çalışmadığını, hizmetinin günlüğü de nedenini söyler.
+machine-restart-stale = Bu pencere açıldığından beri makine değişti (çevrimdışı ya da artık buradan yeniden başlatılmıyor). Bunu kapatıp makinenin menüsünden yeniden açın.
+machine-restart-cancel = Vazgeç
+machine-restart-close = Kapat
+machine-restart-confirm = Yeniden başlat
+machine-restart-err-too-soon = Agora makinede 2 dakikadan kısa süre önce başladı. Birazdan yeniden deneyin.
+machine-restart-err-too-soon-in = Agora makinede 2 dakikadan kısa süre önce başladı. { $seconds } saniye sonra yeniden deneyin.
+machine-restart-err-policy = Makinenin kendi ayarları buradan yeniden başlatmaya izin vermiyor (ilke dosyasında `node.restart = off`).
+machine-restart-err-busy = Makine güncelleniyor ya da zaten yeniden başlıyor.
+machine-restart-err-supervisor = Makinenin hizmeti Agora'yı kendi başına yeniden başlatamıyor. Hizmetini bir kez yeniden başlatın (`agora down`, sonra `agora`) ve yeniden deneyin.
+machine-restart-err-signature = Makine bu cihazın kararını kabul etmedi; hiçbir şey değişmedi.
+machine-restart-err-limited = Bu cihaz bazı projelerle sınırlı, bu yüzden bir makineyi yeniden başlatamaz.
+machine-restart-err-capability = Makine Agora'nızdan yeniden başlatma almıyor.
+machine-restart-err-offline = Makine bağlı değil.
+machine-restart-err-other = Yeniden başlatma gerçekleşmedi.
 machine-update-err-other = Güncelleme gerçekleşmedi. Daha sonra yeniden deneyin.
 workspaces-title = { $name } üzerindeki çalışma alanlarını temizle
 workspaces-explain = Bu makinenin biten ajanlar için oluşturduğu klasörler. Yalnızca hiçbir şey kaybolmayacak olanlar gidebilir; diğerleri kalır ve nedenini söyler.

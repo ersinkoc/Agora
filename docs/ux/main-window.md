@@ -296,6 +296,19 @@ does the same from the hub's machine.
 ![Rename a machine](screens/machine-rename-dialog-dark.png)
 ![Rename a machine, light](screens/machine-rename-dialog-light.png)
 
+**Restart Agora on this machine** (ADR-0019 Amendment D, t-6297): for the owner of the whole Agora, an online machine's **⋯** menu offers
+it where the machine takes a restart from the window (it runs under a service that restarts it, and its policy keeps `node.restart`
+on). The confirm says what happens to its agents: on Linux and macOS they keep running and Agora takes them up again; on Windows they
+stop and come back as the machine's Resume setting says. **Cancel** is the focused answer; **Restart** signs the decision with this device,
+and the machine checks it itself. The dialog then follows the machine: "Restarting…" until its link is back as a new one, then
+"Restarted"; after 2 minutes, "not back yet" with where to look on that machine. A refusal is said in words (a restart within 2 minutes
+of its start says how long to wait). The same version runs again; nothing is downloaded.
+
+![The machine's ⋯ menu with Restart Agora on this machine (dark)](screens/machine-restart-menu-dark.png)
+![The machine's ⋯ menu with Restart Agora on this machine (light)](screens/machine-restart-menu-light.png)
+![The restart confirm (dark)](screens/machine-restart-dialog-dark.png)
+![The restart confirm (light)](screens/machine-restart-dialog-light.png)
+
 **Project colour** (ADR-0113 amendment, t-571): with two projects or more, each project has a colour too, from the same four, on its
 **folder icon** wherever the project is named: the Agents list's folder rows, its Project headings and an agent's header. The line on
 the pane bar stays the machine's, so each mark means one thing. A project is one colour on every machine and in every worktree. Its

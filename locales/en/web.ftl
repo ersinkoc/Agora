@@ -2634,6 +2634,36 @@ machine-update-err-channel = The machine follows another channel.
 machine-update-err-limited = This device is limited to some projects, so it cannot update a machine.
 machine-update-err-capability = The machine does not take updates from your Agora.
 machine-update-err-offline = The machine is not connected.
+machine-restart-menu = Restart Agora on this machine
+machine-restart-title = Restart Agora on { $name }?
+machine-restart-explain = Agora starts again on the machine with the version it runs now. The machine checks this device's signature itself.
+machine-restart-agents-kept = { $count ->
+    [0] No agents run there now.
+    [one] The agent running there keeps running, and Agora takes it up again once it is back.
+   *[other] The { $count } agents running there keep running, and Agora takes them up again once it is back.
+}
+machine-restart-agents-windows = { $count ->
+    [0] No agents run there now.
+    [one] The agent running there stops, and comes back as the machine's Resume setting says.
+   *[other] The { $count } agents running there stop, and come back as the machine's Resume setting says.
+}
+machine-restart-waiting = Asked. Agora is restarting on the machine…
+machine-restart-back = Restarted. The machine is back.
+machine-restart-late = { $name } is not back yet. Look on that machine: `agora status` says whether Agora runs there, and its service's log says why not.
+machine-restart-stale = The machine has changed since this was opened (it is offline, or no longer takes a restart from here). Close this and open it again from its menu.
+machine-restart-cancel = Cancel
+machine-restart-close = Close
+machine-restart-confirm = Restart
+machine-restart-err-too-soon = Agora started on the machine less than 2 minutes ago. Try again in a moment.
+machine-restart-err-too-soon-in = Agora started on the machine less than 2 minutes ago. Try again in { $seconds } seconds.
+machine-restart-err-policy = The machine's own settings do not allow a restart from here (`node.restart = off` in its policy file).
+machine-restart-err-busy = The machine is updating, or already restarting.
+machine-restart-err-supervisor = The machine's service cannot restart Agora by itself. Restart its service once (`agora down`, then `agora`), then try again.
+machine-restart-err-signature = The machine did not accept this device's decision; nothing was changed.
+machine-restart-err-limited = This device is limited to some projects, so it cannot restart a machine.
+machine-restart-err-capability = The machine does not take a restart from your Agora.
+machine-restart-err-offline = The machine is not connected.
+machine-restart-err-other = The restart did not go through.
 machine-update-err-other = The update did not go through. Try again later.
 workspaces-title = Clean up workspaces on { $name }
 workspaces-explain = The folders this machine made for agents that ended. Only those where nothing would be lost can go; the others stay and say why.

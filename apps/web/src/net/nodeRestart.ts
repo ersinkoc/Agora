@@ -1,0 +1,64 @@
+// ADR-0019 Amendment D (t-6297 D5): restarting a machine's Agora from the window, without an update. The window signs the person's
+// decision (`agora-node-restart-v1`, the same bytes as `agora_protocol::node_restart::signed_message`, vectors in
+// schema/fixtures/signing/node-restart-v1.json) and sends `NodeRestart` to that machine, which checks it again itself: the device, the
+// expiry, the nonce, its own policy, its supervisor and its own start time.
+import type { agora } from '../gen/agora';
+import { toHex, type Device } from './approval';
+import type { MachineModel } from './view';
+
+const enc = new TextEncoder();
+
+/** The capability a machine offers while it takes a restart from the window (under a supervisor that restarts it, `node.restart` on). */
+export const NODE_RESTART_CAPABILITY = 'node.restart.v1';
+
+/** How long a signed restart stays valid (the machine takes at most 5 minutes). */
+export const RESTART_DECISION_MS = 2 * 60_000;
+
+/** How long the window waits for a restarted machine's link before it says it is not back yet. */
+export const RESTART_BACK_WITHIN_MS = 2 * 60_000;
+
+/** The signed bytes: `agora-node-restart-v1`, NUL, then F(node_id) F(expires_at_ms) F(nonce), F(x) the decimal byte length, `:`, x. */
+export function nodeRestartMessage(nodeId: string, expiresAtMs: number, nonce: string): Uint8Array {
+  const out: number[] = [...enc.encode('agora-node-restart-v1'), 0];
+  for (const x of [nodeId, String(expiresAtMs), nonce]) {
+    const bytes = enc.encode(x);
+    out.push(...enc.encode(`${bytes.length}:`), ...bytes);
+  }
+  return new Uint8Array(out);
+}
+
+/** This device's signed decision to restart `nodeId`: the `NodeRestart` to send. */
+export async function signRestart(device: Device, nodeId: string, now = Date.now()): Promise<agora.v1.INodeRestart> {
+  const expiresAtMs = now + RESTART_DECISION_MS;
+  const nonce = toHex(crypto.getRandomValues(new Uint8Array(16)));
+  const signature = new Uint8Array(
+    await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.privateKey, nodeRestartMessage(nodeId, expiresAtMs, nonce) as BufferSource),
+  );
+  return { expiresAtMs, nonce, signerDeviceId: device.id, signature };
+}
+
+/** Whether a machine can be offered a restart from the window: online and offering `node.restart.v1`. */
+export function restartable(m: MachineModel): boolean {
+  return m.online && !!m.capabilities?.includes(NODE_RESTART_CAPABILITY);
+}
+
+/** The locale key of a restart refusal. */
+export function restartErrorKey(code: string | undefined): string {
+  switch (code) {
+    case 'node.restart_too_soon': return 'machine-restart-err-too-soon';
+    case 'node.policy_denied': return 'machine-restart-err-policy';
+    case 'update.busy': return 'machine-restart-err-busy';
+    case 'update.supervisor_too_old': return 'machine-restart-err-supervisor';
+    case 'update.signature': return 'machine-restart-err-signature';
+    case 'auth.forbidden': return 'machine-restart-err-limited';
+    case 'protocol.capability_missing': return 'machine-restart-err-capability';
+    case 'node.offline': case 'node.timeout': return 'machine-restart-err-offline';
+    default: return 'machine-restart-err-other';
+  }
+}
+
+/** What happens to a machine's agents when its Agora restarts (D4): kept on Linux and macOS, where the terminal holder keeps them; on
+ *  Windows they end and come back as the machine's Resume setting says. */
+export function restartAgentsKey(os: string): string {
+  return os.toLowerCase().startsWith('windows') ? 'machine-restart-agents-windows' : 'machine-restart-agents-kept';
+}

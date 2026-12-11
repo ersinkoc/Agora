@@ -130,6 +130,12 @@ export function demoRenamed(): boolean {
   try { return new URLSearchParams(location.search).has('demo-renamed'); } catch { return false; }
 }
 export const demoRenameMachine = async (): Promise<string | undefined> => undefined;
+/** `?demo-restart` (screenshots only): the machines take a restart from the window (ADR-0019 Amendment D, t-6297), and a stand-in hub
+ *  takes the restart (the dialog then waits for a machine that never goes away). */
+export function demoRestart(): boolean {
+  try { return new URLSearchParams(location.search).has('demo-restart'); } catch { return false; }
+}
+export const demoRestartMachine = async (): Promise<void> => undefined;
 
 export const demoMachines = [
   // ADR-0041 Amendment C (t-3922): what each demo machine reports of how it gates typing (the Windows PC is an older one: none).

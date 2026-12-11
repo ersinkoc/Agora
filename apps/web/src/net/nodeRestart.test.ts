@@ -1,0 +1,65 @@
+// ADR-0019 Amendment D (t-6297 D5): the window signs the same bytes as the node, offers a restart only where the machine takes one, and
+// says each refusal in words.
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { toHex } from './approval';
+import { NODE_RESTART_CAPABILITY, RESTART_DECISION_MS, nodeRestartMessage, restartAgentsKey, restartErrorKey, restartable, signRestart } from './nodeRestart';
+import { applyEvent, emptyView, machines } from './view';
+
+interface Case { name: string; node_id: string; expires_at_ms: number; nonce: string; signed_hex: string }
+const vectors = JSON.parse(readFileSync('../../schema/fixtures/signing/node-restart-v1.json', 'utf8')) as { cases: Case[] };
+
+describe('a machine\'s restart from the window', () => {
+  it('signs the same bytes as the node (node-restart-v1 vectors)', () => {
+    expect(vectors.cases.length).toBeGreaterThan(2);
+    for (const c of vectors.cases) expect(toHex(nodeRestartMessage(c.node_id, c.expires_at_ms, c.nonce)), c.name).toBe(c.signed_hex);
+  });
+
+  it('signs a decision for that machine that its key verifies, valid for a short while', async () => {
+    const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const device = { id: 'browser', keys, publicKeyHex: '' };
+    const r = await signRestart(device, 'laptop', 1_000);
+    expect(r.expiresAtMs).toBe(1_000 + RESTART_DECISION_MS);
+    expect(RESTART_DECISION_MS).toBeLessThanOrEqual(5 * 60_000);
+    expect(r.nonce).toMatch(/^[0-9a-f]{32}$/);
+    expect(r.signerDeviceId).toBe('browser');
+    const message = nodeRestartMessage('laptop', r.expiresAtMs as number, r.nonce as string);
+    expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, keys.publicKey, r.signature as BufferSource, message as BufferSource)).toBe(true);
+    const other = nodeRestartMessage('desktop', r.expiresAtMs as number, r.nonce as string);
+    expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, keys.publicKey, r.signature as BufferSource, other as BufferSource)).toBe(false);
+    expect((await signRestart(device, 'laptop', 1_000)).nonce).not.toBe(r.nonce);
+  });
+
+  it('is offered only on an online machine that takes it', () => {
+    const m = { id: 'n', name: 'n', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: 0 };
+    expect(restartable({ ...m, capabilities: [NODE_RESTART_CAPABILITY] })).toBe(true);
+    expect(restartable({ ...m, capabilities: ['node.update.v1'] })).toBe(false);
+    expect(restartable(m)).toBe(false);
+    expect(restartable({ ...m, online: false, capabilities: [NODE_RESTART_CAPABILITY] })).toBe(false);
+  });
+
+  it('keeps the machine\'s word past the first sixteen, and the generation of its link', () => {
+    const v = emptyView();
+    applyEvent(v, 1, { producerId: 'hub', seq: 1, body: 'nodeLink', nodeLink: { nodeId: 'n1', up: true, generation: 3, reason: 1 } } as never);
+    const many = Array.from({ length: 20 }, (_, i) => `a.word${String(i).padStart(2, '0')}.v1`);
+    applyEvent(v, 2, { producerId: 'hub', seq: 2, body: 'nodeCapabilitiesChanged', nodeCapabilitiesChanged: { nodeId: 'n1', generation: 3, capabilities: { names: [...many, NODE_RESTART_CAPABILITY] } } } as never);
+    const m = machines(v).find((x) => x.id === 'n1');
+    expect(m?.capabilities).toContain(NODE_RESTART_CAPABILITY);
+    expect(m?.linkGen).toBe(3);
+  });
+
+  it('says each refusal and what happens to the agents in words', () => {
+    expect(restartErrorKey('node.restart_too_soon')).toBe('machine-restart-err-too-soon');
+    expect(restartErrorKey('node.policy_denied')).toBe('machine-restart-err-policy');
+    expect(restartErrorKey('update.busy')).toBe('machine-restart-err-busy');
+    expect(restartErrorKey('update.supervisor_too_old')).toBe('machine-restart-err-supervisor');
+    expect(restartErrorKey('update.signature')).toBe('machine-restart-err-signature');
+    expect(restartErrorKey('auth.forbidden')).toBe('machine-restart-err-limited');
+    expect(restartErrorKey('protocol.capability_missing')).toBe('machine-restart-err-capability');
+    expect(restartErrorKey('node.timeout')).toBe('machine-restart-err-offline');
+    expect(restartErrorKey('something.else')).toBe('machine-restart-err-other');
+    expect(restartAgentsKey('windows')).toBe('machine-restart-agents-windows');
+    expect(restartAgentsKey('linux')).toBe('machine-restart-agents-kept');
+    expect(restartAgentsKey('macos')).toBe('machine-restart-agents-kept');
+  });
+});
