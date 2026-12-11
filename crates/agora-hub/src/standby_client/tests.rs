@@ -190,29 +190,32 @@ async fn a_cold_copy_follows_the_hub_and_holds_what_it_holds() {
     })
     .await;
     assert_eq!(outcome(&copy_db, early).as_deref(), Some("ok"));
-    {
-        let h = crate::store::open_reader(&hub_db).unwrap();
-        let c = crate::store::open_reader(&copy_db).unwrap();
-        let rows = |conn: &rusqlite::Connection| -> Vec<(i64, String, i64)> {
-            conn.prepare("SELECT pos, producer, seq FROM events ORDER BY pos")
-                .unwrap()
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-                .unwrap()
-                .map(Result::unwrap)
-                .collect()
-        };
-        assert_eq!(rows(&h), rows(&c), "the log at the hub's positions");
-        let hub_chain = crate::audit_chain::verify(&h).unwrap();
-        let copy_chain = crate::audit_chain::verify(&c).unwrap();
-        assert_eq!(
-            (copy_chain.links, copy_chain.late),
-            (hub_chain.links, hub_chain.late)
-        );
-        assert_eq!(
-            max(&copy_db, "SELECT MAX(id) FROM audit"),
-            max(&hub_db, "SELECT MAX(id) FROM audit")
-        );
-    }
+    // The hub adds an event of its own after the waits above may have read its last position: the copy's following
+    // (`StandbyFollowingChanged`, recorded without waiting after the attach; seen on Windows CI, the hub at 22 and the copy at 21, run
+    // 48737557492). The copy is fed it too, a round later: its log, its audit chain and its last audit row are the hub's once it has
+    // taken what the hub has, all read in one look.
+    let rows = |conn: &rusqlite::Connection| -> Vec<(i64, String, i64)> {
+        conn.prepare("SELECT pos, producer, seq FROM events ORDER BY pos")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    until(
+        "the log, the audit chain and the last audit row at the hub's",
+        || {
+            let h = crate::store::open_reader(&hub_db).unwrap();
+            let c = crate::store::open_reader(&copy_db).unwrap();
+            let hub_chain = crate::audit_chain::verify(&h).unwrap();
+            let copy_chain = crate::audit_chain::verify(&c).unwrap();
+            rows(&h) == rows(&c)
+                && (copy_chain.links, copy_chain.late) == (hub_chain.links, hub_chain.late)
+                && max(&copy_db, "SELECT MAX(id) FROM audit")
+                    == max(&hub_db, "SELECT MAX(id) FROM audit")
+        },
+    )
+    .await;
     grant(&hub, &owner, "laptop", false, 99);
     let (copy, ended) = following.await.unwrap();
     drop(copy);
@@ -293,7 +296,9 @@ async fn a_copy_opened_again_is_continued() {
     let (following, acked) = start(conn, copy);
     let end = max(&hub_db, "SELECT MAX(pos) FROM events");
     until("the five new events", || acked_past(&acked, end)).await;
-    assert_eq!(max(&copy_db, "SELECT MAX(pos) FROM events"), end);
+    // The hub records the copy's following on its own (`StandbyFollowingChanged`, the conversation that ended and this one, written
+    // without waiting): such an event may land after `end` was read and reach the copy, which then holds more than `end`.
+    assert!(max(&copy_db, "SELECT MAX(pos) FROM events") >= end);
     serving.abort();
     let _ = following.await;
 }
