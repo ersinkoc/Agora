@@ -1,7 +1,8 @@
 # Flows: the TOML format (ADR-0169)
 
-Status: format 1, defined with the schema step (t-6001). The parser and validator (one shared implementation for the board's writer and
-the node, no I/O) come with build step 2; the runner with step 3; a node's checks with step 4. Until then nothing reads a flow.
+Status: format 1, defined with the schema step (t-6001). The parser and validator, one shared implementation for the board's writer and
+the node with no I/O, are built (step 2, t-6002: `agora_core::flow::parse`); the runner comes with step 3 and a node's checks with step
+4 (the run itself is built, S4a). Until the runner, nothing reads a flow.
 
 A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
 whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language
@@ -56,6 +57,25 @@ first one, or with an edge to a step that is not there, is refused.
 
 Only a `check`'s exit status or declared metric, and the board facts the writer itself committed. What an agent writes in a message, a
 report or a task never chooses a branch: a report's text is passed on to the next agent as data, marked as the agent's (decision 3).
+
+## What a reading refuses
+
+`agora_core::flow::parse` refuses a flow whole, with a stable code, the step's id (empty for the document's own keys) and the key (an
+edge's path, such as `if_false.exhausted`). Besides the tables above:
+
+| Code | When |
+|---|---|
+| `too_large` | More than 64 KiB. |
+| `not_text`, `not_toml` | Not UTF-8; not TOML. |
+| `format` | `format` missing, not an integer, or not `1`. |
+| `unknown_key` | A key the document, a step, an edge or a metric does not have. |
+| `missing` | A key that is needed: `name`, `steps`, a step's `id` and `kind`, the keys of its kind, an edge table's `to`; `timeout` with `seconds` and `seconds` with `timeout`; `text` with `ask` `for = "go_on"`. |
+| `invalid` | A value of the wrong type, range or word, among them: `slots` repeated; a `label` longer than 32 bytes; `seconds` outside 1 to 86 400; `given_back` on a `wait` not `for = "reported"`; `text` on `ask` `for = "review"`; a check's program empty, a word with NUL or longer than 4096 bytes; a `dir` with an empty part, `..`, a leading `/`, `\` or `:`; an `env` name starting with a digit or naming `PATH`, `HOME` or `SYSTEMROOT` (the clean environment's own), more than 32 of them, or a value not a string; a `metric` without `after` or without exactly one finite bound; a `note` empty or longer than 1024 bytes; `max` outside 1 to 10. |
+| `duplicate_id` | Two steps with one `id`. |
+| `unknown_step`, `unknown_slot` | An edge to a step that is not there; a `give` or `message` slot not in `slots`. |
+| `edge` | `max` or `exhausted` on an edge that is not a back edge (an edge to a `take` is none); an `exhausted` edge that goes back; `tail` on an edge that does not leave a `branch`. |
+| `branch` | A `check` whose `next` is not a `branch`, or a `branch` reached other than from a check's `next`. |
+| `unreachable` | A step the first one never leads to. |
 
 ## How a node runs a check
 

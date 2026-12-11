@@ -179,6 +179,8 @@ proposal):
    `TaskSnapshot.flow_run` (18), the signature domain `agora-flow-enable-v1`; the check request carries the signed statement, so the node
    reads the `argv` from it and never from the request.
 2. The TOML parser and validator (shared crate code, no I/O), with tests for every step kind, loop caps and malformed flows.
+   Built (t-6002, 2026-12-11): `agora_core::flow::parse`, refusing a flow whole with a stable code (`docs/specs/flows.md` "What a
+   reading refuses").
 3. The writer's runner on the node's broker (one-machine project) with fake agents; then on the hub for shared projects.
 4. The node's `FlowCheckRun`, policy key, confinement and redaction; threat-model rows.
 5. The window: enable and sign, the run view on cards, Stop; screenshots in both themes; locale strings. Then phase (b).

@@ -74,6 +74,7 @@ dependencies = [
 name = "agora-core"
 version = "0.3.66"
 dependencies = [
+ "toml",
  "unicode-normalization",
 ]
 
