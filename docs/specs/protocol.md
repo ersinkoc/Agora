@@ -2627,7 +2627,7 @@ only and to the session that asked for it only, never an event in the store (ADR
 (131: `clone_id`, `node_id`, the normalized `address`, `path`, and on failure a `git.clone_*` `error_code`, its stable `detail` and
 git's `exit_code`), recorded by the node as the audit; it reaches the owner's windows only until the hub step also gives it to the
 session that asked. On a failure nothing was put in the target folder (git cloned into the node's staging, which goes), and a folder the node made for it is taken back while still empty. A missing or refused credential is `git.clone_auth` (`host`);
-a time-out, a cancel or a non-zero exit is `git.clone_failed` (`detail`: `timeout`, `cancelled`, `exit`, `start`, `volume`, `place`, `interrupted`). A clone into a
+a time-out, a cancel or a non-zero exit is `git.clone_failed` (`detail`: `timeout`, `cancelled`, `exit`, `start`, `place`, `interrupted`). A clone into a
 project's folder adds no project; starting an agent there does, as before. No mesh tool makes folders or clones, and an agent's message
 never fills a field of these commands. Threat model: T133.
 
@@ -2680,9 +2680,10 @@ spells the parent (`grants::folder_action`) and by the real path of the parent i
 handle; a clone's target folder is made or checked through it too and held open, and git never writes by a path inside the project
 (t-6112): it clones into the node's own private staging below its data folder, and after a clean exit the node moves what it cloned
 into the held target folder through the two handles, never replacing anything, so a folder above the target swapped for a link while
-git runs moves nothing outside; `RepoCloneFinished`'s `path` is where the held folder then is. A target on another volume than the
-node's data folder is refused before git runs (`git.clone_failed`, `volume`; a copy through the handles follows), and a move that
-fails is `place`.
+git runs moves nothing outside; `RepoCloneFinished`'s `path` is where the held folder then is. On another volume than the node's data
+folder what git cloned is copied in through the handles instead (folders made new, files written new with their permission bits, links
+copied as links, nothing followed). A move or copy that fails is `place`, a cancel during a copy `cancelled`; either way what was put
+in the target is taken back through the handles.
 The window offers the dialog's
 new folder and clone to every person who may change things (not a viewer), and looks a typed clone folder up first
 (`DirectoryList`) to sign its real path; an older hub refuses a member's with `auth.forbidden`.

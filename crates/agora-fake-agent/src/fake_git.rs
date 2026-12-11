@@ -9,7 +9,9 @@
 //!   `hang` makes `TARGET` and waits an hour; `swap VICTIM [AT]` takes `AT` (default `TARGET`) away, puts a link to the folder
 //!   `VICTIM` in its place (`agora_platform::link_dir`) and fails as `fail`, as an agent racing the clone could; `swapparent PARENT
 //!   VICTIM` (t-6112) renames the folder `PARENT` to `PARENT-moved`, puts a link to `VICTIM` at `PARENT` and then clones as `ok`
-//!   (a rename the system refuses, as Windows does for a folder with an open handle below it, is noted in `fake-git-swap-failed.txt`).
+//!   (a rename the system refuses, as Windows does for a folder with an open handle below it, is noted in `fake-git-swap-failed.txt`);
+//!   `oktree` (t-6112 step 2) clones as `ok` and adds `src/run.sh` (executable on Unix) and, on Unix, a link `lnk` holding `README`;
+//!   `oksocket` clones as `ok` and, on Unix, leaves a socket `sock` in the clone, which no copy takes.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -92,6 +94,31 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
             }
             let _ = std::fs::create_dir_all(target.join(".git"));
             let _ = std::fs::write(target.join("README"), "fake\n");
+            Some(ExitCode::SUCCESS)
+        }
+        "oktree" => {
+            let _ = std::fs::create_dir_all(target.join(".git"));
+            let _ = std::fs::write(target.join("README"), "fake\n");
+            let _ = std::fs::create_dir_all(target.join("src"));
+            let _ = std::fs::write(target.join("src").join("run.sh"), "#!/bin/sh\n");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(
+                    target.join("src").join("run.sh"),
+                    std::fs::Permissions::from_mode(0o755),
+                );
+                let _ = std::os::unix::fs::symlink("README", target.join("lnk"));
+            }
+            Some(ExitCode::SUCCESS)
+        }
+        "oksocket" => {
+            let _ = std::fs::create_dir_all(target.join(".git"));
+            let _ = std::fs::write(target.join("README"), "fake\n");
+            #[cfg(unix)]
+            {
+                let _ = std::os::unix::net::UnixListener::bind(target.join("sock"));
+            }
             Some(ExitCode::SUCCESS)
         }
         _ => {

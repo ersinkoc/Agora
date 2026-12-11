@@ -84,7 +84,7 @@ is the place it opens, and judges a device it limits to projects again by the re
 
 git no longer writes by a path inside the project (agent-224's choice A): it clones into the node's own private staging below its data
 folder, and after a clean exit the node moves what it cloned into the target folder it holds open, through the handles, never
-replacing anything. A target on another volume is refused before git runs (`volume`) until step 2 copies through the handles.
+replacing anything; on another volume it is copied in through the handles (step 2), and a failure takes back what was put there.
 
 ## Consequences
 

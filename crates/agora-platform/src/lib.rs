@@ -13,6 +13,7 @@ mod conpty;
 pub mod firewall;
 pub use confined::{
     not_confined, portable_component, valid_component, ConfinedDir, Entry, EntryKind, NotConfined,
+    MAX_TREE_DEPTH,
 };
 mod prepfolder;
 pub use prepfolder::{

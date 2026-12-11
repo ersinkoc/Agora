@@ -114,6 +114,10 @@ fn windows_valid(text: &str) -> bool {
     agora_core::filename::windows_plain(text)
 }
 
+/// The deepest folder [`ConfinedDir::copy_into`] and [`ConfinedDir::remove_tree`] go into (folders below the one named); deeper is
+/// refused, so a hostile tree cannot exhaust the stack or the handles.
+pub const MAX_TREE_DEPTH: usize = 256;
+
 /// A folder held open; see the module docs. Every method takes one plain name relative to it.
 #[derive(Debug)]
 pub struct ConfinedDir {
@@ -236,6 +240,121 @@ impl ConfinedDir {
             return Err(refused());
         }
         imp::move_into(&self.dir, name, &to.dir, to_name)
+    }
+
+    /// A new folder `name` in this folder, opened without following a link; `AlreadyExists` when anything has that name (a folder
+    /// included: never one made by someone else).
+    pub fn create_dir(&self, name: &OsStr) -> io::Result<Self> {
+        if !valid_component(name) {
+            return Err(refused());
+        }
+        imp::create_dir(&self.dir, name).map(|dir| Self { dir })
+    }
+
+    /// What the link `name` holds (its text, never followed). Unix only; elsewhere `Unsupported`.
+    pub fn read_link(&self, name: &OsStr) -> io::Result<std::ffi::OsString> {
+        if !valid_component(name) {
+            return Err(refused());
+        }
+        imp::read_link(&self.dir, name)
+    }
+
+    /// A new link `name` holding `target` as its text (nothing is looked up through it). Unix only; elsewhere `Unsupported`.
+    pub fn make_link(&self, name: &OsStr, target: &OsStr) -> io::Result<()> {
+        if !valid_component(name) {
+            return Err(refused());
+        }
+        imp::make_link(&self.dir, name, target)
+    }
+
+    /// ADR-0171 (t-6112 step 2): copies the entry `name` of this folder to the new name `to_name` in the folder `to`, through the
+    /// handles only: a folder is made new (never an existing one) and copied entry by entry, a file is read without following a link and
+    /// written as a new file (its Unix permission bits kept, the process umask applied), and a link is copied as a link with the same
+    /// text, never followed (Windows refuses a link: git there makes none unless asked). Anything else (a FIFO, a device) is refused.
+    /// `go_on` is asked before each entry; `false` stops the copy with `Interrupted`. A tree deeper than [`MAX_TREE_DEPTH`] folders is
+    /// refused there (each level holds two handles and a stack frame). A copy that fails leaves what it made so far:
+    /// [`Self::remove_tree`] takes it back.
+    pub fn copy_into(
+        &self,
+        name: &OsStr,
+        to: &ConfinedDir,
+        to_name: &OsStr,
+        go_on: &mut dyn FnMut() -> bool,
+    ) -> io::Result<()> {
+        self.copy_at(name, to, to_name, go_on, 0)
+    }
+
+    fn copy_at(
+        &self,
+        name: &OsStr,
+        to: &ConfinedDir,
+        to_name: &OsStr,
+        go_on: &mut dyn FnMut() -> bool,
+        depth: usize,
+    ) -> io::Result<()> {
+        if !go_on() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if depth > MAX_TREE_DEPTH {
+            return Err(refused());
+        }
+        let entry = self.entry(name)?.ok_or(io::ErrorKind::NotFound)?;
+        match entry.kind {
+            EntryKind::Folder => {
+                let from = self.subdir(name, false)?;
+                let made = to.create_dir(to_name)?;
+                for child in from.names()? {
+                    from.copy_at(&child, &made, &child, go_on, depth + 1)?;
+                }
+                Ok(())
+            }
+            EntryKind::File => {
+                let mut from = self.open_read(name)?;
+                let mut made = to.create_new(to_name, entry.mode & 0o777)?;
+                io::copy(&mut from, &mut made)?;
+                Ok(())
+            }
+            EntryKind::Link => to.make_link(to_name, &self.read_link(name)?),
+            EntryKind::Other => Err(refused()),
+        }
+    }
+
+    /// Removes the entry `name` and, for a folder, everything in it, through the handles: a folder is opened without following a
+    /// link and emptied entry by entry, a link is removed as itself. Nothing by that name is not an error. Best effort on Windows for
+    /// read-only files (the removal refuses one). A tree deeper than [`MAX_TREE_DEPTH`] folders is refused there.
+    pub fn remove_tree(&self, name: &OsStr) -> io::Result<()> {
+        self.remove_at(name, 0)
+    }
+
+    fn remove_at(&self, name: &OsStr, depth: usize) -> io::Result<()> {
+        if depth > MAX_TREE_DEPTH {
+            return Err(refused());
+        }
+        match self.entry(name)? {
+            None => Ok(()),
+            Some(e) if e.kind == EntryKind::Folder => {
+                let folder = self.subdir(name, false)?;
+                for child in folder.names()? {
+                    folder.remove_at(&child, depth + 1)?;
+                }
+                drop(folder);
+                self.remove_dir(name)
+            }
+            // A file, or a link as itself (a Windows folder link or junction is removed as a folder entry, never followed).
+            Some(_) => self
+                .remove_file(name)
+                .or_else(|e| self.remove_dir(name).map_err(|_| e)),
+        }
+    }
+
+    /// The names in this folder (`.` and `..` left out).
+    fn names(&self) -> io::Result<Vec<std::ffi::OsString>> {
+        let mut names = Vec::new();
+        self.visit(|item| {
+            names.push(item.name);
+            std::ops::ControlFlow::Continue(())
+        })?;
+        Ok(names)
     }
 
     /// Whether the folder `other` is on the same volume as this one (Unix device number, Windows volume serial number), so an entry
@@ -478,6 +597,49 @@ mod imp {
         // SAFETY: a live directory descriptor and a NUL-terminated name; flags 0 removes a non-directory entry itself.
         let r = unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0) };
         if r < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub(super) fn create_dir(dir: &File, name: &OsStr) -> io::Result<File> {
+        let c = cname(name)?;
+        // SAFETY: a live directory descriptor and a NUL-terminated name.
+        if unsafe { libc::mkdirat(dir.as_raw_fd(), c.as_ptr(), 0o777) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        subdir(dir, name, false)
+    }
+
+    pub(super) fn read_link(dir: &File, name: &OsStr) -> io::Result<std::ffi::OsString> {
+        use std::os::unix::ffi::OsStringExt;
+        let c = cname(name)?;
+        let mut buf = vec![0u8; 4096];
+        // SAFETY: a live directory descriptor, a NUL-terminated name and a buffer of the stated length.
+        let n = unsafe {
+            libc::readlinkat(
+                dir.as_raw_fd(),
+                c.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+            )
+        };
+        if n < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let n = usize::try_from(n).map_err(|_| refused())?;
+        // A full buffer may be cut: refused rather than copied short.
+        if n >= buf.len() {
+            return Err(refused());
+        }
+        buf.truncate(n);
+        Ok(std::ffi::OsString::from_vec(buf))
+    }
+
+    pub(super) fn make_link(dir: &File, name: &OsStr, target: &OsStr) -> io::Result<()> {
+        let (c, t) = (cname(name)?, cname(target)?);
+        // SAFETY: NUL-terminated texts and a live directory descriptor; the target is stored as text, never looked up.
+        if unsafe { libc::symlinkat(t.as_ptr(), dir.as_raw_fd(), c.as_ptr()) } < 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())
@@ -801,6 +963,26 @@ mod imp {
         Ok(())
     }
 
+    pub(super) fn create_dir(dir: &File, name: &OsStr) -> io::Result<File> {
+        // FILE_CREATE: fails on any entry by that name, a folder included.
+        nt_open(
+            dir,
+            name,
+            FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            SHARE_ALL,
+            FILE_CREATE,
+            FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+        )
+    }
+
+    pub(super) fn read_link(_: &File, _: &OsStr) -> io::Result<std::ffi::OsString> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub(super) fn make_link(_: &File, _: &OsStr, _: &OsStr) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     pub(super) fn move_into(
         dir: &File,
         name: &OsStr,
@@ -975,6 +1157,15 @@ mod imp {
         unsupported()
     }
     pub(super) fn move_into(_: &File, _: &OsStr, _: &File, _: &OsStr) -> io::Result<()> {
+        unsupported()
+    }
+    pub(super) fn create_dir(_: &File, _: &OsStr) -> io::Result<File> {
+        unsupported()
+    }
+    pub(super) fn read_link(_: &File, _: &OsStr) -> io::Result<std::ffi::OsString> {
+        unsupported()
+    }
+    pub(super) fn make_link(_: &File, _: &OsStr, _: &OsStr) -> io::Result<()> {
         unsupported()
     }
     pub(super) fn same_volume(_: &File, _: &File) -> io::Result<bool> {

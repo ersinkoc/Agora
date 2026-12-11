@@ -230,8 +230,7 @@ git-clone_failed = { $detail ->
     [cancelled] The clone was cancelled.
     [start] git could not be started on this machine.
     [interrupted] The clone was cut off when Agora stopped on this machine. Nothing was put in the folder; clone again.
-    [volume] This machine clones on the drive that holds Agora's own data, and this folder is on another drive. Choose a folder on that drive.
-    [place] The clone finished, but it could not be moved into its folder. Check the folder, then clone again.
+    [place] The clone finished, but it could not be put into its folder, so nothing was left there. Check the folder, then clone again.
    *[other] The clone failed (exit code { $exit_code }).
 }
 git-clone_target = { $reason ->

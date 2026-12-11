@@ -531,14 +531,11 @@ fn a_clone_the_node_stop_cut_off_is_recorded_at_the_next_start() {
     assert_eq!(std::fs::read_dir(&markers).unwrap().count(), 0);
 }
 
-/// t-6112: git clones on the volume of the node's data folder and the result is moved in, so a target folder on another volume is
-/// refused before git runs, and the folder made for it is taken back. Runs where a folder on another volume than the bed is at hand
-/// (`/dev/shm` or `/tmp` as tmpfs on Linux, or the system's temporary folder), else checks nothing.
-#[test]
-fn a_target_on_another_volume_is_refused_before_git_runs() {
-    let probe = bed(Duration::from_secs(30));
-    let work = agora_platform::ConfinedDir::open_root(&probe.work).unwrap();
-    let other = ["/dev/shm", "/tmp"]
+/// A folder on another volume than the bed's (`/dev/shm` or `/tmp` as tmpfs on Linux, or the system's temporary folder), if one is at
+/// hand: the node's data folder put there makes its clone staging cross volumes.
+fn other_volume(b: &Bed) -> Option<PathBuf> {
+    let work = agora_platform::ConfinedDir::open_root(&b.work).ok()?;
+    ["/dev/shm", "/tmp"]
         .into_iter()
         .map(PathBuf::from)
         .chain(std::iter::once(std::env::temp_dir()))
@@ -546,21 +543,98 @@ fn a_target_on_another_volume_is_refused_before_git_runs() {
             agora_platform::ConfinedDir::open_root(p)
                 .and_then(|d| d.same_volume(&work))
                 .is_ok_and(|same| !same)
-        });
+        })
+}
+
+/// A bed whose node keeps its data on another volume, and that folder (removed when the test ends); `None` where there is none.
+fn bed_across_volumes() -> Option<(Bed, Gone)> {
+    let other = other_volume(&bed(Duration::from_secs(30)));
     let Some(other) = other else {
         eprintln!("no folder on another volume here; nothing checked");
+        return None;
+    };
+    static N: AtomicU32 = AtomicU32::new(0);
+    let data = other.join(format!(
+        "agora-clones-data-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&data);
+    Some((
+        bed_with_data(Duration::from_secs(30), Some(data.clone())),
+        Gone(data),
+    ))
+}
+
+/// A folder removed when it goes out of scope.
+struct Gone(PathBuf);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// t-6112 step 2: git clones on the volume of the node's data folder; a target folder on another volume gets the clone copied in
+/// through the handles (folders made new, files written new with their permission bits, links copied as links), and the staging
+/// goes.
+#[test]
+fn a_target_on_another_volume_gets_a_copy_through_the_handles() {
+    let Some((b, data)) = bed_across_volumes() else {
         return;
     };
-    drop(work);
-    drop(probe);
-    let data = other.join(format!("agora-clones-data-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&data);
-    let b = bed_with_data(Duration::from_secs(30), Some(data.clone()));
-    b.mode("ok");
-    let e = b.clone("owner/repo", "").unwrap_err();
-    let _ = std::fs::remove_dir_all(&data);
-    assert_eq!(code(&e), ErrorCode::GitCloneFailed);
-    assert!(format!("{e:?}").contains("volume"), "{e:?}");
+    b.mode("oktree");
+    b.clone("owner/repo", "").unwrap();
+    let f = b.outcome();
+    assert!(f.error_code.is_empty(), "{f:?}");
+    let repo = b.work.join("repo");
+    assert_eq!(PathBuf::from(&f.path), repo);
+    assert_eq!(
+        std::fs::read_to_string(repo.join("README")).unwrap(),
+        "fake\n"
+    );
+    assert!(repo.join(".git").is_dir());
+    assert!(repo.join("src").join("run.sh").is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(repo.join("src").join("run.sh"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o100, 0o100, "{mode:o}");
+        assert_eq!(
+            std::fs::read_link(repo.join("lnk")).unwrap(),
+            PathBuf::from("README")
+        );
+    }
+    assert_eq!(
+        std::fs::read_dir(data.0.join("clone-staging"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+/// t-6112 step 2: a copy that cannot finish (here a socket in the clone, which no copy takes) is taken back through the handles: the
+/// folder the node made goes and nothing of the clone is left in the project.
+#[cfg(unix)]
+#[test]
+fn a_copy_that_cannot_finish_is_taken_back() {
+    let Some((b, _data)) = bed_across_volumes() else {
+        return;
+    };
+    b.mode("oksocket");
+    b.clone("owner/repo", "").unwrap();
+    let f = b.outcome();
+    assert_eq!(
+        (f.error_code.as_str(), f.detail.as_str()),
+        ("git.clone_failed", "place")
+    );
     assert!(!b.work.join("repo").exists());
-    assert!(!b.dir.join("bin").join("fake-git-args.txt").exists());
+    // Given an empty folder, it is kept, and empty.
+    std::fs::create_dir(b.work.join("given")).unwrap();
+    b.clone("owner/repo", "given").unwrap();
+    assert_eq!(b.outcome().detail, "place");
+    assert_eq!(std::fs::read_dir(b.work.join("given")).unwrap().count(), 0);
 }

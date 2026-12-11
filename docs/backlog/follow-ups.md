@@ -16,10 +16,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   member's stop only for a clone that very window session asked for (`CloneWatch::asked_in`), since a machine stops a clone by its id
   alone. The owner's full window stops any. Keeping who asked (the person) for the clone's life would let the same person's other
   windows stop it too.
-- **A clone onto another volume is refused** (t-6112 step 1, agent-226, 2026-12-11; T133 residual). git clones into the node's
-  staging below its data folder and the result is moved into the target folder through the handles, which only works on one volume,
-  so a target on another drive (common on Windows, projects on `D:`) is refused before git runs (`git.clone_failed`, `volume`). Step 2
-  copies the tree through the handles instead (no link followed, links copied as links). agent-224 holds the next release until it lands.
 - **A flow's checks used this hour are not shown** (t-6005, ADR-0169 decision 7, 2026-12-11). The board's flow line and the Flow page say
   "up to 20 checks an hour" because no message carries how many checks the writer ran this hour (`FlowInfo` and `FlowChanged` hold the
   state and the end only); the tasks taken are counted from the cards. Show "6 of 20 checks this hour" once the schema carries the use.

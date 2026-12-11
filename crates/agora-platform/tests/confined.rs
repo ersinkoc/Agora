@@ -352,3 +352,103 @@ fn an_entry_moves_between_held_folders_as_itself_and_never_replaces() {
             .is_err());
     }
 }
+
+/// t-6112 step 2: a tree is copied between held folders through the handles (folders made new, files written new, a link copied as a
+/// link on Unix and never followed), an existing name is never written into, a stop is honoured, and the tree is taken back through
+/// the handles without following a link.
+#[test]
+fn a_tree_is_copied_and_taken_back_through_the_handles() {
+    let d = tmp();
+    let victim = d.join("victim");
+    fs::create_dir(&victim).unwrap();
+    fs::write(victim.join("keep"), "k").unwrap();
+    fs::create_dir_all(d.join("from").join("t").join("deep")).unwrap();
+    fs::create_dir(d.join("to")).unwrap();
+    fs::write(d.join("from").join("t").join("f"), "x").unwrap();
+    fs::write(d.join("from").join("t").join("deep").join("g"), "y").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            d.join("from").join("t").join("f"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&victim, d.join("from").join("t").join("out")).unwrap();
+    }
+    let root = ConfinedDir::open_root(&d).unwrap();
+    let from = root.subdir(OsStr::new("from"), false).unwrap();
+    let to = root.subdir(OsStr::new("to"), false).unwrap();
+
+    from.copy_into(OsStr::new("t"), &to, OsStr::new("t"), &mut || true)
+        .unwrap();
+    let t = d.join("to").join("t");
+    assert_eq!(fs::read_to_string(t.join("f")).unwrap(), "x");
+    assert_eq!(fs::read_to_string(t.join("deep").join("g")).unwrap(), "y");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(t.join("f")).unwrap().permissions().mode() & 0o100,
+            0o100
+        );
+        // The link is a link with the same text; nothing was copied out of what it points at.
+        assert_eq!(fs::read_link(t.join("out")).unwrap(), victim);
+    }
+    // An existing name is never written into.
+    let e = from
+        .copy_into(OsStr::new("t"), &to, OsStr::new("t"), &mut || true)
+        .unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+    // A stop is honoured before anything is made.
+    let e = from
+        .copy_into(OsStr::new("t"), &to, OsStr::new("t2"), &mut || false)
+        .unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::Interrupted);
+    assert!(!d.join("to").join("t2").exists());
+
+    // Taken back: everything goes, the link as itself, and what it points at stays.
+    to.remove_tree(OsStr::new("t")).unwrap();
+    assert!(!t.exists());
+    assert_eq!(fs::read_to_string(victim.join("keep")).unwrap(), "k");
+    // A link at the name is removed as itself, never followed.
+    agora_platform::link_dir(&victim, &d.join("to").join("l")).unwrap();
+    to.remove_tree(OsStr::new("l")).unwrap();
+    assert!(victim.join("keep").is_file());
+    assert!(to.remove_tree(OsStr::new("missing")).is_ok());
+    // A new folder is never an existing one.
+    assert!(to.create_dir(OsStr::new("n")).is_ok());
+    assert_eq!(
+        to.create_dir(OsStr::new("n")).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+}
+
+/// t-6112 step 2: a tree deeper than `MAX_TREE_DEPTH` folders is refused by the copy and the removal, never walked to the end.
+#[test]
+fn a_tree_too_deep_is_refused() {
+    let d = tmp();
+    let mut deep = d.join("from").join("t");
+    for _ in 0..=agora_platform::MAX_TREE_DEPTH {
+        deep.push("d");
+    }
+    fs::create_dir_all(&deep).unwrap();
+    fs::create_dir(d.join("to")).unwrap();
+    let root = ConfinedDir::open_root(&d).unwrap();
+    let from = root.subdir(OsStr::new("from"), false).unwrap();
+    let to = root.subdir(OsStr::new("to"), false).unwrap();
+    assert!(from
+        .copy_into(OsStr::new("t"), &to, OsStr::new("t"), &mut || true)
+        .is_err());
+    assert!(from.remove_tree(OsStr::new("t")).is_err());
+    // One level less goes through.
+    let mut ok = d.join("from").join("u");
+    for _ in 0..agora_platform::MAX_TREE_DEPTH {
+        ok.push("d");
+    }
+    fs::create_dir_all(&ok).unwrap();
+    from.copy_into(OsStr::new("u"), &to, OsStr::new("u"), &mut || true)
+        .unwrap();
+    to.remove_tree(OsStr::new("u")).unwrap();
+    assert!(!d.join("to").join("u").exists());
+}

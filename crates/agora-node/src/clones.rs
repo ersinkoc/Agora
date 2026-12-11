@@ -627,18 +627,15 @@ impl Clones {
                 .with("exit_code", "0")
                 .with("detail", detail)
         };
-        // git's own folder: the node's, private, and on the target's volume, so the result can be moved in (a clone onto another
-        // volume is refused before git runs, not after it).
+        // git's own folder: the node's, private. On the target's volume the result is moved in; on another it is copied in through the
+        // handles (step 2).
         let staging = self.data_dir.join(STAGING);
         let staging_dir = agora_platform::ensure_private_dir(&staging)
             .and_then(|()| agora_platform::ConfinedDir::open_root(&staging))
             .map_err(|_| start_failed("start"))?;
-        if !staging_dir
+        let copy = !staging_dir
             .same_volume(&held)
-            .map_err(|_| start_failed("start"))?
-        {
-            return Err(start_failed("volume"));
-        }
+            .map_err(|_| start_failed("start"))?;
         let clone_id = format!(
             "cl-{}-{}",
             crate::daemon::now_ms(),
@@ -674,6 +671,7 @@ impl Clones {
             name: os_name.to_os_string(),
             held,
             stage: stage.clone(),
+            copy,
             target: target.clone(),
             created,
             branch: req.branch.clone(),
@@ -803,6 +801,8 @@ struct Job {
     held: agora_platform::ConfinedDir,
     /// This clone's own folder in the node's staging; git runs in it and clones into `name` there.
     stage: PathBuf,
+    /// The staging is on another volume than the target: what git cloned is copied in, not moved.
+    copy: bool,
     target: PathBuf,
     created: bool,
     branch: String,
@@ -883,11 +883,13 @@ impl Job {
         let _ = std::fs::remove_file(&marker);
     }
 
-    /// t-6112: after a clean exit, moves what git cloned (each entry of its folder in the staging, as itself) into the target folder
-    /// the node holds, through the two handles and never replacing anything. A folder above the target swapped for a link meanwhile
-    /// changes nothing: the held folder is moved into wherever it is. `volume` when the two are on different volumes (checked at the
-    /// start too), `place` otherwise; what was moved before a failure stays in the target folder. A move Windows refuses for a moment
-    /// (a scanner holding a file below it) is tried again for up to two seconds.
+    /// t-6112: after a clean exit, puts what git cloned (each entry of its folder in the staging) into the target folder the node
+    /// holds, through the handles and never replacing anything: moved as itself on one volume, copied through the handles across two
+    /// (step 2: folders made new, files read and written, links copied as links, nothing followed), and copied too when a move finds
+    /// the volumes differ after all (a bind mount). A folder above the target swapped for a link meanwhile changes nothing: the held
+    /// folder gets it wherever it is. On a failure (`place`, or `cancelled` when a cancel comes during a copy) what was put there is
+    /// taken back through the handles, so the target is as it was. A move Windows refuses for a moment (a scanner holding a file below
+    /// it) is tried again for up to two seconds.
     fn place(&self) -> Result<(), &'static str> {
         let cloned = agora_platform::ConfinedDir::open_root(&self.stage)
             .and_then(|stage| stage.subdir(&self.name, false))
@@ -899,14 +901,35 @@ impl Job {
                 std::ops::ControlFlow::Continue(())
             })
             .map_err(|_| "place")?;
+        let mut placed = Vec::new();
         for name in names {
+            // A name taken in the target meanwhile is never touched, neither replaced nor taken back.
+            if !matches!(self.held.entry(&name), Ok(None)) {
+                self.take_back(&placed);
+                return Err("place");
+            }
+            if let Err(detail) = self.place_one(&cloned, &name) {
+                placed.push(name);
+                self.take_back(&placed);
+                return Err(detail);
+            }
+            placed.push(name);
+        }
+        Ok(())
+    }
+
+    /// One entry: moved, or copied when the volumes differ.
+    fn place_one(
+        &self,
+        cloned: &agora_platform::ConfinedDir,
+        name: &OsStr,
+    ) -> Result<(), &'static str> {
+        if !self.copy {
             let mut tries = 0;
             loop {
-                match cloned.move_into(&name, &self.held, &name) {
-                    Ok(()) => break,
-                    Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-                        return Err("volume")
-                    }
+                match cloned.move_into(name, &self.held, name) {
+                    Ok(()) => return Ok(()),
+                    Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => break,
                     Err(e)
                         if tries < 20
                             && matches!(
@@ -922,7 +945,23 @@ impl Job {
                 }
             }
         }
-        Ok(())
+        let mut go_on = || !self.cancel.load(Ordering::Acquire);
+        cloned
+            .copy_into(name, &self.held, name, &mut go_on)
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::Interrupted {
+                    "cancelled"
+                } else {
+                    "place"
+                }
+            })
+    }
+
+    /// Takes back what [`Self::place`] put in the target folder (the last one possibly only in part), through the held handle.
+    fn take_back(&self, placed: &[std::ffi::OsString]) {
+        for name in placed {
+            let _ = self.held.remove_tree(name);
+        }
     }
 
     fn command(&self) -> std::process::Command {
