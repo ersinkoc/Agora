@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+// t-6005: Set up a flow starts a role's agent for a part nobody runs, as the Team tab does, and the owner gives it the role from the part.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { agora } from '../gen/agora.js';
+import { setLanguage } from '../i18n';
+import type { AgentTileModel } from '../model';
+import type { CommandBody } from '../net/live';
+import { runHex, teamKey, type TeamV } from '../net/team';
+import { forgetRoleStarts, noteRoleStart } from '../net/teamStart';
+import { GiveContext, type GiveApi, type StartForTask } from '../components/GiveTask';
+import { TeamContext, type TeamSource } from '../components/ProjectTeam';
+import { fixedFlowSource } from './flowDemo';
+import { SetupFlowDialog } from './SetupFlow';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const AT = new Date(2026, 11, 11, 14, 0).getTime();
+const run = (byte: number) => new Uint8Array(16).fill(byte);
+const hex = (byte: number) => runHex(run(byte))!;
+const agent = (id: string, extra: Partial<AgentTileModel> = {}): AgentTileModel => ({ id: `m1/${id}`, name: `${id} name`, accent: '#888', kind: 'claude', machine: 'm1',
+  machineId: 'm1', workspace: '', state: 'idle', preview: '', projectId: 'p', firstRunId: hex(7), runId: run(17), ...extra });
+const team: TeamV = { projectId: 'p', writer: '', version: '4', members: [] };
+const starter: StartForTask = {
+  projects: [{ node: 'm1', projectId: 'p', label: 'proj', path: '/w/proj' }],
+  machines: [{ id: 'm1', name: 'm1', online: true } as StartForTask['machines'][number]],
+  loadKinds: async () => [],
+  inspect: async (_n, path) => ({ path, projectId: 'p', gitRoot: path, branch: 'main', portable: false }),
+  launch: async () => ({ agentId: 'agent-7' }),
+};
+
+let host: HTMLElement;
+let root: Root;
+let sent: { node: string; body: CommandBody }[];
+beforeEach(() => { setLanguage('en'); sent = []; host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); forgetRoleStarts(); document.body.innerHTML = ''; });
+
+function show(agents: AgentTileModel[], o: { start?: StartForTask | null; owner?: boolean } = {}) {
+  const source: TeamSource = { teams: new Map([[teamKey('p', ''), team]]), agents, online: new Set(['m1']), speaks: () => true,
+    ...(o.owner === false ? {} : { send: async (r: { node: string; body: CommandBody }) => { sent.push(r); } }) };
+  const start = o.start === undefined ? starter : o.start;
+  const give = { agents, machines: [], send: async () => ({ ok: true, queued: false }), ...(start ? { start } : {}) } as GiveApi;
+  // The live source has no startRole of its own (the demo's).
+  act(() => root.render(<GiveContext.Provider value={give}><TeamContext.Provider value={source}>
+    <SetupFlowDialog source={fixedFlowSource('p', AT)} flowKey="p" onClose={() => {}} />
+  </TeamContext.Provider></GiveContext.Provider>));
+}
+const part = (slot: string) => document.querySelector(`[data-flow-part="${slot}"]`);
+const click = async (el: Element | null | undefined) => { expect(el).toBeTruthy(); await act(async () => { (el as HTMLElement).click(); }); };
+
+describe('Start for a role from Set up a flow', () => {
+  it('is offered where the Team tab offers it: the owner\'s window, able to start an agent in a folder of the project', () => {
+    show([], { start: null });
+    expect(part('reviewer')?.querySelector('[data-flow-part-start]')).toBeNull();
+    show([], { owner: false });
+    expect(part('reviewer')?.querySelector('[data-flow-part-start]')).toBeNull();
+    show([]);
+    expect(part('reviewer')?.querySelector('[data-flow-part-start]')?.textContent).toBe('Start');
+    // The developer runs: no way on is offered for it.
+    expect(part('developer')?.querySelector('[data-flow-part-start]')).toBeNull();
+  });
+
+  it('opens the ordinary start window with the role\'s preset, over Set up', async () => {
+    show([]);
+    await click(part('reviewer')?.querySelector('[data-flow-part-start]'));
+    expect(document.querySelector('[data-start-ready]')?.getAttribute('data-start-ready')).toBe('role-reviewer');
+    expect(document.querySelector('[data-flow-setup]')).toBeTruthy();
+    expect(document.querySelector('[data-start-ready-intro]')?.textContent).toContain('give it the role below, in Set up a flow.');
+    expect(document.querySelector('[data-start-stacked]')).toBeTruthy();
+    expect(sent).toEqual([]);
+  });
+
+  it('follows the start on the part, and gives the role only on the owner\'s click', async () => {
+    noteRoleStart('m1/agent-7', { projectId: 'p' }, 'reviewer');
+    show([]);
+    expect(part('reviewer')?.querySelector('[data-flow-part-started]')?.getAttribute('data-flow-part-started')).toBe('starting');
+    expect(part('reviewer')?.textContent).toContain('New ReviewerStarting');
+    show([agent('agent-7', { runId: undefined })]);
+    expect(part('reviewer')?.querySelector('[data-flow-part-started]')?.getAttribute('data-flow-part-started')).toBe('waiting');
+    show([agent('agent-7')]);
+    expect(sent).toEqual([]);
+    await click(part('reviewer')?.querySelector('[data-flow-part-give]'));
+    const set = agora.v1.CommandRequest.decode(agora.v1.CommandRequest.encode(sent[0]!.body).finish()).teamRoleSet!;
+    expect([set.agent?.agentId, set.role, String(set.expectedTeamVersion)]).toEqual(['agent-7', agora.v1.TeamRole.TEAM_ROLE_REVIEWER, '4']);
+    expect(part('reviewer')?.querySelector('[data-flow-part-started]')).toBeNull();
+  });
+});

@@ -10,15 +10,13 @@ import { publishErrorKey, type SharedItem, type SharedSource } from '../net/shar
 import type { BoardModel } from '../net/view';
 import { TEAM_ROLES, teamBoard, teamKey, teamRows, type TeamGrantV, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
 import { candidateOf, teamCandidates, teamIneligible, teamRefusal, teamRequest, type IneligibleCandidate, type TeamCandidate, type TeamChange } from '../net/teamActions';
-import { forgetRoleStart, noteRoleStart, rolePreset, roleStartRows, teamStartChoices, useRoleStarts, type RoleStartRow } from '../net/teamStart';
+import { forgetRoleStart, roleStartRows, useRoleStarts, type RoleStartRow } from '../net/teamStart';
 import { resetAtText } from '../net/quota';
 import { endGrant, permissionState, type GrantRequest, type PermissionState } from '../net/teamGrant';
 import { useStartsOn } from '../net/startGrant';
-import { SIGN_IN_CARD } from '../net/signIn';
-import { readyStarted } from '../readyAgent/instruction';
 import { GiveContext } from './GiveTask';
 import { Icon } from './Icon';
-import { StartAgent } from './StartAgent';
+import { RoleStart, roleStartChoices } from './roleStart';
 import { PermissionDialog, type PermissionChoice } from './TeamPermission';
 import { AgentAvatar, Button, Callout, EmptyState, Pill, StatusPill, Tag } from './kit';
 
@@ -437,11 +435,10 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   useRoleStarts();
   const [starting, setStarting] = useState<'choose' | TeamRoleName>();
   const [startFromAgent, setStartFromAgent] = useState<{ node?: string; kind?: string }>();
-  const startChoices = starter ? teamStartChoices(starter.projects, starter.machines, target) : undefined;
-  const canStart = !!act && !!startChoices && startChoices.projects.length > 0 && !!rolePreset('developer');
+  const startChoices = roleStartChoices(starter, target);
+  const canStart = !!act && !!startChoices;
   const started = act ? roleStartRows(target, source?.agents ?? [], source?.online ?? new Set(), held) : [];
   useRenderAt(started.length ? Math.min(...started.map(({ start }) => start.untilMs)) : undefined);
-  const startPreset = starting && starting !== 'choose' ? rolePreset(starting) : undefined;
   const projectNamesMap = new Map((starter?.projects ?? []).map((p) => [p.projectId, p.label]));
   const candidates = act ? teamCandidates(source?.agents ?? [], target, source?.online ?? new Set())
     .filter((c) => ask === 'leader' ? c.agent.id !== leader?.agent?.id || JSON.stringify(c.identity) !== JSON.stringify(leader.member.identity) : !held.has(JSON.stringify(c.identity))) : [];
@@ -500,25 +497,8 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
       initial={renewing && grant ? { actions: grant.actions, includeSkipPermissions: grant.includeSkipPermissions } : undefined}
       onClose={() => { setAllowing(false); setError(undefined); }} onConfirm={(c) => { void allow(c); }} />}
     {canStart && starting === 'choose' && <StartRoleDialog onClose={() => { setStarting(undefined); setStartFromAgent(undefined); }} onPick={setStarting} />}
-    {canStart && starter && startChoices && startPreset && starting && starting !== 'choose' && <StartAgent projects={startChoices.projects} machines={startChoices.machines}
-      initialNode={startFromAgent?.node} initialKind={startFromAgent?.kind}
-      trust={starter.trust} askApproval={starter.askApproval} loadKinds={starter.loadKinds} loadAccounts={starter.loadAccounts} inspect={starter.inspect} list={starter.list}
-      ready={startPreset}
-      onStart={async (node, info, kind, separate, acceptIdentityChange, launch, first) => {
-        // The role is for this project's team: an agent started in another project's folder could never take it.
-        if (info.projectId !== board.projectId) return 'team-start-other-project';
-        const r = await starter.launch(node, info, kind, separate, acceptIdentityChange, launch);
-        // t-606: the agent waits to be signed in from its card, which this window would cover: it closes.
-        if ('failure' in r && r.failure === SIGN_IN_CARD) { setStarting(undefined); setStartFromAgent(undefined); return undefined; }
-        if ('failure' in r) return r.failure;
-        if (r.agentId) {
-          readyStarted(`${node}/${r.agentId}`, startPreset, first);
-          noteRoleStart(`${node}/${r.agentId}`, target, starting);
-        }
-        setStarting(undefined);
-        setStartFromAgent(undefined);
-        return undefined;
-      }}
+    {canStart && starter && startChoices && starting && starting !== 'choose' && <RoleStart starter={starter} choices={startChoices} target={target}
+      projectId={board.projectId} role={starting} initialNode={startFromAgent?.node} initialKind={startFromAgent?.kind}
       onClose={() => { setStarting(undefined); setStartFromAgent(undefined); }} />}
   </div>;
 }

@@ -67,7 +67,9 @@ Owner only, with this device's key; a wide dialog.
   code, step and key; **Start flow** stays off.
 - **Who does each part:** for each slot, in plain words (Developer, Reviewer; the slot's file name shows only in Edit as text), a role
   (the slot's own name preselects the role of that name) or one agent of the team, with who has it now. When nobody runs it, "not
-  running" in the needs-you colour with **Start** (the role start of the Team page) and **Choose another**.
+  running" in the needs-you colour with **Start** (the role start of the Team page) and **Choose another**. Start opens the Team page's
+  start of that role's agent over Set up, which keeps its choices, and is offered where the Team page offers it. The part then follows the
+  start (New Reviewer · Starting, then the agent's name with **Give it the role**); giving the role stays the person's click.
 - **Machines:** each machine of the project with its own choice: **Gives work and runs checks**, **Gives work; runs no checks**, or
   **Off: its agents get no work from the flow**, and a line naming where the checks would run. The window does not change a machine's
   choice (ADR-0169 decision 6).

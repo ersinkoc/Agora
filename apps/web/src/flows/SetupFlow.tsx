@@ -12,6 +12,7 @@ import { visible } from '../net/hidden';
 import { slotWord, type Flow, type FlowBinding } from './flow';
 import { readFlow, type FlowError } from './flowRead';
 import { FlowSteps } from './FlowSteps';
+import { PartRoleStart } from './PartRoleStart';
 import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
 import { DEFAULT_LIMITS, type FlowLimits, type FlowSource, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from './flowSource';
 import './flows.css';
@@ -114,10 +115,11 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
   };
   return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-50 bg-surface-0/70 backdrop-blur-sm" />
+      {/* The start window's levels (StartAgent): a role's start opened from a part, later in the page, comes over it. */}
+      <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
       <Dialog.Content aria-describedby={undefined} data-flow-setup="" aria-busy={busy || undefined}
         onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }} onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
-        className="kit-dialog flow-setup z-[60] w-[min(66rem,calc(100vw-1rem))] max-h-[calc(100dvh-2rem)] overflow-y-auto">
+        className="kit-dialog flow-setup z-50 w-[min(66rem,calc(100vw-1rem))] max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="col-span-2 grid min-w-0 gap-4">
           <div className="flex items-start gap-3">
             <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="flow" /></span>
@@ -167,7 +169,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
                       {p.who && <span className="truncate">{p.who}</span>}
                       {!p.runs && <span className="flow-part__idle">
                         <span className="font-medium text-needs-you">{t(p.binding ? (p.who ? 'flow-part-not-running' : 'flow-part-nobody') : 'flow-part-choose-one', { part: word })}</span>
-                        {p.role && source.startRole && <Button size="sm" data-flow-part-start="" onClick={() => source.startRole?.(flowKey, p.role as TeamRoleName)}>{t('flow-part-start')}</Button>}
+                        {p.role && <PartRoleStart flowKey={flowKey} role={p.role} demo={source.startRole ? () => source.startRole?.(flowKey, p.role as TeamRoleName) : undefined} />}
                         <Button size="sm" data-flow-part-other="" onClick={() => selects.current.get(p.slot)?.focus()}>{t('flow-part-other')}</Button>
                       </span>}
                     </span>

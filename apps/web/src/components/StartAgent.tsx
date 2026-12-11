@@ -113,7 +113,7 @@ function presetSettings(settings: readonly (readonly [string, string])[], listed
   return state;
 }
 
-export function StartAgent({ projects, machines, initialNode, initialPath, initialKind, forTask, ready, again, onAddAgent, trust, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, folders, onStart, onClose }: {
+export function StartAgent({ projects, machines, initialNode, initialPath, initialKind, forTask, ready, readyIntro, again, onAddAgent, trust, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, folders, stacked, onStart, onClose }: {
   projects: readonly ProjectChoice[];
   machines: readonly MachineModel[];
   initialNode?: string;
@@ -128,6 +128,10 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   // ADR-0096: the start is a ready agent ("Helper"): its kinds in order (the one last chosen on this machine first), its settings and its
   // folder rule are preselected; the person can still change each. Nothing else differs from an ordinary start.
   ready?: ReadyPreset;
+  // t-6005: the words that open a ready start, in place of its own (a role's start from Set up a flow gives the role there, not in Team).
+  readyIntro?: string;
+  // t-6005: opened over another window (Set up a flow): its scrim covers that window too, so it reads as one window on top of another.
+  stacked?: boolean;
   // t-4126: a pane's "Restart…" starts the agent it stopped again. On its machine, folder and kind (the initial ones) its account, its launch
   // settings and its conversation are preselected, each only where the machine still lists it (the conversation only while it can be
   // started), and each once. Launch options are not: the person chooses and confirms them as in any start.
@@ -435,7 +439,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
 
   return <Dialog.Root open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
+      <Dialog.Overlay className={`fixed inset-0 ${stacked ? 'z-50' : 'z-40'} bg-surface-0/70 backdrop-blur-sm`} data-start-stacked={stacked || undefined} />
       <Dialog.Content aria-describedby={undefined} aria-label={title} data-start-ready={ready ? ready.id : undefined}
         className="fixed left-1/2 top-[8dvh] z-50 flex max-h-[84dvh] w-[min(36rem,calc(100vw-1.5rem))] -translate-x-1/2 min-[56rem]:top-[5dvh] min-[56rem]:h-[min(90dvh,48rem)] min-[56rem]:max-h-[90dvh] min-[56rem]:w-[min(76rem,calc(100vw-3rem))] flex-col overflow-hidden rounded-l border border-line bg-surface-raised shadow-pop">
         <div className="flex items-center gap-2.5 px-5 pb-1 pt-4">
@@ -444,7 +448,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
           <Dialog.Close className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
         </div>
         {!online.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-5 py-4 min-[56rem]:flex-1">
-          {ready && <p data-start-ready-intro="" className="m-0 text-body text-muted">{t(ready.role ? 'team-start-intro' : 'ready-start-intro', { name: readyName(ready) })}</p>}
+          {ready && <p data-start-ready-intro="" className="m-0 text-body text-muted">{t(readyIntro ?? (ready.role ? 'team-start-intro' : 'ready-start-intro'), { name: readyName(ready) })}</p>}
           {forTask && <p data-start-for-task="" dir="auto" className="m-0 break-words rounded-m border border-line-accent bg-tint-accent px-3 py-2.5 text-body text-ink">{t('start-for-task', { title: visible(forTask.title), project: visible(forTask.project) })}</p>}
           {/* t-4533: on a wide window three columns side by side, so nothing is scrolled out of view: where, which agent, how it acts.
               Each column scrolls by itself when its lists are long; a narrow window shows them one under the other, in the same order. */}

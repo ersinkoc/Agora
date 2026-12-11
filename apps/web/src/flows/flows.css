@@ -77,7 +77,11 @@
 .flow-setup__reason { flex: 0 1 auto; font-size: var(--text-caption); font-weight: 500; text-align: end; }
 @media (max-width: 40rem) { .flow-setup__reason { flex-basis: 100%; } }
 .flow-part { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 0.25rem 0.625rem; align-items: center; }
-.flow-part__idle { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 0.375rem; }
+.flow-part__idle { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+.flow-part__idle > span:first-child { white-space: nowrap; }
+/* A role's agent started from Set up: its name, Starting or Give it the role, and Forget. */
+.flow-part__start { display: inline-flex; flex-wrap: wrap; flex-basis: 100%; order: 1; min-width: 0; align-items: center; gap: 0.375rem; }
+.flow-part__start > .truncate { max-width: 9rem; }
 .flow-part__who { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; min-width: 0; font-size: var(--text-caption); color: var(--text-muted); }
 .flow-limits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
 @media (max-width: 30rem) { .flow-limits { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
