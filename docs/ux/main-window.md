@@ -512,6 +512,8 @@ words in the head's tooltip; under the Fleet console's group a line). Folders th
   then; a reload forgets it. If the window holds none of them it says so. The tile's chip stays inside the tile's one button and opens
   the agent, as the tile does. Screens: `screens/unread-chip-{card,pane,chat}-{dark,light}.png`
   (`scripts/screenshots-unread-chip.mjs`).
+- **Shell on Windows** (t-6250): the built-in Shell opens PowerShell 7 when available, then Windows PowerShell 5.1, then Command
+  Prompt. With confinement on it opens Command Prompt. A custom `shell.toml` keeps its own launch program.
 - **"Claude Code in Shell" (ADR-0094):** while a person runs an agent by hand in a Shell, and its machine found that program in front of the
   terminal (never from the screen), the Shell's tile, pane header and phone row (and header) show a quiet chip, "<agent> in Shell" (neutral
   chrome, a terminal icon), and its state comes from that agent's screen rules. The agent is named as its machine names that kind (the list

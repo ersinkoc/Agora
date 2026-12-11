@@ -88,6 +88,19 @@ pub fn default_shell() -> String {
     }
 }
 
+/// A preferred interactive shell on Windows, when the caller uses the built-in Shell and confinement is off.
+/// If there is no preference, the caller keeps the ordinary default shell.
+pub fn preferred_interactive_shell(_confined: bool) -> Option<Vec<String>> {
+    #[cfg(windows)]
+    {
+        windows::interactive_powershell(_confined, windows::find_powershell)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 pub use held::{
     Collected, HeldBuffer, HeldControl, HeldLines, HeldSignal, LineChunk, LineWriter, PipeLines,
     QueueError, HELD_BUFFER, HELD_LINE_MAX, LINE_COST, LINE_QUEUE,

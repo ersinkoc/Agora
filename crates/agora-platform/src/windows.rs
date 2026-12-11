@@ -3745,13 +3745,6 @@ pub(crate) fn status_line_shell(
     bash_override: Option<&std::ffi::OsStr>,
 ) -> Option<crate::StatusLineShell> {
     use crate::StatusLineShell;
-    let on_path = |program: &str| {
-        let path = std::env::var_os("PATH")?;
-        std::env::split_paths(&path)
-            .filter(|dir| dir.is_absolute())
-            .map(|dir| dir.join(program))
-            .find(|p| p.is_file())
-    };
     if let Some(value) = bash_override.filter(|v| !v.is_empty()) {
         let path = Path::new(value);
         let bash_name = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
@@ -3770,36 +3763,95 @@ pub(crate) fn status_line_shell(
     .map(PathBuf::from)
     .find(|p| p.is_file());
     let bash = standard_bash.or_else(|| {
-        let git = on_path("git.exe")?;
+        let path = std::env::var_os("PATH")?;
+        let git = path_candidates(&path, "git.exe").find(|p| p.is_file())?;
         let p = git.parent()?.parent()?.join(r"bin\bash.exe");
         p.is_file().then_some(p)
     });
     if let Some(bash) = bash {
         return Some(StatusLineShell::GitBash(bash));
     }
+    find_powershell().map(StatusLineShell::PowerShell)
+}
+
+fn path_candidates<'a>(
+    path: &'a std::ffi::OsStr,
+    program: &'static str,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(move |dir| dir.join(program))
+}
+
+pub(crate) fn find_powershell() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
     let usual = [
         ("ProgramFiles", r"PowerShell\7\pwsh.exe"),
         ("LOCALAPPDATA", r"Microsoft\WindowsApps\pwsh.exe"),
         ("USERPROFILE", r".dotnet\tools\pwsh.exe"),
-    ];
-    on_path("pwsh.exe")
-        .or_else(|| {
-            usual
-                .into_iter()
-                .filter_map(|(var, rel)| Some(PathBuf::from(std::env::var_os(var)?).join(rel)))
-                .find(|p| p.is_absolute() && p.is_file())
-        })
-        .or_else(|| {
-            let p = system_dir()?.join(r"WindowsPowerShell\v1.0\powershell.exe");
-            p.is_file().then_some(p)
-        })
-        .map(StatusLineShell::PowerShell)
+    ]
+    .into_iter()
+    .filter_map(|(var, rel)| Some(PathBuf::from(std::env::var_os(var)?).join(rel)))
+    .filter(|p| p.is_absolute());
+    choose_powershell(
+        path_candidates(&path, "pwsh.exe").chain(usual),
+        || Some(system_dir()?.join(r"WindowsPowerShell\v1.0\powershell.exe")),
+        Path::is_file,
+    )
+}
+
+fn choose_powershell(
+    mut modern: impl Iterator<Item = PathBuf>,
+    windows_powershell: impl FnOnce() -> Option<PathBuf>,
+    is_file: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    modern
+        .find(|p| is_file(p))
+        .or_else(|| windows_powershell().filter(|p| is_file(p)))
+}
+
+pub(crate) fn interactive_powershell(
+    confined: bool,
+    find: impl FnOnce() -> Option<PathBuf>,
+) -> Option<Vec<String>> {
+    if confined {
+        return None;
+    }
+    Some(vec![find()?.to_str()?.to_owned(), "-NoLogo".into()])
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod status_line_tests {
     use super::*;
+
+    #[test]
+    fn interactive_shell_prefers_pwsh_then_windows_powershell() {
+        let modern = PathBuf::from(r"C:\Tools\pwsh.exe");
+        let legacy = PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        let launch = |found: &[&Path]| {
+            interactive_powershell(false, || {
+                choose_powershell(
+                    [modern.clone()].into_iter(),
+                    || Some(legacy.clone()),
+                    |p| found.contains(&p),
+                )
+            })
+        };
+        assert_eq!(
+            launch(&[&modern, &legacy]),
+            Some(vec![modern.to_str().unwrap().into(), "-NoLogo".into()])
+        );
+        assert_eq!(
+            launch(&[&legacy]),
+            Some(vec![legacy.to_str().unwrap().into(), "-NoLogo".into()])
+        );
+        assert_eq!(launch(&[]), None);
+        assert_eq!(
+            interactive_powershell(true, || panic!("a confined Shell must keep ComSpec")),
+            None
+        );
+    }
 
     /// RFC 4648's own vectors, and PowerShell's UTF-16LE form of a script.
     #[test]

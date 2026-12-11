@@ -1533,6 +1533,7 @@ option-ask = Önce sorsun
 start-how-it-acts = Nasıl çalışsın
 start-choose-folder-first = Önce bir klasör seçin.
 start-nothing-to-set = { $kind } için burada ayarlanacak bir şey yok.
+start-windows-shell = PowerShell açılır. Kısıtlama açıkken Komut İstemi açılır.
 start-confirm-skip-body = "{ $name }" seçiliyken ajan, çalıştığı sürece komut çalıştırır ve dosyaları size sormadan değiştirir.
 start-confirm-skip-yes = Sormadan başlat
 start-does-not-ask-note = Bu ajan size sormadan çalışacak.

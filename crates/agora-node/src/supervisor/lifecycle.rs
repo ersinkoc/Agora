@@ -3,6 +3,14 @@
 use super::*;
 
 impl Supervisor {
+    fn terminal_argv(&self, kind: &str, argv: &[String], confined: bool) -> Vec<String> {
+        self.kinds
+            .get(kind)
+            .filter(|k| k.built_in_shell)
+            .and_then(|_| agora_platform::preferred_interactive_shell(confined))
+            .unwrap_or_else(|| argv.to_vec())
+    }
+
     /// The program a terminal agent of `kind` is started with. ADR-0087 item 3: a program `agora agent install` made is found first,
     /// then the user's PATH (the node's own, as before), then (#1262) the kind's own install folders.
     fn launch_program(&self, kind: &str, program: &str) -> String {
@@ -97,7 +105,9 @@ impl Supervisor {
         }
         // ADR-0134: the account chosen for the kind, checked again at every launch (a restart after a crash included).
         let account = self.launch_account(id, project, kind)?;
-        let mut argv = argv.to_vec();
+        // Use the effective policy at each launch. A folder manifest owns its own command line.
+        let sb = self.sandbox.for_agent(project, kind);
+        let mut argv = self.terminal_argv(kind, argv, sb.level != crate::sandbox::Level::Off);
         if let Some(first) = argv.first_mut() {
             *first = self.launch_program(kind, first);
         }
@@ -111,7 +121,6 @@ impl Supervisor {
         cfg.rows = self.cfg.terminal.size.rows;
         cfg.limits = self.cfg.limits.process;
         // ADR-0047 decision 1: this agent's confinement, by its project and kind.
-        let sb = self.sandbox.for_agent(project, kind);
         cfg.sandbox = program.and_then(|p| self.sandbox_for(project, kind, worktree, &p));
         // ADR-0134 Amendment A: a confined agent with an account gets that account's folder (checked below as every grant is).
         if let Some(profile) = &mut cfg.sandbox {
@@ -1206,6 +1215,43 @@ impl Supervisor {
         let spawned = step.spawn();
         self.put_back_resume(*step, spawned, now)
             .map_err(super::start::FailedStart::undo)
+    }
+}
+
+#[cfg(test)]
+mod shell_launch_tests {
+    use super::*;
+    use crate::manifests::{shell_manifest, Loaded, Source, SHELL_KIND};
+
+    #[test]
+    fn a_confined_builtin_shell_and_a_folder_override_keep_their_program(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut supervisor = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("shell-launch-test"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        supervisor.register_loaded(Loaded {
+            manifest: shell_manifest()?,
+            source: Source::BuiltIn,
+        });
+        let ordinary = vec![agora_platform::default_shell()];
+        assert_eq!(
+            supervisor.terminal_argv(SHELL_KIND, &ordinary, true),
+            ordinary
+        );
+
+        let custom = Manifest::parse(
+            "kind = 'shell'\ndisplay_name = 'Shell'\nversion = '1'\nmin_engine = 1\n[process]\nlaunch = ['custom-shell', '--custom']\n",
+        )?;
+        let argv = custom.process.launch.clone();
+        supervisor.register_loaded(Loaded {
+            manifest: custom,
+            source: Source::Folder(PathBuf::from("shell.toml")),
+        });
+        assert_eq!(supervisor.terminal_argv(SHELL_KIND, &argv, false), argv);
+        Ok(())
     }
 }
 

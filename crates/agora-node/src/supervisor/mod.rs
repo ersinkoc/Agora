@@ -1133,6 +1133,7 @@ pub struct KindInfo {
 
 struct KindEntry {
     manifest: Manifest,
+    built_in_shell: bool,
     /// ADR-0094: [`Manifest::program_names`], worked out once.
     names: Vec<String>,
     detector: Detector,

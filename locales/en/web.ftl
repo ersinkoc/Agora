@@ -1591,6 +1591,7 @@ start-how-it-acts = How it acts
 # or options ($kind: the agent's name).
 start-choose-folder-first = Choose a folder first.
 start-nothing-to-set = { $kind } has nothing to set here.
+start-windows-shell = Opens PowerShell. With confinement on, it opens Command Prompt.
 start-confirm-skip-body = With "{ $name }" chosen, the agent runs commands and changes files without asking you first, for as long as it runs.
 start-confirm-skip-yes = Start without asking
 start-does-not-ask-note = This agent will act without asking you.

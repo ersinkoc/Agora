@@ -8,26 +8,31 @@ impl Supervisor {
     pub fn register(&mut self, manifest: Manifest) {
         // A hand-made description of a kind replaces a registry one of the same name: it is no longer the registry's (#1133 F5).
         self.registry_kinds.remove(&manifest.kind);
-        self.register_kind(manifest);
+        self.register_kind(manifest, false);
     }
 
     /// [`Self::register`] for a kind converted from the ACP registry (ADR-0092, `manifests::Source::Registry`): the owner's
     /// `agents.registry` policy and the signed-start rule apply to it, by its origin, never by its name alone.
     pub fn register_from_registry(&mut self, manifest: Manifest) {
         self.registry_kinds.insert(manifest.kind.clone());
-        self.register_kind(manifest);
+        self.register_kind(manifest, false);
     }
 
     /// [`Self::register`] or [`Self::register_from_registry`], by where the description came from.
     pub fn register_loaded(&mut self, loaded: crate::manifests::Loaded) {
         if loaded.source == crate::manifests::Source::Registry {
             self.register_from_registry(loaded.manifest);
+        } else if loaded.source == crate::manifests::Source::BuiltIn
+            && loaded.manifest.kind == crate::manifests::SHELL_KIND
+        {
+            self.registry_kinds.remove(&loaded.manifest.kind);
+            self.register_kind(loaded.manifest, true);
         } else {
             self.register(loaded.manifest);
         }
     }
 
-    pub(super) fn register_kind(&mut self, manifest: Manifest) {
+    fn register_kind(&mut self, manifest: Manifest, built_in_shell: bool) {
         let detector = Detector::new(&manifest);
         let ready = Detector::ready(&manifest);
         let typed = Detector::typed(&manifest);
@@ -37,6 +42,7 @@ impl Supervisor {
             KindEntry {
                 names: manifest.program_names(),
                 manifest,
+                built_in_shell,
                 detector,
                 ready,
                 typed,

@@ -566,6 +566,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
             </div>}
             <div className="grid gap-2">
               <h2 className={H}>{t('ide-agent-pick')}</h2>
+              {startable && kind === 'shell' && machineOs === 'windows' && <p className="m-0 text-caption text-muted">{t('start-windows-shell')}</p>}
               {kinds === 'loading' ? <p className="muted m-0">{t('start-loading')}</p> : kinds === 'failed' ? <p role="alert" className="m-0 text-danger">{t('start-kinds-failed')}</p> : kinds.length === 0 ? <p className="muted m-0">{t('start-no-kinds')}</p> :
                 <KindCards kinds={kinds} value={kind} onChange={setKind} disabled={busy} label={t('start-which')} />}
               {startable && <StartLimitHint tool={kind} machineId={node} />}
