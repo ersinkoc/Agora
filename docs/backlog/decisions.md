@@ -57,9 +57,6 @@ Schema means an additive protocol step that the maintainer approves before it is
     d629e509adf7f502a083e324f4943df3ed79185d743335a98baa41b8487aea2b, t-3448; deferred: "şimdilik beklet bakalım"). Its store step
     (t-3461, the board kept by card) is built; `settings` still goes whole (265 KB on blackview) on any change. Recommendation: keep it
     deferred until a standby on a slow link shows the cost; then yes.
-12. **Node-local board retention** (G020 (b) recheck, gmktec/agent-2). The shared board has per-project active and archive limits
-    (ADR-0148); a node-local board keeps every task. Options: (a) the shared board's limits on node-local boards too; (b) keep all.
-    Recommendation: (a), with the same defaults, so a long-lived machine board stays inside the terminal client's snapshot limit.
 13. **Who hears when a leader's give is accepted** (t-2128 S7c). A leader's give on a shared board carries no `dispatch_ref`, so its
     claim has no verified provenance and its acceptance notifies nobody (a leader is not a person). Options: (a) the owner who granted
     the leader, with a reference bound to the grant version and checked at the claim, as `issue_transfer` binds a transfer; (b) nobody,
@@ -106,6 +103,15 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 ## Decided, waiting on the build
 
+- **2026-12-11, the maintainer's answers** ("1,2,3 kabul 4 ikisi de evet, 5 evet, 6 anahtar kapalı kalsın, 7 evet, 500, 8 evet"):
+  - ADR-0173 (the leader told of held work in a shared folder), ADR-0151 Amendment A (one root step left after an update) and
+    ADR-0174 (a machine that refuses the hub's team says so; the signed reset (c2) not now) are accepted with their schema.
+  - ADR-0169 Flows: `TeamSnapshot.flow` (a window that opens later sees the flow in force, the statement to the owner only) and
+    `LocalTaskBoardRow.flow_run` (a machine board's card shows its run) are approved schema; Q1, a task history kind for a flow's
+    steps, is approved (it opens S3d); Q7(b) stays behind its switch, off, undecided.
+  - Node-local board retention (was item 12): (a) as adapted, the newest 500 done cards per project, never one a card not yet done
+    depends on, is a child of or reviews; the store bound trims that project's done cards before it refuses.
+  - Changes lists each file's +/− counts (t-5960): the node's names-and-counts answer is approved schema.
 - **ADR-0146, GitHub review and comment receipts** (was item 16): accepted 2026-12-09 ("tüm bu adr teklifleri onaylıyorum tek tek
   onaylıyorum") after being deferred 2026-12-02. The additive capability and its schema step are approved with it; not built. An unknown
   attempt still needs the real-service check below.

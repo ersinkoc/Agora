@@ -143,9 +143,9 @@ to say where the namespace applies.
   never granted. The node's probe also makes a terminal there, so a kernel where `/dev/ptmx` does not reach the private instance gets
   no namespaces rather than agents without a terminal.
 
-## Amendment A (Proposed, 2026-12-11): the window says when one root step is left after an update
+## Amendment A (Accepted, 2026-12-11): the window says when one root step is left after an update
 
-Status of this amendment: **Proposed** by gmktec/agent-42 for t-6046, with agent-224's answers to the design note (2026-12-11). It adds
+Status of this amendment: **Accepted** by the maintainer on 2026-12-11, with its schema; proposed by gmktec/agent-42 for t-6046, with agent-224's answers to the design note (2026-12-11). It adds
 fields to published messages, so it waits for the maintainer's decision. Nothing here may be built before then.
 
 ### Context

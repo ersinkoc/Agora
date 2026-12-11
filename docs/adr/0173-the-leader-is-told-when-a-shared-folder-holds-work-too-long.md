@@ -1,6 +1,6 @@
 # 0173. The leader is told when a shared folder holds unleased or unpushed work too long
 
-Status: Proposed
+Status: Accepted (the maintainer, 2026-12-11)
 Date: 2026-12-10
 
 Proposed by gmktec-ubuntu/agent-42 for t-5974, with the design answers of blackview/agent-224 (project leader), 2026-12-10. It comes from

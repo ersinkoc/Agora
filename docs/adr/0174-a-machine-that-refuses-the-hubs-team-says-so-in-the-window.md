@@ -1,6 +1,6 @@
 # 0174. A machine that refuses the hub's team says so in the window
 
-Status: Proposed
+Status: Accepted (the maintainer, 2026-12-11; option (c2), the signed reset, not now)
 Date: 2026-12-11
 
 Proposed by gmktec-ubuntu/agent-41 for t-2128 S7b, from the plan of blackview/agent-224 (project leader), 2026-12-11: "B: a Proposed ADR
