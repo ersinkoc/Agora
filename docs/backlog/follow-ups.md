@@ -857,4 +857,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   hub address; a put-back is reported only by programs from that release on.
 - `key→echo` p95 is still ~70 ms under 16 flooding panes, far over budget (`t-5963`, 2026-12-11, `a116b7de3`: `perf-panes.mjs 16` 3-run
   medians `key->echo` p50 30.1 / p95 71.0 ms); next suspect: client-side xterm write/DOM draw under flood (`back->drawn` p50 19.1 /
-  p95 53.9 ms) and hub/relay-to-window frame queuing (`out->back` p50 1.9 / p95 31.9 ms).
+  p95 53.9 ms) and hub/relay-to-window frame queuing (`out->back` p50 1.9 / p95 31.9 ms). `t-6285` (2026-12-11) tested `WebglAddon`
+  on Mac Apple M4 (`key->echo` `29.2/39.3 -> 29.0/39.5 ms`), `batch-raf` (`27.7/66.2 -> 34.5/79.1 ms`), and checked inactive tabs
+  (`Workspace.tsx` already unmounts `!visible` tabs); DOM default kept, leaving xterm.js synchronous parse/layout or `out->back`
+  queuing as the remaining bottlenecks.

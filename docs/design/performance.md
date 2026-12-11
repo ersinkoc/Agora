@@ -1650,3 +1650,19 @@ A follow-up window prototype (`/tmp/t5963-win-fg/`: `TerminalWriteScheduler` in 
 
 **Dropped:** `key->echo` p50 regressed (`30.1 -> 33.6 ms`) and the `p95` gain (`71.0 -> 67.6 ms`) is within 3-run noise.
 
+### Client-side `back->drawn` under flood (t-6285, 2026-12-11)
+
+1. **Quiet Chromium CPU profile (`blackview`, `perf-panes.mjs 16`, `4717.5 ms` sampled during 60-key flood):**
+   - All 6 panes in `Six (3 × 2)` are visible (`251×415`, 0 hidden/covered).
+   - `(program)` (Blink layout/paint/compositing): `1154.3 ms` (`24.5%`).
+   - `@xterm/xterm`: `460.5 ms` self (`9.8%`), `parse` inclusive `830.2 ms` (`17.6%`), `_innerWrite` inclusive `480.2 ms` (`10.2%`), `print` self `145.7 ms` (`3.1%`), `copyFrom` `53.0 ms` (`1.1%`), `scroll` `49.9 ms` (`1.1%`), `createRow` `15.6 ms` (`0.3%`), `replaceChildren` `15.8 ms` (`0.3%`).
+   - App/net/React: `live.ts` `28.7 ms` (`0.6%`), `renderer.ts` `12.9 ms` (`0.3%`), `react-dom` `5.6 ms` (`0.1%`).
+2. **Candidate 1 (`WebglAddon` default `gpu: true`):**
+   - Headless software GL (`blackview`): stalled at `1 pane(s) flooding` (`perf-panes.mjs` watches `.xterm-rows` text, which WebGL does not update).
+   - Real GPU (`mac`, Apple M4 ANGLE Metal verified on all 6 panes, headed Chromium, common xterm `buffer/onRender->rAF` probe, 3x DOM vs 3x WebGL on `75307e476`): under flood `key->echo` `29.2/39.3 -> 29.0/39.5 ms`, `back->drawn` `27.0/38.8 -> 25.0/38.1 ms`, `out->back` `0.6/5.3 -> 0.9/7.2 ms`; quiet `key->echo` `19.5/35.8 -> 31.8/35.6 ms`. **Kept DOM default** (no tail win under flood; quiet p50 worse).
+3. **Burst coalescing per pane per RAF (`PaneWriteBatcher` in `/tmp/t6285-batch-raf/`, focused `<= 256 B` immediate):**
+   - `blackview` 3-run medians vs clean base (`perf-panes.mjs 16`): `key->echo` `27.7/66.2 -> 34.5/79.1 ms`, `out->back` `1.9/37.5 -> 2.5/29.9 ms`, `out->answer` `1.5/36.8 -> 1.7/28.4 ms`, `back->drawn` `20.6/52.7 -> 24.7/48.8 ms`. **Dropped** (`key->echo` p50 and p95 regressed).
+4. **Non-visible / tabbed panes (Candidates 2 & 3):**
+   - `apps/web/src/layout/Workspace.tsx` (`if (!f || !visible.has(p.id)) return null;`) already unmounts inactive tabs, so hidden tabs do not mount `TerminalView` or `xterm.js`.
+
+
