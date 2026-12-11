@@ -185,10 +185,18 @@ export function startGrantFailureKey(code: string | undefined): string | undefin
 /** An installed kind of the machine, as the dialog lists it. */
 export interface InstalledKind { kind: string; name: string }
 
+interface StartGrantProject {
+  projectId: string;
+  name: string;
+  path: string;
+  /** A known checkout makes this machine eligible for the hub's statement of the requesting project. */
+  checkout?: boolean;
+}
+
 /** What the owner's window can do on a machine; each change resolves to `undefined` when the machine took it, else its refusal's code. */
 export interface StartGrantAccess {
   /** The projects checked out on the machine (its folder there), as the window knows them now. */
-  projects(nodeId: string): { projectId: string; name: string; path: string }[];
+  projects(nodeId: string): StartGrantProject[];
   list(nodeId: string): Promise<StartGrantInForce[]>;
   kinds(nodeId: string): Promise<InstalledKind[]>;
   set(r: StartGrantRequest): Promise<string | undefined>;
@@ -201,7 +209,7 @@ const codeOf = (e: unknown): string => (e as { code?: string })?.code ?? 'hub.un
 
 /** Sign with `device`, send to the machine: the one way the window changes a permission. */
 export function startGrantAccess(command: Command, device: Device,
-  projects: (nodeId: string) => { projectId: string; name: string; path: string }[]): StartGrantAccess {
+  projects: (nodeId: string) => StartGrantProject[]): StartGrantAccess {
   const run = async (nodeId: string, body: CommandBody): Promise<string | undefined> => {
     try {
       await command(nodeId, body);
@@ -241,7 +249,7 @@ export const useStartGrantAccess = (): StartGrantAccess | undefined => useSyncEx
 
 /** The app's one line: registers the access while this window is the owner's with a device key and a hub to ask. */
 export function useRegisterStartGrants(command: Command | undefined, device: Device | undefined, owner: boolean,
-  projects: (nodeId: string) => { projectId: string; name: string; path: string }[]): void {
+  projects: (nodeId: string) => StartGrantProject[]): void {
   // The newest list, read when asked: a new function on every render neither re-registers nor drops the access.
   const projectsNow = useRef(projects);
   projectsNow.current = projects;
@@ -254,7 +262,7 @@ export function useRegisterStartGrants(command: Command | undefined, device: Dev
 
 /** ADR-0170 (t-5861 step 4): of `machineIds`, those where agents of `projectId` may start agents now, for Team › "What the leader may
  * do" (the owner's window only; read once per project and set of machines). */
-export function useStartsOn(projectId: string, machineIds: readonly string[]): string[] {
+export function useStartsOn(projectId: string, machineIds: readonly string[], refresh = 0): string[] {
   const access = useStartGrantAccess();
   const key = [...new Set(machineIds)].sort().join('\n');
   const [on, setOn] = useState<string[]>([]);
@@ -266,6 +274,6 @@ export function useStartsOn(projectId: string, machineIds: readonly string[]): s
       .then((g) => (g.some((x) => x.projectId.toLowerCase() === want) ? id : undefined), () => undefined)))
       .then((found) => { if (live) setOn(found.filter((x): x is string => !!x)); });
     return () => { live = false; };
-  }, [access, key, projectId]);
+  }, [access, key, projectId, refresh]);
   return on;
 }

@@ -5457,3 +5457,20 @@ changes-known-counts = Known counts only
 changes-counts-unavailable = Counts unavailable
 changes-more-files = Show more files
 changes-line-counts = { $added } added, { $removed } removed
+
+# Team's coordinator preset uses the existing per-machine start grant (ADR-0170).
+coordinator-grant-open = Let this agent coordinate…
+coordinator-grant-title = Let { $agent } start helpers
+coordinator-grant-role = Follows the project's leader, in the folders you choose and their subfolders. Helpers still ask before using tools.
+coordinator-grant-machines = Choose machines with a folder of this project.
+coordinator-grant-folder = Choose a folder
+coordinator-grant-kind = Choose an agent to start
+coordinator-grant-choose = Select…
+coordinator-grant-loading = Reading this machine's choices…
+coordinator-grant-existing = This project already has permission here. Change it on the machine's card.
+coordinator-grant-open-machine = Open machine
+coordinator-grant-saved = Helpers can now start in { $path }.
+coordinator-grant-limits = The permission lasts { $days } days. Each machine allows { $agents } agents at once and { $limit } starts per hour, until { $percent }% of the plan window is used.
+coordinator-grant-confirm = Let the leader start helpers
+coordinator-grant-close = Done
+coordinator-grant-no-kinds = No agents are installed on this machine.

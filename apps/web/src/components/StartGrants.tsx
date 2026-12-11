@@ -259,3 +259,143 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
     </Shell>
   );
 }
+
+type CoordinatorDraft = {
+  machineName: string;
+  folder: string;
+  kind: string;
+  kinds?: InstalledKind[];
+  existing?: boolean;
+  failure?: string;
+  saved?: boolean;
+};
+
+/** The Team preset signs one leader-only start grant on each selected machine. */
+export function CoordinatorGrantDialog({ projectId, leader, machines, onClose, onDone }: {
+  projectId: string; leader: string; machines: readonly MachineModel[]; onClose: () => void; onDone: () => void;
+}) {
+  const access = useStartGrantAccess();
+  const [drafts, setDrafts] = useState(new Map<string, CoordinatorDraft>());
+  const [busy, setBusy] = useState(false);
+  const supported = machines.filter(startGrantOffered);
+  const waiting = [...drafts].filter(([, draft]) => !draft.saved);
+  const shown = [
+    ...machines.filter((m) => startGrantOffered(m) || drafts.has(m.id)),
+    ...[...drafts].filter(([node]) => !machines.some((m) => m.id === node))
+      .map(([id, draft]) => ({ id, name: draft.machineName, online: false })),
+  ];
+  const anySaved = [...drafts.values()].some((draft) => draft.saved);
+  const matchesProject = (project: string) => project.toLowerCase() === projectId.toLowerCase();
+  const hasGrant = (list: readonly StartGrantInForce[]) => list.some((grant) => matchesProject(grant.projectId));
+  const foldersOn = (node: string) => access?.projects(node).filter((project) => project.path) ?? [];
+  const ready = waiting.length > 0 && waiting.every(([node, draft]) => supported.some((m) => m.id === node)
+    && draft.kinds?.some((k) => k.kind === draft.kind) && foldersOn(node).some((p) => p.path === draft.folder)
+    && !draft.existing);
+
+  const change = (node: string, patch: Partial<CoordinatorDraft>) => {
+    setDrafts((old) => {
+      const current = old.get(node);
+      return current ? new Map(old).set(node, { ...current, ...patch }) : old;
+    });
+  };
+  const select = async (node: string, machineName: string, on: boolean) => {
+    if (!access || busy) return;
+    if (!on) {
+      setDrafts((old) => {
+        const next = new Map(old);
+        next.delete(node);
+        return next;
+      });
+      return;
+    }
+    const ownFolders = foldersOn(node).filter((p) => matchesProject(p.projectId));
+    const draft: CoordinatorDraft = { machineName, folder: ownFolders.length === 1 ? ownFolders[0]?.path ?? '' : '', kind: '' };
+    setDrafts((old) => new Map(old).set(node, draft));
+    let loaded: Partial<CoordinatorDraft>;
+    try {
+      const [kinds, grants] = await Promise.all([access.kinds(node), access.list(node)]);
+      loaded = { kinds, existing: hasGrant(grants), kind: kinds.length === 1 ? kinds[0]?.kind ?? '' : '' };
+    } catch {
+      loaded = { failure: 'hub.unreachable' };
+    }
+    // A reply from a machine that has since been cleared or selected again belongs to the old selection.
+    setDrafts((old) => old.get(node) === draft ? new Map(old).set(node, { ...draft, ...loaded }) : old);
+  };
+
+  const save = async () => {
+    if (!access || busy || !ready) return;
+    setBusy(true);
+    await Promise.all(waiting.map(async ([node, draft]) => {
+      const request: StartGrantRequest = {
+        nodeId: node, projectId, who: ['leader'], kinds: [draft.kind], folders: [draft.folder], skipPermissions: false,
+        maxRunning: DEFAULT_MAX_RUNNING, startsPerHour: DEFAULT_STARTS_PER_HOUR, quotaPercent: DEFAULT_QUOTA_PERCENT, days: DEFAULT_DAYS,
+      };
+      if (problemOf(request)) { change(node, { failure: 'protocol.invalid_message' }); return; }
+      try {
+        if (hasGrant(await access.list(node))) { change(node, { existing: true, failure: undefined }); return; }
+        const failure = await access.set(request);
+        change(node, { saved: !failure, failure });
+      } catch {
+        change(node, { failure: 'hub.unreachable' });
+      }
+    }));
+    setBusy(false);
+    onDone();
+  };
+
+  return <Shell data="data-coordinator-grant" title={t('coordinator-grant-title', { agent: leader })} busy={busy} onClose={onClose}>
+    <div className="col-start-2 grid min-w-0 gap-3 text-muted">
+      <p className="m-0">{t('coordinator-grant-role')}</p>
+      <fieldset className="m-0 grid min-w-0 gap-3 border-0 p-0" disabled={busy}>
+        <legend className="mb-1 text-xs font-medium text-ink">{t('coordinator-grant-machines')}</legend>
+        {shown.map((machine, index) => {
+          const draft = drafts.get(machine.id);
+          const folders = [...new Set(foldersOn(machine.id).map((p) => p.path))];
+          const canChoose = draft && !draft.existing && !draft.saved && !!draft.kinds?.length;
+          return <div key={machine.id} className="grid min-w-0 gap-2">
+            <label className="flex items-center gap-2 text-ink pointer-coarse:min-h-11">
+              <input type="checkbox" {...(index === 0 ? { 'data-start-grant-first': '' } : {})} checked={!!draft} disabled={draft?.saved}
+                onChange={(e) => { void select(machine.id, machine.name, e.target.checked); }} />
+              {visible(machine.name)}
+            </label>
+            {draft && <div className="ms-5 grid min-w-0 gap-2">
+              {draft.existing && <p className="m-0 text-xs">{t('coordinator-grant-existing')}{' '}
+                <a className="link" href={`#/machines/${encodeURIComponent(machine.id)}`}>{t('coordinator-grant-open-machine')}</a>
+              </p>}
+              {draft.saved && <p role="status" className="m-0 text-xs">{t('coordinator-grant-saved', { path: visible(draft.folder) })}</p>}
+              {!startGrantOffered(machine) && !draft.saved && <p className="m-0 text-xs">{t('machine-offline')}</p>}
+              {draft.kinds?.length === 0 && !draft.existing && <p role="status" className="m-0 text-xs">{t('coordinator-grant-no-kinds')}</p>}
+              {draft.failure && <p role="alert" className="m-0 text-xs text-danger">{failureText(draft.failure)}</p>}
+              {!draft.existing && !draft.saved && !draft.kinds && !draft.failure && <p role="status" className="m-0 text-xs">{t('coordinator-grant-loading')}</p>}
+              {canChoose && <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                <label className="grid min-w-0 gap-1">
+                  <span className="text-xs font-medium text-ink">{t('coordinator-grant-folder')}</span>
+                  <select className="min-h-11 min-w-0 rounded-s border border-line bg-surface-1 px-2 text-sm" value={draft.folder}
+                    onChange={(e) => change(machine.id, { folder: e.target.value })}>
+                    <option value="">{t('coordinator-grant-choose')}</option>
+                    {folders.map((path) => <option key={path} value={path}>{visible(path)}</option>)}
+                  </select>
+                </label>
+                <label className="grid min-w-0 gap-1">
+                  <span className="text-xs font-medium text-ink">{t('coordinator-grant-kind')}</span>
+                  <select className="min-h-11 min-w-0 rounded-s border border-line bg-surface-1 px-2 text-sm" value={draft.kind}
+                    onChange={(e) => change(machine.id, { kind: e.target.value })}>
+                    <option value="">{t('coordinator-grant-choose')}</option>
+                    {draft.kinds?.map((kind) => <option key={kind.kind} value={kind.kind}>{visible(kind.name)}</option>)}
+                  </select>
+                </label>
+              </div>}
+            </div>}
+          </div>;
+        })}
+      </fieldset>
+      <p className="m-0 text-xs">{t('coordinator-grant-limits', {
+        days: DEFAULT_DAYS, agents: DEFAULT_MAX_RUNNING, limit: DEFAULT_STARTS_PER_HOUR, percent: DEFAULT_QUOTA_PERCENT,
+      })}</p>
+    </div>
+    <div className="col-span-2 mt-4 flex flex-wrap justify-end gap-2">
+      <Button disabled={busy} onClick={onClose}>{t(anySaved ? 'coordinator-grant-close' : 'start-grant-cancel')}</Button>
+      <Button variant="primary" disabled={busy || !ready} onClick={() => { void save(); }}>{t('coordinator-grant-confirm')}</Button>
+    </div>
+  </Shell>;
+}

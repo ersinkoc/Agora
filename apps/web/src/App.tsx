@@ -824,9 +824,14 @@ export function App() {
     [api, link, device, githubMachines, role]);
   useRegisterTakeOver(recordOwner ? api?.command : undefined, device, recordOwner, !hub); // ADR-0086 Amendment B (t-947): "Let this machine take over"
   // ADR-0170 (t-5861 step 4): "Let agents start agents" on the owner's machine cards, for the projects checked out on each machine.
-  useRegisterStartGrants(recordOwner ? api?.command : undefined, device, recordOwner, (node) => (live ? projectChoices(live) : [])
-    .filter((p) => p.node === node)
-    .map((p) => ({ projectId: p.projectId, name: (p.path ?? '').split(/[\\/]/).filter(Boolean).pop() ?? p.projectId, path: p.path ?? '' })));
+  useRegisterStartGrants(recordOwner ? api?.command : undefined, device, recordOwner, (node) => {
+    if (!live) return [];
+    const checkouts = new Set([...live.checkouts.values()].filter((p) => p.nodeId === node).map((p) => p.projectId.toLowerCase()));
+    return projectChoices(live).filter((p) => p.node === node).map((p) => ({
+      projectId: p.projectId, name: (p.path ?? '').split(/[\\/]/).filter(Boolean).pop() ?? p.projectId,
+      path: p.path ?? '', checkout: checkouts.has(p.projectId.toLowerCase()),
+    }));
+  });
   // ADR-0086 Amendment E (t-3558 S3b): automatic take-over, while the hub states it; the hub's own machine is read when the owner presses.
   hubLocalNode.current = signInMachines.find((m) => m.hubLocal)?.id;
   useRegisterAutoTakeover(recordOwner ? api?.command : undefined, device, recordOwner && hubCapabilities.includes(AUTO_TAKEOVER_CAPABILITY),

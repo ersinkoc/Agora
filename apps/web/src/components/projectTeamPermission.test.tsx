@@ -5,12 +5,14 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { agora } from '../gen/agora.js';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { CommandBody } from '../net/live';
 import { runHex, teamKey, type TeamV } from '../net/team';
 import { grantOffered, LEADER_GIVE_CAPABILITY, MOVE_ON_QUOTA_CAPABILITY, moveOnQuotaOffered, type GrantRequest } from '../net/teamGrant';
-import type { BoardModel } from '../net/view';
+import { setStartGrantAccess, START_GRANT_CAPABILITY } from '../net/startGrant';
+import type { BoardModel, MachineModel } from '../net/view';
+import { GiveContext, type StartForTask } from './GiveTask';
 import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -40,15 +42,20 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  setStartGrantAccess(undefined);
   document.body.innerHTML = '';
 });
 
 const SET = { projectId: 'p#folded', end: false } as agora.v1.TeamGrantSet.$Properties;
-function show(extra: Partial<TeamSource> = {}, agents = [agent('agent-1', 1, 11)], held: TeamV = team) {
+function show(extra: Partial<TeamSource> = {}, agents = [agent('agent-1', 1, 11)], held: TeamV = team, start?: StartForTask) {
   const source: TeamSource = { teams: new Map([[teamKey('p', ''), held]]), agents, online: new Set(['m1']), speaks: () => true,
     send: async (r) => { sent.push(r); },
     grants: { offered: (b) => !b.writer, sign: async (r) => { signed.push(r); return r.actions.length ? SET : undefined; } }, ...extra };
-  act(() => root.render(<TeamContext.Provider value={source}><ProjectTeam board={board} machines={[]} /></TeamContext.Provider>));
+  act(() => root.render(<TeamContext.Provider value={source}>
+    <GiveContext.Provider value={start ? { agents, machines: start.machines, start, send: async () => ({ ok: true, queued: false }) } : undefined}>
+      <ProjectTeam board={board} machines={[]} />
+    </GiveContext.Provider>
+  </TeamContext.Provider>));
 }
 const open = () => document.querySelector<HTMLButtonElement>('[data-team-permission-open]');
 const click = async (el: Element | null | undefined) => { expect(el).toBeTruthy(); await act(async () => { (el as HTMLElement).click(); }); };
@@ -175,4 +182,32 @@ describe('where the window offers it', () => {
     expect(moveOnQuotaOffered({}, both, quota)).toBe(true);
     expect(moveOnQuotaOffered({}, [LEADER_GIVE_CAPABILITY], quota)).toBe(false);
   });
+});
+
+it('offers the coordinator preset only for the owner and targets with the requesting project', async () => {
+  const machine = (id: string, name: string, online = true): MachineModel => ({
+    id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 0, capabilities: [START_GRANT_CAPABILITY, LEADER_GIVE_CAPABILITY],
+  });
+  const neverUsed = () => { throw new Error('The preset uses start grants, not the person’s start command'); };
+  const start: StartForTask = {
+    machines: [machine('m1', 'Project server'), machine('m2', 'Other project server'), machine('m3', 'Offline', false), machine('m4', 'Workspace only')],
+    projects: [], loadKinds: neverUsed, inspect: neverUsed, launch: neverUsed,
+  };
+  const preset = () => [...document.querySelectorAll('button')].find((button) => button.textContent === t('coordinator-grant-open'));
+  show({}, undefined, team, start);
+  expect(preset()).toBeUndefined();
+  setStartGrantAccess({
+    projects: (node) => [{ projectId: node === 'm2' ? 'other' : team.projectId, name: 'Work', path: '/work', checkout: node !== 'm4' }],
+    list: async () => [], kinds: async () => [], set: async () => undefined,
+    end: async () => undefined, stopStarted: async () => undefined,
+  });
+  show({}, undefined, team, start);
+  await click(preset());
+  const dialog = document.querySelector('[data-coordinator-grant]');
+  expect(dialog?.textContent).toContain('Project server');
+  expect(dialog?.textContent).not.toContain('Other project server');
+  expect(dialog?.textContent).not.toContain('Offline');
+  expect(dialog?.textContent).not.toContain('Workspace only');
+  show({}, [agent('agent-1', 1, 11, { closed: true })], team, start);
+  expect(document.querySelector('[data-coordinator-grant]')).toBeNull();
 });

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { setStartGrantAccess, START_GRANT_CAPABILITY, type StartGrantAccess, type StartGrantInForce } from '../net/startGrant';
 import type { MachineModel } from '../net/view';
-import { StartGrantConfirm, StartGrantDialog, StartGrantLines, startGrantItems, untilText } from './StartGrants';
+import { CoordinatorGrantDialog, StartGrantConfirm, StartGrantDialog, StartGrantLines, startGrantItems, untilText } from './StartGrants';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -112,5 +112,74 @@ describe('agents starting agents on the machine card (ADR-0170, t-5861 step 4)',
     await flush();
     expect(a.stopStarted).toHaveBeenCalledWith('build', 'github.com/acme/shop');
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the coordinator preset', () => {
+  const projectId = 'github.com/acme/coordination';
+  const machines = [
+    machine({ id: 'linux', name: 'Linux server' }),
+    machine({ id: 'mac', name: 'Mac' }),
+    machine({ id: 'offline', name: 'Offline', online: false }),
+  ];
+  const byName = (name: string) => [...document.querySelectorAll('label')].find((label) => label.textContent?.trim() === name)
+    ?.querySelector<HTMLInputElement>('input');
+  const selectFields = () => [...document.querySelectorAll<HTMLSelectElement>('[data-coordinator-grant] select')];
+  const choose = (control: HTMLSelectElement | undefined, value: string) => {
+    if (!control) throw new Error('Missing fixture control');
+    control.value = value;
+    control.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const show = () => act(() => root.render(<CoordinatorGrantDialog projectId={projectId}
+    leader="Sam" machines={machines} onClose={() => {}} onDone={() => {}} />));
+
+  it('uses the leader project and each chosen destination, and retries only a refused machine', async () => {
+    const set = vi.fn<StartGrantAccess['set']>()
+      .mockResolvedValueOnce(undefined).mockResolvedValueOnce('hub.unreachable').mockResolvedValueOnce(undefined);
+    const a = access({
+      projects: (node) => [
+        { projectId, name: 'Coordination', path: `/${node}/coordination` },
+        { projectId: 'github.com/acme/build', name: 'Build', path: `/${node}/build` },
+      ],
+      set,
+    });
+    setStartGrantAccess(a);
+    show();
+    expect(byName('Offline')).toBeUndefined();
+    expect(button(t('coordinator-grant-confirm'))?.disabled).toBe(true);
+    act(() => { byName('Linux server')?.click(); byName('Mac')?.click(); });
+    await flush();
+    const [linuxFolder, linuxKind, macFolder, macKind] = selectFields();
+    act(() => {
+      choose(linuxFolder, '/linux/build');
+      choose(linuxKind, 'codex');
+      choose(macFolder, '/mac/build');
+      choose(macKind, 'claude-code');
+    });
+    expect(set).not.toHaveBeenCalled();
+    await act(async () => { button(t('coordinator-grant-confirm'))?.click(); });
+    await flush();
+    expect(set.mock.calls.map(([r]) => r)).toEqual([
+      { nodeId: 'linux', projectId, who: ['leader'], kinds: ['codex'], folders: ['/linux/build'],
+        skipPermissions: false, maxRunning: 6, startsPerHour: 20, quotaPercent: 80, days: 7 },
+      { nodeId: 'mac', projectId, who: ['leader'], kinds: ['claude-code'], folders: ['/mac/build'],
+        skipPermissions: false, maxRunning: 6, startsPerHour: 20, quotaPercent: 80, days: 7 },
+    ]);
+    expect(document.querySelector('[data-coordinator-grant] [role=alert]')).not.toBeNull();
+    await act(async () => { button(t('coordinator-grant-confirm'))?.click(); });
+    await flush();
+    expect(set.mock.calls.map(([r]) => r.nodeId)).toEqual(['linux', 'mac', 'mac']);
+    expect(button(t('coordinator-grant-confirm'))?.disabled).toBe(true);
+  });
+
+  it('leaves a permission already kept by the machine alone', async () => {
+    const a = access({ list: vi.fn(async () => [inForce({ projectId })]) });
+    setStartGrantAccess(a);
+    show();
+    act(() => { byName('Linux server')?.click(); });
+    await flush();
+    expect(document.body.textContent).toContain(t('coordinator-grant-existing'));
+    expect(button(t('coordinator-grant-confirm'))?.disabled).toBe(true);
+    expect(a.set).not.toHaveBeenCalled();
   });
 });

@@ -14,8 +14,9 @@ import { TEAM_ROLES, teamBoard, teamKey, teamRows, type TeamGrantV, type TeamRol
 import { candidateOf, teamCandidates, teamIneligible, teamRefusal, teamRequest, type IneligibleCandidate, type TeamCandidate, type TeamChange } from '../net/teamActions';
 import { forgetRoleStart, roleStartRows, useRoleStarts, type RoleStartRow } from '../net/teamStart';
 import { resetAtText } from '../net/quota';
-import { endGrant, permissionState, type GrantRequest, type PermissionState } from '../net/teamGrant';
-import { useStartsOn } from '../net/startGrant';
+import { endGrant, LEADER_GIVE_CAPABILITY, permissionState, type GrantRequest, type PermissionState } from '../net/teamGrant';
+import { startGrantOffered, useStartGrantAccess, useStartsOn } from '../net/startGrant';
+import { CoordinatorGrantDialog } from './StartGrants';
 import { GiveContext } from './GiveTask';
 import { Icon } from './Icon';
 import { RoleStart, roleStartChoices } from './roleStart';
@@ -372,8 +373,18 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const leader = rows.find((r) => r.member.role === 'leader');
   const others = rows.filter((r) => r !== leader);
   const names = new Map(machines.map((m) => [m.id, m.name]));
-  // ADR-0170 (t-5861 step 4): where agents of the project may start agents (read from each of its machines, the owner's window only).
-  const startsOn = useStartsOn(board.projectId, board.folders.map((f) => f.nodeId));
+  const starter = useContext(GiveContext)?.start;
+  const startGrant = useStartGrantAccess();
+  const coordinatorProject = team?.projectId ?? target.projectId;
+  // A remote node only receives the hub's bound leader statement for a project it keeps.
+  const coordinatorMachines = (starter?.machines ?? []).filter((machine) =>
+    (target.writer ? target.writer.id === machine.id : machine.capabilities?.includes(LEADER_GIVE_CAPABILITY))
+    && startGrant?.projects(machine.id).some((project) => project.checkout && project.path
+      && project.projectId.toLowerCase() === coordinatorProject.toLowerCase()));
+  const [coordinating, setCoordinating] = useState<string>();
+  const [grantsRefresh, setGrantsRefresh] = useState(0);
+  const grantMachines = [...board.folders.map((f) => f.nodeId), ...coordinatorMachines.filter(startGrantOffered).map((m) => m.id)];
+  const startsOn = useStartsOn(board.projectId, grantMachines, grantsRefresh);
   const [ask, setAsk] = useState<'leader' | 'role'>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -435,7 +446,6 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   };
   const held = new Set(rows.map((r) => JSON.stringify(r.member.identity)));
   // t-2126: Start from preset, in a window that can start agents, where a connected machine has a folder of this project.
-  const starter = useContext(GiveContext)?.start;
   useRoleStarts();
   const [starting, setStarting] = useState<'choose' | TeamRoleName>();
   const [startFromAgent, setStartFromAgent] = useState<{ node?: string; kind?: string }>();
@@ -451,6 +461,8 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
     .filter((item) => !eligibleIds.has(item.agent.id) && (ask === 'leader' ? item.agent.id !== leader?.agent?.id : true)) : [];
   const canStartHere = (agent: AgentTileModel) => !!(canStart && startChoices && agent.kind && agent.machineId && startChoices.machines.some((m) => m.id === agent.machineId));
   const leaderName = leader ? (leader.agent ? visible(leader.agent.name) : visible(leader.member.identity.agent)) : undefined;
+  const coordinatorRun = leader?.state === 'live' && !team?.stale ? leader.member.boundRun : undefined;
+  const canCoordinate = !!startGrant && !!coordinatorRun && coordinatorMachines.some(startGrantOffered);
   // `data-team-version`: the team's version this window holds, which a change it sends expects (e2e-team waits for the writer's).
   return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId} data-team-version={team?.version ?? ''}>
     <p className="m-0 text-xs text-muted">{t('team-intro')}</p>
@@ -466,6 +478,9 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
         keptOut={keptOutOn(grant, board, team, source?.trusted).map((m) => visible(names.get(m) ?? m))}
         startsOn={startsOn.map((id) => ({ id, name: names.get(id) ?? id }))}
         onAllow={() => { setError(undefined); setAllowing(true); }} onRemove={() => { void removePermission(); }} />}
+      {canCoordinate && <div className="flex justify-end">
+        <Button size="sm" disabled={busy} onClick={() => setCoordinating(coordinatorRun)}>{t('coordinator-grant-open')}</Button>
+      </div>}
     </section>
     <section className="kit-card min-w-0 gap-2" aria-labelledby={`team-roles-${board.projectId}`}>
       <h3 id={`team-roles-${board.projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-roles-heading')}</h3>
@@ -501,6 +516,9 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
     {allowable && allowing && leaderName && <PermissionDialog leader={leaderName} busy={busy} error={error} moveOnQuota={onQuota}
       initial={renewing && grant ? { actions: grant.actions, includeSkipPermissions: grant.includeSkipPermissions } : undefined}
       onClose={() => { setAllowing(false); setError(undefined); }} onConfirm={(c) => { void allow(c); }} />}
+    {canCoordinate && coordinating && coordinating === coordinatorRun && leaderName && <CoordinatorGrantDialog projectId={coordinatorProject}
+      leader={leaderName} machines={coordinatorMachines} onClose={() => setCoordinating(undefined)}
+      onDone={() => setGrantsRefresh((n) => n + 1)} />}
     {canStart && starting === 'choose' && <StartRoleDialog onClose={() => { setStarting(undefined); setStartFromAgent(undefined); }} onPick={setStarting} />}
     {canStart && starter && startChoices && starting && starting !== 'choose' && <RoleStart starter={starter} choices={startChoices} target={target}
       projectId={board.projectId} role={starting} initialNode={startFromAgent?.node} initialKind={startFromAgent?.kind}

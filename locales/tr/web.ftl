@@ -5223,3 +5223,20 @@ changes-known-counts = Sayısı bilinen dosyaların toplamı
 changes-counts-unavailable = Satır sayıları yok
 changes-more-files = Daha fazla dosya göster
 changes-line-counts = { $added } eklendi, { $removed } silindi
+
+# Ekip ekranında makine başına koordinatör izni (ADR-0170).
+coordinator-grant-open = Bu ajan koordinatör olsun…
+coordinator-grant-title = { $agent } yardımcı başlatabilsin
+coordinator-grant-role = İzin, seçtiğiniz klasörlerde ve alt klasörlerinde projenin lideri için geçerlidir. Yardımcılar araç kullanmadan önce yine izin ister.
+coordinator-grant-machines = Bu projenin bir klasörü bulunan makineleri seçin.
+coordinator-grant-folder = Klasör seçin
+coordinator-grant-kind = Başlatılacak ajanı seçin
+coordinator-grant-choose = Seçin…
+coordinator-grant-loading = Makinenin seçenekleri alınıyor…
+coordinator-grant-existing = Bu projenin burada zaten izni var. İzni makine kartından değiştirebilirsiniz.
+coordinator-grant-open-machine = Makineyi aç
+coordinator-grant-saved = Yardımcılar artık { $path } klasöründe başlatılabilir.
+coordinator-grant-limits = İzin { $days } gün geçerlidir. Her makinede en çok { $agents } ajan aynı anda çalışabilir ve saatte en çok { $limit } yardımcı başlatılabilir. Kullanım, plan döneminin yüzde { $percent } sınırına ulaşınca yeni yardımcı başlatılmaz.
+coordinator-grant-confirm = Lider yardımcı başlatabilsin
+coordinator-grant-close = Bitti
+coordinator-grant-no-kinds = Bu makinede kurulu ajan yok.
