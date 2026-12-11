@@ -31,7 +31,9 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate) and
-/// ADR-0172's `github.gh_read.v1` (t-6009 schema step; it leaves with the node step, a node offering it under its policy).
+/// ADR-0172's `github.gh_read.v1` (t-6009 schema step; it leaves with the node step, a node offering it under its policy) and
+/// ADR-0019 Amendment D's `node.restart.v1` and `hub.restart.plain.v1` (t-6172 schema step; they leave with the node and hub steps)
+/// and ADR-0073 Amendment A's `node.rename.v1` (t-6196 schema step; it leaves with the hub step).
 /// Earlier ones left: ADR-0169's `flow.v1`, `flow.give.v1` and `flow.check.v1` with t-6003 S3b-3c (a node's own board's runner and
 /// its policy), ADR-0173's `workspace.held_notice.v1` with its node step (t-5974 step 2a, a node offers it under its policy),
 /// ADR-0019 Amendment C's `hub.restart.v1` with C3's hub step (t-5509, offered under a supervisor that restarts into
@@ -52,6 +54,15 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
     // ADR-0172 (t-6009 schema step): a node offers it from the node step, under `github.gh_read`; the hub only relays.
     agora_protocol::handshake::GITHUB_GH_READ_V1,
+    // t-6238 (schema step 884259f75): a node offers `events.refused.v1` from its node step; the hub sends `EventRefused` only to one
+    // that does.
+    agora_protocol::handshake::EVENTS_REFUSED_V1,
+    // ADR-0019 Amendment D (t-6172 schema step): a node offers `node.restart.v1` from its node step under its policy `node.restart`;
+    // the hub offers `hub.restart.plain.v1` to its owner's window from its hub step.
+    agora_protocol::handshake::NODE_RESTART_V1,
+    agora_protocol::handshake::HUB_RESTART_PLAIN_V1,
+    // ADR-0073 Amendment A (t-6196 schema step): the hub offers it to its owner's window from its hub step.
+    agora_protocol::handshake::NODE_RENAME_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub

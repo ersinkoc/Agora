@@ -692,6 +692,10 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         // ADR-0019 Amendment C (t-5509): the hub's own, never forwarded to a node.
         Cmd::ReleaseKeep(_) => "release.keep",
         Cmd::HubRestart(_) => "hub.restart",
+        // ADR-0019 Amendment D (t-6172): taken from the node step; the plain restart and a machine's name are the hub's own.
+        Cmd::NodeRestart(_) => "node.restart",
+        Cmd::HubRestartPlain(_) => "hub.restart_plain",
+        Cmd::NodeRename(_) => "node.rename",
         // ADR-0169 (t-6001): a node's own board answers the first two (t-6003 S3b-2); the check once it runs them (t-6004 S4b).
         Cmd::FlowEnable(_) => "flow.enable",
         Cmd::FlowStop(_) => "flow.stop",

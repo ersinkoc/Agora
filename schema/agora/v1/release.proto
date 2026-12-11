@@ -65,3 +65,18 @@ message ReleaseKeepResult { ReleaseEntry release = 1; }
 // restarts into, before it exits.
 message HubRestart {}
 message HubRestartResult { string version = 1; }
+
+// ADR-0019 Amendment D (t-6172). Carriage: `CommandRequest` arms 220 and 221; `NodeRestart` answers `empty`, `HubRestartPlain` the
+// `CommandOk` arm `hub_restart` (101).
+//
+// client -> hub -> node: restart this machine's Agora into the program it runs, without an update, on the person's decision: a trusted
+// device's signature (ECDSA P-256 over SHA-256, 64 bytes `r || s`) over `agora-node-restart-v1`: `F(node_id) F(expires_at_ms) F(nonce)`
+// (`agora_protocol::node_restart::signed_message`), `expires_at_ms` at most 5 minutes ahead, `nonce` 16 bytes as 32 lowercase hex.
+// The node checks it where it runs (a device it trusts and has not limited to projects, the nonce spent once), under its policy
+// `node.restart` and a supervisor that restarts it, and not within 2 minutes of its own start (`node.restart_too_soon`). The hub routes
+// it only from the unscoped owner and only to a node that offers `node.restart.v1`.
+message NodeRestart { uint64 expires_at_ms = 1; string nonce = 2; string signer_device_id = 3; bytes signature = 4; }
+// client -> hub: restart into the program the hub runs, without the guard `HubRestart` has (no newer release needed), under
+// `agora supervise hub`. The unscoped owner only, audited; one at a time with `HubRestart` (`update.busy`), not within 2 minutes of the
+// hub's start (`node.restart_too_soon`). Capability `hub.restart.plain.v1`. Answers the version it restarts into, before it exits.
+message HubRestartPlain {}

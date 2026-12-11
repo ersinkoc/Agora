@@ -136,6 +136,9 @@ message Event {
     // ADR-0174 (team.proto): a machine refuses the hub's team statements of a shared project because it keeps a newer team, or no
     // longer does. Hub only (producer `hub`), the owner's full window only.
     TeamStatementRefused team_statement_refused = 134;
+    // ADR-0073 Amendment A (t-6196): the owner renamed a machine (hub only, producer `hub`); the latest per machine is its display
+    // name, and `NodeForgotten` drops it.
+    NodeRenamed node_renamed = 135;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -538,6 +541,12 @@ message AgentForgotten {
 message NodeForgotten {
   string node_id = 1;
   bool refused_return = 2;
+}
+
+// ADR-0073 Amendment A (t-6196). The owner's display name for a machine, empty when cleared. Its id is unchanged.
+message NodeRenamed {
+  string node_id = 1;
+  string display_name = 2;
 }
 
 message TerminalOpened {

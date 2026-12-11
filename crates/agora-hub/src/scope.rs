@@ -754,6 +754,8 @@ impl Scope {
             Body::NodeLink(e) => self.node_visible(&e.node_id),
             Body::NodeCapabilitiesChanged(e) => self.node_visible(&e.node_id),
             Body::NodeForgotten(e) => self.node_visible(&e.node_id),
+            // ADR-0073 Amendment A: a machine's display name is seen by whoever sees the machine.
+            Body::NodeRenamed(e) => self.node_visible(&e.node_id),
             Body::NodeResources(e) => self.node_visible(&e.node_id),
             // ADR-0091 (privacy): a plan limit is the whole machine's use, not a project's. A member of one shared project must not see
             // the owner's plan usage, so a scope (a member's window) never gets it; only an unscoped window does.

@@ -290,6 +290,14 @@ message CommandRequest {
     ProjectGitHubConnectPlan project_github_connect_plan = 217;
     ProjectGitHubConnect project_github_connect = 218;
     ProjectGitHubDisconnect project_github_disconnect = 219;
+    // ADR-0019 Amendment D (t-6172; release.proto): a machine's Agora restarts without an update, on its owner's signed decision
+    // (`agora-node-restart-v1`), checked on that machine, answered `empty`; and the hub restarts into the program it runs, its owner's
+    // audited command, answered with the `hub_restart` result. Capabilities `node.restart.v1` (the node's) and `hub.restart.plain.v1`.
+    NodeRestart node_restart = 220;
+    HubRestartPlain hub_restart_plain = 221;
+    // ADR-0073 Amendment A (t-6196): the owner gives a machine a display name without changing its id; the hub's own command,
+    // answered `empty`. Capability `node.rename.v1`.
+    NodeRename node_rename = 222;
   }
 }
 
@@ -1441,6 +1449,12 @@ message DirectoryEntries {
 message NodeForget {
   string node_id = 1;
   bool refuse_return = 2;
+}
+// ADR-0073 Amendment A (t-6196). The owner's display name for a machine: trimmed, at most 64 characters, no control or hidden
+// characters; empty clears it (the host name shows again). Its id never changes. Answered by the hub (`node.rename.v1`), owner only.
+message NodeRename {
+  string node_id = 1;
+  string display_name = 2;
 }
 
 // ADR-0053. The hub stops listing a closed agent. Answered by the hub; refused with `agent.running` while the agent runs.

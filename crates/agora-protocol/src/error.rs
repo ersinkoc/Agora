@@ -297,6 +297,9 @@ pub enum ErrorCode {
     UpdateHubNotNewer,
     /// ADR-0019 Amendment C, C3: the new hub (`version`) was not up within 60 s, so `agora supervise hub` put the previous program back.
     UpdateHubPutBack,
+    /// ADR-0019 Amendment D (t-6172): a restart asked within 2 minutes of the node's (or the hub's) own start; `retry_after_s` says when
+    /// one would be taken.
+    NodeRestartTooSoon,
     /// ADR-0169 (t-6001): no flow is enabled for the project, or the one named is not the one in force.
     FlowNotEnabled,
     /// ADR-0169 decision 7: the flow's budget is spent and it is paused (`limit`: `tasks`, `steps`, `checks`, `time`).
@@ -561,6 +564,7 @@ impl ErrorCode {
         ErrorCode::UpdateFeedUnreachable,
         ErrorCode::UpdateHubNotNewer,
         ErrorCode::UpdateHubPutBack,
+        ErrorCode::NodeRestartTooSoon,
         ErrorCode::FlowNotEnabled,
         ErrorCode::FlowBudgetSpent,
         ErrorCode::FlowPolicyOff,
@@ -802,6 +806,7 @@ impl ErrorCode {
             ErrorCode::UpdateFeedUnreachable => "update.feed_unreachable",
             ErrorCode::UpdateHubNotNewer => "update.hub_not_newer",
             ErrorCode::UpdateHubPutBack => "update.hub_put_back",
+            ErrorCode::NodeRestartTooSoon => "node.restart_too_soon",
             ErrorCode::FlowNotEnabled => "flow.not_enabled",
             ErrorCode::FlowBudgetSpent => "flow.budget_spent",
             ErrorCode::FlowPolicyOff => "flow.policy_off",
@@ -1054,6 +1059,7 @@ impl ErrorCode {
             ErrorCode::UpdateFeedUnreachable => &["status"],
             ErrorCode::UpdateHubNotNewer => &["version"],
             ErrorCode::UpdateHubPutBack => &["version"],
+            ErrorCode::NodeRestartTooSoon => &["retry_after_s"],
             // ADR-0169 (t-6001).
             ErrorCode::FlowNotEnabled => &[],
             ErrorCode::FlowBudgetSpent => &["limit"],

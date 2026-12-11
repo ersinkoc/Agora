@@ -241,13 +241,20 @@ pub(crate) fn release_command(
         // ADR-0019 Amendment C (t-5509): keeping a known release (C1) and the hub's restart (C3) are its unscoped owner's; a hub
         // without the keeper or the restarter (a test's; for the restart, one not under `agora supervise hub` of this release) names the
         // capability it does not offer.
+        // ADR-0019 Amendment D (t-6172 schema step): the plain restart likewise, until its hub step.
         Some(
-            command_request::Command::ReleaseKeep(_) | command_request::Command::HubRestart(_),
+            command_request::Command::ReleaseKeep(_)
+            | command_request::Command::HubRestart(_)
+            | command_request::Command::HubRestartPlain(_),
         ) => {
             let (action, capability) = match &req.command {
                 Some(command_request::Command::ReleaseKeep(_)) => (
                     "release.keep",
                     agora_protocol::handshake::HUB_RELEASES_CHECK_V1,
+                ),
+                Some(command_request::Command::HubRestartPlain(_)) => (
+                    "hub.restart_plain",
+                    agora_protocol::handshake::HUB_RESTART_PLAIN_V1,
                 ),
                 _ => ("hub.restart", agora_protocol::handshake::HUB_RESTART_V1),
             };

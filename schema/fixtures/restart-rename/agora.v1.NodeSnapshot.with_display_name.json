@@ -1,0 +1,7 @@
+{
+  "nodeId": "blackview",
+  "hostname": "workstation",
+  "os": "linux",
+  "online": true,
+  "displayName": "Build server"
+}

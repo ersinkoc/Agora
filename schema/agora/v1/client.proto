@@ -86,6 +86,9 @@ message NodeSnapshot {
   // ADR-0041 Amendment C: the newest `NodeTyping` this machine said (kept while it is offline: the last known). Absent: not known (an
   // older node or hub, or none said yet). `reason` is the owner's full snapshot only, cleared for every other window.
   NodeTyping typing = 29;
+  // ADR-0073 Amendment A (t-6196): the owner's display name for the machine (`NodeRenamed`, the latest); empty when none. Shown before
+  // its host name, with its id beside it wherever a machine is chosen or acted on.
+  string display_name = 30;
 }
 
 message CheckoutSnapshot {

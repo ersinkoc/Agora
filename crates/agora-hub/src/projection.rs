@@ -870,6 +870,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::ShareItemChanged(_) => return Err("share_item_changed"),
         Body::ShareItemRefused(e) => &e.node_id,
         Body::NodeForgotten(_) => return Err("node_forgotten"),
+        // ADR-0073 Amendment A (t-6196): a machine's display name is the owner's, written by the hub only.
+        Body::NodeRenamed(_) => return Err("node_renamed"),
         Body::AgentForgotten(_) => return Err("agent_forgotten"),
         Body::NodeOnline(e) => &e.node_id,
         // ADR-0019 Amendment A: a node's own update.
@@ -1751,6 +1753,8 @@ impl View {
                 }
             }
             Body::NodeForgotten(_) => {}
+            // ADR-0073 Amendment A (t-6196): the view keeps a machine's display name from the hub step; nothing yet.
+            Body::NodeRenamed(_) => {}
             Body::NodeResources(e) => {
                 // A node's numbers are its own: the connection's identity decides, never the id in the body (T19).
                 if let Some(n) = self.nodes.get_mut(producer) {

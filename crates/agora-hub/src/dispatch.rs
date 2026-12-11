@@ -207,6 +207,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // ADR-0019 Amendment A: replacing a machine's program (the one that enforces every limit) is the unscoped owner's, said
             // outright; the node refuses a device limited to projects too.
             && (!matches!(c, C::NodeUpdate(_)) || (who.role == Role::Owner && who.projects.is_none()))
+            // ADR-0019 Amendment D and ADR-0073 Amendment A: restarting a machine's Agora and naming a machine are the unscoped owner's;
+            // the node checks a restart's signer too.
+            && (!matches!(c, C::NodeRestart(_) | C::NodeRename(_))
+                || (who.role == Role::Owner && who.projects.is_none()))
             // The assignment link is available to the owner and project-scoped members.
             && (!matches!(c, C::TaskAnchorConversationRead(_))
                 || who.role == Role::Owner || (who.role == Role::Member && scope.is_some()))
@@ -264,6 +268,16 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             node_id: f.node_id.clone(),
             refuse_return: f.refuse_return,
         },
+        // ADR-0073 Amendment A (t-6196 schema step): naming a machine is the hub's own; until its hub step it names the capability.
+        Some(C::NodeRename(_)) if names_a_node => Route::TargetNotAllowed,
+        Some(C::NodeRename(_)) => {
+            Route::CapabilityMissing(agora_protocol::handshake::NODE_RENAME_V1)
+        }
+        // ADR-0019 Amendment D (t-6172 schema step): a machine's restart goes to that machine from its node step; until then no node
+        // offers it.
+        Some(C::NodeRestart(_)) => {
+            Route::CapabilityMissing(agora_protocol::handshake::NODE_RESTART_V1)
+        }
         Some(C::AcknowledgeTaskHandoff(_)) if names_a_node => Route::TargetNotAllowed,
         Some(C::AcknowledgeTaskHandoff(cmd)) => Route::AcknowledgeTaskHandoff {
             delivery_id: cmd.delivery_id.clone(),

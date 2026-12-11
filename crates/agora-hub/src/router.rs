@@ -1478,7 +1478,10 @@ pub fn forwardable(req: &v1::CommandRequest) -> Result<&str, Error> {
             | command_request::Command::ReleaseFetch(_)
             // ADR-0019 Amendment C (t-5509): keeping a release and restarting are the hub's own.
             | command_request::Command::ReleaseKeep(_)
-            | command_request::Command::HubRestart(_),
+            | command_request::Command::HubRestart(_)
+            // ADR-0019 Amendment D and ADR-0073 Amendment A: the hub's plain restart and a machine's name are the hub's own.
+            | command_request::Command::HubRestartPlain(_)
+            | command_request::Command::NodeRename(_),
         ) => Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command")),
         Some(_) if req.target_node.is_empty() => {
             Err(Error::new(ErrorCode::NodeUnknown).with("node_id", ""))
@@ -1529,6 +1532,8 @@ mod tests {
             C::ReleaseFetch(v1::ReleaseFetch::default()),
             C::ReleaseKeep(v1::ReleaseKeep::default()),
             C::HubRestart(v1::HubRestart {}),
+            C::HubRestartPlain(v1::HubRestartPlain {}),
+            C::NodeRename(v1::NodeRename::default()),
         ] {
             let mut r = req("laptop");
             r.command = Some(c);

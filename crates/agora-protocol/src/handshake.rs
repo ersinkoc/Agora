@@ -143,6 +143,15 @@ pub const HUB_RELEASES_CHECK_V1: &str = "hub.releases.check.v1";
 /// ADR-0019 Amendment C, C3 (t-5509): the hub restarts into its machine's updated program on its owner's word (`HubRestart`), under a
 /// `supervise hub` that puts the previous program back. Named in the schema step; offered by nobody until C3.
 pub const HUB_RESTART_V1: &str = "hub.restart.v1";
+/// ADR-0019 Amendment D (t-6172): the node restarts in place without an update on its owner's signed decision (`NodeRestart`), under a
+/// supervisor that restarts it and its policy `node.restart`. Named in the schema step; offered by nobody until the node step.
+pub const NODE_RESTART_V1: &str = "node.restart.v1";
+/// ADR-0019 Amendment D (t-6172): the hub restarts into the program it runs on its owner's word (`HubRestartPlain`), under
+/// `agora supervise hub`. Named in the schema step; offered by nobody until the hub step.
+pub const HUB_RESTART_PLAIN_V1: &str = "hub.restart.plain.v1";
+/// ADR-0073 Amendment A (t-6196): the owner gives a machine a display name (`NodeRename`, `NodeRenamed`,
+/// `NodeSnapshot.display_name`). Named in the schema step; offered by nobody until the hub step.
+pub const NODE_RENAME_V1: &str = "node.rename.v1";
 /// ADR-0169 (t-6001): the board's writer (the hub for a shared project, a node's broker for its own) runs flows: it takes `FlowEnable`
 /// and `FlowStop` and states `FlowChanged`. A node offers it while its mesh writes teams (t-6003 S3b-3c); the hub agrees on it and
 /// forwards the owner's commands for that node's board, and offers none of its own until its runner (S3d).
@@ -273,6 +282,9 @@ pub const NAMED: &[&str] = &[
     NODE_UPDATE_V1,
     HUB_RELEASES_CHECK_V1,
     HUB_RESTART_V1,
+    NODE_RESTART_V1,
+    HUB_RESTART_PLAIN_V1,
+    NODE_RENAME_V1,
     FLOW_V1,
     FLOW_GIVE_V1,
     FLOW_CHECK_V1,

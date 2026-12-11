@@ -1,0 +1,7 @@
+{
+  "requestId": "rename-1",
+  "nodeRename": {
+    "nodeId": "blackview",
+    "displayName": "Build server"
+  }
+}

@@ -19,6 +19,7 @@ pub mod handshake;
 pub mod hub_record;
 pub mod jsonrpc;
 pub mod local_review;
+pub mod node_restart;
 pub mod node_update;
 pub mod quota_share;
 pub mod release;

@@ -1,0 +1,10 @@
+{
+  "requestId": "restart-1",
+  "targetNode": "laptop",
+  "nodeRestart": {
+    "expiresAtMs": "1796961500000",
+    "nonce": "00112233445566778899aabbccddeeff",
+    "signerDeviceId": "dev-1",
+    "signature": "AQIDBA=="
+  }
+}

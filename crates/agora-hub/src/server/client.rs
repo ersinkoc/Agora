@@ -483,6 +483,8 @@ fn fitted_window_snapshot(
                         String::new()
                     },
                 }),
+                // ADR-0073 Amendment A (t-6196): the owner's name for the machine, from the hub step; none yet.
+                display_name: String::new(),
             })
             .collect(),
         checkouts: view

@@ -223,6 +223,7 @@ would read cut short, is shown as its code. The code is the tooltip, and an unkn
 | `update.feed_unreachable` | `status` | ADR-0019 Amendment C, C1: the hub's last check of the release host failed (`unreachable`, `http`, `signature`, `manifest`); what it kept and knew stays |
 | `update.hub_not_newer` | `version` | ADR-0019 Amendment C, C3: `HubRestart` refused, since the program on disk is not a kept, verified release newer than the hub (`version`, its own) |
 | `update.hub_put_back` | `version` | ADR-0019 Amendment C, C3: the new hub (`version`) was not up within 60 s; `agora supervise hub` put the previous program back |
+| `node.restart_too_soon` | `retry_after_s` | ADR-0019 Amendment D: a restart asked within 2 minutes of the machine's (or the hub's) own start; `retry_after_s` says when one would be taken |
 | `flow.not_enabled` | | ADR-0169: no flow is enabled for the project, the one named is not the one in force, or the one in force has expired |
 | `flow.budget_spent` | `limit` | ADR-0169 decision 7: the flow's budget is spent and it is paused until the owner enables it again: `tasks` (the tasks it may take), `steps` (the steps one task may take), `checks` (the project's checks in the last hour; the machine that runs them counts them too and refuses one more), `time` (its wall time) |
 | `flow.policy_off` | `policy` | ADR-0169 decision 6: this machine does not take part: `off` (no flow reaches its agents), `give` (its gives may, its checks may not run here) |

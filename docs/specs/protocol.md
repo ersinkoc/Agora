@@ -2860,6 +2860,42 @@ Schema `release.proto`, additive; nothing offers the capabilities yet, so a wind
 - Codes: `update.feed_unreachable` (`status`), `update.hub_not_newer` (`version`), `update.hub_put_back` (`version`).
 - Fixtures: `schema/fixtures/one-click-update/` (the four arms and `available`), and the four new messages in `schema/fixtures/v1/`.
 
+### Restart without an update (ADR-0019 Amendment D, t-6172)
+
+Schema step built: nobody offers its two capabilities yet, and each command is refused until its own step.
+- `NodeRestart` (CommandRequest 220: `expires_at_ms`, `nonce`, `signer_device_id`, `signature`), client → hub → node, answered `empty`:
+  the owner's decision to restart a machine's Agora into the program it runs. A trusted device signs `agora-node-restart-v1`:
+  `F(node_id) F(expires_at_ms) F(nonce)` (`agora_protocol::node_restart::signed_message`, vectors in
+  `schema/fixtures/signing/node-restart-v1.json`), ECDSA P-256 over SHA-256, 64 bytes `r || s`; the expiry at most 5 minutes ahead,
+  the nonce 32 lowercase hex. From the node step the node checks it where it runs: a device it trusts and has not limited to projects,
+  the nonce spent once, its policy `node.restart = on | off` (default on, a typo or an unreadable file off: `node.policy_denied`,
+  `rule` `restart_off`), a supervisor that restarts it (`update.supervisor_too_old`), no update or restart under way (`update.busy`),
+  and at least 2 minutes since its own start (`node.restart_too_soon`, `retry_after_s`). It offers `node.restart.v1` only while the
+  supervisor and the policy allow it. Until then the hub answers the unscoped owner `protocol.capability_missing` (`capability`
+  `node.restart.v1`), and anyone else `auth.forbidden`.
+- `HubRestartPlain` (CommandRequest 221, empty) answers `HubRestartResult` (CommandOk 101, the version it restarts into): the hub
+  restarts into the program it runs under `agora supervise hub`, without `HubRestart`'s guard. The hub's own command, never forwarded,
+  from the unscoped owner only (`auth.forbidden`, `action` `hub.restart_plain`, otherwise), audited, one at a time with `HubRestart`
+  (`update.busy`), not within 2 minutes of the hub's start (`node.restart_too_soon`). Capability `hub.restart.plain.v1`; until its hub
+  step the owner gets `protocol.capability_missing`.
+- `agora supervise` reads a restart marker (`run/node.restart`, `run/hub.restart`, holding the pid that wrote it) only after an exit
+  with the update code 75 from that pid, and starts the same program again at once, not counted as a crash.
+- Code: `node.restart_too_soon` (`retry_after_s`). Fixtures: `schema/fixtures/restart-rename/` and the new messages in
+  `schema/fixtures/v1/`.
+
+### A machine's display name (ADR-0073 Amendment A, t-6196)
+
+Schema step built: the hub offers `node.rename.v1` from its hub step.
+- `NodeRename` (CommandRequest 222: `node_id`, `display_name`), answered `empty` by the hub itself (never forwarded; no `target_node`,
+  `protocol.invalid_message` otherwise), from the unscoped owner only (`auth.forbidden` otherwise), audited. The name is trimmed, at
+  most 64 characters, without control or hidden characters (`protocol.invalid_message`, `field` `display_name`); empty clears it.
+  `node.unknown` for a machine the hub never saw. The id never changes. Until the hub step the owner gets
+  `protocol.capability_missing` (`capability` `node.rename.v1`).
+- `NodeRenamed` (Event 135: `node_id`, `display_name`), hub only (refused from a node), seen by whoever sees that machine; the
+  latest is `NodeSnapshot.display_name` (30). `NodeForgotten` drops it.
+- A window shows a machine by its display name, else its host name, else its id, with the host name and id beside it wherever a machine
+  is chosen or acted on.
+
 ## Helpers on another machine (ADR-0119)
 
 Capability `mesh.spawn.remote`, named in the schema; no node or hub offers it until ADR-0119's build steps 2 to 4, and both refuse the
