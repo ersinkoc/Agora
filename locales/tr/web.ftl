@@ -629,6 +629,19 @@ changes-files = { $count ->
     [one] 1 dosya değişti
    *[other] { $count } dosya değişti
 }
+held-too-long-files = { $count ->
+    [one] 1 dosya commit edilmedi
+   *[other] { $count } dosya commit edilmedi
+}
+held-too-long-files-for = { $count ->
+    [one] 1 dosya { $age } süredir commit edilmedi
+   *[other] { $count } dosya { $age } süredir commit edilmedi
+}
+held-too-long-commits = { $count ->
+    [one] 1 commit gönderilmedi
+   *[other] { $count } commit gönderilmedi
+}
+held-too-long-title = Hiçbir ajan tutmazken değişmiş ya da commit edilip gönderilmemiş; bu makinenin izin verdiğinden uzun süredir.
 diff-title = { $name } neleri değiştirdi
 diff-close = Kapat
 diff-failed = Değişiklikler o makineden okunamadı.

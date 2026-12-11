@@ -12,6 +12,7 @@ import { shortCount } from '../components/sessionChoice';
 import { AsksLessChip } from '../components/AllowAlways';
 import { ConfinedChip } from '../components/Confined';
 import { UnreadChip } from '../components/UnreadChip';
+import { HeldTooLong } from '../components/HeldTooLong';
 import { AccountChip } from '../components/AccountChip';
 import { FirstMessageLeft } from '../components/FirstMessageLeft';
 import { RunsInsideChip } from '../components/RunsInside';
@@ -116,6 +117,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
         {(a.filesChanged ?? 0) > 0 && (loadDiff
           ? <button type="button" className="ide-chip flex-none hover:text-ink" onClick={() => openTool('changes', a.id)} title={t('pane-open-changes')}>{t('changes-files', { count: a.filesChanged ?? 0 })}</button>
           : <span className="ide-chip flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>)}
+        <HeldTooLong agent={a} className="ide-chip flex-none" />
       </div>
       <CloseConfirm agent={a} where="pane" />
       {!asksUnderHeader(a) ? null : <ApprovalBanners approvals={approvals.filter((x) => x.agentId === a.id)} agent={a} guard={banners} onResolve={onResolve} />}

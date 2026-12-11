@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A window opened later shows a folder's held work only from its next event** (t-5974 step 3, ADR-0173, 2026-12-11). The window
+  reads `WorkspaceHeldChanged` as it arrives; the hub's snapshot carries no held count, so a window that connects after the event
+  shows nothing waiting until the folder's machine says it again (at most one threshold, 2 hours by default). Fix: a held count in
+  the workspace's snapshot (schema).
 - **`agora usage` right after a hub start can't price a model id only its provider's prefix makes unambiguous** (t-6184, 2026-12-11).
   The hub learns a kind's provider from a machine's `AgentKinds` answer, which it only relays when a window asks (once per connection).
   Until then a bare id that several providers list at their own prices has no estimate; its tokens are still counted.

@@ -40,6 +40,17 @@ export const demoAgents: AgentTileModel[] = [
   { id: 'a21', name: 'codex · slate', accent: 'var(--agent-slate)', machine: 'Build server', machineId: 'build', workspace: '/srv/web', project: 'web', state: 'finished', preview: '', closed: true, interrupted: { resumable: false }, startedMs: Date.now() - 2_000_000, endedMs: Date.now() - 120_000 },
 ];
 
+/** `?demo-held` (screenshots only): the shared folder login-fix on the laptop has kept 3 files uncommitted for 3 hours while no agent held them, and 1
+ * commit not pushed, past its machine's limit (ADR-0173, t-5974 step 3). */
+export function demoHeld(): boolean {
+  try { return new URLSearchParams(location.search).has('demo-held'); } catch { return false; }
+}
+if (demoHeld()) {
+  for (const a of demoAgents) {
+    if (a.workspaceRef?.node === 'laptop' && a.workspaceRef.id === 'login-fix') a.heldTooLong = { files: 3, commits: 1, filesSinceMs: Date.now() - 3 * 3_600_000, commitsSinceMs: Date.now() - 4 * 3_600_000 };
+  }
+}
+
 /** `?demo-team-post` (screenshots only, as `?demo-standby-behind`): Team chat shows a person's message and its composer (t-3741). */
 export function demoTeamPost(): boolean {
   try { return new URLSearchParams(location.search).has('demo-team-post'); } catch { return false; }

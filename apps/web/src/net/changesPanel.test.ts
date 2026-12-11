@@ -45,3 +45,27 @@ it('lists a folder once however many agents share it, and only the chosen projec
   expect(changedFolders(tiles(v)).map((a) => [a.workspace, a.filesChanged])).toEqual([['/b', 4], ['/a', 1]]);
   expect(changedFolders(tiles(v), 'id:a').map((a) => a.workspace)).toEqual(['/a']);
 });
+
+// ADR-0173 (t-5974 step 3): a shared folder's held work, from its machine's latest `WorkspaceHeldChanged`, beside its changed files;
+// all zero clears it. Each of its two clocks says since when.
+it('shows what a shared folder holds too long and clears it when its machine says it holds nothing', () => {
+  const v = emptyView();
+  let pos = 0;
+  const ev = (body: string, value: object) => applyEvent(v, ++pos, { producerId: 'n', body, [body]: value } as Parameters<typeof applyEvent>[2]);
+  ev('nodeOnline', { nodeId: 'n', hostname: 'blackview' });
+  const ws = 'directory:/work/proj';
+  for (const agentId of ['agent-1', 'agent-2']) {
+    ev('workspaceRegistered', { workspaceId: ws, nodeId: 'n', projectId: 'id:proj', path: '/work/proj', gitRoot: '/work/proj', filesChanged: 0 });
+    ev('agentWorkspaceBound', { agentId, workspaceId: ws });
+    ev('agentStarted', { agentId, nodeId: 'n', projectId: 'id:proj', kind: 'shell' });
+  }
+  ev('workspaceStatusChanged', { workspaceId: ws, filesChanged: 5 });
+  expect(tiles(v).map((a) => a.heldTooLong)).toEqual([undefined, undefined]);
+  ev('workspaceHeldChanged', { workspaceId: ws, heldPaths: 3, firstPaths: ['a.rs'], oldestHeldMs: '9000', aheadCommits: 2, aheadSinceMs: '7000', thresholdMs: '7200000', agentIds: ['agent-1', 'agent-2'] });
+  expect(tiles(v).map((a) => a.heldTooLong)).toEqual([{ files: 3, commits: 2, filesSinceMs: 9000, commitsSinceMs: 7000 }, { files: 3, commits: 2, filesSinceMs: 9000, commitsSinceMs: 7000 }]);
+  // Another machine's event for a folder of the same path is not this one's.
+  applyEvent(v, ++pos, { producerId: 'm', body: 'workspaceHeldChanged', workspaceHeldChanged: { workspaceId: ws, heldPaths: 9 } } as Parameters<typeof applyEvent>[2]);
+  expect(tiles(v)[0]?.heldTooLong?.files).toBe(3);
+  ev('workspaceHeldChanged', { workspaceId: ws, thresholdMs: '7200000', agentIds: ['agent-1'] });
+  expect(tiles(v).map((a) => a.heldTooLong)).toEqual([undefined, undefined]);
+});

@@ -143,7 +143,9 @@ const confinementFields = (now: string | null | undefined, next: string | null |
   return { ...(c ? { confinement: c } : {}), ...(c && r ? { confinementOnRestart: r } : {}) };
 };
 
-export interface WorkspaceV { nodeId: string; projectId: string; path: string; gitRoot: string; branch: string; managed: boolean; filesChanged: number }
+export interface WorkspaceV { nodeId: string; projectId: string; path: string; gitRoot: string; branch: string; managed: boolean; filesChanged: number;
+  // ADR-0173 (t-5974 step 3): what the shared folder holds too long, from its node's latest `WorkspaceHeldChanged` this window saw.
+  held?: { files: number; commits: number; filesSinceMs?: number; commitsSinceMs?: number } }
 export interface WorktreeV { checkoutId: string; path: string; branch: string; filesChanged: number }
 export interface AgentV {
   nodeId: string; worktreeId: string; kind: string; state: number; reported: boolean; running: boolean;
@@ -763,6 +765,17 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     case 'workspaceRegistered': { const w = e.workspaceRegistered; const known = v.workspaces.get(q(w.workspaceId)); v.workspaces.set(q(w.workspaceId), { nodeId: producer, projectId: w.projectId ?? '', path: w.path ?? '', gitRoot: w.gitRoot ?? '', branch: w.branch ?? '', managed: !!w.managedWorktree, filesChanged: w.filesChanged || known?.filesChanged || 0 }); break; }
     case 'agentWorkspaceBound': v.agentWorkspaces.set(q(e.agentWorkspaceBound.agentId), q(e.agentWorkspaceBound.workspaceId)); break;
     case 'workspaceStatusChanged': { const w = v.workspaces.get(q(e.workspaceStatusChanged.workspaceId)); if (w) w.filesChanged = e.workspaceStatusChanged.filesChanged ?? 0; break; }
+    // ADR-0173 (t-5974 step 3): all zero says the folder holds nothing any more; each clock says since when.
+    case 'workspaceHeldChanged': {
+      const h = e.workspaceHeldChanged; const w = v.workspaces.get(q(h.workspaceId));
+      if (!w) break;
+      const files = h.heldPaths ?? 0; const commits = h.aheadCommits ?? 0;
+      const filesSinceMs = files > 0 ? num(h.oldestHeldMs) : 0; const commitsSinceMs = commits > 0 ? num(h.aheadSinceMs) : 0;
+      w.held = files > 0 || commits > 0
+        ? { files, commits, ...(filesSinceMs ? { filesSinceMs } : {}), ...(commitsSinceMs ? { commitsSinceMs } : {}) }
+        : undefined;
+      break;
+    }
     // ADR-0086 step 2: only the hub's own event says which record is in force.
     case 'hubRecordPublished':
       if (producer === 'hub' && e.hubRecordPublished?.record) v.hubRecord = e.hubRecordPublished.record;
@@ -1467,6 +1480,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...(node?.online && node.capabilities?.includes('chat.history.earlier.v1') ? { chatEarlierHistory: true } : {}),
       branch: branch ? visible(branch) : undefined,
       filesChanged: selected?.filesChanged ?? wt?.filesChanged ?? 0,
+      ...(selected?.held ? { heldTooLong: { ...selected.held } } : {}),
       closed: !a.running,
       ...(a.running && a.runId ? { runId: a.runId } : {}),
       ...(a.firstRunId ? { firstRunId: a.firstRunId } : {}),

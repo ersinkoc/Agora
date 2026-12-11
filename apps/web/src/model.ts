@@ -55,6 +55,9 @@ export interface AgentTileModel {
   // workspace in the machine's clean-up listing by exact match.
   worktree?: { path: string; branch: string };
   filesChanged?: number; // files with uncommitted changes in the agent's workspace
+  // ADR-0173 (t-5974 step 3): of those, the files no lease covers that the shared folder has held past its machine's threshold, and its
+  // commits not pushed that long (`WorkspaceHeldChanged`, the latest this window saw); absent when it holds nothing.
+  heldTooLong?: { files: number; commits: number; filesSinceMs?: number; commitsSinceMs?: number };
   closed?: boolean; // its process is gone; the list keeps it until the user clears it
   exitCode?: number;
   runId?: Uint8Array; // From the machine, for commands tied to this live run.

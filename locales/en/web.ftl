@@ -660,6 +660,19 @@ changes-files = { $count ->
     [one] 1 file changed
    *[other] { $count } files changed
 }
+held-too-long-files = { $count ->
+    [one] 1 file uncommitted
+   *[other] { $count } files uncommitted
+}
+held-too-long-files-for = { $count ->
+    [one] 1 file uncommitted for { $age }
+   *[other] { $count } files uncommitted for { $age }
+}
+held-too-long-commits = { $count ->
+    [one] 1 commit not pushed
+   *[other] { $count } commits not pushed
+}
+held-too-long-title = Changed while no agent holds the file, or committed and not pushed, for longer than this machine allows.
 diff-title = What { $name } changed
 diff-close = Close
 diff-failed = Could not read the changes from that machine.

@@ -3,6 +3,7 @@ import { needsPanel } from '../net/needsPanel';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { MissingProjects } from './MissingProjects';
+import { HeldTooLong } from './HeldTooLong';
 import { visible } from '../net/hidden';
 import type { UsageSummary } from '../net/usage';
 import { hasUsage } from '../net/usageView';
@@ -207,7 +208,10 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
           <div className="flex items-center gap-1">
             <button type="button" className="ide-row min-w-0 flex-1 justify-between gap-3 py-1.5" onClick={() => (onReview ? onReview(a.id) : onOpen(a.id))} title={`${visible(a.workspace)} · ${visible(a.machine)}`}>
               <ChangesRowText a={a} />
-              <span className="kit-tag flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>
+              <span className="flex flex-none items-center gap-1">
+                <HeldTooLong agent={a} />
+                <span className="kit-tag flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>
+              </span>
             </button>
             {onPane && <button type="button" className="ide-iconbtn flex-none" onClick={() => onPane(a.id)} aria-label={t('pane-open-beside-named', { name: visible(a.shared ? a.workspace : a.name) })} title={t('pane-open-changes')}><Icon name="splitRight" /></button>}
           </div>
