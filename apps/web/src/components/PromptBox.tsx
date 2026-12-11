@@ -130,8 +130,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       setSlashOff(true);
       setSlashAt(0);
       return true;
-    });
-  }, [agent.id, agent.closed, send]);
+    }, { label: visible(agent.name), machine: visible(agent.machine) || undefined, kind: 'draft' });
+  }, [agent.id, agent.closed, agent.name, agent.machine, send]);
   const seen = useRef(0);
   // Older entries are being drawn above the reader: the height before, and the diff to scroll to once they are in.
   const before = useRef<number | undefined>(undefined);

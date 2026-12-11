@@ -40,6 +40,9 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
   source: TerminalSource; label: string; dropMachine?: string; agent?: string; places?: TypingPlaces;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  // t-6188: how the Clipboard tab names this terminal, read when it is asked (the agent's name can change while the pane stays).
+  const named = useRef({ label: agent ?? label, machine: places?.machine });
+  named.current = { label: agent ?? label, machine: places?.machine };
   const touch = useTouch();
   const renderer = useRef<TerminalRenderer | undefined>(undefined);
   const session = useRef<TerminalSession | undefined>(undefined);
@@ -173,7 +176,7 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
         void send(inputBytes(data)).then((accepted) => { if (!accepted) refused(); });
       });
       return true;
-    });
+    }, { get label() { return named.current.label; }, get machine() { return named.current.machine; }, kind: 'terminal' });
     r.onInput((d, binary) => {
       if (binary) { live.sendInput(binaryBytes(d)); return; }
       // The terminal answering the program (focus, cursor position, device attributes): not the person typing (t-679).

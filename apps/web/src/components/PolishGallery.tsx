@@ -28,6 +28,9 @@ import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { GuideSection, ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
 import { MachineKeptTeams } from './KeptTeam';
+import { ClipboardPanel } from './ClipboardPanel';
+import { createCopyHistory } from '../net/copyHistory';
+import type { PasteTarget } from '../net/clipboardTarget';
 import type { TeamRefusalV } from '../net/teamRefused';
 import { TeamMap } from './TeamMap';
 import { guideItem } from '../net/guide';
@@ -38,6 +41,20 @@ import { noteRoleStart } from '../net/teamStart';
 // Redesign PR 12 in the gallery: a chat agent idle, needing you and acting freely; the board view's columns; the Usage panel with a plan
 // limit at 82 %. Fixed times and a fixed clock, so a capture is the same every time (the visual comparison and docs/ux/screens/polish-redesign-*).
 const AT = new Date(2026, 10, 22, 21, 33).getTime();
+// t-6188: the Clipboard tab with copies from two panes and this window, one masked as a secret, and the terminal used last named.
+const clipboardSample = (() => {
+  const times = [AT - 41 * 60_000, AT - 12 * 60_000, AT - 3 * 60_000, AT - 20_000];
+  const history = createCopyHistory(() => times.shift() ?? AT);
+  history.record('https://example.com/docs/getting-started');
+  history.record('git log --oneline -5\ngit status\ngit diff --stat', { source: 'codex · teal', machine: 'build' });
+  history.record('export ANTHROPIC_API_KEY=sk-ant-api03-Xy7kQ2pL9mN4vR8sT1wZ6bC3dF5gH0jK');
+  history.record('cargo test -p agora-node --lib private_ref', { source: 'claude · amber', machine: 'laptop' });
+  return history;
+})();
+const clipboardTargets: PasteTarget[] = [
+  { key: {}, label: 'claude · amber', machine: 'laptop', kind: 'terminal', last: true, paste: () => true },
+  { key: {}, label: 'codex · teal', machine: 'build', kind: 'draft', last: false, paste: () => true },
+];
 const choice = (id: string, name: string, skips = false) => ({ id, name, description: '', skipsPermissions: skips });
 const session = (mode: string): SessionModel => ({
   modes: [choice('default', 'Default'), choice('plan', 'Plan'), choice('bypassPermissions', 'Bypass Permissions', true)],
@@ -310,6 +327,9 @@ export function PolishGallery() {
             <ProjectTeam board={teamBoard} machines={[{ id: 'laptop', name: 'laptop' }, { id: 'build', name: 'build' }]} />
           </TeamContext.Provider>
         </div>
+      </div>
+      <div data-polish-clipboard className="max-w-sm rounded-l border border-line bg-surface-1 p-3">
+        <ClipboardPanel now={AT} store={clipboardSample} fixedTargets={clipboardTargets} />
       </div>
       <div data-polish-team-guide className="max-w-3xl">
         <GuideSection source={guideShared} projectId="auth" agents={guideAgents} />

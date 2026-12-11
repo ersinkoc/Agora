@@ -7,6 +7,7 @@ import { visible } from '../net/hidden';
 import type { UsageSummary } from '../net/usage';
 import { hasUsage } from '../net/usageView';
 import { UsagePanel } from './UsagePanel';
+import { ClipboardPanel } from './ClipboardPanel';
 import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost } from '../net/view';
 import { ApprovalCard } from './ApprovalCard';
 import { requestShown, useAnswerGuard, type AnswerResult } from './useAnswerGuard';
@@ -88,9 +89,9 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   const seen = useRef(needs);
   useEffect(() => { if (needs > seen.current && without !== 'needs') onTab('needs', false); seen.current = needs; }, [needs]); // eslint-disable-line react-hooks/exhaustive-deps
   const rail = useRef<HTMLElement>(null);
-  // The side panel's commands (docs/ux/keybindings.md): Alt+Shift+1 to 5 by default open the subject at that place of the rail; the
+  // The side panel's commands (docs/ux/keybindings.md): Alt+Shift+1 to 6 by default open the subject at that place of the rail; the
   // same key again closes the panel.
-  useCommands(Object.fromEntries(Array.from({ length: 5 }, (_, i) => {
+  useCommands(Object.fromEntries(Array.from({ length: 6 }, (_, i) => {
     const item = items[i];
     return [`side.place-${i + 1}`, { run: () => { if (item) press(item.id); }, available: !!item, label: item ? t('keys-cmd-side-named', { name: t(item.labelKey) }) : undefined }];
   })));
@@ -211,6 +212,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
     {tab === 'board' && <MissingProjects machines={machines ?? []} below={boards.length > 0} />}
     {tab === 'messages' && (messages.length === 0 && notices.length === 0 ? <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} /> : <TeamChat messages={messages} notices={notices} fleet={fleet} now={now} />)}
     {tab === 'messages' && <TeamChatComposer fleet={fleet} />}
+    {tab === 'clipboard' && <ClipboardPanel now={now} />}
     {tab === 'usage' && <UsagePanel fleet={fleet} now={now} machines={machines} />}
     {tab === 'board' && boards.length === 0 && !machines?.some((m) => m.missingProjects?.length) && <EmptyState icon="folder" title={t('empty-board-title')} hint={t('empty-board-hint')} />}
   </>;

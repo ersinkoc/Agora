@@ -4728,6 +4728,28 @@ clipboard-window-local-only = Paylaşılan pano bu pencerede kullanılamıyor. B
 clipboard-window-no-text = Paylaşılacak kopyalanmış metin yok.
 clipboard-window-native-paste = Cihazının Yapıştır komutuyla metni alana yapıştır, ardından panoya ekle.
 
+# t-6188: sağ kenar çubuğundaki Pano sekmesi: bu pencerede kopyalananlar, bir tıkla yapıştırılır. $name bir terminalin ya da ajanın adıdır.
+clipboard-tab = Pano
+clipboard-keep = Kopyaların geçmişini tut
+clipboard-clear = Temizle
+clipboard-empty-title = Henüz bir şey kopyalanmadı
+clipboard-empty-hint = Bu pencerede kopyaladığınız metinler burada görünür. Birine tıklayıp son kullandığınız terminale yapıştırın.
+clipboard-off-title = Geçmiş kapalı
+clipboard-off-hint = Bu pencerede kopyaladıklarınızı listelemek için “Kopyaların geçmişini tut”u açın.
+clipboard-from-window = Bu pencere
+clipboard-lines = { $count } satır
+clipboard-paste-into = { $name } içine yapıştır
+clipboard-no-target = Önce bir terminale tıklayın
+clipboard-more = Bu kopya için diğer seçenekler
+clipboard-copy-here = Bu cihaza kopyala
+clipboard-remove = Kaldır
+clipboard-pasted = { $name } içine yapıştırıldı.
+clipboard-paste-refused = { $name } yapıştırmayı almadı.
+clipboard-paste-gone = { $name } artık yapıştırma alamıyor. Başka birini seçin.
+clipboard-copied = Bu cihaza kopyalandı.
+clipboard-copy-failed = Bu cihazın panosu kopyalamayı reddetti.
+clipboard-secret-masked = Sır gibi görünen gizli metin. Göstermek için üzerine gelin ya da odaklayın.
+
 # Ayar varsayılanları. $name satır etiketi, $value yerelleştirilmiş varsayılandır.
 settings-value-on = Açık
 settings-value-off = Kapalı

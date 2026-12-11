@@ -11,10 +11,10 @@ export const PHONE_QUERY = '(max-width: 699px), (max-height: 500px) and (pointer
 // a page the window already has (machines, this device, audit, the gallery).
 export type PhoneScreen = { kind: 'home' } | { kind: 'needs' } | { kind: 'agents' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'theme' } | { kind: 'preview' } | { kind: 'office' } | { kind: 'more' } | { kind: 'details'; tab: PhoneDetailsTab; item?: string; message?: string } | { kind: 'page' };
 
-// The side panel's deep subjects (the board, Team chat, Changes, Usage) as screens of their own: a phone has no side panel (visual pass
+// The side panel's deep subjects (the board, Team chat, Changes, Clipboard, Usage) as screens of their own: a phone has no side panel (visual pass
 // 2026-11; Changes from t-4421, More's second row).
-export type PhoneDetailsTab = 'board' | 'messages' | 'changes' | 'usage';
-export const PHONE_DETAILS: Readonly<Record<PhoneDetailsTab, string>> = { board: '#/board', messages: '#/messages', changes: '#/changes', usage: '#/usage' };
+export type PhoneDetailsTab = 'board' | 'messages' | 'changes' | 'clipboard' | 'usage';
+export const PHONE_DETAILS: Readonly<Record<PhoneDetailsTab, string>> = { board: '#/board', messages: '#/messages', changes: '#/changes', clipboard: '#/clipboard', usage: '#/usage' };
 // t-6063: Team chat on a phone is the window's mailbox as a stack: `#/messages` lists its folders, rooms and direct threads,
 // `#/messages/<folder>` is one of them (the window's `chat` item: `all`, `to-me`, `chan:<name>`, a room's or a thread's key, an agent),
 // and `#/messages/<folder>/<message>` one message in it (the mailbox's message key).

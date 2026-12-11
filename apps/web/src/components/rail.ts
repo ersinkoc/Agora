@@ -1,10 +1,10 @@
 import type { IconName } from './Icon';
 
-// The right panel's icon rail: which subjects it offers, in what order, and the one remembered between visits. Its keys (Alt+Shift+1 to 5
+// The right panel's icon rail: which subjects it offers, in what order, and the one remembered between visits. Its keys (Alt+Shift+1 to 6
 // by place) are the side panel's commands, keys/commands.ts.
 // Pure, so it is tested without a page.
 
-export type RailTab = 'needs' | 'changes' | 'board' | 'messages' | 'usage';
+export type RailTab = 'needs' | 'changes' | 'board' | 'messages' | 'clipboard' | 'usage';
 
 export interface RailItem { id: RailTab; icon: IconName; labelKey: string; badge?: number; alert?: boolean }
 
@@ -17,6 +17,8 @@ export function railItems(c: RailCounts): RailItem[] {
     { id: 'changes', icon: 'diff', labelKey: 'ide-tab-changes', badge: c.changed },
     { id: 'board', icon: 'folder', labelKey: 'board-title' },
     { id: 'messages', icon: 'chat', labelKey: 'ide-tab-messages', badge: c.messages },
+    // t-6188: the copies made in this window and on the person's other devices, each pasted with a click.
+    { id: 'clipboard', icon: 'copy', labelKey: 'clipboard-tab' },
     ...(c.hasUsage ? [{ id: 'usage' as const, icon: 'gauge' as const, labelKey: 'ide-tab-usage' }] : []),
   ];
 }
@@ -32,7 +34,7 @@ export function resolveTab(wanted: RailTab | undefined, items: readonly RailItem
 
 // `cost` is the old name of `usage`: a device that saved it still lands on the same subject.
 const KEY = 'agora.rail.tab';
-const TABS: readonly RailTab[] = ['needs', 'changes', 'board', 'messages', 'usage'];
+const TABS: readonly RailTab[] = ['needs', 'changes', 'board', 'messages', 'clipboard', 'usage'];
 export function loadRailTab(kv: Pick<Storage, 'getItem'> | undefined = storage()): RailTab | undefined {
   try { const v = kv?.getItem(KEY); return v === 'cost' ? 'usage' : TABS.find((x) => x === v); } catch { return undefined; }
 }

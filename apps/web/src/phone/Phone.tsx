@@ -405,7 +405,7 @@ export function PhoneBar({ current, needs }: { current?: PhoneTab; needs: number
 
 // t-4421 (UI round 5, R5-4; the round 4 close audit's gap 5, frame `phoneMore`): More is a page, not a sheet over the bar. It lists the
 // places that do not fit the bar in the icon bar's order, each with its live fact while there is one to say: Team chat (how many
-// unread, counted as the badge counts), Changes (the files of every folder with changes, a shared folder once), Usage (the fullest
+// unread, counted as the badge counts), Changes (the files of every folder with changes, a shared folder once), Clipboard (t-6188), Usage (the fullest
 // plan), Machines (how many online); then Office (the 3D Office, by the place's own name) and Settings. Start and Preview follow where this window offers them, and Lock
 // is last. Search is not here: the top bar has it (t-4361).
 function PhoneMore({ agents, machines, onStart, onLock, onPreview }: {
@@ -433,6 +433,7 @@ function PhoneMore({ agents, machines, onStart, onLock, onPreview }: {
     <ul className="phone-list" data-phone-more>
       {row('chat', t('ide-tab-messages'), unread > 0 ? t('agent-unread', { count: unread }) : undefined, PHONE_DETAILS.messages)}
       {row('diff', t('ide-tab-changes'), files > 0 ? t('changes-files', { count: files }) : undefined, PHONE_DETAILS.changes)}
+      {row('copy', t('clipboard-tab'), undefined, PHONE_DETAILS.clipboard)}
       {row('gauge', t('ide-tab-usage'), plan, PHONE_DETAILS.usage)}
       {row('machine', t('phone-machines'), machines.length ? t('fleet-machines', { online, total: machines.length }) : undefined, '#/machines')}
       {row('map', t('shell-place-office'), undefined, PHONE_OFFICE)}
@@ -661,7 +662,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
 }
 
 // The side panel's deep subjects as screens: the board from the bottom bar; Team chat, Changes and Usage from More.
-const DETAILS_LABEL: Record<PhoneDetailsTab, string> = { board: 'board-title', messages: 'ide-tab-messages', changes: 'ide-tab-changes', usage: 'ide-tab-usage' };
+const DETAILS_LABEL: Record<PhoneDetailsTab, string> = { board: 'board-title', messages: 'ide-tab-messages', changes: 'ide-tab-changes', clipboard: 'clipboard-tab', usage: 'ide-tab-usage' };
 
 // One of them on a phone: a screen with Back, as the theme editor. It draws what the side panel draws for that subject.
 export function PhoneDetails({ tab, item, message, agents, machines, boards, messages, heldMessages, onOpen, onBack, onChat, onCommand, conversationAvailable, bottom }: {

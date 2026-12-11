@@ -3,6 +3,8 @@
 // clipboard is read only on Paste's press (the browser may ask first), and where it cannot be read Paste is not offered.
 import { t } from '../i18n';
 import { writeClipboardText } from '../net/clipboard';
+import { copiedFrom } from '../net/clipboardTarget';
+import { copyHistory } from '../net/copyHistory';
 import type { MenuItem } from './Menu';
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
@@ -62,7 +64,7 @@ export function fieldItems(el: Field | HTMLElement): MenuItem[] {
   };
   const items: MenuItem[] = [
     { label: t('ctx-cut'), disabled: !text || !editable || secret, run: () => { restore(); if (!exec('cut')) void copyText(text).then((ok) => { if (ok) insert(''); }); } },
-    { label: t('ctx-copy'), disabled: !text || secret, run: () => { restore(); if (!exec('copy')) void copyText(text); } },
+    { label: t('ctx-copy'), disabled: !text || secret, run: () => { restore(); if (exec('copy')) copyHistory.record(text, copiedFrom()); else void copyText(text); } },
   ];
   if (canRead()) {
     items.push({ label: t('ctx-paste'), disabled: !editable, run: () => { void navigator.clipboard.readText().then((value) => { if (value) insert(value); }, () => undefined); } });

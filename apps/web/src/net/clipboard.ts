@@ -1,5 +1,15 @@
-/** Copy text on the window's device after a user action, including on an HTTP LAN origin. */
-export async function writeClipboardText(text: string): Promise<void> {
+import { copiedFrom } from './clipboardTarget';
+import { copyHistory } from './copyHistory';
+
+/** Copy text on the window's device after a user action, including on an HTTP LAN origin. Each copy also goes to the window's history of
+ *  copies (t-6188), with the pane it was made in; `record: false` for a copy taken from that history itself. */
+export async function writeClipboardText(text: string, { record = true }: { record?: boolean } = {}): Promise<void> {
+  const where = record ? copiedFrom() : undefined;
+  await writeSystemClipboard(text);
+  if (record) copyHistory.record(text, where);
+}
+
+async function writeSystemClipboard(text: string): Promise<void> {
   if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
     try { await navigator.clipboard.writeText(text); return; }
     catch { /* Some webviews also allow the ordinary browser copy command. */ }

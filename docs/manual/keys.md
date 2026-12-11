@@ -76,7 +76,7 @@ Keyboard.
 | `attention.next` (the next agent that needs the person) | N |
 | `window.agents` (show or hide the agent list) | Ctrl+B, ⌘B, Ctrl+Shift+B |
 | `pane.tab-1` … `pane.tab-9` | Alt+1 … Alt+9 |
-| `side.place-1` … `side.place-5` | Alt+Shift+1 … Alt+Shift+5 |
+| `side.place-1` … `side.place-6` | Alt+Shift+1 … Alt+Shift+6 |
 | `window.safe-mode` (fixed) | Ctrl+Alt+Shift+S, ⌘⌥⇧S |
 | `window.zoom-in`, `window.zoom-out`, `window.zoom-reset` (the whole page's size, in the desktop app only) | Ctrl+=, ⌘=; Ctrl+-, ⌘-; Ctrl+0, ⌘0 |
 | `go.home`, `go.machines`, `go.settings`, `go.keyboard`, `go.audit` | none |

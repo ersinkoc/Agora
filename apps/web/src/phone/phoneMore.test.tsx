@@ -62,7 +62,7 @@ describe("the phone's More", () => {
 
   it("lists the frame's places in the icon bar's order with their live facts, then Start, then Lock; no second Search", () => {
     draw([obs('n1', 84)], { onLock: () => undefined, onStart: () => undefined, onPreview: () => undefined });
-    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['Team chat', 'Changes', 'Usage', 'Machines', 'Office', 'Settings', 'Start', 'Preview', 'Lock']);
+    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['Team chat', 'Changes', 'Clipboard', 'Usage', 'Machines', 'Office', 'Settings', 'Start', 'Preview', 'Lock']);
     const fact = (name: string) => rows().find((r) => r.querySelector('b')?.textContent === name)?.querySelector('[data-more-fact]')?.textContent;
     expect(fact('Team chat')).toBe('5 unread');
     // The shared folder's 4 files once, and the other folder's 6.
@@ -71,20 +71,20 @@ describe("the phone's More", () => {
     expect(fact('Machines')).toBe('1 of 2 machines online');
     expect(host.querySelector('[data-phone-more]')?.textContent).not.toContain('Search');
     const href = (name: string) => rows().find((r) => r.querySelector('b')?.textContent === name)?.getAttribute('href');
-    expect(['Team chat', 'Changes', 'Usage', 'Machines', 'Office', 'Settings'].map(href)).toEqual(['#/messages', '#/changes', '#/usage', '#/machines', '#/office', '#/device']);
+    expect(['Team chat', 'Changes', 'Clipboard', 'Usage', 'Machines', 'Office', 'Settings'].map(href)).toEqual(['#/messages', '#/changes', '#/clipboard', '#/usage', '#/machines', '#/office', '#/device']);
   });
 
   it('says no fact where there is none: nothing unread, nothing changed, no plan reported', () => {
     act(() => root.render(<QuotaProvider obs={[]} machines={new Map()} fixedNow={NOW}>
       <PhoneHome view="more" agents={[agent('d')]} machines={machines} approvals={[]} link="live" onOpen={() => undefined} />
     </QuotaProvider>));
-    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['Team chat', 'Changes', 'Usage', 'Machines', 'Office', 'Settings']);
-    expect(rows().slice(0, 3).map((r) => r.querySelector('[data-more-fact]'))).toEqual([null, null, null]);
+    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['Team chat', 'Changes', 'Clipboard', 'Usage', 'Machines', 'Office', 'Settings']);
+    expect(rows().slice(0, 4).map((r) => r.querySelector('[data-more-fact]'))).toEqual([null, null, null, null]);
   });
 
   it('names the fullest plan even under 80 %, and leaves out a plan whose machines are all offline', () => {
     draw([obs('n1', 40), obs('n2', 99)]);
-    expect(rows()[2]?.querySelector('[data-more-fact]')?.textContent).toBe('laptop 40 %');
+    expect(rows()[3]?.querySelector('[data-more-fact]')?.textContent).toBe('laptop 40 %');
   });
 
   it('Lock and Start are buttons that run their action', () => {

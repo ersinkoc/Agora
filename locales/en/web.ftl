@@ -4959,6 +4959,28 @@ clipboard-window-local-only = The shared clipboard is unavailable in this window
 clipboard-window-no-text = There is no copied text to share.
 clipboard-window-native-paste = Use your device’s Paste command in the field, then add the text.
 
+# t-6188: the Clipboard tab in the right sidebar: the copies made in this window, pasted with a click. $name is a terminal or agent's name.
+clipboard-tab = Clipboard
+clipboard-keep = Keep a history of copies
+clipboard-clear = Clear
+clipboard-empty-title = Nothing copied yet
+clipboard-empty-hint = Text you copy in this window shows here. Click one to paste it into the terminal you used last.
+clipboard-off-title = History is off
+clipboard-off-hint = Turn on “Keep a history of copies” to list what you copy in this window.
+clipboard-from-window = This window
+clipboard-lines = { $count } lines
+clipboard-paste-into = Paste into { $name }
+clipboard-no-target = Click into a terminal first
+clipboard-more = More for this copy
+clipboard-copy-here = Copy to this device
+clipboard-remove = Remove
+clipboard-pasted = Pasted into { $name }.
+clipboard-paste-refused = { $name } did not take the paste.
+clipboard-paste-gone = { $name } can no longer take a paste. Pick another.
+clipboard-copied = Copied to this device.
+clipboard-copy-failed = This device’s clipboard refused the copy.
+clipboard-secret-masked = Hidden text that looks like a secret. Hover or focus to show it.
+
 # Settings defaults. $name is a row label and $value is the localized default.
 settings-value-on = On
 settings-value-off = Off

@@ -11,6 +11,7 @@ import type { ClipboardText } from './net/clipboardCrypto';
 import { readClipboardDeviceKey } from './net/clipboardDevice';
 import { focusedClipboardTarget } from './net/clipboardTarget';
 import { clipboardTransport } from './net/clipboardTransport';
+import { copyHistory } from './net/copyHistory';
 import { useOwnFrame, WindowFrame } from './net/desktopFrame';
 import { approvalName } from './net/approvalText';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
@@ -925,6 +926,7 @@ export function App() {
     if (!hub) return;
     setLocked(true);
     clearReloadDrafts();
+    copyHistory.clear();
     forgetToken(hub.token);
     setClipboardOpening(undefined);
     clipboardTarget.current = undefined;
@@ -948,6 +950,8 @@ export function App() {
   }, [hub, clipboard]);
   // Signed in again (by a code, a passkey or an owner's approval): the next sign-in page is a plain one unless this window is locked again.
   useEffect(() => { if (hub) setLocked(false); }, [hub]);
+  // t-6188: the history of copies belongs to the signed-in session: signing out (or losing the session) empties it.
+  useEffect(() => { if (!hub) copyHistory.clear(); }, [hub]);
   // ADR-0067 rung 5: where this person is signed in, and ending one of those sessions. Stable per session, so the list loads once
   // when Settings opens and not at every live update.
   const token = hub?.token;

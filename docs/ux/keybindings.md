@@ -52,7 +52,7 @@ registers its rail. On Settings or on a phone, the window's commands are not on 
 | `sounds.toggle` | Turn sounds on or off (in the palette: "Turn sounds on" or "Turn sounds off"; not offered where the browser makes no sound or in safe mode) | none |
 | `window.agents` | Show or hide the agent list | Ctrl+B, ⌘B, Ctrl+Shift+B |
 | `pane.tab-1` … `pane.tab-9` | Go to tab 1 … 9 | Alt+1 … Alt+9 |
-| `side.place-1` … `side.place-5` | Side panel, place 1 … 5 (in the palette: "Side panel: Needs you") | Alt+Shift+1 … Alt+Shift+5 |
+| `side.place-1` … `side.place-6` | Side panel, place 1 … 6 (in the palette: "Side panel: Needs you"; t-6188: Clipboard is 5, Usage 6) | Alt+Shift+1 … Alt+Shift+6 |
 | `layout.preset-1x1` … `layout.preset-focus` | Layout: one of the six presets | none |
 | `layout.maximize`, `layout.split-right`, `layout.split-down`, `layout.move-out`, `layout.reset` | the pane in focus (Take out of the tabs); Reset layout | none |
 | `layout.close-pane` | Close the pane or tab in focus (its agent keeps running; a terminal keeps Ctrl+W, and a browser may keep it for itself: the desktop app does not). In the macOS desktop app, File → Close Pane, ⌘W, runs it, a terminal in focus too (t-3844) | Ctrl+W |

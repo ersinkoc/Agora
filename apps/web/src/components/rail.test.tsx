@@ -17,13 +17,15 @@ beforeEach(() => setLanguage('en'));
 
 describe('the right panel rail', () => {
   const counts = { needs: 2, changed: 3, messages: 0, hasUsage: false };
-  it('always offers Needs you, Changes, Projects and Messages; Usage only when there is something', () => {
-    expect(railItems(counts).map((x) => x.id)).toEqual(['needs', 'changes', 'board', 'messages']);
-    expect(railItems({ ...counts, hasUsage: true }).map((x) => x.id)).toEqual(['needs', 'changes', 'board', 'messages', 'usage']);
+  it('always offers Needs you, Changes, Projects, Messages and Clipboard; Usage only when there is something', () => {
+    expect(railItems(counts).map((x) => x.id)).toEqual(['needs', 'changes', 'board', 'messages', 'clipboard']);
+    // t-6188: Clipboard sits before Usage, so Usage's key is the sixth.
+    expect(railItems({ ...counts, hasUsage: true }).map((x) => x.id)).toEqual(['needs', 'changes', 'board', 'messages', 'clipboard', 'usage']);
+    expect(bindingLabel(parseBinding(commandById('side.place-6')?.keys[0]) ?? [], false)).toBe('Alt+Shift+6');
   });
   it('carries the counts as badges and marks only Needs you as an alert', () => {
     const items = railItems(counts);
-    expect(items.map((x) => x.badge)).toEqual([2, 3, undefined, 0]);
+    expect(items.map((x) => x.badge)).toEqual([2, 3, undefined, 0, undefined]);
     expect(items.filter((x) => x.alert).map((x) => x.id)).toEqual(['needs']);
   });
   it('caps a long count', () => {
@@ -54,6 +56,7 @@ describe('the right panel rail', () => {
     saveRailTab('changes', { setItem: (k, v) => { kept[k] = v; } });
     expect(loadRailTab({ getItem: (k) => kept[k] ?? null })).toBe('changes');
     expect(loadRailTab({ getItem: () => 'nonsense' })).toBeUndefined();
+    expect(loadRailTab({ getItem: () => 'clipboard' })).toBe('clipboard');
     expect(() => saveRailTab('usage', { setItem: () => { throw new Error('quota'); } })).not.toThrow();
     expect(loadRailTab({ getItem: () => { throw new Error('blocked'); } })).toBeUndefined();
   });

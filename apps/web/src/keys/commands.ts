@@ -41,7 +41,7 @@ export interface CommandDef {
 // The tools' icons, as the palette showed them before this rung.
 const TOOL_ICON: Record<(typeof TOOL_PANELS)[number], IconName> = { terminal: 'terminal', changes: 'diff', files: 'files', manager: 'folder' };
 const n9 = Array.from({ length: 9 }, (_, i) => i + 1);
-const n5 = n9.slice(0, 5);
+const n6 = n9.slice(0, 6);
 
 export const COMMANDS: readonly CommandDef[] = [
   { id: 'palette.open', label: 'palette-title', group: 'actions', icon: 'search', context: 'anywhere', keys: ['ctrl+k', 'meta+k', 'ctrl+shift+k'], notInPalette: true },
@@ -82,7 +82,7 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'sounds.toggle', label: 'keys-cmd-sounds', group: 'actions', icon: 'volume', context: 'anywhere', keys: [] },
   { id: 'window.agents', label: 'keys-cmd-agents', group: 'actions', icon: 'panelLeft', context: 'window', keys: ['ctrl+b', 'meta+b', 'ctrl+shift+b'] },
   ...n9.map((i): CommandDef => ({ id: `pane.tab-${i}`, label: 'keys-cmd-tab', args: { n: i }, group: 'go', icon: 'single', context: 'tabs', keys: [`alt+${i}`] })),
-  ...n5.map((i): CommandDef => ({ id: `side.place-${i}`, label: 'keys-cmd-side', args: { n: i }, group: 'go', icon: 'panelRight', context: 'side', keys: [`alt+shift+${i}`] })),
+  ...n6.map((i): CommandDef => ({ id: `side.place-${i}`, label: 'keys-cmd-side', args: { n: i }, group: 'go', icon: 'panelRight', context: 'side', keys: [`alt+shift+${i}`] })),
   ...PRESETS.map((p): CommandDef => ({ id: `layout.preset-${p}`, label: 'keys-cmd-preset', args: { name: `layout-preset-${p}` }, group: 'actions', icon: 'layout', context: 'window', keys: [] })),
   { id: 'layout.maximize', label: 'keys-cmd-maximize', group: 'actions', icon: 'maximize', context: 'pane', keys: [] },
   { id: 'layout.split-right', label: 'layout-split-right', group: 'actions', icon: 'splitRight', context: 'pane', keys: [] },
