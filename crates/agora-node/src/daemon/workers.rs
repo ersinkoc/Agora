@@ -1115,10 +1115,14 @@ pub(super) fn take_up_held(
             );
         }
         // ADR-0170 (t-5861): the grant it started under, so the stop and the grant's count still find it after the restart; the grant
-        // was its asker's project's (the parent's, as the ledger kept it, else its own).
-        let grant_project = ledger
-            .get(&entry.parent_agent_id)
-            .map_or_else(|| entry.project_id.clone(), |p| p.project_id);
+        // was its asker's project's: as the ledger kept it (t-6180 F1), else the parent's, else its own (a file from before).
+        let grant_project = if entry.start_grant_project.is_empty() {
+            ledger
+                .get(&entry.parent_agent_id)
+                .map_or_else(|| entry.project_id.clone(), |p| p.project_id)
+        } else {
+            entry.start_grant_project.clone()
+        };
         sup.set_start_grant(
             &AgentId::new(id.clone()),
             &entry.start_grant_id,
@@ -1214,10 +1218,14 @@ pub(super) fn take_up_held(
             );
         }
         // ADR-0170 (t-5861): the grant it started under, so the stop and the grant's count still find it after the restart; the grant
-        // was its asker's project's (the parent's, as the ledger kept it, else its own).
-        let grant_project = ledger
-            .get(&entry.parent_agent_id)
-            .map_or_else(|| entry.project_id.clone(), |p| p.project_id);
+        // was its asker's project's: as the ledger kept it (t-6180 F1), else the parent's, else its own (a file from before).
+        let grant_project = if entry.start_grant_project.is_empty() {
+            ledger
+                .get(&entry.parent_agent_id)
+                .map_or_else(|| entry.project_id.clone(), |p| p.project_id)
+        } else {
+            entry.start_grant_project.clone()
+        };
         sup.set_start_grant(
             &AgentId::new(id.clone()),
             &entry.start_grant_id,

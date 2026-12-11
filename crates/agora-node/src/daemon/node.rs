@@ -1115,6 +1115,7 @@ impl Node {
                             adapter_states,
                             status_quota,
                             restarts,
+                            grant_projects,
                         )) = ({
                             let mut s = sup.lock().unwrap_or_else(|e| e.into_inner());
                             // ADR-0104 O2: once the node is stopping, what the adapters said is the stop's to take (`Node::drop`), all
@@ -1134,6 +1135,7 @@ impl Node {
                                     s.held_adapter_states(),
                                     s.take_quota_reports(),
                                     s.take_restarts(),
+                                    s.start_grant_projects(),
                                 ))
                             }
                         })
@@ -1177,6 +1179,11 @@ impl Node {
                                 v.confinement_next,
                                 now_ms(),
                             );
+                        }
+                        // ADR-0170 (t-6180 F1): the project of the start grant each agent was started under, so the stop of what a
+                        // project's grant started still finds it after a restart when its asker is no longer in the ledger.
+                        for (agent, project) in &grant_projects {
+                            ledger_tick.set_start_grant_project(agent.as_str(), project, now_ms());
                         }
                         // ADR-0093: what a later node needs to take up an adapter agent the holder runs (it cannot ask the adapter again).
                         for (agent, session, capabilities) in &adapter_states {

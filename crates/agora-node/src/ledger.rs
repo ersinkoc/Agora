@@ -73,6 +73,11 @@ pub struct Entry {
     /// later `AgentStarted` that does not say it (a restart, a resume, a take-up) keeps it, so the stop and the grant's count still find
     /// the agent after the node restarts. Read back as empty from a file written before it.
     pub start_grant_id: String,
+    /// ADR-0170 (t-6180 F1): the project whose start grant that was (the asking agent's project, which a helper's own folder need not
+    /// be), written from the supervisor's record once it runs, so "Stop the agents started by agents" still finds it after the node
+    /// restarts when its asker is no longer in this ledger (an asker on another machine, or one removed). Empty for any other start or
+    /// a file from before.
+    pub start_grant_project: String,
     /// ADR-0170 (t-5916): the asking agent's run when an agent on this node started it, from the `AgentStarted` that started it, kept
     /// as `start_grant_id` is (a later `AgentStarted` that does not say it keeps it). `None` for any other start or a file from before.
     pub parent_run: Option<[u8; 16]>,
@@ -533,6 +538,12 @@ impl Entry {
         if let (false, Some(o)) = (self.start_grant_id.is_empty(), v.as_object_mut()) {
             o.insert("start_grant_id".into(), json!(self.start_grant_id));
         }
+        if let (false, Some(o)) = (self.start_grant_project.is_empty(), v.as_object_mut()) {
+            o.insert(
+                "start_grant_project".into(),
+                json!(self.start_grant_project),
+            );
+        }
         // t-5916: only for an agent another agent started, for the same reason.
         if let (Some(r), Some(o)) = (self.parent_run, v.as_object_mut()) {
             o.insert("parent_run".into(), json!(run_hex(&r)));
@@ -598,6 +609,7 @@ impl Entry {
             parent_node_id: field(v, "parent_node_id"),
             parent_node_agent_id: field(v, "parent_node_agent_id"),
             start_grant_id: field(v, "start_grant_id"),
+            start_grant_project: field(v, "start_grant_project"),
             parent_run: v
                 .get("parent_run")
                 .and_then(Value::as_str)
@@ -1038,6 +1050,24 @@ impl Ledger {
             return true;
         }
         e.account = Some(account.to_string());
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+        true
+    }
+
+    /// ADR-0170 (t-6180 F1): the project of the start grant `agent_id` was started under, as the supervisor recorded it at the start.
+    /// Written once; an entry without a start grant id, or not in the ledger, is left alone.
+    pub fn set_start_grant_project(&self, agent_id: &str, project: &str, now_ms: u64) -> bool {
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return false;
+        };
+        if e.start_grant_id.is_empty() || e.start_grant_project == project {
+            return true;
+        }
+        e.start_grant_project = bounded(project);
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
@@ -2032,8 +2062,17 @@ mod tests {
         let l = Ledger::open(&dir, 20).unwrap();
         let e = l.get("agent-2").unwrap();
         assert_eq!(e.start_grant_id, "0123456789abcdef0123456789abcdef");
+        assert_eq!(e.start_grant_project, "", "a file from before");
         l.observe(&started("agent-3", "/wt/b", ""), 21);
         assert_eq!(l.get("agent-3").unwrap().start_grant_id, "");
+        // t-6180 F1: the project of the grant, kept for an agent a grant started and only for one.
+        assert!(l.set_start_grant_project("agent-2", "q", 22));
+        assert!(l.set_start_grant_project("agent-3", "q", 22));
+        assert!(!l.set_start_grant_project("agent-9", "q", 22));
+        drop(l);
+        let l = Ledger::open(&dir, 30).unwrap();
+        assert_eq!(l.get("agent-2").unwrap().start_grant_project, "q");
+        assert_eq!(l.get("agent-3").unwrap().start_grant_project, "");
     }
 
     /// t-5916: the run that asked for an agent survives a restart of the node and a later `AgentStarted` that does not say it; a

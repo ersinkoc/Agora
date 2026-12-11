@@ -767,6 +767,14 @@ impl Supervisor {
         }
     }
 
+    /// ADR-0170 (t-6180 F1): each agent started under a start grant with the project that grant was for, for the ledger.
+    pub fn start_grant_projects(&self) -> Vec<(AgentId, String)> {
+        self.start_grants
+            .iter()
+            .map(|(a, (_, p))| (a.clone(), p.clone()))
+            .collect()
+    }
+
     /// ADR-0170: the start grant `agent` was started under, if any.
     pub fn start_grant_of(&self, agent: &AgentId) -> Option<&str> {
         self.start_grants.get(agent).map(|(g, _)| g.as_str())

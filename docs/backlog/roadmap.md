@@ -292,6 +292,9 @@ checkpoint and retention decision.
   - [x] The ACP client and the adapter host, with the adapter as the attacker (files and terminals, permission requests, framing,
     the stop, what it inherits), one fix: an agent's stop ends the commands its adapter or ACP agent started.
     [The round's record](../reviews/2026-12-09-evidence-audit-adapter-host.md), t-5270.
+  - [x] Agents starting agents under the owner's start grant (ADR-0170: the grant and its signature, limits, the hub's relay, refusals,
+    the stop), one fix: "Stop the agents started by agents" finds a granted agent after a restart of its node; the hour's count after
+    a restart is in follow-ups. [The round's record](../reviews/2026-12-11-evidence-audit-agents-start-agents.md), t-6180.
 
 ## M2. Finish what is half built (all ADRs Accepted)
 

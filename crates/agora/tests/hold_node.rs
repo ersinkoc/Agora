@@ -1509,3 +1509,148 @@ fn a_kept_agent_started_again_confined_after_its_take_up_reaches_its_mesh_endpoi
         reached,
     );
 }
+
+/// ADR-0170 decision 6 (t-6180 F1): "Stop the agents started by agents" (`StartedAgentsStop`) finds every agent a project's start grant
+/// started, also after the node restarts and takes it up when its asker is no longer in the ledger (removed here; an asker on another
+/// machine never is). Before, the grant's project was guessed again at the take-up from the asker's ledger row, else the helper's own
+/// folder, and a helper in a plain folder's subfolder (a project of its own) was lost to the stop.
+#[test]
+fn a_granted_helper_is_still_found_by_the_stop_after_its_node_restarts() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("granted-stop", &up_and_wait());
+    std::fs::create_dir_all(rig.folder.join("sub")).expect("sub");
+    let data = rig.root.join("data");
+    let (device, _) = agora_tui::device::Device::generate().expect("device");
+    agora_node::approvals::trust_device(
+        &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+        &device.id,
+        &device.public_key_hex(),
+    )
+    .expect("trust");
+    std::fs::write(
+        data.join(agora_node::device_trust::OWNERS_FILE),
+        format!("{} {}\n", device.id, device.public_key_hex()),
+    )
+    .expect("owners");
+    let node = rig.node();
+    let mut c = Client::connect(node.socket().unwrap()).expect("control");
+    let inspect = |c: &mut Client, path: &Path| match c
+        .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+            path: path.to_string_lossy().into_owned(),
+            create_project_id: false,
+            authorization: None,
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    {
+        Some(Ok_::DirectoryInfo(i)) => i,
+        other => panic!("{other:?}"),
+    };
+    let work = inspect(&mut c, &rig.folder);
+    let sub = inspect(&mut c, &rig.folder.join("sub"));
+    assert_ne!(
+        work.project_id, sub.project_id,
+        "the subfolder must be a project of its own"
+    );
+    let now = agora_node::grants::now_ms();
+    let mut g = v1::StartGrant {
+        node_id: "hold-node".into(),
+        project_id: work.project_id.clone(),
+        grant_id: format!("{:032x}", u128::from(now) << 16 | 0x6180),
+        who: vec!["any".into()],
+        kinds: vec!["k".into()],
+        folders: vec![work.path.clone()],
+        skip_permissions: false,
+        max_running: 6,
+        starts_per_hour: 20,
+        quota_percent: 80,
+        issued_at_ms: now,
+        expires_at_ms: now + 3_600_000,
+        signer_device_id: device.id.clone(),
+        signature: Vec::new(),
+    };
+    g.signature = device
+        .sign(&agora_protocol::start_grant::message_of(&g))
+        .expect("sign");
+    node.spawner.start_grant_set(g, now).expect("grant set");
+    let asker = rig.launch(&node);
+    let running = |node: &Node, id: &str| {
+        node.supervisor
+            .lock()
+            .unwrap()
+            .list()
+            .iter()
+            .any(|v| v.id.as_str() == id && v.running)
+    };
+    wait_for("the asker", || running(&node, &asker));
+    use agora_node::mesh_server::Helpers;
+    let ticket = node
+        .spawner
+        .start(
+            &AgentId::new(asker.clone()),
+            &agora_node::mesh_server::StartArgs {
+                kind: "k".into(),
+                prompt: String::new(),
+                folder: Some("sub".into()),
+                worktree: false,
+                node: None,
+                settings: Vec::new(),
+                options: Vec::new(),
+            },
+        )
+        .expect("a start under the grant");
+    let mut started = None;
+    wait_for("the granted start", || {
+        started = node.spawner.started(ticket);
+        started.is_some()
+    });
+    let helper = started.unwrap().expect("started");
+    assert!(held(&node, &helper), "the helper must start in the holder");
+    wait_for("the helper's holder in the ledger", || {
+        node.ledger.get(&helper).is_some_and(|e| e.holder_pid != 0)
+    });
+    // The asker ends and the person removes it (ADR-0108); its helper keeps running. Its end is seen by a later supervision tick than
+    // the one that wrote the helper's holder (and, with it, the grant's project) to the ledger.
+    let _ = c.call(Cmd::AgentStop(v1::AgentStop {
+        agent_id: asker.clone(),
+        stop_helpers: false,
+    }));
+    wait_for("the asker to end", || !running(&node, &asker));
+    c.call(Cmd::AgentForget(v1::AgentForget {
+        agent_id: asker.clone(),
+    }))
+    .unwrap()
+    .unwrap();
+    assert!(running(&node, &helper), "the helper ended with its asker");
+    let found = |node: &Node| {
+        node.spawner
+            .started_for_project(&work.project_id)
+            .expect("start grants here")
+    };
+    assert_eq!(
+        found(&node),
+        vec![AgentId::new(helper.clone())],
+        "before the restart"
+    );
+
+    drop(c);
+    node.mesh.unregister(&AgentId::new(helper.clone()));
+    drop(node);
+    let node = rig.node();
+    wait_for("the helper taken up", || running(&node, &helper));
+    let after = found(&node);
+    let mut c = Client::connect(node.socket().unwrap()).expect("control");
+    let _ = c.call(Cmd::AgentStop(v1::AgentStop {
+        agent_id: helper.clone(),
+        stop_helpers: true,
+    }));
+    assert_eq!(
+        after,
+        vec![AgentId::new(helper.clone())],
+        "after the restart the stop no longer finds the helper its project's grant started"
+    );
+}
