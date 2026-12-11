@@ -6,8 +6,10 @@
 //! - by the first word of `fake-git-mode.txt` (default `ok`): `ok` makes `TARGET/.git` and `TARGET/README`, prints a progress bar
 //!   redrawn with `\r` and ends with status 0; `auth` makes `TARGET/.git`, says the host refused the credentials and ends with 128;
 //!   `fail` makes `TARGET/partial` and ends with 128; `secret` prints a line with an address carrying a password, then fails as `fail`;
-//!   `hang` makes `TARGET` and waits an hour; `swap VICTIM` takes `TARGET` away, puts a link to the folder `VICTIM` in its place
-//!   (`agora_platform::link_dir`) and fails as `fail`, as an agent racing the clone could.
+//!   `hang` makes `TARGET` and waits an hour; `swap VICTIM [AT]` takes `AT` (default `TARGET`) away, puts a link to the folder
+//!   `VICTIM` in its place (`agora_platform::link_dir`) and fails as `fail`, as an agent racing the clone could; `swapparent PARENT
+//!   VICTIM` (t-6112) renames the folder `PARENT` to `PARENT-moved`, puts a link to `VICTIM` at `PARENT` and then clones as `ok`
+//!   (a rename the system refuses, as Windows does for a folder with an open handle below it, is noted in `fake-git-swap-failed.txt`).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -63,14 +65,33 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
         }
         "swap" => {
             let victim = mode.split_whitespace().nth(1).map(PathBuf::from)?;
-            let _ = std::fs::remove_dir_all(&target);
-            let _ = agora_platform::link_dir(&victim, &target);
+            let at = mode
+                .split_whitespace()
+                .nth(2)
+                .map_or_else(|| target.clone(), PathBuf::from);
+            let _ = std::fs::remove_dir_all(&at);
+            let _ = agora_platform::link_dir(&victim, &at);
             let _ = writeln!(err, "fatal: repository not found");
             Some(ExitCode::from(128))
         }
         "hang" => {
             let _ = std::fs::create_dir_all(&target);
             std::thread::sleep(Duration::from_secs(3600));
+            Some(ExitCode::SUCCESS)
+        }
+        "swapparent" => {
+            let mut words = mode.split_whitespace().skip(1).map(PathBuf::from);
+            let (parent, victim) = (words.next()?, words.next()?);
+            let mut moved = parent.clone().into_os_string();
+            moved.push("-moved");
+            if std::fs::rename(&parent, &moved)
+                .and_then(|()| agora_platform::link_dir(&victim, &parent))
+                .is_err()
+            {
+                let _ = std::fs::write(beside("fake-git-swap-failed.txt"), "x");
+            }
+            let _ = std::fs::create_dir_all(target.join(".git"));
+            let _ = std::fs::write(target.join("README"), "fake\n");
             Some(ExitCode::SUCCESS)
         }
         _ => {

@@ -288,3 +288,67 @@ fn an_entry_counts_its_names() {
     fs::remove_file(d.join("g")).unwrap();
     assert_eq!(root.entry(OsStr::new("f")).unwrap().unwrap().links, 1);
 }
+
+/// t-6112: an entry moves from one held folder into another as itself, never replacing anything, and into the folder the handle holds
+/// even after that folder's path was swapped for a link.
+#[test]
+fn an_entry_moves_between_held_folders_as_itself_and_never_replaces() {
+    let d = tmp();
+    let victim = d.join("victim");
+    fs::create_dir(&victim).unwrap();
+    fs::create_dir_all(d.join("from").join("tree")).unwrap();
+    fs::create_dir(d.join("to")).unwrap();
+    fs::write(d.join("from").join("tree").join("f"), "x").unwrap();
+    fs::write(d.join("from").join("file"), "y").unwrap();
+    fs::write(d.join("to").join("file"), "keep").unwrap();
+    agora_platform::link_dir(&victim, &d.join("from").join("link")).unwrap();
+    let root = ConfinedDir::open_root(&d).unwrap();
+    let from = root.subdir(OsStr::new("from"), false).unwrap();
+    let to = root.subdir(OsStr::new("to"), false).unwrap();
+    assert!(from.same_volume(&to).unwrap());
+
+    from.move_into(OsStr::new("tree"), &to, OsStr::new("tree"))
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(d.join("to").join("tree").join("f")).unwrap(),
+        "x"
+    );
+    // A name taken in the new folder is never replaced; nothing moves.
+    let e = from
+        .move_into(OsStr::new("file"), &to, OsStr::new("file"))
+        .unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(
+        fs::read_to_string(d.join("to").join("file")).unwrap(),
+        "keep"
+    );
+    assert!(d.join("from").join("file").is_file());
+    // A link is moved as the link; what it points at stays where it was, untouched.
+    from.move_into(OsStr::new("link"), &to, OsStr::new("link"))
+        .unwrap();
+    assert_eq!(
+        to.entry(OsStr::new("link")).unwrap().unwrap().kind,
+        EntryKind::Link
+    );
+    assert_eq!(fs::read_dir(&victim).unwrap().count(), 0);
+    // The held folder, not its path: with `to` renamed and a link to `victim` put at its old path, a move still lands in the held
+    // folder. (A system that refuses to rename a folder while it is held open leaves nothing to check.)
+    if fs::rename(d.join("to"), d.join("to-moved")).is_ok() {
+        agora_platform::link_dir(&victim, &d.join("to")).unwrap();
+        from.move_into(OsStr::new("file"), &to, OsStr::new("file2"))
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(d.join("to-moved").join("file2")).unwrap(),
+            "y"
+        );
+        assert_eq!(fs::read_dir(&victim).unwrap().count(), 0);
+    }
+    for bad in ["", "..", "a/b"] {
+        assert!(from
+            .move_into(OsStr::new(bad), &to, OsStr::new("x"))
+            .is_err());
+        assert!(from
+            .move_into(OsStr::new("file"), &to, OsStr::new(bad))
+            .is_err());
+    }
+}

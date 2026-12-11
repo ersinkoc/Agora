@@ -7,7 +7,10 @@
 //!   (`https://`, `ssh://`, scp-like `user@host:path`, GitHub's `owner/repo`), checked here before git sees them; git runs with every
 //!   other protocol off (submodules included), no prompt, no input, the node's environment without `AGORA_*`, in its own process tree,
 //!   at most [`RUN_LIMIT`], and can be cancelled. Progress lines go out bounded, without credentials, at most two a second; the outcome
-//!   is the event `RepoCloneFinished`, the audit, with the address without credentials. On a failure what git wrote is removed.
+//!   is the event `RepoCloneFinished`, the audit, with the address without credentials. git clones into a private folder of the node's
+//!   own (t-6112), never by a path inside the project: a folder above the target swapped for a link while git runs cannot move where it
+//!   writes. Only after a clean exit does the node move what git cloned into the target folder it made (or was given empty) and holds
+//!   open, through the handles; on a failure the staging is removed and the project is left as it was.
 //!
 //! Who may: the routed commands arrive here only after a trusted device's signature was verified where the hub's command entered
 //! (`grants::folder_action`); the local socket is the owner. The machine's policy (`files.folder_create`, `git.clone`) can switch each off.
@@ -42,6 +45,9 @@ const MAX_BRANCH: usize = 255;
 const MAX_PENDING: usize = 4096;
 /// The folder below the node's data folder where a running clone's marker lives.
 const MARKERS: &str = "clones";
+/// The node's own private folder below its data folder where git clones before the result is moved into its target (t-6112), one
+/// folder per clone id. A confined agent cannot write the node's data folder, so nothing it does reaches where git writes.
+const STAGING: &str = "clone-staging";
 
 /// Why an address is not cloned from (`git.clone_address`'s `reason`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -601,17 +607,37 @@ impl Clones {
                 .with("exit_code", "0")
                 .with("detail", "start")
         })?;
-        // The target is made (or opened) here through the parent's handle, never through a link, and must be where it was asked:
-        // git only ever writes into a folder the node made or checked (agent-224's review of step 2a).
-        let made = dir
-            .subdir(OsStr::new(name), created)
-            .and_then(|d| d.real_path())
+        // The target is made (or opened) here through the parent's handle, never through a link, and must be where it was asked. The
+        // node holds it open until the clone ends: what git cloned is moved into this very folder (t-6112).
+        let os_name = OsStr::new(name);
+        let held = dir
+            .subdir(os_name, created)
             .map_err(|_| name_error(name, "refused"))?;
-        if made != target {
+        if held.real_path().ok().as_ref() != Some(&target) {
             if created {
-                let _ = std::fs::remove_dir(&target);
+                remove_made(&dir, os_name);
             }
             return Err(name_error(name, "refused"));
+        }
+        let start_failed = |detail: &str| {
+            if created {
+                remove_made(&dir, os_name);
+            }
+            Error::new(ErrorCode::GitCloneFailed)
+                .with("exit_code", "0")
+                .with("detail", detail)
+        };
+        // git's own folder: the node's, private, and on the target's volume, so the result can be moved in (a clone onto another
+        // volume is refused before git runs, not after it).
+        let staging = self.data_dir.join(STAGING);
+        let staging_dir = agora_platform::ensure_private_dir(&staging)
+            .and_then(|()| agora_platform::ConfinedDir::open_root(&staging))
+            .map_err(|_| start_failed("start"))?;
+        if !staging_dir
+            .same_volume(&held)
+            .map_err(|_| start_failed("start"))?
+        {
+            return Err(start_failed("volume"));
         }
         let clone_id = format!(
             "cl-{}-{}",
@@ -623,7 +649,7 @@ impl Clones {
             let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
             if running.len() >= MAX_RUNNING {
                 if created {
-                    let _ = std::fs::remove_dir(&target);
+                    remove_made(&dir, os_name);
                 }
                 return Err(Error::new(ErrorCode::NodeResourceLimit)
                     .with("resource", "git.clone")
@@ -631,12 +657,23 @@ impl Clones {
             }
             running.insert(clone_id.clone(), Arc::clone(&cancel));
         }
+        let stage = staging.join(&clone_id);
+        if staging_dir.subdir(OsStr::new(&clone_id), true).is_err() {
+            self.running
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&clone_id);
+            return Err(start_failed("start"));
+        }
         let job = Job {
             clone_id: clone_id.clone(),
             node_id: self.node_id.clone(),
             git,
             address: address.clone(),
-            parent: real,
+            parent: dir,
+            name: os_name.to_os_string(),
+            held,
+            stage: stage.clone(),
             target: target.clone(),
             created,
             branch: req.branch.clone(),
@@ -657,8 +694,13 @@ impl Clones {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&clone_id);
+            // The job (with its handles) went with the failed spawn: the parent is opened again only to take back the empty folder,
+            // which is removed only as an empty folder, never through a link.
+            let _ = std::fs::remove_dir_all(&stage);
             if created {
-                let _ = std::fs::remove_dir(&target);
+                if let Ok(dir) = agora_platform::ConfinedDir::open_root(&real) {
+                    remove_made(&dir, os_name);
+                }
             }
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "repo_clone_thread"));
         }
@@ -681,8 +723,10 @@ impl Clones {
     }
 
     /// At the node's start: every clone a marker says started and nothing says ended was cut off by the node's own stop; each is
-    /// recorded as `git.clone_failed` (`interrupted`) and its marker removed. What it wrote is left for the person to look at.
+    /// recorded as `git.clone_failed` (`interrupted`) and its marker removed. What git had cloned was only in the node's staging, which
+    /// goes; the target folder is left as it was (empty).
     pub fn finish_interrupted(&self) {
+        let _ = std::fs::remove_dir_all(self.data_dir.join(STAGING));
         let Ok(entries) = std::fs::read_dir(self.data_dir.join(MARKERS)) else {
             return;
         };
@@ -719,6 +763,17 @@ fn shown(p: &Path) -> String {
         .into_owned()
 }
 
+/// Takes back the empty folder `name` the node made in `dir` for a clone that did not happen or failed: only while it is a folder
+/// (a link put there is left alone on every system, never removed or followed) and empty (the folder removal refuses one that is not).
+fn remove_made(dir: &agora_platform::ConfinedDir, name: &OsStr) {
+    if dir
+        .entry(name)
+        .is_ok_and(|e| e.is_some_and(|e| e.kind == agora_platform::EntryKind::Folder))
+    {
+        let _ = dir.remove_dir(name);
+    }
+}
+
 /// A clone id this node makes (`cl-<ms>-<n>`), so a marker's file name is never taken as anything else.
 fn valid_id(id: &str) -> bool {
     id.len() <= 64
@@ -741,7 +796,13 @@ struct Job {
     node_id: String,
     git: PathBuf,
     address: Address,
-    parent: PathBuf,
+    /// The parent folder as the node opened and judged it, and the target's name in it.
+    parent: agora_platform::ConfinedDir,
+    name: std::ffi::OsString,
+    /// The target folder, held open from the start: what git cloned is moved into it.
+    held: agora_platform::ConfinedDir,
+    /// This clone's own folder in the node's staging; git runs in it and clones into `name` there.
+    stage: PathBuf,
     target: PathBuf,
     created: bool,
     branch: String,
@@ -771,9 +832,31 @@ impl Job {
                 format!("{}\n{}\n", self.address.url, shown(&self.target)).as_bytes(),
             )
         });
-        let ended = self.exec();
-        if ended.code.is_some() {
-            self.remove_written();
+        let mut ended = self.exec();
+        if ended.code.is_none() {
+            if let Err(detail) = self.place() {
+                ended = Ended {
+                    code: Some(ErrorCode::GitCloneFailed),
+                    detail,
+                    exit_code: 0,
+                };
+            }
+        }
+        // Where the target folder really is now (it moves with a folder above it), read before an empty one is taken back; then the
+        // handle is let go, so on Windows that folder really goes (a held one is only marked for removal).
+        let held = self.held;
+        let path = held
+            .real_path()
+            .map(|p| {
+                agora_platform::plain_spelling(p)
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .unwrap_or_else(|_| shown(&self.target));
+        drop(held);
+        let _ = std::fs::remove_dir_all(&self.stage);
+        if ended.code.is_some() && self.created {
+            remove_made(&self.parent, &self.name);
         }
         // Out of the running list before its outcome is told, so a cancel that comes after the outcome is refused; the marker stays
         // until the outcome is recorded, so a stop in between is still recorded at the next start.
@@ -788,7 +871,7 @@ impl Job {
                 clone_id: self.clone_id.clone(),
                 node_id: self.node_id.clone(),
                 address: self.address.url.clone(),
-                path: shown(&self.target),
+                path,
                 error_code: ended
                     .code
                     .map(|c| c.as_str().to_string())
@@ -800,39 +883,46 @@ impl Job {
         let _ = std::fs::remove_file(&marker);
     }
 
-    /// What a failed clone wrote goes: the folder it made, or what it put in the empty folder it was given. Only inside the parent,
-    /// and only while the target is still that folder: it is opened again through the parent's handle, which refuses a link (or a
-    /// Windows junction) put at its name, and must still be where it was. A link inside is removed as itself and never followed
-    /// (`std::fs::remove_dir_all`). **Residual:** a folder swapped for a link between this look and the removal; that needs write
-    /// access to the parent the person chose.
-    fn remove_written(&self) {
-        if self.target.parent() != Some(self.parent.as_path()) {
-            return;
-        }
-        let Some(name) = self.target.file_name() else {
-            return;
-        };
-        let still_there = agora_platform::ConfinedDir::open_root(&self.parent)
-            .ok()
-            .filter(|p| p.real_path().ok().as_deref() == Some(self.parent.as_path()))
-            .and_then(|p| p.subdir(name, false).ok())
-            .and_then(|d| d.real_path().ok())
-            .is_some_and(|real| real == self.target);
-        if !still_there {
-            return;
-        }
-        if self.created {
-            let _ = std::fs::remove_dir_all(&self.target);
-        } else if let Ok(entries) = std::fs::read_dir(&self.target) {
-            for e in entries.flatten() {
-                let p = e.path();
-                let _ = if e.file_type().is_ok_and(|t| t.is_dir()) {
-                    std::fs::remove_dir_all(&p)
-                } else {
-                    std::fs::remove_file(&p)
-                };
+    /// t-6112: after a clean exit, moves what git cloned (each entry of its folder in the staging, as itself) into the target folder
+    /// the node holds, through the two handles and never replacing anything. A folder above the target swapped for a link meanwhile
+    /// changes nothing: the held folder is moved into wherever it is. `volume` when the two are on different volumes (checked at the
+    /// start too), `place` otherwise; what was moved before a failure stays in the target folder. A move Windows refuses for a moment
+    /// (a scanner holding a file below it) is tried again for up to two seconds.
+    fn place(&self) -> Result<(), &'static str> {
+        let cloned = agora_platform::ConfinedDir::open_root(&self.stage)
+            .and_then(|stage| stage.subdir(&self.name, false))
+            .map_err(|_| "place")?;
+        let mut names = Vec::new();
+        cloned
+            .visit(|item| {
+                names.push(item.name);
+                std::ops::ControlFlow::Continue(())
+            })
+            .map_err(|_| "place")?;
+        for name in names {
+            let mut tries = 0;
+            loop {
+                match cloned.move_into(&name, &self.held, &name) {
+                    Ok(()) => break,
+                    Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+                        return Err("volume")
+                    }
+                    Err(e)
+                        if tries < 20
+                            && matches!(
+                                e.kind(),
+                                std::io::ErrorKind::PermissionDenied
+                                    | std::io::ErrorKind::ResourceBusy
+                            ) =>
+                    {
+                        tries += 1;
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    Err(_) => return Err("place"),
+                }
             }
         }
+        Ok(())
     }
 
     fn command(&self) -> std::process::Command {
@@ -859,8 +949,10 @@ impl Job {
         if self.submodules {
             cmd.arg("--recurse-submodules");
         }
-        cmd.arg("--").arg(&self.address.url).arg(&self.target);
-        cmd.current_dir(&self.parent)
+        // Into `name` inside this clone's own staging folder, named relative to it, so git's messages show the folder's name and never
+        // the node's data folder.
+        cmd.arg("--").arg(&self.address.url).arg(&self.name);
+        cmd.current_dir(&self.stage)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())

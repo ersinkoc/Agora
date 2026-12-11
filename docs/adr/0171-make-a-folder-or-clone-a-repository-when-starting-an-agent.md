@@ -78,7 +78,13 @@ projects, only for a parent in a folder of their projects on that machine, judge
 clone that window session asked for; never from a viewer. A clone's outcome (`RepoCloneFinished`) reaches whoever holds the project its
 folder is in. The node takes a routed parent only when it is spelled as its real path (as a start's folder), so the place the hub judged
 is the place it opens, and judges a device it limits to projects again by the real path of the folder it has open.
-`docs/specs/protocol.md` has the details; git naming a clone's target by its path is a residual in T133.
+`docs/specs/protocol.md` has the details.
+
+### Build note: staged clones (t-6112, 2026-12-11)
+
+git no longer writes by a path inside the project (agent-224's choice A): it clones into the node's own private staging below its data
+folder, and after a clean exit the node moves what it cloned into the target folder it holds open, through the handles, never
+replacing anything. A target on another volume is refused before git runs (`volume`) until step 2 copies through the handles.
 
 ## Consequences
 

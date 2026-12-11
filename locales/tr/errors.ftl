@@ -236,7 +236,9 @@ git-clone_failed = { $detail ->
     [timeout] Klonlama 30 dakikadan uzun sürdü ve durduruldu.
     [cancelled] Klonlama iptal edildi.
     [start] Bu makinede git başlatılamadı.
-    [interrupted] Agora bu makinede durduğunda klonlama yarıda kaldı. O ana kadar klonlanan klasörde duruyor.
+    [interrupted] Agora bu makinede durduğunda klonlama yarıda kaldı. Klasöre bir şey konmadı; yeniden klonlayın.
+    [volume] Bu makine, Agora'nın kendi verilerinin bulunduğu sürücüde klonlar; bu klasör başka bir sürücüde. O sürücüde bir klasör seçin.
+    [place] Klonlama bitti ama klasörüne taşınamadı. Klasörü kontrol edip yeniden klonlayın.
    *[other] Klonlama başarısız oldu (çıkış kodu { $exit_code }).
 }
 git-clone_target = { $reason ->

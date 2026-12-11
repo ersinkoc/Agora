@@ -12,6 +12,49 @@ use std::thread::JoinHandle;
 
 use crate::{ExitStatus, Pty, PtyConfig};
 
+/// ADR-0171 (t-6112): `renameat` that never replaces what is at `to` (`EEXIST`): Linux `renameat2(RENAME_NOREPLACE)` (the system
+/// call itself, so no C library version is needed), macOS `renameatx_np(RENAME_EXCL)`. Neither follows a link at either name. A
+/// system without it fails (`ENOSYS`, `EINVAL`, `ENOTSUP`), and the caller decides.
+pub(crate) fn rename_noreplace_at(
+    from_dir: &File,
+    from: &std::ffi::CStr,
+    to_dir: &File,
+    to: &std::ffi::CStr,
+) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    // SAFETY: two live directory descriptors and NUL-terminated names; the call takes no other memory.
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            from_dir.as_raw_fd(),
+            from.as_ptr(),
+            to_dir.as_raw_fd(),
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    #[cfg(target_os = "macos")]
+    // SAFETY: as above.
+    let r = unsafe {
+        libc::renameatx_np(
+            from_dir.as_raw_fd(),
+            from.as_ptr(),
+            to_dir.as_raw_fd(),
+            to.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let r: i32 = {
+        let _ = (from_dir, from, to_dir, to);
+        return Err(io::Error::from_raw_os_error(libc::ENOSYS));
+    };
+    if r < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 pub(crate) fn directory_identity(path: &std::path::Path) -> io::Result<crate::DirectoryIdentity> {
     use std::os::unix::fs::MetadataExt;
     let meta = std::fs::symlink_metadata(path)?;

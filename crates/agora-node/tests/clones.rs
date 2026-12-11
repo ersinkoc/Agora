@@ -70,6 +70,11 @@ impl Drop for Bed {
 }
 
 fn bed(limit: Duration) -> Bed {
+    bed_with_data(limit, None)
+}
+
+/// A bed whose node keeps its data (and so its clone staging) in `data` instead of the bed's own folder.
+fn bed_with_data(limit: Duration, data: Option<PathBuf>) -> Bed {
     static ONCE: Once = Once::new();
     // Set once, before any git of this binary starts, and never removed.
     ONCE.call_once(|| std::env::set_var(AGORA_VAR, "s3cr3t"));
@@ -104,7 +109,7 @@ fn bed(limit: Duration) -> Bed {
     let git = dir.join("bin").join(git.file_name().unwrap());
     let clones = Clones::new(
         "laptop".into(),
-        dir.join("data"),
+        data.unwrap_or_else(|| dir.join("data")),
         Protected {
             home: None,
             node_home: dir.join("node"),
@@ -247,9 +252,24 @@ fn a_clone_runs_git_with_every_other_protocol_off_and_no_prompt() {
             .any(|a| a == "--recurse-submodules" || a == "--branch"),
         "{args:?}"
     );
-    // The address comes after `--`, the target last.
+    // The address comes after `--`, the target last: its name only, since git runs in the node's own staging (t-6112), whose path
+    // never reaches a progress line.
     let dash = args.iter().position(|a| a == "--").unwrap();
     assert_eq!(args[dash + 1], "https://github.com/owner/repo.git");
+    assert_eq!(args.last().map(String::as_str), Some("repo"));
+    assert!(b
+        .lines
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|l| !l.line.contains("clone-staging")));
+    // The staging is gone once the clone is in place.
+    assert_eq!(
+        std::fs::read_dir(b.dir.join("data").join("clone-staging"))
+            .unwrap()
+            .count(),
+        0
+    );
     let env = b.env();
     assert!(!env.lines().any(|n| n == AGORA_VAR), "{env}");
     assert!(env.lines().any(|n| n == "GIT_TERMINAL_PROMPT"));
@@ -343,14 +363,52 @@ fn a_failed_clone_never_removes_through_a_link_put_at_its_target() {
     let victim = b.dir.join("victim");
     std::fs::create_dir(&victim).unwrap();
     std::fs::write(victim.join("keep"), "x").unwrap();
-    b.mode(&format!("swap {}", victim.display()));
+    b.mode(&format!(
+        "swap {} {}",
+        victim.display(),
+        b.work.join("made").display()
+    ));
     b.clone("owner/made", "").unwrap();
     assert_eq!(b.outcome().error_code, "git.clone_failed");
     std::fs::create_dir(b.work.join("given")).unwrap();
+    b.mode(&format!(
+        "swap {} {}",
+        victim.display(),
+        b.work.join("given").display()
+    ));
     b.clone("owner/repo", "given").unwrap();
     assert_eq!(b.outcome().error_code, "git.clone_failed");
     assert_eq!(std::fs::read_to_string(victim.join("keep")).unwrap(), "x");
     assert_eq!(std::fs::read_dir(&victim).unwrap().count(), 1);
+}
+
+/// t-6112: git writes by path, so an agent that swaps a folder above the target for a link while git runs could move where git
+/// writes. git clones into the node's own staging folder and the node moves what it cloned into the target folder it holds open:
+/// nothing reaches the link's folder, and the clone is where that folder now is. (Windows refuses to rename a folder while a handle
+/// below it is open, so there the swap itself fails and only the first check applies.)
+#[test]
+fn a_parent_swapped_for_a_link_while_git_runs_gets_nothing_outside() {
+    let b = bed(Duration::from_secs(30));
+    let victim = b.dir.join("victim");
+    std::fs::create_dir(&victim).unwrap();
+    b.mode(&format!(
+        "swapparent {} {}",
+        b.work.display(),
+        victim.display()
+    ));
+    b.clone("owner/repo", "").unwrap();
+    let f = b.outcome();
+    assert_eq!(
+        std::fs::read_dir(&victim).unwrap().count(),
+        0,
+        "nothing outside: {f:?}"
+    );
+    if !b.dir.join("bin").join("fake-git-swap-failed.txt").exists() {
+        assert!(f.error_code.is_empty(), "{f:?}");
+        let moved = b.dir.join("work-moved").join("repo");
+        assert!(moved.join("README").is_file());
+        assert_eq!(PathBuf::from(&f.path), moved);
+    }
 }
 
 /// A clone's target is made by the node before git runs (git is given a folder the node made, not a name to make).
@@ -452,7 +510,17 @@ fn a_clone_the_node_stop_cut_off_is_recorded_at_the_next_start() {
     )
     .unwrap();
     std::fs::write(markers.join("not-a-clone"), "x").unwrap();
+    // What git had cloned was only in the node's staging (t-6112), which the next start removes.
+    let staged = b
+        .dir
+        .join("data")
+        .join("clone-staging")
+        .join("cl-1796900000000-0")
+        .join("r");
+    std::fs::create_dir_all(&staged).unwrap();
+    std::fs::write(staged.join("README"), "x").unwrap();
     b.clones.finish_interrupted();
+    assert!(!b.dir.join("data").join("clone-staging").exists());
     let f = b.outcome();
     assert_eq!(f.clone_id, "cl-1796900000000-0");
     assert_eq!(
@@ -461,4 +529,38 @@ fn a_clone_the_node_stop_cut_off_is_recorded_at_the_next_start() {
     );
     assert!(b.finished.try_recv().is_err());
     assert_eq!(std::fs::read_dir(&markers).unwrap().count(), 0);
+}
+
+/// t-6112: git clones on the volume of the node's data folder and the result is moved in, so a target folder on another volume is
+/// refused before git runs, and the folder made for it is taken back. Runs where a folder on another volume than the bed is at hand
+/// (`/dev/shm` or `/tmp` as tmpfs on Linux, or the system's temporary folder), else checks nothing.
+#[test]
+fn a_target_on_another_volume_is_refused_before_git_runs() {
+    let probe = bed(Duration::from_secs(30));
+    let work = agora_platform::ConfinedDir::open_root(&probe.work).unwrap();
+    let other = ["/dev/shm", "/tmp"]
+        .into_iter()
+        .map(PathBuf::from)
+        .chain(std::iter::once(std::env::temp_dir()))
+        .find(|p| {
+            agora_platform::ConfinedDir::open_root(p)
+                .and_then(|d| d.same_volume(&work))
+                .is_ok_and(|same| !same)
+        });
+    let Some(other) = other else {
+        eprintln!("no folder on another volume here; nothing checked");
+        return;
+    };
+    drop(work);
+    drop(probe);
+    let data = other.join(format!("agora-clones-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let b = bed_with_data(Duration::from_secs(30), Some(data.clone()));
+    b.mode("ok");
+    let e = b.clone("owner/repo", "").unwrap_err();
+    let _ = std::fs::remove_dir_all(&data);
+    assert_eq!(code(&e), ErrorCode::GitCloneFailed);
+    assert!(format!("{e:?}").contains("volume"), "{e:?}");
+    assert!(!b.work.join("repo").exists());
+    assert!(!b.dir.join("bin").join("fake-git-args.txt").exists());
 }

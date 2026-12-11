@@ -226,6 +226,24 @@ impl ConfinedDir {
         imp::remove_dir(&self.dir, name)
     }
 
+    /// ADR-0171 (t-6112): moves the entry `name` of this folder, as itself (a link is moved as the link, never followed), to `to_name`
+    /// in the folder `to`, never replacing anything there (`AlreadyExists`). Both folders are the held handles, so neither is looked up
+    /// again by path. Folders on different volumes fail with [`io::ErrorKind::CrossesDevices`] and nothing moves. On Windows what moved
+    /// then takes the access its new folder passes on (its own list reset to inherited, which the system carries to everything below
+    /// it), as if it had been made there.
+    pub fn move_into(&self, name: &OsStr, to: &ConfinedDir, to_name: &OsStr) -> io::Result<()> {
+        if !valid_component(name) || !valid_component(to_name) {
+            return Err(refused());
+        }
+        imp::move_into(&self.dir, name, &to.dir, to_name)
+    }
+
+    /// Whether the folder `other` is on the same volume as this one (Unix device number, Windows volume serial number), so an entry
+    /// can be moved between them with [`Self::move_into`].
+    pub fn same_volume(&self, other: &ConfinedDir) -> io::Result<bool> {
+        imp::same_volume(&self.dir, &other.dir)
+    }
+
     /// Visits this folder's entries through its handle ([`crate::visit_dir`]: `.` and `..` left out, links described as themselves,
     /// stopping at the first [`std::ops::ControlFlow::Break`] without reading further entries).
     pub fn visit(
@@ -248,12 +266,13 @@ struct RenameHeader {
     name: [u16; 1],
 }
 
-/// The buffer for `NtSetInformationFile(FileRenameInformation)` replacing an existing file, and the `Length` to pass. The system
+/// The buffer for `NtSetInformationFile(FileRenameInformation)`, replacing an existing file when `replace` is set, and the `Length`
+/// to pass. The system
 /// refuses a length below the whole structure (`size_of`, 24 on 64 bits), which is more than `offset_of(FileName) + name` for a
 /// short name (`STATUS_INFO_LENGTH_MISMATCH` for a one-character name), so the length is at least that; the buffer is zeroed, so
 /// the padding is zero.
 #[cfg(any(windows, test))]
-fn rename_buffer(root: usize, name: &[u16]) -> io::Result<(Vec<u64>, u32)> {
+fn rename_buffer(root: usize, name: &[u16], replace: bool) -> io::Result<(Vec<u64>, u32)> {
     let header = std::mem::offset_of!(RenameHeader, name);
     let name_bytes = name.len() * 2;
     let length = (header + name_bytes).max(std::mem::size_of::<RenameHeader>());
@@ -263,7 +282,7 @@ fn rename_buffer(root: usize, name: &[u16]) -> io::Result<(Vec<u64>, u32)> {
     // SAFETY: the buffer is 8-aligned, zeroed and `length` bytes at least; every write below stays inside the header and the name.
     unsafe {
         base.cast::<RenameHeader>().write(RenameHeader {
-            flags: 1,
+            flags: u32::from(replace),
             root,
             name_len: u32::try_from(name_bytes).map_err(|_| refused())?,
             name: [0],
@@ -464,6 +483,46 @@ mod imp {
         Ok(())
     }
 
+    /// A system or file system without the no-replace rename says so with one of these.
+    fn no_replace_unsupported(e: &io::Error) -> bool {
+        e.raw_os_error().is_some_and(|c| {
+            c == libc::EINVAL || c == libc::ENOSYS || c == libc::ENOTSUP || c == libc::EOPNOTSUPP
+        })
+    }
+
+    pub(super) fn move_into(
+        dir: &File,
+        name: &OsStr,
+        to: &File,
+        to_name: &OsStr,
+    ) -> io::Result<()> {
+        let (f, t) = (cname(name)?, cname(to_name)?);
+        match crate::unix::rename_noreplace_at(dir, &f, to, &t) {
+            // Without the no-replace rename: the new name is looked at first, then the plain rename used. It never follows a link at
+            // either name either (a link there would be replaced as itself); what it could replace is only what appeared there in
+            // between, inside the folder `to`.
+            Err(e) if no_replace_unsupported(&e) => {
+                if entry(to, to_name)?.is_some() {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                // SAFETY: two live directory descriptors and NUL-terminated names.
+                let r = unsafe {
+                    libc::renameat(dir.as_raw_fd(), f.as_ptr(), to.as_raw_fd(), t.as_ptr())
+                };
+                if r < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            }
+            r => r,
+        }
+    }
+
+    pub(super) fn same_volume(a: &File, b: &File) -> io::Result<bool> {
+        use std::os::unix::fs::MetadataExt;
+        Ok(a.metadata()?.dev() == b.metadata()?.dev())
+    }
+
     pub(super) fn remove_dir(dir: &File, name: &OsStr) -> io::Result<()> {
         let c = cname(name)?;
         // SAFETY: a live directory descriptor and a NUL-terminated name; `AT_REMOVEDIR` removes an empty folder entry itself and
@@ -497,12 +556,20 @@ mod imp {
         RtlNtStatusToDosError, OBJ_CASE_INSENSITIVE, STATUS_NOT_A_DIRECTORY, STATUS_SUCCESS,
         UNICODE_STRING,
     };
+    use windows_sys::Win32::Security::Authorization::{SetSecurityInfo, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{
+        InitializeAcl, ACL, ACL_REVISION, DACL_SECURITY_INFORMATION,
+        UNPROTECTED_DACL_SECURITY_INFORMATION,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         FileAttributeTagInfo, FileStandardInfo, GetFileInformationByHandleEx, GetFileType, DELETE,
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
         FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
         FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TRAVERSE,
         FILE_TYPE_DISK, SYNCHRONIZE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, READ_CONTROL, WRITE_DAC,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -716,7 +783,7 @@ mod imp {
     ) -> io::Result<()> {
         let name: Vec<u16> = to.encode_wide().collect();
         // Relative to the held folder: the new name is looked up there, never as a path.
-        let (buffer, length) = rename_buffer(dir.as_raw_handle() as usize, &name)?;
+        let (buffer, length) = rename_buffer(dir.as_raw_handle() as usize, &name, true)?;
         let mut block = IO_STATUS_BLOCK::default();
         // SAFETY: a live handle opened with DELETE access and a fully initialized information structure of the stated length.
         let status = unsafe {
@@ -732,6 +799,87 @@ mod imp {
             return Err(status_error(status));
         }
         Ok(())
+    }
+
+    pub(super) fn move_into(
+        dir: &File,
+        name: &OsStr,
+        to: &File,
+        to_name: &OsStr,
+    ) -> io::Result<()> {
+        // Opened as itself (`FILE_OPEN_REPARSE_POINT`): a link or junction is moved as itself, never what it points at. DELETE for the
+        // rename, READ_CONTROL and WRITE_DAC for the access below.
+        let item = nt_open(
+            dir,
+            name,
+            DELETE | READ_CONTROL | WRITE_DAC | SYNCHRONIZE,
+            SHARE_ALL,
+            FILE_OPEN,
+            FILE_OPEN_REPARSE_POINT,
+        )?;
+        let wide: Vec<u16> = to_name.encode_wide().collect();
+        // Relative to the held folder `to`, and never replacing: a name taken there is `STATUS_OBJECT_NAME_COLLISION`
+        // (`AlreadyExists`), another volume `STATUS_NOT_SAME_DEVICE` (`CrossesDevices`).
+        let (buffer, length) = rename_buffer(to.as_raw_handle() as usize, &wide, false)?;
+        let mut block = IO_STATUS_BLOCK::default();
+        // SAFETY: a live handle opened with DELETE access and a fully initialized information structure of the stated length.
+        let status = unsafe {
+            NtSetInformationFile(
+                item.as_raw_handle(),
+                &mut block,
+                buffer.as_ptr().cast(),
+                length,
+                FileRenameInformation,
+            )
+        };
+        if status != STATUS_SUCCESS {
+            return Err(status_error(status));
+        }
+        inherit_access(&item)
+    }
+
+    /// Resets the moved entry's own access list to empty and unprotected, so it holds what its new folder passes on; the system carries
+    /// that to everything below it that inherits (as `winconfine::set_folder_dacl` measured), so the access the node's own staging
+    /// folder passed on is gone.
+    fn inherit_access(item: &File) -> io::Result<()> {
+        // An empty ACL (8 bytes) in an aligned buffer.
+        let mut acl_buf = [0u32; 4];
+        let acl = acl_buf.as_mut_ptr().cast::<ACL>();
+        // SAFETY: a 16-byte buffer holds an empty ACL of revision 2.
+        if unsafe { InitializeAcl(acl, 16, ACL_REVISION) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a live handle opened with WRITE_DAC and an initialized ACL that outlives the call.
+        let err = unsafe {
+            SetSecurityInfo(
+                item.as_raw_handle(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                acl,
+                std::ptr::null(),
+            )
+        };
+        if err == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::from_raw_os_error(err as i32))
+        }
+    }
+
+    pub(super) fn same_volume(a: &File, b: &File) -> io::Result<bool> {
+        Ok(volume(a)? == volume(b)?)
+    }
+
+    fn volume(file: &File) -> io::Result<u32> {
+        // SAFETY: an all-zero structure is a valid out-buffer.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a live handle and a valid out-pointer.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(info.dwVolumeSerialNumber)
     }
 
     pub(super) fn remove_file(dir: &File, name: &OsStr) -> io::Result<()> {
@@ -826,6 +974,12 @@ mod imp {
     pub(super) fn remove_dir(_: &File, _: &OsStr) -> io::Result<()> {
         unsupported()
     }
+    pub(super) fn move_into(_: &File, _: &OsStr, _: &File, _: &OsStr) -> io::Result<()> {
+        unsupported()
+    }
+    pub(super) fn same_volume(_: &File, _: &File) -> io::Result<bool> {
+        unsupported()
+    }
 }
 
 #[cfg(test)]
@@ -846,7 +1000,7 @@ mod name_tests {
         }
         for text in ["f", "ab", "abc", "a-longer-file-name.txt"] {
             let name: Vec<u16> = text.encode_utf16().collect();
-            let (buffer, length) = rename_buffer(0x1234, &name).unwrap();
+            let (buffer, length) = rename_buffer(0x1234, &name, true).unwrap();
             let length = length as usize;
             let offset = std::mem::offset_of!(RenameHeader, name);
             assert_eq!(length, (offset + name.len() * 2).max(header), "{text}");
@@ -854,6 +1008,10 @@ mod name_tests {
             let bytes: &[u8] =
                 unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast(), length) };
             assert_eq!(bytes[0], 1, "replace flag");
+            let (keep, _) = rename_buffer(0x1234, &name, false).unwrap();
+            // SAFETY: the same buffer layout, at least `header` bytes long.
+            let kept: &[u8] = unsafe { std::slice::from_raw_parts(keep.as_ptr().cast(), header) };
+            assert_eq!(kept[0], 0, "no replace");
             #[cfg(target_pointer_width = "64")]
             assert_eq!(bytes[8..16], 0x1234usize.to_ne_bytes(), "root handle");
             let len_field = u32::from_ne_bytes(
