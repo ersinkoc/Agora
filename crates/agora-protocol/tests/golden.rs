@@ -612,3 +612,22 @@ fn agent_board_metadata_uses_additive_fields() {
         );
     }
 }
+
+#[test]
+fn changed_path_numstat_preserves_a_known_zero() {
+    let descriptor = pool()
+        .get_message_by_name("agora.v1.ChangedPath")
+        .expect("ChangedPath");
+    let fixture = dir().join("../changed-path/agora.v1.ChangedPath.numstat");
+    let json =
+        std::fs::read_to_string(fixture.with_extension("numstat.json")).expect("JSON fixture");
+    let bytes = std::fs::read(fixture.with_extension("numstat.bin")).expect("binary fixture");
+    let mut reader = serde_json::Deserializer::from_str(&json);
+    let value = DynamicMessage::deserialize(descriptor, &mut reader).expect("fixture");
+    assert_eq!(value.encode_to_vec(), bytes);
+    let typed = agora_protocol::v1::ChangedPath::decode(bytes.as_slice()).expect("ChangedPath");
+    assert_eq!((typed.added, typed.removed), (Some(0), Some(3)));
+    let old = std::fs::read(dir().join("agora.v1.ChangedPath.bin")).expect("original fixture");
+    let typed = agora_protocol::v1::ChangedPath::decode(old.as_slice()).expect("old ChangedPath");
+    assert_eq!((typed.added, typed.removed), (None, None));
+}

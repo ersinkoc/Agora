@@ -1250,6 +1250,9 @@ message ChangedPath {
   ChangedPathStatus status = 2;
   bytes old_path = 3;   // for RENAMED and COPIED: where it came from; empty otherwise
   bool binary = 4;      // git counts no lines for it (or, untracked, its first bytes hold a NUL)
+  // Both present for a complete numeric numstat record (including zero). Absent when unavailable or binary.
+  optional uint32 added = 5;
+  optional uint32 removed = 6;
 }
 
 enum ChangedPathStatus {

@@ -1351,6 +1351,8 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                             .into(),
                             old_path: c.old_path,
                             binary: c.binary,
+                            added: c.line_counts.map(|(added, _)| added),
+                            removed: c.line_counts.map(|(_, removed)| removed),
                         })
                         .collect(),
                     paths_truncated,
@@ -1749,7 +1751,9 @@ pub(crate) fn resume_agent(
     // Said once for this interruption: the ledger remembers it (so it is not sent again), and the node's log says it was sent.
     if carried {
         ledger.mark_continue_sent(agent_id, crate::daemon::now_ms());
-        crate::log_line!("resume: {agent_id} was working when the node stopped; its resume carried the kind's \"carry on\" message");
+        crate::log_line!(
+            "resume: {agent_id} was working when the node stopped; its resume carried the kind's \"carry on\" message"
+        );
     }
     if new_session {
         ledger.forget_session(agent_id, crate::daemon::now_ms());

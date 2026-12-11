@@ -26,3 +26,12 @@ Origin: the independent review of the web review screen (#483, #487, #488, #500,
 ## Open questions
 - Is 5,000 entries the right cap? (A monorepo-wide rename can exceed it; the flag says so.)
 - Should the diff cut size be reported too (`diff_truncated`), so clients stop inferring it from the length? Proposed: yes, in the same change.
+
+## Amendment A. Per-file line counts
+
+Status: Accepted (2026-12-11, maintainer approval relayed by agent-224 on t-5960).
+
+`ChangedPath` adds optional `added` (5) and `removed` (6) from the existing bounded `--numstat` output. Numeric zero is a known
+count, including a pure rename. Absent fields mean the counts are unavailable, including for binary or untracked paths, older
+nodes, and an incomplete numstat record. The binary flag remains independent. The diff request, permissions, caps, and
+truncation flags stay as before. No additional Git process or file read is needed.

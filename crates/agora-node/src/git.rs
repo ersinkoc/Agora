@@ -2297,14 +2297,15 @@ pub struct ChangedFile {
     pub kind: ChangeKind,
     pub old_path: Vec<u8>,
     pub binary: bool,
+    pub line_counts: Option<(u32, u32)>,
 }
 
 /// `git diff --raw --numstat -z` read back: the raw records (`:<modes> <ids> <status>` then one name, or two for a rename or copy) in
-/// git's order, each marked binary when its numstat record counts `-` lines. Anything git did not write that way is skipped.
+/// git's order, with the numeric counts or binary marker from complete numstat records.
 fn parse_raw_numstat(out: &[u8]) -> Vec<ChangedFile> {
     let mut fields = out.split(|&b| b == 0).peekable();
     let mut files: Vec<ChangedFile> = Vec::new();
-    let mut binary: Vec<Vec<u8>> = Vec::new();
+    let mut stats = std::collections::HashMap::new();
     while let Some(f) = fields.next() {
         if f.is_empty() {
             continue;
@@ -2335,26 +2336,38 @@ fn parse_raw_numstat(out: &[u8]) -> Vec<ChangedFile> {
                     kind,
                     old_path,
                     binary: false,
+                    line_counts: None,
                 });
             }
         } else {
             // numstat: `added\tremoved\tname`, or `added\tremoved\t` and then the two names of a rename or copy.
             let mut parts = f.splitn(3, |&b| b == b'\t');
-            let (added, removed, name) =
-                (parts.next(), parts.next(), parts.next().unwrap_or_default());
+            let (Some(added), Some(removed), Some(name)) =
+                (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
             let name = if name.is_empty() {
                 fields.next();
                 fields.next().unwrap_or_default()
             } else {
                 name
             };
-            if added == Some(b"-".as_slice()) && removed == Some(b"-".as_slice()) {
-                binary.push(name.to_vec());
+            if added == b"-" && removed == b"-" {
+                stats.insert(name, None);
+            } else {
+                let count = |bytes| std::str::from_utf8(bytes).ok()?.parse::<u32>().ok();
+                if let Some(counts) = count(added).zip(count(removed)) {
+                    stats.insert(name, Some(counts));
+                }
             }
         }
     }
     for f in &mut files {
-        f.binary = binary.contains(&f.path);
+        if let Some(&counts) = stats.get(f.path.as_slice()) {
+            f.binary = counts.is_none();
+            f.line_counts = counts;
+        }
     }
     files
 }
@@ -2463,6 +2476,7 @@ fn changed_paths_unchecked(
             kind: ChangeKind::Added,
             old_path: Vec::new(),
             binary,
+            line_counts: None,
         });
     }
     if files.len() > MAX_CHANGED_PATHS {
@@ -3400,6 +3414,11 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             (ChangeKind::Renamed, b"c.txt".as_slice())
         );
         assert!(find("blob.bin").binary && !find("a.txt").binary);
+        assert_eq!(find("blob.bin").line_counts, None);
+        assert_eq!(find("a.txt").line_counts, Some((1, 1)));
+        assert_eq!(find("b.txt").line_counts, Some((0, 1)));
+        assert_eq!(d.line_counts, Some((0, 0)));
+        assert_eq!(find("new.txt").line_counts, None);
         assert_eq!(find("new.txt").kind, ChangeKind::Added);
         assert!(!find("new.txt").binary && find("new.bin").binary);
         assert_eq!(files.len(), 6, "{files:?}");
@@ -3468,6 +3487,13 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             )
         );
         assert!(files[2].binary && !files[0].binary && !files[1].binary);
+        assert_eq!(files[0].line_counts, Some((3, 1)));
+        assert_eq!(files[1].line_counts, Some((0, 0)));
+        assert_eq!(files[2].line_counts, None);
+        let cut = out.iter().position(|&b| b == b'3').expect("first count");
+        assert!(parse_raw_numstat(whole_fields(&out[..cut], true))
+            .iter()
+            .all(|file| file.line_counts.is_none()));
     }
 
     /// t-5149 F2482: a window's diff stops its gits at its time bound and says the text and the names were cut. A tracked file grown

@@ -462,11 +462,12 @@ all-added, at most 50 files of at most 64 KiB), and an answer is cut at 512 KiB.
 every file from that folder, so each name is a path `git.diff` and `files.read` take: for a workspace that is the folder `web/`
 of a repository, `web/a.txt` is `a.txt`; a rename across the folder's edge shows as the file added or deleted inside it. At a
 repository's root the names are the repository's own. Beside the text (ADR-0071; added fields, old clients ignore them, so no
-capability), `GitDiffResult.paths` (3, `ChangedPath { path, status, old_path, binary }`, names as bytes) names every changed file of the
+capability), `GitDiffResult.paths` (3, `ChangedPath { path, status, old_path, binary, added?, removed? }`, names as bytes) names every changed file of the
 same scope, the text's or not: what git's raw output says for tracked files (renames found, so `old_path` is set for `RENAMED` and
 `COPIED`; `binary` from `--numstat`), then each untracked file as `ADDED` (`binary` when its first 8,000 bytes hold a NUL; at most 500 are opened, never through a link
 and never waiting on a FIFO, the rest count as text; a secret file's bytes give only that one bit and are never sent). At most
-5,000; `paths_truncated` (4) says more were left out. `diff_truncated` (5) says the text was cut at 512 KiB. The node gives the
+5,000. Optional `added` (5) and `removed` (6) carry numeric numstat counts, including zero. Binary and unavailable counts are absent.
+`paths_truncated` (4) says more were left out. `diff_truncated` (5) says the text was cut at 512 KiB. The node gives the
 text and the names 25 s together, under the hub's 30 s wait (t-5149): git is stopped then, and what it had not written is answered as
 cut, with the same two fields (a changed tracked file of some GiB keeps git hashing it that long). An older node sends
 neither: no names, and a cut judged from the text's length. When the names cannot be read the text is still answered, with none.
