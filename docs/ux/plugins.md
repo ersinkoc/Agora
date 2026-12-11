@@ -720,6 +720,22 @@ runs.
   with `open -n` while another app is in front is not brought forward, so its window is not key and AppKit's clicks are refused (bring
   it forward with `open -a` once it has loaded; that is window focus, not the page's activation); and after the app panics, its next
   start waits on AppKit's "reopen windows?" alert until the app's own `ApplePersistenceIgnoreState` is set.
+- Status and notices in the desktop app's own webview, macOS (2026-12-11, t-2322): 20 assertions passed in each of two runs, one in
+  each theme. The window was main `584ff3969`, shown by t-5301's scratch app (the same WKWebView, pinned TLS tunnel and
+  `NSWindow sendEvent:` input) with the window in front and focused. The plugins, grants and four-pane layout were
+  `scripts/e2e-plugin-presentation.mjs`'s. Its first plugin asked for a notice every 2.5 s and rested 31 s after each one shown, so
+  the driver needed no way into the frame.
+
+  | Case | WKWebView (desktop app, 2/2 runs) |
+  |---|---|
+  | Status, unsafe and oversized text from each plugin | `ok`, `bad-text`, `too-long` |
+  | A notice without the grant | `not-granted` |
+  | Four plugins with segments | three shown, with the marker |
+  | A notice while the demo data's approval card is visible (1710 pt wide) | `busy`, nothing shown |
+  | A notice with focus on the window's Search button | shown, polite live region, focus stays on Search |
+  | Dismiss by a native click | the notice goes |
+  | A notice while a dialog of the window is open; after it closes | `busy` and nothing shown; then shown |
+  | The first plugin's pane closed by a native click | its segment goes, the fourth comes in |
 - The actions script in the desktop app's own webview, Windows (2026-12-09, t-5302): every check of `scripts/e2e-plugin-actions.mjs`
   (25 assertions: its plugin, grants and layout, read from the script itself) inside `apps/desktop` (Tauri 2, WebView2 158.0.4370.61 on
   Windows 11 Pro 10.0.26300) passed in three runs out of three on main `67581ab72`'s window under the hub's page policies, one of them the
