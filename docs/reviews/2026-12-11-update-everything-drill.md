@@ -85,4 +85,3 @@ This Mac's own Agora runs as a login service (`~/Library/LaunchAgents/agora-node
 - Before and after, `~/Library/LaunchAgents` listed the same files and `launchctl list` the same Agora labels. The fake `launchctl`
   was never called, and its LaunchAgents folder stayed empty: the front door (`agora --ui none`) and both supervisors reach no login
   service. No process of the drill was left, and its temporary folder was removed.
-
