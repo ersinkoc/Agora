@@ -145,6 +145,12 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // ADR-0170 (t-6280): the owner's window offers "Let agents start agents…" on a machine card only where that machine keeps start
     // grants (t-5861 step 2); without it here the window never saw the word and never offered the permission.
     agora_protocol::handshake::AGENT_START_GRANT_V1,
+    // ADR-0166 (t-5518): the owner's window offers "Update agents on this machine" only where that machine runs agents' own updaters
+    // (offered under its policy `agents.self_update`); without it here no window ever showed the list (found by the Linux real run).
+    agora_protocol::handshake::AGENT_SELF_UPDATE_V1,
+    // ADR-0172 (t-6009): the GitHub tab offers "Connect with <machine>'s GitHub login" only where that machine reads GitHub through its
+    // own gh login (offered under its policy); its window step quotes the word.
+    agora_protocol::handshake::GITHUB_GH_READ_V1,
 ];
 // ADR-0132: a node's published list is kept to 32 words (protocol.md). Raised from 16 with its 17th word (t-4606): nothing reads the
 // number, the list is a `repeated string`, and dropping a word would hide a feature an older window still offers by it.
@@ -4226,6 +4232,37 @@ mod tests {
         .map(|s| s.to_string())
         .collect();
         assert_eq!(published_capabilities(&names), ["node.restart.v1"]);
+    }
+
+    /// ADR-0166 (t-5518, found by the Linux real-updater run): the window learns which machines run agents' own updaters, so Settings →
+    /// Agents offers "Update agents on this machine"; it was left out of the published list, and no window ever showed it.
+    #[test]
+    fn the_window_learns_which_machines_run_agents_own_updaters() {
+        let names: Vec<String> = [
+            "directory.list",
+            agora_protocol::handshake::AGENT_SELF_UPDATE_V1,
+            agora_protocol::handshake::MESH_SPAWN_REMOTE,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(published_capabilities(&names), ["agent.self_update.v1"]);
+    }
+
+    /// ADR-0172 (t-6009): the window learns which machines read GitHub through their own gh login.
+    #[test]
+    fn the_window_learns_which_machines_read_github_with_their_own_login() {
+        let names: Vec<String> = [
+            "directory.list",
+            agora_protocol::handshake::GITHUB_GH_READ_V1,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            published_capabilities(&names),
+            [agora_protocol::handshake::GITHUB_GH_READ_V1]
+        );
     }
 
     /// ADR-0171 (t-5890): the window learns which machines make a new folder and clone a repository, whatever else they offer.

@@ -36,12 +36,15 @@ export { HIDDEN_RANGES, visible } from './hidden';
 type Ev = agora.v1.Event.$Properties;
 type Num = number | bigint | { toString(): string } | null | undefined;
 
-// Keep these negotiated opt-ins even on a machine that advertises many features.
+// Keep these negotiated opt-ins even on a machine that advertises many features. The hub publishes at most 32 words (protocol.md,
+// ADR-0132), sorted, so the window keeps as many: with 16 a machine offering every published word lost `task.dispatch`, `prompt.startup`
+// and `workspaces.v1` to the cut (t-5518, publishedCapabilities.test.ts).
 function nodeCapabilities(names: readonly string[]): string[] {
-  const first = names.slice(0, 16);
+  const first = names.slice(0, 32);
   // ADR-0171 (t-5890): whether the machine makes folders and clones from the Start an agent dialog is kept wherever it stands, and
-  // ADR-0170 (t-6280): whether it keeps agents' start grants ("Let agents start agents…" on its card).
-  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1'].filter(cap => !first.includes(cap) && names.includes(cap))];
+  // ADR-0170 (t-6280): whether it keeps agents' start grants ("Let agents start agents…" on its card), and ADR-0166 (t-5518): whether it
+  // runs agents' own updaters ("Update agents on this machine").
+  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1'].filter(cap => !first.includes(cap) && names.includes(cap))];
 }
 
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.

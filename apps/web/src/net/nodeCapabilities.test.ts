@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { applyEvent, emptyView, fromSnapshot, machines } from './view';
 import { cannotTakeKey, forgetGiveSupport, noteCapabilities, noteRefusal, offersGive } from './give';
 import { startGrantOffered } from './startGrant';
+import { canSelfUpdate } from './agentSelfUpdate';
 
 afterEach(() => forgetGiveSupport());
 
@@ -44,6 +45,18 @@ describe('published node capabilities', () => {
     const m = machines(v).find((x) => x.id === 'n1');
     expect(m?.capabilities).toContain('agent.start_grant.v1');
     expect(startGrantOffered({ online: true, capabilities: m?.capabilities })).toBe(true);
+  });
+
+  // ADR-0166 (t-5518): a machine that runs agents' own updaters is offered "Update agents on this machine", however many words come
+  // before it.
+  it('keep a machine\'s own-updater word past the first sixteen words', () => {
+    const v = emptyView();
+    applyEvent(v, 1, link(1, true, 1));
+    const many = Array.from({ length: 20 }, (_, i) => `a.word${String(i).padStart(2, '0')}.v1`);
+    applyEvent(v, 2, caps(2, 1, [...many, 'agent.self_update.v1']));
+    const m = machines(v).find((x) => x.id === 'n1');
+    expect(m?.capabilities).toContain('agent.self_update.v1');
+    expect(canSelfUpdate({ online: true, capabilities: m?.capabilities })).toBe(true);
   });
 
   it('decide whether a machine is offered tasks, before any answer', () => {

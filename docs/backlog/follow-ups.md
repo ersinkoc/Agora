@@ -8,6 +8,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Self-update window, from its Linux real run** (ADR-0166, t-5518, 2026-12-11; `docs/reviews/2026-12-11-agent-self-update-linux.md`).
+  - *One program, two rows:* Antigravity and WrongStack show twice in "Update agents on this machine" (their terminal and chat kinds
+    run one program), and updating either updates both.
+  - *Check where there is none:* "Check for update" is offered for Claude Code, Codex and Antigravity, which declare no
+    `[update].check`, and ends with "This agent cannot update itself on this machine", though Update works. The list would need to
+    know which kinds have a check.
+  - *A refused plan leaves no button:* only Escape or a click outside closes the dialog.
+  - *An internal word:* the "Agents of this kind are running" refusal shows its detail word `agents` as a tag.
+  - *Claude Code from npm 12:* npm 12 runs no install scripts, so `claude update` on an npm install fails and leaves `claude` unable
+    to start (the vendor's and npm's; the window says the updater failed, exit code 1). The native install updates cleanly.
 - **A screen capture of a real Codex once updated a machine's global Codex** (t-6193, gmktec, 2026-12-11, **decision**). The capture
   script typed its test text and Enter into Codex 0.176's update menu, which came up just after the input box, and chose "Update now"
   (`npm install -g @openai/codex`, 0.175.0 → 0.177.1, reverted at once). Captures now turn the update check off in their throwaway
