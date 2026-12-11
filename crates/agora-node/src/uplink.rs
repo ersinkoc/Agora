@@ -150,6 +150,9 @@ impl Uplink {
         // ADR-0147 Amendment B: and their keys only for a hub that agreed on them too.
         self.sink
             .set_unread_keys_link(both(agora_protocol::handshake::MESH_UNREAD_KEYS_V1));
+        // ADR-0171 (t-5890 step 2b): the clones' progress lines only for a hub that agreed on clones too.
+        self.sink
+            .set_clone_link(both(agora_protocol::handshake::GIT_CLONE_V1));
         Ok(())
     }
 

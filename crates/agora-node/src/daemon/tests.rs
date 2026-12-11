@@ -108,6 +108,37 @@ mod announce_tests {
         }
     }
 
+    /// ADR-0171 (t-5890 step 2b): a clone's progress lines are kept for the hub link only while it agreed on `git.clone.v1`, at most
+    /// `CLONE_LINES`, and a link that did not agree drops what was kept.
+    #[test]
+    fn clone_lines_are_kept_only_for_a_link_that_agreed() {
+        let s = sink("clone-lines");
+        let line = |seq| v1::RepoCloneProgress {
+            clone_id: "cl-1-0".into(),
+            seq,
+            ..Default::default()
+        };
+        s.push_clone_line(line(1));
+        assert!(s.take_clone_lines().is_empty(), "no link agreed yet");
+        s.set_clone_link(true);
+        for seq in 1..=(super::super::CLONE_LINES as u64 + 5) {
+            s.push_clone_line(line(seq));
+        }
+        let kept = s.take_clone_lines();
+        assert_eq!(kept.len(), super::super::CLONE_LINES);
+        assert_eq!(
+            (kept[0].seq, kept[kept.len() - 1].seq),
+            (1, super::super::CLONE_LINES as u64)
+        );
+        assert!(s.take_clone_lines().is_empty());
+        s.push_clone_line(line(99));
+        s.set_clone_link(false);
+        assert!(
+            s.take_clone_lines().is_empty(),
+            "dropped with a link that did not agree"
+        );
+    }
+
     /// ADR-0122: an agent that exits to be restarted keeps its shared servers' file and skills (the restart's arguments name them);
     /// one that ends, gives up or is stopped loses them.
     #[test]

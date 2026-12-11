@@ -66,6 +66,10 @@ impl Hub {
                         self.previews.changed(&event.producer_id, f);
                     }
                 }
+                // ADR-0171 (t-5890 step 2b): a clone that ended sends no more lines to the window that asked for it.
+                if let Some(Body::RepoCloneFinished(f)) = &event.body {
+                    self.clone_watch.finished(&event.producer_id, &f.clone_id);
+                }
                 // ADR-0122: a machine that will not give a shared item to its agents says so; kept against that item's version.
                 if let Some(Body::ShareItemRefused(r)) = &event.body {
                     if r.node_id == event.producer_id {

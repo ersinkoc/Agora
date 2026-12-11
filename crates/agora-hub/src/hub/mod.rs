@@ -329,6 +329,8 @@ pub struct Hub {
     /// ADR-0130 Amendment B: a counter per person, raised when their own notices change; each of their windows compares it with the one
     /// it last saw and tells its window to read them again (`PersonalNoticesChanged`, never in the log).
     personal_hints: Mutex<std::collections::HashMap<String, u64>>,
+    /// ADR-0171 (t-5890 step 2b): the clones followed for the window sessions that asked for them (memory only).
+    clone_watch: crate::clone_watch::CloneWatch,
     /// ADR-0088 Amendment A point 7: who started an agent from a window (`AgentLaunch`, the node's answer naming the agent), by
     /// `node/agent`, newest last, at most [`STARTERS`]. Memory only: after a hub restart a suggestion goes to the owner alone again.
     starters: Mutex<std::collections::VecDeque<(String, String)>>,
@@ -623,6 +625,7 @@ impl Hub {
             dispatch_refs: Arc::default(),
             leader_gives: Mutex::default(),
             personal_hints: Mutex::new(std::collections::HashMap::new()),
+            clone_watch: crate::clone_watch::CloneWatch::default(),
             starters: Mutex::new(std::collections::VecDeque::new()),
             clipboard: crate::clipboard::Clipboard::default(),
             settings_writes: crate::dispatch::WriteRates::new(
@@ -902,6 +905,11 @@ impl Hub {
     /// ADR-0119: the cross-machine helper starts this hub carries.
     pub fn helpers(&self) -> std::sync::MutexGuard<'_, crate::helpers::HelperBroker> {
         self.helpers.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// ADR-0171 (t-5890 step 2b): the clones followed for the window sessions that asked for them.
+    pub fn clone_watch(&self) -> &crate::clone_watch::CloneWatch {
+        &self.clone_watch
     }
 
     pub fn router(&self) -> &std::sync::Arc<crate::router::Router> {

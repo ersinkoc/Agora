@@ -228,6 +228,11 @@ where
         .capabilities
         .iter()
         .any(|c| c == agora_protocol::handshake::AGENT_SELF_UPDATE_V1);
+    // ADR-0171 (t-5890 step 2b): a node that agreed sends its clones' progress lines on this link.
+    let clones_agreed = welcome
+        .capabilities
+        .iter()
+        .any(|c| c == agora_protocol::handshake::GIT_CLONE_V1);
     // #957: a connection whose opening the hub cannot record is ended (the node dials again and is recorded then), never kept live
     // while every view shows the machine offline.
     let (registration, commands, generation) =
@@ -272,7 +277,7 @@ where
     // A certificate revoked while the connection is open ends it here, inside the conversation, so the end below still records the
     // node offline (it used to be cancelled from outside, and a revoked machine stayed online in every view).
     let result = tokio::select! {
-        r = stream_events(conn, &mut events, hub, node_id, (commands, &load, subtasks_agreed, previews, activity, self_updates_agreed), silence, &mut last_heard) => r,
+        r = stream_events(conn, &mut events, hub, node_id, (commands, &load, subtasks_agreed, previews, activity, self_updates_agreed, clones_agreed), silence, &mut last_heard) => r,
         () = still(valid) => Err(revoked()),
         // ADR-0086 step 3: a hub that stepped down ends every machine's connection once the record had time to reach it. Amendment
         // E (S4): so does one whose enforced lease lapsed (one recheck for both), unless it stepped down meanwhile: then the step
@@ -306,6 +311,19 @@ where
     }
     result
 }
+
+/// What one node link's loop works with: the commands queued for the node and the connection's count of them, whether it agreed on
+/// board subtasks, the hub's preview frames for it, its generation when it agreed on `agent.activity.v1`, whether it agreed on
+/// `agent.self_update.v1` (ADR-0166 step 3) and whether it agreed on `git.clone.v1` (ADR-0171).
+type LinkParts<'a> = (
+    tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
+    &'a crate::router::LinkLoad,
+    bool,
+    Option<tokio::sync::mpsc::Receiver<crate::router::PreviewOut>>,
+    Option<u64>,
+    bool,
+    bool,
+);
 
 /// ADR-0161: drops the activity lines one link of a node set, when that link's conversation ends however it ends.
 struct ActivityEnd<'a> {
@@ -601,17 +619,6 @@ impl NodeFrames {
     }
 }
 
-/// What [`stream_events`] is given of its link: the commands queued for the node, the link's load, whether it agreed on board
-/// subtasks, its preview frames, its activity generation and whether it agreed on `agent.self_update.v1`.
-type LinkParts<'a> = (
-    tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
-    &'a crate::router::LinkLoad,
-    bool,
-    Option<tokio::sync::mpsc::Receiver<crate::router::PreviewOut>>,
-    Option<u64>,
-    bool,
-);
-
 pub(super) async fn stream_events<S>(
     conn: &mut Conn<S>,
     events: &mut NodeEvents,
@@ -619,8 +626,8 @@ pub(super) async fn stream_events<S>(
     node_id: &str,
     // The commands queued for this node, and the connection's count of them (`GET /api/metrics`).
     // `activity`: the link's generation when it agreed on `agent.activity.v1` (ADR-0161). `self_updates`: it agreed on
-    // `agent.self_update.v1` (ADR-0166 step 3).
-    (mut commands, load, subtasks_agreed, mut previews, activity, self_updates): LinkParts<'_>,
+    // `agent.self_update.v1` (ADR-0166 step 3). `clones_agreed`: it agreed on `git.clone.v1` (ADR-0171).
+    (mut commands, load, subtasks_agreed, mut previews, activity, self_updates, clones_agreed): LinkParts<'_>,
     silence: Duration,
     last_heard: &mut tokio::time::Instant,
 ) -> Result<(), ServeError>
@@ -824,6 +831,14 @@ where
                             if let Some(line) = line.filter(|l| gate.admit(l, now_ms())) {
                                 hub.self_update_lines().publish(&line);
                             }
+                        }
+                    }
+                    // ADR-0171 (t-5890 step 2b): a clone's progress line, memory only, on a link that agreed on `git.clone.v1` (on another one
+                    // it is ignored, as an unknown frame), to the window session that asked for that clone only. A garbled one is dropped.
+                    (STREAM_EVENTS, kinds::REPO_CLONE_PROGRESS) if clones_agreed => {
+                        if let Ok(line) = v1::RepoCloneProgress::decode(f.payload.as_slice()) {
+                            hub.clone_watch()
+                                .deliver(node_id, line, std::time::Instant::now());
                         }
                     }
                     // Unknown frames are ignored (newer peers may send more).

@@ -117,6 +117,9 @@ impl EventSink {
             secrets: std::sync::OnceLock::new(),
             activity: std::sync::OnceLock::new(),
             self_update_lines: crate::self_updates::OutputQueue::default(),
+            clone_link: AtomicBool::new(false),
+            clone_lines: Mutex::new(std::collections::VecDeque::new()),
+            clone_waiting: AtomicBool::new(false),
             trusted: Mutex::new(None),
             typing: Mutex::new(None),
             update_channel: Mutex::new(String::new()),
@@ -364,6 +367,44 @@ impl EventSink {
     /// ADR-0166 step 3: the running updaters' output lines waiting for the hub link (memory only, bounded, never blocking).
     pub fn self_update_lines(&self) -> &crate::self_updates::OutputQueue {
         &self.self_update_lines
+    }
+
+    /// ADR-0171 (t-5890 step 2b): the hub link's welcome said whether both sides agreed on `git.clone.v1`. Lines kept for a link
+    /// that did not are dropped.
+    pub fn set_clone_link(&self, agreed: bool) {
+        self.clone_link.store(agreed, Ordering::Release);
+        if !agreed {
+            self.clone_lines
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            self.clone_waiting.store(false, Ordering::Release);
+        }
+    }
+
+    /// ADR-0171: a clone's progress line for the hub link: kept only while the link agreed on `git.clone.v1`, at most
+    /// [`super::CLONE_LINES`] (a newer line past that is dropped; its `seq` shows the gap).
+    pub fn push_clone_line(&self, line: v1::RepoCloneProgress) {
+        if !self.clone_link.load(Ordering::Acquire) {
+            return;
+        }
+        let mut lines = self.clone_lines.lock().unwrap_or_else(|e| e.into_inner());
+        if lines.len() < super::CLONE_LINES {
+            lines.push_back(line);
+            self.clone_waiting.store(true, Ordering::Release);
+        }
+    }
+
+    /// ADR-0171: the clones' progress lines waiting for the hub link, oldest first. Takes the lock only when there are any.
+    pub fn take_clone_lines(&self) -> Vec<v1::RepoCloneProgress> {
+        if !self.clone_waiting.swap(false, Ordering::AcqRel) {
+            return Vec::new();
+        }
+        self.clone_lines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect()
     }
 
     /// ADR-0147 Amendment A: the hub link's welcome said whether both sides agreed on `mesh.unread.v1` (see `unread_link`).

@@ -25,6 +25,8 @@ pub(super) struct Inflight {
     pub(super) dispatch_ref: Option<Vec<u8>>,
     /// ADR-0088 Amendment A point 7: the person who sent this `AgentLaunch`, remembered as the agent's starter when the node answers.
     pub(super) starter: Option<String>,
+    /// ADR-0171 (t-5890 step 2b): the window session that sent this `RepoClone`, which follows the clone once the node answers it.
+    pub(super) clone_session: Option<u64>,
     /// ADR-0156 slice 2 (t-2870): the quota group word this command states, recorded once the machine answers it ok.
     pub(super) quota_word: Option<crate::quota_words::Word>,
     pub(super) github_prepare: Option<Box<super::github_prepare::Pending>>,
@@ -160,6 +162,7 @@ fn held_answer(
         confined: None,
         dispatch_ref: None,
         starter: None,
+        clone_session: None,
         quota_word: None,
         github_prepare: None,
         rollup: None,
@@ -201,6 +204,8 @@ where
 pub(super) struct Caller<'a> {
     pub(super) who: &'a crate::users::Access,
     pub(super) scope: Option<&'a crate::scope::Scope>,
+    /// ADR-0171 (t-5890 step 2b): this window session's key in the hub's clone watch, so a clone it starts sends its lines here.
+    pub(super) clone_session: u64,
 }
 
 pub(super) async fn forward_command<S>(
@@ -218,7 +223,11 @@ where
     let mut req = v1::CommandRequest::decode(payload).map_err(|_| invalid("request"))?;
     let client_request_id = req.request_id.clone();
     let refuse = |e: Error| error_response(&client_request_id, &e);
-    let Caller { who, scope } = caller;
+    let Caller {
+        who,
+        scope,
+        clone_session,
+    } = caller;
     // ADR-0065: the owner's pairing commands are the hub's own; a machine's pairing messages are not a window's to send.
     if let Some(resp) = crate::pairing_net::owner_command(hub, who, &req) {
         conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
@@ -1040,6 +1049,8 @@ where
             dispatch_ref: dispatch_ref.clone(),
             starter: matches!(req.command, Some(command_request::Command::AgentLaunch(_)))
                 .then(|| who.user.clone()),
+            clone_session: matches!(req.command, Some(command_request::Command::RepoClone(_)))
+                .then_some(clone_session),
             quota_word: req.command.as_ref().and_then(crate::quota_words::Word::of),
             github_prepare: None,
             rollup: None,
@@ -1231,6 +1242,19 @@ fn settle(
             {
                 if let Some(v1::command_ok::Result::AgentLaunch(l)) = &ok.result {
                     hub.note_starter(&item.node, &l.agent_id, user);
+                }
+            }
+            // ADR-0171 (t-5890 step 2b): the clone the node started sends its lines to this session.
+            if let (Some(session), Some(v1::command_response::Result::Ok(ok))) =
+                (item.clone_session, &r.result)
+            {
+                if let Some(v1::command_ok::Result::RepoCloneStarted(s)) = &ok.result {
+                    hub.clone_watch().watch(
+                        &item.node,
+                        &s.clone_id,
+                        session,
+                        std::time::Instant::now(),
+                    );
                 }
             }
             // ADR-0156 slice 2 (t-2870): the machine took the owner's group word (or had it already: a retry answers ok too).

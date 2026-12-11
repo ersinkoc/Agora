@@ -3071,6 +3071,7 @@ mod audit_cleanup_tests {
                 confined: None,
                 dispatch_ref: None,
                 starter: None,
+                clone_session: None,
                 quota_word: None,
                 github_prepare: None,
                 rollup: None,
@@ -3139,6 +3140,7 @@ mod audit_cleanup_tests {
             confined: None,
             dispatch_ref: None,
             starter: None,
+            clone_session: None,
             quota_word: None,
             github_prepare: None,
             rollup: None,
@@ -3215,6 +3217,7 @@ mod audit_cleanup_tests {
             confined: None,
             dispatch_ref: None,
             starter: None,
+            clone_session: None,
             quota_word: None,
             github_prepare: None,
             rollup: None,
@@ -3272,6 +3275,7 @@ mod audit_cleanup_tests {
                 confined: None,
                 dispatch_ref: None,
                 starter: None,
+                clone_session: None,
                 quota_word: None,
                 github_prepare: None,
                 rollup: None,
@@ -3451,6 +3455,7 @@ mod opening_tests {
             confined: None,
             dispatch_ref: None,
             starter: None,
+            clone_session: None,
             quota_word: None,
             github_prepare: None,
             rollup: None,
@@ -5013,5 +5018,196 @@ mod audit_rollup_stop_tests {
         holder.execute_batch("ROLLBACK").unwrap();
         drop(holder);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// ADR-0171 (t-5890 step 2b): a clone's progress lines reach the window session that started it, and no other window.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod clone_progress_tests {
+    use super::*;
+
+    fn started(clone_id: &str) -> v1::CommandResponse {
+        v1::CommandResponse {
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::RepoCloneStarted(v1::RepoCloneStarted {
+                    clone_id: clone_id.into(),
+                    path: "/work/repo".into(),
+                    address: "https://github.com/o/r.git".into(),
+                })),
+            })),
+            ..Default::default()
+        }
+    }
+
+    fn line(clone_id: &str) -> v1::RepoCloneProgress {
+        v1::RepoCloneProgress {
+            clone_id: clone_id.into(),
+            seq: 1,
+            line: "Receiving objects:  50%".into(),
+            percent: 50,
+            ..Default::default()
+        }
+    }
+
+    async fn pair() -> (Conn<tokio::io::DuplexStream>, Conn<tokio::io::DuplexStream>) {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let accepting = tokio::spawn(async move {
+            agora_protocol::ws::accept_with_token(server)
+                .await
+                .unwrap()
+                .0
+        });
+        let window = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        (window, accepting.await.unwrap())
+    }
+
+    /// The node's answer to a session's `RepoClone` makes that session follow the clone; its lines go there, named as the link's node.
+    #[tokio::test]
+    async fn the_session_that_started_a_clone_follows_it_until_it_ends() {
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        let mut mine = hub.clone_watch().open();
+        let mut other = hub.clone_watch().open();
+        let (send, reply) = tokio::sync::oneshot::channel();
+        assert!(send.send(started("cl-1-0")).is_ok());
+        let mut inflight = vec![Inflight {
+            client_request_id: "clone".into(),
+            node: "laptop".into(),
+            relay: None,
+            audit: None,
+            fresh_command: true,
+            approval_decision: None,
+            reply,
+            answered: None,
+            deadline: tokio::time::Instant::now() + Duration::from_secs(5),
+            confined: None,
+            dispatch_ref: None,
+            starter: None,
+            clone_session: Some(mine.key()),
+            quota_word: None,
+            github_prepare: None,
+            rollup: None,
+            grant_check: None,
+        }];
+        let (_window, mut conn) = pair().await;
+        let access = || None;
+        answer_ready(&mut conn, &mut inflight, &hub, None, &access)
+            .await
+            .unwrap();
+        assert!(inflight.is_empty());
+        let now = std::time::Instant::now();
+        assert!(hub.clone_watch().deliver("laptop", line("cl-1-0"), now));
+        let got = mine.try_next().expect("the line");
+        assert_eq!(
+            (got.node_id.as_str(), got.clone_id.as_str()),
+            ("laptop", "cl-1-0")
+        );
+        assert!(other.try_next().is_none());
+        // Another machine cannot speak for this clone.
+        assert!(!hub.clone_watch().deliver(
+            "desk",
+            line("cl-1-0"),
+            now + crate::clone_watch::LINE_GAP
+        ));
+        // Its end closes it (the event's hook: `hub::tests`).
+        hub.clone_watch().finished("laptop", "cl-1-0");
+        assert_eq!(hub.clone_watch().watched(), 0);
+    }
+
+    /// A member's window is refused a clone outright (2b keeps it the unscoped owner's), so it follows none and is sent no line, even
+    /// one for a clone another session follows.
+    #[tokio::test]
+    async fn a_members_window_never_receives_a_clone_line() {
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        let owner_session = hub.clone_watch().open();
+        hub.clone_watch().watch(
+            "laptop",
+            "cl-1-0",
+            owner_session.key(),
+            std::time::Instant::now(),
+        );
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let serve_hub = Arc::clone(&hub);
+        let _serving = tokio::spawn(async move {
+            let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+            let access = || {
+                Some(crate::users::Access {
+                    role: crate::users::Role::Member,
+                    user: "member".into(),
+                    projects: Some(["laptop/visible".into()].into_iter().collect()),
+                    session: String::new(),
+                })
+            };
+            serve_client_loop(
+                conn,
+                &serve_hub,
+                frame(
+                    STREAM_EVENTS,
+                    kinds::SUBSCRIBE,
+                    v1::Subscribe::default().encode_to_vec(),
+                ),
+                &access,
+                &mut Vec::new(),
+            )
+            .await
+        });
+        let mut window = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        let ask = v1::CommandRequest {
+            request_id: "clone".into(),
+            target_node: "laptop".into(),
+            command: Some(command_request::Command::RepoClone(v1::RepoClone {
+                address: "owner/repo".into(),
+                parent: "/work".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        window
+            .send(&frame(STREAM_COMMANDS, 0, ask.encode_to_vec()))
+            .await
+            .unwrap();
+        let mut refused = false;
+        let mut lines = 0;
+        let until = tokio::time::Instant::now() + Duration::from_secs(3);
+        while let Ok(Ok(Some(f))) = tokio::time::timeout_at(until, window.recv()).await {
+            if (f.stream_id, f.kind) == (STREAM_COMMANDS, 1) {
+                let r = v1::CommandResponse::decode(f.payload.as_slice()).unwrap();
+                assert!(
+                    matches!(&r.result, Some(command_response::Result::Err(e)) if e.code == "auth.forbidden"),
+                    "{r:?}"
+                );
+                refused = true;
+                // The owner's clone sends lines now; none reaches this window.
+                for n in 0..3u32 {
+                    hub.clone_watch().deliver(
+                        "laptop",
+                        line("cl-1-0"),
+                        std::time::Instant::now() + crate::clone_watch::LINE_GAP * (n + 1),
+                    );
+                }
+            }
+            if (f.stream_id, f.kind) == (STREAM_EVENTS, kinds::REPO_CLONE_PROGRESS) {
+                lines += 1;
+            }
+        }
+        assert!(refused, "the member's clone was answered");
+        assert_eq!(lines, 0);
+        assert_eq!(
+            hub.clone_watch().watched(),
+            1,
+            "only the owner's clone is followed"
+        );
+        drop(owner_session);
+        assert_eq!(
+            hub.clone_watch().watched(),
+            0,
+            "a closed session's clones are forgotten"
+        );
     }
 }

@@ -1520,6 +1520,8 @@ where
     let mut last_pos = sub.after_pos.unwrap_or(0);
     // ADR-0161: what this window was sent of the agents' activity lines: those of its snapshot's view, or none it can rely on.
     let mut activity_feed = crate::activity::Feed::default();
+    // ADR-0171 (t-5890 step 2b): this session's inbox for the progress lines of the clones it starts; closed with the session.
+    let mut clone_inbox = hub.clone_watch().open();
     if let Some((view, pos)) = snapshot {
         activity_feed = crate::activity::Feed::after_snapshot(view.activity_version);
         let view = with_live_standbys(view, hub);
@@ -1756,6 +1758,15 @@ where
             pending_adoption = false;
             refresh_at = None;
         }
+        // ADR-0171 (t-5890 step 2b): the progress lines of the clones this session started, memory only, to this session only.
+        while let Some(line) = clone_inbox.try_next() {
+            conn.send(&frame(
+                STREAM_EVENTS,
+                kinds::REPO_CLONE_PROGRESS,
+                line.encode_to_vec(),
+            ))
+            .await?;
+        }
         // ADR-0161: the agents' activity lines that changed, memory only, to exactly the windows that are sent each agent's state.
         for f in activity_feed.poll(hub, |key| {
             scope
@@ -1812,6 +1823,7 @@ where
                         Caller {
                             who: &who,
                             scope: scope.as_ref(),
+                            clone_session: clone_inbox.key(),
                         },
                     )
                     .await?;

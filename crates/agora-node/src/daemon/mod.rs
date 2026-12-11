@@ -260,7 +260,16 @@ pub struct EventSink {
     activity: std::sync::OnceLock<Arc<crate::activity::Activity>>,
     /// ADR-0166 step 3: the running updaters' output lines the hub link sends where it agreed `agent.self_update.v1`.
     self_update_lines: crate::self_updates::OutputQueue,
+    /// ADR-0171 (t-5890 step 2b): the last hub link agreed on `git.clone.v1`, so the clones' progress lines are kept for it.
+    clone_link: AtomicBool,
+    /// ADR-0171: the clones' progress lines waiting for the hub link (memory only, at most [`CLONE_LINES`]; `seq` shows a drop).
+    clone_lines: Mutex<std::collections::VecDeque<v1::RepoCloneProgress>>,
+    /// Whether [`Self::clone_lines`] holds any, so the link's loop looks without taking the lock.
+    clone_waiting: AtomicBool,
 }
+
+/// ADR-0171: most clone progress lines kept for the hub link.
+pub const CLONE_LINES: usize = 64;
 
 impl Drop for EventSink {
     /// When the sink is dropped in-process, the usage still being gathered is logged. A node that stops cleanly logs it before

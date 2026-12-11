@@ -302,6 +302,37 @@ mod hub_tests {
         Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()
     }
 
+    /// ADR-0171 (t-5890 step 2b): a node's `RepoCloneFinished` ends the hub's following of that clone, for that node only.
+    #[test]
+    fn a_finished_clone_is_no_longer_followed() {
+        let (hub, support) = (hub(), support());
+        let session = hub.clone_watch().open();
+        let t = std::time::Instant::now();
+        hub.clone_watch().watch("n1", "cl-1-0", session.key(), t);
+        hub.clone_watch().watch("n2", "cl-1-0", session.key(), t);
+        let mut bound = open_session(&hub, &support, "n1");
+        hub.ingest(&mut bound, &online("n1", 1)).unwrap();
+        let finished = Event {
+            producer_id: "n1".into(),
+            seq: 2,
+            at_ms: 2,
+            body: Some(Body::RepoCloneFinished(
+                agora_protocol::v1::RepoCloneFinished {
+                    clone_id: "cl-1-0".into(),
+                    node_id: "n1".into(),
+                    ..Default::default()
+                },
+            )),
+        }
+        .encode_to_vec();
+        hub.ingest(&mut bound, &finished).unwrap();
+        assert_eq!(
+            hub.clone_watch().watched(),
+            1,
+            "n2's clone of the same id is still followed"
+        );
+    }
+
     #[test]
     fn github_investigation_reuses_one_active_task_and_commits_its_reference_atomically() {
         use agora_protocol::v1 as v;

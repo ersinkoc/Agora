@@ -785,7 +785,7 @@ impl Node {
         };
         self_updates.finish_interrupted();
         // ADR-0171: new folders and clones from the Start an agent dialog, kept out of the node's own folders as a folder listing is.
-        // Their progress lines go nowhere until the hub agrees on the capability (its own step).
+        // Their progress lines go to the hub link while it agreed on `git.clone.v1`, else nowhere.
         let clones = {
             let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
             let worktree_root = canon(&cfg.worktree_root);
@@ -803,7 +803,12 @@ impl Node {
                     protected,
                     Some(Arc::clone(&events)),
                 )
-                .with_policy_file(cfg.data_dir.join(POLICY_FILE)),
+                .with_policy_file(cfg.data_dir.join(POLICY_FILE))
+                .with_output({
+                    // Kept for the hub link only while it agreed on `git.clone.v1` (step 2b).
+                    let events = Arc::clone(&events);
+                    Arc::new(move |line| events.push_clone_line(line))
+                }),
             )
         };
         clones.finish_interrupted();

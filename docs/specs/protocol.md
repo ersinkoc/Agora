@@ -2650,6 +2650,16 @@ itself and never follows one).
 A clone the node's stop cut off is recorded at its next start as `git.clone_failed` (`interrupted`). Until the hub step agrees on the
 capabilities a node's progress lines go nowhere and the hub sends it neither command.
 
+**The hub step (t-5890 step 2b, `crates/agora-hub/src/clone_watch.rs`).** The hub agrees on both capabilities and still relays the
+three commands from the unscoped owner only (members are a later step, `docs/backlog/follow-ups.md`). When a node's `RepoCloneStarted`
+answer passes back to the window session that sent the `RepoClone`, the hub follows that node's clone id for that session (memory
+only, at most 64 clones, each at most 35 minutes). A node sends its progress lines as kind 9 frames only on a link that agreed on
+`git.clone.v1` (lines made while no such link is up are dropped, at most 64 kept for it). The hub takes a kind 9 frame only from such
+a link, names it as that link's node whatever it says, drops control characters and cuts the line to 200 bytes again, passes at most
+one line per 400 ms of each clone, and puts it in that session's inbox (16 lines; a full one drops). A line for a clone no session
+follows, or from another machine, goes nowhere. The node's `RepoCloneFinished` ends the following; so does the session's end, so a
+window that connects again is not sent lines meant for its earlier session.
+
 ### Signing an ACP agent in from the window (ADR-0092 decision 4, option A; t-606)
 
 Capability `agent.sign_in.v1` (offered by a node once its handlers are built). A start the ACP bridge refuses as

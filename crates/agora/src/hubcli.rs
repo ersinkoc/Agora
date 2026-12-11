@@ -57,15 +57,11 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
-/// yet: ADR-0171's `files.folder_create.v1` and `git.clone.v1` (t-5890 step 2a; the hub agrees on them and relays a clone's progress
-/// in step 2b). Earlier: ADR-0166's `agent.self_update.v1`, agreed on since t-5518 step 3a; ADR-0156 slice 1's `usage.quota_routes.v1`
-/// since t-2809; ADR-0155 slice 2's `team.leader_give.target.v1` since t-2128 S7c; ADR-0156 slice 3's
-/// `team.move_on_quota.target.v1` since t-3205 S11b.
+/// yet. None now: ADR-0171's `files.folder_create.v1` and `git.clone.v1` are agreed on since t-5890 step 2b; ADR-0166's
+/// `agent.self_update.v1` since t-5518 step 3a; ADR-0156 slice 1's `usage.quota_routes.v1` since t-2809; ADR-0155 slice 2's
+/// `team.leader_give.target.v1` since t-2128 S7c; ADR-0156 slice 3's `team.move_on_quota.target.v1` since t-3205 S11b.
 #[cfg(test)]
-const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[
-    agora_protocol::handshake::FILES_FOLDER_CREATE_V1,
-    agora_protocol::handshake::GIT_CLONE_V1,
-];
+const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's
@@ -181,6 +177,10 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0164 (t-5567): the hub keeps the signed-in devices' encrypted clipboard; only windows use it (every window is offered it in
     // `agora_hub::server::client::client_welcome`, which the server test checks), no node offers it.
     agora_protocol::handshake::CLIPBOARD_V1,
+    // ADR-0171 (t-5890 step 2b): a node's new folder and clone, relayed from the unscoped owner only (`agora_hub::dispatch`), a clone's
+    // progress lines (`REPO_CLONE_PROGRESS` frames) to the window session that started it only (`agora_hub::clone_watch`).
+    agora_protocol::handshake::FILES_FOLDER_CREATE_V1,
+    agora_protocol::handshake::GIT_CLONE_V1,
     // ADR-0058
     "agent.set_mode",
     "agent.set_model",

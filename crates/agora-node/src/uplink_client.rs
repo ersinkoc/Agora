@@ -1763,6 +1763,19 @@ where
             )
             .await?;
         }
+        // ADR-0171 (t-5890 step 2b): the clones' progress lines, memory only (kept by the sink only while this link agreed).
+        for line in sink.take_clone_lines() {
+            put(
+                &mut conn,
+                &frame(
+                    STREAM_EVENTS,
+                    kinds::REPO_CLONE_PROGRESS,
+                    line.encode_to_vec(),
+                ),
+                limit,
+            )
+            .await?;
+        }
         if let Some(Ok(lines)) = activity_lines.as_mut().map(|rx| rx.try_recv()) {
             let now = crate::grants::now_ms();
             for line in pacer.due(lines, now) {

@@ -20,6 +20,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   parser shows them as plain tool calls. No session file on gmktec (Claude Code 2.1.341) uses a todo tool or holds a non-empty
   `structuredPatch` hunk, so their keys are unknown. Capture one session that uses each (keys only, as ADR-0150 did). Then add the
   PLAN row (`plan_steps`) and the DIFF row (`path` and the hunk).
+- **A member cannot make a folder or clone a repository yet** (t-5890 step 2b, agent-42, 2026-12-10). ADR-0171 decision 5 says the
+  people who may start an agent in a place may make a folder or clone there; until then the hub relays `FolderCreate`, `RepoClone`
+  and `RepoCloneCancel` from the unscoped owner only (`agora_hub::dispatch`). Its own step after the window (step 3): the hub judges
+  `parent` against the member's project folders, as for a folder listing, the window session that started a clone follows it as now,
+  and `RepoCloneFinished` reaches that member too (`agora_hub::scope`). The node already refuses a device limited to projects outside
+  them (`grants::folder_action`).
 - **The Office's Campus › Needs you row "1 in the sidebar" reads oddly** (t-5495/t-5498 polish, agent-204, 2026-12-09). Where the
   side panel already lists the requests, the row could name the agent (or say who waits) instead of a count pointing elsewhere.
 - **win: the node's refusal of a file symlink in a Git folder's logs and refs is untested on Windows** (t-5315/t-4618, 2026-12-09).

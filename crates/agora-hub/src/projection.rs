@@ -125,6 +125,9 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::BOARD_HISTORY_V1,
     // ADR-0100 Amendment A (t-4606): a window asks for a fresh screen (frame kind 5) only on a terminal whose machine takes it.
     agora_protocol::handshake::TERMINAL_REPAINT_V1,
+    // ADR-0171 (t-5890): Start an agent offers "New folder…" and "Clone a repository" only where the machine makes them.
+    agora_protocol::handshake::FILES_FOLDER_CREATE_V1,
+    agora_protocol::handshake::GIT_CLONE_V1,
 ];
 // ADR-0132: a node's published list is kept to 32 words (protocol.md). Raised from 16 with its 17th word (t-4606): nothing reads the
 // number, the list is a `repeated string`, and dropping a word would hide a feature an older window still offers by it.
@@ -3961,6 +3964,23 @@ mod tests {
                 "team.leader_give.v1",
                 "team.move_on_quota.v1"
             ]
+        );
+    }
+
+    /// ADR-0171 (t-5890): the window learns which machines make a new folder and clone a repository, whatever else they offer.
+    #[test]
+    fn the_window_learns_which_machines_make_folders_and_clone() {
+        let names: Vec<String> = [
+            "directory.list",
+            agora_protocol::handshake::GIT_CLONE_V1,
+            agora_protocol::handshake::FILES_FOLDER_CREATE_V1,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            published_capabilities(&names),
+            ["files.folder_create.v1", "git.clone.v1"]
         );
     }
 
