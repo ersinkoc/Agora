@@ -53,7 +53,7 @@ export function repoName(address: string): string {
 export function hostOf(address: string): string {
   const url = /^[a-z]+:\/\/(?:[^@/]*@)?(\[[^\]]*\]|[^/:]+)/i.exec(address);
   if (url) return url[1] ?? '';
-  const scp = /^(?:[^@:/]*@)?([^:/]+):/.exec(address);
+  const scp = /^(?:[^@:/]*@)?(\[[^\]]*\]|[^:/]+):/.exec(address);
   return scp?.[1] ?? '';
 }
 

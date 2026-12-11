@@ -1,0 +1,1 @@
+- A failed clone from a bracketed IPv6 SSH-style address says which host could not sign in, instead of naming only its opening bracket (ADR-0171, t-5890).

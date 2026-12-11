@@ -29,6 +29,13 @@ describe('a new folder and a clone (ADR-0171)', () => {
     expect(hostOf('git@gitlab.com:o/r.git')).toBe('gitlab.com');
   });
 
+  it('names the host of an IPv6 scp clone in an auth failure', () => {
+    const b = new CloneBoard();
+    b.started('laptop', 'cl-v6', '/w/repo');
+    b.finished({ nodeId: 'laptop', cloneId: 'cl-v6', address: 'git@[::1]:owner/repo.git', errorCode: 'git.clone_auth', exitCode: 128 });
+    expect(b.get('laptop', 'cl-v6')?.error?.params.host).toBe('[::1]');
+  });
+
   it('keeps only the clones this window started, until each ends', () => {
     const b = new CloneBoard();
     const seen: number[] = [];

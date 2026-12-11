@@ -1,0 +1,1 @@
+- Clone a repository from an IPv6 host in an scp-like address such as `git@[::1]:owner/repo`, not only from a URL (t-5890).

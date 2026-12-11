@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::Read;
+use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -83,7 +84,8 @@ pub struct Address {
 }
 
 /// Parses what the person typed (ADR-0171 decision 2). Accepted: `https://host[:port]/path`, `ssh://[user@]host[:port]/path`, scp-like
-/// `[user@]host:path` and GitHub's `owner/repo` (`https://github.com/owner/repo.git`). Refused: an empty address, one starting with `-`
+/// `[user@]host:path` (an IPv6 host in brackets) and GitHub's `owner/repo` (`https://github.com/owner/repo.git`). Refused: an empty
+/// address, one starting with `-`
 /// (an option), a password or an https user (a token is a credential), `file://`, a local path, a transport helper (`ext::`, `fd::`)
 /// and every other scheme.
 pub fn parse_address(input: &str) -> Result<Address, AddressRefusal> {
@@ -113,12 +115,17 @@ pub fn parse_address(input: &str) -> Result<Address, AddressRefusal> {
             return url_form(scheme, rest, user_allowed);
         }
     }
-    // A transport helper (`ext::sh -c …`, `fd::3`), any other scheme, or anything git would read as one.
-    if a.contains("::") || a.contains("://") {
+    // A transport helper (`ext::sh -c …`, `fd::3`), any other scheme, or anything git would read as one. The `::` in a
+    // bracketed IPv6 host is not a helper: its separator is the colon after the closing bracket.
+    if a.contains("://") {
+        return Err(AddressRefusal::Scheme);
+    }
+    let colon = scp_colon(a);
+    if a.contains("::") && colon.is_none() {
         return Err(AddressRefusal::Scheme);
     }
     // git's own rule: a colon before any slash makes it scp-like; otherwise it is a path (or GitHub's short form here).
-    match (a.find(':'), a.find('/')) {
+    match (colon, a.find('/')) {
         (Some(colon), slash) if slash.is_none_or(|s| colon < s) => scp_form(a, colon),
         (None, Some(_)) => github_form(a),
         _ => Err(AddressRefusal::Scheme),
@@ -128,6 +135,20 @@ pub fn parse_address(input: &str) -> Result<Address, AddressRefusal> {
 fn windows_drive(a: &str) -> bool {
     let b = a.as_bytes();
     b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
+/// The colon that separates a scp-like authority from its path. A bracketed IPv6 host holds colons of its own: its separator is
+/// the one after `]`. An unbracketed `::` is a transport helper, not a host, and has none.
+fn scp_colon(a: &str) -> Option<usize> {
+    let host_at = a.rfind('@').map_or(0, |i| i + 1);
+    if a[host_at..].starts_with('[') {
+        let after = host_at + a[host_at..].find(']')? + 1;
+        return (a.as_bytes().get(after) == Some(&b':')).then_some(after);
+    }
+    if a.contains("::") {
+        return None;
+    }
+    a.find(':')
 }
 
 /// `https://` or `ssh://` followed by `[user@]host[:port]/path`.
@@ -218,10 +239,7 @@ fn plain_user(u: &str) -> bool {
 /// A host name or address: letters, digits, `.-`, or a bracketed IPv6 address; never starting with `-` (ssh would read an option).
 fn plain_host(h: &str) -> bool {
     if let Some(inner) = h.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
-        return !inner.is_empty()
-            && inner
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'));
+        return inner.parse::<Ipv6Addr>().is_ok();
     }
     h.len() > 1
         && h.len() <= 253
@@ -238,11 +256,7 @@ fn plain_path(p: &str) -> bool {
 
 /// The last path part without a trailing `/` or `.git`.
 fn repo_name(path: &str) -> String {
-    let last = path
-        .trim_end_matches('/')
-        .rsplit(['/', ':'])
-        .next()
-        .unwrap_or("");
+    let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
     last.strip_suffix(".git").unwrap_or(last).to_string()
 }
 
@@ -1180,11 +1194,42 @@ mod tests {
         assert_eq!(a.url, "git@github.com:owner/repo.git");
         assert_eq!((a.host.as_str(), a.repo.as_str()), ("github.com", "repo"));
         assert_eq!(parse_address("host:repo").unwrap().repo, "repo");
+        // A colon after the host separator is part of the path, not another separator (ADR-0171's default folder name).
+        assert_eq!(
+            parse_address("https://git.example.com/team/tool:clone.git")
+                .unwrap()
+                .repo,
+            "tool:clone"
+        );
+        assert_eq!(
+            parse_address("git@git.example.com:team/tool:clone.git")
+                .unwrap()
+                .repo,
+            "tool:clone"
+        );
         assert_eq!(
             parse_address("HTTPS://GitHub.com/o/r").unwrap().host,
             "github.com"
         );
         assert!(parse_address("https://[::1]:22/x").is_ok());
+    }
+
+    #[test]
+    fn a_bracketed_ipv6_scp_like_host_is_taken() {
+        let a = parse_address("git@[::1]:owner/repo.git").unwrap();
+        assert_eq!(a.url, "git@[::1]:owner/repo.git");
+        assert_eq!((a.host.as_str(), a.repo.as_str()), ("[::1]", "repo"));
+        // The same host without a user, and a full IPv6 literal, are scp-like hosts too.
+        let a = parse_address("[2001:db8::1]:o/r.git").unwrap();
+        assert_eq!((a.host.as_str(), a.repo.as_str()), ("[2001:db8::1]", "r"));
+        // Brackets promise an IPv6 literal: malformed ones are not hosts for Git either.
+        for bad in [
+            "git@[::::]:o/r.git",
+            "[gggg::1]:o/r.git",
+            "ssh://[::::]/o/r",
+        ] {
+            assert_eq!(parse_address(bad), Err(AddressRefusal::Scheme), "{bad}");
+        }
     }
 
     #[test]

@@ -1,0 +1,1 @@
+- A clone address whose repository path contains a colon now suggests that whole last path part as its folder name, instead of only what follows the colon (ADR-0171, t-5890).

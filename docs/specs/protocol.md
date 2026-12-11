@@ -2618,7 +2618,8 @@ will offer each only while its policy key (`files.folder_create`, `git.clone`; `
   `agora-platform`; else `files.folder_name` with a `reason`). An existing name is refused (`files.folder_exists`), never reused.
 - `RepoClone` (210: `address`, `parent`, `name`, `branch`, `submodules`, `authorization`), capability `git.clone.v1`, answers
   `RepoCloneStarted` (CommandOk 99: `clone_id`, the target `path`, the normalized `address`) at once and runs `git clone` on the node
-  with the machine's own credentials. Addresses: `https://…`, `ssh://…`, scp-like `user@host:path`, and `owner/repo`, which means
+  with the machine's own credentials. Addresses: `https://…`, `ssh://…`, scp-like `user@host:path` (an IPv6 host in brackets), and
+  `owner/repo`, which means
   `https://github.com/owner/repo.git`; never `file://`, `ext::`, a local path, one starting with `-`, or one with a user:password part
   (`git.clone_address` with a `reason`). git runs with `-c protocol.file.allow=never -c protocol.ext.allow=never`,
   `GIT_TERMINAL_PROMPT=0` and no stdin; submodules only when `submodules` is set; an empty `name` is the repository's name and an
