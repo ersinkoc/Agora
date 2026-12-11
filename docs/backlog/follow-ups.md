@@ -169,8 +169,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   identity once the scope's helper has become the program.
 - **An agent's launch still holds the node's supervisor lock for about 30 ms** (t-5903, 2026-12-10). Since t-5903 a start makes its
   worktree without the lock. Its spawn (`first_launch`, median 28 ms, p90 39), and an adapter agent's whole start, run without it for
-  AgentStart and resumes since t-6088 B1, B2 and B3a, and still under it for AgentLaunch, the helpers agents start and a tick's restart
-  after a crash. An adapter's stop ends it without the lock since t-6088 A (t-6088 B3b, B1b) ([numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
+  AgentStart, resumes and restarts after a crash since t-6088 B1, B2, B3a and B3b, and still under it for AgentLaunch and the helpers
+  agents start (a terminal agent's spawn about 3 ms, an adapter's handshake seconds). An adapter's stop ends it without the lock since
+  t-6088 A (t-6088 B1b) ([numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
 - **Hub delivery to 50 windows: what t-4538 left** (t-803, t-4538, t-5189, 2026-12-09). Since t-4538, no window drops in the six
   t-803 rows on a quiet gmktec ([numbers](../design/performance.md#windows-read-the-boards-adoption-without-the-hubs-lock-t-4538-2026-12-09)).
   A 30-minute soak and slow windows were measured in t-5189 and need nothing

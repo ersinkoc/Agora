@@ -704,20 +704,71 @@ impl Supervisor {
             self.argv_for_resume(&kind, session.as_deref(), false, fresh_next);
         self.notify_run(id, "", None);
         // F1020: a selected folder is held again, so a restart never follows a link swapped in for it since the agent started.
-        let result = folder
+        let planned = folder
             .as_deref()
             .map(|p| held_again(None, p))
             .transpose()
-            .and_then(|f| {
-                self.launch_in(id, &project, &kind, &argv, &worktree, &extras, f.as_ref())
-            })
-            .map(|t| self.listed(id, t));
+            .and_then(|held| {
+                let plan = self
+                    .plan_terminal(id, &project, &kind, &argv, &worktree, &extras)?
+                    .stamped();
+                Ok((plan, held))
+            });
         let Some(entry) = self.agents.get_mut(id) else {
             return;
         };
         entry.restart_at = None;
         entry.restarts += 1;
         let from_nothing = std::mem::take(&mut entry.fresh_next);
+        let after = RestartedTerminal {
+            extras: Box::new(extras),
+            native,
+            fresh,
+            kept_launch,
+            kept_shared,
+            from_nothing,
+        };
+        let (plan, held) = match planned {
+            Ok(p) => p,
+            Err(e) => {
+                self.restarted_terminal(id, Err(e), after, now, events);
+                return;
+            }
+        };
+        // t-6088 B3b: spawned without the lock by the node's loop, or here (a `tick` of its own, as tests run it).
+        let step = self.restart_step(
+            id,
+            RestartWhat::Terminal {
+                plan: Some(plan),
+                folder: held,
+                after,
+            },
+        );
+        self.restart_now_or_later(step, now, events);
+    }
+
+    /// t-6088 B3b: what follows a terminal agent's restart, its process started (`result`), as [`Self::restart`] did after its launch.
+    pub(super) fn restarted_terminal(
+        &mut self,
+        id: &AgentId,
+        result: Result<TerminalHandle, SupervisorError>,
+        after: RestartedTerminal,
+        now: Instant,
+        events: &mut Vec<SupervisorEvent>,
+    ) {
+        let RestartedTerminal {
+            extras,
+            native,
+            fresh,
+            kept_launch,
+            kept_shared,
+            from_nothing,
+        } = after;
+        let extras = *extras;
+        let result = result.map(|t| self.listed(id, t));
+        let Some(entry) = self.agents.get_mut(id) else {
+            return;
+        };
         match result {
             Ok(t) => {
                 entry.run_id = process_run_id(t.pid(), t.is_held());

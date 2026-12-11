@@ -176,6 +176,8 @@ impl Node {
             None
         };
         sup.set_sandbox(sandbox);
+        // t-6088 B3b: a restart after a crash is started by the supervision loop below with the lock let go.
+        sup.set_defer_restarts(true);
         // #1150: registry kinds that start through a package runner (`npx`, `uvx`) start it in an empty folder of their own here, not
         // in the project, whose package-manager configuration it would otherwise read.
         sup.set_runner_root(cfg.data_dir.join(crate::runner_folders::ROOT_NAME));
@@ -1067,8 +1069,8 @@ impl Node {
                         // dropped by a list that predates it.
                         let views_at = Instant::now();
                         let Some((
-                            events,
-                            views,
+                            mut events,
+                            mut views,
                             usage_targets,
                             ended,
                             session_targets,
@@ -1076,6 +1078,7 @@ impl Node {
                             held,
                             adapter_states,
                             status_quota,
+                            restarts,
                         )) = ({
                             let mut s = sup.lock().unwrap_or_else(|e| e.into_inner());
                             // ADR-0104 O2: once the node is stopping, what the adapters said is the stop's to take (`Node::drop`), all
@@ -1094,12 +1097,32 @@ impl Node {
                                     s.held_agents(),
                                     s.held_adapter_states(),
                                     s.take_quota_reports(),
+                                    s.take_restarts(),
                                 ))
                             }
                         })
                         else {
                             break;
                         };
+                        // t-6088 B3b: the restarts the tick planned, their processes started with the lock let go (an adapter's
+                        // handshake takes seconds), each put back under it; what a put-back refuses is ended once it is let go.
+                        if !restarts.is_empty() {
+                            let mut left = Vec::new();
+                            for mut step in restarts {
+                                let spawned = step.spawn();
+                                let mut s = sup.lock().unwrap_or_else(|e| e.into_inner());
+                                left.extend(s.put_back_restart(
+                                    step,
+                                    spawned,
+                                    Instant::now(),
+                                    &mut events,
+                                ));
+                                views = s.list();
+                            }
+                            for process in left {
+                                process.end();
+                            }
+                        }
                         // ADR-0079 decision 9: which holder each running agent is in, so the next node attaches instead of calling
                         // it interrupted. An agent the node runs itself records none (also after a fallback).
                         for v in views.iter().filter(|v| v.running) {

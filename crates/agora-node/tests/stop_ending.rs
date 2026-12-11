@@ -324,3 +324,120 @@ fn a_stop_during_a_resume_waits_for_it_and_the_ledger_ends_the_agent_after_its_p
     drop(node);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// t-6088 B3b: an adapter agent whose adapter dies is restarted by the node's supervision loop, its new adapter's handshake (2 s here)
+/// run with the supervisor's lock let go: the lock is taken at once meanwhile, and the agent runs again with its new adapter.
+#[test]
+fn a_crashed_adapter_is_restarted_by_the_nodes_loop_without_holding_the_lock() {
+    if !supported() {
+        return;
+    }
+    let home = std::env::temp_dir().join(format!("agora-restartloop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let project = home.join("work");
+    let manifests = home.join("manifests");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&manifests).unwrap();
+    let pid_file = home.join("adapter.pid");
+    let command = serde_json::to_string(&[
+        fake_agent_bin::path(),
+        "--adapter".into(),
+        "--slow-start".into(),
+        format!("--pid-file={}", pid_file.display()),
+    ])
+    .unwrap();
+    std::fs::write(
+        manifests.join("probe.toml"),
+        format!(
+            "kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {command}\n"
+        ),
+    )
+    .unwrap();
+    let node = Node::start(&NodeConfig {
+        resume_all: false,
+        node_id: "restart-loop".into(),
+        socket: home.join("node.sock"),
+        data_dir: home.join("data"),
+        worktree_root: home.join("worktrees"),
+        manifests_dir: manifests,
+        projects: Vec::new(),
+        limits: NodeLimits::default(),
+    })
+    .unwrap();
+    let mut client = Client::connect(node.socket().unwrap()).unwrap();
+    let Some(Ok_::DirectoryInfo(info)) = client
+        .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+            path: project.to_string_lossy().into_owned(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    else {
+        panic!("the scratch directory should be usable");
+    };
+    let Some(Ok_::AgentLaunch(started)) = client
+        .call(Cmd::AgentLaunch(v1::AgentLaunch {
+            path: info.path,
+            project_id: info.project_id,
+            kind: "probe".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    else {
+        panic!("the fake adapter should start");
+    };
+    let agent = agora_core::AgentId::new(&started.agent_id);
+    let first: u32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let _ = std::fs::remove_file(&pid_file);
+    // Its adapter dies: the node's loop restarts it after the policy's delay.
+    agora_platform::terminate_process(first).unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    while !node.supervisor.lock().unwrap().still_starting(&agent) {
+        assert!(Instant::now() < end, "the restart never began");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Through the new adapter's handshake: the lock is taken at once.
+    let (mut longest, mut looked) = (Duration::ZERO, 0);
+    loop {
+        let at = Instant::now();
+        let s = node.supervisor.lock().unwrap();
+        longest = longest.max(at.elapsed());
+        let starting = s.still_starting(&agent);
+        drop(s);
+        if !starting {
+            break;
+        }
+        looked += 1;
+        assert!(Instant::now() < end, "the restart never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(looked >= 10, "looked {looked} times during the handshake");
+    assert!(
+        longest < Duration::from_millis(500),
+        "the lock was held {longest:?} during the handshake"
+    );
+    let second: u32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert_ne!(first, second);
+    assert!(node
+        .supervisor
+        .lock()
+        .unwrap()
+        .list()
+        .iter()
+        .any(|v| v.id == agent && v.running));
+    drop(client);
+    drop(node);
+    assert!(!agora_platform::process_exists(second));
+    let _ = std::fs::remove_dir_all(&home);
+}

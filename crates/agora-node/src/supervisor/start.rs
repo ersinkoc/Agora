@@ -1406,7 +1406,7 @@ impl Spawned {
 
     /// Ends what was started, for a start refused at its put-back: a terminal's process is killed with its handle (a held one too);
     /// an adapter is ended with what it started, its launch's Git file after it ([`discard_adapter`]).
-    fn end(self) {
+    pub(crate) fn end(self) {
         match self.0 {
             SpawnedWhat::Terminal(t) => drop(t),
             SpawnedWhat::Adapter(l) => {

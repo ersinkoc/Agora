@@ -3341,6 +3341,167 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-6088 B3b: a slow adapter agent started, with the node's loop left to start its restarts; its restart planned now.
+    fn restart_planned(
+        name: &str,
+    ) -> (
+        std::path::PathBuf,
+        AgentId,
+        std::path::PathBuf,
+        Supervisor,
+        restart::RestartStep,
+    ) {
+        let (root, repo, mut sup) = rig(name);
+        let pid_file = root.join("adapter.pid");
+        adapter_kind(
+            &mut sup,
+            "slow",
+            &[
+                "--slow-start".into(),
+                format!("--pid-file={}", pid_file.display()),
+            ],
+        );
+        let id = sup
+            .start(&req(&repo, &root, "slow", "crashy"), Instant::now())
+            .unwrap();
+        let _ = std::fs::remove_file(&pid_file);
+        sup.set_defer_restarts(true);
+        let mut events = Vec::new();
+        sup.restart_adapter(&id, Instant::now(), &mut events);
+        let mut due = sup.take_restarts();
+        assert_eq!(due.len(), 1, "the restart was left to the caller");
+        // Listed, and not waiting to restart: the tick does not restart it again meanwhile.
+        assert!(sup.still_starting(&id));
+        assert!(sup.list().iter().any(|v| v.id == id));
+        let mut events = sup.tick(Instant::now());
+        assert!(sup.take_restarts().is_empty());
+        events.clear();
+        (root, id, pid_file, sup, due.pop().unwrap())
+    }
+
+    /// t-6088 B3b, measured (`--ignored measure_the_lock_held_by_a_restart --nocapture`): how long a restart of an adapter whose
+    /// session's start answers 2 s late holds the lock, run in the tick ("under", as before) or left to the node's loop ("without": its
+    /// plan in the tick, its put-back after). 4 restarts each, interleaved twice.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn measure_the_lock_held_by_a_restart() {
+        for round in 0..2 {
+            for without in [false, true] {
+                let way = if without { "without" } else { "under" };
+                let (root, repo, mut sup) = rig(&format!("measure-restart-{round}-{way}"));
+                adapter_kind(&mut sup, "slow", &["--slow-start".into()]);
+                let id = sup
+                    .start(&req(&repo, &root, "slow", "m"), Instant::now())
+                    .unwrap();
+                sup.set_defer_restarts(without);
+                let mut held = Vec::new();
+                for _ in 0..4 {
+                    let mut events = Vec::new();
+                    let at = Instant::now();
+                    sup.restart_adapter(&id, Instant::now(), &mut events);
+                    let mut lock = at.elapsed();
+                    for mut step in sup.take_restarts() {
+                        let spawned = step.spawn();
+                        let at = Instant::now();
+                        assert!(sup
+                            .put_back_restart(step, spawned, Instant::now(), &mut events)
+                            .is_none());
+                        lock += at.elapsed();
+                    }
+                    held.push(lock);
+                }
+                held.sort();
+                eprintln!(
+                    "t-6088 restarts: round {round} {way}: lock held per restart p50={:?} max={:?}",
+                    held[held.len() / 2],
+                    held.last().copied().unwrap_or_default()
+                );
+                sup.stop(&id).unwrap();
+                drop(sup);
+                let _ = std::fs::remove_dir_all(&root);
+            }
+        }
+    }
+
+    /// t-6088 B3b: a restart the node's loop starts runs its adapter's handshake (2 s) with the lock let go: the lock is taken at once
+    /// meanwhile, and a resume of the agent is refused. Its put-back says it started, and it runs, rooted at its new adapter.
+    #[test]
+    fn a_restart_left_to_the_nodes_loop_holds_no_lock_through_its_handshake() {
+        let (root, id, pid_file, sup, mut step) = restart_planned("restart-unlocked");
+        let sup = Arc::new(Mutex::new(sup));
+        let restarting = std::thread::spawn(move || {
+            let spawned = step.spawn();
+            (step, spawned)
+        });
+        let pid = pid_in(&pid_file);
+        let (mut longest, mut looked) = (Duration::ZERO, 0);
+        while !restarting.is_finished() {
+            let at = Instant::now();
+            let mut s = sup.lock().unwrap();
+            longest = longest.max(at.elapsed());
+            assert!(matches!(
+                s.resume(&id, Instant::now()),
+                Err(SupervisorError::StillRunning(_))
+            ));
+            looked += 1;
+            drop(s);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (step, spawned) = restarting.join().unwrap();
+        let mut events = Vec::new();
+        let mut s = sup.lock().unwrap();
+        assert!(s
+            .put_back_restart(step, spawned, Instant::now(), &mut events)
+            .is_none());
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, SupervisorEvent::Started { agent } if *agent == id)));
+        assert!(looked >= 10, "looked {looked} times during the handshake");
+        assert!(
+            longest < Duration::from_millis(500),
+            "the lock was held {longest:?} during the handshake"
+        );
+        assert!(!s.still_starting(&id));
+        assert!(s.list().iter().any(|v| v.id == id && v.running));
+        assert!(matches!(s.mesh_root(&id), MeshRoot::Process(p) if p == pid));
+        s.stop(&id).unwrap();
+        drop(s);
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-6088 B3b: a stop that did not wait for a restart's put-back cancels it: the agent stays stopped, and the put-back hands the
+    /// new process back to be ended.
+    #[test]
+    fn a_stop_that_does_not_wait_leaves_the_restarted_process_to_be_ended() {
+        let (root, id, pid_file, sup, mut step) = restart_planned("restart-cancelled");
+        let sup = Arc::new(Mutex::new(sup));
+        let restarting = std::thread::spawn(move || {
+            let spawned = step.spawn();
+            (step, spawned)
+        });
+        let pid = pid_in(&pid_file);
+        sup.lock().unwrap().stop(&id).unwrap();
+        let (step, spawned) = restarting.join().unwrap();
+        let mut events = Vec::new();
+        let left = sup
+            .lock()
+            .unwrap()
+            .put_back_restart(step, spawned, Instant::now(), &mut events);
+        assert!(events.is_empty(), "{events:?}");
+        left.expect("the new process, to end").end();
+        wait_for("the cancelled restart's adapter runs on", || {
+            !agora_platform::process_exists(pid)
+        });
+        let s = sup.lock().unwrap();
+        assert!(!s.still_starting(&id));
+        assert!(!s.list().iter().any(|v| v.id == id && v.running));
+        assert!(s.cancelled_starts.is_empty());
+        drop(s);
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn refused_at_put_back(name: &str, meanwhile: impl FnOnce(&mut Supervisor, &std::path::Path)) {
         if !agora_platform::PTY_SUPPORTED {
             return;

@@ -1363,6 +1363,14 @@ lock every 2 ms; `resume_in` under the lock against the steps; interleaved twice
 
 AgentLaunch, the helpers agents start and a tick's restart after a crash still launch under the lock (t-6088 B3b, B1b).
 
+**A restart after a crash without the lock (t-6088 B3b, 2026-12-11).** The supervision tick restarted a crashed agent under the lock, an
+adapter's whole handshake included, so every other command and the tick itself waited for it. The tick now plans the restart
+(`restart`, `restart_adapter`), and the node's supervision loop starts its process with the lock let go and puts it back
+(`put_back_restart`); a `tick` of its own (the tests) still does all of it at once. Measured (`measure_the_lock_held_by_a_restart`: 4
+restarts of an adapter whose session's start answers 2 s late, in the tick against left to the loop; interleaved twice, load 2–4): the
+lock held per restart went from 2.00 s to 0.52–0.64 ms. AgentLaunch and the helpers agents start still launch under the lock (t-6088
+B1b, only if numbers call for it: a terminal agent's spawn holds it about 3 ms).
+
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 
 Rounds 3–5 changed Home, the pane head card, the status bar, Team chat and the shell's chrome. Measured on blackview (Linux 7.0,

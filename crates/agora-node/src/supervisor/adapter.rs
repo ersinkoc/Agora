@@ -451,6 +451,10 @@ impl Supervisor {
             return;
         };
         let skip_policy = self.skip_permissions;
+        let program = self
+            .adapters
+            .get(id)
+            .and_then(|e| self.program_of(&e.agent.kind));
         self.notify_run(id, "", None);
         let Some(e) = self.adapters.get_mut(id) else {
             return;
@@ -461,26 +465,60 @@ impl Supervisor {
         e.adapter = None;
         e.git_config = None;
         // A crash keeps the agent in the mesh: the restarted session gets the same endpoint.
-        let launched = held.and_then(|held| {
-            let (profile, file) = profile?;
-            let runner = runner?;
-            let creds = creds?;
-            launch_adapter(
-                id,
-                holder.as_ref(),
-                &e.spec,
-                &e.checkout_root,
-                &e.worktree,
-                e.agent.session.as_deref(),
-                profile,
-                e.mesh.as_ref(),
-                creds,
-                held.as_ref(),
-                file,
-                runner.as_deref(),
+        let planned = held.and_then(|held| {
+            let (sandbox, git_config) = profile?;
+            Ok(AdapterPlanned {
+                id: id.clone(),
+                kind: e.agent.kind.clone(),
+                holder,
+                spec: e.spec.clone(),
+                checkout_root: e.checkout_root.clone(),
+                worktree: e.worktree.clone(),
+                resume: e.agent.session.clone(),
+                folder: held,
+                sandbox,
+                mesh: e.mesh.clone(),
+                credentials: creds?,
+                git_config,
+                runner: runner?,
                 enforceable,
-            )
+                program,
+            })
         });
+        let temp = crate::sandbox::TempBefore::of(&e.worktree);
+        let plan = match planned {
+            Ok(planned) => AdapterPlan::new(planned, temp),
+            Err(_) => {
+                schedule_adapter_restart(id, e, now, &policy, None, events);
+                return;
+            }
+        };
+        // t-6088 B3b: started without the lock by the node's loop, or here (a `tick` of its own, as tests run it).
+        let step = self.restart_step(
+            id,
+            RestartWhat::Adapter {
+                plan: Some(plan),
+                kept_launch,
+                skip_policy,
+            },
+        );
+        self.restart_now_or_later(step, now, events);
+    }
+
+    /// t-6088 B3b: what follows an adapter agent's restart, its adapter started (`launched`), as [`Self::restart_adapter`] did.
+    pub(super) fn restarted_adapter(
+        &mut self,
+        id: &AgentId,
+        launched: Result<Launched, SupervisorError>,
+        kept_launch: bool,
+        skip_policy: SkipPermissions,
+        now: Instant,
+        events: &mut Vec<SupervisorEvent>,
+    ) {
+        let policy = self.cfg.restart;
+        let Some(e) = self.adapters.get_mut(id) else {
+            return;
+        };
         match launched {
             Ok((adapter, session_id, capabilities, git_config, confinement, replayed)) => {
                 // P2-16 (security review of #1244, F1): judged by its first reports, read by a later tick (never waited for here),

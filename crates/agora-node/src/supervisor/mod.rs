@@ -38,6 +38,8 @@ pub use lifecycle::Ending;
 mod report;
 pub use config::CheckConfinement;
 pub use report::MeshRoot;
+mod restart;
+use restart::{RestartWhat, RestartedTerminal};
 mod resume;
 mod sign_in;
 mod spawn_plan;
@@ -1707,6 +1709,9 @@ pub struct Supervisor {
     spawning: Arc<std::sync::atomic::AtomicUsize>,
     /// t-6088 B3: resumes a stop cancelled while they started ([`Supervisor::cancel_starting`]); their put-back ends the new process.
     cancelled_starts: BTreeSet<AgentId>,
+    /// t-6088 B3b: the node's loop starts the restarts the tick plans ([`Supervisor::set_defer_restarts`]); these are the last tick's.
+    defer_restarts: bool,
+    restarts_due: Vec<restart::RestartStep>,
     /// t-5903: [`Supervisor::shutdown`] ran; a start that made its worktree without the lock meanwhile launches nothing.
     shut_down: bool,
     /// ADR-0118: the owner's `agents.self_report = off`: no report token is given and every report is refused.
@@ -1778,6 +1783,8 @@ impl Supervisor {
             starting_agents: Arc::default(),
             spawning: Arc::default(),
             cancelled_starts: BTreeSet::new(),
+            defer_restarts: false,
+            restarts_due: Vec::new(),
             shut_down: false,
             self_report_off: false,
             hooks_root: None,
