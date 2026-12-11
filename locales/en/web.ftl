@@ -3936,9 +3936,19 @@ office-board-count-open = { $count } in backlog
 office-board-count-claimed = { $count } in progress
 office-board-count-review = { $count } in review
 office-board-count-done = { $count } done
-office-more-buildings = Choose a building to see the rest of the campus.
-office-more-floors = Choose a floor to see the rest of this building.
-office-more-agents = Choose an agent in the directory to visit their desk.
+office-more-buildings = { $count ->
+    [one] One more machine is not on the map.
+   *[other] { $count } more machines are not on the map.
+}
+office-more-floors = { $count ->
+    [one] One more project of this machine is not shown.
+   *[other] { $count } more projects of this machine are not shown.
+}
+office-more-agents = { $count ->
+    [one] One more agent here has no desk on the map.
+   *[other] { $count } more agents here have no desk on the map.
+}
+office-more-show = Show in Places
 office-agents = { $count ->
     [one] One agent
    *[other] { $count } agents

@@ -1,0 +1,1 @@
+- The 3D Office says how many machines, projects or agents its map leaves out, with Show in Places, instead of asking you to choose one.

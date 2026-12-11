@@ -3790,9 +3790,19 @@ office-board-count-open = { $count } yapılacak
 office-board-count-claimed = { $count } devam ediyor
 office-board-count-review = { $count } incelemede
 office-board-count-done = { $count } bitti
-office-more-buildings = Kampüsün kalanını görmek için bir bina seçin.
-office-more-floors = Binanın kalanını görmek için bir kat seçin.
-office-more-agents = Masasını ziyaret etmek için rehberden bir ajan seçin.
+office-more-buildings = { $count ->
+    [one] Bir makine daha haritada yok.
+   *[other] { $count } makine daha haritada yok.
+}
+office-more-floors = { $count ->
+    [one] Bu makinenin bir projesi daha gösterilmiyor.
+   *[other] Bu makinenin { $count } projesi daha gösterilmiyor.
+}
+office-more-agents = { $count ->
+    [one] Buradaki bir ajanın daha haritada masası yok.
+   *[other] Buradaki { $count } ajanın daha haritada masası yok.
+}
+office-more-show = Rehber'de göster
 office-agents = { $count } ajan
 office-back-floor = { $name } katına dön
 office-message-route = { $from } → { $to }

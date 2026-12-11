@@ -518,9 +518,14 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   if (!hasBuildings) return <div className="fleet-map fleet-map--empty"><p className="muted">{t('machines-empty')}</p></div>;
 
   const total = sceneBuildings.reduce((sum, item) => sum + item.floors.reduce((n, level) => n + level.agents.length, 0), 0);
-  const hint = !building && sceneBuildings.length > CAMPUS_LIMIT ? 'office-more-buildings'
-    : building && !floor && building.floors.length > FLOOR_LIMIT ? 'office-more-floors'
-      : floor && floor.agents.length > DESK_LIMIT ? 'office-more-agents' : undefined;
+  // t-6313 O2: past a limit the hint says how much the map leaves out and offers Places, where all of it is; an agent's close-up has none.
+  const leftOut = !building ? sceneBuildings.length - CAMPUS_LIMIT : !floor ? building.floors.length - FLOOR_LIMIT
+    : !agent ? floor.agents.length - DESK_LIMIT : 0;
+  const hint = leftOut <= 0 ? undefined : !building ? 'office-more-buildings' : !floor ? 'office-more-floors' : 'office-more-agents';
+  const showPlaces = () => {
+    setPane('places');
+    if (panel !== 'open') setPanel('open');
+  };
 
   const selectMachine = (id: string) => visit(id ? { machine: id } : undefined);
   // Audit Round 2 Gap 10: a machine of one floor opens on that floor (its building stays in the breadcrumb); the building step would
@@ -667,7 +672,9 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
           {walking && <WalkHud label={prompt} press={(input, active) => engine.current?.walkPad(input, active)}
             nudge={(input) => engine.current?.walkNudge(input)} inspect={() => engine.current?.inspect()} />}
           {!unavailable && <div className="office-hud" ref={hud}>
-            <p>{t(walking ? 'office-walk-help' : hint ?? (touch ? 'office-controls-touch' : 'office-controls'))}</p>
+            {!walking && hint ? <p className="office-more">{t(hint, { count: leftOut })}
+              <button type="button" className="kit-btn kit-btn--sm" onClick={showPlaces}>{t('office-more-show')}</button></p>
+              : <p>{t(walking ? 'office-walk-help' : touch ? 'office-controls-touch' : 'office-controls')}</p>}
             <div className="office-actions">
               {!floor && !walking && !route && <label className="office-label-mode">
                 <span>{t('office-labels')}</span>
