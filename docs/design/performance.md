@@ -32,7 +32,7 @@ recalibrated at the Phase 2 and Phase 3 exits, never relaxed silently.
 | Node | 50 concurrent agent terminals; idle CPU ≤ 1%; ≤ 50 MB base + ≤ 10 MB per terminal (default scrollback) |
 | Hub on 2 vCPU / 2 GB | 100 nodes, 50 clients, 5,000 events/s sustained; ≤ 300 MB RSS |
 | Cold start | node ≤ 200 ms; hub ≤ 500 ms; client first useful paint ≤ 1.5 s (≤ 500 ms cached) |
-| Single binary incl. web assets | ≤ 40 MB per platform |
+| Single binary incl. web assets | ≤ 48 MB on Windows, ≤ 40 MB on Linux and macOS (ADR-0022 Amendment A) |
 
 ### Measured at the Phase 2 exit (node, Linux, development machine)
 
@@ -605,15 +605,30 @@ are tracked on #1150.
 Not measured yet: process start (exec) in the cold-start figure. Real-browser frame times with many panes (M1.3) are in "Many panes
 in a real browser" below.
 
-**Binary size with web assets** (t-4447, t-4458, 2026-12-08; the release profile's thin LTO, one codegen unit and strip). 0.3.61 as
+### Binary size with web assets
+
+Release profile comparison (t-6240) used v0.3.68 (`75307e476`), Rust 1.99.1, and the same embedded web build within each pair.
+Sizes are raw binary bytes before any release signing or packaging.
+
+| Target | Thin LTO (`release`) | Fat LTO (`release-lto`) |
+| --- | ---: | ---: |
+| Windows x86_64 (WHITE) | 48,386,048 | 46,294,528 |
+| Linux x86_64 (Debian Bookworm container on WHITE) | 42,012,792 | 39,553,272 |
+| macOS arm64 (native) | 35,737,184 | 33,253,264 |
+
+Windows and Linux embedded the same Node 22 web build. The macOS pair used a Node 24 web build, and its Cargo outputs include the
+linker's ad hoc signature.
+
+Historical measurements (t-4447, t-4458, 2026-12-08) used the release profile's thin LTO, one codegen unit and strip. 0.3.61 as
 installed: Linux x86_64 42.6 MB, macOS arm64 36.8 MB, Windows x86_64 48.1 MB, against the 40 MB budget. On Linux (`7d1b1984b`) the
 parts were: 37.1 MB without the web app, which was embedded raw (5.5 MB); a fat LTO build 40.3 MB; `opt-level = "s"` 34.0 MB (not
 taken: it trades the hot paths' speed). Code by crate (unstripped, `nm`): agora-node 4.3 MB, the standard library's core and alloc
 6.2, agora-hub 3.5, prost 2.3, agora 1.7, agora-protocol 1.4, agora-tui 1.2, C and unnamed symbols 6.2; no single cheap cut.
 Since t-4458 the web app is stored raw deflate where that is smaller (1.4 MB for 5.5) and each file is inflated once, on its
-first request, so the hub serves the same bytes (checked file by file against `apps/web/dist` from a hub without `--web`). Linux is
-then 38.5 MB and macOS about 32.7 MB, under the budget; Windows about 44 MB, still over, and fat LTO (about −2.3 MB) would not close
-it: what makes the Windows binary 5.5 MB larger is not measured yet (follow-ups).
+first request, so the hub serves the same bytes (checked file by file against `apps/web/dist` from a hub without `--web`). The
+estimated sizes after this change were 38.5 MB on Linux, 32.7 MB on macOS, and 44 MB on Windows.
+In the earlier 48.13 MB Windows x64 build, WHITE measured 4.6 MB in `.xdata` and 1.2 MB in `.pdata`. These PE tables carry the
+unwind metadata that ELF stores more compactly in `.eh_frame`.
 
 ### The desktop app on macOS (M2.5 performance gates, 2026-12-04)
 

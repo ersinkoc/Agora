@@ -45,6 +45,8 @@ jobs:
 
   build:
     needs: [web, schema]
+    env:
+      AGORA_RELEASE_PROFILE: release-lto
     strategy:
       fail-fast: false
       matrix:
@@ -68,7 +70,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ${{ matrix.target }}
-      - run: cargo build --locked --release -p agora --target ${{ matrix.target }}
+      - run: cargo build --locked --profile ${{ env.AGORA_RELEASE_PROFILE }} -p agora --target ${{ matrix.target }}
       # Windows: the release `agora.exe` is Authenticode-signed through SignPath (ADR-0077) before it is packaged, so its `.sha256`
       # and ssh signature are made over the signed file. Only for a tag, and only once the maintainer has set it up:
       # - repository secret `SIGNPATH_API_TOKEN` (a SignPath submitter's API token), repository variables `SIGNPATH_ORGANIZATION_ID`,
@@ -110,7 +112,7 @@ jobs:
         with:
           # Not `agora-*`: the publish job downloads every artifact by that pattern.
           name: unsigned-windows
-          path: target/${{ matrix.target }}/release/agora.exe
+          path: target/${{ matrix.target }}/${{ env.AGORA_RELEASE_PROFILE }}/agora.exe
           if-no-files-found: error
           retention-days: 1
           # A re-run of this job uploads it again.
@@ -130,7 +132,7 @@ jobs:
         if: steps.signing.outputs.on == 'true'
         shell: pwsh
         env:
-          TARGET: target/${{ matrix.target }}/release/agora.exe
+          TARGET: target/${{ matrix.target }}/${{ env.AGORA_RELEASE_PROFILE }}/agora.exe
         run: |
           $s = Get-AuthenticodeSignature signed/agora.exe
           if ($s.Status -ne 'Valid') { throw "signed agora.exe: signature $($s.Status): $($s.StatusMessage)" }
@@ -142,7 +144,7 @@ jobs:
         run: |
           ext=""; [ "${{ runner.os }}" = "Windows" ] && ext=".exe"
           mkdir dist
-          cp "target/${{ matrix.target }}/release/agora$ext" "dist/agora-${{ matrix.target }}$ext"
+          cp "target/${{ matrix.target }}/$AGORA_RELEASE_PROFILE/agora$ext" "dist/agora-${{ matrix.target }}$ext"
           # The checksum `agora hub ssh install` verifies on the machine (ADR-0034): "<sha256>  <file>".
           cd dist
           f="agora-${{ matrix.target }}$ext"

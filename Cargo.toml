@@ -42,3 +42,8 @@ debug = "line-tables-only"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# The published CLI pays more at link time to keep the download smaller.
+[profile.release-lto]
+inherits = "release"
+lto = "fat"

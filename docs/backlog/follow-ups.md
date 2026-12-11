@@ -515,15 +515,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
-- **The Windows `agora.exe` is over ADR-0022's 40 MB budget** (t-4458, 2026-12-08). 0.3.61's is 48.1 MB against 42.6 on Linux and 36.8 on
-  macOS; storing the web app deflated (t-4458) takes about 4.1 MB off every platform, which leaves Windows near 44 MB, and fat LTO
-  (about −2.3 MB on Linux) would not close it. White/agent-85's breakdown (WHITE, the same release profile; local build 48.13 MB):
-  .text 33.5 MB, .rdata 8.8 MB (5.5 of it the web app, before t-4458), and the x64 unwind tables .xdata 4.6 + .pdata 1.2 MB, which
-  are the 5.5 MB Windows adds (ELF's .eh_frame holds the same more compactly). Fat LTO gives 46.2 MB (−1.9, link time about 9 min
-  against 5); `panic = "abort"` 34.9 MB, but 17 `catch_unwind` sites in node, hub, TUI and the binary contain panics today, so it is
-  not taken. .text by crate (post thin LTO): agora-node 9.5, agora-hub 6.0, the agora binary 6.0, agora-tui 2.9, agora-adapters 1.7,
-  SQLite 1.4 MB. No cheap cut is left: after t-4458 Windows is about 44 MB, and the rest is an ADR-0022 decision for the maintainer,
-  never relaxed silently: [decisions](decisions.md) item 19 (a per-platform budget, fat LTO for releases only, or both).
 - **`scripts/e2e-hub-restart.mjs` is close to its 3 s limit on WHITE (t-3387, t-4638, t-4652).** On an idle WHITE (release build,
   2026-12-09) its rounds take 1.3-2.9 s. An agent start takes 0.3 s alone (median of 20, worst 0.5 s) and 0.7 s when both
   machines start one at once (median of 40, worst 1.2 s); the 2-5 s starts seen on 2026-12-08 were the machine's load at the time,
