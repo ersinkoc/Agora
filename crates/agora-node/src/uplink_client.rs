@@ -1588,6 +1588,12 @@ where
     if quota_routes.is_some() {
         capabilities.push(agora_protocol::handshake::QUOTA_ROUTES_V1);
     }
+    // ADR-0173 (t-5974): offered only while the machine's `workspace.held_notice` is on (the sink then holds the agreement), so a hub
+    // never agrees on a folder's held paths from a machine that keeps them to itself.
+    let held_notice = sink.held_notice().cloned();
+    if held_notice.is_some() {
+        capabilities.push(agora_protocol::handshake::WORKSPACE_HELD_NOTICE_V1);
+    }
     // ADR-0086 step 2: a node that can check a hub record (it has its trusted devices and a place to keep one) takes the hub's.
     let record = record.filter(|_| devices.is_some());
     if record.is_some() {
@@ -1682,6 +1688,15 @@ where
                 .capabilities
                 .iter()
                 .any(|c| c == agora_protocol::handshake::QUOTA_ROUTES_V1),
+        )
+    });
+    // ADR-0173 (t-5974): a folder's held state is recorded only while this hub agreed; the word ends with this connection.
+    let _held_notice = held_notice.as_ref().map(|a| {
+        a.welcome(
+            welcome
+                .capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::WORKSPACE_HELD_NOTICE_V1),
         )
     });
     if let Some(out) = mesh_out {

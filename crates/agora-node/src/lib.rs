@@ -40,6 +40,7 @@ pub mod gitconfig;
 mod github;
 pub mod grants;
 mod handoff_store;
+pub mod held_watch;
 pub mod history;
 pub mod holder;
 pub mod holder_link;

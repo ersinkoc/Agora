@@ -75,6 +75,105 @@ impl StatusRefresh {
     }
 }
 
+/// ADR-0173 (t-5974): what the held-work watch reads from this node: git through the bounded runner, the leases as an agent's own
+/// `workspace_status` is routed, and the project's bound leader. Each answers nothing once the node stops, so a stop never waits
+/// for the rest of a round.
+struct HeldWorld<'a> {
+    mesh: &'a crate::mesh_server::MeshServer,
+    node: &'a str,
+    stop: &'a AtomicBool,
+}
+
+impl crate::held_watch::World for HeldWorld<'_> {
+    fn look(&mut self, folder: &Path, prefix: Option<&str>) -> Option<(git::HeldLook, String)> {
+        if self.stop.load(Ordering::Acquire) {
+            return None;
+        }
+        git::held_look_until(folder, prefix, Instant::now() + REFRESH_GIT_TIME)
+            .ok()
+            .flatten()
+    }
+
+    fn leases(
+        &mut self,
+        asker: &AgentId,
+        project: &str,
+        now_ms: u64,
+    ) -> Option<(Vec<String>, bool)> {
+        if self.stop.load(Ordering::Acquire) {
+            return None;
+        }
+        self.mesh.held_leases(asker, project, now_ms)
+    }
+
+    fn leader(&mut self, project: &str, running: &[crate::held_watch::Running]) -> Option<AgentId> {
+        let (node, agent) = self.mesh.bound_leader_of(project)?;
+        (node == self.node)
+            .then(|| running.iter().find(|r| r.id.as_str() == agent))
+            .flatten()
+            .map(|r| r.id.clone())
+    }
+}
+
+/// ADR-0173 (t-5974): every [`crate::held_watch::TICK`], notes which selected folders are shared and looks at each every 5 minutes
+/// for work it holds too long ([`crate::held_watch`]); records `WorkspaceHeldChanged` while the hub agreed on
+/// `workspace.held_notice.v1` (`agreement`), and tells a one-machine project's leader, or the folder's agents, in this node's broker.
+/// Its own thread: a slow git or hub never delays the status refresh.
+pub(super) fn watch_held(
+    sup: &Mutex<Supervisor>,
+    ev: &EventSink,
+    mesh: &crate::mesh_server::MeshServer,
+    stop: &AtomicBool,
+    node: &str,
+    threshold_ms: u64,
+    agreement: &crate::quota_routes::HubAgreement,
+) {
+    use crate::held_watch::{HeldWatch, Out, Running, NOTICE_FROM, TICK as HELD_TICK};
+    let mut watch = HeldWatch::new(threshold_ms);
+    let mut world = HeldWorld { mesh, node, stop };
+    while !stop.load(Ordering::Acquire) {
+        let running: Vec<Running> = sup
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .list()
+            .into_iter()
+            .filter(|v| v.running)
+            .map(|v| Running {
+                id: v.id,
+                folder: v.worktree,
+                project: v.project,
+                directory: v.directory,
+            })
+            .collect();
+        for out in watch.tick(
+            crate::grants::now_ms(),
+            &running,
+            agreement.current(),
+            &mut world,
+        ) {
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
+            match out {
+                Out::Event(e) => ev.record(Body::WorkspaceHeldChanged(e)),
+                Out::Notice { to, body } => {
+                    if let Err(e) = mesh.deliver_remote("hub", NOTICE_FROM, &to, &body, &[]) {
+                        crate::log_line!(
+                            "held: a notice to {} was not delivered: {}",
+                            to.as_str(),
+                            e.code.as_str()
+                        );
+                    }
+                }
+            }
+        }
+        let until = Instant::now() + HELD_TICK;
+        while Instant::now() < until && !stop.load(Ordering::Acquire) {
+            std::thread::sleep(TICK);
+        }
+    }
+}
+
 /// Reports each agent workspace's uncommitted changes whenever they change (`GitStatusChanged`), checked every
 /// [`GIT_POLL`] on its own thread so slow git calls never delay the supervisor's ticks. The first check of a
 /// workspace is reported too, so a client that connects later sees the current state from the event log.
@@ -351,6 +450,7 @@ impl Node {
             self.ticker.take(),
             self.resume_wait.take(),
             self.git_watch.take(),
+            self.held_watch.take(),
             self.github_watch.take(),
             self.github_webhook.take(),
             self.workspace_clean.take(),

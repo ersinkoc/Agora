@@ -1210,7 +1210,7 @@ pub(crate) mod tests {
     fn a_blanked_gated_arm_and_its_resend_are_one_event_for_every_gated_arm() {
         use agora_protocol::v1::{
             AgentUnreadChanged, NodeResources, NodeTyping, NodeTypingMode, QuotaRouteObserved,
-            TeamChanged,
+            TeamChanged, WorkspaceHeldChanged,
         };
         let at = |seq: u64, at_ms: u64, body: Option<Body>| {
             Event {
@@ -1241,6 +1241,11 @@ pub(crate) mod tests {
             Body::NodeTyping(NodeTyping {
                 mode: NodeTypingMode::Asks.into(),
                 reason: String::new(),
+            }),
+            Body::WorkspaceHeldChanged(WorkspaceHeldChanged {
+                workspace_id: "directory:/w".into(),
+                held_paths: 1,
+                ..Default::default()
             }),
         ];
         assert_eq!(arms.len(), agora_protocol::gated_events::GATED.len());

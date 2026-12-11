@@ -109,6 +109,14 @@ pub struct Policy {
     /// ADR-0171: whether a person may clone a repository on this machine from the Start an agent dialog (`git.clone = on | off`,
     /// default on). A value other than `on` or `off` switches it off, and so does an unreadable policy file.
     pub git_clone_off: bool,
+    /// ADR-0173 (t-5974): whether the node looks for work a shared folder holds too long, tells a one-machine project's leader, and
+    /// offers `workspace.held_notice.v1` (`workspace.held_notice = on | off`, default on). A value other than `on` or `off` switches it
+    /// off, and so does an unreadable policy file: the event names files of the folder.
+    pub held_notice: bool,
+    /// ADR-0173 decision 4: how long a changed, unleased path or an unpushed commit waits before it is held
+    /// (`workspace.held_after = 2h`; minutes `m` or hours `h`, from `30m` to `24h`, default 2 hours). A value it does not understand
+    /// keeps the default and is a line not understood.
+    pub held_after_ms: u64,
     /// ADR-0118: whether a terminal agent with hooks may report its own state (`agents.self_report = on | off`, default on). A value
     /// other than `on` or `off` switches it off, and so does an unreadable policy file.
     pub self_report: bool,
@@ -227,6 +235,8 @@ impl Default for Policy {
             self_update_off: false,
             folder_create_off: false,
             git_clone_off: false,
+            held_notice: true,
+            held_after_ms: agora_core::held::DEFAULT_THRESHOLD_MS,
             self_report: true,
             update_preview: false,
             update_auto: UpdateAuto::Off,
@@ -354,6 +364,8 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             // ...and may switch off new folders and clones from the window (ADR-0171).
             p.folder_create_off = true;
             p.git_clone_off = true;
+            // ...and may switch off the held-work look (ADR-0173).
+            p.held_notice = false;
             // ...and may require single decisions to name what was read (ADR-0028 Amendment A).
             p.signed_detail_required = true;
             p.self_report = false;
@@ -741,6 +753,19 @@ pub fn policy_of(text: &str) -> Policy {
                         p.git_clone_off = true;
                         p.problems.push(line.chars().take(80).collect());
                     }
+                },
+                // ADR-0173: anything but `on` or `off` keeps it off (the event names files) and is a line not understood.
+                "workspace.held_notice" => match unquote(v) {
+                    "on" => p.held_notice = true,
+                    "off" => p.held_notice = false,
+                    _ => {
+                        p.held_notice = false;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                "workspace.held_after" => match agora_core::held::parse_threshold(unquote(v)) {
+                    Some(ms) => p.held_after_ms = ms,
+                    None => p.problems.push(line.chars().take(80).collect()),
                 },
                 "agents.registry" => match unquote(v) {
                     "on" => p.registry.off = false,

@@ -128,6 +128,7 @@ impl EventSink {
             ledger: std::sync::OnceLock::new(),
             shared: std::sync::OnceLock::new(),
             quota_routes: std::sync::OnceLock::new(),
+            held_notice: std::sync::OnceLock::new(),
             hooks_dir: std::sync::OnceLock::new(),
             usage: Mutex::new(crate::usage_merge::UsageMerge::default()),
             secrets: std::sync::OnceLock::new(),
@@ -294,6 +295,17 @@ impl EventSink {
     /// See [`Self::set_quota_routes`]; `None` while the machine does not share its plan limits.
     pub fn quota_routes(&self) -> Option<&Arc<crate::quota_routes::HubAgreement>> {
         self.quota_routes.get()
+    }
+
+    /// ADR-0173 (t-5974): the hub agreement a folder's held state waits for, set once by a node whose `workspace.held_notice` is on.
+    /// The hub link offers `workspace.held_notice.v1` only then, and records each Welcome's answer in it. A second call is ignored.
+    pub fn set_held_notice(&self, agreement: Arc<crate::quota_routes::HubAgreement>) {
+        let _ = self.held_notice.set(agreement);
+    }
+
+    /// See [`Self::set_held_notice`]; `None` while the machine's policy has the look off.
+    pub fn held_notice(&self) -> Option<&Arc<crate::quota_routes::HubAgreement>> {
+        self.held_notice.get()
     }
 
     pub fn set_shared(&self, shared: Arc<crate::shared_items::SharedItems>) {

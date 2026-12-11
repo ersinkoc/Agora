@@ -226,6 +226,8 @@ pub struct EventSink {
     shared: std::sync::OnceLock<Arc<crate::shared_items::SharedItems>>,
     /// ADR-0156 slice 1: whether the connected hub agreed on `usage.quota_routes.v1`; set only while `quota.share_to_projects` is on.
     quota_routes: std::sync::OnceLock<Arc<crate::quota_routes::HubAgreement>>,
+    /// ADR-0173 (t-5974): whether the connected hub agreed on `workspace.held_notice.v1`; set only while `workspace.held_notice` is on.
+    held_notice: std::sync::OnceLock<Arc<crate::quota_routes::HubAgreement>>,
     /// ADR-0118 step 4: the folder of the agents' hooks files, each removed when its agent ends.
     hooks_dir: std::sync::OnceLock<PathBuf>,
     /// Usage reports gathered before they are logged ([`crate::usage_merge`]). Never held with `log`.
@@ -805,6 +807,8 @@ pub struct Node {
     /// ADR-0062 item 4: brings back, a round at a time, the agents still waiting after the first round.
     resume_wait: Option<JoinHandle<()>>,
     git_watch: Option<JoinHandle<()>>,
+    /// ADR-0173 (t-5974): the held-work watch, only while `workspace.held_notice` is on.
+    held_watch: Option<JoinHandle<()>>,
     github_watch: Option<JoinHandle<()>>,
     github_webhook: Option<JoinHandle<()>>,
     /// ADR-0064: the workspace clean-up.

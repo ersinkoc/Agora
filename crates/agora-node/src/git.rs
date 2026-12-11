@@ -2005,6 +2005,109 @@ fn parse_status_v2(out: &str) -> (u32, String) {
     (changed, head)
 }
 
+/// ADR-0173 (t-5974): what one look at a shared folder finds: every path `git status --porcelain=v1 -z --untracked-files=all` lists
+/// (with the pathspec `.` and the submodule rule of [`status_until`], so it never names more than the changes count), relative to the
+/// folder, a rename by its new name; and how many commits the folder's upstream lacks (`rev-list --count @{upstream}..HEAD`; 0 when
+/// it has no upstream, which is not looked at).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeldLook {
+    pub paths: Vec<String>,
+    pub ahead: u32,
+}
+
+/// The most of `git status`'s list one held look reads; a longer list is no look at all, so the clocks stay as they were.
+const MAX_HELD_READ: u64 = 16 * 1024 * 1024;
+
+/// [`HeldLook`] of `worktree`, through the hardened runner, git stopped at `until`. `prefix` is the folder's place in its checkout
+/// (`rev-parse --show-prefix`, which `git status` puts before every path): asked when `None`, and handed back to be kept. `Ok(None)`:
+/// the time or the read cap ran out, nothing to go on.
+pub fn held_look_until(
+    worktree: &Path,
+    prefix: Option<&str>,
+    until: std::time::Instant,
+) -> Result<Option<(HeldLook, String)>, GitError> {
+    with_work_tree_links(worktree, || held_look_unchecked(worktree, prefix, until))
+}
+
+fn held_look_unchecked(
+    worktree: &Path,
+    prefix: Option<&str>,
+    until: std::time::Instant,
+) -> Result<Option<(HeldLook, String)>, GitError> {
+    let pinned = pin(worktree);
+    let filters = Filters::of(worktree, &pinned);
+    let command = || hardened_with(worktree, &filters, pinned.clone());
+    let prefix = match prefix {
+        Some(p) => p.to_string(),
+        None => match run_until(command(), &["rev-parse", "--show-prefix"], Some(until))? {
+            Some(p) => p.trim_end_matches(['\n', '\r']).to_string(),
+            None => return Ok(None),
+        },
+    };
+    let args = [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        SUBMODULE_COMMITS_ONLY,
+        "--",
+        ".",
+    ];
+    let mut status = command();
+    let mut child = status.args(args).spawn_piped()?;
+    let (listed, timed_out) = read_capped(&mut child, MAX_HELD_READ, Some(until));
+    let cut = timed_out || listed.len() as u64 >= MAX_HELD_READ;
+    if cut {
+        let _ = child.kill();
+    }
+    let done = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
+    status.verify()?;
+    if cut {
+        return Ok(None);
+    }
+    if !done.success() {
+        return Err(GitError::Command {
+            args: args.join(" "),
+            stderr: String::new(),
+        });
+    }
+    let paths = parse_status_v1_z(&listed, &prefix);
+    let ahead = match run_until(
+        command(),
+        &["rev-list", "--count", "@{upstream}..HEAD"],
+        Some(until),
+    ) {
+        Ok(Some(n)) => n.trim().parse().unwrap_or(0),
+        Ok(None) => return Ok(None),
+        // No upstream, or no commit yet: nothing is ahead of anything.
+        Err(GitError::Command { .. }) => 0,
+        Err(e) => return Err(e),
+    };
+    Ok(Some((HeldLook { paths, ahead }, prefix)))
+}
+
+/// `git status --porcelain=v1 -z` read back: one path per record (`XY path`), relative to the folder (its `prefix` taken off); a
+/// rename or copy (`R` or `C` in either column) is followed by its old name, which is skipped.
+fn parse_status_v1_z(out: &[u8], prefix: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut fields = out.split(|&b| b == 0);
+    while let Some(record) = fields.next() {
+        if record.len() < 4 {
+            continue;
+        }
+        let (xy, path) = (&record[..2], &record[3..]);
+        if xy.iter().any(|c| matches!(c, b'R' | b'C')) {
+            let _ = fields.next();
+        }
+        let path = String::from_utf8_lossy(path);
+        let path = path.strip_prefix(prefix).unwrap_or(&path);
+        if !path.is_empty() {
+            paths.push(path.to_string());
+        }
+    }
+    paths
+}
+
 /// git's empty tree, what a branch with no commit yet is compared with (#941): every file is new. Its id depends on the repository's
 /// hash; a git too old to answer `--show-object-format` knows only SHA-1.
 fn empty_tree(dir: &Path) -> &'static str {
@@ -3396,6 +3499,46 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         assert!(timed_out, "the diff was not cut ({took:?})");
         assert!(cut, "the names were not cut ({took:?})");
         assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    /// ADR-0173 (t-5974): a held look lists every changed path relative to the folder (an untracked file in a new folder, a rename by
+    /// its new name, nothing outside the folder) and counts the commits its upstream lacks; with no upstream that is 0.
+    #[test]
+    fn a_held_look_lists_the_folders_changed_paths_and_counts_the_commits_ahead() {
+        use std::time::{Duration, Instant};
+        let r = Repo::new(None);
+        let spare = || Instant::now() + Duration::from_secs(120);
+        let (look, prefix) = held_look_until(&r.dir, None, spare())
+            .expect("look")
+            .expect("in time");
+        assert_eq!((look, prefix.as_str()), (HeldLook::default(), ""));
+        fs::create_dir_all(r.dir.join("sub/new")).expect("mkdir");
+        fs::write(r.dir.join("sub/b.txt"), "b\n").expect("write");
+        r.git(&["add", "sub/b.txt"]);
+        r.commit("b");
+        r.git(&["remote", "add", "origin", "https://example.invalid/r.git"]);
+        r.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        r.git(&["config", "branch.main.remote", "origin"]);
+        r.git(&["config", "branch.main.merge", "refs/heads/main"]);
+        fs::write(r.dir.join("c.txt"), "c\n").expect("write");
+        r.git(&["add", "c.txt"]);
+        r.commit("c");
+        r.git(&["mv", "sub/b.txt", "sub/b2.txt"]);
+        fs::write(r.dir.join("sub/new/x.txt"), "x\n").expect("write");
+        fs::write(r.dir.join("a.txt"), "changed\n").expect("write");
+        let sub = r.dir.join("sub");
+        let (look, prefix) = held_look_until(&sub, None, spare())
+            .expect("look")
+            .expect("in time");
+        assert_eq!(prefix, "sub/");
+        let mut paths = look.paths.clone();
+        paths.sort();
+        assert_eq!(paths, ["b2.txt", "new/x.txt"]);
+        assert_eq!(look.ahead, 1);
+        let (again, _) = held_look_until(&sub, Some(&prefix), spare())
+            .expect("look")
+            .expect("in time");
+        assert_eq!(again, look);
     }
 
     /// t-5165: the counts stop git at their time bound and answer none, never a count git had not finished. A tracked file grown to

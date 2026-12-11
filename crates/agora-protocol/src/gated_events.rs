@@ -36,6 +36,8 @@ pub const GATED: &[(u32, &str)] = &[
     (126, handshake::QUOTA_ROUTES_V1),
     // ADR-0041 Amendment C (t-3922): `NodeTyping`.
     (129, handshake::NODE_TYPING_V1),
+    // ADR-0173 (t-5974): `WorkspaceHeldChanged`; it names files of a folder, so a hub that did not agree never gets them.
+    (133, handshake::WORKSPACE_HELD_NOTICE_V1),
 ];
 
 /// `Event.body`'s `AgentStarted` arm, whose items not given go only on a link that agreed on [`handshake::SHARE_ITEMS_NOT_GIVEN`].
@@ -190,6 +192,15 @@ mod tests {
                 }),
                 handshake::NODE_TYPING_V1,
             ),
+            (
+                Body::WorkspaceHeldChanged(v1::WorkspaceHeldChanged {
+                    workspace_id: "directory:/w".into(),
+                    held_paths: 1,
+                    first_paths: vec!["a.rs".into()],
+                    ..Default::default()
+                }),
+                handshake::WORKSPACE_HELD_NOTICE_V1,
+            ),
         ];
         assert_eq!(arms.len(), GATED.len());
         for (body, cap) in arms {
@@ -222,6 +233,15 @@ mod tests {
                 }),
                 handshake::NODE_TYPING_V1,
             ),
+            (
+                Body::WorkspaceHeldChanged(v1::WorkspaceHeldChanged {
+                    workspace_id: "directory:/w".into(),
+                    held_paths: 1,
+                    first_paths: vec!["a.rs".into()],
+                    ..Default::default()
+                }),
+                handshake::WORKSPACE_HELD_NOTICE_V1,
+            ),
         ] {
             let full = event(Some(body)).encode_to_vec();
             let other = [
@@ -229,6 +249,7 @@ mod tests {
                 handshake::MESH_UNREAD_V1,
                 handshake::QUOTA_ROUTES_V1,
                 handshake::NODE_TYPING_V1,
+                handshake::WORKSPACE_HELD_NOTICE_V1,
             ]
             .into_iter()
             .filter(|c| *c != cap)

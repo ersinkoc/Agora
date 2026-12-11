@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The held-work look is silent on a shared project with 20 or more live leases** (t-5974 step 2a, ADR-0173, 2026-12-11). The node
+  asks the hub's board for a shared project's leases the way `workspace_status` does, and that view lists at most 20
+  (`agora_mesh::awareness::MAX_LEASES`) and cuts a path to 512 bytes. With 20 listed, or one that may be cut, the node cannot prove a
+  path is unleased, so it skips the look and changes no clock. Fix: a board answer that names every lease covering a list of paths.
 - **The Clipboard tab's Remove takes a shared item off this device's list only** (t-6188 step 4, Q4): the hub keeps it until it
   expires (15 minutes) or the person clears the shared clipboard, because ADR-0164's protocol has no per-item delete. Removing it for
   every device needs a new clipboard command (schema: the maintainer's OK). After a reload, a copy this window sent is listed back

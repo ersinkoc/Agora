@@ -978,6 +978,12 @@ impl Node {
         if quota_groups.is_some() {
             events.set_quota_routes(Arc::clone(&quota_routes_hub));
         }
+        // ADR-0173 (t-5974): whether the connected hub agreed on `workspace.held_notice.v1`. The hub link offers it and records the
+        // answer only while the machine's `workspace.held_notice` is on; elsewhere nothing is looked at.
+        let held_hub = Arc::new(crate::quota_routes::HubAgreement::default());
+        if policy.held_notice {
+            events.set_held_notice(Arc::clone(&held_hub));
+        }
         let ctx = ctx.shared();
         // ADR-0155 slice 2 (t-2128): a leader's `task_give` is carried out through this control context, under `team.leader_give`.
         // ADR-0169 (t-6003 S3b-3b): a flow's give on this node's own board goes through it too, under `flow` and the same rates.
@@ -1732,6 +1738,25 @@ impl Node {
                 .name("agora-git".into())
                 .spawn(move || watch_git(&sup, &ev, &mesh, &stop, &git_wake, post_commit))?
         };
+        let held_watch = if policy.held_notice {
+            let (sup, ev, stop, mesh, hub) = (
+                Arc::clone(&supervisor),
+                Arc::clone(&events),
+                Arc::clone(&stop),
+                Arc::clone(&mesh),
+                Arc::clone(&held_hub),
+            );
+            let (node, threshold_ms) = (cfg.node_id.clone(), policy.held_after_ms);
+            Some(
+                std::thread::Builder::new()
+                    .name("agora-held".into())
+                    .spawn(move || {
+                        watch_held(&sup, &ev, &mesh, &stop, &node, threshold_ms, &hub)
+                    })?,
+            )
+        } else {
+            None
+        };
         // ADR-0061: what this machine trusts, said at start and whenever it changes (the owner's CLI, an endorsement, a revocation, an
         // expiry), so a window can tell whether this machine trusts its device. The file is small and read every 2 s off every hot path.
         // t-3740: the policy file's `signed_commands` line is followed the same way (`agora node typing ask|free`), one log line a change.
@@ -1890,6 +1915,7 @@ impl Node {
             ticker: Some(ticker),
             resume_wait,
             git_watch: Some(git_watch),
+            held_watch,
             github_watch,
             github_webhook,
             workspace_clean: Some(workspace_clean),

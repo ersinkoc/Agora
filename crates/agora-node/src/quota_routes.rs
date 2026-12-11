@@ -102,6 +102,7 @@ pub fn resolve(
 /// Whether the hub this node is connected to now agreed on `usage.quota_routes.v1` in its Welcome (agent-113's review of step 1: a row
 /// goes out only to such a hub; a hub without it would refuse the event and stall the link). `0`: no agreeing hub now; otherwise a
 /// number that changes at each agreeing Welcome, so the node tells a newly agreeing hub its last rows once ([`RouteGate::again`]).
+/// ADR-0173 (t-5974) keeps a second one for `workspace.held_notice.v1` (`crate::held_watch`).
 #[derive(Debug, Default)]
 pub struct HubAgreement {
     next: AtomicU64,

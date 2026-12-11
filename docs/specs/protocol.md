@@ -3991,12 +3991,31 @@ is the writer's own request. The TOML format of a flow is `docs/specs/flows.md`.
 
 ### Work a shared folder holds too long (ADR-0173, t-5974)
 
-Capability `workspace.held_notice.v1` (schema step; a node offers it from the node step under its policy `workspace.held_notice`, and
-the hub agrees from its step). A *shared folder* is a selected folder (ADR-0052, not a worktree the node made) in which the node runs two
+Capability `workspace.held_notice.v1` (schema step; a node offers it from the node step 2a while its policy's `workspace.held_notice`
+is `on`, the default, and the hub agrees from its step). `Event` 133 is gated (`gated_events::GATED`): a hub that did not agree gets it
+without its body. A *shared folder* is a selected folder (ADR-0052, not a worktree the node made) in which the node runs two
 or more agents now, or ran two or more in the last 2 hours. Every 5 minutes the node looks at each one (`git status --porcelain=v1 -z
 --untracked-files=all` and `git rev-list --count @{upstream}..HEAD`, through its bounded git runner) and keeps, on its own clock and in
 memory only, when each changed path no live lease of the project covers was first seen so, and when the folder was first seen ahead of
 its upstream. A path or a run of commits is *held* once that passes the threshold (`workspace.held_after`, 2 h by default, 30 min to 24 h).
+
+**The node step (2a, `crates/agora-node/src/held_watch.rs`, the pure clocks in `agora_core::held`).** The policy words:
+`workspace.held_notice = on | off` (any other value, and an unreadable policy file, are `off`, a line not understood) and
+`workspace.held_after = <n>m | <n>h` (from `30m` to `24h`; any other value keeps 2 h and is a line not understood). With it off the node
+looks at nothing and offers nothing. Every 15 s the node notes which selected folders are shared; each one is looked at every 5 minutes
+on a thread of its own. Git's paths (relative to its checkout's root) are made relative to the folder by its `rev-parse --show-prefix`,
+which a lease path is too, and a rename counts by its new name; `rev-list` failing (no upstream, no commit) counts 0. The leases of each
+of the folder's projects are asked the way an agent of that project on this node routes its own `workspace_status`: this node's broker
+for a project that lives on this machine only, the hub's board for a shared one; both sides are folded as leases compare. A look that
+cannot be told changes no clock: git out of time (10 s) or failing, no agent of the project running on this node, the hub not asked,
+or a shared project's view listing 20 leases (all it ever lists) or a path it may have cut (512 bytes). The event is recorded only
+while the connected hub agreed; a newly agreeing hub hears each holding folder's state at once, a holding folder is said again each
+time the older of its clocks crosses another threshold (so a hub can drop what was not said again within two thresholds), and a folder
+no longer shared says once that it holds nothing. For a project on this machine only the node delivers the notice into its own broker
+as the hub's would arrive (origin `hub`, from `workspace`, kind `message`), to the project's bound leader when it runs on this node,
+else to every agent running in that folder; its body is JSON data, `{"workspace": "held", folder, held_paths, first_paths,
+oldest_held_ms, ahead_commits, ahead_since_ms, threshold_ms, agents_working_here}`, each listed path's control characters escaped
+(`\u{1b}`).
 
 - **`WorkspaceHeldChanged`** (`Event` 133), recorded by the node on a link that agreed on the capability, when a folder's held state
   changes (it starts holding, the held path count changes, the oldest age crosses another threshold, the ahead count changes, or it stops

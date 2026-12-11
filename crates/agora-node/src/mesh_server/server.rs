@@ -2544,6 +2544,51 @@ impl MeshServer {
             .set_files_changed(&worktree.to_string_lossy(), n);
     }
 
+    /// ADR-0173 (t-5974): the live lease paths of `project`, asked as `agent` (an agent of this node in it) the way that agent's own
+    /// `workspace_status` is routed: from this node's broker for a project that lives on this machine only (`false`), from the hub's
+    /// board for a shared one (`true`). `None` when that cannot be told: the hub could not be asked, or its view lists as many leases
+    /// as it ever lists ([`agora_mesh::awareness::MAX_LEASES`]) or one it may have cut, so a path it left out may be leased. Waits for
+    /// the hub at most [`BOARD_WAIT`]; never called on the supervision thread.
+    pub fn held_leases(
+        &self,
+        agent: &AgentId,
+        project: &str,
+        now_ms: u64,
+    ) -> Option<(Vec<String>, bool)> {
+        match self.board_call(agent, project, "workspace_status", &json!({})) {
+            BoardRoute::Local => {
+                let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+                let paths = m
+                    .live_leases(project, now_ms)
+                    .into_iter()
+                    .map(|(path, _, _)| path)
+                    .collect();
+                Some((paths, false))
+            }
+            BoardRoute::Shared(v) => {
+                if v.get("isError").and_then(Value::as_bool) == Some(true) {
+                    return None;
+                }
+                let v = agora_mesh::mcp::tool_result_value(&v)?;
+                let leases = v.get("leases")?.as_array()?;
+                if leases.len() >= agora_mesh::awareness::MAX_LEASES {
+                    return None;
+                }
+                let mut paths = Vec::with_capacity(leases.len());
+                for l in leases {
+                    let path = l.get("path")?.as_str()?;
+                    // The hub's view cuts a path to 512 bytes (on a character boundary): one that long may be cut.
+                    if path.len() > HUB_LEASE_PATH_BYTES - 4 {
+                        return None;
+                    }
+                    paths.push(path.to_string());
+                }
+                Some((paths, true))
+            }
+            BoardRoute::Unavailable => None,
+        }
+    }
+
     /// Audit events produced by mesh activity since the last call.
     pub fn take_events(&self) -> Vec<Body> {
         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
@@ -2760,3 +2805,6 @@ thread_local! {
     /// A test makes the flush stop (panic) between its two writes, as a crash there would.
     pub(super) static CRASH_BETWEEN_MARK_AND_INBOX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+/// ADR-0173 (t-5974): the hub's `workspace_status` cuts each lease path to this many bytes.
+const HUB_LEASE_PATH_BYTES: usize = 512;

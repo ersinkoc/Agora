@@ -1,0 +1,547 @@
+//! ADR-0173 (t-5974): work a shared folder holds too long. Plain data, no I/O: the node feeds what it looked at
+//! (`git status` and `git rev-list --count @{upstream}..HEAD` of one folder, the project's live leases) with its own clock, and reads
+//! back what is held and whether an event is due; the hub and the node tell the project's leader with [`NoticeTracker`].
+//!
+//! - **The clocks** ([`FolderClocks`]): a changed path no lease covers starts its clock when first seen so, and starts over once it is
+//!   committed, reverted or covered (it is no longer seen so); editing it again does not reset it. The folder's ahead clock starts when
+//!   it is first seen ahead of its upstream and starts over once it is not. Kept in memory only: a node restart starts them again.
+//! - **Held:** a clock past the threshold. At most [`MAX_PATHS`] paths are kept; more are counted from when the cap was first reached.
+//! - **The event** ([`FolderClocks::due`]): when what is held changes (it starts holding, the held count changes, the oldest age
+//!   crosses another multiple of the threshold, the ahead count changes, or it stops holding), at most one per [`EVENT_EVERY_MS`].
+//!   A folder that still holds is said again each threshold (the older of its two clocks crosses another multiple), and one no longer
+//!   looked at says once that it holds nothing ([`FolderClocks::end`]), so the hub can drop what was not said again in two thresholds.
+//! - **Shared folders** ([`SharedFolders`]): a folder two or more agents run in now, or ran in at some time in the last 2 hours.
+
+use std::collections::BTreeMap;
+
+/// Paths kept per folder; more are counted, not listed.
+pub const MAX_PATHS: usize = 2000;
+/// Paths an event and a notice list, the first in byte order.
+pub const FIRST_PATHS: usize = 10;
+/// A listed path is cut to this many bytes (on a character boundary).
+pub const PATH_BYTES: usize = 200;
+/// At most one event a folder this often.
+pub const EVENT_EVERY_MS: u64 = 5 * 60 * 1000;
+/// A folder stays shared this long after two or more agents last ran in it.
+pub const SHARED_FOR_MS: u64 = 2 * 60 * 60 * 1000;
+/// The threshold when the node's policy names none (`workspace.held_after`), and its bounds.
+pub const DEFAULT_THRESHOLD_MS: u64 = 2 * 60 * 60 * 1000;
+pub const MIN_THRESHOLD_MS: u64 = 30 * 60 * 1000;
+pub const MAX_THRESHOLD_MS: u64 = 24 * 60 * 60 * 1000;
+/// A notice sooner than the threshold when the held path count grew by this many since the last one.
+pub const NOTICE_SOONER_PATHS: u32 = 10;
+
+/// What a folder holds past the threshold. All zero: nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Held {
+    pub held_paths: u32,
+    /// The first [`FIRST_PATHS`] held paths in byte order, each cut to [`PATH_BYTES`].
+    pub first_paths: Vec<String>,
+    /// When the oldest held path was first seen changed and unleased (the clock's time); 0 when none is held.
+    pub oldest_held_ms: u64,
+    pub ahead_commits: u32,
+    /// When the folder was first seen ahead; 0 when it does not hold commits.
+    pub ahead_since_ms: u64,
+}
+
+impl Held {
+    pub fn is_empty(&self) -> bool {
+        self.held_paths == 0 && self.ahead_commits == 0
+    }
+}
+
+/// One folder's clocks.
+#[derive(Debug, Clone, Default)]
+pub struct FolderClocks {
+    /// Each changed, unleased path kept, with when it was first seen so.
+    seen: BTreeMap<String, u64>,
+    /// Changed, unleased paths past [`MAX_PATHS`] at the last look, and when the cap was first reached.
+    over: u32,
+    over_since: u64,
+    ahead: u32,
+    ahead_since: Option<u64>,
+    /// What the last event said, how many thresholds old its oldest was, and when it was recorded.
+    reported: Option<(Held, u64)>,
+    reported_at: Option<u64>,
+}
+
+impl FolderClocks {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// One look at the folder at `now_ms`: `changed` are the paths `git status` lists, `covered` says whether a live lease of the
+    /// project covers a path, `ahead` is the count of commits its upstream lacks (0 when none, or when it has no upstream).
+    pub fn look<'a>(
+        &mut self,
+        now_ms: u64,
+        changed: impl IntoIterator<Item = &'a str>,
+        covered: impl Fn(&str) -> bool,
+        ahead: u32,
+    ) {
+        let mut now: Vec<&str> = changed.into_iter().filter(|p| !covered(p)).collect();
+        now.sort_unstable();
+        now.dedup();
+        // Gone from the list (committed, reverted, covered): its clock starts over.
+        self.seen
+            .retain(|p, _| now.binary_search(&p.as_str()).is_ok());
+        let mut over = 0u32;
+        for p in now {
+            if self.seen.contains_key(p) {
+                continue;
+            }
+            if self.seen.len() < MAX_PATHS {
+                self.seen.insert(p.to_string(), now_ms);
+            } else {
+                over = over.saturating_add(1);
+            }
+        }
+        if over == 0 {
+            self.over_since = 0;
+        } else if self.over == 0 {
+            self.over_since = now_ms;
+        }
+        self.over = over;
+        self.ahead = ahead;
+        if ahead == 0 {
+            self.ahead_since = None;
+        } else if self.ahead_since.is_none() {
+            self.ahead_since = Some(now_ms);
+        }
+    }
+
+    /// What the folder holds at `now_ms` past `threshold_ms`.
+    pub fn held(&self, now_ms: u64, threshold_ms: u64) -> Held {
+        let past = |since: u64| now_ms.saturating_sub(since) >= threshold_ms;
+        let mut held_paths = 0u32;
+        let mut first_paths = Vec::new();
+        let mut oldest = u64::MAX;
+        // `seen` is in byte order, so the first listed are the first held.
+        for (p, since) in &self.seen {
+            if past(*since) {
+                held_paths = held_paths.saturating_add(1);
+                oldest = oldest.min(*since);
+                if first_paths.len() < FIRST_PATHS {
+                    first_paths.push(listed(p));
+                }
+            }
+        }
+        if self.over > 0 && past(self.over_since) {
+            held_paths = held_paths.saturating_add(self.over);
+            oldest = oldest.min(self.over_since);
+        }
+        let (ahead_commits, ahead_since_ms) = match self.ahead_since {
+            Some(since) if past(since) => (self.ahead, since),
+            _ => (0, 0),
+        };
+        Held {
+            held_paths,
+            first_paths,
+            oldest_held_ms: if held_paths == 0 { 0 } else { oldest },
+            ahead_commits,
+            ahead_since_ms,
+        }
+    }
+
+    /// The event due at `now_ms`, if what is held changed since the last one (see the module) and the last was at least
+    /// [`EVENT_EVERY_MS`] ago. Taking it records it as said.
+    pub fn due(&mut self, now_ms: u64, threshold_ms: u64) -> Option<Held> {
+        let held = self.held(now_ms, threshold_ms);
+        let steps = age_steps(now_ms, &held, threshold_ms);
+        let changed = match &self.reported {
+            None => !held.is_empty(),
+            Some((last, last_steps)) => {
+                held.is_empty() != last.is_empty()
+                    || held.held_paths != last.held_paths
+                    || held.ahead_commits != last.ahead_commits
+                    || (!held.is_empty() && steps != *last_steps)
+            }
+        };
+        if !changed {
+            return None;
+        }
+        if self
+            .reported_at
+            .is_some_and(|at| now_ms.saturating_sub(at) < EVENT_EVERY_MS)
+        {
+            return None;
+        }
+        self.reported_at = Some(now_ms);
+        self.reported = Some((held.clone(), steps));
+        Some(held)
+    }
+
+    /// The folder is no longer looked at (it stopped being shared, or its agents are gone): the all-zero event once, when the last
+    /// one said it held something, so what the hub keeps does not say it holds for ever. Not held to [`EVENT_EVERY_MS`].
+    pub fn end(&mut self) -> Option<Held> {
+        let held = self
+            .reported
+            .as_ref()
+            .is_some_and(|(last, _)| !last.is_empty());
+        self.reported = None;
+        self.reported_at = None;
+        held.then(Held::default)
+    }
+
+    /// A new link to a hub that agreed: nothing was said to it yet, so the next [`Self::due`] says the current state (when it holds
+    /// something), at once.
+    pub fn forget_reported(&mut self) {
+        self.reported = None;
+        self.reported_at = None;
+    }
+}
+
+/// Whether a live lease covers a path: both folded as leases compare ([`crate::lease::fold_path`]), a folder covering what is below
+/// it ([`crate::lease::paths_overlap`]). Lease paths and the changed paths are both relative to the folder.
+#[derive(Debug, Clone, Default)]
+pub struct LeaseCover {
+    folded: Vec<String>,
+}
+
+impl LeaseCover {
+    pub fn new<'a>(leases: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            folded: leases
+                .into_iter()
+                .map(|l| crate::lease::fold_path(l).trim_matches('/').to_string())
+                .filter(|l| !l.is_empty())
+                .collect(),
+        }
+    }
+
+    pub fn covers(&self, path: &str) -> bool {
+        if self.folded.is_empty() {
+            return false;
+        }
+        let path = crate::lease::fold_path(path);
+        self.folded
+            .iter()
+            .any(|l| crate::lease::paths_overlap(l, &path))
+    }
+}
+
+/// `workspace.held_after` (ADR-0173 decision 4): `<n>m` or `<n>h`, from [`MIN_THRESHOLD_MS`] to [`MAX_THRESHOLD_MS`]; `None` for any
+/// other value.
+pub fn parse_threshold(v: &str) -> Option<u64> {
+    let v = v.trim();
+    let (n, unit) = if let Some(n) = v.strip_suffix('h') {
+        (n, 60 * 60 * 1000)
+    } else {
+        (v.strip_suffix('m')?, 60 * 1000)
+    };
+    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let ms = n.parse::<u64>().ok()?.checked_mul(unit)?;
+    (MIN_THRESHOLD_MS..=MAX_THRESHOLD_MS)
+        .contains(&ms)
+        .then_some(ms)
+}
+
+/// How many thresholds old the older of `held`'s clocks is (0 when it holds nothing): a folder that still holds is said again each
+/// time this grows, so what the hub keeps is never older than a threshold and five minutes while the folder holds.
+fn age_steps(now_ms: u64, held: &Held, threshold_ms: u64) -> u64 {
+    let since = [
+        (held.held_paths > 0).then_some(held.oldest_held_ms),
+        (held.ahead_commits > 0).then_some(held.ahead_since_ms),
+    ]
+    .into_iter()
+    .flatten()
+    .min();
+    match since {
+        Some(since) if threshold_ms > 0 => now_ms.saturating_sub(since) / threshold_ms,
+        _ => 0,
+    }
+}
+
+/// A path as an event and a notice list it: control characters escaped (`\u{1b}`), then cut to [`PATH_BYTES`].
+fn listed(path: &str) -> String {
+    let escaped: String = if path.chars().any(char::is_control) {
+        path.chars()
+            .map(|c| {
+                if c.is_control() {
+                    c.escape_unicode().to_string()
+                } else {
+                    c.to_string()
+                }
+            })
+            .collect()
+    } else {
+        path.to_string()
+    };
+    cut(&escaped, PATH_BYTES).to_string()
+}
+
+/// `s` cut to at most `max` bytes, on a character boundary.
+fn cut(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// Which folders are shared: two or more agents run in one now, or did at some time in the last [`SHARED_FOR_MS`].
+#[derive(Debug, Clone, Default)]
+pub struct SharedFolders {
+    last_two: BTreeMap<String, u64>,
+}
+
+impl SharedFolders {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `agents` run in `folder` at `now_ms`; whether it is shared.
+    pub fn note(&mut self, now_ms: u64, folder: &str, agents: usize) -> bool {
+        if agents >= 2 {
+            self.last_two.insert(folder.to_string(), now_ms);
+            return true;
+        }
+        self.last_two
+            .get(folder)
+            .is_some_and(|at| now_ms.saturating_sub(*at) <= SHARED_FOR_MS)
+    }
+
+    /// Forgets folders that stopped being shared before `now_ms - SHARED_FOR_MS`.
+    pub fn forget_old(&mut self, now_ms: u64) {
+        self.last_two
+            .retain(|_, at| now_ms.saturating_sub(*at) <= SHARED_FOR_MS);
+    }
+}
+
+/// ADR-0173 decision 5: when the project's leader (or the folder's agents) is told what a folder holds. One notice when it starts
+/// holding, then at most one every threshold while it still holds, and one sooner only when the held path count grew by
+/// [`NOTICE_SOONER_PATHS`] or more, or the ahead count grew, since the last notice. Nothing when it stops holding.
+#[derive(Debug, Clone, Default)]
+pub struct NoticeTracker {
+    /// Per folder: when it was last told, and the counts it was told.
+    told: BTreeMap<String, (u64, u32, u32)>,
+}
+
+impl NoticeTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The folder's latest `held` at `now_ms`: whether to send a notice now.
+    pub fn notice(&mut self, now_ms: u64, folder: &str, held: &Held, threshold_ms: u64) -> bool {
+        if held.is_empty() {
+            self.told.remove(folder);
+            return false;
+        }
+        let send = match self.told.get(folder) {
+            None => true,
+            Some((at, paths, ahead)) => {
+                now_ms.saturating_sub(*at) >= threshold_ms
+                    || held.held_paths >= paths.saturating_add(NOTICE_SOONER_PATHS)
+                    || held.ahead_commits > *ahead
+            }
+        };
+        if send {
+            self.told.insert(
+                folder.to_string(),
+                (now_ms, held.held_paths, held.ahead_commits),
+            );
+        }
+        send
+    }
+
+    /// Forgets folders not in `kept` (gone, or no longer shared).
+    pub fn keep_only(&mut self, kept: &std::collections::BTreeSet<String>) {
+        self.told.retain(|f, _| kept.contains(f));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    const MIN: u64 = 60 * 1000;
+    const H: u64 = 60 * MIN;
+    const T: u64 = 2 * H;
+
+    fn none(_: &str) -> bool {
+        false
+    }
+
+    #[test]
+    fn a_path_is_held_once_its_clock_passes_the_threshold_and_starts_over_when_committed() {
+        let mut c = FolderClocks::new();
+        c.look(0, ["src/a.rs"], none, 0);
+        assert!(c.held(T - 1, T).is_empty());
+        // Edited again meanwhile: still the same clock.
+        c.look(H, ["src/a.rs", "src/b.rs"], none, 0);
+        let h = c.held(T, T);
+        assert_eq!((h.held_paths, h.oldest_held_ms), (1, 0));
+        assert_eq!(h.first_paths, ["src/a.rs"]);
+        // Committed (gone from the list), then changed again: a new clock.
+        c.look(T + MIN, ["src/b.rs"], none, 0);
+        c.look(T + 2 * MIN, ["src/a.rs", "src/b.rs"], none, 0);
+        let h = c.held(H + T, T);
+        assert_eq!(h.first_paths, ["src/b.rs"]);
+    }
+
+    #[test]
+    fn a_lease_that_comes_to_cover_a_path_starts_its_clock_over() {
+        let mut c = FolderClocks::new();
+        c.look(0, ["src/a.rs", "docs/x.md"], none, 0);
+        // A lease on `src` covers what is below it.
+        let src = |p: &str| crate::lease::paths_overlap("src", p);
+        c.look(MIN, ["src/a.rs", "docs/x.md"], src, 0);
+        c.look(2 * MIN, ["src/a.rs", "docs/x.md"], none, 0);
+        let h = c.held(T + MIN, T);
+        assert_eq!(h.first_paths, ["docs/x.md"]);
+    }
+
+    #[test]
+    fn commits_ahead_are_held_past_the_threshold_and_start_over_when_pushed() {
+        let mut c = FolderClocks::new();
+        c.look(0, [], none, 2);
+        c.look(H, [], none, 3);
+        let h = c.held(T, T);
+        assert_eq!((h.ahead_commits, h.ahead_since_ms), (3, 0));
+        c.look(T + MIN, [], none, 0);
+        c.look(T + 2 * MIN, [], none, 1);
+        assert!(c.held(T + 3 * MIN, T).is_empty());
+    }
+
+    #[test]
+    fn the_first_paths_are_sorted_cut_and_at_most_ten_and_more_than_the_cap_are_counted() {
+        let mut c = FolderClocks::new();
+        let long = format!("{}ğ", "x".repeat(PATH_BYTES - 1));
+        let mut paths: Vec<String> = (0..MAX_PATHS + 5).map(|i| format!("f{i:05}")).collect();
+        paths.push(long.clone());
+        c.look(0, paths.iter().map(String::as_str), none, 0);
+        let h = c.held(T, T);
+        assert_eq!(h.held_paths as usize, MAX_PATHS + 6);
+        assert_eq!(h.first_paths.len(), FIRST_PATHS);
+        assert_eq!(h.first_paths[0], "f00000");
+        let mut sorted = h.first_paths.clone();
+        sorted.sort();
+        assert_eq!(sorted, h.first_paths);
+        assert!(
+            cut(&long, PATH_BYTES).len() <= PATH_BYTES && cut(&long, PATH_BYTES).ends_with('x')
+        );
+    }
+
+    #[test]
+    fn an_event_is_due_on_a_change_at_most_every_five_minutes_and_once_it_stops_holding() {
+        let mut c = FolderClocks::new();
+        c.look(0, ["a"], none, 0);
+        // Nothing held yet: nothing to say.
+        assert_eq!(c.due(T - 1, T), None);
+        let first = c.due(T, T).expect("starts holding");
+        assert_eq!(first.held_paths, 1);
+        // Unchanged: nothing.
+        assert_eq!(c.due(T + 5 * MIN, T), None);
+        // A second path held: a change, but within 5 minutes of the last event it waits.
+        c.look(MIN, ["a", "b"], none, 0);
+        assert_eq!(c.due(T + 2 * MIN, T), None);
+        assert_eq!(c.due(T + 5 * MIN, T).expect("two held").held_paths, 2);
+        // The oldest crosses another threshold: said again.
+        assert_eq!(c.due(T + 6 * MIN, T), None);
+        assert!(c.due(2 * T, T).is_some());
+        // Everything committed: it stops holding, said once (all zero).
+        c.look(2 * T + MIN, [], none, 0);
+        assert_eq!(c.due(2 * T + 10 * MIN, T), Some(Held::default()));
+        assert_eq!(c.due(2 * T + 20 * MIN, T), None);
+    }
+
+    #[test]
+    fn a_folder_is_shared_while_two_agents_run_in_it_and_for_two_hours_after() {
+        let mut s = SharedFolders::new();
+        assert!(!s.note(0, "/w", 1));
+        assert!(s.note(MIN, "/w", 2));
+        assert!(s.note(MIN + SHARED_FOR_MS, "/w", 1));
+        assert!(!s.note(MIN + SHARED_FOR_MS + 1, "/w", 1));
+        s.forget_old(10 * H);
+        assert!(!s.note(10 * H, "/w", 0));
+    }
+
+    #[test]
+    fn the_leader_is_told_once_then_every_threshold_and_sooner_only_on_ten_more_paths_or_more_commits(
+    ) {
+        let mut n = NoticeTracker::new();
+        let held = |paths: u32, ahead: u32| Held {
+            held_paths: paths,
+            ahead_commits: ahead,
+            ..Held::default()
+        };
+        assert!(n.notice(0, "/w", &held(3, 0), T));
+        assert!(!n.notice(MIN, "/w", &held(12, 0), T));
+        assert!(n.notice(2 * MIN, "/w", &held(13, 0), T));
+        assert!(!n.notice(3 * MIN, "/w", &held(13, 0), T));
+        assert!(n.notice(4 * MIN, "/w", &held(13, 1), T));
+        assert!(n.notice(4 * MIN + T, "/w", &held(13, 1), T));
+        // Stops holding: nothing said, and the next hold is told again at once.
+        assert!(!n.notice(5 * MIN + T, "/w", &held(0, 0), T));
+        assert!(n.notice(6 * MIN + T, "/w", &held(1, 0), T));
+    }
+
+    #[test]
+    fn a_folder_that_only_holds_commits_is_said_again_each_threshold() {
+        let mut c = FolderClocks::new();
+        c.look(0, [], none, 1);
+        assert_eq!(c.due(T, T).expect("starts holding").ahead_commits, 1);
+        assert_eq!(c.due(2 * T - 1, T), None);
+        assert!(c.due(2 * T, T).is_some());
+    }
+
+    #[test]
+    fn a_folder_no_longer_looked_at_says_once_it_holds_nothing_and_a_new_hub_hears_the_state_again()
+    {
+        let mut c = FolderClocks::new();
+        // Never said it held: nothing to take back.
+        assert_eq!(c.end(), None);
+        c.look(0, ["a"], none, 0);
+        assert!(c.due(T, T).is_some());
+        assert_eq!(c.end(), Some(Held::default()));
+        assert_eq!(c.end(), None);
+        // A new agreement: the current state is said at once, within five minutes of the last event.
+        assert!(c.due(T + MIN, T).is_some());
+        c.forget_reported();
+        assert_eq!(c.due(T + 2 * MIN, T).expect("said again").held_paths, 1);
+    }
+
+    #[test]
+    fn a_listed_path_has_its_control_characters_escaped() {
+        let mut c = FolderClocks::new();
+        c.look(0, ["a\x1b[2Jb"], none, 0);
+        assert_eq!(c.held(T, T).first_paths, ["a\\u{1b}[2Jb"]);
+    }
+
+    #[test]
+    fn a_lease_covers_a_path_folded_as_leases_compare() {
+        let cover = LeaseCover::new(["Src/", "docs/Ä.md"]);
+        assert!(cover.covers("src/a.rs"));
+        assert!(cover.covers("SRC"));
+        assert!(cover.covers("docs/ä.md"));
+        assert!(!cover.covers("srcx/a.rs"));
+        assert!(!LeaseCover::new([]).covers("a"));
+    }
+
+    #[test]
+    fn the_threshold_is_minutes_or_hours_from_thirty_minutes_to_a_day() {
+        assert_eq!(parse_threshold("2h"), Some(T));
+        assert_eq!(parse_threshold(" 30m "), Some(30 * MIN));
+        assert_eq!(parse_threshold("24h"), Some(24 * H));
+        for bad in [
+            "29m",
+            "25h",
+            "2",
+            "h",
+            "-1h",
+            "1.5h",
+            "2H",
+            "",
+            "99999999999999999999h",
+        ] {
+            assert_eq!(parse_threshold(bad), None, "{bad}");
+        }
+    }
+}
