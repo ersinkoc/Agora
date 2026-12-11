@@ -8,6 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **One unreadable row sets a machine's whole board aside** (t-6186 step 1, agent-224, 2026-12-11). A node that cannot read one row of its
+  board's store (`Row::into_entry`, `validated_tasks`) quarantines the whole store and runs with no board of its own: every card, team
+  and flow is gone until a release that reads it. Seen with a flow's review task (`created_by` `flow`), fixed in t-6186 step 1. A
+  store read should drop or set aside only the bad row and say so.
+- **A machine's card names its creator on that machine's word alone** (t-6186 step 1, agent-224, 2026-12-11). A machine's own board's
+  row may carry `TaskFields.created_by` (a person's id, or `flow`), which the hub takes from the node unverified. When the window shows
+  a creator on a machine's card, it must say it as that machine's claim, never as a verified person.
 - **A flow on a machine's own board under-counts its tasks taken** (t-6003 S3b-3c-3, 2026-12-11, seen in `scripts/e2e-flow.mjs`). The
   window counts the cards in a run of the flow (`tasksTaken`), and a run ends at Accept, so after two tasks the flow line and the Flow
   page say "1 of 10 tasks taken". `FlowChanged` carries no tasks used yet; the count needs the board's own (S3d or a field).

@@ -3536,9 +3536,11 @@ when its hub sent it; an older hub's window shows no To do and offers no Reopen.
   the person. An agent must claim it again. A task that depends on it and is still open waits again; one already claimed keeps its
   claim. Reopening a subtask leaves its parent as it is: one fewer of its children is accepted.
 
-A node never sets either field: the hub takes neither from a node (`valid_agent_task_fields`), so a node-local row, join or
-transfer whose fields carry one is refused or arrives without its fields, as for `rank`. A machine's own board gets the stage
-and reopen in a later step.
+An agent never sets either field: its task tools carry no stage (`valid_agent_task_fields`). A machine's own board keeps the person
+edits made on it (t-6186): its row (`LocalTaskBoardRow.fields`) may carry a stage, a `rank`, `created_by` (a person's id, never an
+agent's `node/agent`; `flow` for a flow's review task) and the node's `waits`, and nothing archived (`valid_local_board_fields`, on
+the node reading its store and on the hub taking the row). A card that leaves a machine's own board for the shared one (a promotion
+or a join) leaves those four behind rather than being refused (`transferred_task_fields`); the shared board's keeper reads its own.
 
 ### Mark done and Send to review (ADR-0163 Amendment A)
 

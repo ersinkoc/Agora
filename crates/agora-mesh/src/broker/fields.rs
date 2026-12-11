@@ -91,15 +91,37 @@ pub(crate) struct AgentTaskDraft<'a> {
 
 /// Agent metadata received from a node. Creator and archive/rank remain the board writer's facts.
 pub fn valid_agent_task_fields(fields: &TaskFields) -> bool {
-    priority(fields.priority).is_ok()
-        && labels(&fields.labels).is_ok_and(|labels| labels == fields.labels)
-        && fields.created_by.is_empty()
-        && !fields.archived
-        && !fields.waits_on_archived
+    fields.created_by.is_empty()
         // ADR-0163: a person sets the stage on the shared board, and `waits` is the keeper's own reading.
         && fields.stage == 0
         && !fields.waits
         && fields.rank == 0
+        && valid_kept_task_fields(fields)
+}
+
+/// t-6186 (ADR-0163 Build order step 2): what a machine's own board keeps for a card, as its node reads its store and the hub takes the
+/// node's row. The agent rule, but the board's own person edits are there too: who created a card from the window (`created_by`, a
+/// person's id), its place (`rank`), its stage (the Backlog or To do), and the keeper's reading `waits`. Archive stays the shared
+/// board's: a machine's board keeps its done cards by retention.
+pub fn valid_local_board_fields(fields: &TaskFields) -> bool {
+    (fields.created_by.is_empty() || person_id(&fields.created_by))
+        && stage(fields.stage).is_ok()
+        && valid_kept_task_fields(fields)
+}
+
+/// A person's id as a board names its creator: bounded, visible, and never an agent's (`node/agent`).
+fn person_id(id: &str) -> bool {
+    id.len() <= 256
+        && !id.contains('/')
+        && !id.chars().any(|c| c.is_control() || text::is_hidden(c))
+}
+
+/// What both rules above share: the agent's own words (priority, labels, a give-back's reason and who gave it back), and nothing archived.
+fn valid_kept_task_fields(fields: &TaskFields) -> bool {
+    priority(fields.priority).is_ok()
+        && labels(&fields.labels).is_ok_and(|labels| labels == fields.labels)
+        && !fields.archived
+        && !fields.waits_on_archived
         && fields.release_reason.len() <= crate::mcp::TASK_RELEASE_REASON_BYTES
         && text::visible(&fields.release_reason) == fields.release_reason
         && fields.released_by.len() <= 256
@@ -127,9 +149,30 @@ pub fn redact_agent_task_fields(fields: &mut TaskFields, redact: impl Fn(&mut St
     }
 }
 
-/// A node can name only its own historical release actor. Restate that actor with the node prefix.
+/// A node can name only its own historical release actor. Restate that actor with the node prefix. A card that leaves a machine's own
+/// board for the shared one (a promotion, a join) leaves that board's person edits behind (t-6186): its stage, place, creator and
+/// `waits` are the machine board's, so they are dropped rather than the card refused, and the shared board's keeper reads its own.
 pub fn transferred_task_fields(fields: &TaskFields, source: &str) -> Option<TaskFields> {
-    if !valid_agent_task_fields(fields) {
+    if !valid_local_board_fields(fields) {
+        return None;
+    }
+    let mut fields = TaskFields {
+        created_by: String::new(),
+        rank: 0,
+        stage: 0,
+        waits: false,
+        ..fields.clone()
+    };
+    if !fields.released_by.is_empty() {
+        fields.released_by = format!("{source}/{}", fields.released_by);
+    }
+    Some(fields)
+}
+
+/// t-6186: a machine's own board's row as its node tells the hub (`LocalTaskBoardRow.fields`): the board's own fields, its person edits
+/// and `waits` kept, with the release actor restated as in [`transferred_task_fields`].
+pub fn local_board_row_fields(fields: &TaskFields, source: &str) -> Option<TaskFields> {
+    if !valid_local_board_fields(fields) {
         return None;
     }
     let mut fields = fields.clone();
@@ -1551,6 +1594,91 @@ mod tests {
             .take_events()
             .iter()
             .any(|e| matches!(e, Body::TaskChanged(c) if c.task_id == parent.as_str())));
+    }
+
+    /// t-6186: a machine's own board keeps its person edits (a person's creator, a place, the stage) and the keeper's `waits`; the
+    /// agent rule still refuses each of them, and a promotion to the shared board drops them rather than refusing the card.
+    #[test]
+    fn a_machines_board_keeps_its_person_edits_and_a_promotion_drops_them() {
+        let kept = TaskFields {
+            created_by: "owner".into(),
+            rank: 3,
+            stage: TaskStage::Todo as i32,
+            waits: true,
+            priority: TaskPriority::High as i32,
+            labels: vec!["docs".into()],
+            release_reason: "stuck".into(),
+            released_by: "a".into(),
+            ..Default::default()
+        };
+        assert!(valid_local_board_fields(&kept));
+        assert!(!valid_agent_task_fields(&kept));
+        for (name, bad) in [
+            (
+                "an agent as creator",
+                TaskFields {
+                    created_by: "node/a".into(),
+                    ..Default::default()
+                },
+            ),
+            (
+                "a hidden creator",
+                TaskFields {
+                    created_by: "own\u{200b}er".into(),
+                    ..Default::default()
+                },
+            ),
+            (
+                "an unknown stage",
+                TaskFields {
+                    stage: 9,
+                    ..Default::default()
+                },
+            ),
+            (
+                "archived",
+                TaskFields {
+                    archived: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "unbounded labels",
+                TaskFields {
+                    labels: vec![" docs".into()],
+                    ..Default::default()
+                },
+            ),
+        ] {
+            assert!(!valid_local_board_fields(&bad), "{name}");
+        }
+        let shown = local_board_row_fields(&kept, "laptop").unwrap();
+        assert_eq!(
+            shown,
+            TaskFields {
+                released_by: "laptop/a".into(),
+                ..kept.clone()
+            }
+        );
+        let promoted = transferred_task_fields(&kept, "laptop").unwrap();
+        assert_eq!(
+            promoted,
+            TaskFields {
+                priority: TaskPriority::High as i32,
+                labels: vec!["docs".into()],
+                release_reason: "stuck".into(),
+                released_by: "laptop/a".into(),
+                ..Default::default()
+            }
+        );
+        assert!(transferred_task_fields(
+            &TaskFields {
+                stage: 9,
+                ..Default::default()
+            },
+            "laptop"
+        )
+        .is_none());
     }
 
     /// ADR-0163: an agent's task tools carry priority and labels only. A `stage` it sends is not read, so what a machine's own board keeps

@@ -16,8 +16,8 @@ use std::sync::Arc;
 pub(crate) mod fields;
 pub mod team;
 pub use fields::{
-    backlog_order, redact_agent_task_fields, transferred_task_fields, valid_agent_task_fields,
-    MAX_SHARED_ACTIVE_TASKS,
+    backlog_order, local_board_row_fields, redact_agent_task_fields, transferred_task_fields,
+    valid_agent_task_fields, valid_local_board_fields, MAX_SHARED_ACTIVE_TASKS,
 };
 pub use team::{Holders, ProvenRun, TeamRefusal, MAX_TASK_HOLDERS};
 

@@ -255,7 +255,8 @@ impl Row {
             return Err(invalid());
         }
         let fields = TaskFields::decode(bytes.as_slice()).map_err(|_| invalid())?;
-        if !agora_mesh::broker::valid_agent_task_fields(&fields) {
+        // t-6186: the board's own person edits (stage, place, creator) are a machine board's to keep.
+        if !agora_mesh::broker::valid_local_board_fields(&fields) {
             return Err(invalid());
         }
         Ok(Some(fields))
@@ -280,7 +281,7 @@ impl Row {
                 .task_fields()
                 .ok()
                 .flatten()
-                .and_then(|fields| agora_mesh::broker::transferred_task_fields(&fields, writer)),
+                .and_then(|fields| agora_mesh::broker::local_board_row_fields(&fields, writer)),
             task_id: self.id.clone(),
             title,
             claimed_by_agent_id: self.owner.as_deref().map_or_else(String::new, qualify),
@@ -1701,6 +1702,37 @@ mod tests {
             .unwrap()
             .unwrap();
         (board, Mutex::new(mesh))
+    }
+
+    /// t-6186: a card a person's edit or a flow made on this board names its creator (`TaskFields.created_by`: the flow's review task is
+    /// created by `flow`). The store is read again after a restart with that row, and the hub is told who created it.
+    #[test]
+    fn a_flows_review_card_survives_a_restart_with_its_creator() {
+        let dir = fresh_dir("flow-review-restart");
+        let (mut board, mesh) = reopen(&dir);
+        let a = AgentId::new("a");
+        mesh.lock().unwrap().register(agent_in("a", "p"));
+        let review = board
+            .mutate(&mesh, "p", |m| {
+                let limits = m.limits();
+                let id = m
+                    .task_create(&a, "work", "", &[])
+                    .map_err(|e| e.to_error(&limits))?;
+                m.task_claim(&a, id.as_str())
+                    .map_err(|e| e.to_error(&limits))?;
+                m.task_complete(&a, id.as_str(), "done")
+                    .map_err(|e| e.to_error(&limits))?;
+                m.flow_create_review("p", id.as_str(), 0)
+            })
+            .unwrap();
+        drop(board);
+        // Read again from the store (`reopen` refuses a store it cannot read).
+        let (board, _mesh) = reopen(&dir);
+        let shown = board.committed_rows[review.as_str()].public("n").fields;
+        assert_eq!(
+            shown.map(|f| f.created_by).as_deref(),
+            Some(agora_mesh::broker::Mesh::FLOW_RELEASER)
+        );
     }
 
     /// ADR-0155 (agent-113's condition): with the team writer off, as long as the node does not offer `team.v1`, a Review board whose

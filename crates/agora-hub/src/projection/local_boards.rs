@@ -78,7 +78,8 @@ fn valid_row(row: &LocalTaskBoardRow, writer: &str) -> bool {
                 };
                 fields.released_by = agent.to_owned();
             }
-            agora_mesh::broker::valid_agent_task_fields(&fields)
+            // t-6186: a machine's own board keeps its person edits (stage, place, creator) and its `waits`.
+            agora_mesh::broker::valid_local_board_fields(&fields)
         })
         && row
             .anchor
@@ -312,6 +313,56 @@ mod tests {
         let board = &view.local_boards[&("a".into(), "p".into())];
         assert_eq!(board.revision, 1);
         assert_eq!(board.tasks["t-1"].title, "first");
+    }
+
+    /// t-6186: a machine's own board's row keeps its person edits (To do, a place, the person who made it) and `waits`; an agent named as
+    /// its creator or a stage no window knows still cannot replace it.
+    #[test]
+    fn a_machines_row_keeps_its_stage_and_creator_but_not_an_agent_as_creator() {
+        use agora_protocol::v1::{TaskFields, TaskStage};
+        let mut view = View::default();
+        view.checkouts
+            .insert("a".into(), ("a".into(), "p".into(), "/proj".into()));
+        let with = |revision, fields: TaskFields| {
+            let mut change = task(revision, "work");
+            if let Some(Task::Upsert(row)) = &mut change.task {
+                row.fields = Some(fields);
+            }
+            change
+        };
+        let staged = TaskFields {
+            created_by: "owner".into(),
+            rank: 2,
+            stage: TaskStage::Todo as i32,
+            waits: true,
+            ..Default::default()
+        };
+        send(&mut view, "a", with(1, staged.clone()));
+        send(
+            &mut view,
+            "a",
+            with(
+                2,
+                TaskFields {
+                    created_by: "a/agent".into(),
+                    ..Default::default()
+                },
+            ),
+        );
+        send(
+            &mut view,
+            "a",
+            with(
+                2,
+                TaskFields {
+                    stage: 7,
+                    ..Default::default()
+                },
+            ),
+        );
+        let board = &view.local_boards[&("a".into(), "p".into())];
+        assert_eq!(board.revision, 1);
+        assert_eq!(board.tasks["t-1"].fields.as_ref(), Some(&staged));
     }
 
     #[test]
