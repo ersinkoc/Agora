@@ -62,3 +62,17 @@
 .flow-task { display: grid; gap: 0.25rem; padding: 0.4375rem 0; border-top: 1px solid var(--border); min-width: 0; }
 .flow-task:first-child, .flow-row:first-child { border-top: 0; }
 .flow-row { display: grid; grid-template-columns: 1.125rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; padding: 0.375rem 0; border-top: 1px solid var(--border); }
+
+/* Set up a flow. */
+.flow-setup__cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+@media (max-width: 52rem) { .flow-setup__cols { grid-template-columns: minmax(0, 1fr); } }
+.flow-setup__text { width: 100%; min-height: 18rem; resize: vertical; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); color: var(--text); padding: 0.5rem; font-family: var(--font-mono); font-size: var(--text-caption); line-height: 1.5; }
+.flow-setup__foot { position: sticky; bottom: -1.25rem; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.5rem; margin: 0 -1.25rem -1.25rem; padding: 0.75rem 1.25rem 1.25rem; border-top: 1px solid var(--border); background: var(--surface-raised); }
+.flow-replace { display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.5rem 0.625rem; border-radius: var(--radius-s); background: var(--tint-needs); font-size: var(--text-caption); }
+.flow-setup__note { flex: 1 1 18rem; display: flex; align-items: center; gap: 0.375rem; min-width: 0; font-size: var(--text-caption); color: var(--text-muted); }
+.flow-setup__reason { flex: 0 1 auto; font-size: var(--text-caption); font-weight: 500; text-align: end; }
+@media (max-width: 40rem) { .flow-setup__reason { flex-basis: 100%; } }
+.flow-part { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 0.25rem 0.625rem; align-items: center; }
+.flow-part__who { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; min-width: 0; font-size: var(--text-caption); color: var(--text-muted); }
+.flow-limits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
+@media (max-width: 30rem) { .flow-limits { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

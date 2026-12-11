@@ -12,6 +12,7 @@ import type { BoardModel, BoardTaskModel } from '../net/view';
 import { slotWord, type FlowBinding } from './flow';
 import { FlowRunLine, FlowStatePill, StopFlowButton, flowEndLine, tasksTaken } from './FlowBoard';
 import { FlowSteps } from './FlowSteps';
+import { SetupFlowButton } from './SetupFlow';
 import { useProjectFlow, type MachineFlowChoice, type ProjectFlow } from './flowSource';
 import './flows.css';
 
@@ -47,7 +48,8 @@ export function FlowPage({ board }: { board: BoardModel }) {
   const owner = source.owner(board.projectId);
   if (!flow || flow.state === 'replaced') {
     return <div className="grid gap-3" data-flow-page="none">
-      <EmptyState icon="flow" title={t('flow-none-title')} line={<>{t('flow-none-line')}<br /><span className="text-caption">{t(owner ? 'flow-none-owner' : 'flow-none-member')}</span></>} />
+      <EmptyState icon="flow" title={t('flow-none-title')} line={<>{t('flow-none-line')}<br /><span className="text-caption">{t(owner ? 'flow-none-owner' : 'flow-none-member')}</span></>}
+        action={source.enable ? <SetupFlowButton source={source} projectId={board.projectId} label={t('flow-setup-open')} variant="primary" size="md" /> : undefined} />
     </div>;
   }
   const now = source.now ?? hubNow();
@@ -60,6 +62,7 @@ export function FlowPage({ board }: { board: BoardModel }) {
       <section className="kit-card grid gap-3" aria-label={flow.name}>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="flex min-w-0 flex-1 items-center gap-2"><b className="truncate text-title">{flow.name}</b><FlowStatePill state={flow.state} /></span>
+          {source.enable && <SetupFlowButton source={source} projectId={board.projectId} current={flow} label={t(flow.state === 'enabled' ? 'flow-setup-change-open' : 'flow-setup-again')} />}
           <StopFlowButton source={source} flow={flow} />
         </div>
         <p className="m-0 text-caption text-muted">

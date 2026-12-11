@@ -2,7 +2,8 @@
 // the tests until the window reads TOML itself.
 import { useMemo, useSyncExternalStore } from 'react';
 import type { Flow, FlowBinding, TaskFlowRun } from './flow';
-import { DEFAULT_LIMITS, type FlowSource, type MachineFlowChoice, type ProjectFlow } from './flowSource';
+import { DEFAULT_LIMITS, type FlowEnableRequest, type FlowSource, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from './flowSource';
+import { readFlow } from './flowRead';
 
 export const LEAD_DEV_REVIEW: Flow = {
   name: 'lead-dev-review',
@@ -40,12 +41,28 @@ function demoFlow(now: number, projectId = DEMO_FLOW_PROJECT): ProjectFlow {
   };
 }
 
+/** The demo team: a developer running, a reviewer stopped, so Set up a flow shows both a part that runs and one with a way on. */
+export const DEMO_TEAM: FlowTeam = {
+  roles: [
+    { role: 'leader', agent: { name: 'claude-lead', machine: 'Laptop', running: true } },
+    { role: 'developer', agent: { name: 'codex-2', machine: 'Windows PC', running: true } },
+    { role: 'reviewer', agent: { name: 'claude-review', machine: 'Laptop', running: false } },
+  ],
+  agents: [
+    { node: 'laptop', agent: 'agent-1', name: 'claude-lead', machine: 'Laptop', running: true },
+    { node: 'winpc', agent: 'agent-2', name: 'codex-2', machine: 'Windows PC', running: true },
+    { node: 'laptop', agent: 'agent-3', name: 'claude-review', machine: 'Laptop', running: false },
+    { node: 'laptop', agent: 'agent-4', name: 'claude-4', machine: 'Laptop', running: true },
+  ],
+};
+let demoTeam: FlowTeam = DEMO_TEAM;
+
 const DEMO_MACHINES: { id: string; name: string; choice: MachineFlowChoice }[] = [{ id: 'laptop', name: 'Laptop', choice: 'give_and_check' }, { id: 'winpc', name: 'Windows PC', choice: 'give' }, { id: 'build', name: 'Build server', choice: 'off' }];
 
 /** A still source for the gallery: one project's flow at a fixed time, nothing to stop. */
 export function fixedFlowSource(projectId: string, now: number, over: Partial<ProjectFlow> = {}): FlowSource {
   const flow = { ...demoFlow(now, projectId), ...over };
-  return { version: 0, now, offered: () => true, flow: (p) => (p === projectId ? flow : undefined), machines: (p) => (p === projectId ? DEMO_MACHINES : []), owner: () => true, stop: async () => {} };
+  return { version: 0, now, offered: () => true, flow: (p) => (p === projectId ? flow : undefined), machines: (p) => (p === projectId ? DEMO_MACHINES : []), owner: () => true, stop: async () => {}, team: () => DEMO_TEAM, enable: async () => {} };
 }
 
 /** The demo board's runs, by task number. */
@@ -83,6 +100,23 @@ export function useDemoFlowSource(on: boolean): FlowSource | undefined {
         changed();
       },
       dismiss: () => { dismissed = true; changed(); },
+      team: () => demoTeam,
+      // The demo has no Team page to start from: Start runs the role's agent at once.
+      startRole: (_projectId, role) => {
+        demoTeam = { roles: demoTeam.roles.map((r) => (r.role === role && r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)),
+          agents: demoTeam.agents.map((a) => (demoTeam.roles.some((r) => r.role === role && r.agent?.name === a.name) ? { ...a, running: true } : a)) };
+        changed();
+      },
+      // The demo has no node: the flow read from the text takes the place of the one in force, as the writer's statement would.
+      enable: async (projectId: string, r: FlowEnableRequest) => {
+        const reading = readFlow(r.text);
+        if (projectId !== DEMO_FLOW_PROJECT || !reading.ok) throw 'flow-setup-failed';
+        const at = Date.now();
+        current = { ...demoFlow(at), name: r.name, flow: reading.flow, bindings: r.bindings, limits: r.limits, includeSkipPermissions: r.includeSkipPermissions,
+          expiresAtMs: at + r.hours * 3_600_000, used: undefined };
+        dismissed = false;
+        changed();
+      },
     };
   }, [on, v]);
 }

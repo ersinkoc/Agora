@@ -10,6 +10,7 @@ import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
 import { loopMax, runPhrase, stepSentence, type FlowEdge, type TaskFlowRun } from './flow';
+import { SetupFlowButton } from './SetupFlow';
 import { STEP_ICON } from './FlowSteps';
 import { useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
 import './flows.css';
@@ -102,6 +103,7 @@ export function BoardFlowLine({ projectId, tasks, onOpen }: { projectId: string;
       </span>
       <Button size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
       <StopFlowButton source={source} flow={flow} />
+      {!running && source.enable && <SetupFlowButton source={source} projectId={projectId} current={flow} label={t('flow-setup-again')} variant={flow.state === 'budget_spent' ? 'primary' : 'secondary'} />}
       {!running && source.dismiss && <Button size="sm" variant="ghost" aria-label={t('flow-line-dismiss')} onClick={() => source.dismiss?.(projectId)}><Icon name="close" className="size-3.5" /></Button>}
     </div>
   );

@@ -2,6 +2,7 @@
 // node driver t-6003 S3b) fills it from `FlowChanged`, `TaskSnapshot.flow_run` and the machines' capabilities, and sends `FlowEnable` and
 // `FlowStop`; until then only the demo window (`?demo-flow`) has a source. With none, nothing of flows is drawn.
 import { createContext, useContext } from 'react';
+import type { TeamRoleName } from '../net/team';
 import type { Flow, FlowBinding } from './flow';
 
 export type FlowState = 'enabled' | 'stopped' | 'budget_spent' | 'expired' | 'replaced';
@@ -33,6 +34,22 @@ export interface ProjectFlow {
   includeSkipPermissions: boolean;
 }
 
+/** The team as Set up a flow offers it: who has each role now, and the agents a part may be given to one by one. */
+export interface FlowTeam {
+  roles: readonly { role: TeamRoleName; agent?: { name: string; machine: string; running: boolean } }[];
+  agents: readonly { node: string; agent: string; name: string; machine: string; running: boolean }[];
+}
+
+/** What Set up a flow sends: the exact text the steps were drawn from, and the owner's choices. */
+export interface FlowEnableRequest {
+  text: Uint8Array;
+  name: string;
+  bindings: FlowBinding[];
+  limits: FlowLimits;
+  hours: number;
+  includeSkipPermissions: boolean;
+}
+
 export interface FlowSource {
   /** Whether the project's board offers flows (its writer offers `flow.v1`). */
   offered: (projectId: string) => boolean;
@@ -43,6 +60,12 @@ export interface FlowSource {
   owner: (projectId: string) => boolean;
   /** Stops the flow, or one task's run (`FlowStop`). */
   stop?: (projectId: string, sha: string, taskId?: string) => Promise<void>;
+  /** The project's team, for Who does each part. */
+  team?: (projectId: string) => FlowTeam;
+  /** Opens the start of an agent for a role (the Team page's), for a part nobody runs. */
+  startRole?: (projectId: string, role: TeamRoleName) => void;
+  /** Signs and sends the flow (`FlowEnable`); rejects with the writer's refusal code. */
+  enable?: (projectId: string, request: FlowEnableRequest) => Promise<void>;
   /** Forgets a flow that ended, so the board's line goes. */
   dismiss?: (projectId: string) => void;
   /** Re-renders on a change. */

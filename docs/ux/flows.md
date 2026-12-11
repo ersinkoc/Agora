@@ -2,7 +2,8 @@
 
 Status: design for t-6005 (ADR-0169 build step 5), built on demo data first (`?demo-flow` on the vite dev server, and the gallery) and
 wired after the node driver (t-6003 S3b). Built on demo data: the steps as sentences (`apps/web/src/flows/`), the Flow row and page,
-the board's flow line, the cards' run lines and Flow section, and Stop; Set up a flow and the phone's flow line are next. The
+the board's flow line, the cards' run lines and Flow section, Stop, and Set up a flow with the template, Paste and Edit as text; the
+phone's flow line is next. The
 frames are [mockups/2026-12-flows/index.html](mockups/2026-12-flows/index.html), in both themes. The format of a flow is
 [`docs/specs/flows.md`](../specs/flows.md); the messages are `docs/specs/protocol.md` "Flows".
 
@@ -94,7 +95,9 @@ steps and a wide **Stop flow**. Setting a flow up or changing it says to use a w
 The steps must be drawn from the exact bytes that are signed. The window reads the TOML itself; the writer and every node still read it
 with `agora_core::flow::parse` and refuse it whole. So the two cannot drift silently, the window's reader is checked against the same
 flows as the Rust reader: a set of fixture flows (accepted ones with their parsed steps as JSON, refused ones with their code, step and
-key), written by the Rust tests and read by the web tests.
+key), written by the Rust tests and read by the web tests. The window's reader (`apps/web/src/flows/flowRead.ts`, on `smol-toml`) is a
+line-by-line port of the Rust one: the same checks in the same order, keys visited in byte order, integers kept apart from floats. When
+it takes a text the node refuses, the node's code is what the window shows at enable.
 
 ## Build order
 
