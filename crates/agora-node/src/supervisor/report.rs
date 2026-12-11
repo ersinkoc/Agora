@@ -491,17 +491,27 @@ impl Supervisor {
     }
 
     pub fn list(&self) -> Vec<AgentView> {
+        // An agent the node no longer has does not keep its entry. One still starting keeps it: its launch noted it under the lock,
+        // and its process starts without the lock (t-6088 B) before it is put in its place, while a `list` may run (t-6003 S3b-3c-3:
+        // a lost level refused every flow check of that agent as `confinement`, and a lost account let its removal through).
+        let starting = self
+            .starting_agents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let kept = |id: &AgentId| {
+            self.agents.contains_key(id) || self.adapters.contains_key(id) || starting.contains(id)
+        };
         let mut launched = self
             .launched_accounts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // An agent the node no longer has does not keep its entry.
-        launched.retain(|id, _| self.agents.contains_key(id) || self.adapters.contains_key(id));
+        launched.retain(|id, _| kept(id));
         let mut levels = self
             .launched_levels
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        levels.retain(|id, _| self.agents.contains_key(id) || self.adapters.contains_key(id));
+        levels.retain(|id, _| kept(id));
         let mut out: Vec<AgentView> = self
             .agents
             .iter()

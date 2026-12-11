@@ -2796,6 +2796,17 @@ mod split_start_tests {
         assert_eq!(put, id);
         assert!(!sup.still_starting(&id));
         assert!(sup.list().iter().any(|v| v.id == id && v.running));
+        // t-6003 S3b-3c-3: the lists made while it started kept what its launch noted under the lock: its confinement level (each
+        // flow check of it reads that) and its account.
+        let view = sup.list().into_iter().find(|v| v.id == id).unwrap();
+        assert!(
+            view.confinement.is_some(),
+            "the launch's level survives the lists made while it started"
+        );
+        assert!(
+            view.account.is_some(),
+            "and so does its account (`\"\"`: its ordinary configuration)"
+        );
         let pid = sup.terminal(&id).unwrap().pid();
         assert!(matches!(sup.mesh_root(&id), MeshRoot::Process(p) if p == pid));
         assert_eq!(
@@ -3073,6 +3084,13 @@ mod split_start_tests {
         let mut s = sup.lock().unwrap();
         assert!(s.starting().is_empty());
         assert!(s.list().iter().any(|v| v.id == id && v.running));
+        // t-6003 S3b-3c-3: the lists made through the handshake kept what its launch noted (its level, which each flow check of it
+        // reads, and its account).
+        let view = s.list().into_iter().find(|v| v.id == id).unwrap();
+        assert!(
+            view.confinement.is_some() && view.account.is_some(),
+            "{view:?}"
+        );
         assert!(matches!(s.mesh_root(&id), MeshRoot::Process(p) if p == pid));
         s.stop(&id).unwrap();
         drop(s);
@@ -3287,6 +3305,8 @@ mod split_start_tests {
                     Err(SupervisorError::StillRunning(_))
                 ));
                 assert!(matches!(s.mesh_root(&id), MeshRoot::NotNow));
+                // A list meanwhile keeps the level and account the resume noted (t-6003 S3b-3c-3).
+                let _ = s.list();
                 looked += 1;
             }
             drop(s);
@@ -3303,6 +3323,11 @@ mod split_start_tests {
         );
         let mut s = sup.lock().unwrap();
         assert!(s.list().iter().any(|v| v.id == id && v.running));
+        let view = s.list().into_iter().find(|v| v.id == id).unwrap();
+        assert!(
+            view.confinement.is_some() && view.account.is_some(),
+            "{view:?}"
+        );
         assert!(matches!(s.mesh_root(&id), MeshRoot::Process(p) if p == pid));
         s.stop(&id).unwrap();
         drop(s);
