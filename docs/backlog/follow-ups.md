@@ -8,14 +8,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **ADR-0163 leaves two board parts for later** (t-5512, 2026-12-11). Add task inside To do: a task is added to the Backlog and moved,
+  because the window offers no add in To do. A machine's own board (ADR-0095 Amendment A) has no To do stage, reopen, Mark done or Send
+  to review: the hub refuses a stage or `waits` from a node (`valid_agent_task_fields`), so the step that brings them must loosen that
+  check for a person-set stage (ADR-0163 Build order step 2).
 - **A release download stopped halfway leaves its staging folder** (t-5509 slice 2b, 2026-12-10, found by agent-227). `agora hub
   releases add`, `agora update` on the hub's machine (C0) and the hub's `ReleaseKeep` download into `<hub>/releases/agora-update-<hex>/`
   and rename it into place; a stop or a crash in between leaves the folder (up to every target's program). Nothing lists or serves it
   (`releases::kept` takes only version names), but nothing removes it either, and a sweep at the start of one could remove another's
   that is still running. A sweep of folders older than the longest download (`KEEP_WAIT`) would do.
-- **The Map's Team tab shrinks the Leader chip to "L" on a phone** (t-5807, agent-227's visual review, 2026-12-10). On a narrow card
-  the chip shows only its first letter, which may not read as Leader. Show "Leader" when it fits, otherwise the letter with an
-  `aria-label` and a `title` saying Leader (agent-224).
 - **Claude Code's todo tool and edit hunks are not yet in its Chat view** (t-5520, ADR-0168, 2026-12-10). The `claude-code.jsonl.v1`
   parser shows them as plain tool calls. No session file on gmktec (Claude Code 2.1.341) uses a todo tool or holds a non-empty
   `structuredPatch` hunk, so their keys are unknown. Capture one session that uses each (keys only, as ADR-0150 did). Then add the
