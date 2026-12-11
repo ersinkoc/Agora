@@ -27,6 +27,7 @@ import { ThemePicker } from '../components/ThemePicker';
 import { WindowHeader } from '../shell/WindowButtons';
 import { inDesktopApp } from '../net/desktopNotify';
 import { IS_MAC } from '../keys/strokes';
+import { TerminalChatSwitch } from '../components/TerminalChatSwitch';
 import { PromptBox } from '../components/PromptBox';
 import type { PromptSend } from '../components/chatActions';
 import { ClosedSummary } from '../components/ClosedSummary';
@@ -569,6 +570,10 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const [now] = useState(() => Date.now());
   const doing = useMemo(() => (agent ? doingOf(boards)(agent) : undefined), [agent, boards]);
   const [shown, setShown] = useState<'changes' | 'files' | undefined>();
+  // ADR-0168: a terminal agent the window offers a conversation for (the caller passes its source only then) switches between the two.
+  const [chatFor, setChatFor] = useState<string>();
+  const switchable = !!agent && agent.terminal !== false && !agent.closed && !!chatSource;
+  const asChat = switchable && chatFor === agent?.id;
   const files = agent && filesOf ? filesOf(agent) : undefined;
   const changed = agent?.filesChanged ?? 0;
   // Without a hub (development) the terminal is the local stand-in, as in the full-size view.
@@ -611,7 +616,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
           <h1 className="phone-title">{agent ? visible(agent.name) : t('focus-not-found')}</h1>
           {/* t-5434: a live chat agent's state is its session row's, above the log (main-window.md); a terminal agent and a closed chat
               agent keep it here. */}
-          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{(agent.terminal !== false || agent.closed) && <StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={endedWithError(agent)} />}<span className="truncate">{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
+          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{((agent.terminal !== false && !asChat) || agent.closed) && <StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={endedWithError(agent)} />}<span className="truncate">{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
         </div>
         {agent && <NoAskBadge agent={agent} />}
         {agent && <RunsInsideChip agent={agent} />}
@@ -623,16 +628,18 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
       {!agent ? <div className="grid justify-items-start gap-3 p-4"><p className="m-0">{t('focus-not-found')}</p><button type="button" className="button" onClick={onBack}>{t('phone-back')}</button></div> : <>
         <CloseConfirm agent={agent} where="pane" />
-        {!agent.closed && (changed > 0 && loadDiff || files) && (
+        {!agent.closed && (changed > 0 && loadDiff || files || switchable) && (
           <div className="phone-tools">
+            {switchable && <TerminalChatSwitch view={asChat ? 'chat' : 'terminal'} onView={(v) => setChatFor(v === 'chat' ? agent.id : undefined)} />}
             {changed > 0 && loadDiff && <Button size="sm" onClick={() => setShown('changes')}><Icon name="diff" className="size-4" />{t('changes-files', { count: changed })}</Button>}
             {files && <Button size="sm" onClick={() => setShown('files')}><Icon name="files" className="size-4" />{t('console-files')}</Button>}
           </div>
         )}
         {mine.length > 0 && <div className="phone-asks"><TrustCallout machines={distrusted} />{asks.map((a) => <PhoneRequest key={a.approval.id} ask={a} guard={guard} onResolve={onResolve} onFold={folds ? (folded) => unfold(a.approval.id, !folded) : undefined} />)}</div>}
         {agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary agent={agent} now={now} source={agent.terminal === false ? chatSource : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
-          : <div className="phone-pane" aria-label={agent.terminal === false ? t('chat-log') : t('focus-terminal')}>
-            {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} /> : (
+          : <div className="phone-pane" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
+            {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />
+              : asChat ? <PromptBox key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
               <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
                 <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} />
               </Suspense></PartBoundary>

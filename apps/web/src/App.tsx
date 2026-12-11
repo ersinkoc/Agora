@@ -1296,6 +1296,10 @@ export function App() {
   }, []);
 
   const selectedAgent = agents.find(a => a.id === current);
+  // The conversation of the agent shown full size (the Focus page, the phone): a chat agent's, or a terminal agent's where the window
+  // offers one (ADR-0168), which then switches between its Terminal and its Conversation.
+  const fullChat = !selectedAgent ? undefined : selectedAgent.terminal === false ? chatOf(selectedAgent)
+    : transcriptOffer?.(selectedAgent) ? (hub ? chatOf : demoChatOf)(selectedAgent) : undefined;
   // The agent a grant question names: its tile's name, or its id before the list has it.
   const grantAgentId = grantAsk?.ask.scope.startsWith('agent:') ? `${grantAsk.node}/${grantAsk.ask.scope.slice('agent:'.length)}` : '';
   const grantAgentName = agents.find((a) => a.id === grantAgentId)?.name ?? grantAgentId.slice(grantAgentId.indexOf('/') + 1);
@@ -1621,9 +1625,9 @@ export function App() {
         : phonePreview ? <PhonePreview onBack={() => go(previewFrom.current.hash)} previews={previews} machines={live ? machines(live) : hub ? [] : demoMachines} agents={agents} preferredNode={previewFrom.current.node} />
         : current !== undefined && phone
         ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} boards={boardList} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : hub ? [] : demoMachines} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
-          source={terminal} chatSource={selectedAgent?.terminal === false ? chatOf(selectedAgent) : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} link={hub ? link : 'live'} onOpen={open} onBack={() => go('#/')} />
+          source={terminal} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} link={hub ? link : 'live'} onOpen={open} onBack={() => go('#/')} />
         : current !== undefined
-        ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demoApprovals} onResolve={answerRequest} notice={notice ? t(notice) : undefined} stale={hub ? link !== 'live' : false} chatSource={selectedAgent?.terminal === false ? chatOf(selectedAgent) : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal} onBack={() => go('#/')} />
+        ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demoApprovals} onResolve={answerRequest} notice={notice ? t(notice) : undefined} stale={hub ? link !== 'live' : false} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal} onBack={() => go('#/')} />
         : phone
         ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
           link={hub ? link : 'live'} onRetry={api ? api.retry : undefined} onOpen={open} onCommand={openPalette} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}

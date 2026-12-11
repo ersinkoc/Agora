@@ -21,6 +21,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   parser shows them as plain tool calls. No session file on gmktec (Claude Code 2.1.341) uses a todo tool or holds a non-empty
   `structuredPatch` hunk, so their keys are unknown. Capture one session that uses each (keys only, as ADR-0150 did). Then add the
   PLAN row (`plan_steps`) and the DIFF row (`path` and the hunk).
+- **`scripts/e2e-phone.mjs` stops at its last step, a page's Back on a phone** (t-5520 S3b, agent-41, 2026-12-11). Every
+  check before it passes, the agent screen's at four sizes included. Then it opens `#/device` at 390 × 844 and waits for a
+  **Back to Home** button that never comes. The likely reason: the old address now opens the Settings place (App.tsx, t-3703),
+  which has no such Back on a phone. This is not checked on a build of main. ci.yml runs only `e2e-phone-frame.mjs`, so nothing
+  noticed. Point the step at the Settings place's own way back, or drop it if `e2e-phone-frame.mjs` already covers it.
 - **A member cannot make a folder or clone a repository yet** (t-5890 step 2b, agent-42, 2026-12-10). ADR-0171 decision 5 says the
   people who may start an agent in a place may make a folder or clone there; until then the hub relays `FolderCreate`, `RepoClone`
   and `RepoCloneCancel` from the unscoped owner only (`agora_hub::dispatch`). Its own step after the window (step 3): the hub judges

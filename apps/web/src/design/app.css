@@ -844,6 +844,8 @@
   font-size: var(--text-caption); color: var(--text-muted); white-space: nowrap; transition: color 150ms, background-color 150ms; }
 .pane-head__btn:hover { color: var(--text); background: var(--surface-2); }
 .pane-head__btn[aria-pressed='true'] { background: var(--tint-accent); color: var(--accent); font-weight: 600; }
+/* ADR-0168: on the phone the Terminal | Conversation switch is as tall as the tools beside it, so each half is a whole touch target. */
+.phone-tools .pane-head__btn { height: auto; }
 .pane-head__btn--stop, .pane-head__btn--stop:hover { color: var(--danger); }
 .pane-head__btn--stop:hover { background: var(--tint-danger); }
 /* t-4420: below 20rem the state pill leaves the card (the pane's bar or tab beside it still marks the state), so the name and the buttons

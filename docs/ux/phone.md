@@ -41,7 +41,10 @@ terminals get the key bar when the screen is a touch screen.
 2. **An agent** (`#/agent/<id>`): **Back** (to the list), its name, state, machine and cost in the top bar (a live chat agent's state
    is its session row's above the log instead, as in the window, t-5434; and, while it works without
    a claimed task, what it is doing now, ADR-0161); anything it asks, with
-   Allow and Deny; then its terminal, or its conversation for a chat agent. **Next · N** in the top bar opens the next thing that
+   Allow and Deny; then its terminal, or its conversation for a chat agent. A terminal agent whose machine reads its conversation file
+   (ADR-0168) has **Terminal | Conversation** first in the row above it, each half a whole touch target; it starts on its terminal, and
+   on its conversation the title bar leaves the state to the session row (screens `docs/ux/screens/terminal-chat-phone-{dark,light}.png`).
+   **Next · N** in the top bar opens the next thing that
    needs you. Above the terminal, **N files changed** opens the review screen ([review.md](review.md)) and **Files** the file
    browser, each full-screen with Close; a closed agent's summary offers **Review the changes** and **Files** the same way.
    **What needs you stays in reach of the thumb**: on an agent's screen a bar at the bottom shows the first thing that needs you there

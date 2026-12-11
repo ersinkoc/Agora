@@ -1,0 +1,1 @@
+- The full-size view and the phone have a **Terminal | Conversation** switch for an agent whose conversation can be read (ADR-0168, t-5520).

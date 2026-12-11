@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+// ADR-0168 (t-5520 S3b): a terminal agent shown full size (the Focus page, the phone) switches between its Terminal and its Conversation
+// where the window passes a conversation for it. It starts on its Terminal; the Conversation has a composer and says the state once (its
+// session bar), so the header or the title bar leaves it out. Without a conversation there is no switch.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage, t } from '../i18n';
+import type { AgentTileModel } from '../model';
+import type { ChatSource } from '../net/chat';
+import { Focus } from '../pages/Focus';
+import { PhoneAgent } from '../phone/Phone';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => <div data-terminal-stub="" /> }));
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+const agent: AgentTileModel = { id: 'n1/a1', name: 'claude · amber', accent: '', machine: 'laptop', machineId: 'n1', workspace: 'w', state: 'working', preview: '', tokens: 215 };
+const machines = [{ id: 'n1', name: 'laptop', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: 0 }];
+const chat: ChatSource = { connect: () => ({ close() {} }) };
+const send = async () => true;
+const switchOf = () => host.querySelector('[data-terminal-chat-switch]');
+const choose = (view: 'terminal' | 'chat') => act(() => { host.querySelector<HTMLButtonElement>(`[data-terminal-chat-switch] [data-view="${view}"]`)?.click(); });
+const pressed = () => host.querySelector('[data-terminal-chat-switch] [aria-pressed="true"]')?.getAttribute('data-view');
+
+describe('a terminal agent full size, with a conversation (ADR-0168)', () => {
+  it('switches on the Focus page, and the header leaves the state to the session bar', async () => {
+    await act(async () => root.render(<Focus agent={agent} chatSource={chat} sendPrompt={send} onBack={() => {}} />));
+    expect(switchOf()?.textContent).toContain(t('chat-log'));
+    expect(pressed()).toBe('terminal');
+    expect(host.querySelector('header')?.innerHTML).toContain('state state--working');
+    choose('chat');
+    expect(pressed()).toBe('chat');
+    expect(host.querySelector('[aria-label="Conversation"] textarea')).not.toBeNull();
+    expect(host.querySelector('header')?.innerHTML).not.toContain('state state--working');
+    expect(host.querySelector('header')?.textContent).not.toContain('215 tokens used');
+    choose('terminal');
+    expect(host.querySelector('textarea')).toBeNull();
+  });
+
+  it('switches on the phone, and the title bar leaves the state to the session row', async () => {
+    const title = () => host.querySelector('.phone-title')?.parentElement?.querySelector('.kit-pill');
+    await act(async () => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[]} chatSource={chat} sendPrompt={send} onOpen={() => {}} onBack={() => {}} />));
+    expect(pressed()).toBe('terminal');
+    expect(title()).not.toBeNull();
+    choose('chat');
+    expect(host.querySelector('.phone-pane textarea')).not.toBeNull();
+    expect(title()).toBeNull();
+  });
+
+  it('has no switch without a conversation, nor for a closed agent', async () => {
+    await act(async () => root.render(<Focus agent={agent} onBack={() => {}} />));
+    expect(switchOf()).toBeNull();
+    await act(async () => root.render(<Focus agent={{ ...agent, closed: true }} chatSource={chat} onBack={() => {}} />));
+    expect(switchOf()).toBeNull();
+    await act(async () => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[]} onOpen={() => {}} onBack={() => {}} />));
+    expect(switchOf()).toBeNull();
+  });
+});
