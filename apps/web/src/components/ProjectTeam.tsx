@@ -13,6 +13,7 @@ import { candidateOf, teamCandidates, teamIneligible, teamRefusal, teamRequest, 
 import { forgetRoleStart, noteRoleStart, rolePreset, roleStartRows, teamStartChoices, useRoleStarts, type RoleStartRow } from '../net/teamStart';
 import { resetAtText } from '../net/quota';
 import { endGrant, permissionState, type GrantRequest, type PermissionState } from '../net/teamGrant';
+import { useStartsOn } from '../net/startGrant';
 import { SIGN_IN_CARD } from '../net/signIn';
 import { readyStarted } from '../readyAgent/instruction';
 import { GiveContext } from './GiveTask';
@@ -316,10 +317,13 @@ export function keptOutOn(grant: Pick<TeamGrantV, 'signerDeviceId'> | undefined,
 }
 
 /** t-2128: what the leader may do, as the owner sees it under the leader, with Allow, Renew and Remove where they apply. */
-function LeaderPermission({ state, grant, now, busy, canAllow, onAllow, onRemove, keptOut }: {
+function LeaderPermission({ state, grant, now, busy, canAllow, onAllow, onRemove, keptOut, startsOn = [] }: {
   state: PermissionState; grant?: TeamGrantV; now: number; busy: boolean; canAllow: boolean; onAllow: () => void; onRemove?: () => void;
   /** The names of the machines that keep it out (`keptOutOn`). */
   keptOut: readonly string[];
+  /** ADR-0170 (t-5861 step 4): the machines where agents of the project may start agents now (the owner's window only), each a link to
+   *  its card, where it is given and ended. */
+  startsOn?: readonly { id: string; name: string }[];
 }) {
   const kept = state === 'in-force' || state === 'expired';
   return <div className="grid min-w-0 gap-1.5 border-t border-line pt-2" data-team-permission={state}>
@@ -335,6 +339,10 @@ function LeaderPermission({ state, grant, now, busy, canAllow, onAllow, onRemove
       <p className="m-0 text-xs text-muted" data-team-permission-until="">{t('team-permission-until', { time: resetAtText(grant.expiresAtMs, now) })}</p>
       {keptOut.length > 0 && <p className="m-0 text-xs text-ink" data-team-permission-kept-out="">{t('team-permission-kept-out', { machines: keptOut.join(', '), count: keptOut.length })}</p>}
     </>}
+    {startsOn.length > 0 && <p className="m-0 text-xs text-muted" data-team-start-grants="">
+      {t('team-start-grants-on', { count: startsOn.length })}{' '}
+      {startsOn.map((m, i) => <span key={m.id}>{i > 0 && ', '}<a className="link" href={`#/machines/${encodeURIComponent(m.id)}`}>{visible(m.name)}</a></span>)}
+    </p>}
     <div className="flex flex-wrap justify-end gap-2">
       {kept && onRemove && <Button size="sm" variant="ghost" disabled={busy} data-team-permission-remove="" onClick={onRemove}>{t('team-permission-remove')}</Button>}
       {canAllow && <Button size="sm" disabled={busy} data-team-permission-open="" onClick={onAllow}>{t(kept ? 'team-permission-renew' : 'team-permission-give')}</Button>}
@@ -362,6 +370,8 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const leader = rows.find((r) => r.member.role === 'leader');
   const others = rows.filter((r) => r !== leader);
   const names = new Map(machines.map((m) => [m.id, m.name]));
+  // ADR-0170 (t-5861 step 4): where agents of the project may start agents (read from each of its machines, the owner's window only).
+  const startsOn = useStartsOn(board.projectId, board.folders.map((f) => f.nodeId));
   const [ask, setAsk] = useState<'leader' | 'role'>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -452,6 +462,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
       {act && <div className="flex flex-wrap justify-end gap-2"><Button size="sm" disabled={busy} onClick={() => { setError(undefined); setAsk('leader'); }}>{t(leader ? 'team-change-leader' : 'team-choose-leader')}</Button></div>}
       {offered && leader && <LeaderPermission state={permission} grant={grant} now={now} busy={busy} canAllow={allowable}
         keptOut={keptOutOn(grant, board, team, source?.trusted).map((m) => visible(names.get(m) ?? m))}
+        startsOn={startsOn.map((id) => ({ id, name: names.get(id) ?? id }))}
         onAllow={() => { setError(undefined); setAllowing(true); }} onRemove={() => { void removePermission(); }} />}
     </section>
     <section className="kit-card min-w-0 gap-2" aria-labelledby={`team-roles-${board.projectId}`}>

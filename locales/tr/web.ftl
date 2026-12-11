@@ -449,6 +449,10 @@ team-start-forget = Bu başlatmayı unut
 team-start-other-project = Bu projenin bir klasörünü seçin: rol bu projenin ekibi için.
 # t-2128 (ADR-0155 dilim 2): projenin liderinin sahibin izniyle neler yapabileceği (ekranda asla "grant" yok).
 team-permission-heading = Liderin yapabilecekleri
+team-start-grants-on = { $count ->
+        [one] Bu projenin ajanları şu makinede ajan başlatabilir:
+       *[other] Bu projenin ajanları şu makinelerde ajan başlatabilir:
+    }
 team-permission-none = Lider görev oluşturamaz ya da veremez. Bir rol tek başına hiçbir şeye izin vermez.
 team-permission-give = Lidere izin ver…
 team-permission-title = Lidere izin ver
@@ -1215,6 +1219,53 @@ take-over-stop-body = { $name } bu Agora'nın kopyasını siler ve artık devral
 take-over-stop-confirm = Kaldır
 take-over-cancel = Vazgeç
 take-over-failed = Değiştirilmedi. Yeniden deneyin.
+start-grant-line = { $project } projesinde ajanlar ajan başlatabilir · { $time } tarihine kadar · { $agents } çalışıyor
+start-grant-menu-set = Ajanlar ajan başlatabilsin…
+start-grant-menu-change = { $project } projesinde ajanların başlatabileceklerini değiştir…
+start-grant-menu-end = { $project } projesinde ajanların ajan başlatmasına son ver
+start-grant-menu-stop = { $count ->
+        [one] { $project } projesinde ajanların başlattığı ajanı durdur
+       *[other] { $project } projesinde ajanların başlattığı { $count } ajanı durdur
+    }
+start-grant-title = { $machine } üzerinde ajanlar ajan başlatabilsin
+start-grant-body = Projenin ajanları bu makinede size sormadan, bu sınırlar içinde başka ajanlar başlatabilir. Bunu istediğiniz an durdurabilirsiniz.
+start-grant-project = Proje
+start-grant-no-project = Bu makinede henüz bir proje yok.
+start-grant-who = Kim ajan başlatabilir
+start-grant-who-leader = Projenin lideri
+start-grant-who-any = Projenin herhangi bir ajanı
+start-grant-kinds = Hangi ajanları başlatabilirler
+start-grant-kinds-reading = Bu makinedeki ajanlar okunuyor…
+start-grant-kinds-later = Sonradan kurulan bir ajan dahil değildir.
+start-grant-folders = Nerede
+start-grant-folder-remove = Kaldır
+start-grant-folders-below = Her birinin altındaki klasörler de dahildir.
+start-grant-skip = Başlattıkları ajanlar sormadan iş yapabilir
+start-grant-max-running = Bu makinede aynı anda çalışan ajanlar (1–{ $max })
+start-grant-per-hour = Bir saatteki başlatmalar (1–{ $max })
+start-grant-quota = Bir planın bu payında başlatmayı durdur (%)
+start-grant-days = Kaç gün için (1–{ $max })
+start-grant-problem-who = Kimin ajan başlatabileceğini seçin.
+start-grant-problem-kinds = En az bir ajan seçin.
+start-grant-problem-folders = En az bir klasör bırakın.
+start-grant-problem-limits = Her sınır, kendi aralığında bir tam sayı olmalı.
+start-grant-problem-days = 1 ile 30 gün arasında seçin.
+start-grant-confirm = Ajanlar ajan başlatabilsin
+start-grant-cancel = Vazgeç
+start-grant-end-title = { $project } projesinde ajanların ajan başlatmasına son verilsin mi?
+start-grant-end-body = { $machine } üzerindeki ajanlar başka bir ajan başlatmadan önce yeniden size soracak. Zaten çalışan ajanlar çalışmaya devam eder.
+start-grant-end-confirm = Son ver
+start-grant-stop-title = { $project } projesinde ajanların başlattığı ajanlar durdurulsun mu?
+start-grant-stop-body = { $count ->
+        [one] { $machine } üzerinde ajanların başlattığı ajan, başlattığı ajanlarla birlikte durur.
+       *[other] { $machine } üzerinde ajanların başlattığı { $count } ajan, başlattıkları ajanlarla birlikte durur.
+    }
+start-grant-stop-confirm = Durdur
+start-grant-failed = Değiştirilmedi. Yeniden deneyin.
+start-grant-failed-signature = Bu makine bu cihazın imzasını kabul etmedi. Bu cihazın oradaki güvenilen cihazlarınızdan biri olduğunu denetleyin.
+start-grant-failed-ended = Bu izin sona erdi.
+start-grant-failed-unsupported = Bu makine bunu henüz yapamıyor. Önce güncelleyin.
+start-grant-failed-forbidden = Bunu yalnızca sahip değiştirebilir.
 take-over-failed-untrusted = Değiştirilmedi: bu tarayıcı artık bu Agora'da güvendiğiniz cihazlardan biri değil.
 take-over-failed-changed = Değiştirilmedi: bu arada başka bir yerden değiştirildi. Yeniden bakıp bir kez daha deneyin.
 take-over-failed-unknown = Değiştirilmedi: bu makine artık bu Agora'nın parçası değil.

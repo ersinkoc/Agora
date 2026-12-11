@@ -468,6 +468,10 @@ team-start-forget = Forget this start
 team-start-other-project = Choose a folder of this project: the role is for this project's team.
 # t-2128 (ADR-0155 slice 2): what the project's leader may do, given by the owner (never "grant" on screen).
 team-permission-heading = What the leader may do
+team-start-grants-on = { $count ->
+        [one] Agents of this project may start agents on this machine:
+       *[other] Agents of this project may start agents on these machines:
+    }
 team-permission-none = The leader may not create or give tasks. A role alone allows nothing.
 team-permission-give = Allow the leader…
 team-permission-title = Allow the leader
@@ -1276,6 +1280,53 @@ take-over-stop-body = { $name } deletes its copy of this Agora and can no longer
 take-over-stop-confirm = Stop
 take-over-cancel = Cancel
 take-over-failed = It was not changed. Try again.
+start-grant-line = Agents start agents in { $project } · until { $time } · { $agents } running
+start-grant-menu-set = Let agents start agents…
+start-grant-menu-change = Change what agents may start in { $project }…
+start-grant-menu-end = Stop letting agents start agents in { $project }
+start-grant-menu-stop = { $count ->
+        [one] Stop the agent started by agents in { $project }
+       *[other] Stop the { $count } agents started by agents in { $project }
+    }
+start-grant-title = Let agents start agents on { $machine }
+start-grant-body = Agents of the project may start more agents on this machine without asking you, within these limits. You can stop it at any time.
+start-grant-project = Project
+start-grant-no-project = No project is checked out on this machine yet.
+start-grant-who = Who may start agents
+start-grant-who-leader = The project's leader
+start-grant-who-any = Any agent of the project
+start-grant-kinds = Which agents they may start
+start-grant-kinds-reading = Reading the agents on this machine…
+start-grant-kinds-later = An agent installed later is not included.
+start-grant-folders = Where
+start-grant-folder-remove = Remove
+start-grant-folders-below = The folders below each one are included.
+start-grant-skip = The agents they start may act without asking
+start-grant-max-running = Agents running on this machine at once (1 to { $max })
+start-grant-per-hour = Starts in an hour (1 to { $max })
+start-grant-quota = Stop starting at this share of a plan (%)
+start-grant-days = For how many days (1 to { $max })
+start-grant-problem-who = Choose who may start agents.
+start-grant-problem-kinds = Choose at least one agent.
+start-grant-problem-folders = Keep at least one folder.
+start-grant-problem-limits = Each limit must be a whole number in its range.
+start-grant-problem-days = Choose 1 to 30 days.
+start-grant-confirm = Let agents start agents
+start-grant-cancel = Cancel
+start-grant-end-title = Stop letting agents start agents in { $project }?
+start-grant-end-body = Agents on { $machine } will ask you again before they start another agent. The agents already running keep running.
+start-grant-end-confirm = Stop letting them
+start-grant-stop-title = Stop the agents started by agents in { $project }?
+start-grant-stop-body = { $count ->
+        [one] The agent that agents started on { $machine } stops, with the agents it started.
+       *[other] The { $count } agents that agents started on { $machine } stop, with the agents they started.
+    }
+start-grant-stop-confirm = Stop them
+start-grant-failed = It was not changed. Try again.
+start-grant-failed-signature = This machine did not accept this device's signature. Check that this device is one of your trusted devices there.
+start-grant-failed-ended = That permission has ended.
+start-grant-failed-unsupported = This machine cannot do this yet. Update it first.
+start-grant-failed-forbidden = Only the owner can change this.
 take-over-failed-untrusted = It was not changed: this browser is not one of your trusted devices on this Agora any more.
 take-over-failed-changed = It was not changed: it was changed from somewhere else meanwhile. Look again and try once more.
 take-over-failed-unknown = It was not changed: this machine is no longer part of this Agora.

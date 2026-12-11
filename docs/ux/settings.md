@@ -29,7 +29,12 @@ the same entries when you search from elsewhere in the window.
   same browser keep the old key until they are reloaded. Screens are in `screens/settings-device-removed-{dark,light}.png`.
 - **Account:** profile, passkeys, devices (revoke), language, time format.
 - **Machines:** nodes, health, version, update channel, local policy (view; changes require signed approval),
-  resource limits, agent accounts per kind.
+  resource limits, agent accounts per kind. In the web window today the owner's machine card also says where agents may start agents
+  without asking (ADR-0170, t-5861 step 4): a line per project ("Agents start agents in {project} · until … · n running"), and in its ⋯
+  "Let agents start agents…" (a dialog this device signs: the project, its leader or any of its agents, the agents they may start, the
+  folders, whether those agents may act without asking, the limits and 1 to 30 days), "Stop letting agents start agents in {project}"
+  and "Stop the agents started by agents in {project}", each with a confirm; only for a machine that keeps such permissions. Team ›
+  "What the leader may do" lists those machines, each a link to its card. Screens: `screens/start-grant-*.png`.
 - **Agents:** installed kinds, integration level per kind, default mode (terminal or chat), registry sources. In the web window today:
   This device → Agents (`#/device/agents`) shows, for one machine at a time, the agents it can start as a grid of cards (installed first,
   under "On this machine" with their count; the public list's agents it can start but nobody tried in Agora, folded under "Not tried in

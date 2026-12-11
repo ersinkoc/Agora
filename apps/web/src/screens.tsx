@@ -31,6 +31,8 @@ import { when } from './net/time';
 import { NetworkView } from './components/NetworkView';
 import { AutoTakeoverDialog, AutoTakeoverStrip } from './components/AutoTakeover';
 import type { AutoTakeoverHost } from './net/autoTakeover';
+import { StartGrantConfirm, StartGrantDialog, StartGrantLines, type StartGrantAsk } from './components/StartGrants';
+import { setStartGrantAccess, START_GRANT_CAPABILITY, type StartGrantAccess, type StartGrantInForce } from './net/startGrant';
 import type { PairingUi } from './components/Pairing';
 import { StateBadge } from './components/StateBadge';
 import { KitGallery } from './components/kit/KitGallery';
@@ -399,6 +401,8 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       </div>
       {/* ADR-0086 Amendment E (t-3558 S3b): automatic take-over off and on; Set up… and Turn off… open their dialogs (nothing is sent). */}
       <GalleryAutoTakeover />
+      {/* ADR-0170 (t-5861 step 4): agents starting agents on a machine card; its dialog and Stop confirm (nothing is sent). */}
+      <GalleryStartGrants />
       {/* The sign-in card while it waits for the owner's approval and once refused (ADR-0065 decision 6), and Home's first run. */}
       <div className="gallery__row items-start" data-gallery="signin">
         <SignInCard onSubmit={() => {}} onPasskey={() => {}} approval={{ number: '731004', state: 'waiting' }} />
@@ -554,6 +558,38 @@ function GalleryAutoTakeover() {
     {[takeoverOff, takeoverOn].map((host, i) => <AutoTakeoverStrip key={i} host={host} machines={takeoverMachines} now={MACHINES_NOW}
       onSet={() => setOpen({ host, off: false })} onOff={() => setOpen({ host, off: true })} />)}
     {open && <AutoTakeoverDialog host={open.host} machines={takeoverMachines} now={MACHINES_NOW} off={open.off} onClose={() => setOpen(undefined)} />}
+  </div>;
+}
+
+// ADR-0170 (t-5861 step 4): the machine card's line where agents may start agents, the dialog that lets them, and the confirm that
+// stops what they started; the demo access answers after a moment and sends nothing. Registered only while this row shows.
+const startGrantMachine: MachineModel = { id: 'gmktec', name: 'gmktec', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: MACHINES_NOW,
+  capabilities: [START_GRANT_CAPABILITY] };
+const startGrantShown: StartGrantInForce = { projectId: 'github.com/acme/shop', grantId: 'g', who: ['any', 'leader'], kinds: ['claude-code', 'codex'],
+  folders: ['/home/dev/code/shop'], skipPermissions: true, maxRunning: 6, startsPerHour: 20, quotaPercent: 80,
+  expiresAtMs: MACHINES_NOW + 5 * 86_400_000, running: 2, startsThisHour: 3 };
+const startGrantDemo: StartGrantAccess = {
+  projects: () => [{ projectId: 'github.com/acme/shop', name: 'shop', path: '/home/dev/code/shop' }, { projectId: 'github.com/acme/site', name: 'site', path: '/home/dev/code/site' }],
+  list: async () => [startGrantShown],
+  kinds: async () => [{ kind: 'claude-code', name: 'Claude Code' }, { kind: 'codex', name: 'Codex' }, { kind: 'gemini', name: 'Gemini' }],
+  set: () => new Promise((done) => { setTimeout(() => done(undefined), 300); }),
+  end: () => new Promise((done) => { setTimeout(() => done(undefined), 300); }),
+  stopStarted: () => new Promise((done) => { setTimeout(() => done(undefined), 300); }),
+};
+function GalleryStartGrants() {
+  const [open, setOpen] = useState<StartGrantAsk>();
+  useEffect(() => { setStartGrantAccess(startGrantDemo); return () => setStartGrantAccess(undefined); }, []);
+  return <div className="gallery__row items-start max-w-5xl" data-start-grant-gallery>
+    <div className="kit-card grid gap-2 p-4">
+      <StartGrantLines m={startGrantMachine} grants={[startGrantShown]} now={MACHINES_NOW} />
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => setOpen({ what: 'set', machine: startGrantMachine })}>{t('start-grant-menu-set')}</Button>
+        <Button size="sm" onClick={() => setOpen({ what: 'stop', machine: startGrantMachine, projectId: startGrantShown.projectId, running: 2 })}>
+          {t('start-grant-menu-stop', { project: 'shop', count: 2 })}</Button>
+      </div>
+    </div>
+    {open?.what === 'set' && <StartGrantDialog ask={open} onClose={() => setOpen(undefined)} onDone={() => {}} />}
+    {open && open.what !== 'set' && <StartGrantConfirm ask={open} onClose={() => setOpen(undefined)} onDone={() => {}} />}
   </div>;
 }
 

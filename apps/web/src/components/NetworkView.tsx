@@ -2,6 +2,8 @@ import { writeClipboardText } from '../net/clipboard';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { StandbyFollowingLine, StandbyWarning, takeOverItems, TakeOverConfirm, TakeOverLine, type TakeOverAsk } from './StandbyGrant';
 import { useTakeOverAccess } from '../net/standbyGrant';
+import { useStartGrantAccess } from '../net/startGrant';
+import { StartGrantConfirm, StartGrantDialog, StartGrantLines, startGrantItems, useMachineStartGrants, type StartGrantAsk } from './StartGrants';
 import { AutoTakeoverDialog, AutoTakeoverStrip } from './AutoTakeover';
 import { shownState } from './StateBadge';
 import { assignMachineColours, chooseMachineColour, knownMachineIds, machineColourVar, MACHINE_COLOURS, useMachineColours, type MachineColour } from '../net/machineColour';
@@ -67,6 +69,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   // ADR-0086 Amendment B (t-947): a machine's permission to take over this Agora, being changed (the owner's window with this device's key).
   const takeOver = useTakeOverAccess();
   const [takingOver, setTakingOver] = useState<TakeOverAsk>();
+  // ADR-0170 (t-5861 step 4): what the owner asked for on a card, and that card's list to read again after the change.
+  const [starting, setStarting] = useState<{ ask: StartGrantAsk; reload: () => void }>();
   // ADR-0086 Amendment E (t-3558 S3b): automatic take-over being set up or turned off.
   const [autoTakeover, setAutoTakeover] = useState<'set' | 'off'>();
   // The whole fleet (t-645 step 3): the machines with an offer, frozen when the dialog opens.
@@ -163,6 +167,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
           updateTo={offers?.byMachine.get(m.id)?.version} onUpdate={offers?.byMachine.has(m.id) ? () => { const offer = offers.byMachine.get(m.id); if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion }); } : undefined}
           colour={colourIds.length > 1 ? frameColours.get(m.id) : undefined}
           takeOverItems={takeOverItems(m, takeOver, setTakingOver)}
+          onStartGrant={(ask, reload) => setStarting({ ask, reload })}
           held={heldGrants && revokeHeld ? { list: () => heldGrants(m.id), revoke: (g) => revokeHeld(m.id, g), live: linkLive } : undefined} />
       </li>)}
       <li>
@@ -190,6 +195,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
     {fleet && updates && <FleetUpdate machines={all} entries={fleet.entries} hubVersion={fleet.hubVersion} hubMachine={hubHome} actions={updates} onClose={() => setFleet(undefined)} />}
     {cleaning && workspaces && <WorkspaceCleanup machine={cleaning} actions={workspaces} onClose={() => setCleaning(undefined)} />}
     {takingOver && <TakeOverConfirm ask={takingOver} onClose={() => setTakingOver(undefined)} />}
+    {starting?.ask.what === 'set' && <StartGrantDialog ask={starting.ask} onClose={() => setStarting(undefined)} onDone={starting.reload} />}
+    {starting && starting.ask.what !== 'set' && <StartGrantConfirm ask={starting.ask} onClose={() => setStarting(undefined)} onDone={starting.reload} />}
     {autoTakeover && <AutoTakeoverDialog machines={machines} now={now} off={autoTakeover === 'off'} onClose={() => setAutoTakeover(undefined)} />}
     {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget} onClose={() => setForgetting(undefined)} />}
   </div>;
@@ -231,7 +238,7 @@ export function machineMenuItems(m: MachineModel, a: MachineActs): MenuItem[] {
 export const machineRowMenu = (m: MachineModel, start?: (machine?: string) => void) =>
   contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, { onStart: start ? (id) => start(id) : undefined }));
 
-function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [] }: {
+function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant }: {
   m: MachineModel; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
   onForget?: () => void; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: () => void;
   /** ADR-0019 Amendment A (t-645): the release this machine can be updated to, and opening its update. */
@@ -241,11 +248,16 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
   held?: { list: () => Promise<HelperGrant[]>; revoke: (g: HelperGrant) => Promise<void>; live: boolean };
   /** ADR-0086 Amendment B (t-947): the menu item that lets the machine take over this Agora, or stops it. */
   takeOverItems?: MenuItem[];
+  /** ADR-0170 (t-5861 step 4): the owner asks to let agents start agents here, to end that, or to stop what they started. */
+  onStartGrant?: (ask: StartGrantAsk, reload: () => void) => void;
 }) {
   const nameId = `machine-${m.id}-name`;
   // The meter is this machine's share of the memory Agora uses on all the machines listed: the one total the window knows.
   const percent = share === undefined ? 0 : Math.max(1, Math.round(share * 100));
-  const acts = { onStart, onNewTerminal, onCleanUp, updateTo, onUpdate, takeOver: takeOverMenu };
+  const startAccess = useStartGrantAccess();
+  const { grants: startGrants, reload: reloadStartGrants } = useMachineStartGrants(m);
+  const startMenu = onStartGrant ? startGrantItems(m, startAccess, startGrants, (ask) => onStartGrant(ask, reloadStartGrants)) : [];
+  const acts = { onStart, onNewTerminal, onCleanUp, updateTo, onUpdate, takeOver: [...takeOverMenu, ...startMenu] };
   // The card's ⋯ menu; its right-click menu (t-3729) adds the card's own buttons before it.
   const more = machineMoreItems(m, acts);
   const menu = contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, acts));
@@ -271,6 +283,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
       <MachineGauges figures={m.machine} online now={now} />
       <SelfUpdate m={m} />
       <TakeOverLine m={m} />
+      <StartGrantLines m={m} grants={startGrants} now={now} />
       <StandbyFollowingLine m={m} now={now} />
       {colour && <FrameColour machine={m} colour={colour} />}
       {!!m.memoryBytes && <div className="machine-meter">

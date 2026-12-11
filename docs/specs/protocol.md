@@ -3784,7 +3784,9 @@ of `GrantList` where the hub's commands enter, never on its local socket. The hu
 only to a node that offers it (`protocol.capability_missing` `capability` `agent.start_grant.v1` otherwise), and agrees on the capability
 from its own step (t-5861 step 3). Hub step: a member's (or a scoped window's) `GrantList` answer never shows a machine's start grants
 (the owner's, for the whole machine, with their signatures), and a member may not end a grant by an id that is also a start grant's; a
-carried `HelperStart` names its asker's project as the hub knows it (below).
+carried `HelperStart` names its asker's project as the hub knows it (below). Window step (t-5861 step 4): the owner's machine card signs
+`StartGrantSet` with the window's device (`apps/web/src/net/startGrant.ts`, the same bytes as the vectors), sends `StartGrantEnd` and
+`StartedAgentsStop`, and reads the card's lines from `GrantList.start_grants`; offered only for a machine that offers the capability.
 
 - **What it changes.** A machine's owner may let agents start agents on that machine with no card. With a start grant in force for a
   project on a machine, an agent's `agent_start` there (from an agent of the same machine, or carried as `HelperStart` from another)

@@ -79,6 +79,7 @@ import { hubNow } from './net/hubClock';
 import { HubRecordCard } from './components/HubRecordCard';
 import { hubRecordFailureKey, recordToOffer, signHubRecord, type HubRecord } from './net/hubRecord';
 import { useRegisterTakeOver } from './net/standbyGrant';
+import { useRegisterStartGrants } from './net/startGrant';
 import { AUTO_TAKEOVER_CAPABILITY, useRegisterAutoTakeover } from './net/autoTakeover';
 import { QUOTA_SHARE_CAPABILITY, useRegisterProjectQuota } from './net/projectQuota';
 import { HUB_RELEASES_CHECK_CAPABILITY, releaseShownInline, setHubRelease, useRegisterHubRelease } from './net/hubRelease';
@@ -752,6 +753,10 @@ export function App() {
   // record in force changes and now and then (the hub's addresses can change), and shows it to confirm when it says something new.
   const recordOwner = !!(hub && api && device && ownsMachines(role) && live !== undefined);
   useRegisterTakeOver(recordOwner ? api?.command : undefined, device, recordOwner, !hub); // ADR-0086 Amendment B (t-947): "Let this machine take over"
+  // ADR-0170 (t-5861 step 4): "Let agents start agents" on the owner's machine cards, for the projects checked out on each machine.
+  useRegisterStartGrants(recordOwner ? api?.command : undefined, device, recordOwner, (node) => (live ? projectChoices(live) : [])
+    .filter((p) => p.node === node)
+    .map((p) => ({ projectId: p.projectId, name: (p.path ?? '').split(/[\\/]/).filter(Boolean).pop() ?? p.projectId, path: p.path ?? '' })));
   // ADR-0086 Amendment E (t-3558 S3b): automatic take-over, while the hub states it; the hub's own machine is read when the owner presses.
   hubLocalNode.current = signInMachines.find((m) => m.hubLocal)?.id;
   useRegisterAutoTakeover(recordOwner ? api?.command : undefined, device, recordOwner && hubCapabilities.includes(AUTO_TAKEOVER_CAPABILITY),
