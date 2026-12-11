@@ -238,11 +238,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   accept a record no machine would follow. Letting a co-owner (a person with the owner role) take over is a change to the machines'
   owner mark and needs an ADR. The same mark gates the default login (ADR-0149, t-832 F1): the node refuses a co-owner's devices there too, though the
   hub forwards an unscoped owner's request; a decision here covers both.
-- **Windows PowerShell 5.1 in a confined agent: a decision for the person** (white/agent-73, 2026-12-03, t-817). It does not start
-  confined ("Requested registry access is not allowed"), before t-817 and after: it reads the user's registry hive, which grants the
-  user and `RESTRICTED`, not the agent's restricting SIDs. A confined Shell uses `cmd` meanwhile, and `agora doctor` says why. The
-  choice: give the agent's SID read on the few `HKCU` keys PowerShell needs, measured key by key (it changes the user's own registry
-  permissions, so it is the person's to allow), or keep `cmd`. PowerShell 7 (`pwsh`) is not measured.
+- **PowerShell in a Windows confined agent** (t-817, t-6237). Windows PowerShell 5.1 and PowerShell 7.7.0 failed to start under
+  confinement on WHITE. The [2026-12-11 measurement](../reviews/2026-12-11-pwsh7-confined.md) records the Store launch failures
+  and the portable build's registry access error. The confined Shell keeps `cmd`, and `agora doctor` gives the existing reason.
 - **GitHub receipts against the real service** (ADR-0143, t-3217, **human**): reconciling a lost comment or review relies on
   `viewerDidAuthor` being true for entries the App installation wrote, on the review's `createdAt` against the node's clock, and on
   `body` holding the exact bytes sent. The fake GitHub assumes all three. Check them once with a real App installation: lose a

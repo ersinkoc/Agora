@@ -32,7 +32,8 @@ Nothing waits for an answer today: the maintainer decided every item listed here
     a person asks), 15 (ADR-0160 option (a) stays closed).
   - To build:
     - 2 (a): an agent's terminal is ended with the pipe agents' session walk; a person's Shell keeps today's.
-    - 3 (c): measure PowerShell 7 in a confined agent and offer it when it starts; `cmd` until then.
+    - 3 (c): [measured 2026-12-11](../reviews/2026-12-11-pwsh7-confined.md). PowerShell 7.7.0 also fails to start in a confined
+      agent on WHITE. The confined Shell keeps `cmd`.
     - 4 (a): an additive Review flag on `LocalTaskBoardChanged` and `LocalReviewBoardSnapshot` (approved schema).
     - 5: two additive fields carry an agent's current and next confinement level, and the window says when a restart confines more
       (approved schema).
