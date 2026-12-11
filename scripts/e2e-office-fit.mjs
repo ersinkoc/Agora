@@ -93,6 +93,10 @@ try {
         localStorage.setItem('agora.shell', 'on');
         localStorage.setItem('agora.shell.place', 'office');
         localStorage.setItem('agora.attention.mode', 'off');
+        // t-5498: the Office's panel starts folded where the stage is narrow; its rail (Just now) is what is measured.
+        localStorage.setItem('agora.office.panel', 'open');
+        // t-5495: a building tag's project chips are drawn with the whole tag (Labels: Full), not the compact default.
+        localStorage.setItem('agora.office.mapLabels', 'full');
       });
       await page.reload();
       await page.locator('.office-building-tag').first().waitFor({ timeout: 30000 });
