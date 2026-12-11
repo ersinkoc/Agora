@@ -618,14 +618,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a second cargo run beside it, `913faf830` + t-5509 2a/2b, which do not touch the test or `agora update`'s start). It passed 3/3
   alone. Likely the known race: another test thread forks while the copy's write handle is open, so the child holds it. A fix proves
   the race, then copies in a child process or retries the spawn on ETXTBSY for a short time (as the `linux.rs` entry above suggests).
-- `crates/agora/tests/hub_dial.rs` `adr_0155_acceptance_flow_runs_across_two_machines` failed at its step 3 (the leader's give to an
-  agent of another project) with `board.unavailable` where it expects `mesh.recipient_unknown`: twice in a whole `cargo test -p agora`
-  on blackview beside other gates, and once in 40 runs of 8 copies pinned to 2 CPUs (agent-225, 2026-12-10/11, t-5861 2b-2's trees;
-  the same runs with the node at `abf580ade`: 0 of 40). It passes alone. The leader's give (`shared_leader_reply` in
-  `crates/agora-node/src/mesh_server/replies.rs`) answers `board.unavailable` when `reporting_run` finds the supervisor lock held
-  (`try_lock`, `supervisor_busy`) or the hub's answer does not come within `GIVE_WAIT`; the test's `give` retries only
-  `mesh.rate_limited` and the version lag. Unproven which; a fix needs the failing run's cause first (a probe on each of the two), then
-  either a retry of `supervisor_busy` in the give or a wait in the test.
 - `agora-hub`'s `checkpoint::tests::under_a_writer_that_never_pauses_the_log_starts_over_and_its_file_stays_bounded` failed once
   under load (agent-226, 2026-12-10, the whole `cargo test -p agora-hub --lib` on blackview beside another gate, `1169f3db8` + t-3558
   S6, which changes no checkpoint code): "the log grew to 135832312 bytes", the never-started-over size. It passed alone 3 of 3 and in

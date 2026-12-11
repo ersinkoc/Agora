@@ -469,6 +469,22 @@ impl TakeNextGate for Busy {
     }
 }
 
+/// t-6058: a supervisor busy for the first `n` asks (a launch holding it), then running a under 0xa1.
+struct BusyFor(std::sync::atomic::AtomicUsize);
+impl TakeNextGate for BusyFor {
+    fn run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+        self.reporting_run(agent)
+    }
+    fn reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+        let left = self.0.load(std::sync::atomic::Ordering::SeqCst);
+        if left > 0 {
+            self.0.store(left - 1, std::sync::atomic::Ordering::SeqCst);
+            return Err("supervisor_busy");
+        }
+        Runs(std::sync::atomic::AtomicBool::new(false)).reporting_run(agent)
+    }
+}
+
 /// Records each give it is asked to carry out, and answers `answer`.
 struct Gives(
     Mutex<Vec<(String, String, String, String)>>,
@@ -739,9 +755,13 @@ fn only_the_grants_leader_from_its_bound_run_gives_and_only_while_the_grant_says
         .change_team(&grant(2, &[GrantAction::Give], later), |_| true)
         .unwrap();
     assert_eq!(code(&give(&mut a, "t-1", "b")), "team.grant_refused");
-    // A supervisor busy for a moment is a retry, never a refusal that reads as final.
+    // A supervisor busy past the leader's wait is a retry, never a refusal that reads as final.
     server.set_take_next_gate(Arc::new(Busy));
     assert_eq!(code(&give(&mut a, "t-1", "b")), "board.unavailable");
+    // t-6058: busy for a moment within the wait (a launch holding it): the give goes on to the control layer, as if the supervisor had
+    // never been busy, and its answer is the control layer's (this connection's refusal), not `board.unavailable`.
+    server.set_take_next_gate(Arc::new(BusyFor(std::sync::atomic::AtomicUsize::new(3))));
+    assert_eq!(code(&give(&mut a, "t-1", "b")), "team.grant_refused");
     drop((a, server));
     let _ = std::fs::remove_dir_all(dir);
 }

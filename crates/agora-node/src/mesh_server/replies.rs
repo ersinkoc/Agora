@@ -1059,18 +1059,13 @@ pub(super) fn leader_give_reply(
             Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "agent"),
         ));
     };
-    // The calling run as the supervisor runs it now: the stamp a leader call carries (ADR-0155 point 4). `reporting_run`: the run alone (a
-    // leader that acts without asking is still the leader; whom it may give to is checked by the control layer), without blocking.
-    let gate = links
-        .take_next
-        .gate
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let run = match gate.map(|g| g.reporting_run(conn.agent())) {
-        Some(Ok(run)) => run,
+    // The calling run as the supervisor runs it now: the stamp a leader call carries (ADR-0155 point 4). The run alone (a leader that acts
+    // without asking is still the leader; whom it may give to is checked by the control layer), never blocking on the supervisor; t-6058:
+    // asked again for a moment while it is busy, with no lock held here (`leader_reporting_run`).
+    let run = match links.take_next.leader_reporting_run(conn.agent()) {
+        Ok(run) => run,
         // The supervisor is busy for a moment: try again, not a refusal that reads as final (agora-ac's nit).
-        Some(Err("supervisor_busy")) => {
+        Err("supervisor_busy") => {
             return Some(refuse(
                 Error::new(ErrorCode::BoardUnavailable).with("project_id", project),
             ))
@@ -1179,15 +1174,10 @@ pub(super) fn leader_transfer_reply(
         },
     };
     // The calling run as the supervisor runs it now (ADR-0155 point 4), as for a give.
-    let gate = links
-        .take_next
-        .gate
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let run = match gate.map(|g| g.reporting_run(conn.agent())) {
-        Some(Ok(run)) => run,
-        Some(Err("supervisor_busy")) => {
+    // t-6058: asked again for a moment while the supervisor is busy, with no lock held here (`leader_reporting_run`).
+    let run = match links.take_next.leader_reporting_run(conn.agent()) {
+        Ok(run) => run,
+        Err("supervisor_busy") => {
             return Some(refuse(
                 Error::new(ErrorCode::BoardUnavailable).with("project_id", project),
             ))
@@ -1422,10 +1412,10 @@ fn shared_leader_reply(
             Error::new(ErrorCode::TeamGrantExpired).with("project_id", project),
         ));
     }
-    let gate = runs.gate.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let run = match gate.map(|g| g.reporting_run(conn.agent())) {
-        Some(Ok(run)) => run,
-        Some(Err("supervisor_busy")) => return Some(unavailable()),
+    // t-6058: asked again for a moment while the supervisor is busy, with no lock held here (`leader_reporting_run`).
+    let run = match runs.leader_reporting_run(conn.agent()) {
+        Ok(run) => run,
+        Err("supervisor_busy") => return Some(unavailable()),
         _ => {
             return Some(refuse(
                 Error::new(ErrorCode::TeamNotLeader).with("project_id", project),

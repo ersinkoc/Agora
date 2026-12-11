@@ -50,6 +50,8 @@ const GIVE_WAIT: Duration = Duration::from_secs(45);
 /// t-3205 S11b: how long a leader's `task_transfer` on a shared project waits: past the hub's own waits for the target's machine (5 s
 /// for the probe, then 30 s for the dispatch) and the uplink's for any request (40 s), as a give waits.
 const TRANSFER_WAIT: Duration = Duration::from_secs(45);
+/// t-6058: how long a leader's call waits for a busy supervisor before it answers `board.unavailable`.
+const LEADER_RUN_WAIT: Duration = Duration::from_secs(2);
 /// How long "this project is not shared" is believed before the hub is asked again.
 const LOCAL_FOR: Duration = Duration::from_secs(10);
 
@@ -352,7 +354,25 @@ impl TakeNext {
     }
 
     fn github_reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
-        let deadline = Instant::now() + Duration::from_millis(250);
+        self.reporting_run_within(agent, Duration::from_millis(250))
+    }
+
+    /// t-6058: the calling run of a leader's call (`task_give`, `task_transfer`), as the supervisor runs it now, asked again while the
+    /// supervisor is busy for up to [`LEADER_RUN_WAIT`]: a launch or a stop holds it for a moment, more under load, and a leader's call
+    /// that met it answered `board.unavailable` at once (hub_dial adr_0155, e2e-task-handon). Called on the tool call's own thread with
+    /// no lock held; it never blocks on the supervisor (`reporting_run` only tries it), so a launch that closes this endpoint while it
+    /// holds the supervisor cannot wait on it. Past the wait it is still `supervisor_busy`.
+    pub(super) fn leader_reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+        self.reporting_run_within(agent, LEADER_RUN_WAIT)
+    }
+
+    /// The supervisor's answer, tried again every 10 ms while it is busy, until `wait` has passed; sleeps only between tries.
+    fn reporting_run_within(
+        &self,
+        agent: &AgentId,
+        wait: Duration,
+    ) -> Result<[u8; 16], &'static str> {
+        let deadline = Instant::now() + wait;
         loop {
             let run = self.reporting_run(agent);
             if run != Err("supervisor_busy") {
