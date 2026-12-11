@@ -1,0 +1,332 @@
+# The 3D Office at scale: a review end to end (t-6313)
+
+Reviewed: main at 5de71a637. `apps/web/src/office` is unchanged from there to cdd53b406 (`git diff --stat` is empty). This doc is
+review only: it changes no product code. Every scale picture comes from a throwaway fixture in an export.
+
+Earlier rounds already cover the Office at the demo's size (three machines, at most eight agents):
+[the five audit rounds](2026-12-05-office-audit.md) (Gaps 1–20), [the phone audit](2026-12-06-office-phone-audit.md) and
+[the visual quality plan](2026-12-10-live-office-visual-quality-plan.md) (t-5506). None of them went past nine agents on a floor, four
+floors in a building or twelve machines, which are the limits the scene is built around. This round starts at those limits. Each
+finding says whether it is **new**, **still open** from an earlier round, or **partly fixed** (fixed for the demo's size, open past it).
+
+## 1. What was run
+
+- **Fixture (throwaway, not pushed):** `?office-fleet=NAME` in the dev demo (`fixtures.ts`) replaces the demo's agents, machines,
+  approvals, boards and projects with a generated fleet. Agents are named `<kind> · <colour>`, and their states cycle working, idle,
+  working, finished, idle. One agent, renamed **zed · violet**, needs you and has one approval. Its name sorts last, so it lands on the
+  last machine's last floor, past every limit.
+- **Fleets:**
+  - **One machine, one project:** 1, 8, 9, 10, 30 and 100 agents.
+  - **One machine, 100 agents in 10 projects (10 floors).**
+  - **One machine with 4 and with 5 floors**, 3 agents each.
+  - **Several machines,** each with 2 projects × 3 agents: 5 machines (1 offline), 12 (2 offline), 13 (2 offline) and 20 (3 offline).
+  - **One project across six machines** ("shared-app"), with each machine's own projects beside it.
+- **Browser:** headless Chromium 1248 at 1440×900 and at a 390×844 phone. Desktop is shot in both themes; phone in dark, with the
+  key phone cases also in light.
+- **What each run records:**
+  - the campus, then the machine that holds zed, then its floor;
+  - `renderer.info` after the last render: draw calls and triangles;
+  - the visible tags, needs-you chips, "+N" and the stage hint;
+  - whether zed has a tag, and whether the rail lists zed.
+- **Follow-up shots:**
+  - how zed is reached from the rail, from the map chip, and from Places → "Needs you (1)";
+  - the shared project chosen in "Project across machines".
+- **Perf:** draw calls and triangles come from the same runs (§6). Frame timing needs a perf window (planned after v0.3.68) and
+  real-GPU runs (asked of mac and WHITE). Those numbers are **pending**; §6 says which steps wait for them.
+
+## 2. Limits the scene is built around (code)
+
+| Limit | Where | What happens past it |
+| --- | --- | --- |
+| 12 buildings on the campus (`CAMPUS_LIMIT`) | `scene.ts:29`, `:305`; tags `Office.tsx:557` | The 13th and later machines are not drawn and have no tag. |
+| 4 floors in a building (`FLOOR_LIMIT`) | `scene.ts:309` | A 5th project has no floor until it is chosen in Places. |
+| 9 desks on a floor (`DESK_LIMIT`), 3 per floor on the campus | `scene.ts:312`; tags `Office.tsx:299` | The 10th agent has no desk and no tag. |
+| Order | `byName` (`model.ts:70`), then `includePlaces` (`directory.ts:42`) | The first N **by name** are kept. Only the selected agent and a traced route's two ends are pinned. |
+
+What gets cut is decided by name, not by what matters. An agent that needs you, a machine that is working, and a floor with a stalled
+task all lose their places to a name that sorts earlier.
+
+## 3. Findings: scale and legibility
+
+### O1 — An agent that needs you, past a limit, is not on the map at all (new, high)
+
+**Evidence.**
+- **13 machines** ([dark](../ux/screens/office-audit/2026-12-11-t6313-13-machines-campus-dark.png)) **and 20 machines**
+  ([light](../ux/screens/office-audit/2026-12-11-t6313-20-machines-campus-light.png)):
+  - zed's machine (Maple, then Tundra) is not drawn, and the map has **no needs-you chip** (`needsChips: []`).
+  - Two offline machines (Kestrel, Linden) take campus slots that Maple, online with an agent waiting, does not get.
+  - The status bar and the right sidebar still say "1 needs you"; the map is the only place that doesn't.
+- **10 agents and more on one floor**
+  ([30 agents](../ux/screens/office-audit/2026-12-11-t6313-30-agents-floor-dark.png),
+  [100 agents](../ux/screens/office-audit/2026-12-11-t6313-100-agents-floor-light.png)): zed has no desk and no tag (`zedTag: 0` from
+  one-10 up). With 9 agents it has both.
+- **Floors:** by the same code path, a 5th floor holding the only needs-you agent is not drawn (`scene.ts:309` pins only route ends).
+
+**Where.**
+- `scene.ts:305`, `:309` and `:312` choose with `includePlaces`, whose `pinned` covers the selection and route ends only.
+- `Office.tsx:557` (campus tags) and `Office.tsx:299` (floor tags) take a plain `slice(0, LIMIT)`, so tags and scene can disagree
+  as soon as anything is pinned.
+
+**Fix.**
+- One function in `directory.ts`, used by both the scene and the tags, picks what is shown. It **pins** what needs you (an agent
+  `needs-you`, the floor and machine holding one) as well as the selection and route ends.
+- It **ranks** the rest only by online, then offline, and keeps name order within that. A rank by working and idle would move desks
+  every few seconds as states flip, so the pinned list carries what matters and the rest stays still.
+- The tags read the same list.
+
+**Cost.** About 45 min with `directory.test.ts` cases (a needs-you agent at desk 30, floor 5, machine 13), plus one shot each at
+one-30, floors-5 and m13.
+
+### O2 — The campus shows twelve machines with no way to reach the rest from the map, and its hint misleads (new, medium)
+
+**Evidence.**
+- At 13 and 20 machines the hint says "Choose a building to see the rest of the campus." Choosing a building shows that building;
+  the other 1–8 machines are reachable only through Places
+  ([Needs you (1)](../ux/screens/office-audit/2026-12-11-t6313-13-machines-places-needs-dark.png) → zed's row, which does
+  [reach Maple › billing › zed](../ux/screens/office-audit/2026-12-11-t6313-13-machines-hidden-agent-dark.png)).
+- The same wording problem shows on floors and desks: in a close-up of zed at its own desk, the hint still says "Choose an agent in
+  the directory to visit their desk"
+  ([close-up](../ux/screens/office-audit/2026-12-11-t6313-30-agents-chip-closeup-light.png)).
+
+**Where.** `Office.tsx:521` (`office-more-buildings`, `-floors`, `-agents`). The hint is chosen by count, not by what is selected.
+
+**Fix.**
+- Say what is left out and offer the way there: "8 more machines · Show in Places" (a button that opens Places, filtered to the
+  machines not drawn).
+- Do the same for floors and desks ("21 more agents on api · Show").
+- Drop the hint in an agent's close-up.
+- New Fluent strings in en and tr.
+
+**Cost.** About 40 min.
+
+### O3 — On a phone, five or more machines bury the campus under their tags (partly fixed, high on phone)
+
+**Evidence.**
+- 5 machines ([dark](../ux/screens/office-audit/2026-12-11-t6313-5-machines-phone-dark.png),
+  [light](../ux/screens/office-audit/2026-12-11-t6313-5-machines-phone-light.png)): Atlas, Cedar and Birch are under Ember's tag,
+  and the needs-you mark "1" sits on top of them.
+- 13 machines ([dark](../ux/screens/office-audit/2026-12-11-t6313-13-machines-phone-dark.png),
+  [light](../ux/screens/office-audit/2026-12-11-t6313-13-machines-phone-light.png)): twelve tags in one pile over a 200 px campus;
+  no building can be tapped.
+- Items 6 and 7 of the phone audit (t-3145) fixed this for the demo's three machines (seven tags, 0 overlapping). Past three it is open.
+
+**Where.** `placeLabels` (`scene.ts:1297–1400`) moves a building tag up past the one it meets, at most 8 steps. On a narrow stage there
+is no room left, so tags land on each other.
+
+**Fix.** On a narrow stage, campus tags follow the same rule as a floor's ("Busiest 2"):
+- the needs-you building, and the busiest one or two, get a full tag;
+- every other building gets a 10 px dot in its state colour at its roof (it stays tappable through the scene's own hit test);
+- a "+N machines" chip opens Places;
+- the Labels control already names the mode.
+
+**Cost.** About 1 h, with phone-frame e2e and both themes at m5 and m13.
+
+### O4 — A floor's "+N" counts only within its first nine, so 30 and 100 agents both read "+5" (new, medium)
+
+**Evidence.** [30 agents](../ux/screens/office-audit/2026-12-11-t6313-30-agents-floor-dark.png),
+[100 agents](../ux/screens/office-audit/2026-12-11-t6313-100-agents-floor-light.png),
+[phone, 10 agents](../ux/screens/office-audit/2026-12-11-t6313-10-agents-phone-floor-dark.png):
+
+| Agents on the floor | Tags + "+N" (desktop) | Tags + "+N" (phone) |
+| --- | --- | --- |
+| 8 | 4 + "+4" | 2 + "+6" |
+| 9 | 4 + "+5" | 2 + "+7" |
+| 10 | 4 + "+5" | 2 + "+7" |
+| 30 | 4 + "+5" | 2 + "+7" |
+| 100 | 4 + "+5" | 2 + "+7" |
+
+The title card says "100 agents". The floor says 9.
+
+**Where.** `Office.tsx:299`: `labelAgents = floor.agents.slice(0, DESK_LIMIT)`, and `labelPlan.more` counts within that.
+
+**Fix.** "+N" counts every agent on the floor without a tag. When some have no desk, it says so: "+5 · 21 more in Places" (the second
+part is a button, as in O2).
+
+**Cost.** About 20 min.
+
+### O5 — A floor of 10, 30 or 100 agents looks the same, and so does a building of 1 or 100 (new, medium; needs a decision)
+
+**Evidence.** From 9 agents on, the floor draws the same nine desks: one-9 to one-100 are all 50–52 calls and 82k triangles. On the
+campus, a building of one agent and one of 100
+([100 agents](../ux/screens/office-audit/2026-12-11-t6313-100-agents-campus-dark.png)) are the same model
+([30 agents, light](../ux/screens/office-audit/2026-12-11-t6313-30-agents-campus-light.png)). Only the tag's numbers change. Nothing on the map says "this floor is crowded".
+
+**Fix options.**
+- **(a) Hot desks:** past nine, a floor gains a compact "hot desk" bench, a row of small instanced figures, one per agent, coloured by
+  state. It stays one draw call and scales to 100 at a few hundred triangles each.
+- **(b) A counter on the floor's board:** "+21 not at a desk". It is cheap, but it's text, not a picture.
+- **(c) Storeys:** a building's height follows its agent count, so 100 agents is visibly a tower on the campus.
+
+I recommend **(a) plus (c)**: the Office's promise is that you see the fleet, and both are picture, not text. (a) needs the perf
+window's numbers for 100 instanced figures.
+
+**Cost.** (a) about 1 h. (b) about 20 min. (c) about 45 min.
+
+### O6 — Ten projects on one machine: the building draws four floors and says nothing of the other six (new, medium)
+
+**Evidence.** [10 projects](../ux/screens/office-audit/2026-12-11-t6313-10-projects-building-dark.png):
+- The building shows api, auth, billing and cli, and the Places list shows all ten.
+- The hint is "Choose a floor to see the rest of this building." No "+6 floors" appears on the building.
+
+**Where.** `scene.ts:309`, `office-more-floors`.
+
+**Fix.** Pin floors as in O1 (the floor holding an agent who needs you). Put a "+6 floors" tag on the roof that opens the floor list (as O2).
+
+**Cost.** Folded into O1 and O2.
+
+### O7 — A project across machines: right in the rail, right on the map (checked, no change)
+
+[Shared project, light](../ux/screens/office-audit/2026-12-11-t6313-shared-project-light.png),
+[dark](../ux/screens/office-audit/2026-12-11-t6313-shared-project-dark.png):
+- With "shared-app" chosen, the campus draws its six machines with only that project's floors: 98 calls against 168 for all
+  projects.
+- Each tag counts that project only, and the rail lists "Project locations".
+- The needs-you chip of another project leaves the map; the sidebar keeps it. That reads as intended: the map is scoped.
+
+The 12-machine limit applies here too (`Office.tsx:416`, `scene.ts:305`). O1's ranking covers it.
+
+### O8 — Smaller things (new, low)
+
+- **The "Needs you" row on the campus doesn't visit the agent when the right sidebar is open.**
+  - `CampusOverview.tsx:144`: `onClick={inSidebar}` focuses the sidebar's card instead. This is deliberate (no second Allow). It is
+    the only one-click path to the agent's desk that remains after O1 hides the chip.
+  - Once O1 lands, the map chip comes back, and this can stay.
+- **The bottom-left "Labels" caption has no backing.**
+  - Over a light floor in the dark theme it nearly vanishes
+    ([10 projects](../ux/screens/office-audit/2026-12-11-t6313-10-projects-building-dark.png)).
+  - Give it the hint's backing token. About 10 min.
+
+## 4. Motion: what moves, and what it means
+
+| State | Motion (`scene.ts:1180–1240`) | Reads as |
+| --- | --- | --- |
+| working | Typing pose at the desk (`work`, `WORK_LEAN`); walks to the floor's board and back on a task change | Busy. Clear. |
+| needs you | Marker bobs, halo breathes and turns; the floor's strips pulse every 1.2 s (`floorPulse.ts`) | Calling. Clear, the loudest motion. |
+| idle, no task (on a break) | Walks to the garden by the lift and sits (`garden.ts`) | Resting. Clear, and Gap 8's tag stays at the desk. |
+| idle with a task (stalled, Gap 17) | Stays at the desk with the same slow sway as a short idle | Looks like a pause, not a stall. Gap 17 added the tag's words, but the motion is not distinct. |
+| finished | Turned 0.65 rad from the desk, still | Hard to read. A still figure is "idle" to most eyes. |
+| offline machine | No motion | Correct. |
+| **the cat** | Always walks a circuit: the courtyard on the campus, the floor on a floor; naps and watches on a timer (`cat.ts`) | **Nothing.** It is the only motion with no meaning, and it keeps the frame loop running (P1). |
+
+**Proposals.**
+- **M1 — The cat's motion means something** (new, low, about 45 min). With nothing to report, it sleeps on its cushion: no
+  motion, no frames. When an agent needs you it walks to that desk and sits there, a second cue beside the halo. It sits on the
+  floor shown, or in the courtyard nearest that building on the campus. This also removes P1's cost when nothing happens.
+- **M2 — Finished reads as done** (new, low, about 30 min). A short stand-and-stretch on the change, then the screen shows the
+  green tick, so the desk says it, not the pose.
+- **M3 — Stalled gets its own pose** (still open from Gap 17, low, about 30 min). Hands off the keyboard, head down, no sway.
+
+Reduced motion and "Pause motion" stop all of it, and the scene then draws only on change (`scene.ts:1030–1042`). That part is right.
+
+## 5. Navigation and camera
+
+- **N1 — Camera moves are cuts** (still open, t-5506 #4). `reset()` sets the camera at once (`scene.ts:892–935`).
+  - A needs-you chip cuts twice, campus → machine → agent, 700 ms apart, which reads as two jumps.
+  - OrbitControls has no damping.
+  - Fix: a 350 ms ease-out between the two poses (off under reduced motion), and `enableDamping` with 0.12. About 45 min.
+- **N2 — Keyboard zoom is missing, and keyboard rotate is hidden** (new, low).
+  - The canvas takes focus (`tabIndex 0`). Arrows pan, and Shift, Ctrl or ⌘ with the arrows rotate (three 0.187's OrbitControls),
+    but nothing says so. There is no zoom key.
+  - Fix: +/− and PageUp/PageDown dolly. Name all three in "How to read the office". About 30 min.
+- **N3 — Touch** is right: drag orbits, pinch zooms, "Camera views" on a phone. Tags meet 44 px (phone audit). No change.
+- **N4 — Walk mode** (WASD, arrows, E, Esc) belongs to agent-216's t-6312 and t-6314. It's out of this round.
+
+## 6. Performance
+
+### What the scene draws (`renderer.info`, last render; headless, so counts are exact and times are not)
+
+| View | Draw calls | Triangles |
+| --- | --- | --- |
+| Campus, 1 machine, 1 agent | 25 | 85k |
+| Campus, 1 machine, 8–100 agents | 29 | 87k |
+| Campus, 1 machine, 4 or 5 floors | 58–60 | 122k |
+| Floor, 8 agents | 49 | 77k |
+| Floor, 9–100 agents | 50–52 | 82–83k |
+| Building, 4 floors of 3 agents shown (5 projects) | 60 | 98k |
+| Building, 4 floors of 9 desks shown (10 projects, 100 agents) | 145 | 126k |
+| Campus, 5 machines | 119 | 303k |
+| Campus, 6 machines (all projects / one shared project) | 168 / 98 | 347k / 276k |
+| Campus, 12 machines | 281 | 633k |
+| Campus, 13 / 20 machines (12 drawn) | 279 / 318 | 632k / 636k |
+| Close-up of one agent | 31–35 | 47–70k |
+
+**Reading.**
+- Agent count costs nothing in the scene past the desk limit: one-10 and one-100 draw the same.
+- Machine count is what costs: about **23 draw calls and 50k triangles per building**, with no batching across buildings. The
+  12-machine campus is the heaviest view in the Office, about 10× a single building.
+- The shadow pass is counted in these numbers when it runs. Whether it ran in each capture (animating vs. paused) is checked in the
+  perf window.
+
+### P1 — The cat keeps the Office drawing 30 times a second, with its shadows, forever (new, medium; numbers pending)
+
+`scene.ts:1029–1042`: while motion is allowed, the loop draws at 30 fps whenever **any** figure, flight **or the cat** exists. Each of
+those draws sets `shadowMap.needsUpdate = true`, re-rendering the sun's 1024² PCF-soft shadow map (512² under 700 px). The campus
+always has the courtyard cat. So a campus with one idle agent, or none, draws at 30 fps with shadows for as long as the Office is on
+screen. The page being hidden or the Office scrolled away does stop it (`visibilitychange`, `IntersectionObserver`).
+
+**Fix, in order of cost.**
+1. M1: the cat sleeps when nothing happens, so the loop stops.
+2. Shadows re-render only when a caster moved more than a few centimetres since the last shadow pass. A figure typing in place
+   doesn't need a new shadow map every frame; the contact shadows already follow figures.
+3. With only small idle motion (typing, sway, the halo), draw at 15 fps, and keep 30 for walking and flights.
+
+**Cost.** About 45 min each. They need the perf window's frames-per-second and frame time with the cat alone, then with 8 typing
+figures, before and after.
+
+### P2 — The 12-machine campus has no level of detail (new, medium; numbers pending)
+
+Each campus building draws its floors' furniture, screens and figures at full detail at a distance where a desk is a few pixels.
+
+**Fix.** At campus scale with more than four buildings, a building that is not active draws its slabs, windows lit by state and one
+instanced dot per agent. Desks, screens and plants are skipped. A target: under 100 draw calls for 12 machines.
+
+**Cost.** About 1 h, plus the perf window and real-GPU numbers to set the threshold.
+
+### P3 — The phone and the hidden window
+
+- **Phone:** the same scene at `setPixelRatio(min(devicePixelRatio, 1.5))` with a 512² shadow map. P1 and P2 matter most there.
+  Pending: a real phone or mac Safari frame time at 5 and 12 machines.
+- **Hidden:** the loop stops (code). To be measured in the perf window: rAF callbacks per 10 s with the tab hidden, the Office
+  scrolled away, paused, reduced motion, and animating.
+
+### Pending numbers (marked in the plan)
+
+| Measurement | Where | Status |
+| --- | --- | --- |
+| rAF callbacks per 10 s: animating, paused, reduced, Office off screen, tab hidden; at 1, 8 and 12 machines | blackview perf window, after "TAGGED v0.3.68" | pending |
+| `scripts/perf-office.mjs` 8 and 100 flip agents, campus and floor (`AGORA_PERF_FLOOR`), p95 and long tasks | same window | pending |
+| Same on a real GPU | mac (agent-75), WHITE (agent-127) | asked, pending |
+| Frame time of the 12-machine campus | blackview window via the fixture. perf-office runs one real machine, so a real-GPU 12-machine number needs the fixture there too | pending |
+
+## 7. Plan, ranked (each step one push, under 1 h)
+
+| # | Step | Findings | Files | Needs perf numbers |
+| --- | --- | --- | --- | --- |
+| 1 | Show what matters past the limits: pin needs-you agents, floors and machines; offline machines last; tags and scene read one list | O1, O6 | `directory.ts`, `scene.ts:305–312`, `Office.tsx:299,557`, tests | no |
+| 2 | Say what is left out, with a way there: "8 more machines · Show in Places", "+6 floors", no hint in a close-up | O2, O6 | `Office.tsx:521`, `web.ftl` en/tr | no |
+| 3 | "+N" counts the whole floor ("+5 · 21 more in Places") | O4 | `Office.tsx:299`, `scene.ts` placeLabels | no |
+| 4 | Phone campus with five or more machines: full tags for needs-you and the busiest two, state dots for the rest, "+N machines" | O3 | `Office.tsx`, `scene.ts` placeLabels, `office.css` | no (phone-frame e2e, both themes) |
+| 5 | The cat sleeps when nothing happens and goes to the agent who needs you; the loop stops when it sleeps | M1, P1 (1) | `cat.ts`, `scene.ts` tick | yes: frames per 10 s before and after |
+| 6 | Shadows re-render only on real movement | P1 (2) | `scene.ts` tick, figures | yes |
+| 7 | Camera eases between poses, damping on | N1 | `scene.ts` reset | no |
+| 8 | Campus level of detail past four buildings | P2 | `scene.ts`, `campus.ts` | yes: sets the threshold |
+| 9 | A crowded floor looks crowded: hot-desk bench (and storeys by agent count) | O5 | `scene.ts`, `floorPlan.ts`, `campus.ts` | yes: 100 instanced figures |
+| 10 | Keyboard zoom, and the camera keys named in the legend | N2 | `scene.ts`, `Office.tsx`, `web.ftl` | no |
+| 11 | Finished and stalled poses | M2, M3 | `scene.ts`, `avatarMotion.ts` | no |
+| 12 | "Labels" caption backing | O8 | `office.css` | no |
+
+Steps 1 to 4 make the Office tell the truth at scale and need no numbers: they come first. Steps 5, 6 and 8 wait for the perf window,
+and 9 waits for 8.
+
+The order with agent-216's work in `apps/web/src/office` is agreed:
+1. t-6312, the walk and pose fix, lands first. It touches `avatar.ts`, not `scene.ts`. Its `perf-office` numbers are p95 2.20 ms at
+   30 agents and 2.00 ms at 100, with no frame over 8 ms.
+2. Steps 1 to 4 come next.
+3. t-6314 (time of day, Tour) goes on top.
+
+Steps 5, 6, 7 and 11 change `scene.ts`'s tick and pose code, which t-6314 may touch too, so they are leased with agent-216.
+
+## 8. Files
+
+- Screens: `docs/ux/screens/office-audit/2026-12-11-t6313-*.png` (17).
+- The fixture, the renderer probe and the two shot scripts stay in the export. They are not product code, and are not pushed.
