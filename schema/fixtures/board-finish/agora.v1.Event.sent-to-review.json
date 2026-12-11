@@ -1,0 +1,15 @@
+{
+  "producerId": "hub",
+  "seq": "25",
+  "atMs": "1764720000000",
+  "taskHistoryRecorded": {
+    "projectId": "demo",
+    "taskId": "t-6",
+    "entry": {
+      "kind": "TASK_HISTORY_KIND_SENT_TO_REVIEW",
+      "atMs": "1764720000000",
+      "actorUserId": "owner",
+      "text": "Please check the new copy"
+    }
+  }
+}

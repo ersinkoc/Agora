@@ -290,6 +290,17 @@ paths are to dispatch the task to an agent and wait, or to archive it, which hid
 - A stale view cannot finish a task someone else just claimed: the claim revision guards it.
 - The audit row and the history row make every person move visible and distinct from an agent's reviewed work.
 
+### Build order
+
+1. **The schema step** (t-5961): `BoardEdit.finish` (7, `BoardTaskFinish`), `TaskFinishTarget`, `TaskHistoryKind` `MARKED_DONE` (18) and
+   `SENT_TO_REVIEW` (19), `TaskReview.reported_by_user_id` (7), the codes `task.finish_stale` and `task.finish_has_open_subtasks`,
+   the capability `board.finish.v1` (named, offered by no hub yet: the board's keeper refuses the arm until step 2), fixtures in
+   `schema/fixtures/board-finish/`, `docs/specs/protocol.md` "Mark done and Send to review", and the terminal client's two history
+   words.
+2. **The hub:** the board's keeper answers the move, the claim and subtask checks, the review by a person, the audit, and the
+   capability in every window's `Welcome`.
+3. **The window:** the two drop-table rows, Move to, the dialogs and the history words.
+
 ### Open questions (answered 2026-12-10 with the recommended answers)
 
 1. Owner only (recommended), or also members with the board's edit rights?

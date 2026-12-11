@@ -1,0 +1,12 @@
+{
+  "requestId": "r-6",
+  "idempotencyKey": "k-6",
+  "boardEdit": {
+    "projectId": "demo",
+    "finish": {
+      "taskId": "t-6",
+      "target": "TASK_FINISH_TARGET_REVIEW",
+      "reason": "Please check the new copy"
+    }
+  }
+}

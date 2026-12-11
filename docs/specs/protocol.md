@@ -3391,6 +3391,23 @@ A node never sets either field: the hub takes neither from a node (`valid_agent_
 transfer whose fields carry one is refused or arrives without its fields, as for `rank`. A machine's own board gets the stage
 and reopen in a later step.
 
+### Mark done and Send to review (ADR-0163 Amendment A)
+
+A person's own move of a task to Done or Review, without an agent's report. `BoardEdit.finish` (7, `BoardTaskFinish`: `task_id` 1,
+`target` 2, `claim_revision` 3, `reason` 4) with `TaskFinishTarget` `DONE` (1) or `REVIEW` (2). Only an unscoped owner sends it,
+from a window; a node takes no `BoardEdit` and no agent tool reaches it. `claim_revision` is the claim the window read (0 for a task
+no agent holds); a changed state or claim is refused with `task.finish_stale`. Mark done takes an open or claimed task; a task in
+Review is decided by Accept (`TaskReviewDecide`), and Mark done is refused there with `task.finish_stale`. A parent with an
+unfinished subtask is refused with `task.finish_has_open_subtasks`. Send to review takes an open or claimed task and records a
+`TaskReview` whose `reported_by_user_id` (7) is the person and whose `reporting_agent_id` is empty, with `reason` as its note. A
+claimed task's claim ends as on Take back. The history gains `TASK_HISTORY_KIND_MARKED_DONE` (18) or
+`TASK_HISTORY_KIND_SENT_TO_REVIEW` (19) with the person and the reason (bounded untrusted text), and the Team audit records the
+`board_edit`.
+
+A hub offers `board.finish.v1` in a window's `Welcome` once it answers the move; a window offers Mark done and Send to review only
+then. In the schema step (t-5961) no hub offers it yet: the board's keeper refuses the arm with `protocol.capability_missing`
+`board.finish.v1` and changes nothing.
+
 ### Shared task detail, history and claim control (ADR-0148)
 
 `board.history.v1` advertises `TaskRead` (182, result 81) and `TaskTakeBack` (183, empty success). They name a shared

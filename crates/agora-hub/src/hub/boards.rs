@@ -313,6 +313,12 @@ impl Hub {
             Edit::Archive(edit) if edit.archived => Kind::Archived,
             Edit::Archive(_) => Kind::Restored,
             Edit::Reopen(_) => Kind::Reopened,
+            Edit::Finish(finish)
+                if finish.target() == agora_protocol::v1::TaskFinishTarget::Review =>
+            {
+                Kind::SentToReview
+            }
+            Edit::Finish(_) => Kind::MarkedDone,
         };
         let restored = match &edit {
             agora_protocol::v1::board_edit::Edit::Archive(request) if !request.archived => g

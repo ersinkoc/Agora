@@ -1,0 +1,15 @@
+{
+  "producerId": "hub",
+  "seq": "24",
+  "atMs": "1764720000000",
+  "taskHistoryRecorded": {
+    "projectId": "demo",
+    "taskId": "t-5",
+    "entry": {
+      "kind": "TASK_HISTORY_KIND_MARKED_DONE",
+      "atMs": "1764720000000",
+      "actorUserId": "owner",
+      "text": "Fixed by hand"
+    }
+  }
+}

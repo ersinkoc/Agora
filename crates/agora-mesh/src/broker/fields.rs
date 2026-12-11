@@ -565,6 +565,10 @@ impl Mesh {
                 self.emit_dependents_fields(project, &id);
                 Ok(id)
             }
+            // ADR-0163 Amendment A's schema step (t-5961): the board's keeper answers Mark done and Send to review in the hub step.
+            // Until then no hub offers `board.finish.v1`, and a window that sends one anyway changes nothing.
+            Edit::Finish(_) => Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::BOARD_FINISH_V1)),
         }
     }
 
@@ -1110,5 +1114,36 @@ mod tests {
         .unwrap();
         assert_eq!((fields.stage, fields.waits), (0, false));
         assert!(valid_agent_task_fields(&fields));
+    }
+
+    /// ADR-0163 Amendment A's schema step: until the hub step, the board's keeper refuses a person's Mark done and Send to review
+    /// and changes nothing, so no hub offers `board.finish.v1` yet.
+    #[test]
+    fn the_keeper_refuses_a_finish_until_the_hub_step() {
+        let mut mesh = Mesh::new(Limits::default());
+        let task = mesh
+            .edit_board("p", "owner", new_task("Copy", &[]), 1)
+            .unwrap();
+        for target in [
+            agora_protocol::v1::TaskFinishTarget::Done,
+            agora_protocol::v1::TaskFinishTarget::Review,
+        ] {
+            mesh.take_events();
+            let e = mesh
+                .edit_board(
+                    "p",
+                    "owner",
+                    Edit::Finish(agora_protocol::v1::BoardTaskFinish {
+                        task_id: task.as_str().to_owned(),
+                        target: target as i32,
+                        ..Default::default()
+                    }),
+                    2,
+                )
+                .unwrap_err();
+            assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
+            assert_eq!(mesh.tasks[&task].task.state(), &TaskState::Open);
+            assert!(mesh.take_events().is_empty());
+        }
     }
 }

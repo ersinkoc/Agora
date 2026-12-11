@@ -1085,6 +1085,8 @@ tui-task-history-checkpoint = Checkpoint written
 tui-task-history-transferred = Handed on at its checkpoint
 tui-task-history-staged = Moved between Backlog and To do
 tui-task-history-reopened = Reopened
+tui-task-history-marked-done = Marked done
+tui-task-history-sent-to-review = Sent to review
 tui-task-history-assignee = To { $name }
 tui-task-history-age = { $unit ->
         [s] { $n } s

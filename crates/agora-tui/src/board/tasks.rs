@@ -186,6 +186,8 @@ fn history_key(kind: TaskHistoryKind) -> &'static str {
         TaskHistoryKind::Transferred => key!("tui-task-history-transferred"),
         TaskHistoryKind::Staged => key!("tui-task-history-staged"),
         TaskHistoryKind::Reopened => key!("tui-task-history-reopened"),
+        TaskHistoryKind::MarkedDone => key!("tui-task-history-marked-done"),
+        TaskHistoryKind::SentToReview => key!("tui-task-history-sent-to-review"),
     }
 }
 

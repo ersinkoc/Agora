@@ -163,6 +163,8 @@ const HISTORY_KINDS = [
   'unknown', 'created', 'edited', 'claimed', 'dispatched', 'handed-off', 'released',
   'completed', 'accepted', 'returned', 'archived', 'restored', 'taken-back', 'dispatch-failed', 'checkpoint', 'transferred',
   'staged', 'reopened',
+  // ADR-0163 Amendment A: a person's own move to Done or Review.
+  'marked-done', 'sent-to-review',
 ] as const;
 
 function History({ entries, nameOf }: {

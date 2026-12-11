@@ -159,6 +159,10 @@ pub enum ErrorCode {
     TaskNotFound,
     TaskNotOpen,
     TaskReviewStale,
+    /// ADR-0163 Amendment A: the task's state or the claim the person's move read changed before it went through.
+    TaskFinishStale,
+    /// ADR-0163 Amendment A: a parent with an unfinished subtask cannot be marked done.
+    TaskFinishHasOpenSubtasks,
     /// ADR-0155 decision 5: the agent held the task this one reviews (claimed, was given or handed it).
     TaskReviewerIsAuthor,
     TaskSubtaskLimit,
@@ -450,6 +454,8 @@ impl ErrorCode {
         ErrorCode::TaskNotFound,
         ErrorCode::TaskNotOpen,
         ErrorCode::TaskReviewStale,
+        ErrorCode::TaskFinishStale,
+        ErrorCode::TaskFinishHasOpenSubtasks,
         ErrorCode::TaskReviewerIsAuthor,
         ErrorCode::TaskSubtaskLimit,
         ErrorCode::TaskBlocked,
@@ -681,6 +687,8 @@ impl ErrorCode {
             ErrorCode::TaskNotFound => "task.not_found",
             ErrorCode::TaskNotOpen => "task.not_open",
             ErrorCode::TaskReviewStale => "task.review_stale",
+            ErrorCode::TaskFinishStale => "task.finish_stale",
+            ErrorCode::TaskFinishHasOpenSubtasks => "task.finish_has_open_subtasks",
             ErrorCode::TaskReviewerIsAuthor => "task.reviewer_is_author",
             ErrorCode::TaskSubtaskLimit => "task.subtask_limit",
             ErrorCode::BoardSubtasksUnavailable => "board.subtasks_unavailable",
@@ -924,7 +932,10 @@ impl ErrorCode {
             ErrorCode::MeshStartDenied => &["approval_id"],
             ErrorCode::MeshUnavailable => &[],
             ErrorCode::TaskNotFound => &["task_id"],
-            ErrorCode::TaskNotOpen | ErrorCode::TaskReviewStale => &["task_id"],
+            ErrorCode::TaskNotOpen
+            | ErrorCode::TaskReviewStale
+            | ErrorCode::TaskFinishStale
+            | ErrorCode::TaskFinishHasOpenSubtasks => &["task_id"],
             ErrorCode::TaskReviewerIsAuthor => &["task_id", "reviews"],
             ErrorCode::TaskSubtaskLimit => &["limit"],
             ErrorCode::TaskBlocked => &["task_id", "depends_on"],

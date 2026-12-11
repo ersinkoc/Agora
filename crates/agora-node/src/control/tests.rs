@@ -330,6 +330,17 @@ mod idempotency_tests {
                 stage: v1::TaskStage::Todo as i32,
                 ..Default::default()
             })),
+            // ADR-0163 Amendment A: a person's own move to Done or Review is the hub's, never a node's or an agent's.
+            edit(v1::board_edit::Edit::Finish(v1::BoardTaskFinish {
+                task_id: "t-1".into(),
+                target: v1::TaskFinishTarget::Done as i32,
+                ..Default::default()
+            })),
+            edit(v1::board_edit::Edit::Finish(v1::BoardTaskFinish {
+                task_id: "t-1".into(),
+                target: v1::TaskFinishTarget::Review as i32,
+                ..Default::default()
+            })),
         ] {
             let e = execute(&n.ctx, &cmd).unwrap_err();
             assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing, "{cmd:?}");

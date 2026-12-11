@@ -1,0 +1,13 @@
+{
+  "requestId": "r-5",
+  "idempotencyKey": "k-5",
+  "boardEdit": {
+    "projectId": "demo",
+    "finish": {
+      "taskId": "t-5",
+      "target": "TASK_FINISH_TARGET_DONE",
+      "claimRevision": "3",
+      "reason": "Fixed by hand"
+    }
+  }
+}

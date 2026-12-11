@@ -1,0 +1,14 @@
+{
+  "producerId": "hub",
+  "seq": "26",
+  "taskReviewChanged": {
+    "projectId": "demo",
+    "taskId": "t-6",
+    "review": {
+      "reportRevision": "1",
+      "reportedAtMs": "1764720000000",
+      "state": "TASK_REVIEW_STATE_PENDING",
+      "reportedByUserId": "owner"
+    }
+  }
+}

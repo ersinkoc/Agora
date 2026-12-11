@@ -2256,6 +2256,8 @@ message BoardEdit {
     BoardTaskArchive archive = 5;
     // ADR-0163: a done task back to open.
     BoardTaskReopen reopen = 6;
+    // ADR-0163 Amendment A (t-5961): the owner moves a task straight to Done or to Review, without an agent's report.
+    BoardTaskFinish finish = 7;
   }
 }
 
@@ -2299,6 +2301,21 @@ message BoardTaskArchive {
 message BoardTaskReopen {
   string task_id = 1;
   TaskStage stage = 2;
+}
+
+// ADR-0163 Amendment A: where a person's own move puts a task.
+enum TaskFinishTarget {
+  TASK_FINISH_TARGET_UNSPECIFIED = 0;
+  TASK_FINISH_TARGET_DONE = 1; // Mark done: an open or claimed task; a task in Review is decided by Accept (`TaskReviewDecide`), and Mark done is refused there.
+  TASK_FINISH_TARGET_REVIEW = 2; // Send to review: an open or claimed task, with the person as its reporter.
+}
+
+// ADR-0163 Amendment A: the owner's own move of a task to Done or Review. Only a person's window sends it; a node or an agent never.
+message BoardTaskFinish {
+  string task_id = 1;
+  TaskFinishTarget target = 2;
+  uint64 claim_revision = 3; // the claim it read; 0 for a task no agent holds. A stale one is refused (`task.finish_stale`).
+  string reason = 4; // optional, bounded untrusted text: the history row's reason, or Send to review's note.
 }
 
 // The task the edit created or changed.

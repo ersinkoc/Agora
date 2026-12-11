@@ -52,6 +52,9 @@ pub const BOARD_HISTORY_V1: &str = "board.history.v1";
 /// ADR-0163: the hub keeps `TaskFields.stage` (To do), sends `TaskFields.waits` (Blocked) and answers `BoardTaskReopen`; a window offers
 /// To do and Reopen only when its hub sent it. Offered to windows only.
 pub const BOARD_STAGE_V1: &str = "board.stage.v1";
+/// ADR-0163 Amendment A (t-5961): the hub answers the owner's `BoardTaskFinish` (Mark done, Send to review); a window offers the two
+/// moves only when its hub sent it. Offered to windows only.
+pub const BOARD_FINISH_V1: &str = "board.finish.v1";
 /// ADR-0155: advertised once the project team writer is available.
 pub const TEAM_V1: &str = "team.v1";
 pub const BOARD_SUBTASKS_V1: &str = "board.subtasks.v1";
@@ -230,6 +233,7 @@ pub const NAMED: &[&str] = &[
     BOARD_EDIT_V1,
     BOARD_HISTORY_V1,
     BOARD_STAGE_V1,
+    BOARD_FINISH_V1,
     BOARD_TASK_ANCHORS_V1,
     BOARD_TAKE_NEXT_V1,
     TASK_DISPATCH_REF_V1,
