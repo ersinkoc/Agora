@@ -914,7 +914,36 @@ impl Router {
         request: v1::CommandRequest,
         stream: u32,
     ) -> Result<oneshot::Receiver<v1::CommandResponse>, Error> {
-        self.send_checked(node, request, stream, false)
+        self.send_checked(
+            node,
+            request,
+            stream,
+            false,
+            agora_protocol::handshake::FLOW_V1,
+        )
+    }
+
+    /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the hub's own relay of the owner's `FlowEnable` or `FlowStop` of a shared
+    /// project, sent only to a node that agreed `flow.shared.v1` (a node's own board's flow needs `flow.v1`: [`send`](Self::send)).
+    /// Any other command is refused.
+    pub fn send_shared_flow(
+        &self,
+        node: &str,
+        request: v1::CommandRequest,
+    ) -> Result<oneshot::Receiver<v1::CommandResponse>, Error> {
+        if !matches!(
+            request.command,
+            Some(command_request::Command::FlowEnable(_) | command_request::Command::FlowStop(_))
+        ) {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command"));
+        }
+        self.send_checked(
+            node,
+            request,
+            agora_protocol::frame::STREAM_COMMANDS,
+            false,
+            agora_protocol::handshake::FLOW_SHARED_V1,
+        )
     }
 
     /// ADR-0019 Amendment C, C3 step 2 (t-5509): [`send`](Self::send) of a `NodeUpdate` newer than this hub, which the hub found may
@@ -925,15 +954,24 @@ impl Router {
         node: &str,
         request: v1::CommandRequest,
     ) -> Result<oneshot::Receiver<v1::CommandResponse>, Error> {
-        self.send_checked(node, request, agora_protocol::frame::STREAM_COMMANDS, true)
+        self.send_checked(
+            node,
+            request,
+            agora_protocol::frame::STREAM_COMMANDS,
+            true,
+            agora_protocol::handshake::FLOW_V1,
+        )
     }
 
+    /// `flow`: the capability a `FlowEnable` or `FlowStop` needs on the link (`flow.v1` for a node's own board; `flow.shared.v1` for
+    /// the hub's relay of a shared project's).
     fn send_checked(
         &self,
         node: &str,
         mut request: v1::CommandRequest,
         stream: u32,
         ahead: bool,
+        flow: &'static str,
     ) -> Result<oneshot::Receiver<v1::CommandResponse>, Error> {
         let offline = || Error::new(ErrorCode::NodeOffline).with("node_id", node);
         let mut epoch = self.request_epoch.lock().unwrap_or_else(|e| e.into_inner());
@@ -1026,10 +1064,11 @@ impl Router {
                 | command_request::Command::ProjectGithubConnect(_)
                 | command_request::Command::ProjectGithubDisconnect(_),
             ) => Some(agora_protocol::handshake::GITHUB_GH_READ_V1),
-            // ADR-0169 (t-6001): a node's own board's flow goes only to a node whose broker runs flows (S3).
+            // ADR-0169 (t-6001): a node's own board's flow goes only to a node whose broker runs flows (S3); the hub's relay of a
+            // shared project's only to a node that keeps it (Amendment A, `send_shared_flow`).
             Some(
                 command_request::Command::FlowEnable(_) | command_request::Command::FlowStop(_),
-            ) => Some(agora_protocol::handshake::FLOW_V1),
+            ) => Some(flow),
             // t-606: a sign-in goes only to a node that keeps pending sign-ins.
             Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
             Some(command_request::Command::AgentDefaultLogin(_)) => {

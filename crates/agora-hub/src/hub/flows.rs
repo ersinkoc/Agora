@@ -119,6 +119,52 @@ fn bound_agent(agent: &v1::TeamAgentIdentity) -> Option<AgentIdentity> {
 }
 
 impl Hub {
+    /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): what the hub relays of `project`'s flow to its machines after the team
+    /// statement: the owner's own `FlowEnable` (the signed statement, at the version it made) while the flow is enabled or paused with its
+    /// budget spent, and the owner's `FlowStop` of it once stopped or expired. `None` when the team keeps no flow.
+    pub(super) fn flow_relay(&self, project: &str) -> Option<CommandRequest> {
+        let (kept, state) = self.boards.flow(project)?;
+        let command = match state {
+            FlowState::Enabled | FlowState::BudgetSpent => {
+                let statement: v1::FlowStatement =
+                    prost::Message::decode(kept.statement.as_slice()).ok()?;
+                C::FlowEnable(v1::FlowEnable {
+                    expected_team_version: kept.version.saturating_sub(1),
+                    statement: Some(statement),
+                })
+            }
+            _ => C::FlowStop(v1::FlowStop {
+                project_id: project.to_string(),
+                flow_sha256: kept.sha256.to_vec(),
+                task_id: String::new(),
+            }),
+        };
+        Some(CommandRequest {
+            command: Some(command),
+            ..Default::default()
+        })
+    }
+
+    /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): whether `req` is a `FlowEnable` or `FlowStop` for a project the hub's shared
+    /// board writes (loaded or stored). A client's that names a machine is refused (`target_node`): only the hub relays a shared
+    /// project's flow to its machines, so a node never keeps one the hub did not take.
+    pub(crate) fn names_a_shared_flow(&self, req: &CommandRequest) -> bool {
+        let spelled = match req.command.as_ref() {
+            Some(C::FlowEnable(e)) => e.statement.as_ref().map_or("", |s| s.project_id.as_str()),
+            Some(C::FlowStop(s)) => s.project_id.as_str(),
+            _ => return false,
+        };
+        let project = agora_core::fold_project_id(spelled).into_owned();
+        !project.is_empty()
+            && (self.boards.has(&project)
+                || self
+                    .store
+                    .setting(&format!("board.{project}"))
+                    .ok()
+                    .flatten()
+                    .is_some())
+    }
+
     /// ADR-0169 Amendment A (t-6269 S3d-1a): the unscoped owner's `FlowEnable` or `FlowStop` that names no machine, answered by the hub
     /// for a project its shared board writes. `None` for another command, or a project the hub's board does not write (the caller says
     /// `protocol.capability_missing` `flow.v1`, as before). The caller has checked the person is the unscoped owner (`dispatch::route`).
@@ -284,6 +330,8 @@ impl Hub {
             crate::log_line!("flow: shared board {project} not stored: {e:?}");
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
         }
+        // The machines keep the flow from the owner's statement: they are told it is stopped (S3d-1b), after the team statement.
+        self.carry_team_statement(g, project, None);
         Ok(flow_info(project, &kept, FlowState::Stopped))
     }
 }

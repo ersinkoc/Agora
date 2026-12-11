@@ -1284,6 +1284,10 @@ mod hub_tests {
                     expected
                 );
             }
+            // S3d-1b: a client's flow naming a machine is refused for this project (only the hub relays it), not for another.
+            assert!(hub.names_a_shared_flow(&enable(first.clone(), 0)));
+            assert!(hub.names_a_shared_flow(&stop("p", &first.flow_sha256, "")));
+            assert!(!hub.names_a_shared_flow(&enable(elsewhere.clone(), 0)));
             for other in [elsewhere, spelled] {
                 assert!(
                     hub.shared_flow_command(&enable(other, 0), "owner", now)
@@ -1446,7 +1450,7 @@ mod hub_tests {
         let answer = |node: &str, stated: u64, response: Option<v::CommandResponse>| {
             runtime.block_on(async {
                 let (tx, rx) = tokio::sync::oneshot::channel();
-                hub.await_statement_answer(node, "p", stated, rx);
+                hub.await_statement_answer(node, "p", stated, rx, None);
                 match response {
                     Some(r) => tx.send(r).unwrap(),
                     None => drop(tx),
@@ -1525,7 +1529,7 @@ mod hub_tests {
         let answer = |hub: &Hub, node: &str, stated: u64, response: v::CommandResponse, at: u64| {
             runtime.block_on(async {
                 let (tx, rx) = tokio::sync::oneshot::channel();
-                hub.await_statement_answer(node, "github.com/acme/shop", stated, rx);
+                hub.await_statement_answer(node, "github.com/acme/shop", stated, rx, None);
                 tx.send(response).unwrap();
                 for _ in 0..50 {
                     tokio::task::yield_now().await;
@@ -1606,6 +1610,188 @@ mod hub_tests {
         assert_eq!(recorded(&hub).len(), 4, "nothing owed after the forget");
         drop(hub);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the hub relays the owner's own `FlowEnable` of a shared project's flow, and its
+    /// `FlowStop`, to a machine of the project that agreed `flow.shared.v1`, each after that machine answered the team statement (at a
+    /// change, and again at its Welcome); a machine without the capability gets the statement alone, and one that never answered gets no
+    /// flow.
+    #[test]
+    fn the_hub_relays_a_shared_flow_after_the_team_statement_to_the_machines_that_agreed() {
+        use agora_protocol::handshake::{FLOW_SHARED_V1, TEAM_LEADER_GIVE_V1};
+        use agora_protocol::v1 as v;
+        use v::command_request::Command as Cmd;
+        let dir = std::env::temp_dir().join(format!("hub-flow-relay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let support = support();
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        let key = crate::devices::tests::Key::new();
+        crate::devices::Devices::new(hub.store())
+            .register("owner", &key.register("d1", "phone", real), real)
+            .unwrap();
+        let both = vec![TEAM_LEADER_GIVE_V1.to_string(), FLOW_SHARED_V1.to_string()];
+        let (_l1, mut rx1) = hub.router().register_with_capabilities("n1", both);
+        let (_l2, mut rx2) = hub
+            .router()
+            .register_with_capabilities("n2", vec![TEAM_LEADER_GIVE_V1.to_string()]);
+        for node in ["n1", "n2"] {
+            let mut session = open_session(&hub, &support, node);
+            hub.ingest(&mut session, &online(node, 1)).unwrap();
+            let checkout = Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                checkout_id: format!("c-{node}"),
+                node_id: node.into(),
+                project_id: "p".into(),
+                path: "/project".into(),
+            });
+            let seen = Event {
+                producer_id: node.into(),
+                seq: 2,
+                at_ms: 2,
+                body: Some(checkout),
+            };
+            hub.ingest(&mut session, &seen.encode_to_vec()).unwrap();
+            if node == "n2" {
+                let mut started = Event::decode(agent("n2", 3, "lead").as_slice()).unwrap();
+                if let Some(Body::AgentStarted(a)) = &mut started.body {
+                    a.first_run_id = vec![1; 16];
+                    a.run_id = vec![2; 16];
+                }
+                hub.ingest(&mut session, &started.encode_to_vec()).unwrap();
+            }
+        }
+        let list = v::BoardCall {
+            from_agent: "lead".into(),
+            project_id: "p".into(),
+            tool: "task_list".into(),
+            arguments_json: "{}".into(),
+            ..Default::default()
+        };
+        let _ = hub.board_call("n2", &list, now);
+        assert!(hub.boards.has("p"), "the shared board");
+        let flow = b"format = 1\nname = \"lead-dev\"\nslots = [\"developer\"]\n\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give-developer\"\n\n[[steps]]\nid = \"give-developer\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"wait-developer\"\n\n[[steps]]\nid = \"wait-developer\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n".to_vec();
+        let mut statement = v::FlowStatement {
+            project_id: "p".into(),
+            name: "lead-dev".into(),
+            flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                .as_ref()
+                .to_vec(),
+            flow,
+            bindings: vec![v::FlowRoleBinding {
+                slot: "developer".into(),
+                to: Some(v::flow_role_binding::To::Role(
+                    v::TeamRole::Developer as i32,
+                )),
+            }],
+            team_version: 1,
+            issued_at_ms: real,
+            expires_at_ms: real + 60 * 60 * 1000,
+            nonce: "0123456789abcdef0123456789abcdef".into(),
+            signer_device_id: "d1".into(),
+            ..Default::default()
+        };
+        statement.signature = key.sign(&agora_protocol::flow::message_of(&statement));
+        // What a machine was sent since the last look, its team statements answered (`answer`) or left without one.
+        let sent = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
+                    answer: bool| {
+            runtime.block_on(async {
+                let mut got = Vec::new();
+                for _ in 0..4 {
+                    while let Ok(sent) = rx.try_recv() {
+                        let crate::router::ToNode::Command { request, reply, .. } = sent else {
+                            continue;
+                        };
+                        if matches!(request.command, Some(Cmd::TeamStatement(_))) && answer {
+                            let _ = reply.send(v::CommandResponse {
+                                result: Some(v::command_response::Result::Ok(v::CommandOk {
+                                    result: Some(v::command_ok::Result::Empty(v::Empty {})),
+                                })),
+                                ..Default::default()
+                            });
+                        }
+                        got.push(*request);
+                    }
+                    for _ in 0..50 {
+                        tokio::task::yield_now().await;
+                    }
+                }
+                got
+            })
+        };
+        let words = |got: &[v::CommandRequest]| -> Vec<&'static str> {
+            got.iter()
+                .map(|r| match &r.command {
+                    Some(Cmd::TeamStatement(_)) => "statement",
+                    Some(Cmd::FlowEnable(_)) => "enable",
+                    Some(Cmd::FlowStop(_)) => "stop",
+                    _ => "other",
+                })
+                .collect()
+        };
+        let enable = v::CommandRequest {
+            command: Some(Cmd::FlowEnable(v::FlowEnable {
+                statement: Some(statement.clone()),
+                expected_team_version: 0,
+            })),
+            ..Default::default()
+        };
+        runtime.block_on(async {
+            hub.shared_flow_command(&enable, "owner", now)
+                .unwrap()
+                .unwrap();
+        });
+        let got = sent(&mut rx1, true);
+        assert_eq!(words(&got), ["statement", "enable"]);
+        let Some(Cmd::FlowEnable(relayed)) = &got[1].command else {
+            unreachable!()
+        };
+        assert_eq!(
+            (relayed.statement.as_ref(), relayed.expected_team_version),
+            (Some(&statement), 0),
+            "the owner's own statement, as signed"
+        );
+        assert_eq!(
+            words(&sent(&mut rx2, true)),
+            ["statement"],
+            "no flow.shared.v1"
+        );
+        // The owner's Stop is relayed the same way; a machine that leaves the statement unanswered gets no flow.
+        let stop = v::CommandRequest {
+            command: Some(Cmd::FlowStop(v::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: statement.flow_sha256.clone(),
+                task_id: String::new(),
+            })),
+            ..Default::default()
+        };
+        runtime.block_on(async {
+            hub.shared_flow_command(&stop, "owner", now)
+                .unwrap()
+                .unwrap();
+        });
+        let got = sent(&mut rx1, true);
+        assert_eq!(words(&got), ["statement", "stop"]);
+        let Some(Cmd::FlowStop(relayed)) = &got[1].command else {
+            unreachable!()
+        };
+        assert_eq!(relayed.flow_sha256, statement.flow_sha256);
+        // At a Welcome: the statement, then the flow as it stands (stopped).
+        runtime.block_on(async { hub.give_team_statements("n1") });
+        assert_eq!(
+            words(&sent(&mut rx1, false)),
+            ["statement"],
+            "never answered"
+        );
+        runtime.block_on(async { hub.give_team_statements("n1") });
+        assert_eq!(words(&sent(&mut rx1, true)), ["statement", "stop"]);
+        drop(hub);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// t-2128 S7b: the hub states a shared project's team, whole and with the grant in force, to each machine that agreed

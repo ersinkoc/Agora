@@ -882,6 +882,13 @@ where
             Err(e) => refuse(e),
         })
     });
+    // ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): a shared project's flow reaches its machines only as the hub's own relay; a
+    // client's that names a machine is refused, so no node keeps a flow the hub did not take.
+    let resp = resp.or_else(|| {
+        (!req.target_node.is_empty() && hub.names_a_shared_flow(&req)).then(|| {
+            refuse(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"))
+        })
+    });
     if let Some(resp) = resp {
         return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }

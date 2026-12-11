@@ -19,6 +19,13 @@
 //! so the grant it replaced cannot come back while it can still be taken once that device is trusted; any other grant not taken counts
 //! as no grant at that version. Expiry is not judged here: the grant is checked at each use by this machine's clock (S7c, S8).
 //!
+//! ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): beside a project's statement it keeps the owner's flow in force there, as the
+//! hub relays the owner's own `FlowEnable` (the signed `FlowStatement`, never the hub's word). It takes one only after it checks it as a
+//! statement for its own board (`Grants::flow_statement_vouched`: a device of the owner it trusts, the hash, the expiry by its own
+//! clock), at a team version not above the one it keeps and not below the flow it keeps (no roll back; at one version only the same
+//! signed bytes). It drops it on a relayed `FlowStop` naming it; each give and check of the flow checks it again by this machine's
+//! clock (S3d-3, S3d-4), so past its expiry it holds no more.
+//!
 //! The file is `hub-teams.json` in the data folder. A missing file is a fresh node; a file this node cannot read keeps nothing and takes
 //! no statement (the numbers it held are lost, so no grant can be trusted again until the owner removes the file), said in the log.
 //! The owner drops one project's numbers with `agora team reset-kept` while the node is stopped ([`reset_kept`]), after the hub lost
@@ -44,6 +51,10 @@ const MAX_MEMBERS: usize = 256;
 /// The most bytes one kept grant statement holds.
 const MAX_STATEMENT: usize = 16 * 1024;
 
+/// ADR-0169 Amendment A: the most bytes one kept flow statement holds: the flow at its cap, and room for the rest of the statement (the
+/// hub's own cap).
+const MAX_FLOW_STATEMENT: usize = agora_protocol::flow::MAX_FLOW_BYTES + 16 * 1024;
+
 /// One project's statement as kept.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Kept {
@@ -57,6 +68,10 @@ pub(crate) struct Kept {
     /// run hex)`. Absent from a file written before it: no leader is known until the next statement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leader: Option<(String, String, String)>,
+    /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the owner's flow in force for the project, its signed `FlowStatement` as the
+    /// hub relayed it, hex. Absent from a file written before it: no flow is kept until the hub relays one again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -81,7 +96,11 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) || text.len() > 2 * MAX_STATEMENT {
+    unhex_up_to(text, MAX_STATEMENT)
+}
+
+fn unhex_up_to(text: &str, max: usize) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || text.len() > 2 * max {
         return None;
     }
     (0..text.len())
@@ -212,6 +231,113 @@ impl HubTeams {
             kept.team_version,
             crate::mesh_server::team_writer::grant_of(&wire)?,
         ))
+    }
+
+    /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): takes the owner's flow statement the hub relayed for `project` (one of this
+    /// node's projects whose team the hub writes: the caller checked), kept on disk before it returns. `Ok(Some(sha256))` when it
+    /// replaced another flow (whose running checks here the caller ends), `Ok(None)` when it kept the first or the same one.
+    ///
+    /// Refused: a statement not in the folded id it names, of a shape the writers refuse, or not vouched for here (the owner's device,
+    /// the hash, the expiry: `flow_statement_vouched`); a team version above the one this node keeps, or below the flow it keeps
+    /// (`flow.stale_version`); another statement at the version of the one kept (`protocol.invalid_message` `flow`).
+    pub(crate) fn take_flow(
+        &self,
+        s: &v1::FlowStatement,
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        use agora_protocol::flow::{shape, FlowShape};
+        let project = agora_core::fold_project_id(&s.project_id).into_owned();
+        if project != s.project_id || !self.ours.contains(&project) {
+            return Err(invalid("project_id"));
+        }
+        // Its shape as the writers hold it, at the time it was signed: the signing window was the hub's to judge when the owner sent
+        // it, and a relay on a later link is the same statement. Its expiry and signature are judged now, by this machine.
+        match shape(s, s.issued_at_ms) {
+            Ok(()) | Err(FlowShape::Expired) => {}
+            Err(FlowShape::Invalid) => return Err(invalid("flow")),
+            Err(FlowShape::Signature) => {
+                return Err(
+                    Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "flow")
+                )
+            }
+        }
+        let bytes = prost::Message::encode_to_vec(s);
+        if bytes.len() > MAX_FLOW_STATEMENT {
+            return Err(invalid("flow"));
+        }
+        self.grants.flow_statement_vouched(s, now_ms)?;
+        let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(projects) = guard.as_mut() else {
+            return Err(Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.unreadable"));
+        };
+        let stale = || Error::new(ErrorCode::FlowStaleVersion);
+        let before = projects.get(&project).cloned().ok_or_else(stale)?;
+        if s.team_version > before.team_version {
+            return Err(stale());
+        }
+        let old = flow_statement_of(&before);
+        if let Some(old) = &old {
+            if old.team_version > s.team_version {
+                return Err(stale());
+            }
+            if old.team_version == s.team_version {
+                return if prost::Message::encode_to_vec(old) == bytes {
+                    Ok(None)
+                } else {
+                    Err(invalid("flow"))
+                };
+            }
+        }
+        let after = Kept {
+            flow: Some(hex(&bytes)),
+            ..before
+        };
+        let mut next = projects.clone();
+        next.insert(project, after);
+        self.write(&next)?;
+        *projects = next;
+        Ok(old
+            .map(|o| o.flow_sha256)
+            .filter(|sha| sha.as_slice() != s.flow_sha256.as_slice()))
+    }
+
+    /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the relayed `FlowStop` of the flow `sha256` for `project`: the flow kept is
+    /// dropped, on disk before it returns, when it is that one (`true`); any other stop changes nothing (`false`). A stop only narrows.
+    pub(crate) fn drop_flow(&self, project: &str, sha256: &[u8]) -> Result<bool, Error> {
+        let project = agora_core::fold_project_id(project).into_owned();
+        let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(projects) = guard.as_mut() else {
+            return Err(Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.unreadable"));
+        };
+        let Some(before) = projects.get(&project).cloned() else {
+            return Ok(false);
+        };
+        if flow_statement_of(&before).is_none_or(|f| f.flow_sha256.as_slice() != sha256) {
+            return Ok(false);
+        }
+        let mut next = projects.clone();
+        next.insert(
+            project,
+            Kept {
+                flow: None,
+                ..before
+            },
+        );
+        self.write(&next)?;
+        *projects = next;
+        Ok(true)
+    }
+
+    /// Writes `projects` durably and private, as every change of the file is written.
+    fn write(&self, projects: &BTreeMap<String, Kept>) -> Result<(), Error> {
+        let bytes = serde_json::to_vec(&Saved {
+            projects: projects.clone(),
+        })
+        .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.encode"))?;
+        agora_platform::write_private_durable(&self.file, &bytes).map_err(|e| {
+            crate::log_line!("{}: not written ({e})", self.file.display());
+            Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.write")
+        })
     }
 
     /// The grant's own rules and the statement's team: `Err` says whether only the owner's signature was missing.
@@ -352,17 +478,16 @@ impl HubTeams {
         }
         let mut next = projects.clone();
         next.insert(project.clone(), after);
-        let bytes = serde_json::to_vec(&Saved {
-            projects: next.clone(),
-        })
-        .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.encode"))?;
-        agora_platform::write_private_durable(&self.file, &bytes).map_err(|e| {
-            crate::log_line!("{}: not written ({e})", self.file.display());
-            Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.write")
-        })?;
+        self.write(&next)?;
         *projects = next;
         Ok(())
     }
+}
+
+/// The owner's flow statement a kept project holds (`None`: none, or one that no longer decodes).
+fn flow_statement_of(kept: &Kept) -> Option<v1::FlowStatement> {
+    let bytes = unhex_up_to(kept.flow.as_deref()?, MAX_FLOW_STATEMENT)?;
+    prost::Message::decode(bytes.as_slice()).ok()
 }
 
 /// t-2128 S7b (c1): the numbers `agora team reset-kept` dropped for a project.
@@ -442,6 +567,62 @@ impl super::MeshServer {
     /// The hub's team statements this node keeps (`None`: it keeps none, and refuses them as a missing capability).
     pub(crate) fn hub_statements(&self) -> Option<&Arc<HubTeams>> {
         self.hub_statements.get()
+    }
+
+    /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the project a relayed `FlowEnable` or `FlowStop` names, when it is one of this
+    /// node's projects whose team the hub's shared board writes (this node keeps the hub's statements). `None` for any other command or
+    /// project: a node's own board's flow is the control path's ([`crate::control`]).
+    pub(crate) fn shared_flow_project(&self, req: &v1::CommandRequest) -> Option<String> {
+        use v1::command_request::Command as C;
+        let spelled = match req.command.as_ref()? {
+            C::FlowEnable(e) => e.statement.as_ref()?.project_id.as_str(),
+            C::FlowStop(s) => s.project_id.as_str(),
+            _ => return None,
+        };
+        let teams = self.hub_statements.get()?;
+        let project = agora_core::fold_project_id(spelled).into_owned();
+        (!project.is_empty()
+            && teams.ours.contains(&project)
+            && !self.team_board_writable(&project))
+        .then_some(project)
+    }
+
+    /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the owner's `FlowEnable` or `FlowStop` of a shared project, as the hub relays
+    /// it, answered by the uplink only (on a link that agreed `flow.shared.v1`); the local control socket never brings one here. A flow
+    /// replaced or stopped ends its checks running here with no answer (decision 7).
+    pub(crate) fn take_shared_flow(
+        &self,
+        req: &v1::CommandRequest,
+    ) -> Result<v1::CommandOk, Error> {
+        use v1::command_request::Command as C;
+        let teams = self.hub_statements.get().ok_or_else(|| {
+            Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::FLOW_SHARED_V1)
+        })?;
+        let project = self
+            .shared_flow_project(req)
+            .ok_or_else(|| invalid("project_id"))?;
+        let ended = match req.command.as_ref() {
+            Some(C::FlowEnable(e)) => {
+                let s = e.statement.as_ref().ok_or_else(|| invalid("statement"))?;
+                teams.take_flow(s, crate::grants::now_ms())?
+            }
+            Some(C::FlowStop(stop)) => {
+                if stop.flow_sha256.len() != 32 {
+                    return Err(invalid("flow_sha256"));
+                }
+                teams
+                    .drop_flow(&project, &stop.flow_sha256)?
+                    .then(|| stop.flow_sha256.clone())
+            }
+            _ => return Err(invalid("command")),
+        };
+        if let (Some(sha256), Some(checks)) = (ended, self.flow_checks()) {
+            checks.end(&project, &sha256, None);
+        }
+        Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::Empty(v1::Empty {})),
+        })
     }
 
     /// `CommandRequest.team_statement` from the hub, answered by the uplink only: taken for a project of this node whose team the hub's
@@ -649,6 +830,121 @@ mod tests {
             .unwrap();
         assert_eq!(numbers(&again), (5, 5, 4, Some(5)));
         assert_eq!(numbers(&teams(&d.0)), (5, 5, 4, Some(5)));
+    }
+
+    /// The owner's flow statement for `p` made at `version` with `flow` as its bytes, signed by `key` as `device` two hours before
+    /// `expires` (a relay on a later link is the same statement, long past its signing window).
+    fn flow_statement(
+        key: &EcdsaKeyPair,
+        device: &str,
+        version: u64,
+        flow: &[u8],
+        expires: u64,
+    ) -> v1::FlowStatement {
+        let mut s = v1::FlowStatement {
+            project_id: "p".into(),
+            name: "lead-dev".into(),
+            flow: flow.to_vec(),
+            flow_sha256: ring::digest::digest(&ring::digest::SHA256, flow)
+                .as_ref()
+                .to_vec(),
+            bindings: vec![v1::FlowRoleBinding {
+                slot: "developer".into(),
+                to: Some(v1::flow_role_binding::To::Role(
+                    v1::TeamRole::Developer as i32,
+                )),
+            }],
+            team_version: version,
+            issued_at_ms: expires - 2 * 60 * 60 * 1000,
+            expires_at_ms: expires,
+            nonce: "0123456789abcdef0123456789abcdef".into(),
+            signer_device_id: device.into(),
+            ..Default::default()
+        };
+        s.signature = key
+            .sign(
+                &ring::rand::SystemRandom::new(),
+                &agora_protocol::flow::message_of(&s),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        s
+    }
+
+    /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the owner's flow the hub relays for a shared project is kept, on disk, only as
+    /// a device of the owner this machine trusts signed it and while it lasts, at a team version not above the team kept and never below
+    /// the flow kept (at one version only the same bytes); a newer one replaces it (its hash said, so its checks end), a stop naming it
+    /// drops it, and a later team statement keeps it.
+    #[test]
+    fn a_relayed_flow_is_kept_only_as_the_owner_signed_it_and_never_rolls_back() {
+        let d = dir("flow");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        let hour = NOW + 60 * 60 * 1000;
+        let at = |version: u64, flow: &[u8]| flow_statement(&owner, "d1", version, flow, hour);
+        let code = |r: Result<Option<Vec<u8>>, Error>| r.unwrap_err().code;
+        assert_eq!(
+            code(t.take_flow(&at(1, b"one"), NOW)),
+            ErrorCode::FlowStaleVersion,
+            "no team kept yet: its version is above it"
+        );
+        t.take(&statement(3, None), NOW).unwrap();
+        let mut elsewhere = at(2, b"one");
+        elsewhere.project_id = "q".into();
+        let stranger = key();
+        let mut forged = at(2, b"one");
+        forged.name = "other".into();
+        for (statement, expected) in [
+            (elsewhere, ErrorCode::ProtocolInvalidMessage),
+            (
+                flow_statement(&stranger, "d1", 2, b"one", hour),
+                ErrorCode::ApprovalSignatureInvalid,
+            ),
+            (forged, ErrorCode::ApprovalSignatureInvalid),
+            (
+                flow_statement(&owner, "d1", 2, b"one", NOW - 1),
+                ErrorCode::FlowNotEnabled,
+            ),
+            (at(4, b"one"), ErrorCode::FlowStaleVersion),
+        ] {
+            assert_eq!(code(t.take_flow(&statement, NOW)), expected);
+        }
+        assert_eq!(t.kept("p").unwrap().flow, None, "a refusal keeps nothing");
+        // ES256 signatures differ each time: the statement taken is one value, relayed again as it is.
+        let one = at(2, b"one");
+        assert_eq!(t.take_flow(&one, NOW).unwrap(), None);
+        assert_eq!(t.take_flow(&one, NOW).unwrap(), None, "again, unchanged");
+        assert_eq!(
+            code(t.take_flow(&at(2, b"one"), NOW)),
+            ErrorCode::ProtocolInvalidMessage,
+            "another statement at the kept one's version"
+        );
+        assert_eq!(
+            code(t.take_flow(&at(1, b"two"), NOW)),
+            ErrorCode::FlowStaleVersion
+        );
+        let one = one.flow_sha256;
+        let three = at(3, b"three");
+        assert_eq!(
+            t.take_flow(&three, NOW).unwrap(),
+            Some(one.clone()),
+            "replaced"
+        );
+        // A later team statement keeps the flow; a restart reads it back.
+        t.take(&statement(4, None), NOW).unwrap();
+        let again = teams(&d.0);
+        let kept = again.kept("p").unwrap();
+        assert_eq!(kept.team_version, 4);
+        assert_eq!(
+            unhex_up_to(kept.flow.as_deref().unwrap(), MAX_FLOW_STATEMENT),
+            Some(prost::Message::encode_to_vec(&three))
+        );
+        assert!(!again.drop_flow("p", &one).unwrap(), "not the flow kept");
+        assert!(again.drop_flow("p", &three.flow_sha256).unwrap());
+        assert_eq!(teams(&d.0).kept("p").unwrap().flow, None, "dropped on disk");
+        assert!(!again.drop_flow("p", &three.flow_sha256).unwrap());
     }
 
     /// t-2128 S7b (c1): the owner drops one project's kept numbers only while no node runs on the folder (its lock is free); the next
@@ -890,6 +1186,80 @@ mod tests {
         assert_eq!(kept.kept("elsewhere"), None);
         mesh.take_team_statement(&statement(3, None)).unwrap();
         assert_eq!(kept.kept("p").map(|k| k.team_version), Some(3));
+    }
+
+    /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the uplink's path for a relayed flow: only a `FlowEnable` or `FlowStop` of one
+    /// of this node's projects whose team the hub writes is a shared flow (any other goes the control path); a mesh that keeps no
+    /// statements answers the missing `flow.shared.v1`; the flow is kept and then dropped by a stop naming it.
+    #[test]
+    fn the_mesh_keeps_a_relayed_flow_only_for_a_shared_project_of_this_node() {
+        use v1::command_request::Command as C;
+        let d = dir("mesh-flow");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let mesh =
+            super::super::MeshServer::new(&d.0.join("m"), agora_mesh::broker::Limits::default())
+                .unwrap();
+        let s = flow_statement(&owner, "d1", 3, b"one", crate::grants::now_ms() + 60_000);
+        let enable = |s: v1::FlowStatement| v1::CommandRequest {
+            command: Some(C::FlowEnable(v1::FlowEnable {
+                expected_team_version: s.team_version - 1,
+                statement: Some(s),
+            })),
+            ..Default::default()
+        };
+        let stop = |sha: &[u8]| v1::CommandRequest {
+            command: Some(C::FlowStop(v1::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: sha.to_vec(),
+                task_id: String::new(),
+            })),
+            ..Default::default()
+        };
+        assert_eq!(
+            mesh.shared_flow_project(&enable(s.clone())),
+            None,
+            "no statements kept"
+        );
+        assert_eq!(
+            mesh.take_shared_flow(&enable(s.clone())).unwrap_err().code,
+            ErrorCode::ProtocolCapabilityMissing
+        );
+        mesh.set_hub_statements(Arc::new(teams(&d.0)));
+        let mut other = s.clone();
+        other.project_id = "elsewhere".into();
+        assert_eq!(
+            mesh.shared_flow_project(&enable(other)),
+            None,
+            "not this node's"
+        );
+        assert_eq!(
+            mesh.shared_flow_project(&v1::CommandRequest {
+                command: Some(C::TeamStatement(statement(3, None))),
+                ..Default::default()
+            }),
+            None,
+            "not a flow"
+        );
+        assert_eq!(
+            mesh.shared_flow_project(&enable(s.clone())).as_deref(),
+            Some("p")
+        );
+        mesh.take_team_statement(&statement(3, None)).unwrap();
+        mesh.take_shared_flow(&enable(s.clone())).unwrap();
+        let kept = mesh.hub_statements().unwrap();
+        assert!(kept.kept("p").unwrap().flow.is_some());
+        assert_eq!(
+            mesh.take_shared_flow(&stop(&[1; 31])).unwrap_err().code,
+            ErrorCode::ProtocolInvalidMessage
+        );
+        mesh.take_shared_flow(&stop(&[1; 32])).unwrap();
+        assert!(
+            kept.kept("p").unwrap().flow.is_some(),
+            "another flow's stop"
+        );
+        mesh.take_shared_flow(&stop(&s.flow_sha256)).unwrap();
+        assert_eq!(kept.kept("p").unwrap().flow, None);
     }
 
     /// ADR-0170 (t-5861): a start grant's `who = leader` holds for the agent the newest statement binds, on this node, as the run it is

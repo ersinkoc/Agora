@@ -250,8 +250,10 @@ it, until the window has a place for it (the follow-up stays); when the project 
   `schema/fixtures/flow/` and `v1/`. Inert until the build steps: the hub refuses a client's `flow_give` whatever its role, and a node
   answers one `protocol.capability_missing` `flow.shared.v1`.
 - Built (S3d-1a, the hub's part of S3d-1): the hub takes and stops the unscoped owner's flow for a shared project (`Route::SharedFlow`,
-  `Hub::shared_flow_command`), keeps it with the board's team and its state, and records `FlowChanged`. The relay and the node keeping
-  the statement are S3d-1b.
+  `Hub::shared_flow_command`), keeps it with the board's team and its state, and records `FlowChanged`.
+- Built (S3d-1b): the relay after each team statement the node answered (`Router::send_shared_flow`, only over `flow.shared.v1`), the
+  node keeping the statement in `hub-teams.json` (`HubTeams::take_flow`, `drop_flow`), and the hub refusing a client's shared-project
+  flow that names a machine. Dormant until a node offers `flow.shared.v1` (S3d-4).
 
 ### Build order
 

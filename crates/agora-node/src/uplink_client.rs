@@ -2259,6 +2259,23 @@ where
                         });
                         continue;
                     }
+                    // ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the owner's flow on a shared project, relayed by the hub, is
+                    // kept here only, on a link that agreed `flow.shared.v1`; any other link's goes the control path, which refuses a
+                    // shared project's (`protocol.invalid_message` `project_id`).
+                    if welcome
+                        .capabilities
+                        .iter()
+                        .any(|c| c == agora_protocol::handshake::FLOW_SHARED_V1)
+                        && mesh
+                            .as_deref()
+                            .is_some_and(|m| m.shared_flow_project(&req).is_some())
+                    {
+                        let (mesh, tx) = (mesh.clone(), answers_tx.clone());
+                        tokio::task::spawn_blocking(move || {
+                            let _ = tx.send(shared_flow_answer(mesh.as_deref(), req));
+                        });
+                        continue;
+                    }
                     // ADR-0155 slice 2 (t-2128 S7b, agora-ac's F1): the hub's statement of a shared project's team is taken here only;
                     // the local control socket refuses it (`team.statement.local`), as it refuses a `MeshPost`.
                     if matches!(
@@ -3051,6 +3068,27 @@ fn team_statement_answer(
                 .with("capability", agora_protocol::handshake::TEAM_LEADER_GIVE_V1))
         }
         _ => Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command")),
+    };
+    CommandResponse {
+        request_id: req.request_id.clone(),
+        result: Some(match result {
+            Ok(ok) => command_response::Result::Ok(ok),
+            Err(e) => command_response::Result::Err(e.to_info()),
+        }),
+    }
+}
+
+/// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the hub's relay of the owner's `FlowEnable` or `FlowStop` of a shared project,
+/// kept by the mesh beside the project's team statement.
+fn shared_flow_answer(
+    mesh: Option<&crate::mesh_server::MeshServer>,
+    req: CommandRequest,
+) -> CommandResponse {
+    use agora_protocol::{Error, ErrorCode};
+    let result = match mesh {
+        Some(mesh) => mesh.take_shared_flow(&req),
+        None => Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+            .with("capability", agora_protocol::handshake::FLOW_SHARED_V1)),
     };
     CommandResponse {
         request_id: req.request_id.clone(),

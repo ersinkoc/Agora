@@ -4136,6 +4136,15 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
     flow's give against it, and runs that project's `FlowCheckRun` only for the holder it recorded from the flow's give it delivered.
     Offered under the policy `flow = give | give_and_check`; the hub sends a shared project's flow, gives and checks only to a node that
     agreed on it. Named in the schema step and offered by neither side yet (both refuse what it covers, below).
+  - **The relay** (S3d-1b): after the team statement to such a node, once the node answered it (at each change and at its Welcome), the
+    hub sends the owner's own `FlowEnable` (the signed statement, `expected_team_version` one below its version) while the flow is
+    enabled, or its `FlowStop` once stopped. The node takes them on a link that agreed `flow.shared.v1` only, for one of its projects
+    whose team the hub writes, and keeps the statement beside the team in `hub-teams.json`: the shape the writers hold it to (at the time
+    it was signed), a trusted device of the owner, the hash, the expiry by its own clock, a team version not above the kept team and not
+    below the kept flow (`flow.stale_version`; another statement at the kept one's version is `protocol.invalid_message` `flow`). A
+    stop naming the kept flow drops it, and a flow replaced or dropped ends its checks running there. A client's `FlowEnable` or
+    `FlowStop` naming a machine for a project the hub's shared board writes is refused (`protocol.invalid_message` `field`
+    `target_node`), so no node keeps a flow the hub did not take.
   - **`TaskDispatch.flow_give`** (10, `FlowGive`: `flow_sha256` 1, the flow in force; `slot` 2, the give step's role slot;
     `team_version` 3): the flow's give, set only by the hub beside `by_user` `flow:<name>`. The node checks it against the statement it
     keeps (its policy, the hash, the expiry by its own clock, the agent bound to the slot and running in the project, skip permissions,

@@ -507,6 +507,9 @@ impl Hub {
                 nodes.insert(agent.node_id.as_str());
             }
         }
+        // ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the owner's flow kept with the team follows the statement, to a machine that
+        // agreed `flow.shared.v1`, once that machine answered the statement (so it keeps the team version the flow is checked against).
+        let flow = self.flow_relay(project);
         for node in nodes {
             // ADR-0175 decision 5 (t-6332): a machine that only keeps statements (`team.statement.v1`) is stated to as a writer is.
             let keeps = |word| self.router().has_capability(node, word);
@@ -520,8 +523,12 @@ impl Hub {
                 command: Some(C::TeamStatement(statement.clone())),
                 ..Default::default()
             };
+            let then = flow.clone().filter(|_| {
+                self.router()
+                    .has_capability(node, agora_protocol::handshake::FLOW_SHARED_V1)
+            });
             if let Ok(answer) = self.router().send(node, request) {
-                self.await_statement_answer(node, project, statement.team_version, answer);
+                self.await_statement_answer(node, project, statement.team_version, answer, then);
             }
         }
     }
@@ -618,6 +625,7 @@ impl Hub {
         project: &str,
         stated: u64,
         answer: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
+        then: Option<CommandRequest>,
     ) {
         use std::sync::atomic::Ordering;
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -629,10 +637,16 @@ impl Hub {
             return;
         }
         let store = Arc::clone(&self.store);
+        let router = Arc::clone(self.router());
         let (node, project) = (node.to_string(), project.to_string());
         runtime.spawn(async move {
             let got = tokio::time::timeout(STATEMENT_ANSWER_WAIT, answer).await;
             answers.waiting.fetch_sub(1, Ordering::AcqRel);
+            // ADR-0169 Amendment A (t-6269 S3d-1b): the flow's relay, once the statement was answered (taken or not: the machine
+            // judges the flow against what it keeps). Nothing waits for its answer; the next change or link relays it again.
+            if let (Some(request), Ok(Ok(_))) = (then, got.as_ref()) {
+                let _ = router.send_shared_flow(&node, request);
+            }
             if let Ok(Ok(response)) = got {
                 answers.answered(
                     &store,
