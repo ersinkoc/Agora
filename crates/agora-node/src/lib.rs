@@ -34,6 +34,7 @@ pub mod device_trust;
 pub mod doctor;
 pub mod event_buffer;
 pub mod files;
+pub mod flow_checks;
 pub mod git;
 pub mod gitconfig;
 mod github;

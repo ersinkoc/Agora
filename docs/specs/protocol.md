@@ -3905,10 +3905,10 @@ is the writer's own request. The TOML format of a flow is `docs/specs/flows.md`.
   (`flow = give_and_check`, else `flow.policy_off` `policy`), after checking the statement itself: the shape, the hash of `flow`, the
   owner's signature against its own trusted devices, and that it is the flow in force at the team version it keeps (`flow.stale_version`
   otherwise). It runs only the `argv` of the `check` step `step_id` read from the signed TOML, never a command from the request, in the
-  agent's checkout (`flow.check_refused` `reason` `signature`, `expired`, `step`, `checkout`, `busy`), and answers
-  **`FlowCheckResult`** (`CommandOk` 103: `run_id`, `outcome`, `has_metric`, `metric`, `exit_status`, `output_tail` of at most 4 KiB with
-  the node's known secret values replaced, untrusted text), or `flow.check_timeout` `limit_s`. The writer takes one result per `run_id`,
-  from the machine it asked, once.
+  agent's checkout (`flow.check_refused` `reason` `signature`, `expired`, `step`, `checkout`, `busy`, `confinement`, `start`), and
+  answers **`FlowCheckResult`** (`CommandOk` 103: `run_id`, `outcome`, `has_metric`, `metric`, `exit_status`, `output_tail` of at most
+  4 KiB with the node's known secret values replaced, untrusted text), or `flow.check_timeout` `limit_s`. The writer takes one result
+  per `run_id`, from the machine it asked, once.
 - **`FlowChanged`** (`Event` 132): the writer's audit of a flow `ENABLED`, `STOPPED`, `BUDGET_SPENT`, `EXPIRED` or `REPLACED`, with the
   person and device who did it (empty for the writer's own change) and, when enabled, the statement in force. As for the leader's grant,
   the statement's signature, nonce and signer device id go only to the owner's windows.

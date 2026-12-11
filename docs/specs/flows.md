@@ -57,6 +57,31 @@ first one, or with an edge to a step that is not there, is refused.
 Only a `check`'s exit status or declared metric, and the board facts the writer itself committed. What an agent writes in a message, a
 report or a task never chooses a branch: a report's text is passed on to the next agent as data, marked as the agent's (decision 3).
 
+## How a node runs a check
+
+Build step 4 (t-6004). S4a, built: how the check runs once the node took the request (`crates/agora-node/src/flow_checks.rs`); nothing
+sends one yet. S4b: the request itself (the machine's `flow` policy, the owner's statement the node keeps, the step read from the
+signed TOML, the task's holder and checkout, a `run_id` once, one check per agent).
+
+- **Where.** `dir` below the task holder's checkout, with every link resolved, and still inside the checkout: a folder outside it, one
+  reached through a link that leads out, or one that is not there is refused (`flow.check_refused` `reason` `checkout`).
+- **What.** The `argv` alone, never through a shell. The program is found on the clean `PATH`; one that cannot be started is refused
+  (`start`).
+- **Environment.** Cleared, then `PATH` and `HOME` as the node has them, what the system itself needs (on Windows `SystemRoot`), and
+  the flow's `env`. No input.
+- **Confinement.** When the task holder runs confined (ADR-0047), the check runs under the same confinement. Where this machine cannot
+  put it on a command the check does not run (`confinement`): never unconfined in its place. On Windows this is every confined agent's
+  check in phase (a), since there the confinement is put on an agent's terminal only.
+- **Time.** At most `timeout_s`. Past it the check and everything it started are ended and its output is dropped (`flow.check_timeout`
+  `limit_s`). Whatever the check started is ended after a normal exit too.
+- **Output.** All of it is read, so a full pipe never holds the check, and its last 64 KiB are kept. The metric is read from them (the
+  number after the last `after` text: an optional sign, digits and an optional fraction, after spaces or tabs). The tail is their last
+  4 KiB: the node's known secret values are replaced first, over the 64 KiB (so a secret cut in half at the edge never shows), then
+  control characters are dropped but newlines and tabs, and the cut falls on a character. The tail is untrusted text.
+- **Outcome.** Exit status 0, or with a `metric` the number within its bound (no number is false). `exit_status` is the exit code, or
+  minus the signal that ended the check.
+- **Stop.** A check of a flow that is stopped, replaced or expired is ended at once and answers nothing.
+
 ## The template
 
 One template ships per preset. `lead-dev-review`:
