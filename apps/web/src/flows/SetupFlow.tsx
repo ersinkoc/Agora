@@ -67,8 +67,8 @@ function partRuns(binding: FlowBinding | undefined, team: FlowTeam | undefined):
 
 const bindingValue = (b: FlowBinding | undefined): string => (!b ? '' : 'role' in b ? `role:${b.role}` : `agent:${b.agent.node}/${b.agent.agent}`);
 
-export function SetupFlowDialog({ source, projectId, current, onClose }: {
-  source: FlowSource; projectId: string; current?: ProjectFlow; onClose: () => void;
+export function SetupFlowDialog({ source, flowKey, current, onClose }: {
+  source: FlowSource; flowKey: string; current?: ProjectFlow; onClose: () => void;
 }) {
   const [from, setFrom] = useState<'template' | 'paste'>('template');
   const [text, setText] = useState(LEAD_DEV_REVIEW_TOML);
@@ -83,8 +83,8 @@ export function SetupFlowDialog({ source, projectId, current, onClose }: {
   const [error, setError] = useState<string>();
   const selects = useRef(new Map<string, HTMLSelectElement>());
   const textId = useId();
-  const team = source.team?.(projectId);
-  const machines = source.machines(projectId);
+  const team = source.team?.(flowKey);
+  const machines = source.machines(flowKey);
   const slots = flow?.slots ?? [];
   const bindings: FlowBinding[] = slots.flatMap((slot) => {
     const b = chosen.has(slot) ? chosen.get(slot) : firstBinding(slot, current);
@@ -99,7 +99,7 @@ export function SetupFlowDialog({ source, projectId, current, onClose }: {
   const start = () => {
     if (!flow || reason || !source.enable) return;
     setBusy(true); setError(undefined);
-    source.enable(projectId, { text: enc.encode(text), name: flow.name, bindings, limits, hours, includeSkipPermissions: skip })
+    source.enable(flowKey, { text: enc.encode(text), name: flow.name, bindings, limits, hours, includeSkipPermissions: skip })
       .then(onClose, (e: unknown) => { setBusy(false); setError(typeof e === 'string' ? e : 'flow-setup-failed'); });
   };
   const choose = (slot: string, value: string) => {
@@ -108,7 +108,7 @@ export function SetupFlowDialog({ source, projectId, current, onClose }: {
     else if (value.startsWith('role:')) next.set(slot, { slot, role: value.slice(5) as TeamRoleName });
     else {
       const a = team?.agents.find((x) => `agent:${x.node}/${x.agent}` === value);
-      if (a) next.set(slot, { slot, agent: { node: a.node, agent: a.agent, name: a.name } });
+      if (a) next.set(slot, { slot, agent: { node: a.node, agent: a.agent, name: a.name, ...(a.firstRun ? { firstRun: a.firstRun } : {}) } });
     }
     setChosen(next);
   };
@@ -167,7 +167,7 @@ export function SetupFlowDialog({ source, projectId, current, onClose }: {
                       {p.who && <span className="truncate">{p.who}</span>}
                       {!p.runs && <span className="flow-part__idle">
                         <span className="font-medium text-needs-you">{t(p.binding ? (p.who ? 'flow-part-not-running' : 'flow-part-nobody') : 'flow-part-choose-one', { part: word })}</span>
-                        {p.role && source.startRole && <Button size="sm" data-flow-part-start="" onClick={() => source.startRole?.(projectId, p.role as TeamRoleName)}>{t('flow-part-start')}</Button>}
+                        {p.role && source.startRole && <Button size="sm" data-flow-part-start="" onClick={() => source.startRole?.(flowKey, p.role as TeamRoleName)}>{t('flow-part-start')}</Button>}
                         <Button size="sm" data-flow-part-other="" onClick={() => selects.current.get(p.slot)?.focus()}>{t('flow-part-other')}</Button>
                       </span>}
                     </span>
@@ -224,13 +224,13 @@ function Limit({ label, value, values, disabled, onChange, data, word }: {
 }
 
 /** Set up a flow… (or Change…, Set up again…) as a button with its dialog, for the owner where this window can enable a flow. */
-export function SetupFlowButton({ source, projectId, current, label, variant = 'secondary', size = 'sm' }: {
-  source: FlowSource; projectId: string; current?: ProjectFlow; label: string; variant?: 'primary' | 'secondary' | 'ghost'; size?: 'sm' | 'md';
+export function SetupFlowButton({ source, flowKey, current, label, variant = 'secondary', size = 'sm' }: {
+  source: FlowSource; flowKey: string; current?: ProjectFlow; label: string; variant?: 'primary' | 'secondary' | 'ghost'; size?: 'sm' | 'md';
 }) {
   const [open, setOpen] = useState(false);
-  if (!source.owner(projectId)) return null;
+  if (!source.owner(flowKey)) return null;
   return <>
     <Button size={size} variant={variant} data-flow-setup-open="" onClick={() => setOpen(true)}><Icon name={current ? 'pencil' : 'flow'} className="size-3.5" />{label}</Button>
-    {open && <SetupFlowDialog source={source} projectId={projectId} current={current} onClose={() => setOpen(false)} />}
+    {open && <SetupFlowDialog source={source} flowKey={flowKey} current={current} onClose={() => setOpen(false)} />}
   </>;
 }

@@ -13,7 +13,7 @@ import { slotWord, type FlowBinding } from './flow';
 import { FlowRunLine, FlowStatePill, StopFlowButton, flowEndLine, tasksTaken } from './FlowBoard';
 import { FlowSteps } from './FlowSteps';
 import { SetupFlowButton } from './SetupFlow';
-import { useProjectFlow, type MachineFlowChoice, type ProjectFlow } from './flowSource';
+import { flowKey, useProjectFlow, type MachineFlowChoice, type ProjectFlow } from './flowSource';
 import './flows.css';
 
 const CHOICE_KEY: Record<MachineFlowChoice, string> = { give_and_check: 'flow-machine-give-and-check', give: 'flow-machine-give', off: 'flow-machine-off' };
@@ -45,55 +45,60 @@ function bindingLine(binding: FlowBinding | undefined, slot: string): string {
 /** The Flow page. On a phone (`phone`) setting a flow up or changing it is left to a wider window (docs/ux/flows.md "Phone"), and Stop
  *  takes the whole width. */
 export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean }) {
-  const { source, flow } = useProjectFlow(board.projectId);
-  if (!source) return null;
-  const owner = source.owner(board.projectId);
+  const key = flowKey(board);
+  const { source, flow } = useProjectFlow(key);
+  if (!source || key === undefined) return null;
+  const owner = source.owner(key);
   if (!flow || flow.state === 'replaced') {
     return <div className="grid gap-3" data-flow-page="none">
       <EmptyState icon="flow" title={t('flow-none-title')} line={<>{t('flow-none-line')}<br /><span className="text-caption">{t(owner ? (phone && source.enable ? 'flow-setup-wider' : 'flow-none-owner') : 'flow-none-member')}</span></>}
-        action={source.enable && !phone ? <SetupFlowButton source={source} projectId={board.projectId} label={t('flow-setup-open')} variant="primary" size="md" /> : undefined} />
+        action={source.enable && !phone ? <SetupFlowButton source={source} flowKey={key} label={t('flow-setup-open')} variant="primary" size="md" /> : undefined} />
     </div>;
   }
   const now = source.now ?? hubNow();
   const tasks = tasksInFlow(board, flow);
   const here = new Map<string, number>();
   for (const task of tasks) if (task.flowRun) here.set(task.flowRun.stepId, (here.get(task.flowRun.stepId) ?? 0) + 1);
-  const machines = source.machines(board.projectId);
+  const machines = source.machines(key);
   return (
     <div className="flow-page grid gap-3" data-flow-page={flow.state}>
       <section className="kit-card grid gap-3" aria-label={flow.name}>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {/* The name keeps at least 14rem: when the buttons leave it less, they take their own row under it (as on the board's line). */}
           <span className="flex min-w-0 flex-1 basis-56 items-center gap-2"><b className="truncate text-title">{flow.name}</b><FlowStatePill state={flow.state} /></span>
-          {source.enable && !phone && <SetupFlowButton source={source} projectId={board.projectId} current={flow} label={t(flow.state === 'enabled' ? 'flow-setup-change-open' : 'flow-setup-again')} />}
+          {source.enable && !phone && <SetupFlowButton source={source} flowKey={key} current={flow} label={t(flow.state === 'enabled' ? 'flow-setup-change-open' : 'flow-setup-again')} />}
           {!phone && <StopFlowButton source={source} flow={flow} />}
         </div>
         <p className="m-0 text-caption text-muted">
-          {flow.setBy ? t(flow.setBy.you ? 'flow-set-up-by-you' : 'flow-set-up-by-owner', { device: visible(flow.setBy.device), time: resetShortText(flow.issuedAtMs, now) }) : null}
-          {flow.state === 'enabled' ? ` · ${t('flow-facts-until', { time: resetShortText(flow.expiresAtMs, now) })}` : ` · ${flowEndLine(flow, now)}`}
+          {flow.known ? <span data-flow-known={flow.known}>{t('flow-known-earlier')}</span> : <>
+            {flow.setBy ? `${t(flow.setBy.you ? 'flow-set-up-by-you' : 'flow-set-up-by-owner', { device: visible(flow.setBy.device), time: resetShortText(flow.issuedAtMs, now) })} · ` : null}
+            {flow.state === 'enabled' ? t('flow-facts-until', { time: resetShortText(flow.expiresAtMs, now) }) : null}
+          </>}
+          {flow.state !== 'enabled' && `${flow.known ? ' ' : ''}${flowEndLine(flow, now)}`}
         </p>
-        <div className="flow-uses">
+        {!flow.known && <div className="flow-uses">
           <Use label={t('flow-use-tasks')} used={flow.used?.tasks ?? tasksTaken(board.tasks, flow)} limit={flow.limits.tasks} />
           <Use label={t('flow-use-checks')} used={flow.used?.checksThisHour} limit={flow.limits.checksPerHour} />
           <Use label={t('flow-use-steps')} limit={flow.limits.stepsPerTask} note={flow.used?.mostSteps !== undefined ? t('flow-use-most-steps', { count: flow.used.mostSteps }) : undefined} />
-        </div>
+        </div>}
         {phone && <StopFlowButton source={source} flow={flow} size="md" wide />}
         {phone && owner && source.enable && <p className="m-0 text-caption text-muted" data-flow-wider="">{t('flow-setup-wider')}</p>}
       </section>
       <div className="flow-page-grid">
-        <Panel title={t('flow-steps-title')}>{flow.flow ? <FlowSteps flow={flow.flow} bindings={flow.bindings} here={here} /> : <p className="m-0 text-caption text-muted">{t('flow-steps-unread')}</p>}</Panel>
+        <Panel title={t('flow-steps-title')}>{flow.flow ? <FlowSteps flow={flow.flow} bindings={flow.bindings} here={here} /> : <p className="m-0 text-caption text-muted">{t(flow.known ? 'flow-steps-unknown' : 'flow-steps-unread')}</p>}</Panel>
         <div className="grid content-start gap-3">
           <Panel title={t('flow-tasks-title')}>
             {tasks.length === 0 ? <p className="m-0 text-caption text-muted">{t('flow-tasks-none')}</p> : <ul className="m-0 grid list-none p-0">
               {tasks.map((task) => <li key={task.id} className="flow-task">
                 <b className="truncate" dir="auto" title={visible(task.title)}>{visible(task.title)}</b>
                 <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{task.owner && <span className="truncate">{visible(task.owner)}</span>}</span>
-                {task.flowRun && <FlowRunLine projectId={board.projectId} run={task.flowRun} />}
+                {task.flowRun && <FlowRunLine flowKey={key} run={task.flowRun} />}
               </li>)}
             </ul>}
           </Panel>
           <Panel title={t('flow-parts-title')}>
-            <ul className="m-0 grid list-none p-0">{(flow.flow?.slots ?? flow.bindings.map((b) => b.slot)).map((slot) => {
+            {flow.known && <p className="m-0 text-caption text-muted">{t('flow-parts-unknown')}</p>}
+            <ul className="m-0 grid list-none p-0 empty:hidden">{(flow.flow?.slots ?? flow.bindings.map((b) => b.slot)).map((slot) => {
               const binding = flow.bindings.find((b) => b.slot === slot);
               return <li key={slot} className="flow-row"><Icon name="agents" className="size-4 text-muted" /><span className="grid min-w-0"><span className="truncate">{slotWord(slot, binding && 'role' in binding ? [binding] : [])}</span>
                 <span className="truncate text-caption text-muted">{bindingLine(binding, slot)}</span></span></li>;

@@ -1,0 +1,148 @@
+// t-6005 S5b (ADR-0169 decision 5): the owner's statement that enables a flow for a project, as the window builds and signs it. The bytes
+// are the writer's and every node's own (`agora_protocol::flow`, vectors in schema/fixtures/signing/flow-enable-v1.json): the domain
+// `agora-flow-enable-v1`, a NUL byte, then each field as F(x) (its UTF-8 byte length in decimal, `:`, x). The bindings are one field of
+// their own, each binding framed in it; the flow's text is signed through its SHA-256. Pure but for the hash, the signature and the nonce.
+import type { agora } from '../gen/agora.js';
+import type { Device } from './approval';
+import { freshNonce } from './quotaShare';
+import { WIRE_ROLE, type TeamRoleName } from './team';
+import { uint64 } from './teamActions';
+
+const enc = new TextEncoder();
+const DOMAIN = [...enc.encode('agora-flow-enable-v1'), 0];
+const frame = (b: readonly number[] | Uint8Array): number[] => [...enc.encode(`${b.length}:`), ...b];
+const field = (x: string): number[] => frame(enc.encode(x));
+
+/** The capabilities: the board's writer runs flows; a machine gives its agents a flow's work, and runs its checks (each under its policy). */
+export const FLOW_CAPABILITY = 'flow.v1';
+export const FLOW_GIVE_CAPABILITY = 'flow.give.v1';
+export const FLOW_CHECK_CAPABILITY = 'flow.check.v1';
+/** The budget's defaults (a zero signs as its default) and caps (docs/specs/protocol.md "Flows"). */
+export const FLOW_BUDGET_DEFAULT = { tasks: 10, stepsPerTask: 50, checksPerHour: 20 } as const;
+export const FLOW_BUDGET_MAX = { tasks: 100, stepsPerTask: 500, checksPerHour: 120 } as const;
+/** A flow runs at most this long. */
+export const MAX_FLOW_HOURS = 24;
+const HOUR_MS = 3_600_000;
+
+/** One of a flow's slots, bound to a team role or to one agent of the team by its identity with its first run (32 lowercase hex). */
+export type FlowBindingFields = { slot: string } & ({ role: TeamRoleName } | { agent: { node: string; agent: string; firstRun: string } });
+
+export interface FlowBudgetFields { tasks: number; stepsPerTask: number; checksPerHour: number }
+
+export interface FlowEnableFields {
+  projectId: string;
+  name: string;
+  /** The flow's SHA-256, 64 lowercase hex characters. */
+  flowSha256: string;
+  /** Sorted by slot, without repeats. */
+  bindings: readonly FlowBindingFields[];
+  budget: FlowBudgetFields;
+  includeSkipPermissions: boolean;
+  teamVersion: bigint | number | string;
+  issuedAtMs: number;
+  expiresAtMs: number;
+  nonce: string;
+  signerDeviceId: string;
+}
+
+const u64 = (v: bigint | number | string): string => {
+  const n = BigInt(v);
+  if (n < 0n || n > 0xffff_ffff_ffff_ffffn) throw new RangeError('u64');
+  return n.toString();
+};
+const lowerHex = (hex: string, chars: number): string => {
+  if (!new RegExp(`^[0-9a-f]{${chars}}$`).test(hex)) throw new RangeError('hex');
+  return hex;
+};
+/** A budget limit as signed: zero is its default. */
+const limit = (v: number, fallback: number): string => String(v === 0 ? fallback : v);
+
+/** The signed bytes of a flow's enable statement (`agora_protocol::flow`). */
+export function flowEnableMessage(f: FlowEnableFields): Uint8Array {
+  const bindings = f.bindings.flatMap((b) => frame([
+    ...field(b.slot),
+    ...('role' in b
+      ? [...field('role'), ...field(b.role)]
+      : [...field('agent'), ...field(b.agent.node), ...field(b.agent.agent), ...field(lowerHex(b.agent.firstRun, 32))]),
+  ]));
+  return Uint8Array.from([
+    ...DOMAIN,
+    ...field(f.projectId), ...field(f.name), ...field(lowerHex(f.flowSha256, 64)), ...frame(bindings),
+    ...field(limit(f.budget.tasks, FLOW_BUDGET_DEFAULT.tasks)), ...field(limit(f.budget.stepsPerTask, FLOW_BUDGET_DEFAULT.stepsPerTask)),
+    ...field(limit(f.budget.checksPerHour, FLOW_BUDGET_DEFAULT.checksPerHour)), ...field(f.includeSkipPermissions ? '1' : '0'),
+    ...field(u64(f.teamVersion)), ...field(u64(f.issuedAtMs)), ...field(u64(f.expiresAtMs)), ...field(f.nonce), ...field(f.signerDeviceId),
+  ]);
+}
+
+const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+const bytesOf = (hex: string): Uint8Array => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
+const encOrder = (a: string, b: string): number => {
+  const x = enc.encode(a), y = enc.encode(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i]! - y[i]!;
+  return x.length - y.length;
+};
+
+export interface FlowEnableRequestFields {
+  /** The folded project id the writer keeps (the team's own `projectId`). */
+  projectId: string;
+  name: string;
+  /** The flow's TOML, exactly as the window drew its steps from. */
+  flow: Uint8Array;
+  bindings: readonly FlowBindingFields[];
+  budget: FlowBudgetFields;
+  hours: number;
+  includeSkipPermissions: boolean;
+  /** The team version held now: the statement makes the next one. */
+  heldVersion: bigint | number | string;
+}
+
+/**
+ * A `FlowEnable` for the board's writer, signed by this device. `undefined` when the request cannot be one: no text or a text over 64 KiB,
+ * hours not 1 to 24, a budget past its caps, two bindings of one slot, an agent without its first run, or a held version with no next.
+ */
+export async function signFlowEnable(device: Device, r: FlowEnableRequestFields, nowMs = Date.now(), nonce = freshNonce(),
+  subtle: SubtleCrypto = crypto.subtle): Promise<agora.v1.FlowEnable.$Properties | undefined> {
+  if (r.flow.length === 0 || r.flow.length > 64 * 1024) return undefined;
+  if (!Number.isInteger(r.hours) || r.hours < 1 || r.hours > MAX_FLOW_HOURS) return undefined;
+  const b = r.budget;
+  const within = (v: number, max: number) => Number.isInteger(v) && v >= 0 && v <= max;
+  if (!within(b.tasks, FLOW_BUDGET_MAX.tasks) || !within(b.stepsPerTask, FLOW_BUDGET_MAX.stepsPerTask)
+    || !within(b.checksPerHour, FLOW_BUDGET_MAX.checksPerHour)) return undefined;
+  const bindings = [...r.bindings].sort((x, y) => encOrder(x.slot, y.slot));
+  if (bindings.some((x, i) => i > 0 && x.slot === bindings[i - 1]!.slot)) return undefined;
+  if (bindings.some((x) => 'agent' in x && !/^[0-9a-f]{32}$/.test(x.agent.firstRun))) return undefined;
+  let held: bigint;
+  try { held = BigInt(r.heldVersion); } catch { return undefined; }
+  if (held < 0n || held >= 0xffff_ffff_ffff_ffffn) return undefined;
+  const sha = new Uint8Array(await subtle.digest('SHA-256', r.flow as BufferSource));
+  const fields: FlowEnableFields = {
+    projectId: r.projectId, name: r.name, flowSha256: hexOf(sha), bindings, budget: b, includeSkipPermissions: r.includeSkipPermissions,
+    teamVersion: held + 1n, issuedAtMs: nowMs, expiresAtMs: nowMs + r.hours * HOUR_MS, nonce, signerDeviceId: device.id,
+  };
+  const signature = new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.privateKey,
+    flowEnableMessage(fields) as BufferSource));
+  return {
+    expectedTeamVersion: uint64(held.toString()),
+    statement: {
+      projectId: r.projectId,
+      name: r.name,
+      flow: r.flow,
+      flowSha256: sha,
+      bindings: bindings.map((x) => ('role' in x
+        ? { slot: x.slot, role: WIRE_ROLE[x.role] }
+        : { slot: x.slot, agent: { nodeId: x.agent.node, agentId: x.agent.agent, firstRunId: bytesOf(x.agent.firstRun) } })),
+      budget: { tasks: b.tasks, stepsPerTask: b.stepsPerTask, checksPerHour: b.checksPerHour },
+      includeSkipPermissions: r.includeSkipPermissions,
+      teamVersion: uint64((held + 1n).toString()),
+      issuedAtMs: uint64(String(nowMs)),
+      expiresAtMs: uint64(String(fields.expiresAtMs)),
+      nonce,
+      signerDeviceId: device.id,
+      signature,
+    },
+  };
+}
+
+/** A `FlowStop` of the flow in force, or with a task id of that task's run only (not signed: a stop only narrows). */
+export const flowStop = (projectId: string, flowSha256Hex: string, taskId = ''): agora.v1.FlowStop.$Properties =>
+  ({ projectId, flowSha256: bytesOf(lowerHex(flowSha256Hex, 64)), taskId });

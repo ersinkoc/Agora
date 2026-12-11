@@ -2,7 +2,7 @@
 // the tests until the window reads TOML itself.
 import { useMemo, useSyncExternalStore } from 'react';
 import type { Flow, FlowBinding, TaskFlowRun } from './flow';
-import { DEFAULT_LIMITS, type FlowEnableRequest, type FlowSource, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from './flowSource';
+import { DEFAULT_LIMITS, flowKeyParts, type FlowEnableRequest, type FlowSource, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from './flowSource';
 import { readFlow } from './flowRead';
 
 export const LEAD_DEV_REVIEW: Flow = {
@@ -29,13 +29,19 @@ export function demoFlowOn(): boolean {
   try { return new URLSearchParams(location.search).has('demo-flow'); } catch { return false; }
 }
 
+/** `?demo-flow=runs`: the flow as a window that opened after it was set up knows it, from the cards' runs only (S5b). */
+function demoFlowRunsOnly(): boolean {
+  try { return new URLSearchParams(location.search).get('demo-flow') === 'runs'; } catch { return false; }
+}
+const demoProject = (key: string): boolean => flowKeyParts(key).projectId === DEMO_FLOW_PROJECT;
+
 export const DEMO_FLOW_PROJECT = 'demo-login';
 export const DEMO_FLOW_SHA = '9f84c2e1ab09d3c4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c';
 const HOUR = 3_600_000;
 
 function demoFlow(now: number, projectId = DEMO_FLOW_PROJECT): ProjectFlow {
   return {
-    projectId, name: LEAD_DEV_REVIEW.name, sha: DEMO_FLOW_SHA, state: 'enabled', flow: LEAD_DEV_REVIEW, bindings: LEAD_DEV_REVIEW_BINDINGS,
+    key: projectId, projectId, name: LEAD_DEV_REVIEW.name, sha: DEMO_FLOW_SHA, state: 'enabled', flow: LEAD_DEV_REVIEW, bindings: LEAD_DEV_REVIEW_BINDINGS,
     limits: DEFAULT_LIMITS, issuedAtMs: now - HOUR, expiresAtMs: now + 3 * HOUR, changedAtMs: now - HOUR,
     setBy: { you: true, device: 'this Mac' }, includeSkipPermissions: false,
   };
@@ -87,15 +93,17 @@ export function useDemoFlowSource(on: boolean): FlowSource | undefined {
   const v = useSyncExternalStore((cb) => { listeners.add(cb); return () => listeners.delete(cb); }, () => version, () => 0);
   return useMemo(() => {
     if (!on) return undefined;
-    current ??= demoFlow(Date.now());
+    current ??= demoFlowRunsOnly()
+      ? { ...demoFlow(Date.now()), known: 'runs', flow: undefined, bindings: [], issuedAtMs: 0, expiresAtMs: 0, changedAtMs: 0, setBy: undefined }
+      : demoFlow(Date.now());
     return {
       version: v,
       offered: () => true,
-      flow: (projectId) => (projectId === DEMO_FLOW_PROJECT && !dismissed ? current : undefined),
-      machines: (projectId) => (projectId === DEMO_FLOW_PROJECT ? DEMO_MACHINES : []),
+      flow: (key) => (demoProject(key) && !dismissed && current ? { ...current, key } : undefined),
+      machines: (key) => (demoProject(key) ? DEMO_MACHINES : []),
       owner: () => true,
-      stop: async (projectId, _sha, taskId) => {
-        if (projectId !== DEMO_FLOW_PROJECT || !current || taskId) return;
+      stop: async (key, _sha, taskId) => {
+        if (!demoProject(key) || !current || taskId) return;
         current = { ...current, state: 'stopped', changedAtMs: Date.now() };
         changed();
       },
@@ -108,9 +116,9 @@ export function useDemoFlowSource(on: boolean): FlowSource | undefined {
         changed();
       },
       // The demo has no node: the flow read from the text takes the place of the one in force, as the writer's statement would.
-      enable: async (projectId: string, r: FlowEnableRequest) => {
+      enable: async (key: string, r: FlowEnableRequest) => {
         const reading = readFlow(r.text);
-        if (projectId !== DEMO_FLOW_PROJECT || !reading.ok) throw 'flow-setup-failed';
+        if (!demoProject(key) || !reading.ok) throw 'flow-setup-failed';
         const at = Date.now();
         current = { ...demoFlow(at), name: r.name, flow: reading.flow, bindings: r.bindings, limits: r.limits, includeSkipPermissions: r.includeSkipPermissions,
           expiresAtMs: at + r.hours * 3_600_000, used: undefined };

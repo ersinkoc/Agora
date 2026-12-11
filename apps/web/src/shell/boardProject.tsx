@@ -6,7 +6,7 @@ import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { ListRow } from '../components/kit';
 import { FlowPage } from '../flows/FlowPage';
-import { useProjectFlow } from '../flows/flowSource';
+import { useProjectFlow, flowKey } from '../flows/flowSource';
 import { ProjectTeam, TeamContext, useTeamTab } from '../components/ProjectTeam';
 import { ProjectWorkspaces } from '../components/ProjectBoard';
 import { leaderOf, teamBoard, teamKey, teamRows } from '../net/team';
@@ -57,7 +57,7 @@ export function BoardProjectRows({ board, group }: { board: BoardModel; group: (
   const team = useTeamTab(board);
   const page = useBoardPage(board.projectId);
   const teamLine = useTeamLine(board);
-  const flow = useProjectFlow(board.projectId);
+  const flow = useProjectFlow(flowKey(board));
   const machines = new Set(board.folders.map((f) => f.nodeId)).size;
   return <>
     {group(t('shell-board-project'))}

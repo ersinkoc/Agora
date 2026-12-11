@@ -2,7 +2,7 @@
 // node driver t-6003 S3b) fills it from `FlowChanged`, `TaskSnapshot.flow_run` and the machines' capabilities, and sends `FlowEnable` and
 // `FlowStop`; until then only the demo window (`?demo-flow`) has a source. With none, nothing of flows is drawn.
 import { createContext, useContext } from 'react';
-import type { TeamRoleName } from '../net/team';
+import { teamBoard, teamKey, type TeamRoleName } from '../net/team';
 import type { Flow, FlowBinding } from './flow';
 
 export type FlowState = 'enabled' | 'stopped' | 'budget_spent' | 'expired' | 'replaced';
@@ -14,6 +14,8 @@ export const DEFAULT_LIMITS: FlowLimits = { tasks: 10, stepsPerTask: 50, checksP
 
 /** The flow in force for a project, or the one that last was. */
 export interface ProjectFlow {
+  /** The key the window finds it by (`flowKey`): the project, and the machine whose board keeps it. */
+  key: string;
   projectId: string;
   name: string;
   /** The flow's version, lowercase hex. */
@@ -32,12 +34,19 @@ export interface ProjectFlow {
   /** Who set it up: this person, and on which device. */
   setBy?: { you: boolean; device: string };
   includeSkipPermissions: boolean;
+  /**
+   * t-6005 S5b: what the window does not know of it. `runs`: only that it runs, from the cards' runs (it was set up before this window
+   * opened); `state`: its state, from a change without its statement. Either way its limits, parts, steps and end are not known, and the
+   * window says so instead of showing defaults.
+   */
+  known?: 'runs' | 'state';
 }
 
 /** The team as Set up a flow offers it: who has each role now, and the agents a part may be given to one by one. */
 export interface FlowTeam {
   roles: readonly { role: TeamRoleName; agent?: { name: string; machine: string; running: boolean } }[];
-  agents: readonly { node: string; agent: string; name: string; machine: string; running: boolean }[];
+  /** `firstRun`: the agent's first run (hex), which a part given to it names (ADR-0169); absent where the window does not know it. */
+  agents: readonly { node: string; agent: string; firstRun?: string; name: string; machine: string; running: boolean }[];
 }
 
 /** What Set up a flow sends: the exact text the steps were drawn from, and the owner's choices. */
@@ -52,22 +61,22 @@ export interface FlowEnableRequest {
 
 export interface FlowSource {
   /** Whether the project's board offers flows (its writer offers `flow.v1`). */
-  offered: (projectId: string) => boolean;
-  flow: (projectId: string) => ProjectFlow | undefined;
+  offered: (key: string) => boolean;
+  flow: (key: string) => ProjectFlow | undefined;
   /** Each machine of the project with its own choice. */
-  machines: (projectId: string) => readonly { id: string; name: string; choice: MachineFlowChoice }[];
+  machines: (key: string) => readonly { id: string; name: string; choice: MachineFlowChoice }[];
   /** This window may set up and stop the project's flow (the owner, with a device key). */
-  owner: (projectId: string) => boolean;
+  owner: (key: string) => boolean;
   /** Stops the flow, or one task's run (`FlowStop`). */
-  stop?: (projectId: string, sha: string, taskId?: string) => Promise<void>;
+  stop?: (key: string, sha: string, taskId?: string) => Promise<void>;
   /** The project's team, for Who does each part. */
-  team?: (projectId: string) => FlowTeam;
+  team?: (key: string) => FlowTeam;
   /** Opens the start of an agent for a role (the Team page's), for a part nobody runs. */
-  startRole?: (projectId: string, role: TeamRoleName) => void;
+  startRole?: (key: string, role: TeamRoleName) => void;
   /** Signs and sends the flow (`FlowEnable`); rejects with the writer's refusal code. */
-  enable?: (projectId: string, request: FlowEnableRequest) => Promise<void>;
+  enable?: (key: string, request: FlowEnableRequest) => Promise<void>;
   /** Forgets a flow that ended, so the board's line goes. */
-  dismiss?: (projectId: string) => void;
+  dismiss?: (key: string) => void;
   /** Re-renders on a change. */
   version: number;
   /** A fixed clock (the gallery's); absent: the hub's. */
@@ -80,9 +89,29 @@ export function useFlowSource(): FlowSource | undefined {
   return useContext(FlowContext);
 }
 
+/**
+ * The key a board's flow is found by: as its team (a flow is kept with the team, ADR-0169), the project for the hub's board and the
+ * project with its machine for a machine's own board. `undefined` where this copy of the project shows no team, so no flow.
+ */
+export function flowKey(board: { projectId: string; writer?: { id: string }; teamWriter?: string | null }): string | undefined {
+  const target = teamBoard(board);
+  if (!target) return undefined;
+  return target.writer ? teamKey(target.projectId, target.writer.id) : target.projectId;
+}
+
+/** The project and the board's writer (empty: the hub) a key names. */
+export function flowKeyParts(key: string): { projectId: string; writer: string } {
+  if (!key.startsWith('[')) return { projectId: key, writer: '' };
+  try {
+    const [projectId, writer] = JSON.parse(key) as [string, string];
+    return { projectId, writer };
+  } catch { return { projectId: key, writer: '' }; }
+}
+
 /** The project's flow and whether flows are offered at all. */
-export function useProjectFlow(projectId: string): { source?: FlowSource; offered: boolean; flow?: ProjectFlow } {
+
+export function useProjectFlow(key: string | undefined): { source?: FlowSource; offered: boolean; flow?: ProjectFlow } {
   const source = useContext(FlowContext);
-  if (!source || !source.offered(projectId)) return { offered: false };
-  return { source, offered: true, flow: source.flow(projectId) };
+  if (!source || key === undefined || !source.offered(key)) return { offered: false };
+  return { source, offered: true, flow: source.flow(key) };
 }

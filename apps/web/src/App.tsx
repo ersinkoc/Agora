@@ -156,7 +156,9 @@ import { PluginsDialog, SafeModeNote } from './plugins/PluginsDialog';
 import { CatalogGallery } from './gallery/CatalogGallery';
 import { SAFE, safeAddress } from './plugins/safe';
 import { pluginStore } from './plugins/store';
-import { FlowContext } from './flows/flowSource';
+import { FlowContext, type FlowSource } from './flows/flowSource';
+import { signFlowEnable, type FlowEnableRequestFields } from './net/flowEnable';
+import { liveFlowSource } from './net/flowLive';
 import { demoFlowOn, useDemoFlowSource } from './flows/flowDemo';
 import { TeamContext, type TeamSource } from './components/ProjectTeam';
 import { ProjectAddContext, type ProjectAdding } from './components/SidebarProjects';
@@ -1088,8 +1090,23 @@ export function App() {
     ? boardRecoverApi(api.command, hubCapabilities) : undefined, [api, link, role, hubCapabilities]);
   // ADR-0155: the Team tab, once the hub speaks `team.v1` (its `Welcome`): it routes a local board's team commands to that board's node
   // only when the node offers it, so the window never reads node capabilities for the team.
-  // t-6005: flows. Only the demo window (`?demo-flow`) has a source until the wiring (S5b).
-  const flowSource = useDemoFlowSource(!hub && demoFlowOn());
+  // t-6005: flows. The demo window (`?demo-flow`) has its own source; a live window's offers a board's flow once its writer offers
+  // `flow.v1` (S5b). Only the owner, with a device key, sets one up or stops it (the writer checks both).
+  const demoFlowSource = useDemoFlowSource(!hub && demoFlowOn());
+  const [flowsHidden, setFlowsHidden] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const liveFlowSourceValue = useMemo<FlowSource | undefined>(() => {
+    if (!hub || !live || link !== 'live') return undefined;
+    const owner = !!api && role === 'owner' && !!device;
+    return liveFlowSource({
+      changes: live.flows, boards: boardList, hubCapabilities, machines: machines(live), teams: live.teams, agents, owner,
+      version: live.flows?.size ?? 0, dismissed: flowsHidden,
+      dismiss: (key: string, which: string) => setFlowsHidden((held) => new Map(held).set(key, which)),
+      ...(device ? { device: { id: device.id, name: browserName() } } : {}),
+      ...(api && owner ? { send: (r: { node: string; body: CommandBody }) => api.command(r.node, r.body) } : {}),
+      ...(device && owner ? { sign: (r: FlowEnableRequestFields) => signFlowEnable(device, r, hubNow()) } : {}),
+    });
+  }, [hub, live, link, api, role, device, boardList, hubCapabilities, agents, flowsHidden]);
+  const flowSource = demoFlowSource ?? liveFlowSourceValue;
   const teamSource = useMemo<TeamSource | undefined>(() => {
     if (!hub || !live || link !== 'live') return undefined;
     const list = machines(live);

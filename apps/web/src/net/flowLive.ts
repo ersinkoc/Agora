@@ -1,0 +1,161 @@
+// t-6005 S5b (ADR-0169 decisions 5 to 7): a project's flow as a live window knows it, and the owner's FlowEnable and FlowStop to the
+// board's writer. One function, `flowOf`, says what the window knows of a board's flow, best source first:
+//   (i) the last `FlowChanged` seen since this window opened (the owner's windows get its statement: parts, limits, end);
+//   (ii) the cards' `TaskSnapshot.flow_run`: a flow is running, by its name and version, and nothing more.
+// No snapshot carries the flow in force yet (agent-224, to the maintainer: `TeamSnapshot.flow`); that source would come first.
+import type { agora } from '../gen/agora.js';
+import type { Flow, FlowBinding, TaskFlowRun } from '../flows/flow';
+import { readFlow } from '../flows/flowRead';
+import { DEFAULT_LIMITS, flowKey, flowKeyParts, type FlowEnableRequest, type FlowSource, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from '../flows/flowSource';
+import type { FlowChangedV } from './flowRun';
+import { FLOW_CAPABILITY, FLOW_CHECK_CAPABILITY, FLOW_GIVE_CAPABILITY, flowStop, type FlowBindingFields, type FlowEnableRequestFields } from './flowEnable';
+import { refusalKey } from './refusal';
+import { teamKey, teamRows, type TeamAgentLike, type TeamRoleName, type TeamV } from './team';
+
+// The steps read from a statement's text, once per text: every card's run line asks for its flow on each render, and the view keeps the
+// same bytes until the flow changes.
+const readSteps = new WeakMap<Uint8Array, Flow | null>();
+function stepsOf(text: Uint8Array): Flow | undefined {
+  let flow = readSteps.get(text);
+  if (flow === undefined) {
+    const read = readFlow(text);
+    flow = read.ok ? read.flow : null;
+    readSteps.set(text, flow);
+  }
+  return flow ?? undefined;
+}
+
+/** What the window knows of a board's flow: from its last change, else from the cards' runs, else nothing. */
+export function flowOf(key: string, changes: ReadonlyMap<string, FlowChangedV> | undefined, tasks: readonly { flowRun?: TaskFlowRun }[],
+  me?: { id: string; name: string }): ProjectFlow | undefined {
+  const { projectId } = flowKeyParts(key);
+  const c = changes?.get(key);
+  if (c) {
+    const s = c.statement;
+    const flow = s ? stepsOf(s.text) : undefined;
+    return {
+      key, projectId, name: c.name || flow?.name || '', sha: c.sha, state: c.state, ...(flow ? { flow } : {}),
+      bindings: s?.bindings ?? [], limits: s?.limits ?? DEFAULT_LIMITS, issuedAtMs: s?.issuedAtMs ?? 0, expiresAtMs: s?.expiresAtMs ?? 0,
+      changedAtMs: c.atMs, includeSkipPermissions: !!s?.includeSkipPermissions,
+      // Set up from this device: named as Settings names it. Another device's name the window does not know, so it says nothing.
+      ...(s && me && s.signerDeviceId === me.id ? { setBy: { you: true, device: me.name } } : {}),
+      ...(s ? {} : { known: 'state' as const }),
+    };
+  }
+  // (ii): runs not ended name the flow running; a flow whose runs are all paused is not known to run.
+  const runs = tasks.flatMap((t) => (t.flowRun && t.flowRun.state !== 'ended' ? [t.flowRun] : []));
+  const live = runs.find((r) => r.state === 'running' || r.state === 'waiting');
+  if (!live) return undefined;
+  return { key, projectId, name: live.name, sha: live.sha, state: 'enabled', bindings: [], limits: DEFAULT_LIMITS, issuedAtMs: 0, expiresAtMs: 0,
+    changedAtMs: 0, includeSkipPermissions: false, known: 'runs' };
+}
+
+/** A refusal of FlowEnable or FlowStop, as the words key the window shows. */
+export function flowRefusal(error: unknown): string {
+  const { code, params } = (error ?? {}) as { code?: string; params?: Record<string, string> };
+  if (code === 'protocol.invalid_message' && (params?.field === 'expected_team_version' || params?.field === 'team_version')) return 'flow-refused-team-changed';
+  if (code === 'flow.stale_version') return 'flow-refused-team-changed';
+  if (code === 'flow.not_enabled') return 'flow-refused-not-enabled';
+  if (code === 'flow.budget_spent') return 'flow-refused-budget';
+  if (code === 'approval.signature_invalid') return 'flow-refused-signature';
+  if (code === 'auth.forbidden') return 'flow-refused-forbidden';
+  if (code === 'protocol.capability_missing') return 'flow-refused-not-offered';
+  if (code === 'node.offline') return 'team-refused-offline';
+  if (code === 'protocol.invalid_message' && params?.field === 'flow') return 'flow-refused-flow';
+  return (code && refusalKey(code)) || 'flow-setup-failed';
+}
+
+export interface LiveFlowInputs<A extends TeamAgentLike & { name: string; machine: string }> {
+  changes?: ReadonlyMap<string, FlowChangedV>;
+  boards: readonly { projectId: string; writer?: { id: string }; teamWriter?: string | null; folders: readonly { nodeId: string }[];
+    tasks: readonly { flowRun?: TaskFlowRun }[] }[];
+  hubCapabilities: readonly string[];
+  machines: readonly { id: string; name: string; online: boolean; capabilities?: readonly string[] }[];
+  teams?: ReadonlyMap<string, TeamV>;
+  agents: readonly A[];
+  /** The owner's window: it alone enables and stops a flow (the writer checks it too). */
+  owner: boolean;
+  /** This window's device: who set a flow up from here. */
+  device?: { id: string; name: string };
+  version: number;
+  send?: (request: { node: string; body: agora.v1.CommandRequest.$Properties }) => Promise<unknown>;
+  sign?: (request: FlowEnableRequestFields) => Promise<agora.v1.FlowEnable.$Properties | undefined>;
+  startRole?: (key: string, role: TeamRoleName) => void;
+  /** The ended flows hidden in this window, by key: the version and change hidden (a later change shows again). */
+  dismissed?: ReadonlyMap<string, string>;
+  dismiss?: (key: string, sha: string) => void;
+}
+
+const choiceOf = (caps: readonly string[] | undefined): MachineFlowChoice =>
+  caps?.includes(FLOW_CHECK_CAPABILITY) ? 'give_and_check' : caps?.includes(FLOW_GIVE_CAPABILITY) ? 'give' : 'off';
+
+/** The window's flow source on a live link. Nothing is offered until the board's writer offers `flow.v1`. */
+export function liveFlowSource<A extends TeamAgentLike & { name: string; machine: string }>(o: LiveFlowInputs<A>): FlowSource {
+  const boardOf = (key: string) => o.boards.find((b) => flowKey(b) === key);
+  const writerOf = (key: string) => flowKeyParts(key).writer;
+  const online = new Set(o.machines.filter((m) => m.online).map((m) => m.id));
+  const team = (key: string): TeamV | undefined => {
+    const { projectId, writer } = flowKeyParts(key);
+    return o.teams?.get(teamKey(projectId, writer));
+  };
+  const { send, sign } = o;
+  return {
+    version: o.version,
+    offered: (key) => {
+      const writer = writerOf(key);
+      return writer ? !!o.machines.find((m) => m.id === writer)?.capabilities?.includes(FLOW_CAPABILITY) : o.hubCapabilities.includes(FLOW_CAPABILITY);
+    },
+    flow: (key) => {
+      const f = flowOf(key, o.changes, boardOf(key)?.tasks ?? [], o.device);
+      return f && f.state !== 'enabled' && o.dismissed?.get(key) === `${f.sha}:${f.changedAtMs}` ? undefined : f;
+    },
+    ...(o.dismiss ? { dismiss: (key: string) => {
+      const f = flowOf(key, o.changes, boardOf(key)?.tasks ?? [], o.device);
+      if (f && f.state !== 'enabled') o.dismiss?.(key, `${f.sha}:${f.changedAtMs}`);
+    } } : {}),
+    // A machine's own board gives work to that machine's agents only; the shared board to every machine with a folder of the project.
+    machines: (key) => {
+      const writer = writerOf(key);
+      const ids = writer ? [writer] : [...new Set(boardOf(key)?.folders.map((f) => f.nodeId) ?? [])];
+      return ids.flatMap((id) => {
+        const m = o.machines.find((x) => x.id === id);
+        return m ? [{ id, name: m.name, choice: choiceOf(m.capabilities) }] : [];
+      });
+    },
+    owner: () => o.owner,
+    team: (key): FlowTeam => {
+      const rows = teamRows(team(key), o.agents, online);
+      return {
+        roles: rows.map((r) => ({ role: r.member.role,
+          ...(r.agent ? { agent: { name: r.agent.name, machine: r.agent.machine, running: r.state === 'live' } } : {}) })),
+        agents: rows.map((r) => ({ node: r.member.identity.node, agent: r.member.identity.agent, ...(r.member.identity.firstRun ? { firstRun: r.member.identity.firstRun } : {}),
+          name: r.agent?.name ?? r.member.identity.agent, machine: r.agent?.machine ?? r.member.identity.node, running: r.state === 'live' })),
+      };
+    },
+    ...(o.startRole ? { startRole: o.startRole } : {}),
+    ...(send && o.owner ? {
+      stop: async (key: string, sha: string, taskId?: string) => {
+        const { projectId, writer } = flowKeyParts(key);
+        try { await send({ node: writer, body: { flowStop: flowStop(projectId, sha, taskId ?? '') } }); } catch (e) { throw flowRefusal(e); }
+      },
+    } : {}),
+    ...(send && o.owner && sign ? {
+      enable: async (key: string, r: FlowEnableRequest) => {
+        const { projectId, writer } = flowKeyParts(key);
+        const held = team(key);
+        if (held?.stale) throw 'flow-refused-team-changed';
+        const bindings: FlowBindingFields[] = [];
+        for (const b of r.bindings) {
+          if ('role' in b) bindings.push({ slot: b.slot, role: b.role });
+          else if (b.agent.firstRun) bindings.push({ slot: b.slot, agent: { node: b.agent.node, agent: b.agent.agent, firstRun: b.agent.firstRun } });
+          else throw 'flow-refused-agent';
+        }
+        const enable = await sign({ projectId: held?.projectId ?? projectId, name: r.name, flow: r.text, bindings, hours: r.hours,
+          includeSkipPermissions: r.includeSkipPermissions, heldVersion: held?.version ?? '0',
+          budget: { tasks: r.limits.tasks, stepsPerTask: r.limits.stepsPerTask, checksPerHour: r.limits.checksPerHour } });
+        if (!enable) throw 'flow-setup-failed';
+        try { await send({ node: writer, body: { flowEnable: enable } }); } catch (e) { throw flowRefusal(e); }
+      },
+    } : {}),
+  };
+}

@@ -11,7 +11,7 @@ const AT = new Date(2026, 11, 11, 14, 0).getTime();
 let host: HTMLDivElement;
 const mount = (source: FlowSource, current = source.flow('p')) => {
   host = document.createElement('div'); document.body.append(host);
-  act(() => createRoot(host).render(<SetupFlowDialog source={source} projectId="p" current={current} onClose={() => {}} />));
+  act(() => createRoot(host).render(<SetupFlowDialog source={source} flowKey="p" current={current} onClose={() => {}} />));
 };
 const q = <E extends Element = HTMLElement>(s: string) => document.querySelector<E>(s);
 const setText = (el: HTMLTextAreaElement, value: string) => {

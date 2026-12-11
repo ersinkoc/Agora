@@ -32,7 +32,7 @@ export type FlowStepKind = FlowStep['kind'];
 export interface Flow { name: string; slots: string[]; steps: FlowStep[] }
 
 /** A role slot bound to a team role or to one agent of the team (`FlowRoleBinding`). */
-export type FlowBinding = { slot: string } & ({ role: TeamRoleName } | { agent: { node: string; agent: string; name: string } });
+export type FlowBinding = { slot: string } & ({ role: TeamRoleName } | { agent: { node: string; agent: string; name: string; firstRun?: string } });
 
 export const DEFAULT_LOOP_MAX = 3;
 export const loopMax = (edge: FlowEdge): number => edge.max ?? DEFAULT_LOOP_MAX;

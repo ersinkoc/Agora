@@ -26,6 +26,7 @@ import { rolesByAgent, teamBoard, teamKey, type AgentRoleV, type TeamRoleName } 
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 import { BoardFlowLine, FlowRunLine } from '../flows/FlowBoard';
+import { flowKey as flowKeyOf } from '../flows/flowSource';
 import { hubNow } from '../net/hubClock';
 import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi } from '../net/boardEdit';
 import { BoardEditContext, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
@@ -143,12 +144,14 @@ const MENU_DESTINATIONS = ['backlog', 'todo', 'doing', 'review', 'done'] as cons
 /** The column a person put the task in (Backlog or To do), which a Blocked task keeps. */
 const stageOf = (task: BoardTaskModel): 'backlog' | 'todo' => task.fields?.stage === STAGE_TODO ? 'todo' : 'backlog';
 
-function Card({ task, at, projectId, writer, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale }: {
+function Card({ task, at, projectId, writer, flowKey, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale }: {
   task: BoardCard;
   /** The column it shows in. */
   at: ColumnId;
   projectId: string;
   writer?: string;
+  /** t-6005: the key the board's flow is found by (`flowKey`). */
+  flowKey?: string;
   frozen?: boolean;
   give?: BoardModel;
   review?: boolean;
@@ -212,7 +215,7 @@ function Card({ task, at, projectId, writer, frozen, give, review, column, onNav
           if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
         }}>{plain(title, TITLE_MAX)}</button>
       <TaskChips task={task} colours={colours} />
-      {task.flowRun && <FlowRunLine projectId={projectId} run={task.flowRun} />}
+      {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} />}
       <div className="flex flex-wrap gap-1 empty:hidden">
         {!!task.fields?.priority && <Tag>{t(priorityKey(task.fields.priority))}</Tag>}
         {(task.fields?.labels ?? []).map(label => <Tag key={label}><bdi>{visible(label)}</bdi></Tag>)}
@@ -575,7 +578,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
       }}
       onClickCapture={event => { if (drag.ignoreClick.current) { event.preventDefault(); event.stopPropagation(); } }}>
       <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} side={!!shared} />
-      {onOpenFlow && <BoardFlowLine projectId={board.projectId} tasks={board.tasks} onOpen={onOpenFlow} />}
+      {onOpenFlow && <BoardFlowLine flowKey={flowKeyOf(board)} tasks={board.tasks} onOpen={onOpenFlow} />}
       {tabLane && matching > 0 && <LaneTabs lanes={lanes} chosen={tabLane.id} idOf={tabId} panel={panelId} onChoose={id => { setReviewMove(undefined); setLaneTab(id); }} />}
       {moveStatus && <p role="status" className="m-0 px-3 text-caption text-muted">{moveStatus}</p>}
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
@@ -602,7 +605,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
                   const found = queue.findIndex(item => item.id === task.id);
                   const position = found < 0 ? undefined : found;
                   const target = drag.view?.allowed === 'place' ? drag.view.target : undefined;
-                  return <Card key={task.id} task={task} at={columnOf(task, todo)} projectId={board.projectId} writer={board.writer?.id} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
+                  return <Card key={task.id} task={task} at={columnOf(task, todo)} projectId={board.projectId} writer={board.writer?.id} flowKey={flowKeyOf(board)} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
                   stale={taskIsStale(task, now)}
                   onDetails={task.taskId && !task.taskId.startsWith('local:') && api && (api.read || (board.shared && api.edit))
                     ? trigger => setDialog({ task: task.id, trigger }) : undefined}

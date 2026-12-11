@@ -33,6 +33,8 @@ export function flowFacts(flow: ProjectFlow, now: number, taken?: number): strin
 
 /** The facts one by one, most needed first: the board's line drops them from the end when it is narrow (until, then the checks). */
 export function flowFactParts(flow: ProjectFlow, now: number, taken?: number): string[] {
+  // Set up before this window opened: it says so, and nothing of limits or end it does not know (agent-224, S5b).
+  if (flow.known) return [t('flow-facts-earlier')];
   const { limits, used } = flow;
   const tasks = used?.tasks ?? taken;
   const parts = [
@@ -47,7 +49,7 @@ export function flowFactParts(flow: ProjectFlow, now: number, taken?: number): s
 export function flowEndLine(flow: ProjectFlow, now: number): string {
   const time = resetShortText(flow.changedAtMs, now);
   switch (flow.state) {
-    case 'budget_spent': return t('flow-line-budget-spent', { tasks: flow.limits.tasks });
+    case 'budget_spent': return flow.known ? t('flow-line-budget-spent-all') : t('flow-line-budget-spent', { tasks: flow.limits.tasks });
     case 'expired': return t('flow-line-expired', { time });
     case 'stopped': return t('flow-line-stopped', { time });
     default: return '';
@@ -70,7 +72,7 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide }: {
 }) {
   const [asking, setAsking] = useState(false);
   const [failed, setFailed] = useState(false);
-  if (!source.stop || !source.owner(flow.projectId) || flow.state !== 'enabled') return null;
+  if (!source.stop || !source.owner(flow.key) || flow.state !== 'enabled') return null;
   const stop = source.stop;
   return <>
     <Button size={size} variant={task ? 'secondary' : wide ? 'danger-ghost' : 'secondary'} className={wide ? 'w-full justify-center' : undefined}
@@ -80,14 +82,14 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide }: {
     {failed && <span role="alert" className="text-caption text-danger">{t('flow-stop-failed')}</span>}
     <StopFlowDialog open={asking} flow={flow} task={task} onCancel={() => setAsking(false)} onStop={() => {
       setAsking(false);
-      stop(flow.projectId, flow.sha, task?.id).catch(() => setFailed(true));
+      stop(flow.key, flow.sha, task?.id).catch(() => setFailed(true));
     }} />
   </>;
 }
 
 /** The board's flow line: the flow in force, or the one that just ended, over the columns. */
-export function BoardFlowLine({ projectId, tasks, onOpen }: { projectId: string; tasks: readonly { flowRun?: TaskFlowRun }[]; onOpen: () => void }) {
-  const { source, flow } = useProjectFlow(projectId);
+export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | undefined; tasks: readonly { flowRun?: TaskFlowRun }[]; onOpen: () => void }) {
+  const { source, flow } = useProjectFlow(flowKey);
   if (!source || !flow || flow.state === 'replaced') return null;
   const now = source.now ?? hubNow();
   const running = flow.state === 'enabled';
@@ -103,8 +105,8 @@ export function BoardFlowLine({ projectId, tasks, onOpen }: { projectId: string;
       </span>
       <Button size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
       <StopFlowButton source={source} flow={flow} />
-      {!running && source.enable && <SetupFlowButton source={source} projectId={projectId} current={flow} label={t('flow-setup-again')} variant={flow.state === 'budget_spent' ? 'primary' : 'secondary'} />}
-      {!running && source.dismiss && <Button size="sm" variant="ghost" aria-label={t('flow-line-dismiss')} onClick={() => source.dismiss?.(projectId)}><Icon name="close" className="size-3.5" /></Button>}
+      {!running && source.enable && <SetupFlowButton source={source} flowKey={flow.key} current={flow} label={t('flow-setup-again')} variant={flow.state === 'budget_spent' ? 'primary' : 'secondary'} />}
+      {!running && source.dismiss && <Button size="sm" variant="ghost" aria-label={t('flow-line-dismiss')} onClick={() => source.dismiss?.(flow.key)}><Icon name="close" className="size-3.5" /></Button>}
     </div>
   );
 }
@@ -113,8 +115,8 @@ const RUN_ICON: Record<string, IconName> = { ...STEP_ICON, paused: 'stopCircle',
 
 /** A card's run line: where the task is in its flow, and how many times it went back. The phrase wraps to two lines; the whole sentence is
  *  in its title. */
-export function FlowRunLine({ projectId, run }: { projectId: string; run: TaskFlowRun }) {
-  const { flow } = useProjectFlow(projectId);
+export function FlowRunLine({ flowKey, run }: { flowKey: string | undefined; run: TaskFlowRun }) {
+  const { flow } = useProjectFlow(flowKey);
   const sameFlow = flow && flow.sha === run.sha ? flow : undefined;
   const p = runPhrase(sameFlow?.flow, run, sameFlow?.bindings);
   return (
@@ -139,8 +141,8 @@ function backEdgeInto(flow: ProjectFlow, stepId: string): FlowEdge | undefined {
 }
 
 /** A card's Flow section in its details: the flow, the step as a sentence, Went back, the last note and Stop for this task. */
-export function TaskFlowSection({ projectId, task }: { projectId: string; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun } }) {
-  const { source, flow } = useProjectFlow(projectId);
+export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun } }) {
+  const { source, flow } = useProjectFlow(flowKey);
   const run = task.flowRun;
   if (!run) return null;
   const sameFlow = flow && flow.sha === run.sha ? flow : undefined;

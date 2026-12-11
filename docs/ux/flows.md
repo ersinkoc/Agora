@@ -99,6 +99,20 @@ key), written by the Rust tests and read by the web tests. The window's reader (
 line-by-line port of the Rust one: the same checks in the same order, keys visited in byte order, integers kept apart from floats. When
 it takes a text the node refuses, the node's code is what the window shows at enable.
 
+## What the window knows
+
+No snapshot carries the flow in force yet. A window knows a board's flow from two sources, best first (`flowOf`,
+`apps/web/src/net/flowLive.ts`):
+
+1. The last `FlowChanged` it saw since it opened. Only the owner's windows get it. An enable carries the signed statement, and a later
+   stop or end of the same flow keeps it, so the window shows the parts, the limits and the end.
+2. The cards' `TaskSnapshot.flow_run`. A card running or waiting on a flow says that the flow runs, by its name and version, and nothing
+   more.
+
+With only the second source, or a change without its statement, the window says what it does not know. The board's line reads "set up
+before this window opened", with no limits and no "until". The Flow page has no meters and does not say who does each part. Set up's
+"This replaces …" names the flow only. Stop works, because it needs only the version.
+
 ## Build order
 
 1. **S5a, on demo data** (`?demo-flow` on the vite dev server): the Flow row and page, the board's flow line, the cards' run lines and
