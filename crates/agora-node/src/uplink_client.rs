@@ -1616,6 +1616,8 @@ where
         capabilities.push(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1);
         // ADR-0156 slice 3 (t-3205 S5): it takes the owner's transfer of a card on those boards.
         capabilities.push(agora_protocol::handshake::TASK_TRANSFER_V1);
+        // ADR-0163 (t-6186): and the owner's edits of a card there: a new card in a stage, a change, a place and a reopen.
+        capabilities.push(agora_protocol::handshake::BOARD_STAGE_V1);
     }
     capabilities.extend(team_statement_capability(mesh.is_some()));
     // ADR-0155 (t-2125 slice 2b-3b): this node writes its node-local boards' teams and tells its hub of them.

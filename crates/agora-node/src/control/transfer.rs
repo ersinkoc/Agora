@@ -405,6 +405,28 @@ pub(super) fn task_take_back(
     Ok(super::actions::ok_empty())
 }
 
+/// ADR-0163 (t-6186): the owner's `BoardEdit` of a card on this node's own board ([`crate::mesh_server::MeshServer::edit_own_board`]).
+/// A node with no board of its own offers no `board.stage.v1`; a project this node does not hold, or whose board it does not write, is
+/// refused. The node's grant policy gates it as that project's (under `signed_commands`).
+pub(super) fn board_edit(ctx: &ControlContext, e: &v1::BoardEdit) -> Result<v1::CommandOk, Error> {
+    let mesh = match &ctx.mesh {
+        Some(mesh) if mesh.has_local_boards() => mesh,
+        _ => {
+            return Err(capability_missing(
+                agora_protocol::handshake::BOARD_STAGE_V1,
+            ))
+        }
+    };
+    if e.project_id.is_empty() || !ctx.has_project(&e.project_id) {
+        return Err(invalid("project_id"));
+    }
+    let edit = e.edit.clone().ok_or_else(|| invalid("edit"))?;
+    let task_id = mesh.edit_own_board(&e.project_id, edit, crate::grants::now_ms())?;
+    Ok(v1::CommandOk {
+        result: Some(Ok_::BoardEdit(v1::BoardEditResult { task_id })),
+    })
+}
+
 /// agora-ac F1 (t-3205 S6): a dispatch prompt for `task` that has not reached `holder` yet (held while it is busy, or queued behind a
 /// structured agent's turn) is dropped, so nothing tells an agent to start a task it no longer holds after its notice said to stop.
 /// The board already moved on, so nothing is given back. A queued prompt the queue is sending meanwhile reached the agent and stays

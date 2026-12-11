@@ -296,10 +296,10 @@ mod idempotency_tests {
         }
     }
 
-    /// ADR-0163 (t-5512): a person's board edits are the hub's alone. A node takes no `BoardEdit`, so a machine's own board never holds
-    /// a stage or a reopen that the hub would later refuse to take from it (`valid_agent_task_fields`).
+    /// ADR-0163 (t-6186): a node with no board of its own takes no `BoardEdit`: each is the missing capability `board.stage.v1`, which
+    /// only a node with its own board offers (the shared board's edits are the hub's).
     #[test]
-    fn a_node_takes_no_stage_change_and_no_reopen() {
+    fn a_node_without_its_own_board_takes_no_board_edit() {
         let dir = forget_dir("board-stage-off");
         let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
         let n = Forgetting::new(
@@ -346,7 +346,9 @@ mod idempotency_tests {
             assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing, "{cmd:?}");
             assert_eq!(
                 e.params.get("capability"),
-                Some(&agora_protocol::ParamValue::Str("task.board_edit".into()))
+                Some(&agora_protocol::ParamValue::Str(
+                    agora_protocol::handshake::BOARD_STAGE_V1.into()
+                ))
             );
         }
     }

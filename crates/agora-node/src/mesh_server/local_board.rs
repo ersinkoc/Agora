@@ -693,6 +693,31 @@ impl LocalBoards {
         self.mutate_with_anchor(mesh, project, None, change)
     }
 
+    /// ADR-0163 (t-6186): a person's edit of this node's own board, made only when every card it changes reads back as this store reads
+    /// it at its next start ([`Row::into_entry`]). A shape the store cannot keep is refused here (`protocol.invalid_message`
+    /// `field=edit`), never written for a restart to set the whole board aside.
+    pub(super) fn mutate_readable<T>(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        change: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
+    ) -> Result<T, agora_protocol::Error> {
+        self.mutate(mesh, project, |m| {
+            let answer = change(m)?;
+            let (_, changed) = m.staged_task_rows();
+            if changed
+                .into_iter()
+                .any(|task| Row::from_entry(task).into_entry().is_err())
+            {
+                return Err(agora_protocol::Error::new(
+                    agora_protocol::ErrorCode::ProtocolInvalidMessage,
+                )
+                .with("field", "edit"));
+            }
+            Ok(answer)
+        })
+    }
+
     pub(super) fn mutate_with_anchor<T>(
         &mut self,
         mesh: &Mutex<Mesh>,
