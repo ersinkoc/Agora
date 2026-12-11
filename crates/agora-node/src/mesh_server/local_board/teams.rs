@@ -31,6 +31,10 @@ pub(super) struct StoredTeam {
     /// [`super::VERSION_3`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grant: Option<String>,
+    /// ADR-0169 (t-6003): the flow the owner enabled, as the owner's signed `FlowStatement` (lowercase hex of its bytes). Only in a store
+    /// at [`super::VERSION_5`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    flow: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -106,6 +110,9 @@ impl StoredTeam {
             grant: team
                 .grant()
                 .map(|g| g.statement.iter().map(|b| format!("{b:02x}")).collect()),
+            flow: team
+                .flow()
+                .map(|f| f.statement.iter().map(|b| format!("{b:02x}")).collect()),
         }
     }
 }
@@ -115,16 +122,36 @@ pub(super) fn any_grant(teams: &BTreeMap<String, TeamState>) -> bool {
     teams.values().any(|t| t.grant().is_some())
 }
 
+/// Whether any team holds a flow: then the store is written at [`super::VERSION_5`].
+pub(super) fn any_flow(teams: &BTreeMap<String, TeamState>) -> bool {
+    teams.values().any(|t| t.flow().is_some())
+}
+
+/// Lowercase hex of at most `max` bytes, read back.
+fn unhex(text: &str, max: usize) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || text.len() > max * 2 {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// ADR-0169 (t-6003): a stored flow read back: the owner's statement decoded and read as the writer took it (its signature was checked
+/// when it was taken). A flow of 64 KiB and its statement's other fields fit in 80 KiB.
+fn stored_flow(text: &str) -> Option<agora_core::team::KeptFlow> {
+    let bytes = unhex(text, 80 * 1024)?;
+    let wire =
+        <agora_protocol::v1::FlowStatement as prost::Message>::decode(bytes.as_slice()).ok()?;
+    let flow = crate::mesh_server::team_writer::flow_of(&wire)?;
+    (flow.statement == bytes).then_some(flow)
+}
+
 /// ADR-0155 slice 2: a stored grant read back: the owner's statement decoded and read as the writer took it (its signature was checked
 /// when it was taken; the team checks that it still holds).
 fn stored_grant(text: &str) -> Option<agora_core::team::LeaderGrant> {
-    if !text.len().is_multiple_of(2) || text.len() > 64 * 1024 {
-        return None;
-    }
-    let bytes = (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
-        .collect::<Option<Vec<u8>>>()?;
+    let bytes = unhex(text, 32 * 1024)?;
     let wire = <agora_protocol::v1::TeamGrant as prost::Message>::decode(bytes.as_slice()).ok()?;
     let grant = crate::mesh_server::team_writer::grant_of(&wire)?;
     // Read back exactly as it was written.
@@ -154,8 +181,13 @@ pub(super) fn restore(stored: Vec<StoredTeam>) -> std::io::Result<BTreeMap<Strin
             Some(text) => Some(stored_grant(text).ok_or_else(invalid)?),
             None => None,
         };
-        let state =
-            TeamState::restore_with_grant(team.version, members, grant).map_err(|_| invalid())?;
+        let flow = match &team.flow {
+            Some(text) => Some(stored_flow(text).ok_or_else(invalid)?),
+            None => None,
+        };
+        let state = TeamState::restore_with_grant(team.version, members, grant)
+            .and_then(|t| t.with_flow(flow))
+            .map_err(|_| invalid())?;
         teams.insert(team.project, state);
     }
     Ok(teams)

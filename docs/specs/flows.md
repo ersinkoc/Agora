@@ -2,7 +2,8 @@
 
 Status: format 1, defined with the schema step (t-6001). The parser and validator, one shared implementation for the board's writer and
 the node with no I/O, are built (step 2, t-6002: `agora_core::flow::parse`); the runner comes with step 3 and a node's checks with step
-4 (the run itself is built, S4a). Until the runner, nothing reads a flow.
+4 (the run itself is built, S4a). A node's own board takes and stops a flow (S3b-2, below) but runs none until the runner drives it
+(S3b-3); until then a node offers no `flow.v1` and only its own control socket brings a `FlowEnable`.
 
 A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
 whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language
@@ -84,6 +85,29 @@ a flow's gives reach this machine's agents, and `give_and_check` also runs its c
 policy file it cannot read, are `off`; the hub cannot set it. Before a flow's give or check reaches an agent, the machine checks the
 owner's statement again itself: not expired by its own clock, `flow_sha256` the hash of the flow's bytes, and signed by one of the
 owner's own devices it trusts and has not limited to projects (`approval.signature_invalid` `approval_id` `flow` otherwise).
+
+## Enabling a flow on a node's board
+
+For a project only this node writes (its own board, not shared through a hub), the node answers `FlowEnable` and `FlowStop` itself
+(t-6003 S3b-2, `crates/agora-node/src/control/flow.rs`). It takes a statement only when all of these hold, and refuses with
+`protocol.invalid_message` (`field` `project_id`, `statement` or `flow`) otherwise:
+
+- it is for a project of this node, by its folded id, and the node's board writes that project;
+- it makes the next team version (`team_version` is `expected_team_version` + 1); a team that moved on is `flow.stale_version`;
+- its flow reads (the reading above), its `name` is the statement's, it starts with a `take`, it has no `ask for = "go_on"`, and it
+  asks for no Review on a board without one (a board adopted for its team);
+- it binds every slot of the flow and no other, and binds an agent only when it is one of the team's on this node;
+- it is signed by one of the owner's own trusted devices ([A machine's part](#a-machines-part)).
+
+The flow is kept with the team (in `local-task-boards.json`, whose version is then 5, so an older node sets the store aside rather than
+drop a flow it cannot read) with what it has done since it was enabled: its state, its budget use and the task in hand. The answer is
+`CommandOk.flow`, and the hub hears `FlowChanged` with the team's changes: `REPLACED` for a flow another one replaced, then `ENABLED`
+with the statement. Enabling the very same flow again (at the next version) goes on with its task in hand; another one starts afresh.
+
+`FlowStop` names the flow in force by its `flow_sha256`; it is written durably before it is answered, and the flow is no longer in
+force (`flow.not_enabled` when it is not the flow kept or it is not enabled). Stopping one task's run (`task_id`) comes with the runner.
+It checks no caller, because only the node's own control socket brings it; when a hub relays a `FlowStop` (S3d), the node takes it
+only from the owner's devices or under the project leader's grant (ADR-0169), never from any window.
 
 ## How a node runs a check
 

@@ -1,0 +1,146 @@
+//! ADR-0169 (t-6003 S3b-2): the owner's `FlowEnable` and `FlowStop` on this node's board, for a project only this node writes. The control
+//! layer checks the statement (its project, the version it makes, the flow it carries and the owner's signature); the board takes it at
+//! the next team version and keeps what the flow does since, in one durable commit. A shared project's flow is the hub's.
+
+use std::sync::Arc;
+
+use agora_core::team::{KeptFlow, TeamError};
+use agora_protocol::v1::{self, FlowState};
+use agora_protocol::{Error, ErrorCode};
+
+use super::local_board::teams::TeamWrite;
+use super::MeshServer;
+
+fn board_error(project: &str, e: TeamWrite<TeamError>) -> Error {
+    match e {
+        TeamWrite::Refused(TeamError::StaleVersion { .. }) => {
+            Error::new(ErrorCode::FlowStaleVersion)
+        }
+        TeamWrite::Refused(_) => {
+            Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "flow")
+        }
+        TeamWrite::Joining => Error::new(ErrorCode::TeamJoining).with("project_id", project),
+        TeamWrite::Full => Error::new(ErrorCode::BoardFull).with("project_id", project),
+        TeamWrite::Unavailable => {
+            Error::new(ErrorCode::BoardUnavailable).with("project_id", project)
+        }
+    }
+}
+
+impl MeshServer {
+    /// Whether this node's board writes `project` without Review (a board adopted for its team): an `ask review` step could never be
+    /// decided there (t-6003 Q8). `None` when the board does not write it.
+    pub(crate) fn flow_board_review(&self, project: &str) -> Option<bool> {
+        if self.is_shared(project) {
+            return None;
+        }
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let board = boards.as_ref().filter(|b| b.has_project(project))?;
+        Some(!board.without_review(project))
+    }
+
+    /// The team as this node's board keeps it, for a flow's bindings to be checked against.
+    pub(crate) fn flow_team(&self, project: &str) -> agora_core::team::TeamState {
+        self.local_team(project)
+    }
+
+    /// ADR-0169 decision 5: the owner's checked flow, taken at the next team version (`expected` + 1) on this node's board.
+    pub(crate) fn enable_flow(
+        &self,
+        project: &str,
+        expected: u64,
+        flow: KeptFlow,
+    ) -> Result<(), Error> {
+        if self.is_shared(project) {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "project_id"));
+        }
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "project_id"));
+        };
+        board
+            .enable_flow(&self.mesh, project, expected, flow)
+            .map_err(|e| board_error(project, e))
+    }
+
+    /// ADR-0169 decision 7: the owner's Stop of the flow in force (`sha256` names it). `flow.not_enabled` when it is not the flow kept
+    /// for the project or it is not enabled. One task's run is stopped by the runner (S3b-3).
+    pub(crate) fn stop_flow(&self, project: &str, sha256: &[u8]) -> Result<v1::FlowInfo, Error> {
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
+            return Err(Error::new(ErrorCode::FlowNotEnabled));
+        };
+        let stopped = board
+            .set_flow_state(&self.mesh, project, sha256, FlowState::Stopped)
+            .map_err(|e| match e {
+                TeamWrite::Full => Error::new(ErrorCode::BoardFull).with("project_id", project),
+                _ => Error::new(ErrorCode::BoardUnavailable).with("project_id", project),
+            })?;
+        if !stopped {
+            return Err(Error::new(ErrorCode::FlowNotEnabled));
+        }
+        let info = board
+            .flow(project)
+            .map(|(kept, runtime)| flow_info(project, &kept, runtime.state));
+        drop(boards);
+        info.ok_or_else(|| Error::new(ErrorCode::FlowNotEnabled))
+    }
+
+    /// The flow kept for `project` as the window reads it, if one is.
+    #[allow(dead_code)] // The runner (S3b-3) and the snapshot read it.
+    pub(crate) fn flow_info(&self, project: &str) -> Option<v1::FlowInfo> {
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let (kept, runtime) = boards.as_ref()?.flow(project)?;
+        Some(flow_info(project, &kept, runtime.state))
+    }
+
+    /// ADR-0169 (t-6003): the agent of this node's board that holds `task_id` of `project`, for a node's own checks (t-6004 S4b's
+    /// `holder`). `None` for a project this node's board does not write: a shared project's holders are the hub's (S3d).
+    #[allow(dead_code)] // t-6004 S4b's wiring takes it.
+    pub(crate) fn flow_task_holder(
+        &self,
+        project: &str,
+        task_id: &str,
+    ) -> Option<agora_core::AgentId> {
+        self.flow_board_review(project)?;
+        let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        mesh.task_holder(project, task_id).cloned()
+    }
+
+    /// The flow in force on this node's board for a project, as the team version it was enabled at and the owner's statement this
+    /// node kept, for a node's own checks to vouch for and read its steps from ([`crate::flow_checks::InForce`], t-6004 S4b). `None`
+    /// when no flow is kept, or the one kept is stopped, paused at its budget or expired.
+    #[allow(dead_code)] // t-6004 S4b's wiring takes it.
+    pub(crate) fn flows_in_force(self: &Arc<Self>) -> crate::flow_checks::InForce {
+        let me = Arc::downgrade(self);
+        Box::new(move |project: &str| {
+            let me = me.upgrade()?;
+            if me.is_shared(project) {
+                return None;
+            }
+            let boards = me.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let (kept, runtime) = boards.as_ref()?.flow(project)?;
+            if runtime.state != FlowState::Enabled {
+                return None;
+            }
+            let statement =
+                <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice()).ok()?;
+            Some((kept.version, statement))
+        })
+    }
+}
+
+/// The answer to `FlowEnable` and `FlowStop`.
+pub(crate) fn flow_info(project: &str, kept: &KeptFlow, state: FlowState) -> v1::FlowInfo {
+    let name = <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
+        .map(|s| s.name)
+        .unwrap_or_default();
+    v1::FlowInfo {
+        project_id: project.to_string(),
+        name,
+        flow_sha256: kept.sha256.to_vec(),
+        team_version: kept.version,
+        state: state as i32,
+        expires_at_ms: kept.expires_at_ms,
+    }
+}

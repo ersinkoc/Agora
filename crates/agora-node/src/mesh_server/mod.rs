@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 use crate::lease_renewal::{self, Outcome as RenewOutcome, Renewals};
 
 mod connection;
+pub(crate) mod flow_writer;
 pub(crate) mod hub_team;
 mod leases;
 mod local_board;

@@ -44,6 +44,7 @@ mod bound_receipts;
 mod bound_terminal;
 mod client;
 mod execute;
+mod flow;
 mod hub_give;
 mod hub_transfer;
 mod server;
@@ -690,7 +691,7 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         // ADR-0019 Amendment C (t-5509): the hub's own, never forwarded to a node.
         Cmd::ReleaseKeep(_) => "release.keep",
         Cmd::HubRestart(_) => "hub.restart",
-        // ADR-0169 (t-6001): answered once a node's broker runs flows (S3) and the node runs their checks (S4).
+        // ADR-0169 (t-6001): a node's own board answers the first two (t-6003 S3b-2); the check once it runs them (t-6004 S4b).
         Cmd::FlowEnable(_) => "flow.enable",
         Cmd::FlowStop(_) => "flow.stop",
         Cmd::FlowCheckRun(_) => "flow.check_run",

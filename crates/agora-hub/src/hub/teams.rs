@@ -51,6 +51,8 @@ fn refusal(unbind: bool, refusal: TeamRefusal) -> Error {
         // ADR-0155 slice 2: a grant that does not name the leader, its bound run or its own version; an end with no grant in force.
         TeamError::GrantMismatch => invalid("grant"),
         TeamError::NoGrant => invalid("change"),
+        // ADR-0169 (t-6003): a flow statement that does not name the version it makes.
+        TeamError::FlowMismatch => invalid("flow"),
     }
 }
 

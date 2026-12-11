@@ -317,7 +317,7 @@ impl MeshServer {
         }
     }
 
-    fn is_shared(&self, project: &str) -> bool {
+    pub(super) fn is_shared(&self, project: &str) -> bool {
         self.shares.is_promoted(project) || self.shares.get(project).is_some_and(|(s, _)| s)
     }
 
@@ -357,6 +357,23 @@ fn apply(
             .apply(request.expected, &agora_core::team::TeamChange::GrantEnd)
             .map_err(TeamRefusal::Team),
     }
+}
+
+/// ADR-0169 (t-6003): what a signed `FlowStatement` says, for the team: its flow's hash (checked against the flow's bytes), the version it
+/// makes and its expiry (`None` for one whose hash does not match or that makes no version). The statement is kept as received.
+pub(crate) fn flow_of(s: &v1::FlowStatement) -> Option<agora_core::team::KeptFlow> {
+    let sha256: [u8; 32] = s.flow_sha256.as_slice().try_into().ok()?;
+    if s.team_version == 0
+        || ring::digest::digest(&ring::digest::SHA256, &s.flow).as_ref() != sha256.as_slice()
+    {
+        return None;
+    }
+    Some(agora_core::team::KeptFlow {
+        sha256,
+        version: s.team_version,
+        expires_at_ms: s.expires_at_ms,
+        statement: prost::Message::encode_to_vec(s),
+    })
 }
 
 /// ADR-0155 slice 2: what a signed `TeamGrant` says, for the team (`None` for a grant this node does not take: an unknown action, a run
@@ -402,6 +419,8 @@ fn refusal(command: &TeamCommand, refusal: TeamRefusal) -> Error {
         // ADR-0155 slice 2: a grant that does not name the leader, its bound run or its own version; an end with no grant in force.
         TeamError::GrantMismatch => invalid("grant"),
         TeamError::NoGrant => invalid("change"),
+        // ADR-0169 (t-6003): a flow statement that does not name the version it makes.
+        TeamError::FlowMismatch => invalid("flow"),
     }
 }
 

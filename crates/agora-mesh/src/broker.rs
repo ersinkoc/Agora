@@ -1162,6 +1162,19 @@ impl Mesh {
             })
     }
 
+    /// ADR-0169 (t-6003): the agent that holds task `id` of `project`, if it is claimed and not archived (a node takes a flow's check
+    /// only for the task's holder).
+    pub fn task_holder(&self, project: &str, id: &str) -> Option<&AgentId> {
+        let rec = self.tasks.get(&TaskId::new(id))?;
+        if rec.project != project || rec.is_archived() {
+            return None;
+        }
+        match rec.task.state() {
+            TaskState::Claimed(holder) => Some(holder),
+            _ => None,
+        }
+    }
+
     /// The title of a task `agent` has claimed, if it holds one (the first by id).
     pub fn claimed_task(&self, agent: &AgentId) -> Option<&str> {
         self.tasks.values().find_map(|t| match t.task.state() {
@@ -3652,6 +3665,10 @@ mod tests {
         assert!(prompt.contains("Fix it"));
         assert!(!prompt.contains('\u{202e}'));
         assert!(m.claimed_task(&id("b")).is_some());
+        // ADR-0169 (t-6003): its holder is b, in its own project only.
+        assert_eq!(m.task_holder("p", t.as_str()), Some(&id("b")));
+        assert_eq!(m.task_holder("q", t.as_str()), None);
+        assert_eq!(m.task_holder("p", "t-999"), None);
         // A second dispatch of the same task is refused and sends nothing.
         assert!(matches!(
             m.dispatch("p", &id("a"), t.as_str()),

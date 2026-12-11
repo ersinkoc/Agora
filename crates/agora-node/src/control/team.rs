@@ -325,23 +325,24 @@ fn attested(ctx: &ControlContext, identity: &AgentIdentity) -> bool {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
+// ADR-0169 (t-6003): the flow commands' tests use this node too.
+pub(super) mod tests {
     use super::*;
     use agora_mesh::broker::team::TEAM_NOTICE;
     use agora_mesh::broker::{AgentInfo, Limits};
     use std::collections::BTreeSet;
 
-    const P: &str = "p";
-    const RUN_A: [u8; 16] = [0xa1; 16];
+    pub(in crate::control) const P: &str = "p";
+    pub(in crate::control) const RUN_A: [u8; 16] = [0xa1; 16];
     const RUN_B: [u8; 16] = [0xb1; 16];
 
-    struct Node {
-        ctx: ControlContext,
-        mesh: Arc<crate::mesh_server::MeshServer>,
+    pub(in crate::control) struct Node {
+        pub(in crate::control) ctx: ControlContext,
+        pub(in crate::control) mesh: Arc<crate::mesh_server::MeshServer>,
         ledger: Arc<crate::ledger::Ledger>,
-        dir: PathBuf,
+        pub(in crate::control) dir: PathBuf,
         /// ADR-0155 slice 2: the owner's device `dev-1`, trusted on this node as one of the owner's own.
-        owner: ring::signature::EcdsaKeyPair,
+        pub(in crate::control) owner: ring::signature::EcdsaKeyPair,
     }
 
     /// The approvals' own verifier is not what a grant is checked with (the owner-marked trust file is), so it refuses everything.
@@ -381,7 +382,7 @@ mod tests {
     }
 
     /// [`node`], with `review` the projects whose board has Review on (a board the hub can take in a hand-over).
-    fn node_with(tag: &str, review: &BTreeSet<String>) -> Node {
+    pub(in crate::control) fn node_with(tag: &str, review: &BTreeSet<String>) -> Node {
         node_from(tag, review, true, false)
     }
 
@@ -476,7 +477,7 @@ mod tests {
 
     impl Node {
         /// Runs `cmd` while a runs `RUN_A` and b runs `RUN_B`.
-        fn run(&self, cmd: Cmd) -> Result<v1::ProjectTeam, Error> {
+        pub(in crate::control) fn run(&self, cmd: Cmd) -> Result<v1::ProjectTeam, Error> {
             let live = |agent: &AgentId| match agent.as_str() {
                 "a" => Some(RUN_A),
                 "b" => Some(RUN_B),
@@ -488,7 +489,7 @@ mod tests {
             }
         }
 
-        fn store(&self) -> Option<Vec<u8>> {
+        pub(in crate::control) fn store(&self) -> Option<Vec<u8>> {
             std::fs::read(self.dir.join("data").join("local-task-boards.json")).ok()
         }
 
@@ -510,7 +511,7 @@ mod tests {
         }
     }
 
-    fn who(agent: &str, first: u8) -> v1::TeamAgentIdentity {
+    pub(in crate::control) fn who(agent: &str, first: u8) -> v1::TeamAgentIdentity {
         v1::TeamAgentIdentity {
             node_id: "n".into(),
             agent_id: agent.into(),
@@ -518,7 +519,12 @@ mod tests {
         }
     }
 
-    fn set(version: u64, agent: v1::TeamAgentIdentity, run: &[u8], role: v1::TeamRole) -> Cmd {
+    pub(in crate::control) fn set(
+        version: u64,
+        agent: v1::TeamAgentIdentity,
+        run: &[u8],
+        role: v1::TeamRole,
+    ) -> Cmd {
         Cmd::TeamRoleSet(v1::TeamRoleSet {
             project_id: P.into(),
             expected_team_version: version,

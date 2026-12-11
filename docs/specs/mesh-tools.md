@@ -721,7 +721,9 @@ The store says its version. It stays at version 1 for a board that is only Revie
 holds a project put on the board for its team (Review off), a team, or a card's review provenance (the task it reviews and the
 agents that held it). Provenance is kept only once the node offers `team.v1`, and from then on every write is at version 2; a
 version 1 store read then was written before, so every card in it counts its holders as unknown and no agent may review it. A release that reads only version 1 sets a version 2 store aside as
-`local-task-boards.json.corrupt` and writes no board; a release that reads it takes it back at its next start.
+`local-task-boards.json.corrupt` and writes no board; a release that reads it takes it back at its next start. A store holding a team's flow
+(ADR-0169, [Enabling a flow on a node's board](flows.md#enabling-a-flow-on-a-nodes-board)) is written at version 5, so an older
+release sets it aside in the same way rather than drop the flow.
 
 ### Shared-board Review
 

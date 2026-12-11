@@ -115,6 +115,20 @@ pub struct LeaderGrant {
     pub statement: Vec<u8>,
 }
 
+/// ADR-0169 decision 5 (t-6003): the flow the owner enabled for the project, as the writer keeps it (what it says; the writer checked
+/// the owner's signature and read the flow). Unlike the leader's grant it names no agent: choosing another leader does not end it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptFlow {
+    /// The flow's version: the SHA-256 of its TOML bytes.
+    pub sha256: [u8; 32],
+    /// The team version its own statement made.
+    pub version: u64,
+    /// Milliseconds since the Unix epoch.
+    pub expires_at_ms: u64,
+    /// The owner's signed statement this flow was read from, as the writer received it, kept to carry it again; opaque here.
+    pub statement: Vec<u8>,
+}
+
 /// Why the leader's grant does not cover a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrantRefusal {
@@ -155,6 +169,9 @@ pub enum TeamChange {
     GrantSet { grant: LeaderGrant },
     /// ADR-0155 slice 2: the owner ends the grant in force (Remove).
     GrantEnd,
+    /// ADR-0169 decision 5 (t-6003): the owner enables a flow. It must name the version this statement makes; it replaces a flow in
+    /// force (a new version of the same flow too).
+    FlowSet { flow: KeptFlow },
 }
 
 /// Why a statement was refused. The team did not change.
@@ -182,6 +199,8 @@ pub enum TeamError {
     GrantMismatch,
     /// There is no grant to end.
     NoGrant,
+    /// A flow statement that does not name the version it makes.
+    FlowMismatch,
 }
 
 /// What an applied statement did: the new version and the agents whose role or binding changed, in a fixed order (an old leader that
@@ -202,6 +221,8 @@ pub struct TeamState {
     members: BTreeMap<AgentIdentity, TeamMember>,
     /// ADR-0155 slice 2: the leader's grant in force, if any.
     grant: Option<LeaderGrant>,
+    /// ADR-0169: the flow the owner enabled, if any (stopped, spent or expired or not: the writer keeps that with its board).
+    flow: Option<KeptFlow>,
 }
 
 impl TeamState {
@@ -219,6 +240,7 @@ impl TeamState {
             version,
             members: BTreeMap::new(),
             grant: None,
+            flow: None,
         };
         for (identity, member) in members {
             if team.members.insert(identity, member).is_some() {
@@ -259,6 +281,22 @@ impl TeamState {
             team.grant = Some(g);
         }
         Ok(team)
+    }
+
+    /// ADR-0169: [`TeamState::restore_with_grant`] with the flow the writer stored: made at a version from 1 to `version`.
+    pub fn with_flow(mut self, flow: Option<KeptFlow>) -> Result<Self, TeamError> {
+        if let Some(f) = &flow {
+            if f.version == 0 || f.version > self.version {
+                return Err(TeamError::Inconsistent);
+            }
+        }
+        self.flow = flow;
+        Ok(self)
+    }
+
+    /// ADR-0169: the flow the owner enabled, if any.
+    pub fn flow(&self) -> Option<&KeptFlow> {
+        self.flow.as_ref()
     }
 
     /// The leader's grant in force, if any (expired or not: expiry is judged at the call, [`TeamState::grant_for`]).
@@ -379,6 +417,13 @@ impl TeamState {
                 let ended = self.grant.take().ok_or(TeamError::NoGrant)?;
                 grant_ended = Some(ended.version);
                 vec![ended.leader]
+            }
+            TeamChange::FlowSet { flow } => {
+                if flow.version != next {
+                    return Err(TeamError::FlowMismatch);
+                }
+                self.flow = Some(flow.clone());
+                Vec::new()
             }
         };
         // A grant holds only while its leader leads, bound to its run: a change that moved or unbound the leader ends it in this version.
@@ -1141,5 +1186,49 @@ mod tests {
             GrantAction::ALL.map(|a| GrantAction::parse(a.as_str())),
             GrantAction::ALL.map(Some)
         );
+    }
+
+    fn flow(version: u64, byte: u8) -> KeptFlow {
+        KeptFlow {
+            sha256: [byte; 32],
+            version,
+            expires_at_ms: 1_000,
+            statement: vec![byte],
+        }
+    }
+
+    /// ADR-0169 decision 5 (t-6003): the owner's flow is taken at the next team version and replaces the one in force; a statement for
+    /// another version is refused and changes nothing; choosing another leader keeps it.
+    #[test]
+    fn a_flow_is_enabled_at_the_next_version_and_outlives_a_new_leader() {
+        let mut team = TeamState::new();
+        let a = agent("n1", "agent-1", 1);
+        let b = agent("n1", "agent-2", 2);
+        next(&mut team, set(&a, Some(Role::Leader), Some(1)));
+        let before = team.clone();
+        assert_eq!(
+            team.apply(1, &TeamChange::FlowSet { flow: flow(3, 7) }),
+            Err(TeamError::FlowMismatch)
+        );
+        assert_eq!(team, before, "a refused flow changed the team");
+        let applied = next(&mut team, TeamChange::FlowSet { flow: flow(2, 7) });
+        assert_eq!((applied.version, applied.changed.len()), (2, 0));
+        assert_eq!(team.flow(), Some(&flow(2, 7)));
+        let applied = next(&mut team, TeamChange::FlowSet { flow: flow(3, 9) });
+        assert_eq!(applied.version, 3);
+        assert_eq!(team.flow().map(|f| f.sha256), Some([9; 32]));
+        next(&mut team, set(&b, Some(Role::Leader), Some(2)));
+        assert_eq!(team.flow().map(|f| f.version), Some(3));
+    }
+
+    /// ADR-0169: a stored flow is read back only when its version is one the team reached.
+    #[test]
+    fn a_stored_flow_must_be_made_at_a_version_the_team_reached() {
+        let restored = |version, kept| {
+            TeamState::restore(version, Vec::new()).and_then(|t| t.with_flow(Some(kept)))
+        };
+        assert_eq!(restored(2, flow(2, 1)).unwrap().flow(), Some(&flow(2, 1)));
+        assert_eq!(restored(2, flow(3, 1)), Err(TeamError::Inconsistent));
+        assert_eq!(restored(2, flow(0, 1)), Err(TeamError::Inconsistent));
     }
 }

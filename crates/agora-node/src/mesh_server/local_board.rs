@@ -15,6 +15,7 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 
 mod checkpoints;
+pub(super) mod flows;
 mod promotion;
 mod task_transfers;
 pub(super) mod teams;
@@ -42,6 +43,9 @@ const VERSION_3: u32 = 3;
 /// A node that reads only [`VERSION_3`] sets the store aside instead of dropping them (and a release that reads it takes it back). It
 /// keeps grants too.
 const VERSION_4: u32 = 4;
+/// ADR-0169 (t-6003): the store's version once a team holds a flow the owner enabled. A node that reads only [`VERSION_4`] sets the store
+/// aside instead of dropping the flow (and a release that reads it takes it back).
+const VERSION_5: u32 = 5;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TASKS: usize = 4096;
 /// ADR-0155: the team writer is on, so a card's review provenance is kept on disk and the node offers `team.v1` (t-2125 slice 2b-3b).
@@ -74,6 +78,8 @@ pub(super) struct LocalBoards {
     review_off: BTreeSet<String>,
     /// ADR-0155: the teams of this board's projects, as last written.
     teams: BTreeMap<String, agora_core::team::TeamState>,
+    /// ADR-0169 (t-6003): what each project's flow (kept with its team) has done since it was enabled, as last written.
+    flows: BTreeMap<String, flows::FlowRuntime>,
     /// ADR-0155: [`TEAM_WRITER`] as this board was opened with it.
     team_writer: bool,
     /// ADR-0155 (t-2125 slice 2b-3a): each team change written since the hub was last told, as the delta it states (in order, one
@@ -99,6 +105,9 @@ struct Stored {
     /// ADR-0155: written only at [`VERSION_2`]; a team's project is one of `projects`, never a Promoted one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     teams: Vec<StoredTeam>,
+    /// ADR-0169 (t-6003): written only at [`VERSION_5`]; one per team that holds a flow.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    flows: Vec<flows::StoredFlow>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -465,6 +474,7 @@ impl LocalBoards {
             dirty_projects: BTreeSet::new(),
             review_off: BTreeSet::new(),
             teams: BTreeMap::new(),
+            flows: BTreeMap::new(),
             team_writer: TEAM_WRITER,
             team_events: Vec::new(),
             team_restate: false,
@@ -508,7 +518,7 @@ impl LocalBoards {
                         stored.review_off.is_subset(&stored.projects)
                             && !stored.tasks.iter().any(Row::has_transfer_state)
                     }
-                    VERSION_4 => stored.review_off.is_subset(&stored.projects),
+                    VERSION_4 | VERSION_5 => stored.review_off.is_subset(&stored.projects),
                     _ => false,
                 };
                 if !version_ok || stored.node != node || stored.revision == 0 {
@@ -519,6 +529,11 @@ impl LocalBoards {
                 if teams::any_grant(&boards.teams) && stored.version < VERSION_3 {
                     return Err(invalid());
                 }
+                // A flow, likewise (ADR-0169), with what it has done.
+                if teams::any_flow(&boards.teams) && stored.version < VERSION_5 {
+                    return Err(invalid());
+                }
+                boards.flows = flows::restore(stored.flows.clone(), &boards.teams)?;
                 if !boards.teams.keys().all(|p| stored.projects.contains(p)) {
                     return Err(invalid());
                 }
@@ -775,6 +790,7 @@ impl LocalBoards {
             transfers: Vec::new(),
             review_off: self.review_off.clone(),
             teams: teams::store(&self.teams),
+            flows: flows::store(&self.flows),
         };
         let empty = serde_json::to_vec(&header).map_err(unavailable)?.len();
         // The header includes the two brackets delimiting the empty rows.
@@ -1037,7 +1053,9 @@ impl LocalBoards {
     fn store_version(&self, rows: &[Row]) -> u32 {
         // With the team writer on, every write says version 2, so a version 1 store on disk only ever means one written before the
         // switch (whose cards' holders are unknown), never a board whose cards nobody held yet.
-        if rows.iter().any(Row::has_transfer_state) {
+        if teams::any_flow(&self.teams) {
+            VERSION_5
+        } else if rows.iter().any(Row::has_transfer_state) {
             VERSION_4
         } else if teams::any_grant(&self.teams) {
             VERSION_3
@@ -1135,6 +1153,8 @@ impl LocalBoards {
         }
         self.review_off.remove(project);
         self.teams.remove(project);
+        // Its flow, if one was enabled, leaves with its team (ADR-0169: a shared project's flow is the hub's).
+        self.flows.remove(project);
         let rows: Vec<Row> = self
             .committed_rows
             .values()
@@ -1146,8 +1166,6 @@ impl LocalBoards {
     }
 
     /// Whether `project` is on this board without Review (ADR-0155).
-    // ADR-0155 (t-2125): the team writer calls it in the next step.
-    #[allow(dead_code)]
     pub(super) fn without_review(&self, project: &str) -> bool {
         self.review_off.contains(project)
     }
@@ -1177,6 +1195,7 @@ impl LocalBoards {
             transfers: self.transfers.clone(),
             review_off: self.review_off.clone(),
             teams: teams::store(&self.teams),
+            flows: flows::store(&self.flows),
         };
         let full = || io::Error::new(io::ErrorKind::StorageFull, "local board is full");
         if stored.tasks.len() > MAX_TASKS {
@@ -1491,7 +1510,7 @@ mod tests {
         // What an older node does with it: refuse, set it aside, and from then on write no board.
         let later = String::from_utf8(v2.clone())
             .unwrap()
-            .replace("\"version\":2", "\"version\":5");
+            .replace("\"version\":2", "\"version\":6");
         std::fs::write(&file, &later).unwrap();
         let mut m = Mesh::new(Limits::default());
         let refused = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
@@ -2136,8 +2155,29 @@ mod tests {
                 team::set_role(t, 1, &a, Some(Role::Reviewer), None)
             })
             .unwrap();
+        // ADR-0169 (t-6003): a flow enabled on the team leaves with it.
+        let statement = agora_protocol::v1::FlowStatement {
+            project_id: "p".into(),
+            name: "f".into(),
+            team_version: 3,
+            ..Default::default()
+        };
+        board
+            .enable_flow(
+                &mesh,
+                "p",
+                2,
+                agora_core::team::KeptFlow {
+                    sha256: [7; 32],
+                    version: 3,
+                    expires_at_ms: u64::MAX,
+                    statement: prost::Message::encode_to_vec(&statement),
+                },
+            )
+            .unwrap();
+        assert!(board.flow("p").is_some());
         let second = prepare(&mut board, &mesh, 3, true).unwrap();
-        assert_eq!(second.team.as_ref().unwrap().team_version, 2);
+        assert_eq!(second.team.as_ref().unwrap().team_version, 3);
         // (c) A team store that no longer holds the frozen team (a restored file) refuses the accepted commit; the board stays frozen.
         let kept = board.teams["p"].clone();
         let older = agora_core::team::TeamState::restore(
@@ -2164,16 +2204,18 @@ mod tests {
         assert_eq!(board.team("p").version(), 0);
         assert_eq!(mesh.lock().unwrap().team("p").version(), 0);
         assert!(
-            !board
-                .team_events
-                .iter()
-                .any(|e| matches!(e, Body::TeamChanged(c) if c.project_id == "p")),
-            "no queued change of a handed-over team is sent"
+            !board.team_events.iter().any(|e| matches!(e,
+                Body::TeamChanged(c) if c.project_id == "p")
+                || matches!(e,
+                Body::FlowChanged(c) if c.project_id == "p")),
+            "no queued change of a handed-over team or its flow is sent"
         );
+        assert_eq!(board.flow("p"), None);
         drop(board);
         let (board, _mesh) = reopen(&dir);
         assert_eq!(board.board_state("p"), Promoted);
         assert_eq!(board.team("p").version(), 0, "gone on disk too");
+        assert_eq!(board.flow("p"), None, "and its flow");
     }
 
     /// follow-ups (t-2931 slice 3d-3, agora-ac's nit): the backoff after a refused team counts on this node's clock. A hub running a
@@ -2381,6 +2423,7 @@ mod tests {
             transfers: Vec::new(),
             review_off: BTreeSet::new(),
             teams: Vec::new(),
+            flows: Vec::new(),
         };
         let canonical_bytes = board.row_bytes;
         // Model already-encoded rows of the rest of the board taking nearly

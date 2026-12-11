@@ -397,11 +397,15 @@ impl LocalBoards {
             });
         }
         let old_accounting = (self.transfer_bytes, self.transfer_reserve);
-        // The handed-over team leaves this board in the same write as its cards.
-        let old_team = if accepted {
-            self.teams.remove(project.as_str())
+        // The handed-over team leaves this board in the same write as its cards, and its flow with it (ADR-0169: a shared project's
+        // flow is the hub's; the owner enables one there).
+        let (old_team, old_flow) = if accepted {
+            (
+                self.teams.remove(project.as_str()),
+                self.flows.remove(project.as_str()),
+            )
         } else {
-            None
+            (None, None)
         };
         if let Err(error) = self
             .account_for_transfers()
@@ -412,6 +416,9 @@ impl LocalBoards {
             if let Some(team) = old_team {
                 self.teams.insert(project.clone(), team);
             }
+            if let Some(flow) = old_flow {
+                self.flows.insert(project.clone(), flow);
+            }
             return Err(error);
         }
         if accepted {
@@ -419,8 +426,14 @@ impl LocalBoards {
             mesh.lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .install_team(project, Default::default());
-            self.team_events.retain(|event| {
-                !matches!(event, agora_protocol::v1::event::Body::TeamChanged(change) if change.project_id == *project)
+            self.team_events.retain(|event| match event {
+                agora_protocol::v1::event::Body::TeamChanged(change) => {
+                    change.project_id != *project
+                }
+                agora_protocol::v1::event::Body::FlowChanged(change) => {
+                    change.project_id != *project
+                }
+                _ => true,
             });
         }
         if let Some(candidate) = candidate {
