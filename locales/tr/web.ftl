@@ -2950,6 +2950,7 @@ team-chat-show-sender = { $name } ajanını göster
 team-chat-close = Kapat
 team-chat-notice-accepted = görev kabul edildi
 team-chat-notice-yours = Verdiğiniz bir görev
+team-chat-notice-your-leader = Liderinizin verdiği bir görev
 board-notices-dispatcher = Görevi bir ajana veren kişiye, görev kabul edilince haber ver
 team-chat-notice-unseen = Bu pencerenin henüz görmediği bir görev
 # t-3741: bir kişinin Takım sohbetindeki mesajı ve onu yazan alan.

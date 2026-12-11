@@ -45,6 +45,8 @@ struct Issued {
     replace_claim_revision: u64,
     ttl: Duration,
     transfer: Option<Transfer>,
+    /// t-6239 (decision 13 a): the leader whose give this is, and the grant version it gave under (`None`: a person's own dispatch).
+    give: Option<TransferLeader>,
 }
 
 /// ADR-0156 slice 3 (t-3205 S8b, agora-ac): what a transfer's reference is bound to besides its task, node, agent and the claim revision
@@ -116,6 +118,7 @@ impl DispatchRefs {
                 replace_claim_revision: 0,
                 ttl: ISSUED_FOR,
                 transfer: None,
+                give: None,
             },
         );
         Some(reference)
@@ -142,6 +145,48 @@ impl DispatchRefs {
         record.ttl = TRANSFER_FOR;
         record.transfer = Some(transfer);
         Some(reference)
+    }
+
+    /// t-6239 (decision 13 a): a new reference for `leader`'s give of `task` of `project` to `agent` on `node`, under the grant of
+    /// `leader.grant_version`; its person is `owner`, who set that grant, so the acceptance notice goes to them. The claim records it only
+    /// while that grant is still in force with `give` for that leader ([`Self::give`]).
+    #[allow(clippy::too_many_arguments)] // each is one part the reference is bound to
+    pub(crate) fn issue_give(
+        &self,
+        owner: &str,
+        project: &str,
+        task: &str,
+        node: &str,
+        agent: &str,
+        leader: TransferLeader,
+        now: Instant,
+    ) -> Option<Vec<u8>> {
+        let reference = self.issue(owner, project, task, node, agent, now)?;
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.get_mut(&reference)?.give = Some(leader);
+        Some(reference)
+    }
+
+    /// t-6239: the leader and grant version a give's `reference` is bound to, when it is a give's, unused, in time and issued for this
+    /// claim.
+    pub(crate) fn give(
+        &self,
+        reference: &[u8],
+        node: &str,
+        project: &str,
+        task: &str,
+        agent: &str,
+    ) -> Option<TransferLeader> {
+        let issued = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let record = issued.get(reference)?;
+        let leader = record.give.clone()?;
+        (!record.consumed
+            && record.node == node
+            && record.project == project
+            && record.task == task
+            && record.agent == agent
+            && record.at.elapsed() < record.ttl)
+            .then_some(leader)
     }
 
     /// The transfer `reference` stands for, when it is one, unused, in time and issued for this claim.
@@ -271,6 +316,8 @@ pub struct Provenance {
     pub agent: String,
     pub run: [u8; 16],
     pub verified: bool,
+    /// t-6239: the claim came from a leader's give under the grant `user` set, not from `user`'s own dispatch.
+    pub by_leader: bool,
 }
 
 fn part(s: &str) -> String {
@@ -288,7 +335,11 @@ pub fn key(project: &str, task: &str) -> String {
 /// The row to keep for a claim's provenance (its key and bytes).
 pub fn row(project: &str, task: &str, p: &Provenance) -> (String, Vec<u8>) {
     let run: String = p.run.iter().map(|b| format!("{b:02x}")).collect();
-    let v = json!({"project": project, "task": task, "user": p.user, "agent": p.agent, "run": run, "verified": p.verified});
+    let mut v = json!({"project": project, "task": task, "user": p.user, "agent": p.agent, "run": run, "verified": p.verified});
+    // t-6239: only a leader's give says so; a row without the key (every row written before) is a person's own dispatch.
+    if p.by_leader {
+        v["by_leader"] = json!(true);
+    }
     (key(project, task), v.to_string().into_bytes())
 }
 
@@ -377,6 +428,7 @@ fn parse_provenance(bytes: &[u8], project: &str, task: &str) -> Option<Provenanc
             agent,
             run,
             verified: v["verified"] == true,
+            by_leader: v["by_leader"] == true,
         }),
         _ => None,
     }
@@ -503,6 +555,7 @@ mod tests {
             agent: "n1/a1".into(),
             run: [7; 16],
             verified: false,
+            by_leader: false,
         };
         let (k, v) = row("p", "t1", &p);
         s.set_setting(&k, &v).unwrap();
@@ -522,6 +575,7 @@ mod tests {
             agent: "n/a".into(),
             run: [7; 16],
             verified: false,
+            by_leader: false,
         };
         let earlier = [1; REF_LEN];
         let current = [2; REF_LEN];
@@ -545,6 +599,7 @@ mod tests {
             agent: "a".into(),
             run: [7; 16],
             verified: false,
+            by_leader: false,
         };
         let (k, v) = row("p", "t1", &p);
         s.set_setting(&k, &v).unwrap();

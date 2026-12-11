@@ -821,6 +821,16 @@ fn carry_leader_give(
         give.dispatch.task_id.clone(),
         crate::projection::qualified(&give.to_node, &give.dispatch.agent_id),
     );
+    // t-6239: the give's reference, settled as a person's dispatch's is: verified only by the target's done answer, dropped otherwise.
+    let reference = give.dispatch.dispatch_ref.clone();
+    let settle = {
+        let hub = Arc::clone(hub);
+        move |done: bool| {
+            if !reference.is_empty() {
+                hub.dispatch_answered(&reference, done);
+            }
+        }
+    };
     let request = v1::CommandRequest {
         request_id: String::new(),
         idempotency_key: String::new(),
@@ -830,6 +840,7 @@ fn carry_leader_give(
     let reply = match hub.router().send(&give.to_node, request) {
         Ok(r) => r,
         Err(e) => {
+            settle(false);
             let _ = answers.send(tool(agora_mesh::mcp::protocol_error_result(&e), true));
             return;
         }
@@ -845,8 +856,14 @@ fn carry_leader_give(
                 ..
             })) => {
                 let r = match done.result {
-                    Some(v1::command_ok::Result::TaskDispatch(r)) => r,
-                    _ => v1::TaskDispatchResult::default(),
+                    Some(v1::command_ok::Result::TaskDispatch(r)) => {
+                        settle(true);
+                        r
+                    }
+                    _ => {
+                        settle(false);
+                        v1::TaskDispatchResult::default()
+                    }
                 };
                 tool(
                     agora_mesh::mcp::ok_tool_result(&serde_json::json!({
@@ -861,16 +878,22 @@ fn carry_leader_give(
             Ok(Ok(v1::CommandResponse {
                 result: Some(command_response::Result::Err(info)),
                 ..
-            })) => tool(
-                agora_mesh::mcp::protocol_error_result(&error_of(&info)),
-                true,
-            ),
-            _ => tool(
-                agora_mesh::mcp::protocol_error_result(
-                    &Error::new(ErrorCode::NodeOffline).with("node_id", node.as_str()),
-                ),
-                true,
-            ),
+            })) => {
+                settle(false);
+                tool(
+                    agora_mesh::mcp::protocol_error_result(&error_of(&info)),
+                    true,
+                )
+            }
+            _ => {
+                settle(false);
+                tool(
+                    agora_mesh::mcp::protocol_error_result(
+                        &Error::new(ErrorCode::NodeOffline).with("node_id", node.as_str()),
+                    ),
+                    true,
+                )
+            }
         };
         let _ = answers.send(resp);
     });

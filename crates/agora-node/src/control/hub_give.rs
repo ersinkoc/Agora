@@ -15,6 +15,16 @@
 use super::*;
 use agora_core::team::GrantAction;
 
+/// The dispatch a checked give goes on as: by the leader, without the give itself. Everything else stays, the hub's `dispatch_ref`
+/// included, which the shared board's claim carries with the agent's run (t-6239: the owner who granted the leader is told at acceptance).
+fn as_leaders(d: &v1::TaskDispatch, leader: &str) -> v1::TaskDispatch {
+    v1::TaskDispatch {
+        by_user: format!("leader:{leader}"),
+        leader_give: None,
+        ..d.clone()
+    }
+}
+
 pub(super) fn refused(project: &str, reason: &str) -> Error {
     Error::new(ErrorCode::TeamGrantRefused)
         .with("project_id", project)
@@ -182,11 +192,7 @@ pub(crate) fn hub_leader_dispatch(
     };
     let ok = super::actions::task_dispatch_as(
         ctx,
-        &v1::TaskDispatch {
-            by_user: format!("leader:{leader}"),
-            leader_give: None,
-            ..d.clone()
-        },
+        &as_leaders(d, &leader),
         Some(crate::task_dispatch::LeaderTag {
             project: project.clone(),
             grant_version: grant.version,
@@ -380,6 +386,22 @@ mod tests {
     /// from the carrier: another version, other bytes, another run, an expired grant, a grant no trusted device vouches for any more,
     /// and a give bound to a node's own board are refused. One that passes every check goes on to the same give as a person's, which
     /// here finds no running agent to give it to.
+    /// t-6239: a give goes on as the leader's dispatch with the hub's reference unchanged, so the claim it makes carries it (the claim's
+    /// path is a person's dispatch's: `mesh_server` `a_dispatch_claims_with_the_hubs_reference_and_the_run_and_nothing_else_carries_it`).
+    #[test]
+    fn a_carried_give_keeps_the_hubs_reference_for_its_claim() {
+        let mut d = give(3, 2, None);
+        d.dispatch_ref = vec![0xAB; 24];
+        let as_led = as_leaders(&d, "n2/lead");
+        assert_eq!(as_led.dispatch_ref, vec![0xAB; 24]);
+        assert_eq!(as_led.by_user, "leader:n2/lead");
+        assert!(as_led.leader_give.is_none());
+        assert_eq!(
+            (as_led.project_id, as_led.task_id, as_led.agent_id),
+            (d.project_id, d.task_id, d.agent_id)
+        );
+    }
+
     #[test]
     fn a_carried_give_is_held_to_the_grant_this_node_kept() {
         let n = node("checks");

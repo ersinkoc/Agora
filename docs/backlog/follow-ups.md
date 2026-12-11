@@ -117,10 +117,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   it is read for `task_take_next` only ("ignored for every other tool"), but `task_claim` (ADR-0130 Amendment B), `task_checkpoint`
   (ADR-0156 slice 3 S8a) and, from t-2128 S7c, `task_give` read it too, each as the calling run its node stamps. Reword the comment in the
   next schema step (a comment-only change still needs the maintainer's schema OK).
-- **A leader's give on a shared board records no provenance** (t-2128 S7c, 2026-12-07): the hub carries it without a `dispatch_ref`,
-  so the claim is a legacy dispatch's: no verified provenance, and no acceptance notice to anyone when the work is accepted (a leader is
-  not a person, and the notice reads a person's id). Decide whom the notice goes to (the owner who granted, or nobody), then mint a
-  reference bound to the grant version as `issue_transfer` binds a transfer, re-checked at the claim.
 - **A refused carried give does not reach the owner's window** (t-2128 window step, agent-191, 2026-12-07; needs schema, checked by
   agent-197 on 2026-12-08): a gated machine's `approval.grant_required` stays at the leader, which says in Team chat that the person must
   allow typing on that machine. The hub's `carry_leader_give` (`server/node_calls.rs`) only returns the target's answer as the leader's

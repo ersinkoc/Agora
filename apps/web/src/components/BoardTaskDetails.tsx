@@ -170,6 +170,8 @@ const HISTORY_KINDS = [
   // ADR-0163 Amendment A: a person's own move to Done or Review.
   'marked-done', 'sent-to-review',
 ] as const;
+/** The lines whose text may name a leader: a leader's hand-on (t-3205 S11b) and a leader's give (t-6239). */
+const LEADER_LINES: ReadonlySet<string> = new Set(['transferred', 'dispatched']);
 
 function History({ entries, nameOf }: {
   entries: NonNullable<Detail['history']>;
@@ -182,8 +184,9 @@ function History({ entries, nameOf }: {
       {entries.map((entry, i) => {
         const actor = entry.actorAgentId ? nameOf(entry.actorAgentId) : entry.actorUserId;
         const assignee = entry.assigneeAgentId && nameOf(entry.assigneeAgentId);
-        // t-3205 S11b: a leader's hand-on names the leader in its text; shown by name, never as the raw word.
-        const leader = HISTORY_KINDS[entry.kind ?? 0] === 'transferred' ? leaderOfLine(entry.text) : undefined;
+        // t-3205 S11b: a leader's hand-on names the leader in its text, and so does a leader's give (t-6239); shown by name, never as
+        // the raw word.
+        const leader = LEADER_LINES.has(HISTORY_KINDS[entry.kind ?? 0] ?? '') ? leaderOfLine(entry.text) : undefined;
         const at = Number(entry.atMs ?? 0);
         return <li key={i} className="grid min-w-0 gap-0.5 text-sm wrap-anywhere">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">

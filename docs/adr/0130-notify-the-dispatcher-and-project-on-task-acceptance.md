@@ -184,3 +184,19 @@ subscription. A changed grant ends the connection so the next snapshot and read 
 the projects in their scoped snapshots and discard rows when a project leaves the view or the link closes. A project notice carries
 only the accepted-task reference, channel and times. The task title comes from the visible board, and reports are read through the
 board's own access check.
+
+Step 5, a leader's give (t-6239, the maintainer's decision 13 (a), 2026-12-11). A leader's `task_give` on a shared board (ADR-0155
+slice 2, t-2128 S7c) now carries a reference too, so the owner who granted the leader hears when that work is accepted. The hub mints it
+in `leader_give` only when the target's machine agreed on `task.dispatch_ref.v1` and the hub knows who set the grant in force
+(`granted_by`, at that grant's version); its person is that owner, and it is bound to the leader's key and the grant's version
+(`DispatchRefs::issue_give`). At the target's claim, under the hub's lock, the grant must still be the one in force for that leader,
+unexpired and carrying `give` (`leader_grant_allows`); a grant renewed, expired or ended (the leader removed) by then makes the reference
+count for nothing, and the claim stands as a legacy one with no provenance and no line. A claim that holds records the provenance with
+`by_leader`, and the hub's `Dispatched` history line names the leader in its text (`leader:<node>/<agent>`, as a leader's hand-on does),
+with the owner as its person; the window shows "By ‹leader›, with your permission" for it. `carry_leader_give` settles the reference
+as a person's dispatch is settled: verified only by the target's done answer, dropped on its refusal, a lost machine or a link that
+could not take it. At acceptance the owner's `PersonalNotice` carries `by_leader` (field 7, t-6239's part of the 2026-12-11 schema
+step), and Team chat says "A task your leader gave". The node is unchanged: a carried give goes through the same dispatch path, which
+already carries `dispatch_ref` into its claim. Tests: `hub/task_give.rs`
+`a_leaders_accepted_give_tells_the_owner_who_set_the_grant_it_was_given_under`, `net/personalNotices.test.ts`,
+`components/boardTaskDetails.test.tsx`.

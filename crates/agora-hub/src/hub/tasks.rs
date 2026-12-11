@@ -684,13 +684,14 @@ impl Hub {
         } else {
             None
         };
-        let personal = dispatcher.filter(|_| shared).map(|user| {
+        let personal = dispatcher.filter(|_| shared).map(|(user, by_leader)| {
             let row = crate::project_notice::personal_pending(
                 &project,
                 &decision.task_id,
                 decision.report_revision,
                 now_ms,
                 &user,
+                by_leader,
             );
             (user, row)
         });

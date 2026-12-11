@@ -228,14 +228,16 @@ fn personal_glob(user: &str) -> String {
     format!("{PERSONAL_PREFIX}{}.", project_part(user))
 }
 
-/// ADR-0130 Amendment B: the personal notice to keep with an acceptance for `user`, who gave the task (its settings key and bytes). Its id
-/// is stable per project, task, revision and recipient, so an identical retry never makes a second.
+/// ADR-0130 Amendment B: the personal notice to keep with an acceptance for `user`, who gave the task, or whose leader did (`by_leader`,
+/// t-6239) (its settings key and bytes). Its id is stable per project, task, revision and recipient, so an identical retry never makes a
+/// second.
 pub fn personal_pending(
     project: &str,
     task: &str,
     revision: u64,
     accepted_ms: u64,
     user: &str,
+    by_leader: bool,
 ) -> (String, Vec<u8>) {
     let id = notice_id(project, task, revision, &format!("@{user}"));
     let notice = v1::PersonalNotice {
@@ -245,7 +247,7 @@ pub fn personal_pending(
         report_revision: revision,
         accepted_ms,
         created_ms: accepted_ms,
-        by_leader: false,
+        by_leader,
     };
     (
         format!("{}{id}", personal_glob(user)),

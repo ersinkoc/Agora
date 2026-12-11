@@ -136,6 +136,24 @@ it('names the leader of a hand-on in the history, by name', async () => {
   expect(dialog?.textContent).not.toContain('leader:g/lead');
 });
 
+// t-6239: a leader's give is a Dispatched line naming the leader the same way; a line of another kind keeps its text as it was.
+it('names the leader of a give in the history, by name', async () => {
+  const DISPATCHED = agora.v1.TaskHistoryKind.TASK_HISTORY_KIND_DISPATCHED;
+  const read = vi.fn(async () => ({
+    detail: '',
+    history: [
+      { kind: DISPATCHED, actorUserId: 'owner', assigneeAgentId: 'm/b', text: 'leader:g/lead' },
+      { kind: agora.v1.TaskHistoryKind.TASK_HISTORY_KIND_RELEASED, actorAgentId: 'm/b', text: 'leader:x/y' },
+    ],
+  }));
+  render(board([task('t-1')], { shared: undefined }), { read });
+  await click('Details for Task t-1');
+  const dialog = document.querySelector('[data-board-task-dialog]');
+  expect(dialog?.textContent).toContain(t('board-task-history-by-leader', { leader: 'g/lead' }));
+  expect(dialog?.textContent).not.toContain('leader:g/lead');
+  expect(dialog?.textContent).toContain('leader:x/y');
+});
+
 it('lets a scoped member read a known task ID without listing the shared board', async () => {
   const read = vi.fn(async () => ({ detail: 'Details the hub may share' }));
   render(board([], { shared: undefined }), { read, byId: true });

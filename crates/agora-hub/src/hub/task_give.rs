@@ -10,8 +10,11 @@
 //! owner's signed grant), which `server::node_calls` sends to the target's machine outside the lock; that machine checks the give again
 //! against the statement it kept (t-2128 S8) and claims the task, and its answer goes back to the leader as the tool's.
 //!
-//! The give carries no `dispatch_ref`: its claim records no person's provenance, so no acceptance notice is written for it (a leader is
-//! not a person; `docs/backlog/follow-ups.md`).
+//! t-6239 (decision 13 a, 2026-12-11): when the target's machine carries references (`task.dispatch_ref.v1`) and the hub knows the owner
+//! who set the grant, the give carries a `dispatch_ref` whose person is that owner, bound to the leader and the grant's version. The
+//! target's claim records it as the claim's provenance only while that grant is still in force with `give` for that leader (checked
+//! again under the lock at the claim), and the node's done answer verifies it, so the owner gets the acceptance notice. Otherwise the claim
+//! is a legacy dispatch's and nobody is told.
 
 use super::*;
 use agora_core::team::GrantAction;
@@ -205,12 +208,35 @@ impl Hub {
         {
             return Err(Error::new(ErrorCode::MeshRateLimited));
         }
+        // t-6239 (decision 13 a): a reference for the owner who set this grant, bound to the leader and the grant's version, when the
+        // target's machine carries references and the hub knows that owner; else none, and the claim is a legacy dispatch's.
+        let dispatch_ref = self
+            .router
+            .has_capability(&to_node, agora_protocol::handshake::TASK_DISPATCH_REF_V1)
+            .then(|| self.boards.granted_by_locked(project, &team))
+            .flatten()
+            .and_then(|owner| {
+                self.dispatch_refs.issue_give(
+                    &owner,
+                    project,
+                    &task,
+                    &to_node,
+                    &to_agent,
+                    crate::dispatch_ref::TransferLeader {
+                        key: caller.clone(),
+                        grant_version: grant.version,
+                    },
+                    std::time::Instant::now(),
+                )
+            })
+            .unwrap_or_default();
         Ok(crate::board::LeaderGive {
             to_node,
             dispatch: v1::TaskDispatch {
                 project_id: project.to_owned(),
                 task_id: task,
                 agent_id: to_agent,
+                dispatch_ref,
                 leader_give: Some(Box::new(v1::TeamLeaderGive {
                     team_version: team.version(),
                     from_run_id: run.to_vec(),
@@ -244,6 +270,199 @@ mod tests {
         assert!(r.take("n/late", "other", 12_000));
         assert!(r.take("n/late", "p", 71_000), "a minute later");
         assert!(r.take("n/back", "p", 5_000), "a clock that went back");
+    }
+
+    /// t-6239 (decision 13 a): a leader's give to a machine that carries references names the owner who set the grant. The target's
+    /// claim records that owner as its provenance (`by_leader`) and the hub's Dispatched line names the leader for that owner; the done
+    /// answer verifies it, and the accepted report leaves the owner's notice, which says the leader gave it. The reference counts for nothing when, by the claim, the grant was
+    /// renewed, has expired, or the leader left the team, nor when the target's answer is an error (the claim still stands in each).
+    /// No reference is made when the hub does not know who set the grant or the target does not carry references.
+    #[test]
+    fn a_leaders_accepted_give_tells_the_owner_who_set_the_grant_it_was_given_under() {
+        use crate::hub::leader_transfer::tests::{lead, led, FAR, LEAD};
+        use crate::hub::task_transfer::tests::{call, result, row};
+        use agora_core::team::TeamState;
+        use agora_protocol::handshake::{TASK_DISPATCH_REF_V1, TEAM_LEADER_GIVE_TARGET_V1};
+        use agora_protocol::v1::{board_edit::Edit, BoardEdit, BoardTaskCreate};
+        use serde_json::json;
+        let (hub, _) = led();
+        let caps = |with_refs: bool| {
+            let mut caps = vec![
+                "task.dispatch".to_string(),
+                TEAM_LEADER_GIVE_TARGET_V1.into(),
+            ];
+            if with_refs {
+                caps.push(TASK_DISPATCH_REF_V1.into());
+            }
+            caps
+        };
+        let (_beta, _to_beta) = hub.router().register_with_capabilities("beta", caps(true));
+        hub.project_notices_set(&v1::ProjectNoticesSettingsSet {
+            project_id: "p".into(),
+            dispatcher: true,
+            channel: String::new(),
+        })
+        .unwrap();
+        hub.store().enable_task_review("p").unwrap();
+        hub.refresh_task_review_projects(20).unwrap();
+        let open = |title: &str| {
+            hub.board_edit(
+                "owner",
+                BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(Edit::Create(BoardTaskCreate {
+                        title: title.into(),
+                        ..Default::default()
+                    })),
+                },
+                21,
+            )
+            .unwrap()
+        };
+        let give = |task: &str, at: u64| {
+            let answer = hub.board_call(
+                "gamma",
+                &v1::BoardCall {
+                    project_id: "p".into(),
+                    from_agent: "lead".into(),
+                    tool: TOOL.into(),
+                    arguments_json: json!({"task_id": task, "agent": "beta/a"}).to_string(),
+                    from_run_id: LEAD.to_vec(),
+                    ..Default::default()
+                },
+                at,
+            );
+            answer.give.unwrap().dispatch.dispatch_ref
+        };
+        let claim = |task: &str, reference: &[u8], at: u64| {
+            result(call(
+                &hub,
+                "beta",
+                2,
+                "task_claim",
+                json!({"task_id": task}),
+                reference,
+                at,
+            ))
+            .unwrap();
+            assert_eq!(row(&hub, task).owner, "beta/a", "the claim stands");
+        };
+        let provenance = |task: &str| crate::dispatch_ref::get(hub.store(), "p", task).unwrap();
+        let notices = || {
+            hub.personal_notices_page(
+                "owner",
+                None,
+                &v1::PersonalNoticesPage {
+                    limit: 50,
+                    ..Default::default()
+                },
+                40,
+            )
+            .unwrap()
+            .notices
+        };
+
+        // Under the grant in force: the owner's provenance and line, verified by the done answer, and the notice at acceptance.
+        lead(&hub, 5, &["give"], FAR, Some("owner"));
+        let first = open("first");
+        let reference = give(&first, 1_000);
+        assert_eq!(reference.len(), crate::dispatch_ref::REF_LEN);
+        claim(&first, &reference, 1_001);
+        let p = provenance(&first).unwrap();
+        assert_eq!(
+            (p.user.as_str(), p.agent.as_str(), p.run, p.verified),
+            ("owner", "beta/a", [2; 16], false)
+        );
+        assert!(p.by_leader, "the leader gave it, for the owner");
+        let line = hub
+            .lock()
+            .task_history
+            .for_task("p", &first)
+            .rev()
+            .find(|e| e.kind() == v1::TaskHistoryKind::Dispatched)
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            (
+                line.text.as_str(),
+                line.actor_user_id.as_str(),
+                line.assignee_agent_id.as_str()
+            ),
+            ("leader:gamma/lead", "owner", "beta/a")
+        );
+        hub.dispatch_answered(&reference, true);
+        assert!(provenance(&first).unwrap().verified);
+        result(call(
+            &hub,
+            "beta",
+            2,
+            "task_complete",
+            json!({"task_id": first, "summary": "done"}),
+            &[],
+            1_002,
+        ))
+        .unwrap();
+        hub.task_review_decide(
+            "owner",
+            &v1::TaskReviewDecide {
+                project_id: "p".into(),
+                task_id: first.clone(),
+                report_revision: 1,
+                decision: v1::TaskReviewDecision::Accept as i32,
+            },
+            30,
+        )
+        .unwrap();
+        let told = notices();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].task_id, first);
+        assert!(told[0].by_leader, "the notice says the leader gave it");
+
+        // The target's error answer drops what the claim recorded.
+        let failed = open("failed");
+        let reference = give(&failed, 2_000);
+        claim(&failed, &reference, 2_001);
+        assert!(provenance(&failed).is_some());
+        hub.dispatch_answered(&reference, false);
+        assert!(provenance(&failed).is_none());
+
+        // The grant renewed between the give and the claim: nothing recorded, and the line names nobody.
+        let renewed = open("renewed");
+        let reference = give(&renewed, 3_000);
+        lead(&hub, 6, &["give"], FAR, Some("owner"));
+        claim(&renewed, &reference, 3_001);
+        assert!(provenance(&renewed).is_none());
+        assert!(!hub
+            .lock()
+            .task_history
+            .for_task("p", &renewed)
+            .any(|e| e.kind() == v1::TaskHistoryKind::Dispatched));
+
+        // The grant expired by the claim.
+        lead(&hub, 7, &["give"], 4_500, Some("owner"));
+        let expired = open("expired");
+        let reference = give(&expired, 4_000);
+        claim(&expired, &reference, 4_500);
+        assert!(provenance(&expired).is_none());
+
+        // The leader left the team before the claim.
+        lead(&hub, 8, &["give"], FAR, Some("owner"));
+        let left = open("left");
+        let reference = give(&left, 5_000);
+        hub.boards.install_team_for_test(
+            "p",
+            TeamState::restore_with_grant(9, Vec::new(), None).unwrap(),
+        );
+        claim(&left, &reference, 5_001);
+        assert!(provenance(&left).is_none());
+
+        // No reference when the hub does not know who set the grant, or the target does not carry references.
+        lead(&hub, 10, &["give"], FAR, None);
+        assert!(give(&open("unknown setter"), 6_000).is_empty());
+        lead(&hub, 11, &["give"], FAR, Some("owner"));
+        let (_beta, _to_beta) = hub.router().register_with_capabilities("beta", caps(false));
+        assert!(give(&open("no references"), 7_000).is_empty());
+        assert_eq!(notices().len(), 1, "only the first give was told");
     }
 
     #[test]

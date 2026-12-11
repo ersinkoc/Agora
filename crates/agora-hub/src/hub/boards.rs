@@ -742,7 +742,18 @@ impl Hub {
         let task = dispatch_claim
             .as_ref()
             .and_then(|args| args["task_id"].as_str());
-        let replacement = task.and_then(|task| {
+        // t-6239 (decision 13 a): a leader's give carries a reference bound to the grant it was made under. At the claim, under the
+        // lock, that grant must still be the one in force for that leader, unexpired and carrying `give`; otherwise the reference
+        // counts for nothing (no line names the owner, no provenance is recorded) and the claim stands as a legacy dispatch's.
+        let give_leader = task.and_then(|task| {
+            self.dispatch_refs
+                .give(&call.dispatch_ref, node, project, task, &call.from_agent)
+        });
+        let give_holds = give_leader.as_ref().is_none_or(|leader| {
+            self.leader_grant_allows(project, leader, agora_core::team::GrantAction::Give, now_ms)
+                .is_ok()
+        });
+        let replacement = task.filter(|_| give_holds).and_then(|task| {
             self.dispatch_refs.replacement(
                 &call.dispatch_ref,
                 node,
@@ -946,6 +957,12 @@ impl Hub {
                     ));
                 }
                 if transferring.is_none() {
+                    // t-6239: a leader's give names the leader in the line's text, as a leader's hand-on does, and the owner it acted
+                    // for as its person.
+                    let by = give_leader
+                        .as_ref()
+                        .map(|l| super::task_transfer::leader_line(&l.key))
+                        .unwrap_or_default();
                     events.push(super::task_history::history(
                         project,
                         task,
@@ -954,7 +971,7 @@ impl Hub {
                         &user,
                         "",
                         &agent,
-                        "",
+                        &by,
                     ));
                 }
             }
@@ -1069,8 +1086,15 @@ impl Hub {
             .collect();
         // ADR-0130 Amendment B: a dispatch's claim records who gave the task, in the claim's own transaction; a task that changes hands
         // (another owner, or none: back to Backlog, a handoff) loses what an earlier claim recorded.
-        let (provenance, forgotten) =
-            self.dispatch_provenance(&g, node, call, project, &a, &events);
+        let (provenance, forgotten) = self.dispatch_provenance(
+            &g,
+            node,
+            call,
+            project,
+            &a,
+            &events,
+            give_leader.as_ref().map(|_| give_holds),
+        );
         settings.extend(provenance);
         // ADR-0156 slice 3 (t-3205 S8b): the transfer's receipt, with the move it records and its history line, in the same
         // transaction; never a receipt without its line (agora-ac N2).
@@ -1156,8 +1180,14 @@ impl Hub {
     }
 
     /// ADR-0130 Amendment B: the person to tell that `task` of `project` was accepted: the owner turned the dispatcher's notices on,
-    /// and the task's provenance is verified and names the task's owner now and that agent's current run.
-    pub(super) fn dispatcher_of(&self, g: &Inner, project: &str, task: &str) -> Option<String> {
+    /// and the task's provenance is verified and names the task's owner now and that agent's current run; with whether the person's
+    /// leader gave it (t-6239).
+    pub(super) fn dispatcher_of(
+        &self,
+        g: &Inner,
+        project: &str,
+        task: &str,
+    ) -> Option<(String, bool)> {
         let on = crate::project_notice::settings(self.store(), project)
             .ok()?
             .dispatcher;
@@ -1171,13 +1201,17 @@ impl Hub {
             .owner
             .clone();
         let run_now = g.view.agents.get(&p.agent).and_then(|a| a.run_id);
-        (on && p.verified && owner == p.agent && run_now == Some(p.run)).then_some(p.user)
+        (on && p.verified && owner == p.agent && run_now == Some(p.run))
+            .then_some((p.user, p.by_leader))
     }
 
     /// ADR-0130 Amendment B: what this board call does to dispatch provenance: the row to keep when it is a successful `task_claim`
     /// carrying a reference that fits (issued for this person's dispatch of this task to this agent of this node, and the run is the
     /// agent's current one in the hub's view: the node's word alone never names it), and the tasks of `events` whose owner is now
-    /// another agent or none, whose earlier provenance goes. A reference that does not fit records nothing; the claim stands.
+    /// another agent or none, whose earlier provenance goes. A reference that does not fit records nothing; the claim stands, as it does
+    /// for a leader's give whose grant no longer holds. `give` is `Some` for a leader's give's reference (t-6239): whether its grant
+    /// still holds; its provenance then says the leader gave the task (`by_leader`).
+    #[allow(clippy::too_many_arguments)] // the board call's parts, its answer and events, and the one check made earlier under the lock
     pub(super) fn dispatch_provenance(
         &self,
         g: &Inner,
@@ -1186,6 +1220,7 @@ impl Hub {
         project: &str,
         answer: &crate::board::Answer,
         events: &[Body],
+        give: Option<bool>,
     ) -> (Option<(String, Vec<u8>)>, Vec<String>) {
         let caller = crate::projection::qualified(node, &call.from_agent);
         let claimed = (call.tool == "task_claim"
@@ -1208,7 +1243,7 @@ impl Hub {
                         a.running && !a.forgotten && a.node_id == node && a.run_id == Some(*run)
                     })
                 });
-            let user = run.and_then(|_| {
+            let user = run.filter(|_| give != Some(false)).and_then(|_| {
                 self.dispatch_refs.consume(
                     &call.dispatch_ref,
                     node,
@@ -1227,6 +1262,7 @@ impl Hub {
                         agent: caller.clone(),
                         run,
                         verified: false,
+                        by_leader: give.is_some(),
                     },
                     &call.dispatch_ref,
                 ));

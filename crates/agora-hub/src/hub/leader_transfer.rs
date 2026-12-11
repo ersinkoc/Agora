@@ -332,6 +332,17 @@ impl Hub {
         leader: &crate::dispatch_ref::TransferLeader,
         now_ms: u64,
     ) -> Result<(), Error> {
+        self.leader_grant_allows(project, leader, GrantAction::MoveOnQuota, now_ms)
+    }
+
+    /// [`Self::leader_grant_holds`] for `action`: t-6239 asks it with `give` at the claim of a leader's give.
+    pub(super) fn leader_grant_allows(
+        &self,
+        project: &str,
+        leader: &crate::dispatch_ref::TransferLeader,
+        action: GrantAction,
+        now_ms: u64,
+    ) -> Result<(), Error> {
         let not_leader = || Error::new(ErrorCode::TeamNotLeader).with("project_id", project);
         let team = self.boards.team(project);
         let grant = team.grant().ok_or_else(not_leader)?;
@@ -343,7 +354,7 @@ impl Hub {
         if now_ms >= grant.expires_at_ms {
             return Err(Error::new(ErrorCode::TeamGrantExpired).with("project_id", project));
         }
-        if !grant.actions.contains(&GrantAction::MoveOnQuota) {
+        if !grant.actions.contains(&action) {
             return Err(not_leader());
         }
         Ok(())

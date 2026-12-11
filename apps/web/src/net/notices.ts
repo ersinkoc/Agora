@@ -136,16 +136,21 @@ export function useProjectNotices(command: Command | undefined, view: View | und
 }
 
 /** A notice as a Team chat row: the board's task title (untrusted, shown as plain text by the row) and the project's name. `personal`: a
- *  task this person gave (ADR-0130 Amendment B), which has no channel. */
-export interface NoticeRowModel { id: string; channel: string; title?: string; project: string; atMs: number; personal?: true }
+ *  task this person gave (ADR-0130 Amendment B), which has no channel; `byLeader`: their leader gave it under their permission (t-6239). */
+export interface NoticeRowModel { id: string; channel: string; title?: string; project: string; atMs: number; personal?: true; byLeader?: true }
 
 // ---- ADR-0130 Amendment B: this person's own notices (tasks they gave that were accepted) ----------------------------------------------
 
-/** One accepted task this person gave. No reviewer identity. */
-export interface PersonalNoticeModel { id: string; projectId: string; taskId: string; revision: number; acceptedMs: number; createdMs: number }
+/** One accepted task this person gave, or their leader gave under their permission (`byLeader`, t-6239). No reviewer identity. */
+export interface PersonalNoticeModel {
+  id: string; projectId: string; taskId: string; revision: number; acceptedMs: number; createdMs: number; byLeader?: true;
+}
 
 function personalOf(n: agora.v1.PersonalNotice.$Properties): PersonalNoticeModel {
-  return { id: n.noticeId ?? '', projectId: n.projectId ?? '', taskId: n.taskId ?? '', revision: num(n.reportRevision), acceptedMs: num(n.acceptedMs), createdMs: num(n.createdMs) };
+  return {
+    id: n.noticeId ?? '', projectId: n.projectId ?? '', taskId: n.taskId ?? '', revision: num(n.reportRevision), acceptedMs: num(n.acceptedMs),
+    createdMs: num(n.createdMs), ...(n.byLeader === true ? { byLeader: true as const } : {}),
+  };
 }
 
 /** This person's notices from the start, following `more` for at most `NOTICE_PAGES` pages. */
@@ -201,7 +206,10 @@ export function personalRows(notices: readonly PersonalNoticeModel[], boards: re
     .map((n) => {
       const board = byProject.get(n.projectId);
       const title = board?.tasks.find((t) => t.taskId === n.taskId)?.title;
-      return { id: `personal-${n.id}`, channel: '', project: board?.project ?? n.projectId, atMs: n.acceptedMs, personal: true as const, ...(title ? { title } : {}) };
+      return {
+        id: `personal-${n.id}`, channel: '', project: board?.project ?? n.projectId, atMs: n.acceptedMs, personal: true as const,
+        ...(n.byLeader ? { byLeader: true as const } : {}), ...(title ? { title } : {}),
+      };
     });
 }
 

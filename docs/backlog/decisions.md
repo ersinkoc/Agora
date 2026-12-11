@@ -49,7 +49,8 @@ Nothing waits for an answer today.
       (approved schema; built in t-6238 step B: `EventRefused`, `link.event_refused`, the doctor's `hub-event-refused`).
     - 9 (b): the swap between the node's two git checks is written into the threat model as a residual risk.
     - 13 (a): a leader's accepted give notifies the owner who granted the leader, by a reference bound to the grant version and
-      checked at the claim (approved schema).
+      checked at the claim (approved schema). Built (t-6239): no new message for the reference, and `PersonalNotice.by_leader` (7)
+      so the notice says the leader gave it.
     - 17: `BoardCall.from_run_id`'s comment names every reader, folded into the next schema step (approved).
     - 19 (c): an ADR-0022 amendment sets Windows' budget to 48 MB (Linux and macOS keep 40), and releases build with a fat-LTO
       profile.

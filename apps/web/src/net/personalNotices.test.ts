@@ -32,5 +32,18 @@ describe('personal notices', () => {
     expect(rows[0]).toMatchObject({ id: 'personal-b', personal: true, title: 'Fix the login', project: 'demo', atMs: 20 });
     expect(rows[1]).toMatchObject({ id: 'personal-a', personal: true, project: 'demo' });
     expect(rows[1]?.title).toBeUndefined();
+    expect(rows.some((r) => r.byLeader)).toBe(false);
+  });
+
+  // t-6239: a notice of a task the person's leader gave says so; one without the field is the person's own.
+  it('keeps who gave the task: the person or their leader', async () => {
+    const command = async () => ({ personalNoticesPage: { notices: [
+      { noticeId: 'l', projectId: 'p', taskId: 't1', reportRevision: 1, acceptedMs: 30, createdMs: 30, byLeader: true },
+      { noticeId: 'o', projectId: 'p', taskId: 't2', reportRevision: 1, acceptedMs: 20, createdMs: 20, byLeader: false },
+    ], more: false } });
+    const got = await readPersonalNotices(command as never);
+    expect(got.map((n) => n.byLeader)).toEqual([true, undefined]);
+    const rows = personalRows(got, []);
+    expect(rows.map((r) => [r.id, r.byLeader])).toEqual([['personal-l', true], ['personal-o', undefined]]);
   });
 });

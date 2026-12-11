@@ -3081,6 +3081,7 @@ team-chat-show-sender = Show { $name }
 team-chat-close = Close
 team-chat-notice-accepted = task accepted
 team-chat-notice-yours = A task you gave
+team-chat-notice-your-leader = A task your leader gave
 board-notices-dispatcher = Tell whoever gave a task to an agent when it is accepted
 team-chat-notice-unseen = A task this window has not seen yet
 # t-3741: a person's message in Team chat, and the composer that writes one.
