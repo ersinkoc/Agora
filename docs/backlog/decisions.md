@@ -106,6 +106,13 @@ Schema means an additive protocol step that the maintainer approves before it is
     `NodeSnapshot.display_name`, shown before the host name with the id beside it. Schema: one `CommandRequest` arm, one `Event` arm,
     one `NodeSnapshot` field and the capability `node.rename.v1`. Blocks: Rename under a machine's Manage and
     `agora hub machines rename`. Recommendation: accept.
+21. **ADR-0019 Amendment D: restart a machine's Agora or the hub from the window, without an update** (t-6172, Proposed
+    2026-12-11, agent-225; the supervise path shared with agent-227's C3). A machine restarts from the window only inside an update today,
+    the hub only into a newer release. Proposed: `NodeRestart`, signed by the owner's device and checked on the node (policy
+    `node.restart`, at most one per 2 minutes after a start), and `HubRestartPlain`, the owner's audited command, both through a restart
+    marker `agora supervise` reads. Schema: two `CommandRequest` arms, two capabilities, the signing domain `agora-node-restart-v1`
+    and one error code. Blocks: the window's Restart items. Questions: `node.restart` on by default (recommended) or off; the
+    2-minute rule (recommended) or none. Recommendation: accept with both as proposed.
 
 ## Decided, waiting on the build
 

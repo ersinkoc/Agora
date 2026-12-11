@@ -1,5 +1,5 @@
 # 0019. Updates and version skew
-Status: Accepted; Amendment B Accepted 2026-12-08 (option (a), the desktop installers' own signed manifest); Amendment C Accepted 2026-12-09 (the maintainer's explicit message: "tüm bu adr teklifleri onaylıyorum tek tek onaylıyorum", t-5509)
+Status: Accepted; Amendment B Accepted 2026-12-08 (option (a), the desktop installers' own signed manifest); Amendment C Accepted 2026-12-09 (the maintainer's explicit message: "tüm bu adr teklifleri onaylıyorum tek tek onaylıyorum", t-5509); Amendment D Proposed 2026-12-11 (restart without an update, t-6172)
 Date: 2026-11-06
 Accepted: 2026-11-07
 
@@ -414,3 +414,111 @@ Build notes (t-5509, agent-227; agent-224 OK'd them 2026-12-10, none changes a d
 - `HubRestart` lets an owner's session restart the hub (a short outage it could already cause by `agora down` on that machine). It never
   changes which program runs: that was the node's signed and verified swap.
 - The scheduled check is one outbound HTTPS request every 6 h. Residual: the host sees the hub's address.
+
+## Amendment D: restart a machine's Agora or the hub from the window, without an update (Proposed 2026-12-11, t-6172)
+
+Status: **Proposed** 2026-12-11 by blackview/agent-225 for agent-224, from the maintainer's request (2026-12-11: from one place, each
+node and the hub should be updatable *and restartable*). Not accepted. Nothing here may be built before the maintainer accepts it and
+its schema. The supervise path is shared with Amendment C's C3 (t-5509, blackview/agent-227: C3a, the hub's `HubRestart`, on `main` since
+9425218ec; C3b, `agora supervise hub`'s put-back, in its exports); agent-227 agreed to the shape below (2026-12-11).
+
+**Why.** Today the window restarts nothing on its own:
+- a node restarts from the window only inside an update (`NodeUpdate`, Amendment A), which needs a newer release;
+- the hub restarts only through `HubRestart` (C3), which is guarded to run a newer kept release the hub's node just put in place
+  (`update.hub_not_newer` otherwise);
+- otherwise a restart means a shell on that machine (`agora down` / `agora up`, or the service manager).
+
+A restart is what a person reaches for after changing a policy file the node reads only at its start (`workspace.held_after`,
+`flow`, `share.items` and others), after a stuck link, or to take up a hand-installed binary. Asking them to open a shell on each machine
+is the gap.
+
+**Decisions proposed:**
+
+- **D1. `NodeRestart`: the owner's signed decision, checked on the node.** A new command, client → hub → node, routed as
+  `NodeUpdate` is: only from the unscoped owner (`auth.forbidden` otherwise), only to a node that offers `node.restart.v1`
+  (`protocol.capability_missing` otherwise).
+  - It carries the person's decision: `expires_at_ms` (at most 5 minutes ahead), a 16-byte hex `nonce`, `signer_device_id` and
+    `signature` (ECDSA P-256 over SHA-256, 64 bytes `r || s`, as `NodeUpdate`), over the domain `agora-node-restart-v1`:
+    `F(node_id) F(expires_at_ms) F(nonce)`, with the length-prefixed fields of `agora-node-update-v1`. The node fills in its own id, so a
+    decision for one machine never restarts another.
+  - The node checks it where it runs, whether it came from the hub or the local control socket:
+    - a device it trusts and has not limited to projects (ADR-0049: a restart touches every project's agents on the machine);
+    - not expired, and the nonce spent once, in the node's durable nonce store as a `NodeUpdate`'s is
+      (`Grants::node_update_action`), so it stays spent across the restart it causes;
+    - a supervisor that restarts it (`AGORA_SUPERVISOR=update-v1`, else `update.supervisor_too_old`, as an update);
+    - its policy's `node.restart = on | off` (default `on`; a typo and an unreadable file are `off`), else `node.policy_denied`
+      (`rule` `restart_off`);
+    - no update or restart under way (`update.busy`), and not within 2 minutes of its own start (`node.restart_too_soon`,
+      `retry_after_s`), so a window that resends, or a replayed batch of signed decisions, cannot hold a machine in a restart loop.
+  - It answers `empty` once it has accepted, then restarts as an update does, without the swap: the same clean stop, flush and end
+    with the update code (D3). It records no progress event of its own: the window sees the link drop and the machine come back (its
+    `NodeOnline` with a new run), as after an update's restart.
+  - The node offers `node.restart.v1` only while it runs under such a supervisor and its policy has `node.restart = on`, so a window never
+    offers a restart a node would refuse for those reasons.
+- **D2. `HubRestartPlain`: the hub restarts into the program it runs.** A new command, separate from `HubRestart` (agent-227's advice:
+  `HubRestart`'s published meaning is "restart into the newer kept release, guarded"; a flag that turned the guard off would change what
+  it does). The hub's own command (never forwarded), from the unscoped owner only (`auth.forbidden` otherwise), audited under its own
+  name, with no device signature, as `HubRestart`: it never changes which program runs.
+  - Capability `hub.restart.plain.v1`, offered by a hub that runs under `agora supervise hub` (the same condition as `hub.restart.v1`).
+  - It answers `HubRestartResult` (the current version) before it exits; one at a time with `HubRestart` (the busy flag C3 keeps,
+    `update.busy`); not within 2 minutes of the hub's start (`node.restart_too_soon`, `retry_after_s`).
+  - The standby's budget holds: a plain restart is a stop and a start, well inside the 90 s after which a standby asks for votes
+    (`agora_core::auto_takeover::HUB_SILENCE_MS`, as C3's put-back wait is bounded).
+- **D3. The supervise path: a restart marker, not a new exit code.** Today an exit with the update code 75 and no whole hand-off is
+  taken for a crash (`Ending::Failed`: a 30 s wait, counted toward 5 in 10 minutes). Before it exits with 75, a process asked to restart
+  writes `run/node.restart` or `run/hub.restart` holding its own pid (owner-only, written atomically, as the hand-offs). The supervisor's
+  updater reads and removes it only after an exit with 75 whose pid it names: then it starts the same program again at once, not counted
+  as a crash, with nothing to check or put back. A stale marker (another pid) is removed and ignored. An older supervisor that knows no
+  marker takes the exit for a crash and still starts the program again after its wait, so a restart is never lost, only slower; a node
+  under one offers `node.restart.v1` only from the release whose `supervise` reads the marker (the env word `AGORA_SUPERVISOR` stays
+  `update-v1`; the release notes say "restart the service once", as Amendment A did).
+- **D4. What happens to agents.** The same as an update's restart on that machine:
+  - Unix with the terminal holder (ADR-0079 W2): agents keep running, and the node takes them up again.
+  - Without a holder, and on Windows (ADR-0075 decision 9): agents end and come back as the machine's Resume policy says (ADR-0060).
+  - The hub's restart touches no agent: nodes are autonomous and buffer events while the hub is away (ADR-0002).
+- **D5. The window.**
+  - A machine's **More** menu gains **Restart Agora on this machine** for the owner, when the machine is online and offers
+    `node.restart.v1`. A confirm says what happens to its agents (D4, by the machine's OS and holder) and signs with the device, as
+    **Update to X** does. The machine's row says "Restarting…" until its link is back, then "Restarted"; "Not back yet" after 2 minutes,
+    with the way to look on that machine.
+  - Settings › About and updates gains **Restart your Agora** for the owner of the whole hub when the hub offers
+    `hub.restart.plain.v1`, with a confirm ("the window reconnects by itself; agents keep running"). It shares C3's notice "Agora is
+    restarting…" (one key, `hub-restarting`, en and tr, whichever lands first).
+  - A person limited to projects, a member and a viewer see neither.
+- **D6. Local commands stay as they are.** `agora down` / `agora up` and the service manager keep working; nothing here changes the
+  control socket's own commands. The local control socket takes `NodeRestart` with the same signed decision (D1), so a script on the
+  machine needs no new path.
+
+**Schema (append-only; needs the maintainer's explicit OK). Numbers are the next free ones on `main` when the schema step is built, posted
+on #project before they are written:**
+- `message NodeRestart { uint64 expires_at_ms = 1; string nonce = 2; string signer_device_id = 3; bytes signature = 4; }` in
+  `release.proto`, a `CommandRequest` arm (next free; 220 on `main` today), answered `empty`;
+- `message HubRestartPlain {}` in `release.proto`, a `CommandRequest` arm (next free; 221 today), answered with the existing
+  `CommandOk` arm `hub_restart` (`HubRestartResult`);
+- capabilities `node.restart.v1` and `hub.restart.plain.v1`;
+- the signing domain `agora-node-restart-v1` (`agora_protocol::node_restart::signed_message`, vectors in
+  `schema/fixtures/signing/node-restart-v1.json`);
+- the error code `node.restart_too_soon` (`retry_after_s`), and the `node.policy_denied` rule word `restart_off`.
+
+A window without these keeps today's behaviour; a hub or node without them never sees them sent.
+
+**Threat model (rows to add with the build).**
+- **Who can restart a machine:** only a decision a trusted device of the owner signed, not limited to projects, checked on that machine;
+  a compromised hub can neither forge one (it holds no device key) nor widen the node's `node.restart = off` (ADR-0020). It can replay
+  a captured decision only before its expiry and only once (the nonce), and the 2-minute rule bounds a burst of different ones.
+- **What it changes:** nothing about which program runs; a restart is an outage the owner could cause from the machine. Agents keep
+  running where the holder keeps them, and otherwise come back as the owner's Resume policy says.
+- **The hub's restart:** the owner's session only, audited, no signature, as `HubRestart`; residual: a stolen owner session can restart
+  the hub every 2 minutes (it could already sign it out of its machines' updates), bounded by the rule and visible in the audit.
+- **The marker:** owner-only in the node's or hub's `run/` folder, which no confined agent can write; tied to the pid, so a marker left by a
+  crash never turns a later crash into an uncounted restart.
+
+**Build order (each step its own review):** 1. schema, signing vectors, fixtures, the error code (after the maintainer's OK);
+2. the supervise marker (D3; with agent-227's C3b, which owns `supervise hub`); 3. the node (D1, D4) and the local socket (D6);
+4. the hub (D2) and its relay of `NodeRestart`; 5. the window (D5), screenshots in both themes; 6. an end-to-end check with
+`agora-fake-agent`: a restart from the window keeps a held agent running and the machine comes back.
+
+**Open questions for the maintainer:**
+1. `node.restart` on by default (proposed), or off until the owner turns it on?
+2. The 2-minute rule after a start (proposed), or none beyond the nonce and expiry?
+
