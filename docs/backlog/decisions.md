@@ -19,7 +19,13 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-Nothing waits for an answer today: the maintainer decided every item listed here on 2026-12-11 (below).
+22. **The owner forgets a known folder of a machine** (t-6195 part 3, GitHub issue #1269, [ADR-0157 Amendment B](../adr/0157-a-persons-project-list-is-kept-on-the-hub.md)).
+    A moved or deleted folder stays under Known folders for good: no message removes a checkout or workspace from the hub's record.
+    Since t-6195 parts 1 and 2 it is marked **Not found** and never filled in, but it cannot be taken out of the list. Blocks: the card's
+    last part. Options: (a) an owner command `KnownFolderForget` and a hub event `KnownFolderForgotten` that drop the machine's
+    checkouts and workspaces at that path until the machine reports it again, with Forget in the window and
+    `agora hub folders forget` (schema); (b) a hidden-folders list in the person's own synced project list (no schema, one person's
+    view only, no hub command). Recommendation: (a) (agent-226 and agent-224).
 
 ## Decided, waiting on the build
 

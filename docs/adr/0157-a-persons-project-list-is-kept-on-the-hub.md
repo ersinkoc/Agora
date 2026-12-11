@@ -133,3 +133,57 @@ with no word, and the person may not run `agora doctor`.
   message, which is not allowed.
 - **Nothing in the window; `agora doctor` only.** This is the state since c330942d4. The person who works only in the window is not
   told why a project is gone.
+
+## Amendment B (Proposed, 2026-12-11): the owner forgets a known folder of a machine
+
+Status of this amendment: **Proposed** (agent-226 for t-6195, GitHub issue #1269; recommended by agent-224). Nothing in it is built
+before the maintainer's answer, because it changes the schema.
+
+### Context
+
+The known folders that Start an agent and Add a project offer are the hub's record of each machine's folders: the checkouts a node
+announced (`CheckoutDiscovered`) and its workspaces (`WorkspaceRegistered`). Neither has a removal. The hub's view is rebuilt from the
+event store, so a folder that was moved or deleted stays a known folder for good. Since t-6195 (parts 1 and 2) the window no longer
+fills one in when its machine cannot open it: it is listed last as **Not found**, and Browse opens the nearest folder above it. It
+still cannot be taken out of the list. Remove from list (t-6019, decision 2 above) only changes the person's own list of projects. It
+never touches a folder, and a project can keep other folders that still exist.
+
+### Decision
+
+1. **The owner's command.** `CommandRequest` gets `KnownFolderForget known_folder_forget` (the next free number when it is
+   reserved, 223 today), with `KnownFolderForget { string node_id = 1; string path = 2; }`: the machine and the folder exactly as the
+   machine spelled it in its `CheckoutDiscovered` or `WorkspaceRegistered`. The hub answers it itself; no node is asked. The machine
+   may be offline, which is the usual case for a folder that is gone. Only the owner may send it (`auth.forbidden` with
+   `action=KnownFolderForget` for anyone else, as for `NodeForget`). A path the hub does not list for that machine is refused with
+   `protocol.invalid_message` and `field=path`. It needs no device signature: it changes only the hub's own record, never a machine's
+   folders, files or policy.
+2. **The hub's event.** `Event` gets `KnownFolderForgotten known_folder_forgotten` (the next free number, 136 today), with
+   `KnownFolderForgotten { string node_id = 1; string path = 2; }`. The hub writes it when it takes the command. It is the hub's word
+   (producer `hub`): a node's event of this kind is refused at the hub as one only the hub writes (`named_node`, T19), as
+   `NodeForgotten` is.
+3. **The view.** On `KnownFolderForgotten` the projection drops that machine's checkouts and workspaces whose path is exactly that
+   path. Their worktrees go with a checkout; agents, boards, projects, leases and the person's project list are untouched. A snapshot
+   leaves them out, and a live window removes them on the event. A later `CheckoutDiscovered` or `WorkspaceRegistered` of the same
+   machine and path, after the folder came back, lists it again, so forgetting never hides a folder that exists.
+4. **The window.** Each known-folder row in Start an agent (and Add a project) gets a **Forget** item in its ⋯ for the owner, at once
+   for a row marked **Not found** and after a question for any other ("It is listed again when its machine reports it."). A member's
+   window shows no Forget. The words are new keys in `locales/{en,tr}/web.ftl`.
+5. **The CLI.** `agora hub folders [--machine NAME]` lists each machine's known folders from the hub's file, and
+   `agora hub folders forget --machine NAME PATH` asks the running hub to forget one, after the owner's yes on that terminal (`--yes`
+   for a script). Like `agora hub machines forget`, it goes through the running hub, signed in from its folder, so every window hears
+   of it.
+6. **No capability.** Both messages are new. An older window never sends the command and ignores the event; an older hub refuses the
+   unknown command arm (`protocol.invalid_message`), which the window shows as a failed Forget. Nodes see neither.
+7. **Fixtures, docs and tests.** One golden fixture each for the command and the event; no published fixture is edited.
+   `docs/specs/protocol.md` names both, and `docs/specs/error-codes.md` the two refusals. Tests: the hub's (forget, then the snapshot
+   leaves the folder out, then the folder is announced again and is back; a member is refused; an unknown path is refused; a node
+   cannot write the event), the projection's, vitest for the row's Forget, and the CLI's.
+
+### Alternatives considered
+
+- **(b) A hidden-folders list in the person's own `projects` key** (decision 2 above). It needs no schema, but it is one person's
+  view only: another device of the same owner that has not synced, the terminal client and the hub's own helpers (route advice, the
+  board's folder checks) keep the folder. It also fits neither an `agora hub` command nor a hub test.
+- **Forget the folder when its machine reports it missing.** The window learns it only by looking (t-6195), and a folder on a
+  removable or network disk is missing for a while and then back. Forgetting is the owner's call.
+- **Change `CheckoutDiscovered` to carry a "gone" flag.** That changes the meaning of a published message, which is not allowed.
