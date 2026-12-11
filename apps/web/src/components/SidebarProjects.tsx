@@ -32,8 +32,8 @@ export interface ProjectAdding {
 export const ProjectAddContext = createContext<ProjectAdding | undefined>(undefined);
 export const useProjectAdding = () => useContext(ProjectAddContext);
 
-/** Only a project id the machine gave can be kept in the list; a group of agents whose machine gave none is shown, not kept. */
-export const keepable = (key: string) => projectIdOk(key) && !key.startsWith('local:');
+/** Any valid project key (`id:`, `folder:`, or `local:`) can be kept, pinned, coloured, or removed in the person's list. */
+export const keepable = (key: string) => projectIdOk(key);
 
 /** A project row's ⋯: its start entries first when this window may start agents (`start`, read when the menu opens; ProjectStart.tsx),
  * then Pin or Unpin, Colour, Plan limits… (ADR-0156: the owner of the whole hub changes its settings and sees what the project sees;

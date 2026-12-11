@@ -27,7 +27,7 @@ import type { Crumb, Place, PlaceProps } from './place';
 import { visible } from '../net/hidden';
 import { BoardAddTask, BoardProjectPage, BoardProjectRows, BoardShowRows, Two, openBoardPage, useBoardPage } from './boardProject';
 import { boardKey } from '../net/view';
-import { putBackProject, useProjectList } from '../net/projectList';
+import { isQuietProject, putBackProject, runningInProject, useProjectList } from '../net/projectList';
 import { useProjectColourOf } from '../net/projectColour';
 import { pinnedFirst, projectRowActions, useProjectMenu, useProjectRemoval } from '../components/SidebarProjects';
 import { Menu } from '../layout/Menu';
@@ -73,7 +73,7 @@ function ProjectRow({ id, name, colourOf, onRemove, children }: { id: string; na
   </div>;
 }
 /** How many agents run in a project, for Remove from list's question. */
-const runningIn = (fleet: PanelState['fleet']) => (id: string) => fleet.filter((a) => !a.closed && a.projectId === id).length;
+const runningIn = runningInProject;
 
 /** A project's name as Home shows it (t-3963): the name its first open agent gives it. A project's folder can be named differently on each
  *  machine ("webshop", "desk-webshop"), so the Board takes this name too, and a project without an open agent keeps its board's. */
@@ -248,24 +248,26 @@ const boardLine = (tasks: readonly { status: string }[]) =>
 // Board: the projects with a board, how many tasks each has and how many are being done; then All projects, every board at once (t-4270).
 // Its head's one primary action is Add task (t-4357).
 function BoardSecond({ state, nav }: PlaceProps) {
-  const { listed: boards, removed } = useListedBoards(state);
-  const shown = shownBoardOf(boards, removed, nav.item);
-  const shownOne = boards.find((b) => b.projectId === shown) ?? removed.find((b) => b.projectId === shown);
+  const { listed: boards, quiet, removed } = useListedBoards(state);
+  const shown = shownBoardOf([...boards, ...quiet], removed, nav.item);
+  const shownOne = boards.find((b) => b.projectId === shown) ?? quiet.find((b) => b.projectId === shown) ?? removed.find((b) => b.projectId === shown);
   const colourOf = useProjectColourOf(state.fleet);
   const removal = useProjectRemoval(runningIn(state.fleet), 'm-0 mb-1.5');
+  const allBoards = [...boards, ...quiet];
   return <>
     <SideTitle labelKey="shell-place-board">{shownOne && <BoardAddTask board={shownOne} />}</SideTitle>
-    {boards.length > 0 && <Group label={t('shell-group-projects')} />}
+    {(boards.length > 0 || quiet.length > 0) && <Group label={t('shell-group-projects')} />}
     <div className="shell-list" data-board-projects="">
       {removal.line}
       {boards.map((b) => <ProjectRow key={b.projectId} id={b.projectId} name={b.project} colourOf={colourOf} onRemove={removal.ask}>
         <ListRow current={shown === b.projectId} onClick={() => { openBoardPage(b.projectId, 'columns'); nav.go('board', b.projectId); }} leading={<Icon name="folder" className="size-4 text-muted" />}
           label={<Two name={b.project} line={boardLine(b.tasks)} strong />} />
       </ProjectRow>)}
-      {boards.length > 0 && <ListRow current={nav.item === ALL_BOARDS} onClick={() => nav.go('board', ALL_BOARDS)} leading={<Icon name="board" className="size-4 text-muted" />}
-        label={<Two name={t('shell-all-projects')} line={boardLine(boards.flatMap((b) => b.tasks))} />} />}
-      {boards.length === 0 && <SideCalm line={t('board-view-empty-title')} hint={t('board-view-empty-hint')} />}
+      {allBoards.length > 0 && <ListRow current={nav.item === ALL_BOARDS} onClick={() => nav.go('board', ALL_BOARDS)} leading={<Icon name="board" className="size-4 text-muted" />}
+        label={<Two name={t('shell-all-projects')} line={boardLine(allBoards.flatMap((b) => b.tasks))} />} />}
+      {allBoards.length === 0 && <SideCalm line={t('board-view-empty-title')} hint={t('board-view-empty-hint')} />}
     </div>
+    <BoardQuietRows boards={quiet} shown={shown} colourOf={colourOf} onOpen={(id) => { openBoardPage(id, 'columns'); nav.go('board', id); }} onRemove={removal.ask} />
     <BoardRemovedRows boards={removed} />
     {removal.dialog}
     {/* t-4304: the shown board's filters (Show, folded at first), then the project's Team and Workspaces, which open in the main area. */}
@@ -273,21 +275,52 @@ function BoardSecond({ state, nav }: PlaceProps) {
     {shownOne && <BoardProjectRows board={shownOne} group={(label) => <Group label={label} />} />}
   </>;
 }
-/** The person's boards (not the ones others write), as Board lists them (t-5494): the ones in their list, pinned first, and apart the ones
- *  they removed from it. */
-function useListedBoards(state: Pick<PanelState, 'fleet' | 'boards'>) {
+/** The person's boards (not the ones others write), as Board lists them (t-5494, t-6019): active ones first (pinned first), quiet ones
+ *  (no running agent, no open card, no workspace on an online machine) under a collapsed group, and removed ones apart. */
+function useListedBoards(state: Pick<PanelState, 'fleet' | 'boards' | 'machines'>) {
   const list = useProjectList();
   return useMemo(() => {
     const own = namedBoards(state).filter((b) => !b.writer);
-    const listed = pinnedFirst(own.filter((b) => !list.get(b.projectId)?.removed), list, (b) => b.projectId, (b) => b.project);
+    const onlineNodes = new Set(state.machines.filter((m) => m.online).map((m) => m.id));
+    const active = own.filter((b) => !list.get(b.projectId)?.removed);
+    const listed = pinnedFirst(active.filter((b) => !isQuietProject(b.projectId, state.fleet, state.boards, onlineNodes)), list, (b) => b.projectId, (b) => b.project);
+    const quiet = pinnedFirst(active.filter((b) => isQuietProject(b.projectId, state.fleet, state.boards, onlineNodes)), list, (b) => b.projectId, (b) => b.project);
     const removed = own.filter((b) => list.get(b.projectId)?.removed);
-    return { listed, removed };
+    return { listed, quiet, removed };
   }, [state, list]);
 }
 /** The board Board shows: a removed project's board too while it is the one chosen (it was open when the person removed it), else as
  *  shownBoard. */
 function shownBoardOf(listed: readonly { projectId: string }[], removed: readonly { projectId: string }[], item: string | undefined) {
   return item && removed.some((b) => b.projectId === item) ? item : shownBoard(listed, item);
+}
+
+/** Board's Quiet projects group (t-6019): projects with no running agent, no open card, and no workspace on a connected machine, folded at first, each with Remove. */
+function BoardQuietRows({ boards, shown, colourOf, onOpen, onRemove }: {
+  boards: readonly PanelState['boards'][number][];
+  shown?: string;
+  colourOf: (id: string) => ReturnType<ReturnType<typeof useProjectColourOf>>;
+  onOpen: (id: string) => void;
+  onRemove: (row: { key: string; name: string }) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  if (boards.length === 0) return null;
+  return <>
+    <button type="button" className="shell-group w-full cursor-pointer text-start hover:text-ink" aria-expanded={open} data-board-quiet-toggle=""
+      onClick={() => setOpen(!open)}>
+      <Icon name="chevron" className={`size-3.5 transition-transform duration-150 ${open ? 'rotate-90' : 'rtl:rotate-180'}`} />
+      <span>{t('shell-board-quiet')}</span>
+      <span className="shell-group__count">{boards.length}</span>
+    </button>
+    {open && <div className="shell-list" data-board-quiet="">
+      {boards.map((b) => (
+        <ProjectRow key={b.projectId} id={b.projectId} name={b.project} colourOf={colourOf} onRemove={onRemove}>
+          <ListRow current={shown === b.projectId} onClick={() => onOpen(b.projectId)} leading={<Icon name="folder" className="size-4 text-muted" />}
+            label={<Two name={b.project} line={boardLine(b.tasks)} />} />
+        </ProjectRow>
+      ))}
+    </div>}
+  </>;
 }
 
 /** Board's Removed group (t-5494): the projects the person took out of their list that still have a board, folded at first, each with

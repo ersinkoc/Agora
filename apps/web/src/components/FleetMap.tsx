@@ -13,6 +13,11 @@ import { Icon } from './Icon';
 import { TeamMap } from './TeamMap';
 import type { BoardModel, MachineModel, MessageModel, ProjectLocation } from '../net/view';
 import { boardKey, visible } from '../net/view';
+import { contextMenu } from '../layout/ContextMenu';
+import { useProjectColourOf } from '../net/projectColour';
+import { isQuietProject, pinProject, putBackProject, runningInProject, useProjectList } from '../net/projectList';
+import { projectColourItems } from './ProjectMark';
+import { keepable, useProjectRemoval } from './SidebarProjects';
 
 /** How long a moving item takes, and how many move at once (the oldest arrives at once beyond that). */
 const FLIGHT_MS = 1100;
@@ -64,24 +69,37 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
   boards?: readonly BoardModel[]; locations?: readonly ProjectLocation[]; onOpen: (agentId: string) => void; onNavigate?: () => void;
 }) {
   const roles = useAgentRoles();
-  const projects = useMemo(() => mapProjects([
+  const list = useProjectList();
+  const colourOf = useProjectColourOf(fleet);
+  const removal = useProjectRemoval(runningInProject(fleet), 'm-0 mb-1.5');
+  const [quietOpen, setQuietOpen] = useState(false);
+  const [removedOpen, setRemovedOpen] = useState(false);
+  const onlineNodes = useMemo(() => new Set(machines.filter((m) => m.online).map((m) => m.id)), [machines]);
+  const allProjects = useMemo(() => mapProjects([
     ...boards.map((board) => ({ id: board.projectId, name: board.project })),
     ...locations.map((location) => ({ id: location.projectId, name: location.name })),
   ], fleet), [boards, fleet, locations]);
+  const projects = useMemo(() => allProjects.filter((p) => !list.get(p.id)?.removed), [allProjects, list]);
+  const quietProjects = useMemo(() => projects.filter((p) => isQuietProject(p.id, fleet, boards, onlineNodes)), [projects, fleet, boards, onlineNodes]);
+  const removedProjects = useMemo(() => allProjects.filter((p) => list.get(p.id)?.removed), [allProjects, list]);
+  const visibleBoards = useMemo(() => boards.filter((b) => !list.get(b.projectId)?.removed), [boards, list]);
   const [chosen, setChosen] = useState(() => preference<MapGrouping>(GROUPING_KEY, ['machines', 'projects']));
   const [tab, setTab] = useState<MapTab>(() => preference<MapTab>(TAB_KEY, ['fleet', 'team']) ?? 'fleet');
   const grouping = chosen ?? (projects.length > 1 ? 'projects' : 'machines');
   const [labelMode, setLabelMode] = useState(() => preference<MapLabelMode>(LABELS_KEY, ['all', 'busiest', 'none']) ?? 'all');
   const [opened, setOpened] = useState<{ project: string; trigger: SVGElement }>();
   // t-5807: the Fleet (the map below) or a project's Team; offered where there is a board to have a team.
-  const shown: MapTab = boards.length > 0 ? tab : 'fleet';
-  const tabs = boards.length > 0 && <SegmentedControl<MapTab> label={t('map-tabs')} value={shown}
+  const shown: MapTab = visibleBoards.length > 0 ? tab : 'fleet';
+  const tabs = visibleBoards.length > 0 && <SegmentedControl<MapTab> label={t('map-tabs')} value={shown}
     items={[{ value: 'fleet', label: t('map-tab-fleet') }, { value: 'team', label: t('map-tab-team') }]}
     onChange={(next) => { setTab(next); remember(TAB_KEY, next); }} />;
   const [teamBoardOpen, setTeamBoard] = useState<{ board: BoardModel; trigger: HTMLElement }>();
-  const board = opened?.project ? boards.find((board) => board.projectId === opened.project && !board.writer)
-    ?? boards.find((board) => board.projectId === opened.project) : undefined;
-  const map = useMemo(() => fleetMap(machines, fleet, grouping, projects), [machines, fleet, grouping, projects]);
+  const board = opened?.project ? visibleBoards.find((board) => board.projectId === opened.project && !board.writer)
+    ?? visibleBoards.find((board) => board.projectId === opened.project) : undefined;
+  const visibleFleet = useMemo(() => grouping === 'projects'
+    ? fleet.map((a) => (a.projectId && list.get(a.projectId)?.removed ? { ...a, projectId: undefined, project: undefined } : a))
+    : fleet, [fleet, grouping, list]);
+  const map = useMemo(() => fleetMap(machines, visibleFleet, grouping, projects), [machines, visibleFleet, grouping, projects]);
   const [flights, setFlights] = useState<Flight[]>([]);
   const [now, setNow] = useState(() => performance.now());
   const [flash, setFlash] = useState<string | undefined>();
@@ -225,7 +243,17 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
       </>;
       if (grouping === 'machines') return <a key={group.id} href={`#/machines/${encodeURIComponent(group.id)}`}
         className={`fleet-map__machine${group.online ? '' : ' fleet-map__machine--off'}`} aria-label={title} onClick={onNavigate}>{contents}</a>;
+      const projectMenu = group.id && keepable(group.id) ? contextMenu(t('project-actions', { name }), () => {
+        const pinned = !!list.get(group.id)?.pinned;
+        const colour = colourOf(group.id);
+        return [
+          { label: t(pinned ? 'project-unpin' : 'project-pin'), run: () => pinProject(group.id, !pinned, name) },
+          ...(colour ? [{ label: t('project-colour-menu'), items: projectColourItems(group.id, colour) }] : []),
+          { label: t('project-remove'), divider: true, run: () => removal.ask({ key: group.id, name }) },
+        ];
+      }) : {};
       return <g key={group.id} className="fleet-map__project" role="button" tabIndex={0} aria-label={title}
+        data-map-project={group.id} {...projectMenu}
         onClick={(event) => setOpened({ project: group.id, trigger: event.currentTarget })}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -279,7 +307,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
         </label>
         </>}
       </div>}
-      {shown === 'team' ? <TeamMap fleet={fleet} machines={machines} boards={boards} onOpen={onOpen} lead={tabs}
+      {shown === 'team' ? <TeamMap fleet={fleet} machines={machines} boards={visibleBoards} onOpen={onOpen} lead={tabs}
         onBoard={(b, trigger) => setTeamBoard({ board: b, trigger })} /> : <>
       <div className={`fleet-map${empty ? ' fleet-map--empty' : ''}`} ref={box}>
         {empty ? <p className="muted m-0">{t('machines-empty')}</p> :
@@ -303,6 +331,35 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
         })}
       </div>}
       {!empty && <MapLegend />}
+      {(quietProjects.length > 0 || removedProjects.length > 0 || removal.line) && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-line bg-surface-1 px-3 py-1.5 text-xs" data-map-projects-bar="">
+          {removal.line}
+          {quietProjects.length > 0 && <>
+            <button type="button" className="ide-chip" aria-expanded={quietOpen} data-map-quiet-toggle="" onClick={() => setQuietOpen((v) => !v)}>
+              {t('shell-board-quiet')} ({quietProjects.length})
+            </button>
+            {quietOpen && quietProjects.map((p) => (
+              <span key={p.id} className="inline-flex items-center gap-1 rounded-s border border-line bg-surface-0 px-2 py-0.5" data-map-quiet={p.id}>
+                <span className="truncate">{visible(p.name)}</span>
+                <button type="button" className="ide-chip text-ink" onClick={() => removal.ask({ key: p.id, name: p.name })}>{t('project-remove')}</button>
+              </span>
+            ))}
+          </>}
+          {removedProjects.length > 0 && <>
+            <button type="button" className="ide-chip" aria-expanded={removedOpen} data-map-removed-toggle="" onClick={() => setRemovedOpen((v) => !v)}>
+              {t('shell-board-removed')} ({removedProjects.length})
+            </button>
+            {removedOpen && removedProjects.map((p) => (
+              <span key={p.id} className="inline-flex items-center gap-1 rounded-s border border-line bg-surface-0 px-2 py-0.5" data-map-removed={p.id}>
+                <span className="truncate text-muted">{visible(p.name)}</span>
+                <button type="button" className="ide-chip text-ink" onClick={() => putBackProject(p.id, p.name)}
+                  aria-label={t('project-put-back-named', { name: visible(p.name) })}>{t('project-put-back')}</button>
+              </span>
+            ))}
+          </>}
+        </div>
+      )}
+      {removal.dialog}
       </>}
       {teamBoardOpen && <BoardView key={boardKey(teamBoardOpen.board)} board={teamBoardOpen.board} onClose={() => setTeamBoard(undefined)}
         returnFocus={teamBoardOpen.trigger} onNavigate={onNavigate} />}

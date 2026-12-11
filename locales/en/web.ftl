@@ -4682,6 +4682,7 @@ shell-board-workspaces-line = { $count ->
 }
 shell-board-show = Show
 # t-5494: Board's group of the projects the person removed from their list; folded at first.
+shell-board-quiet = Quiet projects
 shell-board-removed = Removed
 # t-5494: above a board whose project the person removed from their list, opened by a link.
 shell-board-not-listed = Not in your list

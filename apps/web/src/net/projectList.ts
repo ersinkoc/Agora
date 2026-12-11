@@ -251,3 +251,24 @@ export const projectListVersion = () => version;
 
 // For tests: forget what this visit held.
 export const resetProjectList = () => { current = undefined; frozen = false; version++; };
+
+/** How many running agents belong to a project (supports both id: and local: keys). */
+export const runningInProject = (
+  fleet: readonly { closed?: boolean; projectId?: string; machineId?: string; machine?: string; workspace?: string }[],
+) => (id: string) => fleet.filter((a) => !a.closed && a.projectId === id).length;
+
+/** True when a project has no running agent, no open/claimed/review task, and no workspace on a connected machine. */
+export function isQuietProject(
+  projectId: string,
+  fleet: readonly { closed?: boolean; projectId?: string }[],
+  boards: readonly { projectId: string; tasks: readonly { status: string }[]; folders: readonly { nodeId: string }[] }[],
+  onlineNodes: ReadonlySet<string>,
+): boolean {
+  if (fleet.some((a) => !a.closed && a.projectId === projectId)) return false;
+  for (const b of boards) {
+    if (b.projectId !== projectId) continue;
+    if (b.tasks.some((t) => t.status !== 'done')) return false;
+    if (b.folders.some((f) => onlineNodes.has(f.nodeId))) return false;
+  }
+  return true;
+}

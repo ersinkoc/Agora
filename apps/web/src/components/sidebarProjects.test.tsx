@@ -140,12 +140,15 @@ describe('the left list by project', () => {
     expect(host.querySelector('[data-project-add-open]')).toBeNull();
   });
 
-  it('offers no Pin or Remove for agents whose machine gave no project id', () => {
+  it('offers Pin and Remove for local: projects whose machine gave no project id', () => {
     render([agent('a1', '', { projectId: undefined, project: undefined, workspace: '/w/loose' })]);
     const [key] = groups();
     expect(key?.startsWith('local:')).toBe(true);
     click(host.querySelector(`[data-group="${key}"] button[aria-haspopup=menu]`));
-    expect(menuItem('Remove from list')).toBeUndefined();
-    expect(menuItem('Pin to the top')).toBeUndefined();
+    expect(menuItem('Remove from list')).toBeTruthy();
+    expect(menuItem('Pin to the top')).toBeTruthy();
+    click(menuItem('Remove from list'));
+    click([...document.querySelectorAll('[data-project-remove] button')].find((b) => b.textContent === 'Remove from list'));
+    expect(projectListSnapshot().get(key!)?.removed).toBe(true);
   });
 });

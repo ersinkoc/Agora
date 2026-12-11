@@ -8,14 +8,19 @@ import type { UiState } from '../model';
 import type { OfficeActivity, OfficeSelection } from './model';
 import { ChangeList } from './ChangeList';
 import type { OfficeChange } from './changes';
+import { putBackProject, runningInProject } from '../net/projectList';
+import { useProjectRemoval } from '../components/SidebarProjects';
+import type { AgentTileModel } from '../model';
 import type { campusOverview, campusProjects } from './overview';
 
 type Overview = ReturnType<typeof campusOverview>;
 type Projects = ReturnType<typeof campusProjects>;
 
-export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, sinceOf, endedOf, ask, asks, doing, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, inSidebar, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ overview, projects, removedProjects = [], fleet = [], project, route, changes, names, locations, now, sinceOf, endedOf, ask, asks, doing, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, inSidebar, onProject, onVisit, onRoute, onBoard }: {
   overview: Overview;
   projects: Projects;
+  removedProjects?: Projects;
+  fleet?: readonly AgentTileModel[];
   project?: Projects[number];
   route?: OfficeActivity;
   changes: readonly OfficeChange[];
@@ -63,6 +68,8 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   // to the overview when none is left (the list goes with its last row); a focus elsewhere (a terminal, the search) is left alone.
   const needsList = useRef<HTMLElement>(null);
   const top = useRef<HTMLDivElement>(null);
+  const [removedOpen, setRemovedOpen] = useState(false);
+  const removal = useProjectRemoval(runningInProject(fleet), 'm-0 mb-1.5');
   // t-4478: while the sidebar holds the requests no card opens here, so one open closes.
   const openCard = !inSidebar && !!answering && needsYou.some((entry) => entry.location.agent === answering) && !!ask?.(answering);
   // t-3145: while this list is on screen, the window's "N things need you" banner is a copy of it for what it draws (each row's agent and
@@ -187,10 +194,14 @@ export function CampusOverview({ overview, projects, project, route, changes, na
         </dl>
         {!project && <OverviewRows rows={work} item={({ id, name, count, review, floors }) => (
           <li key={id}>
-            <button type="button" className="office-row" onClick={() => onProject(id)}>
-              <Icon name="folder" /><span>{visible(name)}<small>{t('office-campus-task-count', { count })}
-                {review > 0 && <> · {t('office-task-review')} {review}</>}</small></span><Icon name="chevron" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button type="button" className="office-row min-w-0 flex-1" onClick={() => onProject(id)}>
+                <Icon name="folder" /><span>{visible(name)}<small>{t('office-campus-task-count', { count })}
+                  {review > 0 && <> · {t('office-task-review')} {review}</>}</small></span><Icon name="chevron" />
+              </button>
+              <button type="button" className="ide-chip text-muted hover:text-ink" onClick={() => removal.ask({ key: id, name })}
+                aria-label={t('project-remove')}>{t('project-remove')}</button>
+            </div>
             {floors.length > 0 && <div className="office-project-floors">
               {floors.slice(0, 2).map((floor) => (
                 <button key={`${floor.machine}:${floor.floor}`} type="button" className="office-project-floor"
@@ -207,6 +218,24 @@ export function CampusOverview({ overview, projects, project, route, changes, na
           </li>
         )} />}
       </> : <p className="office-muted">{t('office-campus-no-work')}</p>}
+      {removal.line}
+      {removedProjects.length > 0 && (
+        <div className="mt-2">
+          <button type="button" className="ide-chip" aria-expanded={removedOpen} data-office-removed-toggle="" onClick={() => setRemovedOpen((v) => !v)}>
+            {t('shell-board-removed')} ({removedProjects.length})
+          </button>
+          {removedOpen && <ul className="mt-1 grid list-none gap-1 p-0" data-office-removed="">
+            {removedProjects.map((p) => (
+              <li key={p.id} className="flex items-center justify-between gap-2 text-xs">
+                <span className="truncate text-muted">{visible(p.name)}</span>
+                <button type="button" className="ide-chip text-ink" onClick={() => putBackProject(p.id, p.name)}
+                  aria-label={t('project-put-back-named', { name: visible(p.name) })}>{t('project-put-back')}</button>
+              </li>
+            ))}
+          </ul>}
+        </div>
+      )}
+      {removal.dialog}
     </section>
 
     {project && <section className="office-section">

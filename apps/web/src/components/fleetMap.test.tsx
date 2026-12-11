@@ -106,4 +106,22 @@ describe('the fleet map', () => {
     act(() => root.render(<FleetMap machines={[]} fleet={[]} messages={[]} onOpen={() => {}} />));
     expect(host.textContent).toContain('No machines connected yet.');
   });
+
+  it('skips removed projects from Map clusters, shows Quiet projects, and supports Put back', () => {
+    const boards = [
+      { projectId: 'p', project: 'alpha', folders: [], leases: [], tasks: [{ id: 'p/t1', title: 'Open', status: 'open' as const, owner: '' }] },
+      { projectId: 'q', project: 'quiet-proj', folders: [], leases: [], tasks: [] },
+    ];
+    act(() => root.render(<FleetMap machines={machines} fleet={fleet} messages={[]} boards={boards} onOpen={() => {}} />));
+    expect(host.querySelector('[data-map-project="p"]')).not.toBeNull();
+    expect(host.querySelector('[data-map-quiet-toggle]')?.textContent).toContain('Quiet projects (1)');
+    act(() => host.querySelector<HTMLButtonElement>('[data-map-quiet-toggle]')?.click());
+    act(() => host.querySelector<HTMLButtonElement>('[data-map-quiet="q"] button')?.click());
+    expect(host.querySelector('[data-map-project="q"]')).toBeNull();
+    const removedToggle = host.querySelector<HTMLButtonElement>('[data-map-removed-toggle]');
+    expect(removedToggle?.textContent).toContain('Removed (1)');
+    act(() => removedToggle?.click());
+    act(() => host.querySelector<HTMLButtonElement>('[data-map-removed="q"] button')?.click());
+    expect(host.querySelector('[data-map-removed-toggle]')).toBeNull();
+  });
 });

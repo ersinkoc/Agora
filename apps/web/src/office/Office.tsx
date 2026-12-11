@@ -30,6 +30,7 @@ import { CampusOverview } from './CampusOverview';
 import { RepositoryOffice } from './RepositoryOffice';
 import type { RepositoryDelivery } from './repository';
 import { campusOverview, campusProjects } from './overview';
+import { useProjectList } from '../net/projectList';
 import { boardCounts, boardWords } from './boardTag';
 import { buildingUnread, officeUnread } from './unread';
 import type { RecallCue } from './recall';
@@ -139,15 +140,19 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const places = useMemo(() => officePlaces(buildings), [buildings]);
   const agents = useMemo(() => new Map(places.flatMap((place) => place.location.agent ? [[place.location.agent, place] as const] : [])), [places]);
   const routes = useMemo(() => new Map(activity.filter((item) => item.kind !== 'task').map((item) => [item.key, item])), [activity]);
-  const projects = useMemo(() => campusProjects(buildings, boards), [buildings, boards]);
+  const projectList = useProjectList();
+  const visibleBoards = useMemo(() => boards.filter((b) => !projectList.get(b.projectId)?.removed), [boards, projectList]);
+  const allCampusProjects = useMemo(() => campusProjects(buildings, boards), [buildings, boards]);
+  const projects = useMemo(() => allCampusProjects.filter((p) => !projectList.get(p.id)?.removed), [allCampusProjects, projectList]);
+  const removedProjects = useMemo(() => allCampusProjects.filter((p) => projectList.get(p.id)?.removed), [allCampusProjects, projectList]);
   const [pane, setPane] = useState<'campus' | 'places' | 'traffic' | 'github'>('campus');
   const [projectId, setProjectId] = useState('');
   const [repository, setRepository] = useState<{ projectId: string; node?: string }>();
   const [investigation, setInvestigation] = useState<{ projectId: string; point: string; machine: string }>();
   const project = projects.find((entry) => entry.id === projectId);
   const overview = useMemo(() => campusOverview(project?.buildings ?? buildings,
-    project ? boards.filter((board) => board.projectId === project.id) : boards, messages, routes),
-    [project, buildings, boards, messages, routes]);
+    project ? visibleBoards.filter((board) => board.projectId === project.id) : visibleBoards, messages, routes),
+    [project, buildings, visibleBoards, messages, routes]);
   const [routeKey, setRouteKey] = useState<string>();
   const [openedBoard, setOpenedBoard] = useState<{ id: string; trigger: HTMLElement }>();
   const [recallCues, setRecallCues] = useState<readonly RecallCue[]>([]);
@@ -720,7 +725,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
             live={link === 'live'} loadHistory={loadHistory} board={repositoryBoard} onReport={reportRepository}
             onInvestigated={followInvestigation} onBoard={openProjectBoard}
             onProject={(id) => { setRepository(undefined); setInvestigation(undefined); setProjectId(id); }} />
-          : pane === 'campus' ? <CampusOverview overview={campus} projects={projects} project={project}
+          : pane === 'campus' ? <CampusOverview overview={campus} projects={projects} removedProjects={removedProjects} fleet={fleet} project={project}
             route={route} changes={campusFeed} names={names} locations={changeLocations} now={now} sinceOf={(id) => tiles.get(id)?.since}
             endedOf={(id) => { const who = tiles.get(id); return who?.endedMs || who?.since; }}
             ask={(agentId) => { const list = asking.get(agentId); return list ? <>{list.map(askCard)}</> : undefined; }}

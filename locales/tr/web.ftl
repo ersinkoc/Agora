@@ -4505,6 +4505,7 @@ shell-board-team-none = Henüz rol yok
 shell-board-workspaces-line = { $machines } makinede { $count } kopya
 shell-board-show = Göster
 # t-5494: Pano'da kişinin listesinden çıkardığı projelerin grubu; önce kapalı.
+shell-board-quiet = Sessiz projeler
 shell-board-removed = Çıkarılanlar
 # t-5494: listeden çıkarılmış bir projenin panosu bir bağlantıyla açıldığında üstünde.
 shell-board-not-listed = Listende değil

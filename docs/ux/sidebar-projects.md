@@ -93,9 +93,9 @@ As built (the development page's demo machines):
     agents** until they end.
   - An agent that needs you always shows in Needs you, whatever the list says.
 - **The window shell's other project lists follow the same list** (t-5494). Board's projects and Home's Projects show no removed
-  project, put pinned ones first, and give each row the same ⋯ (Pin or Unpin, Colour, Plan limits…, Remove from list, with the same
-  question and Undo). The Agents list's project picker offers no removed project. "All projects" on Board leaves removed ones out.
-  - **Putting a project back:** Undo while its line shows; **Add a project** on its folder; Board's **Removed** group, folded at
+  project (`local:` folder keys included), put pinned ones first, and give each row the same ⋯ (Pin or Unpin, Colour, Plan limits…, Remove from list, with the same
+  question and Undo). The Agents list's project picker offers no removed project. "All projects" on Board, the Map tab, and 3D Office leave removed ones out (their running agents still show under **Other agents**). Projects with no running agent, no open card, and no workspace on a connected machine sit under a collapsed **Quiet projects** group in Board and Map, each with **Remove**.
+  - **Putting a project back:** Undo while its line shows; **Add a project** on its folder; Board's, Map's, or 3D Office's **Removed** group, folded at
     first and shown only while one of the person's removed projects has a board, with **Put back** on each; or the board itself
     while it is the one shown (a project removed while its board was open), which says "Not in your list" with **Put back**. Put
     back is a change of its own, newer than the removal, so the person's other devices take it back too.

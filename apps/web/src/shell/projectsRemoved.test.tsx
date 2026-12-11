@@ -145,4 +145,17 @@ describe('Home\'s Projects follow the person\'s project list (t-5494)', () => {
     act(() => { pinProject('demo-ui', true, 'ui-polish'); });
     expect(homeRows()[0]).toBe('demo-ui');
   });
+
+  it('groups quiet boards (no running agent, no open card, no online workspace) under collapsed Quiet projects with Remove', () => {
+    const { Second } = placeOf('board');
+    const quietBoard = { projectId: 'demo-quiet', project: 'quiet-repo', folders: [{ nodeId: 'offline-node', machine: 'off', path: '/q' }], tasks: [], leases: [] };
+    const s = { ...state(), boards: [...state().boards, quietBoard] };
+    act(() => root.render(<aside className="shell-side"><Second {...{ ...props('board', 'demo-login'), state: s }} /></aside>));
+    expect(boardRows()).not.toContain('demo-quiet');
+    const toggle = host.querySelector<HTMLButtonElement>('aside [data-board-quiet-toggle]');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle?.textContent).toContain(`${t('shell-board-quiet')}1`);
+    click(toggle);
+    expect(host.querySelector('aside [data-board-quiet] [data-shell-project="demo-quiet"]')).not.toBeNull();
+  });
 });
