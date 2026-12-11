@@ -2570,6 +2570,14 @@ mod tests {
         std::fs::write(s.hub_dir.join("hub.db"), b"").unwrap();
         assert_eq!(check(), Err("hub_dir"));
         std::fs::remove_file(s.hub_dir.join("hub.db")).unwrap();
+        // Windows may list a removed file for a moment while another process (a virus scanner) still holds it ("delete pending"):
+        // the check is a plain read_dir and rightly refuses then, so the test waits, bounded, until the folder reads as empty.
+        let empty_by = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::fs::read_dir(&s.hub_dir).unwrap().next().is_some()
+            && std::time::Instant::now() < empty_by
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         assert_eq!(check(), Ok(()), "an empty one");
         std::fs::remove_dir(&s.hub_dir).unwrap();
         // A kept record there that cannot be read could be a newer epoch's.
