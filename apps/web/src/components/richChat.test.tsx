@@ -793,6 +793,24 @@ describe("a step's words, not its tool's name", () => {
     expect(head).not.toMatch(/— (bash|exec)\b/);
   });
 
+  it('says a whole file written with no change to show is "Wrote" with its length, and an overwrite with its change is an edit (t-5520)', () => {
+    const change: ChatLine = L(9, { kind: 'diff', path: '/w/NOTES.md', text: '@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n' });
+    act(() => root.render(<ToolSteps open lines={[
+      step(1, 'Write', { file_path: '/w/NOTES.md', content: 'one\ntwo\nthree\n' }, { callKind: 'edit' }),
+      step(2, 'Write', { file_path: '/w/NOTES.md', content: 'one\n2\nthree\n' }, { callKind: 'edit' }),
+      step(3, 'Write', { file_path: '/w/one.txt', content: 'only' }, { callKind: 'edit' }),
+      step(4, 'Edit', { file_path: '/w/a.rs', old_string: 'a', new_string: 'b' }, { callKind: 'edit' }),
+    ]} diffs={new Map([[2, change]])} />));
+    const shown = rows(host.innerHTML);
+    expect(shown[0]).toMatch(/^Wrote \/w\/ NOTES\.md · 3 lines/);
+    expect(shown[1]).toMatch(/^Edited \/w\/ NOTES\.md/);
+    expect(shown[1]).not.toContain('lines');
+    expect(shown[2]).toMatch(/· 1 line$/);
+    expect(shown[3]).toMatch(/^Edited \/w\/ a\.rs$/);
+    expect(host.querySelectorAll('[data-wrote-lines]')).toHaveLength(2);
+    expect(host.querySelector('[data-diff-path="/w/NOTES.md"]')?.textContent).toContain('two');
+  });
+
   it('names every kind on the group\'s line where the card is wide, and says the last step only while the rows are folded', () => {
     act(() => root.render(<ToolSteps lines={[
       step(1, 'Grep', { pattern: 'connect', path: 'src' }, { callKind: 'search' }),

@@ -1,0 +1,1 @@
+- A Claude Code agent's Conversation shows each edit's change under its step, as other agents' edits are shown, and a file it wrote reads "Wrote NOTES.md · 3 lines" (t-5520, ADR-0168).

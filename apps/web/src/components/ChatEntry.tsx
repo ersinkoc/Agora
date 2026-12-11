@@ -259,6 +259,9 @@ function PathText({ path }: { path: string }) {
     </span>
   );
 }
+// How many lines a written file has: its line breaks, and a last line without one.
+const lineCount = (text: string): number => (text === '' ? 0 : text.replace(/\n$/, '').split('\n').length);
+
 const SubjectText = ({ action, subject }: { action: ToolAction; subject: string }) => (ON_FILES.has(action)
   ? <PathText path={subject} />
   : <code dir="ltr" className="min-w-0 truncate font-mono text-xs text-muted">{visible(subject)}</code>);
@@ -305,13 +308,17 @@ const ToolStep = memo(function ToolStep({ line, diff, ended = false }: { line: C
   const title = v.title
     ? <Inlines parts={inlineTitle(visible(v.title))} />
     : action === 'think' && done ? t('tool-did-think') : action === 'other' && v.name && !v.subject ? visible(v.name) : t(`tool-${action}`);
-  const verb = action === 'run' && v.code ? t('tool-did-run-code') : t(`tool-did-${action}`);
+  // A whole file written (its `content` argument) with no change of it to show, as a Write that made a file: the row says "Wrote" and
+  // how long the file is (t-5520). An overwrite whose change the agent's record gave reads as an edit, with the change under it.
+  const written = action === 'edit' && !diff ? v.details.find(([k]) => k === 'content')?.[1] : undefined;
+  const verb = written !== undefined ? t('tool-did-write') : action === 'run' && v.code ? t('tool-did-run-code') : t(`tool-did-${action}`);
   const heading = v.raw
     ? <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{visible(v.raw)}</span>
     : plain
       ? <>
         <span className="flex-none font-semibold text-ink">{VERBS.has(action) ? verb : title}</span>
         <SubjectText action={action} subject={v.subject} />
+        {written !== undefined && <span className="flex-none text-xs text-muted tabular-nums" data-wrote-lines>{` · ${t('tool-wrote-lines', { count: lineCount(written) })}`}</span>}
         {line.locations && <PlaceChips places={line.locations} skip={v.subject} />}
       </>
       : <>

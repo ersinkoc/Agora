@@ -7,8 +7,8 @@
 //   1. The full-size view has Terminal | Conversation, on Terminal. Conversation shows the request and the first words, with a
 //      composer.
 //   2. A line sent from that composer reaches the terminal. The agent writes it to its file, and the Conversation shows it, then
-//      the Bash call and the answer, in the file's order, once each. With the whole file on screen, Load earlier messages is not
-//      offered.
+//      the Bash call, an Edit with its change under its row (from the agent's own record of it) and the answer, in the file's
+//      order, once each. With the whole file on screen, Load earlier messages is not offered.
 //   3. In the window, the agent's pane offers Conversation beside Terminal and shows the same conversation.
 //   4. A kind without a `[transcript]` has neither the switch nor the view.
 // Only shells and the fake agents are used; see browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> also writes
@@ -44,6 +44,10 @@ const script = [
   `printf '{"type":"user","userType":"external","timestamp":"2026-12-10T10:01:00.000Z","origin":{"kind":"human"},"message":{"role":"user","content":"%s"}}\\n' "$line" >> "$f"; `,
   put(says([{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'cargo test -p parser' } }], '2026-12-10T10:01:01.000Z')),
   put({ type: 'user', userType: 'external', timestamp: '2026-12-10T10:01:04.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'test result: ok. 12 passed' }] } }),
+  // An Edit, and Claude Code's own record of its change beside the result (t-5520): the change shows under the Edit's row.
+  put(says([{ type: 'tool_use', id: 'toolu_2', name: 'Edit', input: { file_path: 'src/parser.rs', old_string: 'old_rule()', new_string: 'new_rule()' } }], '2026-12-10T10:01:04.500Z')),
+  put({ type: 'user', userType: 'external', timestamp: '2026-12-10T10:01:04.800Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'The file src/parser.rs has been updated successfully.' }] },
+    toolUseResult: { filePath: 'src/parser.rs', structuredPatch: [{ oldStart: 7, oldLines: 3, newStart: 7, newLines: 3, lines: [' fn parse() {', '-    old_rule()', '+    new_rule()', ' }'] }] } }),
   put(says([{ type: 'text', text: ANSWER }], '2026-12-10T10:01:05.000Z')),
   'exec sleep 600',
 ].join('');
@@ -106,6 +110,11 @@ try {
   await log.getByText(ANSWER).waitFor({ timeout: 30000 });
   check(true, 'the answer after it arrives live');
   check(await log.getByText('cargo test -p parser').count() > 0, 'the Bash call is a step of the turn');
+  // The Edit's change, from the agent's own record, is under the Edit's row: its removed and added lines.
+  const change = log.locator('[data-diff-path="src/parser.rs"]');
+  await change.first().waitFor({ state: 'attached', timeout: 10000 });
+  const changed = await change.first().evaluate((el) => ({ row: el.querySelector('summary')?.textContent ?? '', body: el.textContent ?? '' }));
+  check(/Edited/.test(changed.row) && changed.body.includes('old_rule()') && changed.body.includes('new_rule()'), `the Edit's change shows under its row (${changed.row.trim()})`);
   const order = await log.evaluate((el, [a, b]) => { const t = el.textContent ?? ''; return t.indexOf(a) >= 0 && t.indexOf(a) < t.indexOf(b); }, [TYPED, ANSWER]);
   check(order, 'the typed line comes before the answer it led to');
   // The whole file is on screen, its usage record first (which gives no entry): the first entry is the file's start (ADR-0168,
@@ -116,7 +125,14 @@ try {
   let shown = await times();
   for (let end = Date.now() + 5000; shown !== 1 && Date.now() < end; shown = await times()) await page.waitForTimeout(250);
   check(shown === 1, `the request is shown once (${shown})`);
-  if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, 'terminal-chat-e2e-focus.png') }); }
+  if (shots) {
+    mkdirSync(shots, { recursive: true });
+    // The turn's steps opened, so the shot shows the Edit's change under its row.
+    const group = log.locator('details[data-steps]').filter({ has: change });
+    if (await group.count() && !(await group.first().evaluate((d) => d.open))) await group.first().locator('summary').first().click();
+    await change.first().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, 'terminal-chat-e2e-focus.png') });
+  }
   await switcher.locator('[data-view="terminal"]').click();
   check(await page.locator('form textarea').count() === 0, 'back on Terminal, the composer is gone');
 

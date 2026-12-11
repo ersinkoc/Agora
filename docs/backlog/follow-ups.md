@@ -28,10 +28,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   rules take any person's-role message with text as a new turn, so the reply copied is cut there. The Chat view reads such a
   message for its results alone (`wrongstack.jsonl.v1`). A `[reply]` rule that a message holding `tool_result` parts never starts a
   turn would fix it for every kind (an engine change).
-- **Claude Code's todo tool and edit hunks are not yet in its Chat view** (t-5520, ADR-0168, 2026-12-10). The `claude-code.jsonl.v1`
-  parser shows them as plain tool calls. No session file on gmktec (Claude Code 2.1.341) uses a todo tool or holds a non-empty
-  `structuredPatch` hunk, so their keys are unknown. Capture one session that uses each (keys only, as ADR-0150 did). Then add the
-  PLAN row (`plan_steps`) and the DIFF row (`path` and the hunk).
+- **Claude Code's todo tool is not yet a plan in its Chat view** (t-5520, ADR-0168, 2026-12-11). Its edit hunks are read (from
+  `toolUseResult.structuredPatch`), but no session on gmktec uses a todo tool: Claude Code 2.1.345 offers none outside team mode, so
+  its keys are unknown and a todo call shows as a plain step. When a Claude Code writes one again, capture one session's keys only (as
+  ADR-0150 did), then make it the PLAN row (`plan_steps`) in `claude_code` (`crates/agora-adapters/src/transcript.rs`).
 - **A member cannot make a folder or clone a repository yet** (t-5890 step 2b, agent-42, 2026-12-10). ADR-0171 decision 5 says the
   people who may start an agent in a place may make a folder or clone there; until then the hub relays `FolderCreate`, `RepoClone`
   and `RepoCloneCancel` from the unscoped owner only (`agora_hub::dispatch`). Its own step after the window (step 3): the hub judges

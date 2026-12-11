@@ -3195,6 +3195,12 @@ tool-did-move = Moved
 tool-did-run-code = Ran code
 tool-did-think = Planned
 tool-name = Tool
+# t-5520: a step that wrote a whole file (a Write that made it): its verb, and the file's length after its name.
+tool-did-write = Wrote
+tool-wrote-lines = { $count ->
+        [one] { $count } line
+       *[other] { $count } lines
+    }
 # ADR-0138: the pill in a step group's header when calls in it failed.
 chat-steps-failed-pill = { $count } failed
 chat-steps-call-failed = { $count ->

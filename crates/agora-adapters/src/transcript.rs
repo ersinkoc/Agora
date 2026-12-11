@@ -121,7 +121,9 @@ fn text_of(v: &Value, key: &str) -> Option<String> {
 
 /// Claude Code (`claude-code.jsonl.v1`). The records `[reply] select` names (`userType = "external"`) hold one message each:
 /// - the person's role: the person's message ([`person_message`]), or tool results: parts `{type: "tool_result", tool_use_id,
-///   content (a string or text parts), is_error}`, each the end of its call (`failed` when `is_error`, `completed` otherwise);
+///   content (a string or text parts), is_error}`, each the end of its call (`failed` when `is_error`, `completed` otherwise). A
+///   record of one result that holds Claude Code's own record of an edit (`toolUseResult`) also gives the edit's diff
+///   ([`edit_diff`]);
 /// - the agent's role: one content block per line in current versions (several in older ones): `text`, `thinking` (with its text; one
 ///   holding only a signature gives nothing) and `tool_use {id, name, input}`, a call that starts `pending`.
 ///
@@ -137,12 +139,55 @@ fn claude_code(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
         if let Some(text) = person_message(record, role, content, spec) {
             return vec![(0, Said::Person(text))];
         }
-        return tool_results(content);
+        let mut said = tool_results(content);
+        let results = parts(content)
+            .filter(|(_, p)| p.get("type").and_then(Value::as_str) == Some("tool_result"))
+            .count();
+        let after = match (said.as_slice(), results) {
+            ([(i, _)], 1) => Some(i + 1),
+            _ => None,
+        };
+        if let Some((after, diff)) = after.zip(edit_diff(record)) {
+            said.push((after, Said::Agent(diff)));
+        }
+        return said;
     }
     if role != spec.agent {
         return Vec::new();
     }
     agent_blocks(content, tool_kind)
+}
+
+/// Claude Code's own record of an edit, beside the one result in its record: `toolUseResult {filePath, structuredPatch: [{oldStart,
+/// oldLines, newStart, newLines, lines}]}` (Edit, and Write over a file that was there), as a diff of that file, each hunk under its
+/// `@@` header. Only when every hunk's numbers are numbers and each of its lines is one line with a diff prefix (` `, `+`, `-`, `\`);
+/// a file Write made (no hunks), a failed edit (its record is a string) or anything else gives none, and the call is shown without
+/// it. The node bounds and redacts the diff as it does every agent's (ADR-0090).
+fn edit_diff(record: &Value) -> Option<ChatItem> {
+    let edit = record.get("toolUseResult")?;
+    let path = text_of(edit, "filePath")?;
+    let hunks = edit.get("structuredPatch")?.as_array()?;
+    if hunks.is_empty() {
+        return None;
+    }
+    let mut unified_diff = String::new();
+    for hunk in hunks {
+        let n = |key: &str| hunk.get(key).and_then(Value::as_u64);
+        let (old_start, old_lines) = (n("oldStart")?, n("oldLines")?);
+        let (new_start, new_lines) = (n("newStart")?, n("newLines")?);
+        unified_diff.push_str(&format!(
+            "@@ -{old_start},{old_lines} +{new_start},{new_lines} @@\n"
+        ));
+        for line in hunk.get("lines")?.as_array()? {
+            let line = line.as_str()?;
+            if !line.starts_with([' ', '+', '-', '\\']) || line.contains(['\n', '\r']) {
+                return None;
+            }
+            unified_diff.push_str(line);
+            unified_diff.push('\n');
+        }
+    }
+    Some(ChatItem::Diff { path, unified_diff })
 }
 
 /// A message's `tool_result` parts `{tool_use_id, content (a string or text parts), is_error}`, each the end of its call (`failed`
@@ -799,6 +844,9 @@ mod tests {
                         t.arguments_json.as_deref().unwrap_or(""),
                         t.output.as_deref().unwrap_or("")
                     ),
+                    Said::Agent(ChatItem::Diff { path, unified_diff }) => {
+                        format!("diff {path:?} {unified_diff:?}")
+                    }
                     Said::Agent(other) => format!("{other:?}"),
                 };
                 out.push_str(&format!("{o}:{off} {} {what}\n", p.at_ms.unwrap_or(0)));
@@ -824,6 +872,27 @@ mod tests {
             std::fs::write(&expected, &got).unwrap();
         }
         assert_eq!(got, std::fs::read_to_string(expected).unwrap());
+    }
+
+    /// t-5520 (3): a synthetic Claude Code session of edits: an Edit of two hunks and a Write over a file give their diffs after the
+    /// call's end; a Write that made the file, a hunk whose numbers are not numbers, a line with no diff prefix, a failed edit, two
+    /// results in one record and a helper's edit give none. The expected pieces are `manifests/agents/fixtures/claude-code/edits.pieces`
+    /// (`AGORA_WRITE_FIXTURES=1` writes it when it is missing).
+    #[test]
+    fn a_synthetic_session_of_edits_reads_with_its_diffs() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../manifests/agents/fixtures/claude-code");
+        let got = render(
+            Format::ClaudeCodeJsonlV1,
+            &spec(),
+            &std::fs::read_to_string(dir.join("edits.jsonl")).unwrap(),
+        );
+        let expected = dir.join("edits.pieces");
+        if std::env::var_os("AGORA_WRITE_FIXTURES").is_some() && !expected.exists() {
+            std::fs::write(&expected, &got).unwrap();
+        }
+        assert_eq!(got, std::fs::read_to_string(expected).unwrap());
+        assert_eq!(got.matches(" diff ").count(), 2, "{got}");
     }
 
     /// The `[reply]` rules of the Codex manifest the node ships.

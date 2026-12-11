@@ -621,7 +621,10 @@ Chat view and **Copy last reply** agree on what the person said. Engine 27 reads
 `codex.rollout.v1`, and engine 29 also reads `wrongstack.jsonl.v1`. A later engine that adds a format adds its name, and a manifest naming it needs that engine.
 
 - `claude-code.jsonl.v1`: the records `[reply] select` names, one message each. The person's are the person's message or tool results
-  (`tool_result` parts, each the end of its call); the agent's are `text`, `thinking` and `tool_use` parts.
+  (`tool_result` parts, each the end of its call); the agent's are `text`, `thinking` and `tool_use` parts. A record of one result
+  whose `toolUseResult` holds `filePath` and `structuredPatch` hunks (`oldStart`, `oldLines`, `newStart`, `newLines`, `lines`; an
+  Edit, or a Write over a file that was there) also gives that file's diff, which the window shows under the call's row. A record
+  with any field of another type gives no diff.
 - `codex.rollout.v1`: only `response_item` records. A `message` is the person's (Codex's own notices aside: text opening with a tag such
   as `<environment_context>`, or `# AGENTS.md`) or the agent's `[reply] text_type` parts. A `reasoning` with `summary` text is a
   thought. A `function_call` or `custom_tool_call` is a call, and its `*_output` ends it by `call_id`. Current Codex runs commands

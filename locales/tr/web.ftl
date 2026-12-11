@@ -3058,6 +3058,9 @@ tool-did-move = Taşındı
 tool-did-run-code = Kod çalıştırıldı
 tool-did-think = Planlandı
 tool-name = Araç
+# t-5520: a step that wrote a whole file (a Write that made it): its verb, and the file's length after its name.
+tool-did-write = Yazıldı
+tool-wrote-lines = { $count } satır
 # ADR-0138: adım grubunun başlığında, içindeki çağrılardan biri başarısız olduğunda görünen etiket.
 chat-steps-failed-pill = { $count } başarısız
 chat-steps-call-failed = { $count ->
