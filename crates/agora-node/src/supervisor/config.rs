@@ -941,13 +941,22 @@ impl Supervisor {
             (Some((screen, cols)), false) => Self::deep_box(kind, pattern, screen, *cols, text),
             _ => (false, false, None),
         };
+        let decided = kind.detector.decide(&state);
         Some(ScreenCheck {
             // t-3275: when the box was read whole from the deep read, so was its prompt row, which the state rules read there.
-            state: kind
-                .detector
-                .decide(&state)
+            state: decided
+                .as_ref()
                 .map(|d| d.state)
                 .or(deep_state.filter(|_| deep_shows)),
+            waits: decided
+                .as_ref()
+                .and_then(|d| kind.manifest.waits_for(&d.rule_id)),
+            ready_after: Duration::from_millis(
+                kind.manifest
+                    .waits
+                    .as_ref()
+                    .map_or(0, |w| u64::from(w.ready_after_ms)),
+            ),
             ready: kind.ready.decide(&ready).is_some()
                 && (!framed
                     || captured

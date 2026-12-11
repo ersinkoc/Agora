@@ -13,9 +13,6 @@ const MESH_NOTICE: &str =
     "[Agora] 1 new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool.";
 const CURRENT_NOTICE: &str =
     "[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.";
-/// t-3219: the long first message typed into `typed_pasted.screen`, more than Claude Code shows unfolded (`[paste_fold]`).
-const PASTED: &str =
-    include_str!("../../../manifests/agents/fixtures/claude-code/typed_pasted.text");
 
 /// What `typed_manual.screen` (cut from Claude Code's `permission.screen` capture) has in its input box.
 const MANUAL_TEXT: &str = "Use the Bash tool to run exactly: touch probe.txt";
@@ -136,6 +133,7 @@ fn check_screens(kind: &str, manifest: &Manifest) {
         in_shell_only || !manifest.ready.is_empty(),
         "{kind} needs [[ready]] rules (ADR-0057)"
     );
+    let pasted = std::fs::read_to_string(dir.join("typed_pasted.text")).ok();
     let mut screens = 0;
     for f in std::fs::read_dir(&dir).unwrap() {
         let f = f.unwrap().path();
@@ -202,7 +200,9 @@ fn check_screens(kind: &str, manifest: &Manifest) {
         // selected row an `idle` rule also matches (`menu.screen`, written to show that difference).
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
         // A Shell-only kind has no `[[ready]]` rules (see above), so they match nothing there.
+        // t-6193: `idle_<version>` is the same empty box captured on another version of the tool.
         let empty_box = (name == "idle"
+            || name.starts_with("idle_")
             || name == "answered"
             || name == "ready_shell"
             || name == "ready_shell_manual"
@@ -218,7 +218,10 @@ fn check_screens(kind: &str, manifest: &Manifest) {
                 Some(MESH_NOTICE)
             }
             Some("typed_shell_manual" | "typed_wrapped") => Some(CURRENT_NOTICE),
-            Some("typed_pasted" | "typed_pasted_after_text") => Some(PASTED),
+            // A kind's long text typed at once is its own folder's `typed_pasted.text`.
+            Some("typed_pasted" | "typed_pasted_after_text" | "typed_pasted_prefix") => {
+                Some(pasted.as_deref().expect("typed_pasted.text"))
+            }
             _ => None,
         };
         // t-3275: a box scrolled to its last rows matches its own typed rule here; whether it holds the text is read from the
@@ -234,10 +237,11 @@ fn check_screens(kind: &str, manifest: &Manifest) {
             let pattern = manifest.input_box.as_deref().expect("input_box");
             let captured = Detector::input_box(pattern, &term).expect("the input box");
             if name.starts_with("typed_pasted") {
-                // t-3219: the box shows the placeholder, not the text. It holds the text only alone, not after someone's own.
+                // t-3219: the box shows the placeholder, not the text. It holds the text only alone, not after someone's own. t-6193:
+                // or after the text's own first characters, when the placeholder counts the rest.
                 assert_eq!(
-                    manifest.box_holds(&captured, PASTED),
-                    name == "typed_pasted",
+                    manifest.box_holds(&captured, text),
+                    name == "typed_pasted" || name == "typed_pasted_prefix",
                     "{}: {captured}\n{screen}",
                     f.display()
                 );

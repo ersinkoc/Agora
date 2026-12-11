@@ -387,6 +387,27 @@ key and nothing sent; `typed_pasted.text` is the text typed). Without the table,
 `reason = typed`), and it stays in the box for the person. Enter on Claude Code's placeholder submits the whole text, wrapped in
 `<pasted_content>` tags. The run-bound reviewed input of ADR-0153 does not take a placeholder: its box must show exactly the text.
 
+A placeholder with a group named `chars` (t-6193, engine 31) counts the characters it stands for (Unicode scalar values): the box holds
+the text when the count is exactly the text's, and also when the placeholder follows the text's own first characters (as typed, line
+breaks as spaces) and the two together make the text. Codex 0.176 folds a text of more than 1000 characters typed at once into
+`[Pasted Content N chars]` (`over = 1000`, `placeholder = '\[Pasted Content (?P<chars>[0-9]+) chars\]'`) and now and then shows the
+first characters before it (`typed_pasted_prefix.screen`: `This is a fixture text for a ter[Pasted Content 1113 chars]`, 32 + 1113 =
+1145); one Enter submits the whole text. Older engines read such a placeholder as before, alone and with any count. After its Enter, a
+helper's first prompt whose box still holds the text gets Enter again, bounded (`mesh-tools.md`).
+
+`[waits]` (t-6193, engine 31, optional; older engines ignore it) names the screens that wait for the person before the input box can be
+used: `first_run` and `update` are lists of `[[rules]]` ids, each a `blocked` rule and in one list only (`waits` otherwise), for the
+kind's first-run screens (a sign-in, a color scheme picker, terms) and its own update offer. While the
+rule that decides the state is one of them, nothing is typed; a prompt refused then says `agent.blocked` with `reason = first_run` or
+`update` (never `not_ready`, "still starting"), and a helper's first prompt waits up to 10 minutes for the person instead of 120 seconds.
+`ready_after_ms` (0 to 10000, default 0) is how long the empty box must keep showing (`[[ready]]`, one look every 100 ms) before a prompt
+is typed into it, for a kind that may cover a just-shown box with such a screen: Codex 0.176 shows its update menu about 0.3 s after its
+box when it already knows of a newer version (`update_menu_0176.screen`), and a key typed into that menu could choose "Update now",
+which runs `npm install -g @openai/codex`; Codex's is 1500. agy 1.5.29's first-run screens, captured with a new home folder, are its
+sign-in menu, a color scheme picker and a terms and data-use screen (`first_run_*.screen`, `sign_in.screen`). Its one-time "Auto is now
+the default agent mode … esc to dismiss" notice over the first empty box is not one: text typed then goes into the box
+(`idle_banner_1529.screen`, `typed@120x40.screen`).
+
 The startup check (ADR-0145, never ADR-0153's exact one) also reads the live bottom over the screen's whole height, not only the twelve
 rows `input_box` and the rules read per frame (t-3275): a box taller than those rows is read whole there, and when the per-frame rules read
 no state, the state rules (`bottom_lines` and `bottom_non_empty_lines` ones) read it from its top rule down. The box read is the bottom-most

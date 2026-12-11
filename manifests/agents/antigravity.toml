@@ -2,11 +2,19 @@ kind = "antigravity"
 display_name = "Antigravity"
 # ADR-0123: who serves its models.
 provider = "google"
-version = "2026.12.09.1"
+version = "2026.12.11.1"
 min_engine = 3
 
 # ADR-0057: before Enter, the input box between its two rules must hold the typed prompt (and only it).
 input_box = '^─{20,}\n>[^\S\n]?((?s:.*?))\n─{20,}$'
+
+# t-6193: agy's first-run screens wait for the person, who is told so: nothing is typed while one shows. Captured on agy 1.5.29 (official
+# installer) with a new home folder: the sign-in menu, then after the sign-in the color scheme picker, the terms and data-use screen and
+# the folder's trust question (`first_run_*.screen`, `sign_in.screen`, `trust_1529.screen`). Over the first empty box comes a one-time
+# notice ("Auto is now the default agent mode … esc to dismiss", `idle_banner_1529.screen`); it waits for no one, and text typed then
+# goes into the box (`typed@120x40.screen`), so the box is ready.
+[waits]
+first_run = ["sign_in_menu", "color_scheme_menu", "terms_screen"]
 
 [process]
 names = ["agy", "agy.exe"]
@@ -39,7 +47,9 @@ values = ["none", "low", "medium", "high", "xhigh", "max"]
 [resume]
 argv = ["agy", "--resume", "{session_id}"]
 
-# Screen rules, from screens captured on agy 1.5.27 (manifests/agents/fixtures/antigravity/).
+# Screen rules, from screens captured on agy 1.5.27 (manifests/agents/fixtures/antigravity/), and checked again on agy 1.5.29
+# (`*_1529.screen`). A long text typed at once (1145 characters) shows whole and wrapped, with no placeholder, so the kind has no
+# `[paste_fold]`; that capture is not kept, as its box is taller than the rows the per-frame rules read.
 # `blocked` rules (priority 900) sit above `working` (`esc to cancel`, priority 800) because permission prompts also render
 # `esc to cancel` on the bottom footer line.
 [[rules]]
@@ -62,6 +72,28 @@ state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(14)"
 all = [{ contains = "↑/↓ Navigate" }, { contains = "enter Confirm" }]
+
+# t-6193: the first-run screens (see `[waits]`), above the dialogs: the color scheme picker also shows `↑/↓ Navigate · enter Confirm`.
+[[rules]]
+id = "sign_in_menu"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(14)"
+all = [{ contains = "Select login method" }, { contains = "enter Select" }]
+
+[[rules]]
+id = "color_scheme_menu"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(14)"
+all = [{ regex = '^\s*(?:\[Next\]|>\s+Next)\s*$' }, { contains = "enter Confirm" }]
+
+[[rules]]
+id = "terms_screen"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(14)"
+all = [{ contains = "Terms of Service: https://antigravity.google/terms" }, { contains = "↑/↓ Navigate" }]
 
 [[rules]]
 id = "esc_to_cancel"

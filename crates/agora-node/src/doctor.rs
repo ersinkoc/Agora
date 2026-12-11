@@ -2107,6 +2107,17 @@ mod tests {
         )
         .unwrap();
         std::fs::create_dir_all(m.join("f.toml")).unwrap();
+        // t-6193: `[waits]` naming a rule the manifest does not have is a field that is not valid.
+        std::fs::write(
+            m.join("g.toml"),
+            format!(
+                "{}[waits]\nfirst_run = [\"nowhere\"]\n",
+                MANIFEST
+                    .replace("demo", "waiting")
+                    .replace("LAUNCH", present)
+            ),
+        )
+        .unwrap();
         let checks = manifests(&m, &none_home(), &Default::default(), &[], None);
         assert_eq!(checks[0].id, "manifests");
         assert_eq!(
@@ -2133,6 +2144,10 @@ mod tests {
         assert_eq!(
             (field[0].detail.as_str(), field[0].args.as_slice()),
             ("d.toml", [("field", "kind".to_string())].as_slice())
+        );
+        assert_eq!(
+            (field[1].detail.as_str(), field[1].args.as_slice()),
+            ("g.toml", [("field", "waits".to_string())].as_slice())
         );
         let engine = find(&checks, "manifest-engine");
         assert_eq!(engine[0].detail, "e.toml");

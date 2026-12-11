@@ -31,6 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use agora_adapters::manifest::WaitScreen;
 use agora_core::{AgentId, AgentState};
 use agora_protocol::v1;
 use agora_protocol::{Error, ErrorCode};
@@ -68,6 +69,14 @@ pub const MAX_RECORDED_PROMPT: usize = 4 * 1024;
 pub const PROMPT_WAIT: Duration = Duration::from_secs(120);
 /// Between the prompt text and its Enter (a program that reads both at once takes them for a paste).
 const ENTER_AFTER: Duration = Duration::from_millis(150);
+/// t-6193: how long a helper's first prompt waits once a screen that waits for the person (a first-run screen, the tool's own update
+/// offer: the kind's `[waits]`) was seen, so it is typed when the person has answered that screen.
+const WAITS_WAIT: Duration = Duration::from_secs(600);
+/// t-6193: after a helper's first prompt got its Enter, how long before a box that still holds it gets Enter again, how far apart the two
+/// looks that see it held must be, and how many times.
+const RESEND_AFTER: Duration = Duration::from_secs(1);
+const HELD_APART: Duration = Duration::from_millis(500);
+const MAX_RESENDS: u8 = 2;
 
 /// Who started a helper, and what the decision allowed it.
 #[derive(Debug, Clone)]
@@ -111,6 +120,8 @@ struct Prompt {
     /// Set once the typed text was written (on the terminal's input line, never on the tick): Enter waits for it.
     written: Option<Arc<AtomicBool>>,
     agreed: Agreed,
+    /// t-6193: when the last Enter was sent, and how many were sent again ([`after_enter`]).
+    entered: Option<(Instant, u8)>,
 }
 
 /// What to do with a helper's first prompt now (see [`prompt_step`]).
@@ -136,11 +147,23 @@ enum Seen {
     Reported(AgentState),
 }
 
-/// Consecutive fresh looks that agreed, for [`prompt_step`].
+/// Consecutive fresh looks that agreed, for [`prompt_step`]; and (t-6193) the last screen seen that waits for the person.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Agreed {
     ready: u8,
     typed: u8,
+    waits: Option<WaitScreen>,
+    /// t-6193: after an Enter, when (since it) the first look saw the box still holding the text ([`after_enter`]).
+    held: Option<Duration>,
+}
+
+/// t-6193: the fresh looks in a row that must show the empty box before the node types into it: [`LOOKS`], or as many as cover the
+/// kind's `ready_after` (one look every [`LOOK_EVERY`]), so a screen the program puts over its box just after showing it is seen first.
+fn ready_looks(after: Duration) -> u8 {
+    let more = after.as_millis().div_ceil(LOOK_EVERY.as_millis());
+    u8::try_from(more.saturating_add(1))
+        .unwrap_or(u8::MAX)
+        .max(LOOKS)
 }
 
 /// Fresh looks in a row that must agree before the node types, and again before it presses Enter.
@@ -152,7 +175,14 @@ const TYPE_SETTLE: Duration = Duration::from_secs(1);
 /// an idle state. Enter follows only when [`LOOKS`] later fresh looks in a row show the box holding exactly the typed text with no
 /// dialog or menu on screen (`[[typed]]`, `input_box`); a blocked screen, keys someone else typed, or text that did not arrive within
 /// [`TYPE_SETTLE`] leave it for the user. A chat agent gets it when it reports idle. Pure, so the rule is tested without a terminal.
+///
+/// t-6193: a kind whose `[waits] ready_after_ms` is set needs the empty box for that long ([`ready_looks`]). Once a screen that waits for
+/// the person was seen ([`ScreenCheck::waits`]), the prompt waits up to [`WAITS_WAIT`] instead of [`PROMPT_WAIT`], and a give-up says
+/// which screen it was (`agreed.waits`).
 fn prompt_step(seen: Seen, typed: Option<Duration>, waited: Duration, agreed: &mut Agreed) -> Step {
+    if let Seen::Screen(ScreenCheck { waits: Some(w), .. }) = seen {
+        agreed.waits = Some(w);
+    }
     match (seen, typed) {
         (Seen::Gone, _) => Step::Drop,
         (Seen::Screen(_), Some(after)) if after < ENTER_AFTER => Step::Wait,
@@ -179,14 +209,19 @@ fn prompt_step(seen: Seen, typed: Option<Duration>, waited: Duration, agreed: &m
         }
         (Seen::Screen(c), None) => {
             if c.state == Some(AgentState::Idle) && c.ready {
-                agreed.ready += 1;
-                if agreed.ready >= LOOKS {
+                agreed.ready = agreed.ready.saturating_add(1);
+                if agreed.ready >= ready_looks(c.ready_after) {
                     return Step::Type;
                 }
                 return Step::Wait;
             }
             agreed.ready = 0;
-            if waited >= PROMPT_WAIT {
+            let limit = if agreed.waits.is_some() {
+                WAITS_WAIT
+            } else {
+                PROMPT_WAIT
+            };
+            if waited >= limit {
                 Step::GiveUp
             } else {
                 Step::Wait
@@ -196,6 +231,38 @@ fn prompt_step(seen: Seen, typed: Option<Duration>, waited: Duration, agreed: &m
         (Seen::Reported(_), Some(_)) => Step::Drop,
         (Seen::Reported(_), None) if waited >= PROMPT_WAIT => Step::GiveUp,
         (Seen::Reported(_), None) => Step::Wait,
+    }
+}
+
+/// t-6193: what to do on a look after a helper's first prompt got its Enter ([`after_enter`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterEnter {
+    Wait,
+    /// The box still holds exactly the text: Enter again.
+    Resend,
+    /// The box no longer holds it (sent), or something else is on screen, or it was sent again enough: nothing more.
+    Done,
+}
+
+/// t-6193: after a helper's first prompt got its Enter (`since` then, `resent` times again), a box that still holds exactly the text with
+/// an idle screen ([`ScreenCheck::shows`], a paste placeholder the program did not submit) gets Enter again when two looks at least
+/// [`HELD_APART`] apart, the later one at least [`RESEND_AFTER`] after the Enter, both show it, at most [`MAX_RESENDS`] times. A look that
+/// no longer shows it (the text was sent, or a slow render showed an empty box), a screen that is not idle (working, a dialog) or a helper
+/// that ended ends it at once, for good: no key is ever sent after that. Pure, as [`prompt_step`].
+fn after_enter(seen: Seen, since: Duration, resent: u8, agreed: &mut Agreed) -> AfterEnter {
+    let Seen::Screen(c) = seen else {
+        return AfterEnter::Done;
+    };
+    let idle = c.state == Some(AgentState::Idle) || (c.state.is_none() && c.scrolled);
+    if !(idle && c.shows) || resent >= MAX_RESENDS {
+        return AfterEnter::Done;
+    }
+    let first = *agreed.held.get_or_insert(since);
+    if since >= RESEND_AFTER && since.saturating_sub(first) >= HELD_APART {
+        agreed.held = None;
+        AfterEnter::Resend
+    } else {
+        AfterEnter::Wait
     }
 }
 
@@ -219,6 +286,9 @@ pub enum StartupRefusal {
     /// ADR-0147 (review F2): the box reads one line only and the text is longer than that line has room for now: nothing was typed (it
     /// would wrap and never be seen whole, so it would stay in the box unsent). Only [`deliver_by_rule`] with `one_line` says so.
     Narrow,
+    /// t-6193: nothing was typed because a screen waits for the person (a first-run screen, the tool's own update offer: the kind's
+    /// `[waits]`); it may be sent again once they have answered it.
+    Waits(WaitScreen),
 }
 
 impl StartupRefusal {
@@ -226,16 +296,18 @@ impl StartupRefusal {
     pub fn error(self, agent: &AgentId) -> Error {
         match self {
             Self::Gone => Error::new(ErrorCode::AgentNotFound).with("agent_id", agent.as_str()),
-            Self::NotReady | Self::Typed | Self::Narrow => Error::new(ErrorCode::AgentBlocked)
-                .with("agent_id", agent.as_str())
-                .with(
-                    "reason",
-                    if self == Self::Typed {
-                        "typed"
-                    } else {
-                        "not_ready"
-                    },
-                ),
+            Self::NotReady | Self::Typed | Self::Narrow | Self::Waits(_) => {
+                Error::new(ErrorCode::AgentBlocked)
+                    .with("agent_id", agent.as_str())
+                    .with(
+                        "reason",
+                        match self {
+                            Self::Typed => "typed",
+                            Self::Waits(w) => w.reason(),
+                            _ => "not_ready",
+                        },
+                    )
+            }
         }
     }
 }
@@ -315,7 +387,13 @@ pub fn deliver_by_rule_seen(
                 Step::Type => break,
                 Step::Wait if agreed.ready > 0 => std::thread::sleep(LOOK_EVERY),
                 Step::Drop => return Err(StartupRefusal::Gone),
-                Step::Wait | Step::GiveUp | Step::Enter => return Err(StartupRefusal::NotReady),
+                // t-6193: a screen that waits for the person is said as such, never as "still starting".
+                Step::Wait | Step::GiveUp | Step::Enter => {
+                    return Err(match last.get().and_then(|c| c.waits) {
+                        Some(w) => StartupRefusal::Waits(w),
+                        None => StartupRefusal::NotReady,
+                    })
+                }
             }
         }
         // As a helper's first prompt is typed, a line break becomes a space below: the width is the text's characters.
@@ -1555,6 +1633,7 @@ impl Spawner {
                 typed: None,
                 written: None,
                 agreed: Agreed::default(),
+                entered: None,
             });
         }
         Ok(id.as_str().to_string())
@@ -1736,7 +1815,7 @@ impl Spawner {
         self.remote_tick();
         let mut type_now: Vec<(AgentId, String, Option<Arc<AtomicBool>>)> = Vec::new();
         let mut enter_now: Vec<AgentId> = Vec::new();
-        let mut gave_up: Vec<(AgentId, String, AgentId)> = Vec::new();
+        let mut gave_up: Vec<(AgentId, String, AgentId, &'static str)> = Vec::new();
         {
             let mut st = self.st();
             if st.prompts.is_empty() {
@@ -1754,6 +1833,18 @@ impl Spawner {
                     },
                     Some(v) => Seen::Reported(v.state),
                 };
+                // t-6193: Enter was sent; a box that still holds the text gets it again, bounded (`after_enter`).
+                if let Some((at, resent)) = p.entered {
+                    return match after_enter(seen, at.elapsed(), resent, &mut p.agreed) {
+                        AfterEnter::Wait => true,
+                        AfterEnter::Resend => {
+                            enter_now.push(p.agent.clone());
+                            p.entered = Some((Instant::now(), resent.saturating_add(1)));
+                            true
+                        }
+                        AfterEnter::Done => false,
+                    };
+                }
                 let step = match prompt_step(
                     seen,
                     p.typed.map(|t| t.elapsed()),
@@ -1779,12 +1870,19 @@ impl Spawner {
                     Step::Wait => true,
                     Step::Drop => false,
                     Step::GiveUp => {
-                        gave_up.push((p.parent.clone(), p.kind.clone(), p.agent.clone()));
+                        gave_up.push((
+                            p.parent.clone(),
+                            p.kind.clone(),
+                            p.agent.clone(),
+                            p.agreed.waits.map_or("", WaitScreen::reason),
+                        ));
                         false
                     }
                     Step::Enter => {
                         enter_now.push(p.agent.clone());
-                        false
+                        p.entered = Some((Instant::now(), 0));
+                        p.agreed.held = None;
+                        true
                     }
                     Step::Type => {
                         // A terminal gets Enter on a later tick, after another look; a chat agent takes the whole request at once.
@@ -1869,14 +1967,15 @@ impl Spawner {
             }
         }
         // Not typed (or typed but not sent): the user finds it on the helper's screen; the log says why.
-        for (parent, kind, helper) in gave_up {
+        // t-6193: `detail` names a screen that waited for the person (`first_run`, `update`), as `agent.blocked`'s `reason` does.
+        for (parent, kind, helper, waits) in gave_up {
             if let Some(ev) = &self.events {
                 ev.agent_start_refused(
                     &parent,
                     cut(&kind, MAX_FIELD),
                     helper.as_str(),
                     ErrorCode::AgentBlocked.as_str(),
-                    "",
+                    waits,
                 );
             }
         }
@@ -2395,6 +2494,7 @@ mod tests {
             typed: None,
             written: None,
             agreed: Agreed::default(),
+            entered: None,
         });
         let mut typed = false;
         let end = Instant::now() + Duration::from_secs(20);
@@ -2543,6 +2643,143 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-6193: real Codex 0.176 and agy 1.5.29 screens (`manifests/agents/fixtures/`), printed by a program in a 120x40 terminal with the
+    /// shipped manifests: Codex's update menu and agy's color scheme picker are screens that wait for the person (no box is ready), agy's
+    /// one-time notice over its empty box is not, and Codex's paste placeholder, alone or after the text's first characters, holds the
+    /// typed text.
+    #[test]
+    fn the_screen_check_says_which_screen_waits_and_takes_a_counted_placeholder() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let on_path = |p: &str| {
+            std::env::var_os("PATH").is_some_and(|path| {
+                std::env::split_paths(&path)
+                    .any(|d| d.join(p).is_file() || d.join(format!("{p}.exe")).is_file())
+            })
+        };
+        if !on_path("sh") || !on_path("git") || !on_path("cat") {
+            crate::log_line!("skipped: no `sh`, `git` or `cat` on PATH");
+            return;
+        }
+        use crate::supervisor::{NodeLimits, RestartPolicy, StartRequest, SupervisorConfig};
+        let agents =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents");
+        let dir = std::env::temp_dir().join(format!("agora-spawn-waits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["commit", "-q", "--allow-empty", "-m", "init"][..],
+        ] {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .status()
+                .is_ok_and(|s| s.success());
+            assert!(ok, "git {args:?}");
+        }
+        let text =
+            std::fs::read_to_string(agents.join("fixtures/codex/typed_pasted.text")).unwrap();
+        // (kind, frame, state, waits, ready, shows)
+        let blocked = Some(AgentState::Blocked);
+        let idle = Some(AgentState::Idle);
+        for (n, (kind, frame, state, waits, ready, shows)) in [
+            (
+                "codex",
+                "update_menu_0176",
+                blocked,
+                Some(WaitScreen::Update),
+                false,
+                false,
+            ),
+            ("codex", "idle_0176", idle, None, true, false),
+            ("codex", "typed_pasted", idle, None, false, true),
+            ("codex", "typed_pasted_prefix", idle, None, false, true),
+            ("antigravity", "idle_banner_1529", idle, None, true, false),
+            (
+                "antigravity",
+                "first_run_color",
+                blocked,
+                Some(WaitScreen::FirstRun),
+                false,
+                false,
+            ),
+            ("antigravity", "idle_1529", idle, None, true, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut sup = Supervisor::new(SupervisorConfig {
+                node: agora_core::NodeId::new("n"),
+                restart: RestartPolicy::default(),
+                terminal: crate::terminal::TerminalOptions {
+                    size: agora_vt::Size {
+                        cols: 120,
+                        rows: 40,
+                    },
+                    ..Default::default()
+                },
+                limits: NodeLimits::default(),
+            });
+            let shipped = std::fs::read_to_string(agents.join(format!("{kind}.toml"))).unwrap();
+            let mut manifest = agora_adapters::Manifest::parse(&shipped).unwrap();
+            let path = agents.join(format!("fixtures/{kind}/{frame}.screen"));
+            manifest.process.launch = vec![
+                "sh".into(),
+                "-c".into(),
+                "stty -echo; cat \"$0\"; exec sleep 600".into(),
+                path.to_string_lossy().into_owned(),
+            ];
+            sup.register(manifest);
+            let id = sup
+                .start(
+                    &StartRequest {
+                        kind: kind.into(),
+                        checkout: repo.clone(),
+                        worktree_root: dir.join("worktrees"),
+                        name: format!("waits-{n}"),
+                        base: None,
+                    },
+                    Instant::now(),
+                )
+                .unwrap();
+            let end = Instant::now() + Duration::from_secs(10);
+            let check = loop {
+                let check = sup.screen_check(&id, &text);
+                if check.as_ref().is_some_and(|c| c.state == state) || Instant::now() >= end {
+                    break check;
+                }
+                std::thread::sleep(LOOK_EVERY);
+            };
+            let other = sup.screen_check(&id, &format!("{text} x"));
+            let _ = sup.stop(&id);
+            let check = check.expect("a terminal agent");
+            assert_eq!(
+                (check.state, check.waits, check.ready, check.shows),
+                (state, waits, ready, shows),
+                "{kind} {frame}"
+            );
+            let after = if kind == "codex" { 1500 } else { 0 };
+            assert_eq!(
+                check.ready_after,
+                Duration::from_millis(after),
+                "{kind} {frame}"
+            );
+            assert!(
+                !other.is_some_and(|c| c.shows),
+                "{kind} {frame}: another text"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn output_is_cut_from_the_top_at_a_line() {
         let lines: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
@@ -2561,6 +2798,8 @@ mod tests {
                 ready: false,
                 shows,
                 scrolled,
+                waits: None,
+                ready_after: Duration::ZERO,
             })
         };
         let late = Some(ENTER_AFTER.max(TYPE_SETTLE));
@@ -2590,6 +2829,121 @@ mod tests {
         }
     }
 
+    /// t-6193: Codex 0.176 covers its just-shown box with its update menu about 0.3 s later (`update_menu_0176.screen`), and a key typed
+    /// there could choose "Update now". With `[waits] ready_after_ms = 1500` the box must show for 16 looks in a row: the menu seen after
+    /// three looks stops it, and nothing is typed while the menu waits. The prompt then waits up to [`WAITS_WAIT`] for the person, not
+    /// only [`PROMPT_WAIT`], is typed once the box shows long enough again, and a give-up says which screen waited.
+    #[test]
+    fn a_menu_over_a_just_shown_box_gets_no_key_and_the_prompt_waits_for_the_person() {
+        let screen = |state, ready, waits| {
+            Seen::Screen(ScreenCheck {
+                state,
+                ready,
+                shows: false,
+                scrolled: false,
+                waits,
+                ready_after: Duration::from_millis(1500),
+            })
+        };
+        let box_ = screen(Some(AgentState::Idle), true, None);
+        let menu = screen(Some(AgentState::Blocked), false, Some(WaitScreen::Update));
+        assert_eq!(ready_looks(Duration::from_millis(1500)), 16);
+        assert_eq!(ready_looks(Duration::ZERO), LOOKS);
+        assert_eq!(ready_looks(Duration::from_millis(10_000)), 101);
+        let mut a = Agreed::default();
+        for _ in 0..3 {
+            assert_eq!(prompt_step(box_, None, Duration::ZERO, &mut a), Step::Wait);
+        }
+        for waited in [Duration::ZERO, PROMPT_WAIT, WAITS_WAIT - LOOK_EVERY] {
+            assert_eq!(
+                prompt_step(menu, None, waited, &mut a),
+                Step::Wait,
+                "{waited:?}"
+            );
+        }
+        assert_eq!(a.waits, Some(WaitScreen::Update));
+        // Answered: the box shows again, and only 16 looks in a row type the prompt.
+        for _ in 0..15 {
+            assert_eq!(prompt_step(box_, None, PROMPT_WAIT, &mut a), Step::Wait);
+        }
+        assert_eq!(prompt_step(box_, None, PROMPT_WAIT, &mut a), Step::Type);
+        // Never answered: given up at last, saying which screen waited; a screen that never waited gives up at PROMPT_WAIT, as before.
+        let mut a = Agreed::default();
+        assert_eq!(prompt_step(menu, None, WAITS_WAIT, &mut a), Step::GiveUp);
+        assert_eq!(a.waits.map(WaitScreen::reason), Some("update"));
+        let mut a = Agreed::default();
+        assert_eq!(
+            prompt_step(
+                screen(Some(AgentState::Blocked), false, None),
+                None,
+                PROMPT_WAIT,
+                &mut a
+            ),
+            Step::GiveUp
+        );
+        assert_eq!(a.waits, None);
+        assert_eq!(
+            StartupRefusal::Waits(WaitScreen::FirstRun)
+                .error(&AgentId::new("agent-2"))
+                .params
+                .get("reason"),
+            Some(&agora_protocol::ParamValue::Str("first_run".into()))
+        );
+    }
+
+    /// t-6193: after its Enter, a box that still holds exactly the text (Codex's `[Pasted Content N chars]` left unsubmitted) gets Enter
+    /// again when two looks at least half a second apart, the later one a second or more after the Enter, both show it; at most twice. A
+    /// box seen empty once (sent, or a slow render), a screen that is not idle, or a helper that ended gets nothing more.
+    #[test]
+    fn an_unsubmitted_box_gets_enter_again_a_bounded_number_of_times() {
+        let screen = |state, shows| {
+            Seen::Screen(ScreenCheck {
+                state,
+                ready: false,
+                shows,
+                scrolled: false,
+                waits: None,
+                ready_after: Duration::ZERO,
+            })
+        };
+        let held = screen(Some(AgentState::Idle), true);
+        let empty = screen(Some(AgentState::Idle), false);
+        let ms = Duration::from_millis;
+        let mut a = Agreed::default();
+        assert_eq!(after_enter(held, ms(100), 0, &mut a), AfterEnter::Wait);
+        assert_eq!(after_enter(held, ms(500), 0, &mut a), AfterEnter::Wait);
+        assert_eq!(
+            after_enter(held, RESEND_AFTER, 0, &mut a),
+            AfterEnter::Resend
+        );
+        // The next watch starts again from its own Enter: held first at 1.2 s, then only 0.3 s later, then 0.5 s later.
+        assert_eq!(after_enter(held, ms(1200), 1, &mut a), AfterEnter::Wait);
+        assert_eq!(after_enter(held, ms(1500), 1, &mut a), AfterEnter::Wait);
+        assert_eq!(after_enter(held, ms(1700), 1, &mut a), AfterEnter::Resend);
+        assert_eq!(
+            after_enter(held, ms(5000), MAX_RESENDS, &mut a),
+            AfterEnter::Done
+        );
+        // A slow render: the text on one look, an empty box on the next. That ends it: no second Enter, whatever shows later.
+        let mut a = Agreed::default();
+        assert_eq!(after_enter(held, ms(200), 0, &mut a), AfterEnter::Wait);
+        assert_eq!(after_enter(empty, ms(300), 0, &mut a), AfterEnter::Done);
+        for seen in [
+            screen(Some(AgentState::Idle), false),
+            screen(Some(AgentState::Working), true),
+            screen(Some(AgentState::Blocked), true),
+            screen(None, true),
+            Seen::Gone,
+        ] {
+            let mut a = Agreed::default();
+            assert_eq!(
+                after_enter(seen, RESEND_AFTER, 0, &mut a),
+                AfterEnter::Done,
+                "{seen:?}"
+            );
+        }
+    }
+
     #[test]
     fn the_first_prompt_waits_for_an_empty_box_and_never_answers_a_dialog_or_a_menu() {
         let s = Duration::from_secs;
@@ -2599,6 +2953,8 @@ mod tests {
                 ready,
                 shows,
                 scrolled: false,
+                waits: None,
+                ready_after: Duration::ZERO,
             })
         };
         let idle = Some(AgentState::Idle);

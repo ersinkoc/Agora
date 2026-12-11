@@ -2,11 +2,28 @@ kind = "codex"
 display_name = "Codex"
 # ADR-0123: who serves its models.
 provider = "openai"
-version = "2026.12.11.1"
+version = "2026.12.11.2"
 min_engine = 28
 # ADR-0057: before Enter, the last `› ` row (the input box) must hold the typed prompt (and only it), above the shortcuts footer and
 # with no dialog. A prompt long enough to wrap does not match, so it is left for the user rather than sent half-checked.
 input_box = '^─{20,}\n›[^\S\n]+([^\n]*?(?:\n {2}\S[^\n]*)*)[^\S\n]*\n─{20,}$|^›[^\S\n]+(?P<agora_plain>[^\n]*?)[^\S\n]*$'
+
+# t-6193: Codex 0.176 folds a text of more than 1000 characters typed at once into `[Pasted Content N chars]`, N its characters (1001
+# folds, 1000 does not; `typed_pasted.screen`), and now and then shows the first few characters before it (`typed_pasted_prefix.screen`:
+# 32 + 1113 = 1145). One Enter on it submits the whole text. Checked on codex-cli 0.176.0: a mixed text is counted in characters (1145,
+# not its 1150 bytes), and one of only non-ASCII characters is not folded at all.
+[paste_fold]
+over = 1000
+placeholder = '\[Pasted Content (?P<chars>[0-9]+) chars\]'
+
+# t-6193: the update offer and the first-start sign-in wait for the person, who is told so. When Codex 0.176 already knows of a newer
+# version it covers its just-shown box with the update menu about 0.3 s later (`update_menu_0176.screen`), so the empty box must keep
+# showing for 1.5 s before a prompt is typed into it: a key typed into that menu could choose "Update now", which runs
+# `npm install -g @openai/codex` and changes the machine's Codex.
+[waits]
+update = ["update_prompt"]
+first_run = ["sign_in_prompt"]
+ready_after_ms = 1500
 
 [process]
 names = ["codex"]
@@ -237,7 +254,9 @@ region = "bottom_non_empty_lines(12)"
 all = [{ contains = "review before" }, { contains = "esc back" }]
 
 # Codex's own update offer at start (codex-cli 0.172.0, "Update available · 0.172.0 → 0.174.0", `› 1. Update now`) waits for the
-# person; its `›` row would read as the idle prompt (K23, fixtures/codex/update_menu.screen).
+# person; its `›` row would read as the idle prompt (K23, fixtures/codex/update_menu.screen). The same on 0.176.0, where it replaces the
+# screen just after the box showed (`update_menu_0176.screen`); its earlier notice above the box (`idle_update_notice_0176.screen`) does
+# not wait for anyone.
 [[rules]]
 id = "update_prompt"
 state = "blocked"

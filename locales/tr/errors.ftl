@@ -95,6 +95,8 @@ agent-account_unavailable = { $kind }, bu makinede onun için seçilen hesapla b
 agent-blocked = { $reason ->
         [not_ready] { $agent_id } ajanı hâlâ başlıyor ve giriş kutusu henüz görünmüyor, bu yüzden mesaj gönderilmedi. Biraz sonra yeniden deneyin.
         [typed] Mesaj { $agent_id } ajanına yazıldı ama giriş kutusunda doğrulanamadı, bu yüzden gönderilmedi. Hâlâ orada: oradan tamamlayın.
+        [first_run] { $agent_id } ajanı ilk açılış ekranında sizi bekliyor, bu yüzden mesaj gönderilmedi. O ekranı ajanın terminalinde yanıtlayın, sonra yeniden gönderin.
+        [update] { $agent_id } ajanı güncelleme ekranında sizi bekliyor, bu yüzden mesaj gönderilmedi. Güncelleyip güncellemeyeceğinizi orada seçin, sonra yeniden gönderin.
        *[other] { $agent_id } ajanı girdi bekliyor, bu yüzden mesaj gönderilmedi.
     }
 agent-mode_unsupported = { $kind }, { $mode } modunu desteklemiyor.

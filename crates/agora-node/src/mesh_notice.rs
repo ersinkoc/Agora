@@ -177,7 +177,8 @@ pub enum Skip {
 impl Skip {
     fn from_refusal(refusal: StartupRefusal, seen: Option<ScreenCheck>) -> Self {
         match refusal {
-            StartupRefusal::NotReady => Self::NotReady(seen),
+            // t-6193: a screen that waits for the person is not ready for a notice either; the look says what it showed.
+            StartupRefusal::NotReady | StartupRefusal::Waits(_) => Self::NotReady(seen),
             StartupRefusal::Typed => Self::Typed(seen),
             StartupRefusal::Gone => Self::Gone,
             StartupRefusal::Narrow => Self::Narrow,
@@ -1536,6 +1537,8 @@ mod tests {
                 ready,
                 shows,
                 scrolled: false,
+                waits: None,
+                ready_after: Duration::ZERO,
             })
         };
         let cases = [
@@ -1601,6 +1604,8 @@ mod tests {
                             ready: false,
                             shows: false,
                             scrolled: false,
+                            waits: None,
+                            ready_after: Duration::ZERO,
                         })));
                         audit(path, 1_796_000_000_000 + i, &agent, 1, outcome);
                     }

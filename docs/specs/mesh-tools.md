@@ -589,7 +589,12 @@ the node answers them itself (`agora-node::spawn`), not the broker. The caller i
   into the box, or text that does not show within a second leave it for the user. A kind without these rules never gets its first
   prompt typed, and a prompt long enough to wrap where the kind's `input_box` reads one row is left for the user too. When it is not
   typed within 120 seconds, or not sent, that is recorded as an `AgentStartRefused` with `code = agent.blocked` (its `folder` holds
-  the helper's id). A chat agent gets it as its first request once it reports idle. Every helper's first prompt, granted starts
+  the helper's id). t-6193: a kind's `[waits]` (see `agent-manifest.md`) can ask for the empty box to keep showing longer before the
+  prompt is typed (Codex: 1.5 s, as its update menu may cover a just-shown box). Once a screen it names was seen (a first-run screen, the
+  tool's own update offer), the prompt waits up to 10 minutes for the person to answer it instead of 120 seconds, and a give-up's `detail`
+  says `first_run` or `update`. After Enter, a box that still holds exactly the prompt (a paste placeholder the program left unsubmitted)
+  gets Enter again when two looks at least half a second apart, the later one a second or more after the Enter, both show it, at most
+  twice; once a look shows the box without it, or the agent working or blocked, no further Enter is sent. A chat agent gets it as its first request once it reports idle. Every helper's first prompt, granted starts
   included, is recorded as a `MessagePosted` from the parent to the helper (the text, or `sha256:<hex>` above 4 KiB). Later messages
   from the parent are ordinary mesh messages (information, not authority).
 - **Stopping.** `AgentStop { stop_helpers: true }` stops the agent's running helpers and theirs too. A parent that exits on its own leaves

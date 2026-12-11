@@ -26,7 +26,9 @@ use serde::Deserialize;
 /// 28: `[transcript] format = "codex.rollout.v1"`, Codex's rollout files (ADR-0168 step 4, t-5520).
 /// 29: `[transcript] format = "wrongstack.jsonl.v1"`, WrongStack's session files (ADR-0168 step 4, t-5520).
 /// 30: `[reply] person_result_type`, a person's-role message holding tool output never starts a turn (ADR-0150, t-5520 S4b).
-pub const ENGINE_VERSION: u32 = 30;
+/// 31: `[waits]`, the screens that wait for the person before the input box can be used, and a `[paste_fold]` placeholder's `chars`
+/// count (t-6193).
+pub const ENGINE_VERSION: u32 = 31;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -756,6 +758,9 @@ pub struct Manifest {
     /// top rule (Claude Code: `─── ↑ 4 more ───`, the `❯` row gone). Older engines ignore it, and such a text is then never confirmed
     /// in the box. See [`Manifest::scrolled_box_holds`].
     pub box_scroll: Option<BoxScroll>,
+    /// t-6193: the screens that wait for the person before the input box can be used (first-run screens, the tool's own update offer),
+    /// and how long the empty box must keep showing before a prompt is typed. Older engines ignore it. See [`Waits`].
+    pub waits: Option<Waits>,
     /// ADR-0059: `[[launch.option]]`s, in the order the start window lists them.
     #[serde(default)]
     pub launch: Launch,
@@ -807,12 +812,53 @@ pub const TRANSCRIPT_FORMATS: &[(&str, u32)] = &[
     ("wrongstack.jsonl.v1", 29),
 ];
 
+/// t-6193: the `[paste_fold] placeholder` group that says how many characters the placeholder stands for (Codex:
+/// `[Pasted Content 1145 chars]`).
+pub const FOLD_COUNT: &str = "chars";
+
+/// t-6193: the longest `[waits] ready_after_ms` a manifest may set.
+pub const MAX_READY_AFTER_MS: u32 = 10_000;
+
+/// t-6193 `[waits]`: `[[rules]]` (by id, each a `blocked` rule) that match a screen waiting for the person before the agent's input box can
+/// be used: `first_run` for its first-run screens (a sign-in, a color scheme picker, terms), `update` for its own
+/// update offer. The node types no prompt while one shows, and says which screen waits ("waits for you on its first-run screen"), never
+/// "still starting". `ready_after_ms` is how long the empty box must keep showing before a prompt is typed into it, for a kind that may
+/// cover the box with such a screen just after showing it (Codex 0.176's update menu, about 0.3 s after its box).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Waits {
+    #[serde(default)]
+    pub first_run: Vec<String>,
+    #[serde(default)]
+    pub update: Vec<String>,
+    #[serde(default)]
+    pub ready_after_ms: u32,
+}
+
+/// t-6193: which kind of screen waits for the person ([`Waits`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitScreen {
+    FirstRun,
+    Update,
+}
+
+impl WaitScreen {
+    /// The `reason` an `agent.blocked` carries for it.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::FirstRun => "first_run",
+            Self::Update => "update",
+        }
+    }
+}
+
 /// The largest `[paste_fold] over` a manifest may set.
 pub const MAX_PASTE_FOLD_OVER: usize = 1_000_000;
 
 /// t-3219 `[paste_fold]`: a text longer than `over` UTF-16 code units (a JavaScript string's `length`), typed into the input box at once,
 /// shows there as one placeholder instead of the text. `placeholder` is a regex the whole of the box's text (as `input_box` captures it,
-/// trimmed) matches when it holds one such placeholder and nothing else.
+/// trimmed) matches when it holds one such placeholder and nothing else. A placeholder with a [`FOLD_COUNT`] group must count exactly the
+/// text's characters, and may follow the text's first characters (t-6193, see [`Manifest::box_holds`]).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PasteFold {
@@ -1137,6 +1183,11 @@ fn whole(pattern: &str) -> String {
     format!(r"\A(?:{pattern})\z")
 }
 
+/// t-6193: a `[paste_fold]` placeholder after some text of the box (captured first), ending the box.
+fn after_text(pattern: &str) -> String {
+    format!(r"\A(?s:(.+?))(?:{pattern})\z")
+}
+
 fn invalid(field: impl Into<String>) -> ManifestError {
     ManifestError::Invalid {
         field: field.into(),
@@ -1226,6 +1277,9 @@ impl Manifest {
     /// ADR-0057: whether the input box, as `input_box` captured it (`got`), holds `text` that the node typed into it at once: exactly that
     /// text, whitespace ignored (a wrapped line still counts), or (t-3219) for a text longer than the kind's `[paste_fold] over`, the
     /// kind's one placeholder for it and nothing else. A shorter text never stands behind a placeholder, so one there is someone else's.
+    /// t-6193: a placeholder that counts the characters it stands for (a [`FOLD_COUNT`] group, Codex's `[Pasted Content 1145 chars]`)
+    /// holds the text only when it counts all of them. It may also follow the text's first characters, which reached the box before the
+    /// program took the rest for a paste (`This is a fi[Pasted Content 1133 chars]`): then those characters and the count make the text.
     pub fn box_holds(&self, got: &str, text: &str) -> bool {
         let squash = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
         let needle = squash(text);
@@ -1235,11 +1289,49 @@ impl Manifest {
         if squash(got) == needle {
             return true;
         }
-        self.paste_fold.as_ref().is_some_and(|fold| {
-            text.encode_utf16().count() > fold.over
-                && crate::rules::compile(&whole(&fold.placeholder))
-                    .is_ok_and(|r| r.is_match(got.trim()))
+        let Some(fold) = &self.paste_fold else {
+            return false;
+        };
+        if text.encode_utf16().count() <= fold.over {
+            return false;
+        }
+        let got = got.trim();
+        let Ok(alone) = crate::rules::compile(&whole(&fold.placeholder)) else {
+            return false;
+        };
+        if !alone.capture_names().any(|n| n == Some(FOLD_COUNT)) {
+            return alone.is_match(got);
+        }
+        let total = text.chars().count();
+        let count = |caps: &regex::Captures<'_>| {
+            caps.name(FOLD_COUNT)
+                .and_then(|m| m.as_str().parse::<usize>().ok())
+        };
+        if let Some(caps) = alone.captures(got) {
+            return count(&caps) == Some(total);
+        }
+        let Ok(after) = crate::rules::compile(&after_text(&fold.placeholder)) else {
+            return false;
+        };
+        // The node types a line break as a space: the box shows the text's start as it was typed.
+        let typed = text.replace(['\n', '\t'], " ");
+        after.captures(got).is_some_and(|caps| {
+            let shown = caps.get(1).map_or("", |m| m.as_str());
+            typed.starts_with(shown)
+                && count(&caps).is_some_and(|n| shown.chars().count().checked_add(n) == Some(total))
         })
+    }
+
+    /// t-6193: which screen waits for the person when the rule `rule_id` decided the state (`[waits]`), if any.
+    pub fn waits_for(&self, rule_id: &str) -> Option<WaitScreen> {
+        let waits = self.waits.as_ref()?;
+        if waits.first_run.iter().any(|id| id == rule_id) {
+            Some(WaitScreen::FirstRun)
+        } else if waits.update.iter().any(|id| id == rule_id) {
+            Some(WaitScreen::Update)
+        } else {
+            None
+        }
     }
 
     /// t-3275: the bottom-most scrolled box (`[box_scroll]`) in `screen`, the startup check's deep read of the live bottom: the byte offset
@@ -1892,9 +1984,24 @@ impl Manifest {
             // It reads the box `input_box` finds, and a placeholder that matches empty text would stand for an empty box.
             let ok = self.input_box.is_some()
                 && (1..=MAX_PASTE_FOLD_OVER).contains(&fold.over)
-                && crate::rules::compile(&whole(&fold.placeholder)).is_ok_and(|r| !r.is_match(""));
+                && crate::rules::compile(&whole(&fold.placeholder)).is_ok_and(|r| !r.is_match(""))
+                && crate::rules::compile(&after_text(&fold.placeholder)).is_ok();
             if !ok {
                 return Err(invalid("paste_fold"));
+            }
+        }
+        if let Some(waits) = &self.waits {
+            // Each names a `blocked` rule of `[[rules]]`, in one list only: a screen the person must answer, never an idle box.
+            let blocked = |id: &String| {
+                self.rules
+                    .iter()
+                    .any(|r| r.id == *id && r.state == RuleState::Blocked)
+            };
+            let ok = waits.first_run.iter().chain(&waits.update).all(blocked)
+                && !waits.first_run.iter().any(|id| waits.update.contains(id))
+                && waits.ready_after_ms <= MAX_READY_AFTER_MS;
+            if !ok {
+                return Err(invalid("waits"));
             }
         }
         if let Some(scroll) = &self.box_scroll {
@@ -1925,7 +2032,8 @@ impl Manifest {
         // G005: every regex the node compiles for this manifest, together.
         let regexes = self.anchor.len()
             + usize::from(self.input_box.is_some())
-            + usize::from(self.paste_fold.is_some())
+            // t-6193: the placeholder alone, and after some text.
+            + 2 * usize::from(self.paste_fold.is_some())
             + usize::from(self.box_scroll.is_some())
             + [&self.rules, &self.ready, &self.typed]
                 .iter()
@@ -4766,6 +4874,73 @@ mod paste_fold_tests {
             assert_eq!(parse(&bad).unwrap_err(), invalid("paste_fold"), "{bad}");
         }
         assert!(parse(&format!("{BOX}{FOLD}extra = 1\n")).is_err());
+    }
+
+    /// t-6193: a placeholder that counts its characters (Codex 0.176: `[Pasted Content 1145 chars]`, counted in characters, captured in
+    /// `fixtures/codex/typed_pasted*.screen`) holds the text only with its exact count, alone or after the text's own first characters.
+    #[test]
+    fn a_counted_placeholder_holds_the_text_only_with_its_exact_count() {
+        let fold = "[paste_fold]\nover = 1000\nplaceholder = '\\[Pasted Content (?P<chars>[0-9]+) chars\\]'\n";
+        let m = parse(&format!("{BOX}{fold}")).unwrap();
+        let text = format!("This is a long text. {}", "x".repeat(1124));
+        assert_eq!(text.chars().count(), 1145);
+        assert!(m.box_holds("[Pasted Content 1145 chars]", &text));
+        assert!(m.box_holds("This is a lo[Pasted Content 1133 chars]", &text));
+        assert!(m.box_holds("T[Pasted Content 1144 chars]", &text));
+        for got in [
+            // Another count: someone else's paste, or a part of this text lost.
+            "[Pasted Content 1144 chars]",
+            "[Pasted Content 1146 chars]",
+            "This is a lo[Pasted Content 1132 chars]",
+            // Text that is not this text's start, or text after the placeholder.
+            "This is b lo[Pasted Content 1133 chars]",
+            "hi [Pasted Content 1142 chars]",
+            "[Pasted Content 1145 chars] more",
+            "[Pasted Content 99999999999999999999999 chars]",
+            "This is a lo[Pasted Content 18446744073709551615 chars]",
+        ] {
+            assert!(!m.box_holds(got, &text), "{got}");
+        }
+        // Counted in characters, not bytes or UTF-16 code units.
+        let mixed = format!("{}éé😀", "y".repeat(1142));
+        assert!(m.box_holds("[Pasted Content 1145 chars]", &mixed));
+        assert!(!m.box_holds("[Pasted Content 1150 chars]", &mixed));
+        // A text the kind does not fold never stands behind one.
+        let short = "z".repeat(1000);
+        assert!(!m.box_holds("[Pasted Content 1000 chars]", &short));
+        assert!(!m.box_holds("zz[Pasted Content 998 chars]", &short));
+    }
+
+    /// t-6193: `[waits]` names `blocked` rules of `[[rules]]`, each in one list, and a bounded wait for the box.
+    #[test]
+    fn waits_name_blocked_rules_and_say_which_screen() {
+        let rules = "[[rules]]\nid = \"menu\"\nstate = \"blocked\"\npriority = 900\nregion = \"bottom_lines(3)\"\ncontains = \"Update\"\n\n\
+                     [[rules]]\nid = \"first\"\nstate = \"blocked\"\npriority = 900\nregion = \"bottom_lines(3)\"\ncontains = \"Welcome\"\n\n\
+                     [[rules]]\nid = \"box\"\nstate = \"idle\"\npriority = 100\nregion = \"bottom_lines(3)\"\ncontains = \">\"\n";
+        let with = |waits: &str| {
+            Manifest::parse(&format!(
+                "{BASE}{waits}[process]\nlaunch = [\"k\"]\n{rules}"
+            ))
+        };
+        let m =
+            with("[waits]\nfirst_run = [\"first\"]\nupdate = [\"menu\"]\nready_after_ms = 1500\n")
+                .unwrap();
+        assert_eq!(m.waits_for("first"), Some(WaitScreen::FirstRun));
+        assert_eq!(m.waits_for("menu"), Some(WaitScreen::Update));
+        assert_eq!(m.waits_for("box"), None);
+        assert_eq!(WaitScreen::FirstRun.reason(), "first_run");
+        assert_eq!(WaitScreen::Update.reason(), "update");
+        assert_eq!(m.waits.as_ref().unwrap().ready_after_ms, 1500);
+        assert_eq!(with("").unwrap().waits_for("first"), None);
+        for bad in [
+            "[waits]\nfirst_run = [\"box\"]\n",
+            "[waits]\nupdate = [\"nowhere\"]\n",
+            "[waits]\nfirst_run = [\"menu\"]\nupdate = [\"menu\"]\n",
+            "[waits]\nready_after_ms = 10001\n",
+        ] {
+            assert_eq!(with(bad).unwrap_err(), invalid("waits"), "{bad}");
+        }
+        assert!(with("[waits]\nlater = 1\n").is_err());
     }
 
     /// t-3275: the `↑ N more` count of a scrolled box is the screen's own text, so a huge one is refused, never added to the

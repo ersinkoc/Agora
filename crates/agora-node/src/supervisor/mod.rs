@@ -1158,6 +1158,11 @@ pub struct ScreenCheck {
     /// t-3275: `shows` holds for a box scrolled past its first rows (`[box_scroll]`), whose prompt row is gone, so the kind's state rules
     /// may read no state at all. Only then may Enter follow an unknown state; every other box still needs the idle state.
     pub scrolled: bool,
+    /// t-6193: the screen waiting for the person that decided the state (the kind's `[waits]`), if any: a first-run screen or the
+    /// tool's own update offer. Nothing is typed into it, and a prompt given up on says which.
+    pub waits: Option<agora_adapters::manifest::WaitScreen>,
+    /// t-6193: how long the empty box must keep showing before a prompt is typed into it (`[waits] ready_after_ms`); zero for most kinds.
+    pub ready_after: Duration,
 }
 
 /// An agent driven through an L3 adapter process instead of a terminal.
