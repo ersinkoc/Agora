@@ -12,7 +12,7 @@ import { EmptyState } from './EmptyState';
 import { TeamChatComposer } from './TeamChatComposer';
 import { fromLabel, When } from './TeamChat';
 import { useAgentRoles } from './useAgentRole';
-import { foldActivityPairs, groupPatchParts, matchesMailboxSearch, parseMailboxMessage, tokenizeInline, type BodyBlock, type GroupedAttachment, type InlineToken } from './chatMailboxParse';
+import { foldActivityPairs, groupPatchParts, matchesMailboxSearch, parseMailboxMessage, previewLine, tokenizeInline, type BodyBlock, type GroupedAttachment, type InlineToken } from './chatMailboxParse';
 
 export function msgKey(m: MessageModel): string {
   return m.person?.messageId ? `p:${m.person.messageId}` : `${m.atMs}:${m.from}:${m.to}`;
@@ -75,6 +75,7 @@ export function TeamChatMailbox({
   roomProjectId,
   machineTags = true,
   hideComposer = false,
+  titled = true,
   onOpenAgent,
   onOpenBoard,
   onOpenFiles,
@@ -90,6 +91,8 @@ export function TeamChatMailbox({
   roomProjectId?: string;
   machineTags?: boolean;
   hideComposer?: boolean;
+  /** t-6063: false where the screen's own top bar already names the folder (the phone): the list keeps the title as its name. */
+  titled?: boolean;
   onOpenAgent?: (id: string) => void;
   onOpenBoard?: (taskId: string) => void;
   onOpenFiles?: (path: string) => void;
@@ -229,13 +232,13 @@ export function TeamChatMailbox({
   }, [active, parsed]);
 
   return (
-    <div ref={rootRef} className={`chat-mailbox ${mobileReading ? 'chat-mailbox--reading' : ''}`} tabIndex={-1} onKeyDown={onKeyDown}>
+    <div ref={rootRef} className={`chat-mailbox ${mobileReading ? 'chat-mailbox--reading' : ''}${selectedKey !== undefined ? ' chat-mailbox--picked' : ''}`} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="chat-mailbox__list-pane">
         <header className="chat-mailbox__head">
-          <div className="chat-mailbox__title">
-            <h2>{title}</h2>
+          {(titled || facts) && <div className="chat-mailbox__title">
+            {titled && <h2>{title}</h2>}
             {facts && <span className="chat-mailbox__facts">{facts}</span>}
-          </div>
+          </div>}
           <div className="chat-mailbox__controls">
             <div className="chat-mailbox__search">
               <Icon name="search" className="size-3.5 text-muted" />
@@ -271,6 +274,7 @@ export function TeamChatMailbox({
             const selected = active?.key === key;
             const fromText = fromLabel(m);
             const att0 = p.attachments[0];
+            const more = previewLine(p);
             const durText = durationMs !== undefined ? (durationMs >= 60_000 ? `${Math.round(durationMs / 60_000)}m` : `${Math.max(1, Math.round(durationMs / 1000))}s`) : undefined;
             return (
               <button key={key} type="button" role="option" aria-selected={selected}
@@ -293,10 +297,9 @@ export function TeamChatMailbox({
                     {m.toMachine && machineTags && <><span aria-hidden="true">·</span><span className="chat-mailbox__machine">{visible(m.toMachine)}</span></>}
                     {durText && <Tag>{durText}</Tag>}
                   </div>
-                  <div className="chat-mailbox__subject" dir="auto">{p.subject}</div>
-                  <div className="chat-mailbox__preview" dir="auto">
-                    {att0 ? <Tag>{att0.name}</Tag> : <span>{p.preview || p.subject}</span>}
-                  </div>
+                  <div className={`chat-mailbox__subject${att0 || more ? '' : ' chat-mailbox__subject--whole'}`} dir="auto">{p.subject}</div>
+                  {att0 ? <div className="chat-mailbox__preview" dir="auto"><Tag>{att0.name}</Tag></div>
+                    : more ? <div className="chat-mailbox__preview" dir="auto"><span>{more}</span></div> : null}
                 </div>
               </button>
             );

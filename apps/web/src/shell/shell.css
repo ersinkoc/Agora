@@ -308,6 +308,8 @@
 .chat-mailbox__time { margin-left: auto; flex: none; white-space: nowrap; font-size: var(--text-11); color: var(--text-muted); }
 .chat-mailbox__subject { font-size: var(--text-13); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-mailbox__row.is-unread .chat-mailbox__subject { font-weight: 600; }
+/* A row with no preview line (its subject is all it says, t-6063) gives the subject that line. */
+.chat-mailbox__subject--whole { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .chat-mailbox__preview { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-12); color: var(--text-muted); min-width: 0; }
 .chat-mailbox__preview > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -344,6 +346,8 @@
   .chat-mailbox { grid-template-columns: minmax(0, 1fr); }
   .chat-mailbox:not(.chat-mailbox--reading) .chat-mailbox__reader-pane { display: none; }
   .chat-mailbox--reading .chat-mailbox__list-pane { display: none; }
+  /* Stacked, the list shows no message beside it: no row reads as the open one until one was (t-6063). */
+  .chat-mailbox:not(.chat-mailbox--picked) .chat-mailbox__row.is-selected { background: transparent; }
   .chat-mailbox__back { display: inline-flex; margin-right: auto; }
   .chat-mailbox__reader-who { flex: 1 0 100%; order: 3; }
 }

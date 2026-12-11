@@ -360,3 +360,10 @@ body {
 /* t-5395: the Agents list's Machine / Project / Agent / State tabs and Board's column tabs take a finger (--tap) both ways on the phone. */
 .phone .agent-list-head__tabs [role='tab'] { display: inline-flex; align-items: center; justify-content: center; min-height: var(--tap); min-width: var(--tap); padding-block: 0; }
 .phone .board-lane-tabs [role='tab'] { justify-content: center; min-width: var(--tap); }
+
+/* t-6063: Team chat as the window's mailbox. The folders scroll as a list; a folder's mailbox fills the screen and scrolls its own list
+   and message (shell.css stacks them below 860px). */
+.phone-chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.phone-chat--folders { padding-top: var(--space-2); }
+.phone-chat .chat-mailbox { height: auto; }
+.phone-chat .chat-mailbox__search { height: auto; min-height: var(--tap); }

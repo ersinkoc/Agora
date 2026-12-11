@@ -85,7 +85,11 @@ terminals get the key bar when the screen is a touch screen.
      **3D Office** and **Settings**; **Start** and **Preview** follow where the window offers them, and **Lock** is last. Search is not
      there a second time. Team chat, Changes, Usage and the 3D Office go **Back to More**.
 
-   The board, Team chat, Changes and Usage draw the same content as the side panel. A project's board shows one column at a time behind tabs that say each
+   **Team chat** is the window's mailbox (t-5993) as a stack (t-6063): `#/messages` lists its folders (All messages, To me, From me,
+   Needs a reply, Activity, each with its count), then its channels and rooms and its direct threads, none marked as open. Tapping one
+   opens `#/messages/<folder>`: its messages under the folder's name in the bar, with search and Mark all read, and **Back to Team
+   chat** (the phone's own back goes there too). A message opens over the list as the window's narrow mailbox does.
+   The board, Changes and Usage draw the same content as the side panel. A project's board shows one column at a time behind tabs that say each
    column's count (Backlog 2, Doing 1, …; t-4141): it opens on the first column that holds a task, a tab stays chosen while a filter
    empties it, and grouping by agent or machine keeps its lanes one under another. **Preview** (`#/preview`) lets an owner choose an app
    or enter a port. Each opens full-screen with Back. The other pages (machines, this device, activity) keep their own frame with Back. **Edit theme** (palette or This

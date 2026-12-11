@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MessageModel } from '../net/view';
-import { foldActivityPairs, groupPatchParts, matchesMailboxSearch, parseMailboxMessage } from './chatMailboxParse';
+import { foldActivityPairs, groupPatchParts, matchesMailboxSearch, parseMailboxMessage, previewLine } from './chatMailboxParse';
 
 const msg = (body: string, overrides: Partial<MessageModel> = {}): MessageModel => ({
   from: 'agent-216',
@@ -99,5 +99,16 @@ describe('chatMailboxParse', () => {
     const folded = foldActivityPairs([perfDone, perfStart]);
     expect(folded).toHaveLength(1);
     expect(folded[0]?.durationMs).toBe(50_000);
+  });
+
+  it('gives a row a preview line only when the message says more than its subject (t-6063)', () => {
+    const at = (body: string): MessageModel => ({ from: 'a', to: 'b', atMs: 1, crossMachine: false, body });
+    expect(previewLine(parseMailboxMessage(at('The login form is merged. Can you check it?')))).toBeUndefined();
+    expect(previewLine(parseMailboxMessage(at('Done.\nThe tests pass on **the build server**.')))).toBe('The tests pass on the build server.');
+    // A long first line cut at its first sentence keeps the rest for the preview.
+    const long = 'The login form is merged and deployed. Please check the focus ring on the new button in both themes before the release today.';
+    const p = parseMailboxMessage(at(long));
+    expect(p.subject).toBe('The login form is merged and deployed.');
+    expect(previewLine(p)).toBe('Please check the focus ring on the new button in both themes before the release today.');
   });
 });

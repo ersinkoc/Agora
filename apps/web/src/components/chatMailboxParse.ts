@@ -178,6 +178,13 @@ function parseBlocks(lines: string[]): BodyBlock[] {
   return blocks;
 }
 
+/** A list row's second line: what the message says beyond its subject, or none when the subject is all of it (t-6063, agent-224's
+ * review: a one-sentence message read twice). */
+export function previewLine(p: Pick<ParsedMailboxMessage, 'subject' | 'preview'>): string | undefined {
+  const more = p.preview.trim();
+  return more && more !== p.subject.trim() ? more : undefined;
+}
+
 export function parseMailboxMessage(m: MessageModel): ParsedMailboxMessage {
   const cached = CACHE.get(m);
   if (cached) return cached;
@@ -203,7 +210,9 @@ export function parseMailboxMessage(m: MessageModel): ParsedMailboxMessage {
     ? [...kept.slice(0, firstIdx), ...kept.slice(firstIdx + 1)]
     : kept;
   const blocks = parseBlocks(bodyLines);
-  const restPreview = nonEmpty.slice(1).join(' ').replace(/\*\*/g, '');
+  // A first line cut to its first sentence keeps the rest for the preview.
+  const cut = subject === firstClean ? '' : firstClean.slice(subject.endsWith('…') ? subject.length - 1 : subject.length).trim();
+  const restPreview = [cut, ...nonEmpty.slice(1)].filter(Boolean).join(' ').replace(/\*\*/g, '');
   const preview = restPreview.length > 120 ? `${restPreview.slice(0, 119)}…` : restPreview;
 
   const trimmed = bodyNoChan.trim();

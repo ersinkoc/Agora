@@ -2365,6 +2365,8 @@ phone-start = Start
 phone-machines = Machines
 phone-back = Back to the list
 phone-back-more = Back to More
+# t-6063: from a Team chat folder on a phone back to its folders.
+phone-back-chat = Back to Team chat
 phone-offline = offline
 phone-no-agents = No agents on this machine.
 phone-needs = Needs you · { $count }

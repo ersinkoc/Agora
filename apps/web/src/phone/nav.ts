@@ -9,12 +9,15 @@ export const PHONE_QUERY = '(max-width: 699px), (max-height: 500px) and (pointer
 
 // The phone's screens: the list (what needs you, then the machines and their agents) and one agent. Anything else in the address is
 // a page the window already has (machines, this device, audit, the gallery).
-export type PhoneScreen = { kind: 'home' } | { kind: 'needs' } | { kind: 'agents' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'theme' } | { kind: 'preview' } | { kind: 'office' } | { kind: 'more' } | { kind: 'details'; tab: PhoneDetailsTab } | { kind: 'page' };
+export type PhoneScreen = { kind: 'home' } | { kind: 'needs' } | { kind: 'agents' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'theme' } | { kind: 'preview' } | { kind: 'office' } | { kind: 'more' } | { kind: 'details'; tab: PhoneDetailsTab; item?: string } | { kind: 'page' };
 
 // The side panel's deep subjects (the board, Team chat, Changes, Usage) as screens of their own: a phone has no side panel (visual pass
 // 2026-11; Changes from t-4421, More's second row).
 export type PhoneDetailsTab = 'board' | 'messages' | 'changes' | 'usage';
 export const PHONE_DETAILS: Readonly<Record<PhoneDetailsTab, string>> = { board: '#/board', messages: '#/messages', changes: '#/changes', usage: '#/usage' };
+// t-6063: Team chat on a phone is the window's mailbox as a stack: `#/messages` lists its folders, rooms and direct threads, and
+// `#/messages/<folder>` is one of them (the window's `chat` item: `all`, `to-me`, `chan:<name>`, a room's or a thread's key, an agent).
+export const chatHash = (item: string) => `${PHONE_DETAILS.messages}/${encodeURIComponent(item)}`;
 export const PHONE_PREVIEW = '#/preview';
 // t-4269 (the frame's bottom bar): Needs you and Agents, screens of their own beside Home and the board.
 export const PHONE_NEEDS = '#/needs';
@@ -41,16 +44,21 @@ export function phoneScreen(hash: string): PhoneScreen {
   if (hash === PHONE_AGENTS) return { kind: 'agents' };
   if (hash === PHONE_OFFICE) return { kind: 'office' };
   if (hash === PHONE_MORE) return { kind: 'more' };
+  if (hash.startsWith(`${PHONE_DETAILS.messages}/`)) {
+    const item = decode(hash.slice(PHONE_DETAILS.messages.length + 1));
+    return item ? { kind: 'details', tab: 'messages', item } : { kind: 'details', tab: 'messages' };
+  }
   const details = (Object.keys(PHONE_DETAILS) as PhoneDetailsTab[]).find((tab) => PHONE_DETAILS[tab] === hash);
   if (details) return { kind: 'details', tab: details };
   if (/^#\/(machines|device|audit|gallery|demo)$/.test(hash)) return { kind: 'page' };
   return { kind: 'home' };
 }
 
-// Where Back goes: a place opened from More (Team chat, Changes, Usage, the 3D Office) back to More (t-4421); an agent, the theme
-// editor, the board, More itself and every page back to the list.
+// Where Back goes: a place opened from More (Team chat, Changes, Usage, the 3D Office) back to More (t-4421); a Team chat folder back to
+// Team chat's folders (t-6063); an agent, the theme editor, the board, More itself and every page back to the list.
 export function backOf(screen: PhoneScreen): string | undefined {
   if (screen.kind === 'home') return undefined;
+  if (screen.kind === 'details' && screen.tab === 'messages' && screen.item !== undefined) return PHONE_DETAILS.messages;
   return screen.kind === 'office' || (screen.kind === 'details' && screen.tab !== 'board') ? PHONE_MORE : '#/';
 }
 

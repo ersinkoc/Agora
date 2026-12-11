@@ -281,6 +281,37 @@ describe('the board, Team chat and Usage on a phone', () => {
   });
 });
 
+// t-6063: Team chat on a phone is the window's mailbox as a stack: its folders, rooms and threads, then one of them.
+describe('Team chat on a phone', () => {
+  const said = [
+    { from: 'claude · amber', fromId: 'a1', to: 'you', atMs: Date.now() - 60_000, crossMachine: false, body: 'The login form is merged.' },
+    { from: 'codex · teal', fromId: 'a2', to: 'claude · amber', toId: 'a1', atMs: Date.now() - 120_000, crossMachine: false, body: 'Tests pass.' },
+  ];
+  it('first lists the folders, none of them open, and opens the one tapped', () => {
+    const onChat = vi.fn();
+    act(() => root.render(<PhoneDetails tab="messages" agents={[agent]} boards={[]} messages={said} onChat={onChat} onOpen={() => undefined} onBack={() => undefined} />));
+    expect(host.querySelector('h1')?.textContent).toBe('Team chat');
+    expect(host.querySelector('[data-phone-chat="folders"]')).not.toBeNull();
+    expect(host.querySelector('[aria-current]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Back to More"]')).not.toBeNull();
+    const row = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith(label)) as HTMLButtonElement;
+    act(() => row('To me').click());
+    act(() => row('All messages').click());
+    expect(onChat.mock.calls).toEqual([['to-me'], ['all']]);
+  });
+
+  it('shows a folder as the mailbox under the folder\'s name, with Back to Team chat', () => {
+    const onBack = vi.fn();
+    act(() => root.render(<PhoneDetails tab="messages" item="all" agents={[agent]} boards={[]} messages={said} onChat={() => undefined} onOpen={() => undefined} onBack={onBack} />));
+    expect(host.querySelector('h1')?.textContent).toBe('All messages');
+    // The screen's bar names the folder; the mailbox does not repeat it.
+    expect(host.querySelector('.chat-mailbox h2')).toBeNull();
+    expect(host.querySelectorAll('.chat-mailbox__row').length).toBe(2);
+    act(() => { (host.querySelector('button[aria-label="Back to Team chat"]') as HTMLButtonElement).click(); });
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('a disk running low on the phone', () => {
   it('says the machine, the disk and what is free in one line under the agents, as on the desktop\'s Home, and nothing when every disk has room', () => {
     const GB = 1024 ** 3;

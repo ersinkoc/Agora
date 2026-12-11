@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import type { ApprovalModel, MachineModel } from '../net/view';
-import { approvalRedirect, backOf, byMachine, dockOf, needsYou, phoneScreen } from './nav';
+import { approvalRedirect, backOf, byMachine, chatHash, dockOf, needsYou, phoneScreen } from './nav';
 
 const agent = (id: string, over: Partial<AgentTileModel> = {}): AgentTileModel =>
   ({ id, name: id, accent: '', machine: id.split('/')[0] ?? '', machineId: id.split('/')[0], workspace: 'w', state: 'working', preview: '', ...over });
@@ -23,6 +23,11 @@ describe('phone navigation (ADR-0067 rung 2)', () => {
     // The side panel's deep subjects, each a screen of its own on a phone.
     expect(phoneScreen('#/board')).toEqual({ kind: 'details', tab: 'board' });
     expect(phoneScreen('#/messages')).toEqual({ kind: 'details', tab: 'messages' });
+    // t-6063: a Team chat folder, room or thread; an empty or undecodable one is Team chat's folders.
+    expect(phoneScreen(chatHash('room\ndemo-login'))).toEqual({ kind: 'details', tab: 'messages', item: 'room\ndemo-login' });
+    expect(phoneScreen('#/messages/to-me')).toEqual({ kind: 'details', tab: 'messages', item: 'to-me' });
+    expect(phoneScreen('#/messages/')).toEqual({ kind: 'details', tab: 'messages' });
+    expect(phoneScreen('#/messages/%E0%A4%A')).toEqual({ kind: 'details', tab: 'messages' });
     expect(phoneScreen('#/usage')).toEqual({ kind: 'details', tab: 'usage' });
     expect(phoneScreen('#/device')).toEqual({ kind: 'page' });
     // Anything unknown, or an address that does not decode, is the list.
@@ -38,6 +43,7 @@ describe('phone navigation (ADR-0067 rung 2)', () => {
     // t-4421: the places opened from More go back to More; the board is a tab of the bar, More itself goes back to the list.
     expect(backOf({ kind: 'office' })).toBe('#/more');
     expect(backOf({ kind: 'details', tab: 'messages' })).toBe('#/more');
+    expect(backOf({ kind: 'details', tab: 'messages', item: 'to-me' })).toBe('#/messages');
     expect(backOf({ kind: 'details', tab: 'changes' })).toBe('#/more');
     expect(backOf({ kind: 'details', tab: 'usage' })).toBe('#/more');
     expect(backOf({ kind: 'details', tab: 'board' })).toBe('#/');
