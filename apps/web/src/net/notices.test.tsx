@@ -33,6 +33,21 @@ describe('the hint and the channels in the view', () => {
     expect(v.noticeHints?.get('p')).toBe(5);
   });
 
+  it('offers a channel when the project is named by its folded id', () => {
+    const root = '0123456789abcdef0123456789abcdef01234567';
+    const spelled = `github.com/Owner/Repo#${root}`;
+    const folded = `github.com/owner/repo#${root}`;
+    const v = emptyView();
+    let pos = 0;
+    applyEvent(v, ++pos, { producerId: 'n1', body: 'nodeOnline', nodeOnline: { nodeId: 'n1', hostname: 'n1' } } as never);
+    applyEvent(v, ++pos, { producerId: 'n1', body: 'workspaceRegistered', workspaceRegistered: { workspaceId: 'w', nodeId: 'n1', projectId: spelled, path: '/repo' } } as never);
+    applyEvent(v, ++pos, { producerId: 'n1', body: 'agentWorkspaceBound', agentWorkspaceBound: { agentId: 'a', workspaceId: 'w' } } as never);
+    applyEvent(v, ++pos, { producerId: 'n1', body: 'agentStarted', agentStarted: { agentId: 'a', nodeId: 'n1', projectId: spelled, kind: 'codex' } } as never);
+    applyEvent(v, ++pos, { producerId: 'n1', body: 'messagePosted', messagePosted: { messageId: 'm1', fromAgentId: 'a', to: '#ops', body: 'x' } } as never);
+    expect(projectChannels(v, spelled)).toEqual(['#ops']);
+    expect(projectChannels(v, folded)).toEqual(['#ops']);
+  });
+
   it('offers the channels the project\'s own agents wrote to, newest first, and nothing a third machine alone vouches for', () => {
     const v = emptyView();
     let pos = 0;

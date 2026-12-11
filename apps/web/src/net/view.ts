@@ -1753,7 +1753,7 @@ export function recentMessages(v: View, limit = 5): MessageModel[] {
 
 // ADR-0130 Amendment A: a project's existing channels, the `#name`s its agents wrote to in the messages this window holds (at most
 // `MAX_MESSAGES`), newest first. A copy only a third machine vouches for (`via`) does not count, nor a sender this window cannot place
-// in the project.
+// in the project by its folded id (ADR-0115).
 const CHANNEL = /^#[a-z0-9_-]{1,32}$/;
 export function projectChannels(v: View, projectId: string): string[] {
   const byId = new Map(tiles(v).map((t) => [t.id, t]));
@@ -1761,7 +1761,7 @@ export function projectChannels(v: View, projectId: string): string[] {
   for (let i = v.messages.length - 1; i >= 0; i--) {
     const m = v.messages[i]!;
     if (m.via || !CHANNEL.test(m.to) || seen.includes(m.to)) continue;
-    if (byId.get(m.from)?.projectId === projectId) seen.push(m.to);
+    if (sameProject(byId.get(m.from)?.projectId ?? '', projectId)) seen.push(m.to);
   }
   return seen;
 }

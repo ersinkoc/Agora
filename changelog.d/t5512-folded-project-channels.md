@@ -1,0 +1,1 @@
+- A project named with an older case spelling still offers the channels its agents wrote to, rather than treating it as a different project (ADR-0115, t-5512).
