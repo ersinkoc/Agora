@@ -155,8 +155,9 @@ machine file only `agora` writes). Stop it with Ctrl-C in this shell before clea
 **S4. Trust this browser on the machine.** If a start says this browser is not trusted: in the window, Settings > This device shows
 its fingerprint; on the machine run `agora node trust --from-hub`, compare the fingerprint, answer `y`.
 
-**S5. Speak as an agent.** Whoever connects to an agent's mesh socket is that agent. `agora agent list` gives the id; then
-`agora mesh stdio --socket $AGORA_HOME/m/<agent id>.sock` and paste one JSON line per call: first
+**S5. Speak as an agent.** The node takes an agent's mesh socket only from inside that agent: a process outside it gets
+`mesh.outside_agent` for every call (seen on Windows at 0.3.67). So run this in the agent's own terminal, a Shell of the run.
+`agora agent list` gives the id; then `agora mesh stdio --socket $AGORA_HOME/m/<agent id>.sock` and give it one JSON line per call: first
 `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"rm","version":"1"}}}`,
 then calls such as `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"task_create","arguments":{"title":"RM task"}}}`
 (tools: `docs/specs/mesh-tools.md`).
