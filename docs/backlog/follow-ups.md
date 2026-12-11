@@ -621,6 +621,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `agora-node`'s `control::bound_prompt::terminal_tests` (four of them: `a_direct_key_during_echo_gets_through_and_prevents_the_reviewed_enter`,
+  `a_replaced_terminal_releases_the_old_pastes_notice_hold`, `expired_input_releases_a_claimed_job_while_the_writer_is_blocked`,
+  `expired_input_releases_the_typing_hold_before_the_line_unblocks`) failed together once in a whole `cargo test -p agora-node --lib` on
+  blackview at a load average of about 15, with a second cargo run and the maintainer's own beside it (agent-226, 2026-12-11,
+  `1ae81124e` + t-6004 S4b-1, which changes no control code): "no answer in time", "the input line did not claim the job", "typing slot
+  did not become free=false". The run took 445 s against the usual 240. Alone they passed 3 of 3 (11/11), and the whole lib passed on
+  the next tree. Their waits seem shorter than a starved terminal thread needs; a fix reproduces it under load first (8 copies on 2
+  CPUs, as for CI timing failures) and then waits on the state instead of a fixed time.
 - `crates/agora/tests/update.rs`'s `update_on_the_hubs_machine_keeps_the_release_for_its_nodes` failed once with ETXTBSY ("Text
   file busy") at `Command::new(&program).output()`, right after `fresh_copy` wrote the program (agent-227, 2026-12-10, blackview with
   a second cargo run beside it, `913faf830` + t-5509 2a/2b, which do not touch the test or `agora update`'s start). It passed 3/3
