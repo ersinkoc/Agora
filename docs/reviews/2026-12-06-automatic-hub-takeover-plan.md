@@ -151,8 +151,9 @@ Each gap below needs new protocol messages (schema, the maintainer's OK), and G1
 
   One test goes through every vote assignment of lists of 2 to 6 members and checks that two candidates never both reach a majority.
   S4 to S6 use these rules.
-- **The live check of answer 1.** The steps are in [the live takeover checklist](2026-12-07-live-takeover-checklist.md), from the
-  2026-12-06 rehearsal.
+- **The live check of answer 1.** The steps are in [the takeover drill runbook](2026-12-10-takeover-drill-runbook.md) (2026-12-10,
+  which replaces [the live takeover checklist](2026-12-07-live-takeover-checklist.md) of the 2026-12-06 rehearsal; the maintainer
+  agreed to run it after S6b, before S6c).
 - **S1, observe only (after question 1).** The hub records when it would have held or lost the 60 s lease, and the standbys record how
   often 90 s of silence happened. `agora hub status` shows both. Nothing is enforced. It is local files and locale lines, no schema. It
   measures flapping on the real machines (Wi-Fi, sleep) before anything acts on it.
@@ -218,6 +219,14 @@ Each gap below needs new protocol messages (schema, the maintainer's OK), and G1
   before the takeover runs checked first (`could_take_over` and `takeovercmd::auto_refusal`, which looks at the copy as the
   takeover does and probes the old hub); a won round is logged only. Open for S8's A5: a SIGSTOPped hub's kernel still accepts TCP,
   so the probe finds it answering and no takeover starts.
+  **S6b built:** a won round writes `<standby>/auto-takeover` and starts `agora hub takeover --from-standby --yes --old-hub NAME --auto`
+  detached in a scope of its own (`agora_platform::detached_outlives_service`; proven on blackview 2026-12-10 against a
+  `KillMode=control-group` user unit, as gmktec's `agora-standby` is); the takeover checks the file and every refusal before it stops the
+  standby (one attempt per outage), shares its refusals with the candidate (`takeovercmd::Refusal`, `owner_here`, `check_copy`,
+  `check_kept`), listens on the old record's port with the reachable addresses first (`auto_listen`, `auto_order`; the Docker-on-172
+  limit is in docs/specs/pairing.md), audits `hub.takeover_auto[epoch=N,voters=…]`, then starts the hub as the machine's other roles
+  start and has its node follow (`serve_after_auto`, each failure audited). `crates/agora/tests/hub_takeover_standby.rs`
+  `a_won_round_takes_over_starts_the_hub_and_follows_it` runs it on real processes.
 - **S7, the window and status lines.** The machine card shows candidate, voter or neither, and the time of the last lease lapse.
 - **S8, the drill.** `crates/agora/tests/takeover_auto_drill.rs`, real processes on three machines plus a node with `agora-fake-agent`;
   every case asserts the agent keeps answering and no revoked device comes back:

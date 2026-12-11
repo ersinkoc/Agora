@@ -1048,3 +1048,294 @@ fn a_second_standby_follows_the_new_hub_and_cannot_take_over_from_it() {
     drop(first);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// ADR-0086 Amendment E (t-3558 S6b): a hub of epoch 1 (a screen password set) and a machine whose standby follows it, caught up with
+/// its lag known; the hub then lost. The takeover a won round starts runs here as the candidate starts it (`--auto`), with the round's
+/// file written as the round writes it.
+struct AutoRig {
+    root: PathBuf,
+    laptop: PathBuf,
+    standby: PathBuf,
+    record: agora_protocol::v1::HubRecord,
+    port: u16,
+    m: Machine,
+}
+
+impl AutoRig {
+    fn new(name: &str) -> AutoRig {
+        let root =
+            std::env::temp_dir().join(format!("agora-takeover-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (hub_home, hub_dir, laptop) =
+            (root.join("hub-home"), root.join("hub"), root.join("laptop"));
+        for d in [&hub_home, &laptop, &hub_dir] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let port = free_port();
+        let (device, pkcs8) = agora_tui::device::Device::generate().unwrap();
+        std::fs::write(hub_home.join("tui-device.p8"), &pkcs8).unwrap();
+        std::fs::write(laptop.join("tui-device.p8"), &pkcs8).unwrap();
+        let ca = agora_hub::ca::Ca::generate("blackview").unwrap();
+        std::fs::write(hub_dir.join("ca.pem"), ca.cert_pem()).unwrap();
+        std::fs::write(hub_dir.join("ca.key"), ca.key_pem()).unwrap();
+        let record = {
+            let hub = agora_hub::hub::Hub::open(
+                agora_hub::store::SqliteStore::open(&hub_dir.join("hub.db")).unwrap(),
+            )
+            .unwrap();
+            agora_hub::devices::Devices::new(hub.store())
+                .register("owner", &device.registration("Terminal", 1).unwrap(), 1)
+                .unwrap();
+            // A screen password, so the new hub may listen on every address of a machine that reaches the internet.
+            agora_hub::password::ScreenPassword::with_iterations(hub.store(), 1)
+                .set("a long enough screen password")
+                .unwrap();
+            let mut r = agora_protocol::v1::HubRecord {
+                group_id: hub.group_id().unwrap(),
+                epoch: 1,
+                serial: 1,
+                hub_name: "blackview".into(),
+                addresses: vec![format!("127.0.0.1:{port}")],
+                ca_fingerprint: agora_hub::hub_record::ca_fingerprint(ca.cert_pem()).unwrap(),
+                ca_cert_pem: ca.cert_pem().to_string(),
+                issued_at_ms: 1,
+                signer_device_id: device.id.clone(),
+                ..Default::default()
+            };
+            r.signature = device
+                .sign(&agora_protocol::hub_record::signed_message(&r))
+                .unwrap();
+            hub.publish_hub_record(r.clone(), 1).unwrap();
+            r
+        };
+        let mut old_hub = Some(hub(&hub_home, &hub_dir, port));
+        let hub_db = hub_dir.join("hub.db");
+        let code_text = run(
+            &hub_home,
+            &["hub", "code", "--hub-dir", hub_dir.to_str().unwrap()],
+        );
+        let code = code_text
+            .split("Enrollment code: ")
+            .nth(1)
+            .and_then(|r| r.split(' ').next())
+            .expect(&code_text)
+            .to_string();
+        run(
+            &laptop,
+            &[
+                "node",
+                "enroll",
+                "--hub",
+                &format!("wss://localhost:{port}"),
+                "--ca",
+                hub_dir.join("ca.pem").to_str().unwrap(),
+                "--code",
+                &code,
+                "--id",
+                "laptop",
+            ],
+        );
+        let fp = agora_node::device_trust::fingerprint(&device.public_key())
+            .to_uppercase()
+            .replace('-', " ");
+        run(
+            &laptop,
+            &[
+                "node",
+                "trust",
+                "--from-hub",
+                "--yes",
+                "--fingerprint",
+                &fp,
+                "--data",
+                laptop.join("data").to_str().unwrap(),
+            ],
+        );
+        run(
+            &hub_home,
+            &[
+                "hub",
+                "standby",
+                "allow",
+                "laptop",
+                "--hub-dir",
+                hub_dir.to_str().unwrap(),
+            ],
+        );
+        let m = Machine {
+            root: root.clone(),
+            laptop: laptop.clone(),
+        };
+        let (ok, out) = m.agora(&["hub", "standby", "enable"]);
+        assert!(ok, "{out}");
+        let standby = laptop.join("standby");
+        let copy = standby.join("standby.db");
+        wait("the copy catching up", Duration::from_secs(30), || {
+            hub_counts_attached(&hub_db, "laptop")
+                && max(&copy, "SELECT MAX(pos) FROM events")
+                    == max(&hub_db, "SELECT MAX(pos) FROM events")
+                && max(&copy, "SELECT MAX(id) FROM audit")
+                    == max(&hub_db, "SELECT MAX(id) FROM audit")
+        });
+        let words = |name: &str| -> Vec<u64> {
+            std::fs::read_to_string(standby.join(name))
+                .unwrap_or_default()
+                .split_whitespace()
+                .filter_map(|w| w.parse().ok())
+                .collect()
+        };
+        wait("the lag known", Duration::from_secs(30), || {
+            let (s, h) = (words("session"), words("head"));
+            s.len() == 3
+                && h.len() == 2
+                && s[2] <= h[1]
+                && agora_platform::process_start_time(s[0] as u32) == Some(s[1])
+        });
+        // The hub is lost; the standby runs on.
+        drop(old_hub.take());
+        AutoRig {
+            root,
+            laptop,
+            standby,
+            record,
+            port,
+            m,
+        }
+    }
+
+    fn listen(&self) -> String {
+        format!("0.0.0.0:{}", self.port)
+    }
+
+    fn auto(&self, listen: &str) -> (bool, String) {
+        self.m.agora(&[
+            "hub",
+            "takeover",
+            "--from-standby",
+            "--yes",
+            "--old-hub",
+            "blackview",
+            "--auto",
+            "--listen",
+            listen,
+        ])
+    }
+
+    fn won_file(&self) -> PathBuf {
+        self.standby.join("auto-takeover")
+    }
+
+    /// The round's file, as the round writes it: private (a file others can write is refused).
+    fn won(&self, ago_ms: u64) {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            - ago_ms;
+        agora_platform::write_private(
+            &self.won_file(),
+            format!(
+                "epoch 1\nrecord {}\ncandidate laptop\nvoters laptop mac\nat {at}\n",
+                agora_hub::hub_record::takeover_hash(&self.record)
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    }
+}
+
+impl Drop for AutoRig {
+    fn drop(&mut self) {
+        let _ = self.m.agora(&["down"]);
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Without the round's file, with one too old, or on another listen than the old record's port, nothing is taken over and the standby
+/// never stopped. With it: epoch 2 from the copy, a record with none of the takeover part's four fields, the voters audited, the hub
+/// started on the old record's port from this machine's roles, and this machine's node following it.
+#[test]
+fn a_won_round_takes_over_starts_the_hub_and_follows_it() {
+    let rig = AutoRig::new("auto");
+    let (m, laptop, port) = (&rig.m, &rig.laptop, rig.port);
+    let listen = rig.listen();
+    let won_file = rig.won_file();
+    // Typed by a person, or without `--yes`: refused as a wrong use.
+    let (ok, out) = m.agora(&["hub", "takeover", "--from-standby", "--auto"]);
+    assert!(!ok && out.contains("not understood"), "{out}");
+    // No round won.
+    let (ok, out) = rig.auto(&listen);
+    assert!(!ok && out.contains("did not start (round)"), "{out}");
+    m.as_it_was(&out);
+    // A round won too long ago: refused, and its file is gone.
+    rig.won(31_000);
+    let (ok, out) = rig.auto(&listen);
+    assert!(!ok && out.contains("did not start (round)"), "{out}");
+    assert!(!won_file.exists(), "the file is taken once");
+    m.as_it_was(&out);
+    // Another listen than the old record's port.
+    rig.won(0);
+    let (ok, out) = rig.auto(&format!("0.0.0.0:{}", free_port()));
+    assert!(!ok && out.contains("did not start (listen)"), "{out}");
+    m.as_it_was(&out);
+
+    // The round won now: taken over, the hub started from this machine's roles, and its node following it.
+    rig.won(0);
+    let (ok, out) = rig.auto(&listen);
+    assert!(ok, "{out}");
+    assert!(!won_file.exists());
+    let new_dir = laptop.join("hub");
+    let file = new_dir.join("hub-record-epoch2.bin");
+    let r2 = agora_node::hub_record::read_file(&file).expect("the record of epoch 2");
+    assert_eq!(r2.epoch, 2);
+    assert!(
+        r2.takeover_members.is_empty()
+            && r2.auto_takeover_until_ms == 0
+            && r2.takeover_signature.is_empty()
+            && r2.takeover_hub_node_id.is_empty(),
+        "a takeover's record carries no takeover part"
+    );
+    let machine = std::fs::read_to_string(laptop.join("machine.toml")).unwrap();
+    assert!(
+        machine.contains("\"hub\"")
+            && !machine.contains("\"standby\"")
+            && machine.contains(&format!("hub_listen = \"{listen}\"")),
+        "{machine}"
+    );
+    wait("the new hub answering", Duration::from_secs(30), || {
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+    });
+    assert_eq!(
+        max(
+            &new_dir.join("hub.db"),
+            "SELECT COUNT(*) FROM audit WHERE action = 'hub.takeover_auto[epoch=2,voters=laptop+mac]'"
+        ),
+        1,
+        "{out}"
+    );
+    let kept = agora_node::hub_record::read(&laptop.join("data")).expect("the node follows");
+    assert_eq!(kept.epoch, 2, "{out}");
+    let (ok, out) = m.agora(&["down"]);
+    assert!(ok, "{out}");
+    scheduler_left_alone(laptop);
+}
+
+/// One attempt per outage: a standby started again after the hub was lost does not know how far behind its copy is, so the takeover a
+/// won round starts refuses before it stops anything, and the candidate (which checks the same) would not ask again.
+#[test]
+fn a_standby_started_again_in_the_outage_does_not_take_over() {
+    let rig = AutoRig::new("again");
+    let m = &rig.m;
+    let (ok, out) = m.agora(&["down"]);
+    assert!(ok && !m.standby_running(), "{out}");
+    let (ok, out) = m.agora(&["hub", "standby", "enable"]);
+    assert!(ok, "{out}");
+    wait("the standby running again", Duration::from_secs(15), || {
+        m.standby_running()
+    });
+    rig.won(0);
+    let (ok, out) = rig.auto(&rig.listen());
+    assert!(!ok && out.contains("did not start (lag)"), "{out}");
+    m.as_it_was(&out);
+    assert!(!rig.won_file().exists());
+}

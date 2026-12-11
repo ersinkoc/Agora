@@ -40,6 +40,147 @@ impl Drop for Look {
     }
 }
 
+/// A refusal of the checks [`take_over_from`] and [`auto_refusal_copy`] share (ADR-0086 Amendment E, t-3558 S6b): one list in one
+/// order, so what a candidate checks before it asks for votes is what its takeover checks.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// The terminal key: missing or unreadable (named by its file), or not the owner's on this machine's node or in the copy.
+    NotOwner(String),
+    /// This machine's node has not joined (no pinned CA or node id), or the copy is of another Agora than the one it joined.
+    OtherGroup,
+    /// The copy holds no hub record.
+    NoRecord,
+    /// The node's kept record is there but cannot be read: it could be a newer one.
+    KeptUnreadable(std::path::PathBuf),
+    /// The node keeps a record of a newer epoch than the copy's: someone took over already.
+    Newer,
+}
+
+impl Refusal {
+    /// The word a candidate's log gives it.
+    pub(crate) fn word(&self) -> &'static str {
+        match self {
+            Refusal::NotOwner(_) => "owner_key",
+            Refusal::OtherGroup => "other_group",
+            Refusal::NoRecord => "no_record",
+            Refusal::KeptUnreadable(_) => "kept_record",
+            Refusal::Newer => "newer",
+        }
+    }
+
+    /// Said as the takeover at a terminal says it.
+    fn said(&self, say: &Say) -> ExitCode {
+        match self {
+            Refusal::NotOwner(id) => refused(
+                say,
+                Error::new(ErrorCode::HubTakeoverNotOwner).with("device_id", id.as_str()),
+            ),
+            Refusal::OtherGroup => refused(say, Error::new(ErrorCode::HubTakeoverOtherGroup)),
+            Refusal::NoRecord => refused(say, Error::new(ErrorCode::HubTakeoverNoRecord)),
+            Refusal::KeptUnreadable(path) => {
+                say.err(
+                    key!("cli-takeover-standby-record-unreadable"),
+                    &[("path", path.display().to_string().into())],
+                );
+                ExitCode::from(1)
+            }
+            Refusal::Newer => {
+                say.err(key!("cli-takeover-standby-newer"), &[]);
+                ExitCode::from(1)
+            }
+        }
+    }
+}
+
+/// This machine's terminal key, never made here, and the CA its node pinned: the key must be one its node trusts as the owner's.
+pub(crate) struct Owner {
+    pub device: agora_tui::device::Device,
+    pinned: String,
+    node_id: String,
+}
+
+pub(crate) fn owner_here(
+    device_key: &Path,
+    link: &Path,
+    data: &Path,
+    now_ms: u64,
+) -> Result<Owner, Refusal> {
+    let device = std::fs::read(device_key)
+        .ok()
+        .and_then(|b| agora_tui::device::Device::from_pkcs8(&b))
+        .ok_or_else(|| Refusal::NotOwner("tui-device.p8".into()))?;
+    let read = |name: &str| std::fs::read_to_string(link.join(name)).ok();
+    let (Some(pinned), Some(node_id)) = (read("ca.pem"), read("node-id")) else {
+        return Err(Refusal::OtherGroup);
+    };
+    let devices = agora_node::device_trust::DeviceTrust::new(
+        node_id.trim(),
+        &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+    );
+    match devices.owner_signer(&device.id, now_ms) {
+        Ok(key) if key == device.public_key() => Ok(Owner {
+            device,
+            pinned,
+            node_id: node_id.trim().to_string(),
+        }),
+        _ => Err(Refusal::NotOwner(device.id.clone())),
+    }
+}
+
+/// The export (or the copy) looked at as a hub: its record, with the owner's key the same in it, of this machine's own joining (its
+/// kept record's group, or the CA it pinned).
+pub(crate) fn check_copy(
+    old: &Hub,
+    owner: &Owner,
+    data: &Path,
+) -> Result<agora_protocol::v1::HubRecord, Refusal> {
+    let before = old.hub_record().ok_or(Refusal::NoRecord)?;
+    if old.owner_device_key(&owner.device.id) != Some(owner.device.public_key()) {
+        return Err(Refusal::NotOwner(owner.device.id.clone()));
+    }
+    let kept_group = agora_node::hub_record::read(data).map(|r| r.group_id);
+    let pinned_ok =
+        agora_node::hub_record::fingerprints(&owner.pinned).contains(&before.ca_fingerprint);
+    if kept_group.as_deref() != Some(before.group_id.as_str()) && !pinned_ok {
+        return Err(Refusal::OtherGroup);
+    }
+    Ok(before)
+}
+
+/// ADR-0086 step 4 (agent-113's review): a hub record newer than the copy's that this machine's node keeps means someone took over
+/// already; a takeover from this copy would make a second epoch beside it (two hubs, two CAs). A kept record that is there but cannot be
+/// read (damaged, a link, too large), or a node folder that cannot be looked in, could be that newer one: refused too.
+pub(crate) fn check_kept(
+    data: &Path,
+    before: &agora_protocol::v1::HubRecord,
+) -> Result<(), Refusal> {
+    let kept_file = data.join(agora_node::hub_record::FILE);
+    let kept = agora_node::hub_record::read(data);
+    let unreadable = match std::fs::symlink_metadata(&kept_file) {
+        Ok(_) => kept.is_none(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    };
+    if unreadable {
+        return Err(Refusal::KeptUnreadable(kept_file));
+    }
+    if kept.is_some_and(|r| r.epoch > before.epoch) {
+        return Err(Refusal::Newer);
+    }
+    Ok(())
+}
+
+/// Where the old hub is asked: its record's addresses and the URL this machine's node joined at.
+fn old_hub_addresses(before: &agora_protocol::v1::HubRecord, link: &Path) -> Vec<String> {
+    let mut addresses = before.addresses.clone();
+    if let Some(a) = std::fs::read_to_string(link.join("url"))
+        .ok()
+        .and_then(|u| url_address(&u))
+    {
+        addresses.push(a);
+    }
+    addresses
+}
+
 /// Where the state taken over comes from: the last `agora hub export` (step 3), or this machine's standby copy (ADR-0086 step 4), with
 /// what the standby knew of the hub at its last contact.
 pub(crate) enum Source {
@@ -49,6 +190,9 @@ pub(crate) enum Source {
 
 /// What a standby copy is, as its files say (`standbyrun::take_over`).
 pub(crate) struct StandbyFacts {
+    /// ADR-0086 Amendment E (t-3558 S6b): the won round an automatic takeover runs on; checked again against the copy's record, and
+    /// its voters audited.
+    pub won: Option<crate::standbyrun::Won>,
     /// The last position the copy committed.
     pub committed_pos: u64,
     /// How far behind the hub the copy was (F2403): exactly the positions it lacked at its last contact when the hub's head came on the
@@ -207,34 +351,13 @@ pub(crate) fn take_over_from(
     let Ok(listen_addr) = listen.parse::<std::net::SocketAddr>() else {
         return Err(bad(say));
     };
-    // This machine's terminal key, never made here: it must already be one of the owner's devices.
-    let Some(device) = std::fs::read(home().join("tui-device.p8"))
-        .ok()
-        .and_then(|b| agora_tui::device::Device::from_pkcs8(&b))
-    else {
-        return Err(refused(
-            say,
-            Error::new(ErrorCode::HubTakeoverNotOwner).with("device_id", "tui-device.p8"),
-        ));
-    };
-    let not_owner =
-        || Error::new(ErrorCode::HubTakeoverNotOwner).with("device_id", device.id.as_str());
-    // This machine's node: it joined this Agora, and trusts the terminal key as the owner's.
+    // This machine's terminal key, never made here: it must already be one of the owner's devices, trusted as such by this machine's
+    // node, which joined this Agora.
     let data = o.data.clone().unwrap_or_else(|| home().join("data"));
     let link = crate::hubcli::link_dir();
-    let read = |name: &str| std::fs::read_to_string(link.join(name)).ok();
-    let (Some(pinned), Some(node_id)) = (read("ca.pem"), read("node-id")) else {
-        return Err(refused(say, Error::new(ErrorCode::HubTakeoverOtherGroup)));
-    };
-    let devices = agora_node::device_trust::DeviceTrust::new(
-        node_id.trim(),
-        &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
-    );
     let now = agora_hub::server::now_ms();
-    match devices.owner_signer(&device.id, now) {
-        Ok(key) if key == device.public_key() => {}
-        _ => return Err(refused(say, not_owner())),
-    }
+    let owner =
+        owner_here(&home().join("tui-device.p8"), &link, &data, now).map_err(|r| r.said(say))?;
     if let Err(e) = crate::hubcli::private_hub_dir(&dir) {
         say.err(key!("cli-hub-failed"), &[("reason", e.into())]);
         return Err(ExitCode::from(1));
@@ -254,44 +377,28 @@ pub(crate) fn take_over_from(
             return Err(ExitCode::from(1));
         }
     };
-    let Some(before) = old.hub_record() else {
-        return Err(refused(say, Error::new(ErrorCode::HubTakeoverNoRecord)));
+    let before = check_copy(&old, &owner, &data).map_err(|r| r.said(say))?;
+    let device = &owner.device;
+    // An automatic takeover goes ahead only on the record its round was won for (the copy was read again after the standby stopped).
+    let won = match source {
+        Source::Standby(facts) => facts.won.as_ref(),
+        Source::Export => None,
     };
-    if old.owner_device_key(&device.id) != Some(device.public_key()) {
-        return Err(refused(say, not_owner()));
-    }
-    // Bound to this machine's own joining: its kept record's group, or the CA it pinned, is the export's.
-    let kept_group = agora_node::hub_record::read(&data).map(|r| r.group_id);
-    let pinned_ok = agora_node::hub_record::fingerprints(&pinned).contains(&before.ca_fingerprint);
-    if kept_group.as_deref() != Some(before.group_id.as_str()) && !pinned_ok {
-        return Err(refused(say, Error::new(ErrorCode::HubTakeoverOtherGroup)));
+    if won.is_some_and(|w| !w.is_for(&owner.node_id, &before)) {
+        say.err(
+            key!("cli-takeover-auto-refused"),
+            &[("reason", "round".into())],
+        );
+        return Err(ExitCode::from(1));
     }
     let keyless = agora_hub::enroll::Enrollment::new(old.store())
         .keyless_nodes()
         .unwrap_or_default();
     drop(old);
     if let Source::Standby(facts) = source {
-        // ADR-0086 step 4 (agent-113's review): a hub record newer than the copy's that this machine's node keeps means someone took
-        // over already; a takeover from this copy would make a second epoch beside it (two hubs, two CAs). Refused, nothing changed. A
-        // kept record that is there but cannot be read (damaged, a link, too large), or a node folder that cannot be looked in, could be
-        // that newer one: refused too. The node's folder is found as the node finds it: `--data`, else `<Agora folder>/data`.
-        let kept_file = data.join(agora_node::hub_record::FILE);
-        let kept = agora_node::hub_record::read(&data);
-        let unreadable = match std::fs::symlink_metadata(&kept_file) {
-            Ok(_) => kept.is_none(),
-            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
-        };
-        if unreadable {
-            say.err(
-                key!("cli-takeover-standby-record-unreadable"),
-                &[("path", kept_file.display().to_string().into())],
-            );
-            return Err(ExitCode::from(1));
-        }
-        if kept.is_some_and(|r| r.epoch > before.epoch) {
-            say.err(key!("cli-takeover-standby-newer"), &[]);
-            return Err(ExitCode::from(1));
-        }
+        // Refused, nothing changed, when the node keeps a newer record or one it cannot read ([`check_kept`]). The node's folder is found
+        // as the node finds it: `--data`, else `<Agora folder>/data`.
+        check_kept(&data, &before).map_err(|r| r.said(say))?;
         // Unattended (F2403, ADR-0086 Amendment D): a copy whose head came on the stream knows its lag at the last contact, and
         // `--max-behind-positions` (0 by default) is the bound that lets it through. Otherwise the lag is only ever a lower bound, since
         // the head moved only at a welcome: not even that known, refused; beyond the bound, refused; within it the true lag is still
@@ -343,14 +450,7 @@ pub(crate) fn take_over_from(
         }
         // The old hub, asked once: one that still answers is not lost, and one that cannot be asked might not be. Unattended that
         // refuses; at a terminal it is said, and the typed name is the person's decision.
-        let mut addresses = before.addresses.clone();
-        if let Some(a) = std::fs::read_to_string(link.join("url"))
-            .ok()
-            .and_then(|u| url_address(&u))
-        {
-            addresses.push(a);
-        }
-        match probe(&addresses) {
+        match probe(&old_hub_addresses(&before, &link)) {
             Probe::Silent => {}
             Probe::Answers if o.yes => {
                 say.err(key!("cli-takeover-old-hub-answers"), &[]);
@@ -387,6 +487,11 @@ pub(crate) fn take_over_from(
             say.err(key!("cli-hub-failed"), &[("reason", reason.into())]);
             return Err(ExitCode::from(1));
         }
+    };
+    let names = if won.is_some() {
+        auto_order(names, &o.names)
+    } else {
+        names
     };
     let addresses = crate::hubcli::record_addresses(&names, listen_addr.port());
     if addresses.is_empty() {
@@ -561,6 +666,19 @@ pub(crate) fn take_over_from(
         },
         Source::Export => None,
     };
+    if let Some(w) = won {
+        let _ = agora_hub::audit::Audit::new(hub.store()).record(
+            now,
+            "hub",
+            &format!(
+                "hub.takeover_auto[epoch={},voters={}]",
+                record.epoch,
+                w.voters.join("+")
+            ),
+            &record.signer_device_id,
+            "accepted",
+        );
+    }
     if let Some(since) = unknown_since {
         let _ = agora_hub::audit::Audit::new(hub.store()).record(
             now,
@@ -602,11 +720,23 @@ pub(crate) struct AutoLook<'a> {
     pub hub_dir: &'a Path,
     pub device_key: &'a Path,
     pub link_dir: &'a Path,
+    /// The owner's names for this machine's hub (`machine.toml`'s `hub_names`), first in the record a takeover would make.
+    pub names: &'a [String],
+    /// Whether a takeover this process starts would outlive the stop of its login service
+    /// ([`agora_platform::detached_outlives_service`]); the takeover itself, already running in its own scope, says yes.
+    pub scoped: bool,
 }
 
-/// The copy's side of [`auto_refusal`], which does not change while the hub is silent: the addresses the old hub's probe asks, or the
-/// first refusal as a word.
-pub(crate) fn auto_refusal_copy(a: &AutoLook<'_>) -> Result<Vec<String>, &'static str> {
+/// The copy as [`auto_refusal_copy`] found it: the record a takeover would take over from, and where the old hub's probe asks.
+pub(crate) struct CopyLooked {
+    pub before: agora_protocol::v1::HubRecord,
+    pub addresses: Vec<String>,
+    /// Whether the copy holds a screen password (`hubcli::hub_run`'s listen rule: never open to the internet without one).
+    pub password: bool,
+}
+
+/// The copy's side of [`auto_refusal`], which does not change while the hub is silent: what it found, or the first refusal as a word.
+pub(crate) fn auto_refusal_copy(a: &AutoLook<'_>) -> Result<CopyLooked, &'static str> {
     // `standbyrun::take_over`'s folder rule (`Made::prepare`): there, the hub folder is taken only when absent or empty.
     match std::fs::metadata(a.hub_dir) {
         Ok(m) if m.is_dir() => {
@@ -617,22 +747,13 @@ pub(crate) fn auto_refusal_copy(a: &AutoLook<'_>) -> Result<Vec<String>, &'stati
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         _ => return Err("hub_dir"),
     }
-    let device = std::fs::read(a.device_key)
-        .ok()
-        .and_then(|b| agora_tui::device::Device::from_pkcs8(&b))
-        .ok_or("owner_key")?;
-    let read = |name: &str| std::fs::read_to_string(a.link_dir.join(name)).ok();
-    let (Some(pinned), Some(node_id)) = (read("ca.pem"), read("node-id")) else {
-        return Err("other_group");
-    };
-    let devices = agora_node::device_trust::DeviceTrust::new(
-        node_id.trim(),
-        &a.data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
-    );
-    match devices.owner_signer(&device.id, agora_hub::server::now_ms()) {
-        Ok(key) if key == device.public_key() => {}
-        _ => return Err("owner_key"),
-    }
+    let owner = owner_here(
+        a.device_key,
+        a.link_dir,
+        a.data,
+        agora_hub::server::now_ms(),
+    )
+    .map_err(|r| r.word())?;
     // The copy, looked at as a hub, as the takeover looks at its export.
     let look = Look {
         path: a.standby_dir.join("takeover-look.db"),
@@ -647,33 +768,76 @@ pub(crate) fn auto_refusal_copy(a: &AutoLook<'_>) -> Result<Vec<String>, &'stati
             .and_then(|()| SqliteStore::open(&look.path).ok())
             .and_then(|store| Hub::open(store).ok());
     let old = looked.ok_or("copy")?;
-    let before = old.hub_record().ok_or("no_record")?;
-    if old.owner_device_key(&device.id) != Some(device.public_key()) {
-        return Err("owner_key");
-    }
+    let before = check_copy(&old, &owner, a.data).map_err(|r| r.word())?;
+    let password = agora_hub::password::ScreenPassword::new(old.store()).is_set();
     drop(old);
-    // The node's kept record: a newer epoch, or one there that cannot be read, means someone took over already.
-    let kept_file = a.data.join(agora_node::hub_record::FILE);
-    let kept = agora_node::hub_record::read(a.data);
-    let unreadable = match std::fs::symlink_metadata(&kept_file) {
-        Ok(_) => kept.is_none(),
-        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    check_kept(a.data, &before).map_err(|r| r.word())?;
+    Ok(CopyLooked {
+        addresses: old_hub_addresses(&before, a.link_dir),
+        before,
+        password,
+    })
+}
+
+/// ADR-0086 Amendment E (t-3558 S6b): where an automatic takeover's hub listens: every IPv4 address, on the port of the old record's
+/// first address that names one (the port the machines' firewalls already let through). `None` when none does.
+pub(crate) fn auto_listen(before: &agora_protocol::v1::HubRecord) -> Option<std::net::SocketAddr> {
+    let port = before.addresses.iter().find_map(|a| {
+        a.rsplit_once(':')
+            .and_then(|(_, p)| p.parse::<u16>().ok())
+            .filter(|p| *p != 0)
+    })?;
+    Some(std::net::SocketAddr::from(([0, 0, 0, 0], port)))
+}
+
+/// The names a hub's certificate takes on `listen` with the owner's `names` (`hub_names`), as its leaf works them out: those, the host
+/// name, and on a wildcard the interfaces' addresses (`agora_hub::names::select`). Empty when they cannot be worked out.
+fn planned_names(names: &[String], listen: std::net::IpAddr) -> Vec<String> {
+    let interfaces: Vec<agora_hub::names::Iface> = agora_platform::interface_addresses()
+        .map(|v| {
+            v.into_iter()
+                .map(|a| agora_hub::names::Iface {
+                    ip: a.ip,
+                    up: a.up,
+                    loopback: a.loopback,
+                    transient: a.transient,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    agora_hub::names::select(
+        names,
+        agora_platform::hostname().as_deref(),
+        listen,
+        &interfaces,
+    )
+    .map(|n| n.all)
+    .unwrap_or_default()
+}
+
+/// ADR-0086 Amendment E (t-3558 S6b): the order an automatic takeover's record names its addresses in, since it keeps at most 8: the
+/// owner's names (`hub_names`) as given, then host names, then addresses by how likely another machine reaches them: tailnet
+/// (100.64/10), 192.168/16, 10/8, 172.16/12 (where Docker's bridges also are), any other IPv4, then IPv6. A takeover at a terminal keeps
+/// the certificate's order, and its `--name` values come first there too.
+pub(crate) fn auto_order(mut names: Vec<String>, owner: &[String]) -> Vec<String> {
+    let rank = |n: &String| -> u8 {
+        if owner.iter().any(|o| o.eq_ignore_ascii_case(n)) {
+            return 0;
+        }
+        match n.parse::<std::net::IpAddr>() {
+            Err(_) => 1,
+            Ok(std::net::IpAddr::V4(a)) => match a.octets() {
+                [100, b, ..] if b & 0xc0 == 64 => 2,
+                [192, 168, ..] => 3,
+                [10, ..] => 4,
+                [172, b, ..] if b & 0xf0 == 16 => 5,
+                _ => 6,
+            },
+            Ok(std::net::IpAddr::V6(_)) => 7,
+        }
     };
-    if unreadable {
-        return Err("kept_record");
-    }
-    if kept.as_ref().is_some_and(|r| r.epoch > before.epoch) {
-        return Err("newer");
-    }
-    let pinned_ok = agora_node::hub_record::fingerprints(&pinned).contains(&before.ca_fingerprint);
-    if kept.map(|r| r.group_id).as_deref() != Some(before.group_id.as_str()) && !pinned_ok {
-        return Err("other_group");
-    }
-    let mut addresses = before.addresses.clone();
-    if let Some(u) = read("url").and_then(|u| url_address(&u)) {
-        addresses.push(u);
-    }
-    Ok(addresses)
+    names.sort_by_key(rank);
+    names
 }
 
 /// ADR-0086 Amendment E (t-3558 S6a, agent-224's answer 2): the first refusal of an unattended takeover from the standby copy that can
@@ -681,12 +845,26 @@ pub(crate) fn auto_refusal_copy(a: &AutoLook<'_>) -> Result<Vec<String>, &'stati
 /// `copy` ([`auto_refusal_copy`], which the caller may keep while the copy does not change); the old hub is probed each time. The
 /// standby's own state and lag are the caller's (`standbyrun::could_take_over`). What only the takeover itself can know (its new CA,
 /// its certificate's names, writing its folder) is not checked here.
-pub(crate) fn auto_refusal(copy: &Result<Vec<String>, &'static str>) -> Option<&'static str> {
-    let addresses = match copy {
-        Ok(a) => a,
+pub(crate) fn auto_refusal(
+    copy: &Result<CopyLooked, &'static str>,
+    names: &[String],
+) -> Option<&'static str> {
+    let looked = match copy {
+        Ok(c) => c,
         Err(why) => return Some(why),
     };
-    match probe(addresses) {
+    // Where its hub would listen, and the addresses its record would name ([`auto_listen`], [`auto_order`]).
+    let Some(listen) = auto_listen(&looked.before) else {
+        return Some("listen");
+    };
+    if crate::remotecmd::exposure(listen.ip()).public && !looked.password {
+        return Some("listen");
+    }
+    let planned = auto_order(planned_names(names, listen.ip()), names);
+    if crate::hubcli::record_addresses(&planned, listen.port()).is_empty() {
+        return Some("no_address");
+    }
+    match probe(&looked.addresses) {
         Probe::Silent => None,
         Probe::Answers => Some("old_hub_answers"),
         Probe::Unknown => Some("old_hub_unknown"),
@@ -700,6 +878,74 @@ mod tests {
 
     /// The old hub's addresses: an IP address is used as it is, a name resolved within the bound; something listening answers, a closed
     /// port is silent.
+    /// ADR-0086 Amendment E (t-3558 S6b): an automatic takeover's record names the owner's names first, then host names, then the
+    /// addresses another machine most likely reaches, so a Docker host's bridges never push its LAN addresses past the record's 8.
+    #[test]
+    fn an_automatic_record_names_reachable_addresses_first() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let gmktec = names(&[
+            "localhost",
+            "gmktec-ubuntu",
+            "100.67.78.89",
+            "172.17.0.1",
+            "172.18.0.1",
+            "172.19.0.1",
+            "172.20.0.1",
+            "172.21.0.1",
+            "172.22.0.1",
+            "192.168.0.185",
+            "192.168.2.84",
+            "fd7a:115c:a1e0::372c:4e34",
+            "10.0.0.5",
+            "8.8.4.4",
+        ]);
+        let ordered = auto_order(gmktec.clone(), &names(&["box.lan", "172.22.0.1"]));
+        assert_eq!(
+            ordered[..6],
+            names(&[
+                "172.22.0.1",
+                "localhost",
+                "gmktec-ubuntu",
+                "100.67.78.89",
+                "192.168.0.185",
+                "192.168.2.84"
+            ])[..]
+        );
+        let addresses = crate::hubcli::record_addresses(&auto_order(gmktec, &[]), 7444);
+        assert_eq!(
+            addresses,
+            [
+                "gmktec-ubuntu:7444",
+                "100.67.78.89:7444",
+                "192.168.0.185:7444",
+                "192.168.2.84:7444",
+                "10.0.0.5:7444",
+                "172.17.0.1:7444",
+                "172.18.0.1:7444",
+                "172.19.0.1:7444",
+            ]
+        );
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S6b): an automatic takeover's hub listens on every IPv4 address on the old record's port.
+    #[test]
+    fn an_automatic_takeover_listens_on_the_old_records_port() {
+        let record = |a: &[&str]| agora_protocol::v1::HubRecord {
+            addresses: a.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        };
+        assert_eq!(
+            auto_listen(&record(&["blackview:7444", "[fd7a::1]:7445"])),
+            Some("0.0.0.0:7444".parse().unwrap())
+        );
+        assert_eq!(
+            auto_listen(&record(&["blackview", "[fd7a::1]:7445"])),
+            Some("0.0.0.0:7445".parse().unwrap())
+        );
+        assert_eq!(auto_listen(&record(&["blackview:0"])), None);
+        assert_eq!(auto_listen(&record(&[])), None);
+    }
+
     #[test]
     fn the_old_hub_is_probed_within_bounds() {
         let second = std::time::Duration::from_secs(1);

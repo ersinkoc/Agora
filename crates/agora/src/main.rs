@@ -360,6 +360,9 @@ pub(crate) struct Opts {
     /// F2403: `agora hub takeover --from-standby --yes --accept-unknown-lag`: an unattended takeover goes ahead although how far behind
     /// the copy is cannot be proven (the standby learns the hub's head only at a welcome).
     accept_unknown_lag: bool,
+    /// ADR-0086 Amendment E (t-3558 S6b): `agora hub takeover --from-standby --yes --old-hub NAME --auto`, the takeover a won round
+    /// starts, never typed: refused unless that round's file is there, fresh and of the copy's record (`standbyrun::take_won`).
+    auto_takeover: bool,
     release_url: Option<String>,
     release_key: Option<PathBuf>,
     /// `agora hub releases add VERSION --channel C`: the channel the version must belong to.
@@ -527,6 +530,7 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--from-standby" => o.from_standby = true,
             "--max-behind-positions" => o.max_behind_positions = Some(it.next()?.parse().ok()?),
             "--accept-unknown-lag" => o.accept_unknown_lag = true,
+            "--auto" => o.auto_takeover = true,
             "--release-url" => o.release_url = Some(it.next()?.clone()),
             "--release-key" => o.release_key = Some(it.next()?.into()),
             "--channel" => o.channel = Some(it.next()?.clone()),

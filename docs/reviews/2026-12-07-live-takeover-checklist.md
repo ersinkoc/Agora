@@ -1,5 +1,8 @@
 # Live hub takeover and back: checklist (ADR-0086 Amendment E answer 1, t-3558)
 
+> **Superseded** by [the takeover drill runbook of 2026-12-10](2026-12-10-takeover-drill-runbook.md): this checklist never ran, and
+> since it was written the takeover stops the standby itself and the machines' services changed.
+
 Date: 2026-12-06, for the run on 2026-12-07 right after 0.3.58. Author: blackview/agent-188, for agent-191 and the maintainer.
 Source: the rehearsal of 2026-12-06 on blackview. It ran the installed 0.3.57 binary in three scratch homes: a takeover from a
 standby at epoch 2, and back by export and `--replace` at epoch 3. Both sides' writes came through, and the old hub stepped down on

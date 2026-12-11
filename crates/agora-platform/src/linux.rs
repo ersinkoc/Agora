@@ -3037,6 +3037,26 @@ pub(crate) fn own_scopes() -> bool {
     user_scopes()
 }
 
+/// [`crate::detached_outlives_service`] on Linux. A cgroup file that cannot be read counts as a service's.
+pub(crate) fn detached_outlives_service() -> bool {
+    match std::fs::read_to_string("/proc/self/cgroup") {
+        Ok(text) if !in_service(&text) => true,
+        _ => own_scopes(),
+    }
+}
+
+/// Whether `/proc/self/cgroup` puts this process in a systemd service of its own (a `….service` below the user manager's own
+/// `user@N.service`, or one of the system's).
+pub(crate) fn in_service(cgroup: &str) -> bool {
+    cgroup
+        .lines()
+        .filter_map(|l| l.splitn(3, ':').nth(2))
+        .any(|path| {
+            path.split('/')
+                .any(|s| s.ends_with(".service") && !s.starts_with("user@"))
+        })
+}
+
 /// [`crate::prepare_own_scopes`] on Linux.
 pub(crate) fn prepare_own_scopes() {
     let _ = user_scopes();
@@ -3231,6 +3251,28 @@ fn scoped(argv: Vec<String>, name: &str, available: bool) -> Vec<String> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod scope_tests {
     use super::*;
+
+    /// ADR-0086 Amendment E (t-3558 S6b): a process in a service of its own (a user unit, or the system's), never the user manager's
+    /// own `user@N.service`, a scope, a session or the slices around them.
+    #[test]
+    fn a_service_of_its_own_is_told_from_the_user_manager_and_scopes() {
+        let user = "/user.slice/user-1000.slice/user@1000.service";
+        assert!(in_service(&format!(
+            "0::{user}/app.slice/agora-standby.service\n"
+        )));
+        assert!(in_service("0::/system.slice/agora.service\n"));
+        assert!(in_service(&format!(
+            "1:name=systemd:{user}/app.slice/agora-standby.service\n0::/\n"
+        )));
+        assert!(!in_service(&format!(
+            "0::{user}/app.slice/agora-takeover-1-2.scope\n"
+        )));
+        assert!(!in_service(&format!("0::{user}/init.scope\n")));
+        assert!(!in_service(
+            "0::/user.slice/user-1000.slice/session-4.scope\n"
+        ));
+        assert!(!in_service(""));
+    }
 
     /// Only an empty agent scope old enough is collected: one something runs in, one just made, and another program's scope are left.
     #[test]

@@ -593,6 +593,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   node does. But the start window and Settings → Agents still say only "cannot find the program on PATH", and the CLI's doctor runs
   with the shell's PATH, not the node's. Showing the node's own PATH, or "found in a folder not on it", needs a field in the kinds
   answer (`AgentKinds`): a schema decision.
+- **`crates/agora/tests/hub_takeover_standby.rs` reaches a dev Mac's real login jobs** (mac/agent-75, 2026-12-10, the t-3558 S6
+  cross-OS check). Its rig hides the services on Linux (a fake `systemctl` first on `PATH`) and Windows (`AGORA_SCHTASKS`), but on
+  macOS `servicecmd::any_registered()` reads the LaunchAgents of the home folder from the user database, not `HOME`: on a Mac with
+  `agora service` installed, `agora hub standby enable` would bootstrap a real `agora-standby` job, and since S6b the automatic
+  takeover's `install_role(Hub)` an `agora-hub` one, both pointing at the test's temporary home. CI's runners have none, so it never
+  shows there. A fix gives debug builds a seam for the LaunchAgents folder and `launchctl` (as `AGORA_SCHTASKS`), and the rig sets it;
+  until then run that file on a dev Mac only in a sandbox that denies `~/Library/LaunchAgents` and `launchctl`.
 
 
 ## Flaky tests (fix with a proof)
@@ -610,6 +617,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`try_lock`, `supervisor_busy`) or the hub's answer does not come within `GIVE_WAIT`; the test's `give` retries only
   `mesh.rate_limited` and the version lag. Unproven which; a fix needs the failing run's cause first (a probe on each of the two), then
   either a retry of `supervisor_busy` in the give or a wait in the test.
+- `agora-hub`'s `checkpoint::tests::under_a_writer_that_never_pauses_the_log_starts_over_and_its_file_stays_bounded` failed once
+  under load (agent-226, 2026-12-10, the whole `cargo test -p agora-hub --lib` on blackview beside another gate, `1169f3db8` + t-3558
+  S6, which changes no checkpoint code): "the log grew to 135832312 bytes", the never-started-over size. It passed alone 3 of 3 and in
+  the next whole run. A starved checkpoint thread seems never to reach its pass in the writer's 8,000 commits; a fix makes the test
+  wait for one pass (or count them) instead of hoping one runs.
 - `apps/web`'s `src/net/skipApproval.test.ts` "importing the gallery does not make a machine called "demo" capable" timed out at
   vitest's 5 s twice in `npx vitest run src/i18n src/net` (134 files, default workers) on gmktec while a `cargo test -p agora-node`
   ran beside it (agent-42, 2026-12-10, `c28d51a8c` + t-5890 s1, which changes no web code). It passed alone (24/24) and with

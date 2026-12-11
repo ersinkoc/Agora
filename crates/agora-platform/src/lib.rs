@@ -558,6 +558,28 @@ pub fn own_scopes() -> bool {
     }
 }
 
+/// Whether a process started now with [`spawn_detached`], in [`in_own_scope`], outlives a stop of the login service this process may run
+/// under (ADR-0086 Amendment E, t-3558 S6b: the automatic takeover stops the standby that starts it). Linux: when this process is in no
+/// systemd service of its own (a stop ends every process of the service's cgroup, and a new session does not leave it), or when the
+/// scopes work (proven on blackview, 2026-12-10: a scoped child of a stopped `KillMode=control-group` user unit runs on in its own
+/// scope; a plain one ends with it). macOS: a stop of a launchd job ends its process group, which a new session leaves (proven on the
+/// mac, 2026-12-10, macOS 27.2: after `launchctl remove`, a setsid child of the job runs on, a plain one ends with it). Windows: no
+/// (a task ends its job, and Windows never takes over automatically).
+pub fn detached_outlives_service() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::detached_outlives_service()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        true
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        false
+    }
+}
+
 /// An agent started in its own scope ended at once, which may mean the scopes stopped working (the user manager went away): checks
 /// again, off the caller's thread, and starts agents as before until the check says yes. `true` when this call started a check.
 pub fn recheck_own_scopes() -> bool {

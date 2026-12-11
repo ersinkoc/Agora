@@ -813,6 +813,24 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
     if let Some(code) = refuse(&Files::read(&dir)) {
         return code;
     }
+    // ADR-0086 Amendment E (t-3558 S6b): the takeover a won round started, never typed: unattended, with the old hub named, and with no
+    // bound of its own on the lag (a won round's is none).
+    let won = if o.auto_takeover {
+        if !o.yes || o.old_hub.is_none() || o.accept_unknown_lag || o.max_behind_positions.is_some()
+        {
+            say.err(key!("cli-bad-arguments"), &[]);
+            return ExitCode::from(2);
+        }
+        match auto_ready(o, &dir) {
+            Ok(w) => Some(w),
+            Err(why) => {
+                say.err(key!("cli-takeover-auto-refused"), &[("reason", why.into())]);
+                return ExitCode::from(1);
+            }
+        }
+    } else {
+        None
+    };
     let machine = crate::frontdoor::load(&h);
     let role = crate::frontdoor::Role::Standby;
     let was_running = crate::frontdoor::holder(&h, role).is_some();
@@ -885,7 +903,10 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
         return ExitCode::from(1);
     }
     let last_contact = files.acked.map(|(_, at)| at).max(head.map(|(_, at)| at));
+    // The epoch an automatic takeover makes: the one after the record its round was won for.
+    let auto_epoch = won.as_ref().map(|w| w.epoch.saturating_add(1));
     let facts = crate::takeovercmd::StandbyFacts {
+        won,
         committed_pos: files.acked.map_or(0, |(pos, _)| pos),
         behind: behind(head, files.acked, since, head_on_stream(&dir)),
         heard_s: last_contact.map(|at| now_ms().saturating_sub(at) / 1000),
@@ -915,6 +936,11 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
             if left {
                 say.err(key!("cli-takeover-standby-role-left"), &[]);
                 return ExitCode::from(1);
+            }
+            if let Some(epoch) = auto_epoch {
+                if !serve_after_auto(say, o, &hub_dir, epoch) {
+                    return ExitCode::from(1);
+                }
             }
             ExitCode::SUCCESS
         }
@@ -1114,7 +1140,7 @@ async fn listen_for_votes(listener: Arc<agora_hub::vote_answer::Listener>) {
 
 /// The copy's side of the takeover's refusals, kept while the copy is as it was when it was looked at (the hub is silent while a
 /// candidate asks, so the copy does not change): what it was looked at under, and what it came to.
-type CopyLook = Option<(String, Result<Vec<String>, &'static str>)>;
+type CopyLook = Option<(String, Result<crate::takeovercmd::CopyLooked, &'static str>)>;
 
 /// What the takeover's checks read now, for [`CopyLook`]: the copy's acknowledged position and head, and the size and time of the
 /// copy and of each file they read (the node's trusted devices and kept record, the terminal key, the link), and the hub folder's.
@@ -1148,12 +1174,17 @@ fn look_key(look: &crate::takeovercmd::AutoLook<'_>) -> String {
 /// would refuse. Here: a copy a takeover takes (not revoked, withdrawn, fenced, diverged or unsure) and its lag known and none at the
 /// last contact (the unattended takeover's own bound); then the takeover's own checks (`takeovercmd::auto_refusal`): a hub folder
 /// absent or empty, the terminal key `look.device_key` one of the owner's devices both the node and the copy hold, the copy's record
-/// there, of this machine's group, not older than the record its node keeps, and the old hub's addresses silent. `Err` names which,
-/// for the log. What only the takeover can know (its new CA, its certificate's names) is not checked.
+/// there, of this machine's group, not older than the record its node keeps, and the old hub's addresses silent; and first of all a
+/// takeover started from here able to outlive the stop of the standby's login service (`look.scoped`, S6b), as one that cannot is
+/// refused ("scope") only after its round is won. `Err` names which, for the log. What only the takeover can know (its new CA, its
+/// certificate's names) is not checked.
 fn could_take_over(
     look: &crate::takeovercmd::AutoLook<'_>,
     cache: &mut CopyLook,
 ) -> Result<(), &'static str> {
+    if !look.scoped {
+        return Err("scope");
+    }
     let dir = look.standby_dir;
     let files = Files::read(dir);
     if unpromotable(&files, dir).is_some() {
@@ -1174,7 +1205,7 @@ fn could_take_over(
     }
     match cache
         .as_ref()
-        .map(|(_, c)| crate::takeovercmd::auto_refusal(c))
+        .map(|(_, c)| crate::takeovercmd::auto_refusal(c, look.names))
     {
         Some(Some(why)) => Err(why),
         _ => Ok(()),
@@ -1261,6 +1292,310 @@ impl Candidacy {
     }
 }
 
+/// `<standby dir>/auto-takeover` (ADR-0086 Amendment E, t-3558 S6b): what a won round leaves for the takeover it starts, which takes it
+/// once ([`take_won`]) and goes ahead only when it is fresh ([`WON_FRESH_MS`]) and of the copy and record it would take over from.
+pub(crate) const WON_FILE: &str = "auto-takeover";
+/// How old a won round may be when its takeover reads it: the votes were for a silence seen then.
+pub(crate) const WON_FRESH_MS: u64 = 30_000;
+/// The largest the file may be: a few lines and the voters' names.
+const WON_MAX_BYTES: u64 = 16 * 1024;
+
+/// A round this machine won: the epoch of the record its votes were for and that record's takeover hash, this machine, its voters
+/// (itself among them) and when.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Won {
+    pub epoch: u64,
+    pub record_hash: String,
+    pub candidate: String,
+    pub voters: Vec<String>,
+    pub at_ms: u64,
+}
+
+impl Won {
+    fn render(&self) -> String {
+        format!(
+            "epoch {}\nrecord {}\ncandidate {}\nvoters {}\nat {}\n",
+            self.epoch,
+            self.record_hash,
+            self.candidate,
+            self.voters.join(" "),
+            self.at_ms
+        )
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        let mut field = |name: &str| {
+            lines
+                .next()
+                .and_then(|l| l.strip_prefix(name))
+                .and_then(|l| l.strip_prefix(' '))
+                .map(str::to_string)
+        };
+        let epoch = field("epoch")?.parse().ok()?;
+        let record_hash = field("record")?;
+        let candidate = field("candidate")?;
+        let voters: Vec<String> = field("voters")?.split(' ').map(str::to_string).collect();
+        let at_ms = field("at")?.parse().ok()?;
+        let word =
+            |w: &str| !w.is_empty() && !w.chars().any(|c| c.is_whitespace() || c.is_control());
+        (word(&record_hash)
+            && word(&candidate)
+            && voters.iter().all(|v| word(v))
+            && lines.next().is_none())
+        .then_some(Won {
+            epoch,
+            record_hash,
+            candidate,
+            voters,
+            at_ms,
+        })
+    }
+
+    /// Whether the takeover may start on it: at most [`WON_FRESH_MS`] old (and not from the future), and [`Won::is_for`].
+    pub(crate) fn holds(
+        &self,
+        me: &str,
+        record: &agora_protocol::v1::HubRecord,
+        now_ms: u64,
+    ) -> bool {
+        now_ms >= self.at_ms && now_ms - self.at_ms <= WON_FRESH_MS && self.is_for(me, record)
+    }
+
+    /// Won by this machine (among its own voters) for `record`, the one the copy holds: its epoch and takeover hash.
+    pub(crate) fn is_for(&self, me: &str, record: &agora_protocol::v1::HubRecord) -> bool {
+        self.candidate == me
+            && self.epoch == record.epoch
+            && self.record_hash == agora_hub::hub_record::takeover_hash(record)
+            && self.voters.iter().any(|v| v == me)
+    }
+}
+
+/// ADR-0086 Amendment E (t-3558 S6b): the takeover a won round started, checked while the standby still runs, since stopped and
+/// started again it would not know its lag for the rest of the outage, so a takeover that refused after the stop could never be tried
+/// again: the round's own file, taken once, fresh, for this machine and the record the copy holds; every refusal the candidate checked
+/// ([`could_take_over`]) once more; and the old hub named as the copy's record names it. `Err` names which, for the log.
+fn auto_ready(o: &Opts, dir: &Path) -> Result<Won, &'static str> {
+    let won = take_won(dir).ok_or("round")?;
+    let data = o.data.clone().unwrap_or_else(|| crate::home().join("data"));
+    let hub_dir = crate::hubcli::hub_dir(o);
+    let (device_key, link_dir) = (
+        crate::home().join("tui-device.p8"),
+        crate::hubcli::link_dir(),
+    );
+    let look = crate::takeovercmd::AutoLook {
+        standby_dir: dir,
+        data: &data,
+        hub_dir: &hub_dir,
+        device_key: &device_key,
+        link_dir: &link_dir,
+        names: &o.names,
+        scoped: true,
+    };
+    let mut cache: CopyLook = None;
+    could_take_over(&look, &mut cache)?;
+    let Some((_, Ok(copy))) = cache else {
+        return Err("copy");
+    };
+    let me = std::fs::read_to_string(link_dir.join("node-id")).map_err(|_| "other_group")?;
+    if !won.holds(me.trim(), &copy.before, now_ms()) {
+        return Err("round");
+    }
+    if o.old_hub.as_deref() != Some(copy.before.hub_name.as_str()) {
+        return Err("old_hub");
+    }
+    if o.listen != crate::takeovercmd::auto_listen(&copy.before).map(|a| a.to_string()) {
+        return Err("listen");
+    }
+    Ok(won)
+}
+
+/// ADR-0086 Amendment E (t-3558 S6b): starts the takeover a won round leads to, `agora hub takeover --from-standby --yes --old-hub NAME
+/// --auto --listen ADDR [--name N]...`, outside this run: it stops this run's role, and under a login service a stop ends every process
+/// of that service, so it runs in a scope of its own where the system has them ([`agora_platform::in_own_scope`]), detached from this
+/// process; refused where it would not outlive the stop ([`agora_platform::detached_outlives_service`]). Its output goes to
+/// `<Agora folder>/logs/takeover-auto.log`. Its process id, or what stopped it.
+fn start_takeover(won: &Won, args: Vec<String>) -> Result<u32, &'static str> {
+    if !agora_platform::detached_outlives_service() {
+        return Err("scope");
+    }
+    let exe = std::env::current_exe().map_err(|_| "start")?;
+    let argv: Vec<String> = std::iter::once(exe.to_string_lossy().into_owned())
+        .chain(args)
+        .collect();
+    let argv = agora_platform::in_own_scope(
+        argv,
+        &format!("agora-takeover-{}-{}", std::process::id(), won.at_ms),
+    );
+    let (program, args) = argv.split_first().ok_or("start")?;
+    let logs = crate::home().join("logs");
+    agora_platform::ensure_private_dir(&logs).map_err(|_| "start")?;
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    agora_platform::spawn_detached(&mut cmd, &logs.join("takeover-auto.log"))
+        .map(|d| d.pid)
+        .map_err(|_| "start")
+}
+
+/// The command line of the takeover a won round starts, after the program: with the candidate's own node and hub folders, so it checks
+/// what the candidate checked.
+fn takeover_args(
+    old_hub: &str,
+    listen: &str,
+    names: &[String],
+    data: &Path,
+    hub_dir: &Path,
+) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "hub",
+        "takeover",
+        "--from-standby",
+        "--yes",
+        "--old-hub",
+        old_hub,
+        "--auto",
+        "--listen",
+        listen,
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    for n in names {
+        args.push("--name".into());
+        args.push(n.clone());
+    }
+    for (flag, path) in [("--data", data), ("--hub-dir", hub_dir)] {
+        args.push(flag.into());
+        args.push(path.display().to_string());
+    }
+    args
+}
+
+/// ADR-0086 Amendment E (t-3558 S6b): after an automatic takeover nobody is there to start the hub or to follow it, so: this machine's
+/// roles name the hub, on the takeover's listen and folder; the hub starts as the machine's other roles do (its login service when it
+/// has them, else under its own supervisor); and this machine's node follows the new record. Each step that fails is said and audited
+/// (`hub.takeover_auto_after[step=…]`); the record stays, since nothing can undo it. `false` when one failed.
+fn serve_after_auto(say: &Say, o: &Opts, hub_dir: &Path, epoch: u64) -> bool {
+    let h = crate::home();
+    let mut failed: Vec<&'static str> = Vec::new();
+    let mut m = crate::frontdoor::load(&h).unwrap_or_else(|| crate::frontdoor::Machine::joined(&h));
+    if !m.has("hub") {
+        m.roles.push("hub".into());
+    }
+    m.hub_listen = o.listen.clone().unwrap_or_default();
+    m.hub_dir = hub_dir.to_path_buf();
+    if crate::frontdoor::save(&h, &m).is_err() {
+        failed.push("roles");
+    } else {
+        let started = if crate::servicecmd::any_registered() {
+            crate::servicecmd::install_role(say, &h, crate::frontdoor::Role::Hub)
+                == ExitCode::SUCCESS
+        } else {
+            crate::frontdoor::ensure(say, &h, &m, crate::frontdoor::Role::Hub, None).is_ok()
+        };
+        if !started {
+            failed.push("hub_start");
+        }
+    }
+    let file = hub_dir.join(format!("hub-record-epoch{epoch}.bin"));
+    let followed = agora_node::hub_record::read_file(&file).is_some_and(|r| {
+        let follow = Opts {
+            positional: vec![file.display().to_string()],
+            yes: true,
+            fingerprints: vec![r.ca_fingerprint],
+            data: o.data.clone(),
+            ..Opts::default()
+        };
+        crate::followcmd::node_follow(say, &follow) == ExitCode::SUCCESS
+    });
+    if !followed {
+        failed.push("node_follow");
+    }
+    if failed.is_empty() {
+        return true;
+    }
+    if let Ok(store) = agora_hub::store::SqliteStore::open(&hub_dir.join("hub.db")) {
+        for step in &failed {
+            let _ = agora_hub::audit::Audit::new(&store).record(
+                now_ms(),
+                "hub",
+                &format!("hub.takeover_auto_after[step={step}]"),
+                "",
+                "failed",
+            );
+        }
+    }
+    say.err(
+        key!("cli-takeover-auto-after-failed"),
+        &[("steps", failed.join(", ").into())],
+    );
+    false
+}
+
+/// Left by the round's winner, private and durable, before it starts the takeover.
+pub(crate) fn write_won(dir: &Path, won: &Won) -> std::io::Result<()> {
+    agora_platform::write_private_durable(&dir.join(WON_FILE), won.render().as_bytes())
+}
+
+/// The won round, read once: never through a link, only a regular file of this user's that no other can write, and removed as it is
+/// read, whatever it holds. `None` when there is none, or it cannot be read or understood.
+pub(crate) fn take_won(dir: &Path) -> Option<Won> {
+    use std::io::Read;
+    let path = dir.join(WON_FILE);
+    let file = agora_platform::open_read_no_follow(&path);
+    let _ = std::fs::remove_file(&path);
+    let file = file.ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || agora_platform::others_can_write(&meta) || meta.len() > WON_MAX_BYTES {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(WON_MAX_BYTES.saturating_add(1))
+        .read_to_string(&mut text)
+        .ok()?;
+    Won::parse(&text)
+}
+
+impl Candidacy {
+    /// ADR-0086 Amendment E (t-3558 S6b): a won round leads to its takeover: the round's file left ([`write_won`]), then the takeover
+    /// started outside this run ([`start_takeover`]), which stops this run. Once only: the round stays won for this run whatever comes of
+    /// it, and a run started again after a takeover that refused does not know its lag for the rest of the outage. Its process id, or
+    /// what stopped it.
+    fn start(
+        &self,
+        look: &crate::takeovercmd::AutoLook<'_>,
+        round: &agora_hub::vote_ask::Round,
+        facts: &agora_hub::vote_answer::Facts,
+    ) -> Result<u32, &'static str> {
+        let dir = look.standby_dir;
+        let Some((_, Ok(copy))) = &self.copy else {
+            return Err("copy");
+        };
+        let listen = crate::takeovercmd::auto_listen(&copy.before).ok_or("listen")?;
+        let won = Won {
+            epoch: facts.epoch,
+            record_hash: facts.record_hash.clone(),
+            candidate: facts.node_id.clone(),
+            voters: round.voters.clone(),
+            at_ms: now_ms(),
+        };
+        write_won(dir, &won).map_err(|_| "round")?;
+        let args = takeover_args(
+            &copy.before.hub_name,
+            &listen.to_string(),
+            look.names,
+            look.data,
+            look.hub_dir,
+        );
+        let started = start_takeover(&won, args);
+        if started.is_err() {
+            // Nothing will take it: it goes, so no later takeover finds it.
+            let _ = std::fs::remove_file(dir.join(WON_FILE));
+        }
+        started
+    }
+}
+
 /// ADR-0086 Amendment E (t-3558 S6a): this machine as a candidate, a [`Candidacy::step`] every [`VOTE_SYNC`], each kind of line logged
 /// at most once a minute. Inert until S6b: a won round is logged, and nothing is taken over.
 async fn ask_for_votes(
@@ -1274,6 +1609,9 @@ async fn ask_for_votes(
 ) {
     use agora_hub::vote_ask::{NotRun, ANSWER_WAIT};
     let mut log = CandidateLog { last: None };
+    // Whether a takeover started later can run in a scope of its own is checked now, off this task, long before a round can be won.
+    agora_platform::prepare_own_scopes();
+    let scoped = agora_platform::detached_outlives_service();
     let mut candidacy = Some(Candidacy::default());
     loop {
         tokio::time::sleep(VOTE_SYNC).await;
@@ -1296,12 +1634,17 @@ async fn ask_for_votes(
                 crate::home().join("tui-device.p8"),
                 crate::hubcli::link_dir(),
             );
+            let names = crate::frontdoor::load(&crate::home())
+                .map(|m| m.hub_names)
+                .unwrap_or_default();
             let look = crate::takeovercmd::AutoLook {
                 standby_dir: &dir,
                 data: &data,
                 hub_dir: &hub_dir,
                 device_key: &device_key,
                 link_dir: &link_dir,
+                names: &names,
+                scoped,
             };
             let copy = dir.join(standby_copy::COPY_FILE);
             let step = c.step(
@@ -1315,10 +1658,15 @@ async fn ask_for_votes(
                 &|bytes: &[u8]| node_sign(&socket, bytes),
                 ANSWER_WAIT,
             );
-            (c, step, l.facts().map(|f| f.epoch))
+            let facts = l.facts();
+            let started = match (&step, facts.as_deref()) {
+                (Step::Ran(Ok(r)), Some(f)) if r.reached() => Some(c.start(&look, r, f)),
+                _ => None,
+            };
+            (c, step, facts.map(|f| f.epoch), started)
         })
         .await;
-        let Ok((c, step, epoch)) = looked else {
+        let Ok((c, step, epoch, started)) = looked else {
             return;
         };
         candidacy = Some(c);
@@ -1331,13 +1679,26 @@ async fn ask_for_votes(
                     "standby: may ask for votes to take over epoch {epoch}, but its takeover would refuse ({why}): not asking"
                 ),
             ),
-            Step::Ran(Ok(r)) if r.reached() => vote_log(&format!(
-                "standby: {} of {} voted for this machine to take over epoch {} ({})",
-                r.granted,
-                r.needed,
-                r.epoch,
-                r.voters.join(", ")
-            )),
+            Step::Ran(Ok(r)) if r.reached() => {
+                vote_log(&format!(
+                    "standby: {} of {} voted for this machine to take over epoch {} ({})",
+                    r.granted,
+                    r.needed,
+                    r.epoch,
+                    r.voters.join(", ")
+                ));
+                match started {
+                    Some(Ok(pid)) => vote_log(&format!(
+                        "standby: started the takeover of epoch {} (process {pid}); it stops this run",
+                        r.epoch
+                    )),
+                    Some(Err(why)) => vote_log(&format!(
+                        "standby: could not start the takeover of epoch {} ({why}); not asking again in this run",
+                        r.epoch
+                    )),
+                    None => {}
+                }
+            }
             Step::Ran(Ok(r)) => {
                 let refused: Vec<String> =
                     r.refused.iter().map(|(v, c)| format!("{v}: {c}")).collect();
@@ -2115,6 +2476,10 @@ mod tests {
                     .sign(&agora_protocol::hub_record::signed_message(&r))
                     .unwrap();
                 hub.publish_hub_record(r, 1).unwrap();
+                // A screen password, so a machine whose interfaces reach the internet may listen on all of them (S6b).
+                agora_hub::password::ScreenPassword::with_iterations(hub.store(), 1)
+                    .set("a long enough screen password")
+                    .unwrap();
             }
             std::fs::write(link.join("node-id"), "mac").unwrap();
             std::fs::write(link.join("ca.pem"), ca.cert_pem()).unwrap();
@@ -2154,6 +2519,8 @@ mod tests {
                 hub_dir: &self.hub_dir,
                 device_key: &self.key_file,
                 link_dir: &self.link,
+                names: &[],
+                scoped: true,
             }
         }
 
@@ -2230,6 +2597,106 @@ mod tests {
         assert_eq!(check(), Err("owner_key"));
         // The look at the copy is gone each time.
         assert!(!s.dir.join("takeover-look.db").exists());
+        // A takeover that could not outlive the standby's service (S6b's "scope") is known before any vote, and checked first.
+        let unscoped = crate::takeovercmd::AutoLook {
+            scoped: false,
+            ..s.look()
+        };
+        assert_eq!(could_take_over(&unscoped, &mut None), Err("scope"));
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S6b): the command line a won round starts reads, through the program's own parser, as the
+    /// unattended `--auto` takeover from the standby with the candidate's names and folders.
+    #[test]
+    fn a_won_rounds_takeover_reads_as_the_auto_takeover() {
+        let args = takeover_args(
+            "blackview",
+            "0.0.0.0:7444",
+            &["box.lan".into(), "192.168.1.5".into()],
+            Path::new("/home/u/.agora/data"),
+            Path::new("/home/u/.agora/hub"),
+        );
+        let (words, o) = crate::split(&args).expect("parsed");
+        assert_eq!(words, ["hub", "takeover"]);
+        assert!(o.from_standby && o.yes && o.auto_takeover);
+        assert!(!o.accept_unknown_lag && o.max_behind_positions.is_none() && o.from.is_none());
+        assert_eq!(o.old_hub.as_deref(), Some("blackview"));
+        assert_eq!(o.listen.as_deref(), Some("0.0.0.0:7444"));
+        assert_eq!(o.names, ["box.lan", "192.168.1.5"]);
+        assert_eq!(o.data.as_deref(), Some(Path::new("/home/u/.agora/data")));
+        assert_eq!(o.hub_dir.as_deref(), Some(Path::new("/home/u/.agora/hub")));
+        assert!(crate::route(&words, &o).is_some());
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S6b): the file a won round leaves is read once, only from this user's own regular file, and holds
+    /// only while it is fresh, for this machine among its voters and for the record the copy holds.
+    #[test]
+    fn a_won_round_is_taken_once_fresh_and_for_this_record() {
+        let dir = std::env::temp_dir().join(format!("agora-won-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = v1::HubRecord {
+            epoch: 3,
+            hub_name: "blackview".into(),
+            auto_takeover_until_ms: 5,
+            ..Default::default()
+        };
+        let won = Won {
+            epoch: 3,
+            record_hash: agora_hub::hub_record::takeover_hash(&record),
+            candidate: "gmktec".into(),
+            voters: vec!["gmktec".into(), "mac".into()],
+            at_ms: 1_000_000,
+        };
+        assert_eq!(take_won(&dir), None, "no file, no round");
+        write_won(&dir, &won).unwrap();
+        assert_eq!(take_won(&dir), Some(won.clone()));
+        assert_eq!(take_won(&dir), None, "taken once");
+        let now = won.at_ms + WON_FRESH_MS;
+        assert!(won.holds("gmktec", &record, now));
+        assert!(!won.holds("gmktec", &record, now + 1), "too old");
+        assert!(
+            !won.holds("gmktec", &record, won.at_ms - 1),
+            "from the future"
+        );
+        assert!(!won.holds("mac", &record, now), "another machine's round");
+        let newer = v1::HubRecord {
+            serial: 2,
+            ..record.clone()
+        };
+        assert!(!won.holds("gmktec", &newer, now), "another record");
+        let without_me = Won {
+            voters: vec!["mac".into()],
+            ..won.clone()
+        };
+        assert!(!without_me.holds("gmktec", &record, now));
+        assert!(won.is_for("gmktec", &record), "the stop does not age it");
+        // Damaged, or not this user's own.
+        for text in [
+            "",
+            "epoch 3\n",
+            &format!("{}extra\n", won.render()),
+            &won.render()
+                .replace("candidate gmktec", "candidate gm ktec"),
+        ] {
+            agora_platform::write_private(&dir.join(WON_FILE), text.as_bytes()).unwrap();
+            assert_eq!(take_won(&dir), None, "{text:?}");
+            assert!(!dir.join(WON_FILE).exists());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            write_won(&dir, &won).unwrap();
+            std::fs::set_permissions(dir.join(WON_FILE), std::fs::Permissions::from_mode(0o622))
+                .unwrap();
+            assert_eq!(take_won(&dir), None, "others can write it");
+            let elsewhere = dir.join("elsewhere");
+            agora_platform::write_private(&elsewhere, won.render().as_bytes()).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, dir.join(WON_FILE)).unwrap();
+            assert_eq!(take_won(&dir), None, "a link");
+            assert!(elsewhere.exists(), "only the link goes");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// ADR-0086 Amendment E (t-3558 S6a): a candidate whose takeover would refuse spends no vote (its own book untouched) and sends

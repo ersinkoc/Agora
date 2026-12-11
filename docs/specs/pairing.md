@@ -580,8 +580,26 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
     (IPv4 limited and directed broadcast from each interface and the IPv6 group on each interface, as `AGORA-FIND1` reaches the LAN;
     each sent once, since a nonce is answered once), and the answers for 3 s, counted as above on a new tally each round; only an
     answer that echoes one of the round's nonces takes one of the 256 places a round reads. **The
-    members must share a LAN or link with the candidate**: nothing holds their addresses (a follow-up). Until S6b a won round is
-    logged and nothing is taken over.
+    members must share a LAN or link with the candidate**: nothing holds their addresses (a follow-up).
+  - **The takeover a won round starts** (S6b): the round's winner writes `<standby>/auto-takeover` (private and durable: the epoch and
+    takeover hash of the record its votes were for, this machine, its voters, the time) and starts `agora hub takeover --from-standby
+    --yes --old-hub NAME --auto --listen 0.0.0.0:PORT [--name N]...` detached and, on Linux, in a systemd scope of its own, since the
+    takeover stops the standby's own run and a stop of its login service (`KillMode=control-group`) would end it with it; where that
+    cannot be (no working scopes under a service; Windows), the candidate does not ask for votes at all (`scope`, logged), so an
+    epoch's votes are never spent on it. The takeover takes the file once, never
+    through a link nor from a file others can write, and goes ahead only on one at most 30 s old, for this machine among its voters and
+    for the record the copy holds; before it stops the standby it checks once more every refusal the candidate checked, the old hub's
+    name and the listen. A takeover that refused after that stop leaves the standby running again without a known lag, so **one attempt
+    is made per outage**; nothing is retried. On success its record carries none of the takeover part's four fields, its audit has
+    `hub.takeover_auto[epoch=N,voters=a+b+c]`, the machine's roles name the hub on that listen and folder, the hub starts as its other
+    roles do (its login service when it has them, else under its own supervisor), and its node follows the new record; a step of these
+    that fails is audited as `hub.takeover_auto_after[step=…]` and said in the takeover's log (`<Agora folder>/logs/takeover-auto.log`).
+  - **The automatic record's addresses**: the hub listens on every IPv4 address on the port of the old record's first address, and its
+    record names the owner's `hub_names` first, then host names, then addresses by how likely another machine reaches them: tailnet
+    (100.64/10), 192.168/16, 10/8, 172.16/12, other IPv4, IPv6 (at most 8 are kept). Docker's bridges are in 172.16/12 too, so on a
+    machine whose LAN is also in 172.16/12 and that has more than a few bridges, the LAN addresses can still be cut: name them in
+    `hub_names`. A listen that would reach the internet without a screen password, or a record with no address, is refused before any
+    vote is asked (`listen`, `no_address`). Inert until the capability is stated (S6c).
   - **Vectors:** `schema/fixtures/signing/takeover-vote-request-v1.json` (the request's signed bytes, and one request and answer
     datagram with its tag) and `schema/fixtures/signing/takeover-vote-v1.json` (the vote's signed bytes). The schema supplement
     (`docs/reviews/2026-12-06-auto-takeover-schema-supplement.md`) named `schema/fixtures/hub-record/` for the takeover vectors; they are
