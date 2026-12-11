@@ -30,11 +30,12 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
-/// S3; it leaves with S6, the candidate) and ADR-0019 Amendment C's `hub.restart.v1` (t-5509 schema step; it leaves with C3) and
-/// ADR-0169's `flow.v1`, `flow.give.v1` and `flow.check.v1` (t-6001 schema step; they leave with the runner and the node's check) and
+/// S3; it leaves with S6, the candidate) and ADR-0169's `flow.v1`, `flow.give.v1` and `flow.check.v1` (t-6001 schema step; they
+/// leave with the runner and the node's check) and
 /// ADR-0172's `github.gh_read.v1` (t-6009 schema step; it leaves with the node step, a node offering it under its policy) and
 /// ADR-0173's `workspace.held_notice.v1` (t-5974 schema step; it leaves with the node step 2a and the hub step 2b).
-/// Earlier ones left: ADR-0019 Amendment C's `hub.releases.check.v1` with C1 and `ReleaseKeep` (t-5509 slice 2b), ADR-0170's
+/// Earlier ones left: ADR-0019 Amendment C's `hub.restart.v1` with C3's hub step (t-5509, offered under a supervisor that restarts into
+/// it), its `hub.releases.check.v1` with C1 and `ReleaseKeep` (t-5509 slice 2b), ADR-0170's
 /// `agent.start_grant.v1` with its node step (t-5861 step 2), ADR-0171's
 /// `files.folder_create.v1` and `git.clone.v1` with their node step (t-5890 step 2a, a node offers them under its policy), ADR-0168's
 /// `chat.transcript.v1` with S2b (t-5520, the node's reader), ADR-0166's
@@ -49,8 +50,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
-    // ADR-0019 Amendment C (t-5509 schema step): the hub offers it to its owner's window from C3 (the restart); a node never does.
-    agora_protocol::handshake::HUB_RESTART_V1,
     // ADR-0169 (t-6001 schema step): the writer offers `flow.v1` from the runner (S3); a node offers `flow.give.v1` and
     // `flow.check.v1` under its policy `flow = give | give_and_check` from its step (S4).
     agora_protocol::handshake::FLOW_V1,
@@ -259,6 +258,10 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0019 Amendment C, C1 to C3 step 1 (t-5509): checks the release host itself, names the known releases in `ReleaseList`'s
     // `available` and keeps one on its owner's `ReleaseKeep`.
     agora_protocol::handshake::HUB_RELEASES_CHECK_V1,
+    // ADR-0019 Amendment C, C3 step 3 (t-5509): restarts into its machine's new release on its owner's `HubRestart`, offered to the
+    // unscoped owner's window only under `agora supervise hub` of a release that restarts into it (`hubrestart::supervised_program`); a
+    // node never offers it.
+    agora_protocol::handshake::HUB_RESTART_V1,
     // ADR-0019 Amendment A: routes a window's `NodeUpdate` to a node that offers it (and none newer than this hub).
     agora_protocol::handshake::NODE_UPDATE_V1,
     // ADR-0088 Amendment A: the hub routes a window's signed `PreviewOpen`, `PreviewClose` and `PreviewList`, and carries the forward's
@@ -448,7 +451,7 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
     {
         return code;
     }
-    let run = || -> Result<(), String> {
+    let run = || -> Result<bool, String> {
         // t-5219 F2560: a hub in its default place makes (or closes) Agora's folder around it as the person's only.
         if o.hub_dir.is_none() {
             crate::private_home(&home());
@@ -594,12 +597,10 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                 .configure(addr, acceptor_slot.clone(), o.preview_ports);
             // ADR-0019 Amendment A decision 3: the releases `agora hub releases add` keeps, handed to nodes and the owner's window; their
             // files are opened without following a link at any folder beneath it (ADR-0142 Amendment B).
-            state
-                .hub
-                .keep_releases_in(
-                    agora_hub::releases::dir_in(&dir),
-                    agora_platform::open_read_beneath_no_follow,
-                );
+            state.hub.keep_releases_in(
+                agora_hub::releases::dir_in(&dir),
+                agora_platform::open_read_beneath_no_follow,
+            );
             // ADR-0019 Amendment C, C1 (t-5509): the hub's own check of the release host (manifest and signature only), unless its
             // `hub-policy.toml` turns it off; the known releases it finds are offered to the owner's window.
             let release_base = o
@@ -614,17 +615,39 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             // ADR-0019 Amendment C, C3 step 1 (t-5509): the owner's `ReleaseKeep` keeps a known release as `agora hub releases add`
             // would, under the same pin (`<hub dir>/release-key`, else the key this program carries); the answer has codes only.
             let keep_dir = dir.clone();
-            state.hub.keep_known_releases_with(Arc::new(move |version: &str| {
-                crate::releasecheck::keep_allowed(&keep_dir)?;
-                crate::releasescmd::keep(
-                    &release_base,
-                    &keep_dir,
-                    version,
-                    &keep_dir.join("release-key"),
-                )
-                .map(|_| ())
-                .map_err(crate::releasescmd::KeepError::protocol)
-            }));
+            state
+                .hub
+                .keep_known_releases_with(Arc::new(move |version: &str| {
+                    crate::releasecheck::keep_allowed(&keep_dir)?;
+                    crate::releasescmd::keep(
+                        &release_base,
+                        &keep_dir,
+                        version,
+                        &keep_dir.join("release-key"),
+                    )
+                    .map(|_| ())
+                    .map_err(crate::releasescmd::KeepError::protocol)
+                }));
+            // ADR-0019 Amendment C, C3 step 3 (t-5509): under `agora supervise hub` of a release that restarts into an update (it
+            // names the program it runs), the owner's `HubRestart` restarts the hub into the release its machine's node put in place,
+            // once that program is a kept, verified release newer than this hub; the supervisor waits for `run/hub.version`.
+            if let Some(program) = crate::hubrestart::supervised_program() {
+                let run_dir = home().join("run");
+                let (hub_dir, handoff_dir) = (dir.clone(), run_dir.clone());
+                state.hub.restart_with(Arc::new(move || {
+                    crate::hubrestart::ready(
+                        &program,
+                        &hub_dir,
+                        &handoff_dir,
+                        env!("CARGO_PKG_VERSION"),
+                    )
+                }));
+                let _ = crate::hubrestart::write_started(
+                    &run_dir,
+                    env!("CARGO_PKG_VERSION"),
+                    std::process::id(),
+                );
+            }
             watch_remote_names(&dir, &leaf);
             keep_certificates_fresh(&state, &leaf);
             // The hub can pair once it knows the hash of the certificate machines will see; the switch is closed until the owner
@@ -707,16 +730,25 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             // open minutes of terminal input go into the audit trail first, for at most 2 s, and a second request ends it at once
             // (`catch_stop_requests_once`). Then this hub's tunnels end with it, as `agora down` ends them (RM-08: a hub killed by
             // the signal left its `ssh` processes running until the next start).
+            // ADR-0019 Amendment C, C3 step 3 (t-5509): the owner's `HubRestart`, once answered, ends the hub the same clean way, with the
+            // update code for its supervisor.
             let flush_hub = Arc::clone(&state.hub);
-            tokio::select! {
-                () = server::run_slot(listener, state, acceptor_slot) => {}
-                () = stop_request() => {
-                    let _ = server::flush_audit_rollups_at_stop(flush_hub, std::time::Duration::from_secs(2)).await;
-                    drop(_tunnels);
-                    end_left_tunnels(&dir.join(SSH_CHILDREN), true);
-                }
+            let restart_hub = Arc::clone(&state.hub);
+            let ended = tokio::select! {
+                () = server::run_slot(listener, state, acceptor_slot) => None,
+                () = stop_request() => Some(false),
+                () = restart_hub.restart_requested() => Some(true),
+            };
+            if ended.is_some() {
+                let _ = server::flush_audit_rollups_at_stop(
+                    flush_hub,
+                    std::time::Duration::from_secs(2),
+                )
+                .await;
+                drop(_tunnels);
+                end_left_tunnels(&dir.join(SSH_CHILDREN), true);
             }
-            Ok(())
+            Ok(ended == Some(true))
         });
         // K14 (agent-113's review): the connections' tasks and any blocking write still running get at most 2 s more, so a stop
         // never waits on a slow client or a held store.
@@ -726,7 +758,9 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
         ran
     };
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        // The update code (75) tells `agora supervise hub` to start the new program at once (`run/hub.update`).
+        Ok(true) => ExitCode::from(agora_node::updates::EXIT_UPDATE as u8),
+        Ok(false) => ExitCode::SUCCESS,
         Err(e) => {
             say.err(key!("cli-hub-failed"), &[("reason", e.into())]);
             ExitCode::from(1)

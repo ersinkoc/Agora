@@ -180,6 +180,7 @@ mod githubcmd;
 mod hold;
 mod hub_token_list;
 mod hubcli;
+mod hubrestart;
 mod joincmd;
 mod manualcmd;
 mod mcpbridge;

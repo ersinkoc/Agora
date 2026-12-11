@@ -126,6 +126,21 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
 }
 
+/// ADR-0019 Amendment C, C3 step 3 (t-5509): `hub.restart.v1` in the unscoped owner's `Welcome`, only from a hub that was told how to
+/// restart (`restarts`: under `agora supervise hub` of a release that restarts into an update). Every other window, and every window of
+/// a hub started another way, is not offered it, and the hub refuses its `HubRestart`.
+pub(crate) fn offer_hub_restart(
+    welcome: &mut v1::Welcome,
+    access: &crate::users::Access,
+    restarts: bool,
+) {
+    if restarts && access.role == crate::users::Role::Owner && access.projects.is_none() {
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::HUB_RESTART_V1.to_owned());
+    }
+}
+
 pub(super) fn task_field_size(task: &v1::TaskSnapshot, tag: u32, payload: usize) -> usize {
     let len = task.encoded_len();
     let extra = prost::encoding::key_len(tag)
@@ -1485,15 +1500,16 @@ where
     // ADR-0106: the first frame a window gets says the role of the person it signed in as, for this connection (a change of role or
     // grants ends it, below). A window sends no `Hello`, so this `Welcome` comes unasked, before the snapshot; an older window ignores
     // a control frame it does not use.
+    let mut welcome = v1::Welcome {
+        // ADR-0086 step 2: the hub's epoch, for every window (a number, nothing of the record itself).
+        hub_epoch: hub.hub_epoch(),
+        ..client_welcome(&current, now_ms())
+    };
+    offer_hub_restart(&mut welcome, &current, hub.restarter().is_some());
     conn.send(&frame(
         STREAM_CONTROL,
         kinds::WELCOME,
-        v1::Welcome {
-            // ADR-0086 step 2: the hub's epoch, for every window (a number, nothing of the record itself).
-            hub_epoch: hub.hub_epoch(),
-            ..client_welcome(&current, now_ms())
-        }
-        .encode_to_vec(),
+        welcome.encode_to_vec(),
     ))
     .await?;
     // A member or viewer gets a snapshot cut to their projects, whatever position they ask from (a replay from the log would be

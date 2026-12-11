@@ -280,6 +280,29 @@ where
             .await?;
         return Ok(());
     }
+    // ADR-0019 Amendment C, C3 step 3 (t-5509): the owner restarts the hub into its machine's new release. Answered (and audited)
+    // before the hub is asked to restart, so the window has the answer before the connection ends.
+    if let Some(resp) = hub_restart(hub, who, &req).await {
+        let restarts = matches!(resp.result, Some(command_response::Result::Ok(_)));
+        let outcome = match &resp.result {
+            Some(command_response::Result::Err(e)) => e.code.clone(),
+            _ => "ok".to_string(),
+        };
+        let _ = crate::audit::Audit::new(hub.store()).record_target(
+            &who.session,
+            now_ms(),
+            &who.user,
+            "HubRestart",
+            &outcome,
+            &crate::audit::Target::default(),
+        );
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        if restarts {
+            hub.request_restart();
+        }
+        return Ok(());
+    }
     // ADR-0019 Amendment A (t-601): the releases the hub keeps, for the owner's window.
     if let Some(resp) = release_command(hub, who, &req) {
         conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
@@ -1044,12 +1067,15 @@ where
                     revoke: None,
                 }));
             }
-            // ADR-0115: a project in the spelling that node knows it by.
-            (
-                hub.router()
-                    .send(&node, hub.spelled_for(&node, req.clone()))?,
-                None,
-            )
+            // ADR-0115: a project in the spelling that node knows it by. ADR-0019 Amendment C, C3 step 2: the update of the hub's own
+            // home that goes ahead of it.
+            let spelled = hub.spelled_for(&node, req.clone());
+            let sent = if hub.home_update_ahead(&node, &req) {
+                hub.router().send_ahead(&node, spelled)?
+            } else {
+                hub.router().send(&node, spelled)?
+            };
+            (sent, None)
         };
         Ok(Inflight {
             client_request_id: client_request_id.clone(),

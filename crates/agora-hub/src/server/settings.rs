@@ -229,8 +229,8 @@ pub(crate) fn plugin_command(
 
 /// ADR-0019 Amendment A (t-601): the releases this hub keeps (`ReleaseList`), for its owner only: updating a machine is the owner's
 /// decision, so a member or a viewer is refused. `channel` empty lists every channel. A request that names a node is refused, as for the
-/// device commands. `ReleaseKeep` and `HubRestart` (ADR-0019 Amendment C) likewise, from
-/// the unscoped owner. `None` for any other command.
+/// device commands. `ReleaseKeep` and `HubRestart` (ADR-0019 Amendment C) likewise, from the unscoped owner: what reaches here of them
+/// is refused ([`release_keep`] and [`hub_restart`] take the owner's on a hub told how). `None` for any other command.
 pub(crate) fn release_command(
     hub: &Hub,
     who: &crate::users::Access,
@@ -238,8 +238,9 @@ pub(crate) fn release_command(
 ) -> Option<v1::CommandResponse> {
     let l = match &req.command {
         Some(command_request::Command::ReleaseList(l)) => l,
-        // ADR-0019 Amendment C (t-5509 schema step): keeping a known release (C1) and the hub's restart (C3) are its unscoped owner's;
-        // until they are built the hub names the capability it does not offer yet.
+        // ADR-0019 Amendment C (t-5509): keeping a known release (C1) and the hub's restart (C3) are its unscoped owner's; a hub
+        // without the keeper or the restarter (a test's; for the restart, one not under `agora supervise hub` of this release) names the
+        // capability it does not offer.
         Some(
             command_request::Command::ReleaseKeep(_) | command_request::Command::HubRestart(_),
         ) => {
@@ -385,6 +386,64 @@ pub(crate) fn release_keep(
         let _ = tx.send(resp);
     });
     Some(Answer::Later(rx))
+}
+
+/// ADR-0019 Amendment C, C3 step 3 (t-5509): `HubRestart` from the unscoped owner of a hub that was told how to restart (under `agora
+/// supervise hub`); `None` for anything else, which [`release_command`] answers (a request naming a node, anyone else, a hub without the
+/// restarter). The check (the program on its machine is a kept, verified release newer than the hub) runs off this loop; one restart at
+/// a time (`update.busy`). Its answer says whether the hub restarts: the caller sends it, then asks the hub to restart
+/// ([`Hub::request_restart`]).
+pub(crate) async fn hub_restart(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+) -> Option<v1::CommandResponse> {
+    let Some(command_request::Command::HubRestart(_)) = &req.command else {
+        return None;
+    };
+    if !req.target_node.is_empty()
+        || who.role != crate::users::Role::Owner
+        || who.projects.is_some()
+    {
+        return None;
+    }
+    let restarter = hub.restarter()?;
+    let busy = Arc::clone(hub.hub_restarting());
+    let result = if busy
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        )
+        .is_err()
+    {
+        Err(Error::new(ErrorCode::UpdateBusy))
+    } else {
+        let work = tokio::task::spawn_blocking(move || restarter());
+        let result = match tokio::time::timeout(crate::releases::RESTART_CHECK_WAIT, work).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(_)) | Err(_) => {
+                Err(Error::new(ErrorCode::Internal).with("incident_id", "hub-restart"))
+            }
+        };
+        // Refused: another may ask again. Ready: the flag stays, the hub restarts.
+        if result.is_err() {
+            busy.store(false, std::sync::atomic::Ordering::Release);
+        }
+        result
+    };
+    Some(match result {
+        Ok(version) => v1::CommandResponse {
+            request_id: req.request_id.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::HubRestart(v1::HubRestartResult {
+                    version,
+                })),
+            })),
+        },
+        Err(e) => error_response(&req.request_id, &e),
+    })
 }
 
 /// ADR-0086 step 2 (M3.9): the hub record commands a window sends, answered here; `None` for any other command. Drafting and publishing

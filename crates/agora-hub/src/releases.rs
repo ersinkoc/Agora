@@ -583,6 +583,15 @@ pub fn available(
 /// error only, with no person's words (a URL or curl's own reason stays out of the answer).
 pub type Keeper = Arc<dyn Fn(&str) -> Result<(), Error> + Send + Sync>;
 
+/// ADR-0019 Amendment C, C3 step 3 (t-5509): checks that the program on the hub's machine is a kept, verified release newer than the
+/// hub and readies its restart into it (the hub's command passes it only under `agora supervise hub`, which restarts into it and puts the
+/// previous program back). The version it restarts into, or a protocol error only (`update.hub_not_newer`). It blocks: it reads the
+/// program whole.
+pub type Restarter = Arc<dyn Fn() -> Result<String, Error> + Send + Sync>;
+
+/// The longest the owner's `HubRestart` waits for [`Restarter`]'s check before it is answered `internal`.
+pub const RESTART_CHECK_WAIT: Duration = Duration::from_secs(60);
+
 /// The longest a keep may take before the owner is answered (`update.feed_unreachable`, `status` `timeout`); its download still ends on
 /// its own time (each file is bounded by `curl`'s), and no other keep starts until it has.
 pub const KEEP_WAIT: Duration = Duration::from_secs(45 * 60);

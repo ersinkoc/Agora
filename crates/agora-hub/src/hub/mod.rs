@@ -384,6 +384,13 @@ pub struct Hub {
     release_keeper: std::sync::OnceLock<crate::releases::Keeper>,
     /// One keep at a time; the keep's own task clears it when its download ends.
     release_keeping: Arc<std::sync::atomic::AtomicBool>,
+    /// ADR-0019 Amendment C, C3 step 3 (t-5509): how the hub checks and readies its restart into its machine's new release
+    /// (`HubRestart`), set by the hub's command only under a supervisor that restarts into it.
+    hub_restarter: std::sync::OnceLock<crate::releases::Restarter>,
+    /// One `HubRestart` at a time; cleared when its check refuses, kept once the hub restarts.
+    hub_restarting: Arc<std::sync::atomic::AtomicBool>,
+    /// Woken once the owner's `HubRestart` was answered: the hub's command then stops as on a stop request and ends with the update code.
+    restart_wanted: tokio::sync::Notify,
     inner: Mutex<Inner>,
 }
 
@@ -669,6 +676,9 @@ impl Hub {
             release_check: crate::releases::Check::default(),
             release_keeper: std::sync::OnceLock::new(),
             release_keeping: Arc::default(),
+            hub_restarter: std::sync::OnceLock::new(),
+            hub_restarting: Arc::default(),
+            restart_wanted: tokio::sync::Notify::new(),
             local_node: std::sync::OnceLock::new(),
             record_facts: std::sync::OnceLock::new(),
             superseded: Mutex::new(None),
@@ -958,6 +968,49 @@ impl Hub {
     /// Whether a keep runs now (one at a time).
     pub fn release_keeping(&self) -> &Arc<std::sync::atomic::AtomicBool> {
         &self.release_keeping
+    }
+
+    /// ADR-0019 Amendment C, C3 step 3 (t-5509): restarts into its machine's new release with `restart`, said once at the hub's start
+    /// by its command, and only under `agora supervise hub` of a release that restarts into it. A hub never told offers no
+    /// `hub.restart.v1` and answers `HubRestart` with `protocol.capability_missing`.
+    pub fn restart_with(&self, restart: crate::releases::Restarter) {
+        let _ = self.hub_restarter.set(restart);
+    }
+
+    /// How the hub restarts into its machine's new release, when its command said so.
+    pub fn restarter(&self) -> Option<crate::releases::Restarter> {
+        self.hub_restarter.get().cloned()
+    }
+
+    /// Whether a `HubRestart` runs now (one at a time).
+    pub fn hub_restarting(&self) -> &Arc<std::sync::atomic::AtomicBool> {
+        &self.hub_restarting
+    }
+
+    /// ADR-0019 Amendment C, C3 step 2 (t-5509): whether `req`, sent to `node`, is a `NodeUpdate` newer than this hub that may go ahead of
+    /// it: `node` is the node of the hub's own home ([`Self::local_node`], its certificate checked), the release is kept here, and the
+    /// hub restarts into it ([`Self::restarter`], under a supervisor that puts it back). Decision 9's cap holds for every other node,
+    /// and for that node on a hub that does not restart.
+    pub fn home_update_ahead(&self, node: &str, req: &v1::CommandRequest) -> bool {
+        let Some(v1::command_request::Command::NodeUpdate(u)) = &req.command else {
+            return false;
+        };
+        agora_protocol::release::newer(&u.version, env!("CARGO_PKG_VERSION"))
+            && self.restarter().is_some()
+            && self
+                .kept_releases()
+                .is_some_and(|(dir, open)| crate::releases::entry(dir, &u.version, open).is_some())
+            && self.local_node().as_deref() == Some(node)
+    }
+
+    /// Asks the hub's command to stop and restart (after the owner's `HubRestart` was answered).
+    pub fn request_restart(&self) {
+        self.restart_wanted.notify_one();
+    }
+
+    /// Resolves once [`Self::request_restart`] was called (also when that was before this waits).
+    pub async fn restart_requested(&self) {
+        self.restart_wanted.notified().await;
     }
 
     /// K16: the count of connections still opening, per address.

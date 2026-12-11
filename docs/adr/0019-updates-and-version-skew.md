@@ -389,8 +389,26 @@ Build notes (t-5509, agent-227; agent-224 OK'd them 2026-12-10, none changes a d
   (`ReleaseList`) in Settings › About and updates, the same line in Machines' notice area, and a toast once per version on each device
   (Later is kept on that device; none over Machines or that section, which show the line). A release kept and newer than the hub shows as ready, with the next step until C3: `agora update` on
   the machine the hub runs on, since decision 9 offers no machine a release newer than the hub (docs/ux/settings.md).
+- **C3 in four steps** (agent-224 OK'd the plan, 2026-12-11): C3a the hub's `HubRestart`, C3b `supervise hub`'s put-back, C3c the
+  window's one "Update everything", C3d the drill on disposable homes before C3c is pushed; then C4.
+- **The hub restarts only under a supervisor that puts it back (C3a).** `agora hub run` takes `HubRestart`, and offers
+  `hub.restart.v1`, only when `agora supervise hub` started it with `AGORA_SUPERVISOR=update-v1` and the program it runs
+  (`AGORA_PROGRAM`, never the hub's own `current_exe`, which a replaced file turns into `… (deleted)`), as a node's update does. A
+  supervisor of an older release sets neither for its hub, so that hub offers no restart until its supervisor is restarted once with
+  this release; the window then says to run `agora update` on the hub's machine, as for a hub without `hub_local`. The guard (the
+  build note above) also wants `<program>.previous`, so there is a program to put back. The hub answers, writes the audit row and the
+  hand-off `run/hub.update`, then stops as on a stop request and ends with 75; it writes `run/hub.version` once it listens.
+- **Decision 9's cap gives way for the home's node only (C3 step 2).** The hub routes no `NodeUpdate` newer than itself, so step 2
+  could not run. On a hub that restarts into a release (above), a `NodeUpdate` newer than the hub goes to the node of its own home
+  (`hub_local`, by its certificate) for a release the hub keeps; every other node, and that node on any other hub, keeps the cap. The
+  node checks the decision's signature, its pin, channel and target as always. Should the hub then not restart (the window closed, the
+  check refused), that node runs ahead of its hub until the next "Update everything" or a restart by hand; the window says so.
+- **The home's node goes back with a hub put back (C3b, Q4).** `supervise hub` puts `<program>.previous` back, records the release as
+  failed in that node's data folder (so neither a decision nor `update.auto` applies it there again), and ends the node's process (the
+  pid and start time its lock names). The node's supervisor, of any release, starts the program now on disk after its restart wait; the
+  node's clean stop keeps its agents. Its record shows one restart for that, not a put-back.
 
-**Threat model (rows to add with the build).**
+**Threat model (rows to add with the build; C1 is T134, C3 T138).**
 - A compromised release host can show a notice only for a manifest the release key signed.
 - A compromised hub can still not make any node apply anything: each node's own pin and its signed decision still decide.
 - `HubRestart` lets an owner's session restart the hub (a short outage it could already cause by `agora down` on that machine). It never

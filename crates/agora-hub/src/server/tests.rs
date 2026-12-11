@@ -4121,9 +4121,9 @@ mod release_list_tests {
         }
     }
 
-    /// ADR-0019 Amendment C (t-5509 schema step): `ReleaseKeep` and `HubRestart` are the unscoped owner's; until C3 the hub names the
-    /// capability it does not offer yet for `HubRestart`, and for `ReleaseKeep` on a hub without the keeper (`release_keep` takes it
-    /// when there is one, slice 2b), and refuses anyone else (a member, a viewer, an owner limited to projects).
+    /// ADR-0019 Amendment C (t-5509 schema step): `ReleaseKeep` and `HubRestart` are the unscoped owner's; the hub names the
+    /// capability it does not offer for `HubRestart` on a hub without the restarter (`hub_restart` takes it when there is one, C3), and
+    /// for `ReleaseKeep` on a hub without the keeper (`release_keep` takes it when there is one, slice 2b), and refuses anyone else (a member, a viewer, an owner limited to projects).
     #[tokio::test]
     async fn keeping_a_release_and_the_hub_restart_are_the_unscoped_owners_and_not_offered_yet() {
         let hub =
@@ -4172,6 +4172,167 @@ mod release_list_tests {
         }
         assert_eq!(err(&owner, keep(), "n").0, "protocol.invalid_message");
         assert_eq!(err(&owner, restart(), "n").0, "protocol.invalid_message");
+    }
+
+    /// ADR-0019 Amendment C, C3 step 3 (t-5509): a hub told how to restart (under `agora supervise hub`) takes its unscoped owner's
+    /// `HubRestart`: the check's answer (the version, or its refusal), one at a time (`update.busy` while one is ready), a refusal
+    /// letting the next one try; anyone else, and a request naming a node, is left to `release_command`'s refusals. Only that owner's
+    /// window is offered `hub.restart.v1`, and only by such a hub.
+    #[tokio::test]
+    async fn the_unscoped_owner_restarts_a_hub_told_how_one_at_a_time() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        let who = |role, projects: Option<std::collections::BTreeSet<String>>| Access {
+            role,
+            user: "u".into(),
+            projects,
+            session: String::new(),
+        };
+        let req = |node: &str| v1::CommandRequest {
+            request_id: "r".into(),
+            target_node: node.into(),
+            command: Some(command_request::Command::HubRestart(v1::HubRestart {})),
+            ..Default::default()
+        };
+        let owner = who(Role::Owner, None);
+        // Not told how: left to `release_command` (`protocol.capability_missing`), and not offered.
+        assert!(hub_restart(&hub, &owner, &req("")).await.is_none());
+        let offered = |access: &Access, restarts: bool| {
+            let mut w = super::client::client_welcome(access, 0);
+            super::client::offer_hub_restart(&mut w, access, restarts);
+            w.capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::HUB_RESTART_V1)
+        };
+        assert!(!offered(&owner, false));
+        assert!(offered(&owner, true));
+        let scoped = who(Role::Owner, Some(["n/p".to_string()].into()));
+        for w in [&scoped, &who(Role::Member, None), &who(Role::Viewer, None)] {
+            assert!(!offered(w, true));
+        }
+        let ready = Arc::new(AtomicBool::new(false));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let (r, a) = (Arc::clone(&ready), Arc::clone(&asked));
+        hub.restart_with(Arc::new(move || {
+            a.fetch_add(1, Ordering::SeqCst);
+            if r.load(Ordering::SeqCst) {
+                Ok("0.3.99".to_string())
+            } else {
+                Err(Error::new(ErrorCode::UpdateHubNotNewer).with("version", "0.3.66"))
+            }
+        }));
+        // Anyone else, or a request naming a node: not taken here, the check never runs.
+        for w in [&scoped, &who(Role::Member, None), &who(Role::Viewer, None)] {
+            assert!(hub_restart(&hub, w, &req("")).await.is_none());
+        }
+        assert!(hub_restart(&hub, &owner, &req("n")).await.is_none());
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        let answer = |resp: v1::CommandResponse| match resp.result {
+            Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::HubRestart(r)),
+            })) => Ok(r.version),
+            Some(command_response::Result::Err(e)) => Err(e.code),
+            other => panic!("{other:?}"),
+        };
+        // Refused: answered with the check's code, and the next ask runs the check again.
+        assert_eq!(
+            answer(hub_restart(&hub, &owner, &req("")).await.unwrap()),
+            Err("update.hub_not_newer".to_string())
+        );
+        ready.store(true, Ordering::SeqCst);
+        assert_eq!(
+            answer(hub_restart(&hub, &owner, &req("")).await.unwrap()),
+            Ok("0.3.99".to_string())
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        // Ready to restart: another ask is busy, and its check does not run.
+        assert_eq!(
+            answer(hub_restart(&hub, &owner, &req("")).await.unwrap()),
+            Err("update.busy".to_string())
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+    }
+
+    /// ADR-0019 Amendment C, C3 step 2 (t-5509): an update newer than the hub goes ahead of it only to the node of its own home (by its
+    /// certificate), for a release it keeps, on a hub that restarts into it; decision 9's cap holds for everything else.
+    #[test]
+    fn only_the_home_node_runs_ahead_of_a_hub_that_restarts() {
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        let ca = crate::ca::Ca::generate("hub ca").unwrap();
+        let issue = |node: &str| {
+            let mut e = crate::enroll::Enrollment::new(hub.store());
+            let code = e.create_code(now_ms()).unwrap();
+            let (_, csr) = crate::ca::new_device_request().unwrap();
+            e.redeem(&ca, &code, node, &csr, now_ms()).unwrap().cert_pem
+        };
+        let home = issue("home");
+        issue("desk");
+        hub.set_local_node_source(Box::new(move || {
+            Some((b"home".to_vec(), home.clone().into_bytes()))
+        }));
+        let dir = std::env::temp_dir().join(format!("agora-test-ahead-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let kept = |version: &str| {
+            let at = dir.join(version);
+            std::fs::create_dir_all(&at).unwrap();
+            let manifest = format!(
+                "{{\"format\":1,\"version\":\"{version}\",\"channel\":\"stable\",\"published_ms\":1,\"targets\":[{{\"target\":\"x86_64-unknown-linux-gnu\",\"file\":\"agora-x86_64-unknown-linux-gnu\",\"size\":3,\"sha256\":\"{}\"}}]}}\n",
+                "a".repeat(64)
+            );
+            std::fs::write(at.join(agora_protocol::release::MANIFEST_FILE), manifest).unwrap();
+            std::fs::write(
+                at.join(format!("{}.sig", agora_protocol::release::MANIFEST_FILE)),
+                "sig",
+            )
+            .unwrap();
+        };
+        kept("999.0.0");
+        let update = |version: &str| v1::CommandRequest {
+            command: Some(command_request::Command::NodeUpdate(v1::NodeUpdate {
+                version: version.into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        // A hub that keeps no releases and does not restart: never.
+        assert!(!hub.home_update_ahead("home", &update("999.0.0")));
+        hub.keep_releases_in(
+            dir.clone(),
+            |base: &std::path::Path, rel: &std::path::Path| std::fs::File::open(base.join(rel)),
+        );
+        assert!(!hub.home_update_ahead("home", &update("999.0.0")));
+        hub.restart_with(Arc::new(|| Ok("999.0.0".to_string())));
+        assert!(hub.home_update_ahead("home", &update("999.0.0")));
+        // Another machine, a release not kept, a version not newer than the hub, another command: the cap holds.
+        assert!(!hub.home_update_ahead("desk", &update("999.0.0")));
+        assert!(!hub.home_update_ahead("home", &update("998.0.0")));
+        assert!(!hub.home_update_ahead("home", &update(env!("CARGO_PKG_VERSION"))));
+        assert!(!hub.home_update_ahead(
+            "home",
+            &v1::CommandRequest {
+                command: Some(command_request::Command::ReleaseList(
+                    v1::ReleaseList::default()
+                )),
+                ..Default::default()
+            }
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The hub's command waits on [`Hub::restart_requested`]: a request made before it waits is not lost.
+    #[tokio::test]
+    async fn a_restart_asked_before_the_wait_is_not_lost() {
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        hub.request_restart();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), hub.restart_requested())
+                .await
+                .is_ok(),
+            "the restart was asked for"
+        );
     }
 
     #[tokio::test]

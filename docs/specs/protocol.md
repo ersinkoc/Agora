@@ -2827,11 +2827,21 @@ Schema `release.proto`, additive; nothing offers the capabilities yet, so a wind
   exits), capability `hub.restart.v1`: the hub exits with the update code 75 to `agora supervise hub`, only when the program on disk is a
   kept, verified release newer than the hub (its SHA-256 equals that manifest's for the hub's target; `update.hub_not_newer` otherwise).
   The supervisor puts the previous program back unless the new hub is up within 60 s (`update.hub_put_back`).
+  Built (C3a): the hub takes it only when `agora hub run` was started by `agora supervise hub` of a release that restarts into an
+  update (`AGORA_SUPERVISOR=update-v1` with the program it runs in `AGORA_PROGRAM`), and only then offers `hub.restart.v1`, in the
+  unscoped owner's `Welcome`. The check reads that program off the connection's loop (at most 60 s, `internal` with `incident_id`
+  `hub-restart` past it): its size and SHA-256 must equal this machine's target in a release the hub keeps, newer than the hub, whose
+  manifest verifies again under the hub's pin, and `<program>.previous` must be a regular file to put back. One at a time
+  (`update.busy`); a refusal lets the next one try. The answer is sent and the audit row (`HubRestart`) written before the hub stops as
+  on a stop request and ends with 75; it leaves `<home>/run/hub.update` (`version`, `sha256`, `previous`) for its supervisor, and
+  writes `<home>/run/hub.version` (`version pid`) once it listens. C3 step 2 needs the hub's own node on the release first: on such a
+  hub, a `NodeUpdate` newer than the hub is routed to the node of its own home (the one `hub_local` marks, by its certificate) for a
+  release it keeps; decision 9's cap (`update.not_available`) holds for every other node, and on any other hub.
 - Both commands are the hub's own: never forwarded to a node (`protocol.invalid_message`, `field` `command`, from the routing; a
   request that names a node, `field` `target_node`), only from the unscoped owner (`auth.forbidden` with `action` `release.keep` or
-  `hub.restart` otherwise), audited, with no device signature: what a machine runs is still its own signed `NodeUpdate`. Until C3 is
-  built the hub answers the owner's `HubRestart` with `protocol.capability_missing` and the capability (and `ReleaseKeep` on a hub
-  started without the keeper, as in tests).
+  `hub.restart` otherwise), audited, with no device signature: what a machine runs is still its own signed `NodeUpdate`. A hub not
+  under such a supervisor answers the owner's `HubRestart` with `protocol.capability_missing` and the capability (and `ReleaseKeep` on
+  a hub started without the keeper, as in tests).
 - Codes: `update.feed_unreachable` (`status`), `update.hub_not_newer` (`version`), `update.hub_put_back` (`version`).
 - Fixtures: `schema/fixtures/one-click-update/` (the four arms and `available`), and the four new messages in `schema/fixtures/v1/`.
 

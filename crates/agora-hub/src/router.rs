@@ -911,8 +911,29 @@ impl Router {
     pub fn send_on(
         &self,
         node: &str,
+        request: v1::CommandRequest,
+        stream: u32,
+    ) -> Result<oneshot::Receiver<v1::CommandResponse>, Error> {
+        self.send_checked(node, request, stream, false)
+    }
+
+    /// ADR-0019 Amendment C, C3 step 2 (t-5509): [`send`](Self::send) of a `NodeUpdate` newer than this hub, which the hub found may
+    /// go ahead of it ([`crate::Hub::home_update_ahead`]: the node of its own home, a kept release, a hub that restarts into it). Every
+    /// other check holds.
+    pub fn send_ahead(
+        &self,
+        node: &str,
+        request: v1::CommandRequest,
+    ) -> Result<oneshot::Receiver<v1::CommandResponse>, Error> {
+        self.send_checked(node, request, agora_protocol::frame::STREAM_COMMANDS, true)
+    }
+
+    fn send_checked(
+        &self,
+        node: &str,
         mut request: v1::CommandRequest,
         stream: u32,
+        ahead: bool,
     ) -> Result<oneshot::Receiver<v1::CommandResponse>, Error> {
         let offline = || Error::new(ErrorCode::NodeOffline).with("node_id", node);
         let mut epoch = self.request_epoch.lock().unwrap_or_else(|e| e.into_inner());
@@ -1072,9 +1093,10 @@ impl Router {
             );
         }
         // ADR-0019 Amendment A decision 9: never an update to a version newer than this hub's own (nodes never run ahead of their
-        // hub). The node checks the person's signature, its own channel and target, and the release itself.
+        // hub), but for the node of its own home on its way to a restart into it (Amendment C, C3 step 2, `ahead`). The node checks the
+        // person's signature, its own channel and target, and the release itself.
         if let Some(command_request::Command::NodeUpdate(u)) = &request.command {
-            if agora_protocol::release::newer(&u.version, env!("CARGO_PKG_VERSION")) {
+            if !ahead && agora_protocol::release::newer(&u.version, env!("CARGO_PKG_VERSION")) {
                 return Err(
                     Error::new(ErrorCode::UpdateNotAvailable).with("version", u.version.as_str())
                 );
@@ -1603,6 +1625,12 @@ mod tests {
             .send("new", update("new", env!("CARGO_PKG_VERSION")))
             .is_ok());
         assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+        // ADR-0019 Amendment C, C3 step 2: the update the hub let go ahead of it, still only to a node that offers updates.
+        assert!(r.send_ahead("new", update("new", "999.0.0")).is_ok());
+        assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+        let refused = r.send_ahead("old", update("old", "999.0.0")).err().unwrap();
+        assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+        assert!(old_rx.try_recv().is_err());
     }
 
     #[test]
