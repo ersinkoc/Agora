@@ -2750,3 +2750,111 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod flow_check_confinement_tests {
+    use super::*;
+    use crate::sandbox::{Level, SandboxPolicy};
+    use crate::supervisor::CheckConfinement;
+
+    /// ADR-0169 decision 4 (t-6004 S4b-2): a flow's check follows the agent's own recorded launch, never the node's setting now, and
+    /// an unknown or changed one is refused rather than guessed.
+    #[test]
+    fn a_flow_check_gets_the_agents_own_launch_or_nothing() {
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            Manifest::parse(
+                "kind = \"acp\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[structured]\nacp = { argv = [\"opencode\", \"acp\"] }\n",
+            )
+            .unwrap(),
+        );
+        let root = std::env::temp_dir().join(format!("agora-flow-conf-{}", std::process::id()));
+        let worktree = root.join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let id = AgentId::new("agent-1");
+        let check = |sup: &Supervisor| sup.flow_check_confinement(&id, "p", "acp", &worktree);
+        // Nothing recorded for this launch (a run taken up from the holder): refused, even on a node that does not confine.
+        assert!(matches!(check(&sup), CheckConfinement::Refused));
+        // Launched unconfined under a node that does not confine: its check is not confined either.
+        sup.note_level(&id, Level::Off);
+        assert!(matches!(check(&sup), CheckConfinement::Unconfined));
+        // Launched unconfined, but the owner confines agents now: refused, never wider than the node's setting now (agent-224).
+        sup.set_sandbox(SandboxPolicy {
+            level: Level::Worktree,
+            ..Default::default()
+        });
+        assert!(matches!(check(&sup), CheckConfinement::Refused));
+        // Launched confined, the node confining the same way: the kind's profile in that checkout, its folder writable.
+        sup.note_level(&id, Level::Worktree);
+        let CheckConfinement::Confined(profile, _file) = check(&sup) else {
+            panic!("a confined check");
+        };
+        assert!(
+            profile.write.iter().any(|w| w == &worktree),
+            "{:?}",
+            profile.write
+        );
+        assert!(!profile.offline);
+        // That profile holds the check: it cannot read a file beside the agent's folder (agent-224's review of the plan).
+        let secret = root.join("secret.txt");
+        std::fs::write(&secret, "the-words-outside").unwrap();
+        let line = format!(
+            "cat '{}'; echo inside > '{}'",
+            secret.display(),
+            worktree.join("in").display()
+        );
+        let ended = crate::flow_checks::run(
+            &crate::flow_checks::Check {
+                argv: vec!["sh".into(), "-c".into(), line],
+                dir: ".".into(),
+                timeout: std::time::Duration::from_secs(30),
+                env: Vec::new(),
+                metric: None,
+            },
+            &crate::flow_checks::Place {
+                checkout: &worktree,
+                sandbox: Some(&profile),
+                path: std::env::var_os("PATH"),
+                home: std::env::var_os("HOME"),
+            },
+            &|t: &str| t.to_string(),
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        if cfg!(windows) || !agora_platform::sandbox_supported() {
+            assert_eq!(
+                ended,
+                crate::flow_checks::Ended::Refused(crate::flow_checks::Refused::Confinement)
+            );
+        } else {
+            let crate::flow_checks::Ended::Ran(o) = ended else {
+                panic!("the check ran: {ended:?}");
+            };
+            assert!(!o.tail.contains("the-words-outside"), "{:?}", o.tail);
+            assert!(
+                worktree.join("in").exists(),
+                "its own folder is writable: {:?}",
+                o.tail
+            );
+        }
+        // The owner changed the level since the launch, either way: refused, never the new level in its place.
+        for now in [Level::Off, Level::WorktreeOffline] {
+            sup.set_sandbox(SandboxPolicy {
+                level: now,
+                ..Default::default()
+            });
+            assert!(matches!(check(&sup), CheckConfinement::Refused), "{now:?}");
+        }
+        // An unknown kind: refused.
+        assert!(matches!(
+            sup.flow_check_confinement(&id, "p", "nope", &worktree),
+            CheckConfinement::Refused
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

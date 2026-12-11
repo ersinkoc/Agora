@@ -621,6 +621,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `crates/agora-node/tests/usage_files_last.rs`'s `what_an_agent_wrote_just_before_it_exited_is_still_reported` failed once in a whole
+  `cargo test -p agora-node` on blackview with two other cargo runs beside it (agent-226, 2026-12-11, `b4dd54823` + t-6004 S4b-2a, which
+  changes no usage code): no usage reported in its 20 s (`left: 0`, the test took 42 s against the usual 1). It passed 5 of 5 alone.
+  The window covers the node's start, the agent's start and exit, and the last read after it; under load the start alone may take it.
+  A fix reproduces it under load first, then waits on the agent's exit and only then gives the last read its own time.
 - Under a load average of 15–19 on blackview (the WrongStack app's cargo, a Docker visual and two gates; agent-225, 2026-12-11, t-6088
   A's gate on 1ae81124e, which touches none of them), five tests failed once and passed alone at once: `agora-node`'s
   `github::webhook::tests::webhook_slow_connection_does_not_delay_a_delivery` (webhook.rs:869) and

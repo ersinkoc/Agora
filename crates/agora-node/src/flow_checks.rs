@@ -332,16 +332,18 @@ pub fn run(
 pub struct Holder {
     pub checkout: PathBuf,
     pub sandbox: Option<agora_platform::Sandbox>,
+    /// The Git file of the confinement's profile, removed when the check's thread ends.
+    pub git_file: Option<crate::gitconfig::LaunchFile>,
 }
 
 /// The flow in force for a project: (team version, the owner's statement).
 pub type InForce = Box<dyn Fn(&str) -> Option<(u64, v1::FlowStatement)> + Send + Sync>;
 /// Whether the owner's device still vouches for a kept statement at a time.
 pub type Vouched = Box<dyn Fn(&v1::FlowStatement, u64) -> Result<(), Error> + Send + Sync>;
-/// The task's holder: (agent, project, task).
-pub type HolderOf = Box<dyn Fn(&str, &str, &str) -> Option<Holder> + Send + Sync>;
-/// Spends a run id until a time.
-pub type Spend = Box<dyn Fn(&[u8], u64) -> bool + Send + Sync>;
+/// The task's holder: (agent, project, task), or the reason it is not one (`checkout`, `confinement`).
+pub type HolderOf = Box<dyn Fn(&str, &str, &str) -> Result<Holder, &'static str> + Send + Sync>;
+/// Spends a run id until a time: its refusal when it was spent before (`replayed`) or cannot be kept (`node.resource_limit`).
+pub type Spend = Box<dyn Fn(&[u8], u64) -> Result<(), Error> + Send + Sync>;
 
 /// What [`FlowChecks`] reads, each when a request comes (so a policy edited or a flow stopped since is seen at once). Given by the
 /// node when it starts the service; none of them waits on the hub.
@@ -353,9 +355,10 @@ pub struct Sources {
     pub in_force: InForce,
     /// The owner's device still vouches for a kept statement now (no issue window, no renewal; `grants::flow_statement_vouched`).
     pub vouched: Vouched,
-    /// The task's holder on this machine: `agent_id` a running agent of `project_id` here holding `task_id`.
+    /// The task's holder on this machine: `agent_id` a running agent of `project_id` here holding `task_id`, with the confinement its
+    /// own launch got (`confinement` when that is not known or cannot be built now).
     pub holder: HolderOf,
-    /// Spends a run id once, kept until `until_ms` across a restart: false when it was spent.
+    /// Spends a run id once, kept until `until_ms` across a restart.
     pub spend: Spend,
     /// Replaces the node's known secret values.
     pub redact: Box<dyn Fn(&str) -> String + Send + Sync>,
@@ -404,7 +407,7 @@ impl Drop for Leave {
     }
 }
 
-fn refused(reason: &str) -> Error {
+pub(crate) fn refused(reason: &str) -> Error {
     Error::new(ErrorCode::FlowCheckRefused).with("reason", reason)
 }
 
@@ -460,8 +463,7 @@ impl FlowChecks {
             .ok()
             .and_then(|f| f.check(&req.step_id).cloned())
             .ok_or_else(|| refused("step"))?;
-        let holder = (src.holder)(&req.agent_id, &req.project_id, &req.task_id)
-            .ok_or_else(|| refused("checkout"))?;
+        let holder = (src.holder)(&req.agent_id, &req.project_id, &req.task_id).map_err(refused)?;
         let stop = Arc::new(AtomicBool::new(false));
         {
             let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
@@ -487,9 +489,7 @@ impl FlowChecks {
                 return Err(Error::new(ErrorCode::FlowBudgetSpent).with("limit", "checks"));
             }
             // Spent only once everything else passed, so a refused request leaves its run id for a corrected one.
-            if !(src.spend)(&req.run_id, kept.expires_at_ms) {
-                return Err(refused("replayed"));
-            }
+            (src.spend)(&req.run_id, kept.expires_at_ms)?;
             times.push_back(now);
             running.insert(
                 req.agent_id.clone(),
@@ -552,6 +552,14 @@ impl FlowChecks {
             {
                 r.stop.store(true, Ordering::SeqCst);
             }
+        }
+    }
+
+    /// Ends every running check (the node stops). They answer nothing.
+    pub fn end_all(&self) {
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        for r in running.values() {
+            r.stop.store(true, Ordering::SeqCst);
         }
     }
 
@@ -1010,15 +1018,17 @@ mod tests {
                         .then(|| Holder {
                             checkout: d.clone(),
                             sandbox: None,
+                            git_file: None,
                         })
+                        .ok_or("checkout")
                 }),
                 spend: Box::new(move |id, _| {
                     let mut s = spent.lock().unwrap();
                     if s.iter().any(|x| x == id) {
-                        return false;
+                        return Err(refused("replayed"));
                     }
                     s.push(id.to_vec());
-                    true
+                    Ok(())
                 }),
                 redact: Box::new(|t| {
                     // A redaction that fails takes the check's thread down with it (the panic test).

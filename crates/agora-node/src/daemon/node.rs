@@ -577,6 +577,70 @@ impl Node {
                     .is_some_and(|s| s.holds_remote_grant(id, crate::grants::now_ms()))
             }));
         }
+        // ADR-0169 decision 4 (t-6004 S4b-2): this machine's flow checks, which its broker's runner (S3b) and the hub (S3d) start. The
+        // mesh keeps them, so what they read of the mesh is held weakly; each source is read again at every request.
+        {
+            let policy_file = cfg.data_dir.join(POLICY_FILE);
+            let holder_mesh = Arc::downgrade(&mesh);
+            let (vouching, spending) = (Arc::clone(&grants), Arc::clone(&grants));
+            let sup = Arc::clone(&supervisor);
+            let board = Arc::clone(&chat);
+            let checks = crate::flow_checks::FlowChecks::new(
+                crate::flow_checks::Sources {
+                    policy: Box::new(move || match read_policy(&policy_file).flow {
+                        super::policy::FlowPolicy::Off => "off",
+                        super::policy::FlowPolicy::Give => "give",
+                        super::policy::FlowPolicy::GiveAndCheck => "give_and_check",
+                    }),
+                    in_force: mesh.flows_in_force(),
+                    vouched: Box::new(move |s, now| vouching.flow_statement_vouched(s, now)),
+                    holder: Box::new(move |agent, project, task| {
+                        // The board's holder first, with the mesh's lock let go before the supervisor's is taken.
+                        let held = holder_mesh
+                            .upgrade()
+                            .and_then(|m| m.flow_task_holder(project, task))
+                            .ok_or("checkout")?;
+                        if held.as_str() != agent {
+                            return Err("checkout");
+                        }
+                        let s = sup.lock().unwrap_or_else(|e| e.into_inner());
+                        let v = s
+                            .list()
+                            .into_iter()
+                            .find(|v| {
+                                v.id == held
+                                    && v.running
+                                    && agora_core::same_project(&v.project, project)
+                            })
+                            .ok_or("checkout")?;
+                        let (sandbox, git_file) =
+                            match s.flow_check_confinement(&v.id, &v.project, &v.kind, &v.worktree)
+                            {
+                                crate::supervisor::CheckConfinement::Confined(profile, file) => {
+                                    (Some(*profile), file)
+                                }
+                                crate::supervisor::CheckConfinement::Unconfined => (None, None),
+                                crate::supervisor::CheckConfinement::Refused => {
+                                    return Err("confinement")
+                                }
+                            };
+                        Ok(crate::flow_checks::Holder {
+                            checkout: v.worktree,
+                            sandbox,
+                            git_file,
+                        })
+                    }),
+                    spend: Box::new(move |run_id, until| {
+                        spending.spend_flow_run(run_id, until, crate::grants::now_ms())
+                    }),
+                    redact: Box::new(move |text| board.redact_text(text)),
+                    path: std::env::var_os("PATH"),
+                    home: crate::usage_files::home_dir().map(PathBuf::into_os_string),
+                },
+                crate::grants::now_ms,
+            );
+            mesh.set_flow_checks(Arc::new(checks));
+        }
         // ADR-0122: shared items, verified here with this node's own trust before any is used.
         let shared = Arc::new(crate::shared_items::SharedItems::open(
             &cfg.data_dir,

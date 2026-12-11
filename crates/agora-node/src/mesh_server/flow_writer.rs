@@ -96,7 +96,6 @@ impl MeshServer {
 
     /// ADR-0169 (t-6003): the agent of this node's board that holds `task_id` of `project`, for a node's own checks (t-6004 S4b's
     /// `holder`). `None` for a project this node's board does not write: a shared project's holders are the hub's (S3d).
-    #[allow(dead_code)] // t-6004 S4b's wiring takes it.
     pub(crate) fn flow_task_holder(
         &self,
         project: &str,
@@ -110,7 +109,6 @@ impl MeshServer {
     /// The flow in force on this node's board for a project, as the team version it was enabled at and the owner's statement this
     /// node kept, for a node's own checks to vouch for and read its steps from ([`crate::flow_checks::InForce`], t-6004 S4b). `None`
     /// when no flow is kept, or the one kept is stopped, paused at its budget or expired.
-    #[allow(dead_code)] // t-6004 S4b's wiring takes it.
     pub(crate) fn flows_in_force(self: &Arc<Self>) -> crate::flow_checks::InForce {
         let me = Arc::downgrade(self);
         Box::new(move |project: &str| {

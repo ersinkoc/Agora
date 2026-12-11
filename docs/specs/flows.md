@@ -112,8 +112,9 @@ only from the owner's devices or under the project leader's grant (ADR-0169), ne
 ## How a node runs a check
 
 Build step 4 (t-6004), in `crates/agora-node/src/flow_checks.rs`. S4a, built: how the check runs once the node took the request. S4b:
-the request itself (`FlowChecks`, built; nothing sends one yet), then its wiring to the node's broker, the control command and the
-`flow.check.v1` offer.
+the request itself (`FlowChecks`, built) and the node's own service, built (S4b-2a): the mesh keeps it for the broker's runner, which
+starts its checks (S3b); the hub's `FlowCheckRun` and the `flow.check.v1` offer come with shared projects' flows (S3d). Threat model
+T136.
 
 - **Taking the request.** In this order, each refusal at once and before anything runs: the machine's `flow` policy is
   `give_and_check` (`flow.policy_off` `policy`); a `run_id` of 16 bytes, a `flow_sha256` of 32 and a statement
@@ -124,6 +125,13 @@ the request itself (`FlowChecks`, built; nothing sends one yet), then its wiring
   that agent running (`busy`); fewer of the project's checks in the last hour than the statement's `checks_per_hour` (20 when unset,
   120 at most) by this machine's own count (`flow.budget_spent` `limit` `checks`); and the `run_id` not taken before (`replayed`),
   spent only when all the rest passed. A refused request starts nothing and counts for nothing.
+- **Whose.** The task's holder as this machine's own board records it, a running agent of the project here. Its check gets the
+  narrower of the confinement its current launch was recorded with and the machine's setting now, which must be the same level:
+  unconfined only for an agent launched unconfined on a machine that does not confine now, the profile its kind gets in that checkout
+  for a confined one (never wider than the agent's), and `confinement` when the launch's level is not known (a run taken up from the
+  holder) or is not the machine's level now (either way).
+- **Run ids** are kept until the statement's end in a store of their own, across a restart (at most 16,384; full: `node.resource_limit`).
+- **The node's stop** ends its running checks; they answer nothing.
 
 - **Where.** `dir` below the task holder's checkout, with every link resolved, and still inside the checkout: a folder outside it, one
   reached through a link that leads out, or one that is not there is refused (`flow.check_refused` `reason` `checkout`).

@@ -36,6 +36,7 @@ mod launch;
 mod lifecycle;
 pub use lifecycle::Ending;
 mod report;
+pub use config::CheckConfinement;
 pub use report::MeshRoot;
 mod sign_in;
 pub use sign_in::{sign_in_terminal_id, SignInRun};

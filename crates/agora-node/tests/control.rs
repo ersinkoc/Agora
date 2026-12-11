@@ -3623,3 +3623,46 @@ fn a_repaint_asked_for_on_the_stream_comes_behind_its_output() {
         }
     }
 }
+
+/// ADR-0169 decision 4 (t-6004 S4b-2): a started node's mesh holds its flow checks, which read this machine's `flow` policy at each
+/// request (an edit applies with no restart) and the flows in force on its own board: none here, so nothing runs.
+#[test]
+fn a_nodes_flow_checks_follow_its_policy_and_its_boards_flows() {
+    let e = env("flowchk");
+    let n = node(&e, NodeLimits::default());
+    let checks = n.mesh.flow_checks().expect("the node's flow checks");
+    // Nothing is in force to compare them with, so any 32 bytes stand for the flow's hash.
+    let (flow, hash) = (b"format = 1\n".to_vec(), vec![1u8; 32]);
+    let request = |run: u8| v1::FlowCheckRun {
+        project_id: "myproject".into(),
+        flow_sha256: hash.clone(),
+        step_id: "tests".into(),
+        task_id: "t-1".into(),
+        agent_id: "agent-1".into(),
+        run_id: vec![run; 16],
+        statement: Some(v1::FlowStatement {
+            project_id: "myproject".into(),
+            flow: flow.clone(),
+            flow_sha256: hash.clone(),
+            ..Default::default()
+        }),
+    };
+    let refused = |run: u8| {
+        checks
+            .start(&request(run), Box::new(|_| {}))
+            .expect_err("refused")
+    };
+    // No policy line: off.
+    let e1 = refused(1);
+    assert_eq!(e1.code.as_str(), "flow.policy_off", "{e1:?}");
+    // The owner lets checks run here: read at the next request; no flow is in force on this machine's board.
+    std::fs::write(
+        e.dir.join("data").join(agora_node::daemon::POLICY_FILE),
+        "flow = give_and_check\n",
+    )
+    .unwrap();
+    let e2 = refused(1);
+    assert_eq!(e2.code.as_str(), "flow.not_enabled", "{e2:?}");
+    assert_eq!(checks.running(), 0);
+    drop(n);
+}

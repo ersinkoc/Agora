@@ -1301,6 +1301,9 @@ pub struct MeshServer {
     failed_dispatches: Arc<Mutex<Vec<crate::task_dispatch::Given>>>,
     /// ADR-0147: when an idle agent is told that messages wait for it.
     notices: Arc<crate::mesh_notice::Notices>,
+    /// ADR-0169 decision 4 (t-6004 S4b-2): this machine's flow checks, set once by the node; the broker's runner and the hub's
+    /// requests start them, and a flow's Stop, replacement or expiry ends them.
+    flow_checks: std::sync::OnceLock<Arc<crate::flow_checks::FlowChecks>>,
 }
 
 /// ADR-0095: a task claimed for an agent and the prompt that gives it the task.

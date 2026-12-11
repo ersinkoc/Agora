@@ -1933,6 +1933,76 @@ impl Supervisor {
         Ok((profile, file))
     }
 
+    /// ADR-0169 decision 4 (t-6004 S4b-2): the confinement a flow's check gets in agent `id`'s checkout: the agent's own, by the level
+    /// its current launch was recorded with, and only while this node's setting now is that same level (the narrower of the two).
+    /// `Unconfined`: launched unconfined (`off`), and this node does not confine now. `Confined`: the profile its kind gets in `worktree`
+    /// now, refused as a start's is ([`Self::refuse_reachable`]), with its own Git file (kept by the caller for as long as the check
+    /// runs), and none of a launch's additions (an account's folder, the mesh socket, shared skills), so it is never wider than the
+    /// agent's. `Refused`: no level recorded for this launch (a run taken up from the holder), a level now that is not the launch's
+    /// (either way: an agent launched unconfined under a node that confines now too), no program for the kind, or a profile this machine
+    /// refuses; the check is then refused (`confinement`), never run unconfined in its place. Called under the caller's supervisor lock:
+    /// it builds a profile (a few milliseconds), once per check.
+    pub fn flow_check_confinement(
+        &self,
+        id: &AgentId,
+        project: &str,
+        kind: &str,
+        worktree: &Path,
+    ) -> CheckConfinement {
+        let launched = self
+            .launched_levels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .copied();
+        let Some(launched) = launched else {
+            return CheckConfinement::Refused;
+        };
+        // The narrower of the launch and now: the level the agent was launched with and the one this node sets now must be the
+        // same, so a check never runs wider than either (an agent launched unconfined, under a node that confines now, is refused).
+        let sb = self.sandbox.for_agent(project, kind);
+        if sb.level.name() != launched {
+            return CheckConfinement::Refused;
+        }
+        if sb.level == crate::sandbox::Level::Off {
+            return CheckConfinement::Unconfined;
+        }
+        let Some(m) = self.kinds.get(kind).map(|k| &k.manifest) else {
+            return CheckConfinement::Refused;
+        };
+        let first = m
+            .process
+            .launch
+            .first()
+            .or_else(|| {
+                m.structured
+                    .as_ref()
+                    .and_then(|s| s.acp.as_ref())
+                    .and_then(|a| a.argv.first())
+            })
+            .or_else(|| m.adapter.as_ref().and_then(|a| a.command.first()));
+        let Some(first) = first else {
+            return CheckConfinement::Refused;
+        };
+        // As a start finds it (`launch_program`): the kind's own install folders, then the node's PATH.
+        let dirs = crate::manifests::install_dirs(m, &self.sandbox.node_paths());
+        let program =
+            crate::doctor::start_program_with(&agora_adapters::package::agora_home(), first, &dirs);
+        let Some(mut profile) = self.sandbox_for(project, kind, worktree, &program) else {
+            return CheckConfinement::Refused;
+        };
+        if self.refuse_reachable(project, kind, &mut profile).is_err() {
+            return CheckConfinement::Refused;
+        }
+        profile.git_config = sb.git_config(&profile);
+        crate::gitconfig::grant_companions(&mut profile);
+        let file = profile
+            .git_config
+            .clone()
+            .map(crate::gitconfig::LaunchFile::new);
+        CheckConfinement::Confined(Box::new(profile), file)
+    }
+
     /// ADR-0082, decision 4: where the node requires its control token, the file must lie outside every folder the agent may read or
     /// write, because Landlock cannot say "except" (`Sandbox::deny` is ignored there). ADR-0084: the same for the folder of stored
     /// secrets (only once it holds one): a grant that reaches it would hand a confined agent every secret in it. #1114: and, where
@@ -2159,4 +2229,18 @@ pub(crate) fn give_back_worktree(
     if let Some(w) = workspaces {
         w.forget(&path);
     }
+}
+
+/// ADR-0169 decision 4 (t-6004 S4b-2): the confinement a flow's check gets ([`Supervisor::flow_check_confinement`]).
+#[derive(Debug)]
+pub enum CheckConfinement {
+    /// The agent was launched unconfined, so its check runs unconfined too.
+    Unconfined,
+    /// The agent's kind's profile in its checkout, with its Git file (kept for as long as the check runs).
+    Confined(
+        Box<agora_platform::Sandbox>,
+        Option<crate::gitconfig::LaunchFile>,
+    ),
+    /// Not known or not buildable now: the check is refused (`confinement`).
+    Refused,
 }

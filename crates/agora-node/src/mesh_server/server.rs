@@ -92,6 +92,7 @@ impl MeshServer {
             dispatches: Arc::default(),
             failed_dispatches: Arc::default(),
             notices: Arc::new(crate::mesh_notice::Notices::default()),
+            flow_checks: std::sync::OnceLock::new(),
         })
     }
 
@@ -2564,9 +2565,25 @@ impl MeshServer {
     }
 }
 
+impl MeshServer {
+    /// ADR-0169 decision 4 (t-6004 S4b-2): gives the mesh this machine's flow checks, once (a second call is ignored).
+    pub fn set_flow_checks(&self, checks: Arc<crate::flow_checks::FlowChecks>) {
+        let _ = self.flow_checks.set(checks);
+    }
+
+    /// This machine's flow checks, once the node set them.
+    pub fn flow_checks(&self) -> Option<&Arc<crate::flow_checks::FlowChecks>> {
+        self.flow_checks.get()
+    }
+}
+
 impl Drop for MeshServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        // ADR-0169 (t-6004 S4b-2): a check still running is ended with the node, never left to run on unwatched.
+        if let Some(checks) = self.flow_checks.get() {
+            checks.end_all();
+        }
         if let Some(t) = self.ticker.take() {
             let _ = t.join();
         }

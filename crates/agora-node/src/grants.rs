@@ -30,6 +30,8 @@ pub const MAX_TTL_MS: u64 = 8 * 60 * 60 * 1000;
 pub const QUOTA_GROUP_WINDOW_MS: u64 = 15 * 60 * 1000;
 /// Slack for the clock difference between the signing device and this node.
 const SKEW_MS: u64 = 60 * 1000;
+/// ADR-0169 (t-6004 S4b-2): the most flow check run ids kept at once ([`Grants::spend_flow_run`]).
+pub const FLOW_RUNS: usize = 16_384;
 const MAX_LIVE: usize = 64;
 const MAX_COMMANDS: usize = 32;
 const SPENT_MEMORY: usize = 4096;
@@ -210,6 +212,9 @@ pub struct Grants {
     state: Mutex<State>,
     directory_nonces: NonceStore,
     preview_status_nonces: NonceStore,
+    /// ADR-0169 decision 4 (t-6004 S4b-2): the run ids of flow checks taken here, a budget of their own, so a flow's checks never
+    /// fill the store the owner's signed actions need.
+    flow_run_nonces: NonceStore,
     /// Agent id to project id, for grants scoped to a project.
     project_of: Mutex<Option<Resolver>>,
     /// What each trusted device may sign (ADR-0049).
@@ -308,6 +313,7 @@ impl Grants {
             state: Mutex::new(State::default()),
             directory_nonces: NonceStore::default(),
             preview_status_nonces: NonceStore::default(),
+            flow_run_nonces: NonceStore::default(),
             project_of: Mutex::new(None),
             limits: Arc::new(crate::limits::DeviceLimits::default()),
             places: Mutex::new(None),
@@ -427,6 +433,9 @@ impl Grants {
         let mut status_path = path.as_os_str().to_os_string();
         status_path.push(".preview-status");
         self.preview_status_nonces.set_file(status_path.into());
+        let mut runs_path = path.as_os_str().to_os_string();
+        runs_path.push(".flow-runs");
+        self.flow_run_nonces.set_file(runs_path.into());
         self.directory_nonces.set_file(path);
         self
     }
@@ -1184,6 +1193,27 @@ impl Grants {
     /// action's own shape first and maps the code to its error.
     /// ADR-0170 (t-5861): spends a start grant's id once, by its signer, until its issue window is over (kept across a restart, as
     /// every signed action's nonce is): false when it was spent, so a replayed `StartGrantSet` is refused.
+    /// ADR-0169 decision 4 (t-6004 S4b-2): spends a flow check's 16-byte `run_id` once, until `until_ms` (its statement's end), kept
+    /// across a restart: `flow.check_refused` `replayed` when it was spent before, `node.resource_limit` when the store is full or
+    /// cannot be read or written. At most [`FLOW_RUNS`]: each project's checks are at most 120 an hour and a statement lives at most a
+    /// day, so the store holds a few projects' busiest day (about 50 bytes each, under the store's 2 MiB file).
+    pub(crate) fn spend_flow_run(
+        &self,
+        run_id: &[u8],
+        until_ms: u64,
+        now: u64,
+    ) -> Result<(), Error> {
+        let hex: String = run_id.iter().map(|b| format!("{b:02x}")).collect();
+        self.flow_run_nonces
+            .spend("flow", &hex, until_ms, now, FLOW_RUNS, None)
+            .map_err(|e| match e {
+                NonceSpendError::Used => crate::flow_checks::refused("replayed"),
+                _ => Error::new(ErrorCode::NodeResourceLimit)
+                    .with("resource", "flow_runs")
+                    .with("limit", i64::try_from(FLOW_RUNS).unwrap_or(i64::MAX)),
+            })
+    }
+
     pub(crate) fn spend_start_grant(&self, g: &v1::StartGrant, now: u64) -> bool {
         let until = g
             .issued_at_ms
@@ -1970,6 +2000,35 @@ mod tests {
 
         assert_eq!(retry, Ok(()));
         assert_eq!(already_used, Err(NonceSpendError::Used));
+    }
+
+    /// ADR-0169 (t-6004 S4b-2): a flow check's run id is spent once, across a restart, in a store of its own: the owner's signed
+    /// actions never see it, and a run id equal to a signed action's nonce is still new.
+    #[test]
+    fn a_flow_checks_run_id_is_taken_once_in_a_store_of_its_own() {
+        let dir = std::env::temp_dir().join(format!("agora-flow-runs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("nonces");
+        let checker = grants(&[]).with_directory_nonce_file(path.clone());
+        let run = [7u8; 16];
+        let code = |r: Result<(), Error>| r.map_err(|e| e.code.as_str().to_string());
+        assert_eq!(code(checker.spend_flow_run(&run, NOW + HOUR, NOW)), Ok(()));
+        let again = checker.spend_flow_run(&run, NOW + HOUR, NOW).unwrap_err();
+        assert_eq!(again.code, ErrorCode::FlowCheckRefused);
+        assert!(format!("{:?}", again.params).contains("replayed"));
+        // The signed actions' store is another: the same text as a device's nonce is not used there.
+        let hex = "07".repeat(16);
+        assert_eq!(checker.spend_nonce("flow", &hex, NOW + HOUR, NOW), Ok(()));
+        // Kept across a restart, and gone after its end.
+        let reopened = grants(&[]).with_directory_nonce_file(path.clone());
+        assert!(reopened.spend_flow_run(&run, NOW + HOUR, NOW).is_err());
+        assert_eq!(
+            code(reopened.spend_flow_run(&run, NOW + 2 * HOUR, NOW + HOUR + 1)),
+            Ok(())
+        );
+        assert!(dir.join("nonces.flow-runs").is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
