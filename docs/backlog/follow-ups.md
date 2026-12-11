@@ -519,6 +519,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`credential_fd_env`), but a manifest holds one descriptor login per kind, and Claude Code also reads
   `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` (seen in 2.1.337, not yet run). Passing both needs more than one descriptor per start
   (`MAX_CREDENTIAL_FD_ENV`, `PtyConfig.pass`) and a real check of the OAuth variable. (Adapter kinds keep the environment: t-5253.)
+- **Codex's added context reached the rollout, but the reply didn't use it** (t-6330, ADR-0175 decision 1, 2026-12-12). On codex-cli
+  0.175.0 the `PostToolUse` `additionalContext` became a `developer` message, but the model didn't name it in its reply. A blocked stop
+  did keep the turn going ([the note](../reviews/2026-12-12-hook-mail-real-runs.md)). Re-check on the next Codex release. The real runs
+  on Windows and macOS (Claude Code and Codex) are still owed (**win**, **mac**).
 
 ## Windows (**win**)
 

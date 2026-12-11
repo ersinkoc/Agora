@@ -924,3 +924,51 @@ fn wrongstack_loads_shared_skills_from_the_skills_folder_its_flag_names() {
         ))
     );
 }
+
+/// ADR-0175 decision 1 (t-6330): Claude Code and Codex mark the same events for mail (a line during a turn on `UserPromptSubmit` and
+/// `PostToolUse`, a held stop on `Stop`), and the key is the node's alone. With it removed, the written hooks file and the `-c hooks.*`
+/// arguments are byte for byte the same, so a machine that reviewed Codex's hooks is not asked again.
+#[test]
+fn claude_code_and_codex_mark_their_mail_events_without_changing_their_hook_commands() {
+    use agora_adapters::manifest::HookMail;
+    let agora = std::path::Path::new("/opt/agora/bin/agora");
+    for kind in ["claude-code", "codex"] {
+        let text = std::fs::read_to_string(root().join(format!("{kind}.toml"))).unwrap();
+        let m = Manifest::parse(&text).unwrap();
+        let hooks = m.hooks.as_ref().unwrap();
+        assert_eq!(
+            hooks.mail_of("UserPromptSubmit"),
+            Some(HookMail::Context),
+            "{kind}"
+        );
+        assert_eq!(
+            hooks.mail_of("PostToolUse"),
+            Some(HookMail::Context),
+            "{kind}"
+        );
+        assert_eq!(hooks.mail_of("Stop"), Some(HookMail::Stop), "{kind}");
+        for quiet in [
+            "PreToolUse",
+            "PermissionRequest",
+            "Notification",
+            "Interrupt",
+            "SessionStart",
+        ] {
+            assert_eq!(hooks.mail_of(quiet), None, "{kind} {quiet}");
+        }
+        let mut plain = hooks.clone();
+        for e in &mut plain.event {
+            e.mail = None;
+        }
+        assert_eq!(
+            agora_adapters::inject::claude_settings_json(hooks, agora),
+            agora_adapters::inject::claude_settings_json(&plain, agora),
+            "{kind}"
+        );
+        assert_eq!(
+            agora_adapters::inject::codex_config_flags(hooks, agora),
+            agora_adapters::inject::codex_config_flags(&plain, agora),
+            "{kind}"
+        );
+    }
+}

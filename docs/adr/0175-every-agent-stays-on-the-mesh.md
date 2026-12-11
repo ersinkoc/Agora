@@ -120,14 +120,20 @@ writers only.
   - **Node:** the rule is `crates/agora-node/src/hook_mail.rs`. Its state is kept per run beside the typed wake's (`Notices::hook_mail`,
     one hourly budget) and judged in `HookReports::report_mail`, only for an accepted report. A blocked stop is reported `working`.
   - **Checked:** the output keys against the 2.1.346 program's built-in hook help and Codex 0.175.0's embedded hook schemas.
-  - **Not checked:** a real run of each tool, to see that a blocked stop goes on and how Claude Code's own
-    `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` meets the 3 in a row.
+  - **Real runs** (2026-12-12, Linux, [the note](../reviews/2026-12-12-hook-mail-real-runs.md)): on Claude Code 2.1.346 and codex-cli
+    0.175.0, the added context reached the model and a blocked stop kept the turn going, with `stop_hook_active` true on the next stop.
+    Claude Code ends a turn by itself after 8 blocks in a row, above the node's 3.
   - **Tests:**
     - `hook_mail` unit tests and the `reportcmd` unit tests;
     - `mesh_server`: `a_report_naming_its_event_is_answered_with_the_runs_mail_only_when_taken`;
     - `crates/agora/tests/self_report.rs`: `a_direct_message_reaches_the_agent_through_its_own_hooks_and_nothing_of_it_but_a_count`
       and `without_the_owners_consent_the_hooks_say_nothing_of_the_mail`.
   - **Next:** Codex's manifest.
+- Step 2, Codex (t-6330, 2026-12-12): `codex.toml` (engine 33) marks the same three events. Its `-c hooks.*` arguments are unchanged,
+  so no machine is asked to review its hooks again (`shipped_manifests`
+  `claude_code_and_codex_mark_their_mail_events_without_changing_their_hook_commands`). Codex 0.175.0's embedded schemas take
+  `hookSpecificOutput.additionalContext` on `UserPromptSubmit` and `PostToolUse`, and `decision`/`reason` on `Stop`; they refuse
+  unknown keys. The real run is in the note above.
 
 ## Other options
 
