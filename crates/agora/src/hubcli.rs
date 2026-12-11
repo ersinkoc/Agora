@@ -30,10 +30,10 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
-/// S3; it leaves with S6, the candidate),
-/// ADR-0019 Amendment D's `hub.restart.plain.v1` (t-6172 schema step; it leaves with its hub step) and ADR-0169 Amendment A's
+/// S3; it leaves with S6, the candidate) and ADR-0169 Amendment A's
 /// `flow.shared.v1` (t-6269 schema step; a node offers it under its policy, and the hub agrees on it, with the S3d build steps).
-/// Earlier ones left: ADR-0019 Amendment D's `node.restart.v1` with its node step (t-6297, a node offers it under its supervisor and
+/// Earlier ones left: ADR-0019 Amendment D's `hub.restart.plain.v1` with its hub step (t-6297 D2, offered under `agora supervise hub`),
+/// its `node.restart.v1` with its node step (t-6297, a node offers it under its supervisor and
 /// policy, with the hub's relay), ADR-0073 Amendment A's `node.rename.v1` with its hub step (t-6196), ADR-0172's `github.gh_read.v1` with its
 /// node step (t-6009, a node offers it under its policy; the hub's relay came with the schema step), ADR-0169's `flow.v1`,
 /// `flow.give.v1` and `flow.check.v1` with t-6003 S3b-3c (a node's own board's runner and its policy), ADR-0173's
@@ -54,8 +54,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
-    // ADR-0019 Amendment D (t-6172 schema step): the hub offers `hub.restart.plain.v1` to its owner's window from its hub step.
-    agora_protocol::handshake::HUB_RESTART_PLAIN_V1,
     // ADR-0169 Amendment A (t-6269 schema step): a node offers `flow.shared.v1` under its policy `flow`, and the hub relays a shared
     // project's flow, its gives and its checks only to a node that agreed on it, from the S3d build steps.
     agora_protocol::handshake::FLOW_SHARED_V1,
@@ -155,6 +153,10 @@ const HUB_CAPABILITIES: &[&str] = &[
     // `leader_transfer`, only to a machine that agreed on this (one that checks the hand-on itself, S11a). A node offers it under its
     // policy (so not in `agora_node::uplink_client::CAPABILITIES`).
     agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1,
+    // ADR-0175 decision 5 (t-6332): a node keeps the hub's statement of a shared project's team, team writer or not; the hub states the
+    // team to such a machine of the project as to a writer. A node offers it while it has a mesh (so not in
+    // `agora_node::uplink_client::CAPABILITIES`). Not published to windows.
+    agora_protocol::handshake::TEAM_STATEMENT_V1,
     // ADR-0156 slice 2 (t-2155): the hub answers a project's quota view, a task's route advice and the owner's group words.
     agora_protocol::handshake::QUOTA_VIEW_V1,
     // ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a node board's card, forwarded to that node (`agora_hub::dispatch::
@@ -279,6 +281,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // unscoped owner's window only under `agora supervise hub` of a release that restarts into it (`hubrestart::supervised_program`); a
     // node never offers it.
     agora_protocol::handshake::HUB_RESTART_V1,
+    // ADR-0019 Amendment D, D2 (t-6297): restarts into the program it runs on its owner's `HubRestartPlain`, offered to the unscoped
+    // owner's window only under `agora supervise hub` (`hubrestart::plain`, not within 2 minutes of its start); a node never offers it.
+    agora_protocol::handshake::HUB_RESTART_PLAIN_V1,
     // ADR-0073 Amendment A (t-6196 hub step): keeps its owner's display name for each machine (`NodeRename`, `NodeRenamed`,
     // `NodeSnapshot.display_name`), offered to the unscoped owner's window; a node never offers it.
     agora_protocol::handshake::NODE_RENAME_V1,
@@ -5222,6 +5227,15 @@ mod tests {
         let c = agora_protocol::handshake::TEAM_LEADER_GIVE_V1;
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+    }
+
+    /// ADR-0175 decision 5 (t-6332): the hub agrees on keeping its team statement, which every node with a mesh offers.
+    #[test]
+    fn the_hub_agrees_on_a_kept_team_statement() {
+        let c = agora_protocol::handshake::TEAM_STATEMENT_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// ADR-0156 slice 3 (t-3205 S7b): the hub agrees on the leader's move on a plan limit, which a node offers while its mesh writes

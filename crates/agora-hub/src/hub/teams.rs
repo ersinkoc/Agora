@@ -13,12 +13,12 @@
 //! still checks the grant with the owner devices it trusts before it acts on it (S8), and never leans on this one. The hub ends a grant
 //! past its expiry by itself (`end_expired_grants`), as a statement with `grant_ended`.
 //!
-//! t-2128 S7b: the hub states a shared project's team, whole and with the grant in force, to each machine that agreed
-//! `team.leader_give.v1` and has an agent or a checkout of the project in the hub's view (`CommandRequest.team_statement`): at its
-//! Welcome, after each stored change, when a board is loaded or joined, and when such a machine starts an agent or finds a checkout of
-//! the project. The machine keeps it with the versions it saw (C2) and checks the grant itself; its answer changes nothing here (a
-//! machine of an older version answers a missing capability), but one that refuses it for keeping a newer version is said in the log
-//! and the audit trail ([`StatementAnswers`]). A board the hub has only stored is not stated until it is loaded.
+//! t-2128 S7b: the hub states a shared project's team, whole and with the grant in force, to each machine that agreed `team.leader_give.v1`
+//! or (ADR-0175 decision 5, t-6332) `team.statement.v1` and has an agent or a checkout of the project in the hub's view
+//! (`CommandRequest.team_statement`): at its Welcome, after each stored change, when a board is loaded or joined, and when such a machine
+//! starts an agent or finds a checkout of the project. The machine keeps it with the versions it saw (C2) and checks the grant itself; its
+//! answer changes nothing here (a machine of an older version answers a missing capability), but one that refuses it for keeping a newer
+//! version is said in the log and the audit trail ([`StatementAnswers`]). A board the hub has only stored is not stated until it is loaded.
 
 use agora_core::team::{
     AgentIdentity, LeaderGrant, Role, TeamApplied, TeamChange, TeamError, TeamState,
@@ -490,7 +490,8 @@ impl Hub {
     }
 
     /// t-2128 S7b: sends `project`'s statement to each machine that keeps it (`only`: to that machine alone, if it is one): an agent or
-    /// a checkout of the project in the view, and `team.leader_give.v1` agreed on its connection. Nothing waits for the answers.
+    /// a checkout of the project in the view, and `team.leader_give.v1` or (ADR-0175 decision 5) `team.statement.v1` agreed on its
+    /// connection. Nothing waits for the answers.
     pub(super) fn carry_team_statement(&self, g: &Inner, project: &str, only: Option<&str>) {
         let Some(statement) = self.team_statement_of(project) else {
             return;
@@ -507,10 +508,11 @@ impl Hub {
             }
         }
         for node in nodes {
+            // ADR-0175 decision 5 (t-6332): a machine that only keeps statements (`team.statement.v1`) is stated to as a writer is.
+            let keeps = |word| self.router().has_capability(node, word);
             if only.is_some_and(|o| o != node)
-                || !self
-                    .router()
-                    .has_capability(node, agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
+                || !(keeps(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
+                    || keeps(agora_protocol::handshake::TEAM_STATEMENT_V1))
             {
                 continue;
             }

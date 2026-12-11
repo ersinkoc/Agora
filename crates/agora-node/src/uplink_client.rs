@@ -1467,6 +1467,12 @@ fn flow_capabilities(
     .flatten()
 }
 
+/// ADR-0175 decision 5 (t-6332): every node with a mesh keeps the hub's statement of a shared project's team (`hub-teams.json`, taken
+/// only on this link: [`team_statement_answer`]), whether or not it writes teams, so the project's leader is known on every machine.
+fn team_statement_capability(mesh: bool) -> Option<&'static str> {
+    mesh.then_some(agora_protocol::handshake::TEAM_STATEMENT_V1)
+}
+
 impl From<bool> for PolicyOffers {
     fn from(installs: bool) -> Self {
         Self {
@@ -1609,6 +1615,7 @@ where
         // ADR-0156 slice 3 (t-3205 S5): it takes the owner's transfer of a card on those boards.
         capabilities.push(agora_protocol::handshake::TASK_TRANSFER_V1);
     }
+    capabilities.extend(team_statement_capability(mesh.is_some()));
     // ADR-0155 (t-2125 slice 2b-3b): this node writes its node-local boards' teams and tells its hub of them.
     if mesh.as_ref().is_some_and(|mesh| mesh.team_writer()) {
         capabilities.push(agora_protocol::handshake::TEAM_V1);
@@ -4260,6 +4267,16 @@ mod tests {
         let read = crate::daemon::flow_policy_for(Some(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(read, GiveAndCheck);
+    }
+
+    /// ADR-0175 decision 5 (t-6332): a node with a mesh offers to keep the hub's team statement, team writer or not; one without a mesh
+    /// keeps none (it answers a statement with a missing capability). Never in the fixed list.
+    #[test]
+    fn a_node_with_a_mesh_offers_to_keep_the_hubs_team_statement() {
+        use agora_protocol::handshake::TEAM_STATEMENT_V1;
+        assert_eq!(team_statement_capability(true), Some(TEAM_STATEMENT_V1));
+        assert_eq!(team_statement_capability(false), None);
+        assert!(!CAPABILITIES.contains(&TEAM_STATEMENT_V1));
     }
 
     /// t-3387: with the hub listening on loopback only, one of this machine's own interface addresses on the hub's port is given up

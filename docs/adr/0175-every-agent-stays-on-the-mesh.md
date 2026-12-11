@@ -94,6 +94,13 @@ Otherwise: none. The team statement already exists (decision 5 widens who receiv
 node-local and mesh notices. If the window's "Can't receive mail" needs a field the node does not send today, that step stops for
 the maintainer's OK.
 
+Decision 5 adds one handshake word and nothing under `schema/` (t-6332, the lead's call): **`team.statement.v1`**, "this node keeps the
+hub's team statement", offered by every node with a mesh; the hub states a shared team to a machine of the project that agreed on it or
+on `team.leader_give.v1`. `team.leader_give.v1` is not widened instead, because the hub also reads it as "this machine writes teams"
+when it picks a writer and routes a leader's gives. A machine that only keeps the statement learns the leader (the wake, ADR-0170's
+`who = leader`); it lists no give or hand-on, which need `team.leader_give.target.v1` and `team.move_on_quota.target.v1`, offered by
+writers only.
+
 ## Build order
 
 1. t-6321 S1 (ready rules, `no_leader`) — already in review.

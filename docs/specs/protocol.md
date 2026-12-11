@@ -3848,8 +3848,10 @@ make it the only thing that gives a leader anything.
   also offers `team.move_on_quota.v1` there, since the hub carries the leader's hand-on (S11b). A machine that does not trust the signing device keeps the grant out (S7b) while
   the window shows it in force (follow-up).
 - **The machines keep the hub's statement** (t-2128 S7b): the hub sends `CommandRequest.team_statement`, a full `TeamChanged` of a
-  shared project's team (no writer, the grant in force), to every node that agreed `team.leader_give.v1` and has an agent or a checkout
-  of the project in the hub's view: at its Welcome, after each stored change (a role, a grant, its end at expiry, a sweep), when the
+  shared project's team (no writer, the grant in force), to every node that agreed `team.leader_give.v1` or (ADR-0175 decision 5,
+  t-6332) **`team.statement.v1`** and has an agent or a checkout of the project in the hub's view. Every node with a mesh offers
+  `team.statement.v1`, team writer or not, and keeps the statement as below, so a machine that writes no board knows the project's
+  leader too; the word is not `team.leader_give.v1`, which the hub also reads as "this machine writes teams". The statement goes: at its Welcome, after each stored change (a role, a grant, its end at expiry, a sweep), when the
   board is joined or loaded, and to a node that announces its first agent or checkout there. Nothing waits on its answer: the hub reads
   it off the router (at most 256 at once, 60 s each), and a refusal for its version is said once per pair of versions in the hub's
   log and as an audit row (`TeamStatement`, outcome `team.grant_refused`, the node and the project); a statement the node takes clears

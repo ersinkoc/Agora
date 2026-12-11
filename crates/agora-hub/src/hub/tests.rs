@@ -1306,7 +1306,8 @@ mod hub_tests {
 
     /// t-2128 S7b: the hub states a shared project's team, whole and with the grant in force, to each machine that agreed
     /// `team.leader_give.v1` and has an agent or a checkout of the project: after each stored change, at its Welcome, and when a machine
-    /// finds its first checkout of the project. A machine without the capability, or without the project, gets none.
+    /// finds its first checkout of the project. A machine without the capability, or without the project, gets none. ADR-0175 decision
+    /// 5 (t-6332): a machine that agreed only `team.statement.v1` (it keeps statements, writes no team) gets each one as a writer does.
     #[test]
     fn the_hub_states_a_shared_team_to_the_machines_that_keep_it() {
         use agora_protocol::v1 as v;
@@ -1355,10 +1356,13 @@ mod hub_tests {
         let (_l1, mut rx1) = hub.router().register("n1");
         let (_l2, mut rx2) = hub.router().register_with_capabilities("n2", gives.clone());
         let (_l3, mut rx3) = hub.router().register_with_capabilities("n3", gives);
-        let (mut n1, mut n2, mut n3) = (
+        let keeps = vec![agora_protocol::handshake::TEAM_STATEMENT_V1.to_string()];
+        let (_l4, mut rx4) = hub.router().register_with_capabilities("n4", keeps);
+        let (mut n1, mut n2, mut n3, mut n4) = (
             open_session(&hub, &support, "n1"),
             open_session(&hub, &support, "n2"),
             open_session(&hub, &support, "n3"),
+            open_session(&hub, &support, "n4"),
         );
         hub.ingest(&mut n1, &online("n1", 1)).unwrap();
         hub.ingest(&mut n1, &event("n1", 2, checkout("n1")))
@@ -1367,6 +1371,9 @@ mod hub_tests {
         hub.ingest(&mut n2, &event("n2", 2, checkout("n2")))
             .unwrap();
         hub.ingest(&mut n3, &online("n3", 1)).unwrap();
+        hub.ingest(&mut n4, &online("n4", 1)).unwrap();
+        hub.ingest(&mut n4, &event("n4", 2, checkout("n4")))
+            .unwrap();
         let mut started = Event::decode(agent("n2", 3, "lead").as_slice()).unwrap();
         if let Some(Body::AgentStarted(a)) = &mut started.body {
             a.first_run_id = vec![1; 16];
@@ -1406,6 +1413,7 @@ mod hub_tests {
             .unwrap()
             .unwrap();
         assert_eq!(stated(&mut rx2), vec![(1, 1, None)]);
+        assert_eq!(stated(&mut rx4), vec![(1, 1, None)], "team.statement.v1");
         assert_eq!(stated(&mut rx1), Vec::new(), "no team.leader_give.v1");
         assert_eq!(stated(&mut rx3), Vec::new(), "nothing of the project");
         // The owner's grant: stated with it.
@@ -1438,11 +1446,15 @@ mod hub_tests {
             .unwrap()
             .unwrap();
         assert_eq!(stated(&mut rx2), vec![(2, 1, Some(2))]);
+        assert_eq!(stated(&mut rx4), vec![(2, 1, Some(2))]);
         // At a Welcome: again, to that machine only.
         hub.give_team_statements("n2");
         hub.give_team_statements("n3");
         hub.give_team_statements("n1");
         assert_eq!(stated(&mut rx2), vec![(2, 1, Some(2))]);
+        assert_eq!(stated(&mut rx4), Vec::new(), "n4's Welcome is its own");
+        hub.give_team_statements("n4");
+        assert_eq!(stated(&mut rx4), vec![(2, 1, Some(2))]);
         assert_eq!(
             (stated(&mut rx1), stated(&mut rx3)),
             (Vec::new(), Vec::new())
@@ -1455,6 +1467,7 @@ mod hub_tests {
         hub.end_expired_grants(real + agora_protocol::team_grant::DEFAULT_GRANT_MS);
         assert_eq!(stated(&mut rx2), vec![(3, 1, None)]);
         assert_eq!(stated(&mut rx3), vec![(3, 1, None)]);
+        assert_eq!(stated(&mut rx4), vec![(3, 1, None)]);
         assert_eq!(stated(&mut rx1), Vec::new());
         let _ = std::fs::remove_dir_all(&dir);
     }

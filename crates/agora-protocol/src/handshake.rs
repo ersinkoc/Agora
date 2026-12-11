@@ -240,6 +240,13 @@ pub const TEAM_LEADER_GIVE_TARGET_V1: &str = "team.leader_give.target.v1";
 /// both and reads no `leader_transfer`, so it would take the hand-on as the owner's.
 pub const TEAM_MOVE_ON_QUOTA_TARGET_V1: &str = "team.move_on_quota.target.v1";
 
+/// ADR-0175 decision 5 (t-6332): this node keeps the hub's statement of a shared project's team (`CommandRequest.team_statement`, kept
+/// in `hub-teams.json` with the versions it saw), so a machine that writes no team knows the project's leader as every other one does.
+/// Offered by every node with a mesh, team writer or not; the hub states a shared team to a machine of the project that agreed on it or
+/// on `team.leader_give.v1`. Not `team.leader_give.v1` itself: the hub also reads that word as "this machine writes teams" when it picks
+/// a writer and routes gives, which a machine that only keeps statements must not be taken for. Not published to windows.
+pub const TEAM_STATEMENT_V1: &str = "team.statement.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -311,6 +318,7 @@ pub const NAMED: &[&str] = &[
     TASK_TRANSFER_TARGET_V1,
     TEAM_LEADER_GIVE_TARGET_V1,
     TEAM_MOVE_ON_QUOTA_TARGET_V1,
+    TEAM_STATEMENT_V1,
 ];
 
 /// What one side supports.

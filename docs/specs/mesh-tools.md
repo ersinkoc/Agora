@@ -211,8 +211,9 @@ and the quiet time cover it.
 **The machine's line (Amendment A).** The node policy line `mesh.wake_terminal = off | leader | any` (default `leader`) is the
 owner's consent to wake this machine's terminal agents of a kind above without a per-run enrollment: under `leader`, only for items
 addressed to the agent whose sender is its project's leader bound to a run (ADR-0155: by the team this node's board writes, else by
-the hub's newest team statement this node kept, else (t-6321: a node without a board of its own is never given that statement) by
-the hub's board's own `team_status`, asked as one of the project's agents without waiting for it and kept for 60 s, a "none" too;
+the hub's newest team statement this node kept (ADR-0175 decision 5, t-6332: every node with a mesh keeps it, `team.statement.v1`;
+before that, a node without a board of its own was never given one), else (a hub or a node from before t-6332) by the hub's board's
+own `team_status`, asked as one of the project's agents without waiting for it and kept for 60 s, a "none" too;
 that answer is not signed as the kept statement is, but under `leader` it only decides whose items may have the fixed notice
 typed, and the hub already vouches for the sender of every item it carries from another machine, so it adds no trust and widens no
 policy; matched by node and agent, an agent of another machine as the hub carried it; with none known, `skipped reason=no_leader`
