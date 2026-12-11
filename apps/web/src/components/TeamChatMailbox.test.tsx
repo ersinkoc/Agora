@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { demoAgents } from '../fixtures';
 import { setLanguage } from '../i18n';
 import type { MessageModel } from '../net/view';
-import { TeamChatMailbox } from './TeamChatMailbox';
+import { msgKey, TeamChatMailbox } from './TeamChatMailbox';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -76,5 +76,31 @@ describe('TeamChatMailbox', () => {
     // Archive with keyboard 'e' removes it from view
     act(() => { box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true })); });
     expect(rows()).toHaveLength(0);
+  });
+
+  // t-6063: the phone gives the open message from its address.
+  it('opens the message it is given, asks to open another, and goes back to the list on Archive or a message it no longer holds', () => {
+    const onOpen = vi.fn();
+    const first = msgKey(messages[0]!);
+    const second = msgKey(messages[1]!);
+    const draw = (key: string | undefined) => act(() => root.render(
+      <TeamChatMailbox messages={messages} fleet={demoAgents} now={now} title="All messages" folderKey="all" open={{ key, onOpen }} />,
+    ));
+    draw(undefined);
+    const box = () => host.querySelector('.chat-mailbox')!;
+    expect(box().classList.contains('chat-mailbox--reading')).toBe(false);
+    act(() => (host.querySelectorAll('.chat-mailbox__row')[1] as HTMLButtonElement).click());
+    expect(onOpen).toHaveBeenLastCalledWith(second);
+    // Tapping asks; the mailbox stacks only when the address says so.
+    expect(box().classList.contains('chat-mailbox--reading')).toBe(false);
+    draw(first);
+    expect(box().classList.contains('chat-mailbox--reading')).toBe(true);
+    expect(host.querySelector('.chat-mailbox__reader-pane')?.textContent).toContain('327ba7057');
+    // Opened from the address, it is read.
+    expect(host.querySelectorAll('.chat-mailbox__row')[0]?.classList.contains('is-unread')).toBe(false);
+    act(() => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Archive')!.click());
+    expect(onOpen).toHaveBeenLastCalledWith(undefined);
+    draw('gone');
+    expect(box().classList.contains('chat-mailbox--reading')).toBe(false);
   });
 });

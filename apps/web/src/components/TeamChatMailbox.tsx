@@ -76,6 +76,7 @@ export function TeamChatMailbox({
   machineTags = true,
   hideComposer = false,
   titled = true,
+  open,
   onOpenAgent,
   onOpenBoard,
   onOpenFiles,
@@ -93,6 +94,9 @@ export function TeamChatMailbox({
   hideComposer?: boolean;
   /** t-6063: false where the screen's own top bar already names the folder (the phone): the list keeps the title as its name. */
   titled?: boolean;
+  /** t-6063: the open message comes from outside (the phone's address): `key` is the one open (none: the list), `onOpen` opens one or,
+   * with none, goes back to the list. Without it the mailbox keeps its own (the window). */
+  open?: { key: string | undefined; onOpen: (key: string | undefined) => void };
   onOpenAgent?: (id: string) => void;
   onOpenBoard?: (taskId: string) => void;
   onOpenFiles?: (path: string) => void;
@@ -135,7 +139,16 @@ export function TeamChatMailbox({
   const endIdx = virtualize ? Math.min(parsed.length, Math.ceil((scrollTop + viewH) / ROW_EST) + 8) : parsed.length;
   const visibleRows = parsed.slice(startIdx, endIdx);
 
-  const active = parsed.find((x) => x.key === selectedKey) ?? parsed[0];
+  // An open message the folder no longer holds (archived, or gone from the history) shows the list rather than another message.
+  const active = open?.key !== undefined ? parsed.find((x) => x.key === open.key) : parsed.find((x) => x.key === selectedKey) ?? parsed[0];
+  const reading = open ? open.key !== undefined && active !== undefined : mobileReading;
+  // A message opened from the address is read, as one tapped.
+  const openKey = open?.key;
+  useEffect(() => {
+    if (openKey === undefined) return;
+    setSelectedKey(openKey);
+    setReadIds((prev) => (prev.has(openKey) ? prev : new Set(prev).add(openKey)));
+  }, [openKey]);
   const senderOf = (m: MessageModel) => (m.fromId ? fleet.find((a) => a.id === m.fromId) : undefined);
 
   const selectRow = (key: string) => {
@@ -146,7 +159,8 @@ export function TeamChatMailbox({
       next.add(key);
       return next;
     });
-    setMobileReading(true);
+    if (open) open.onOpen(key);
+    else setMobileReading(true);
   };
 
   const markAllRead = () => {
@@ -170,7 +184,8 @@ export function TeamChatMailbox({
     const next = parsed[idx + 1] ?? parsed[idx - 1];
     setArchivedIds((prev) => new Set(prev).add(key));
     if (next) setSelectedKey(next.key);
-    setMobileReading(false);
+    if (open) open.onOpen(undefined);
+    else setMobileReading(false);
   };
 
   const handleChip = (kind: string, value: string) => {
@@ -232,7 +247,7 @@ export function TeamChatMailbox({
   }, [active, parsed]);
 
   return (
-    <div ref={rootRef} className={`chat-mailbox ${mobileReading ? 'chat-mailbox--reading' : ''}${selectedKey !== undefined ? ' chat-mailbox--picked' : ''}`} tabIndex={-1} onKeyDown={onKeyDown}>
+    <div ref={rootRef} className={`chat-mailbox ${reading ? 'chat-mailbox--reading' : ''}${selectedKey !== undefined ? ' chat-mailbox--picked' : ''}`} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="chat-mailbox__list-pane">
         <header className="chat-mailbox__head">
           {(titled || facts) && <div className="chat-mailbox__title">
@@ -318,7 +333,7 @@ export function TeamChatMailbox({
           const groupedAtts = groupPatchParts(p.attachments, messages);
           return <>
             <header className="chat-mailbox__reader-head">
-              <button type="button" className="kit-btn kit-btn--sm chat-mailbox__back" onClick={() => setMobileReading(false)}>
+              <button type="button" className="kit-btn kit-btn--sm chat-mailbox__back" onClick={() => (open ? open.onOpen(undefined) : setMobileReading(false))}>
                 <Icon name="chevron" className="size-3.5 rotate-180" />{t('team-chat-back-list')}
               </button>
               <div className="chat-mailbox__reader-who">

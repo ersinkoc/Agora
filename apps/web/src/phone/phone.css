@@ -367,3 +367,5 @@ body {
 .phone-chat--folders { padding-top: var(--space-2); }
 .phone-chat .chat-mailbox { height: auto; }
 .phone-chat .chat-mailbox__search { height: auto; min-height: var(--tap); }
+/* The phone's bar goes back from a message to its folder; the mailbox's own Back would be a second one. */
+.phone-chat .chat-mailbox__back { display: none; }

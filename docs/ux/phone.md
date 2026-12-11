@@ -88,7 +88,11 @@ terminals get the key bar when the screen is a touch screen.
    **Team chat** is the window's mailbox (t-5993) as a stack (t-6063): `#/messages` lists its folders (All messages, To me, From me,
    Needs a reply, Activity, each with its count), then its channels and rooms and its direct threads, none marked as open. Tapping one
    opens `#/messages/<folder>`: its messages under the folder's name in the bar, with search and Mark all read, and **Back to Team
-   chat** (the phone's own back goes there too). A message opens over the list as the window's narrow mailbox does.
+   chat** (the phone's own back goes there too). Tapping a message opens it at `#/messages/<folder>/<message>`, over the list, under
+   its sender's name with the folder in a small line beneath: who
+   sent it to whom and from which machine, its subject with task, file and commit chips, Reply, Mark unread and Archive, its text and
+   attachment cards, and up to four messages of its thread. Opening it marks it read. **Back to messages** returns to the list, as do
+   the phone's back and Archive; a message the folder no longer holds shows the list.
    The board, Changes and Usage draw the same content as the side panel. A project's board shows one column at a time behind tabs that say each
    column's count (Backlog 2, Doing 1, …; t-4141): it opens on the first column that holds a task, a tab stays chosen while a filter
    empties it, and grouping by agent or machine keeps its lanes one under another. **Preview** (`#/preview`) lets an owner choose an app

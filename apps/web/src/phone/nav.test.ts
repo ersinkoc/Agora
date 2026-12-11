@@ -28,6 +28,10 @@ describe('phone navigation (ADR-0067 rung 2)', () => {
     expect(phoneScreen('#/messages/to-me')).toEqual({ kind: 'details', tab: 'messages', item: 'to-me' });
     expect(phoneScreen('#/messages/')).toEqual({ kind: 'details', tab: 'messages' });
     expect(phoneScreen('#/messages/%E0%A4%A')).toEqual({ kind: 'details', tab: 'messages' });
+    // A message in a folder; a key with a slash survives, an undecodable or extra part is the folder's list.
+    expect(phoneScreen(chatHash('all', 'p:m/1'))).toEqual({ kind: 'details', tab: 'messages', item: 'all', message: 'p:m/1' });
+    expect(phoneScreen('#/messages/all/%E0%A4%A')).toEqual({ kind: 'details', tab: 'messages', item: 'all' });
+    expect(phoneScreen('#/messages/all/a/b')).toEqual({ kind: 'details', tab: 'messages', item: 'all' });
     expect(phoneScreen('#/usage')).toEqual({ kind: 'details', tab: 'usage' });
     expect(phoneScreen('#/device')).toEqual({ kind: 'page' });
     // Anything unknown, or an address that does not decode, is the list.
@@ -44,6 +48,7 @@ describe('phone navigation (ADR-0067 rung 2)', () => {
     expect(backOf({ kind: 'office' })).toBe('#/more');
     expect(backOf({ kind: 'details', tab: 'messages' })).toBe('#/more');
     expect(backOf({ kind: 'details', tab: 'messages', item: 'to-me' })).toBe('#/messages');
+    expect(backOf({ kind: 'details', tab: 'messages', item: 'to-me', message: 'p:1' })).toBe('#/messages/to-me');
     expect(backOf({ kind: 'details', tab: 'changes' })).toBe('#/more');
     expect(backOf({ kind: 'details', tab: 'usage' })).toBe('#/more');
     expect(backOf({ kind: 'details', tab: 'board' })).toBe('#/');

@@ -11,6 +11,7 @@ import type { AgentTileModel } from '../model';
 import { demoStartApproval } from '../fixtures';
 import type { ApprovalModel } from '../net/view';
 import type { PairingUi } from '../components/Pairing';
+import { msgKey } from '../components/TeamChatMailbox';
 import { DOCK_DWELL_MS, PhoneAgent, PhoneDetails, PhoneHome } from './Phone';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -309,6 +310,21 @@ describe('Team chat on a phone', () => {
     expect(host.querySelectorAll('.chat-mailbox__row').length).toBe(2);
     act(() => { (host.querySelector('button[aria-label="Back to Team chat"]') as HTMLButtonElement).click(); });
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a message at an address of its own, with Back to messages', () => {
+    const onChat = vi.fn();
+    const draw = (message?: string) => act(() => root.render(<PhoneDetails tab="messages" item="all" {...(message ? { message } : {})} agents={[agent]} boards={[]} messages={said}
+      onChat={onChat} onOpen={() => undefined} onBack={() => undefined} />));
+    draw();
+    act(() => (host.querySelectorAll('.chat-mailbox__row')[1] as HTMLButtonElement).click());
+    expect(onChat).toHaveBeenLastCalledWith('all', msgKey(said[1]!));
+    draw(msgKey(said[1]!));
+    expect(host.querySelector('.chat-mailbox--reading .chat-mailbox__reader-pane')?.textContent).toContain('Tests pass.');
+    // The bar names the sender, with the folder under it.
+    expect(host.querySelector('h1')?.textContent).toBe('codex · teal');
+    expect(host.querySelector('[data-phone-chat-folder]')?.textContent).toBe('All messages');
+    expect(host.querySelector('button[aria-label="Back to messages"]')).not.toBeNull();
   });
 });
 
