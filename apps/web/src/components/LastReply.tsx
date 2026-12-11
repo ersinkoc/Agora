@@ -76,7 +76,7 @@ export function LastReplyDialog({ agents, access }: { agents: readonly AgentTile
   const copy = (text: string) => {
     const mine = gen.current;
     setCopyFailed(false);
-    writeClipboardText(text).then(() => { if (gen.current === mine) lastReplyAsk.cancel(); }, () => { if (gen.current === mine) setCopyFailed(true); });
+    writeClipboardText(text, { from: { source: agent.name, machine: agent.machine } }).then(() => { if (gen.current === mine) lastReplyAsk.cancel(); }, () => { if (gen.current === mine) setCopyFailed(true); });
   };
   const name = visible(agent.name);
   return (

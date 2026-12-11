@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { writeClipboardText } from './clipboard';
+import { registerClipboardTarget } from './clipboardTarget';
+import { copyHistory } from './copyHistory';
 
 const nativeCopy = (copy: () => boolean) => Object.defineProperty(document, 'execCommand', { configurable: true, value: copy });
 
@@ -66,5 +68,25 @@ describe('copy on the window device', () => {
     expect(selection.toString()).toBe('cde');
     expect(selection.anchorOffset).toBe(5);
     expect(selection.focusOffset).toBe(2);
+  });
+
+  // t-6197: a terminal's clipboard-offer card and the agent's Copy last reply are beside the pane, not in it: they name the pane.
+  it('records the copy under the pane it names, whatever has the focus, and under the focused pane otherwise', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(async () => {}) } });
+    const pane = document.createElement('div');
+    const field = document.createElement('textarea');
+    pane.append(field);
+    document.body.append(pane);
+    const off = registerClipboardTarget(pane, () => true, { label: 'codex · teal', machine: 'build', kind: 'terminal' });
+    try {
+      field.focus();
+      await writeClipboardText('make test');
+      expect(copyHistory.state().items[0]).toMatchObject({ text: 'make test', source: 'codex · teal', machine: 'build' });
+      await writeClipboardText('offered reply\nsecond line', { from: { source: 'claude · amber', machine: 'laptop' } });
+      expect(copyHistory.state().items[0]).toMatchObject({ text: 'offered reply\nsecond line', source: 'claude · amber', machine: 'laptop' });
+    } finally {
+      off();
+      copyHistory.clear();
+    }
   });
 });

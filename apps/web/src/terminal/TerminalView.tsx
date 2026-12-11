@@ -229,7 +229,8 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
     if (offer === undefined) return;
     const version = offerVersion.current;
     setOfferCopyFailed(false);
-    void writeClipboardText(offer.text).then(() => {
+    // The card is beside the terminal's own area, not in it: the copy is named after this terminal in the Clipboard tab (t-6197).
+    void writeClipboardText(offer.text, { from: { source: named.current.label, machine: named.current.machine } }).then(() => {
       if (offerVersion.current !== version) return;
       offerRef(undefined);
       renderer.current?.focus();

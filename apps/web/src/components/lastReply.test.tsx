@@ -8,6 +8,7 @@ import { LAST_REPLY_CAPABILITY, lastReplyAsk, lastReplyReasonKey, offersLastRepl
 import { MAX_OFFER, showableText } from '../terminal/clipboard';
 import { CloseAgentMenu } from './CloseAgent';
 import { ClipboardShare } from './clipboardShare';
+import { copyHistory } from '../net/copyHistory';
 import { LastReplyContext, LastReplyDialog, type LastReplyAccess } from './LastReply';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -100,6 +101,9 @@ describe('Copy last reply: the dialog', () => {
     await flush();
     expect(writeText).toHaveBeenCalledWith(normal);
     expect(dialog()).toBeNull();
+    // t-6197: the Clipboard tab lists it as the agent's, not as "This window" (the dialog's Copy is outside the agent's pane).
+    expect(copyHistory.state().items[0]).toMatchObject({ text: normal, source: 'WrongStack' });
+    copyHistory.clear();
   });
 
   it('stages the reviewed reply and its agent only when Copy to your devices is pressed', async () => {
