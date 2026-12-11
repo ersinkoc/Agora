@@ -70,6 +70,9 @@ Shots (t-4268, demo window): [More open at 1440, dark](screens/top-bar-more-1440
 As built (t-3703): the places with a label under each icon (or icons only). Changes: one count pill everywhere (neutral, or the
 needs-you colour for Needs you), and a tooltip with the place's name on hover and focus in both variants.
 
+Above Settings, the **Health** ring sums up every machine's figures and shows Machine health in the second area without changing the
+main area ([main-window.md](main-window.md), t-1796985761731023).
+
 ## Second area
 
 For Agents (the others follow the same parts):

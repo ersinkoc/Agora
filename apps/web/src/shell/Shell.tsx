@@ -1,6 +1,6 @@
 // The window shell (t-3703): the top bar (search, Tools, the theme and Lock), the icon bar of places, the place's second area and its
 // main area. Everything comes in as props; the shell keeps no state of its own beyond what nav.ts remembers.
-import { useContext, useEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { badgeText } from '../components/rail';
@@ -14,6 +14,7 @@ import { WindowFrame } from '../net/desktopFrame';
 import { WindowButtons } from './WindowButtons';
 import { TopFold, useTopFit } from './topFit';
 import { WorkStatus } from './WorkStatus';
+import { HealthRing, HealthSide, healthSummary, useMachineHealth } from './MachineHealth';
 import { SETTINGS_FIND_INPUT, useSettingsFindShortcut } from '../settings/FindSettings';
 import './shell.css';
 
@@ -54,6 +55,26 @@ export function Shell({ places, props, start, search, end, status, side = true, 
       if (place?.id === 'settings') document.querySelector<HTMLInputElement>(SETTINGS_FIND_INPUT)?.focus();
     }
   }, [side, place?.id]);
+  // t-1796985761731023: the ring's view of every machine's health in the second area, over the place's own list, while the main area
+  // stays as it is. Folding the area, or going to any place, gives the area back to the place.
+  const health = useMachineHealth(props.state.machines);
+  // The ring's words through Fluent only when the health or the language changed, not on every render of the shell.
+  const healthKey = JSON.stringify(health);
+  const language = getLanguage();
+  const healthWords = useMemo(() => healthSummary(health), [healthKey, language]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [healthShown, setHealthShown] = useState(false);
+  const healthOn = healthShown && side;
+  useEffect(() => { if (!side) setHealthShown(false); }, [side]);
+  useEffect(() => { setHealthShown(false); }, [place?.id]);
+  // One click handler for the life of the shell, reading the latest state, so the ring (a memo) is not drawn again for a new handler.
+  const healthNow = useRef({ healthOn, side, onSide });
+  healthNow.current = { healthOn, side, onSide };
+  const toggleHealth = useCallback(() => {
+    const now = healthNow.current;
+    if (now.healthOn) { setHealthShown(false); return; }
+    setHealthShown(true);
+    if (!now.side) now.onSide?.(true);
+  }, []);
   if (!place) return null;
   const { Main } = place;
   // t-5470: a place whose second area would be empty has none (its icon then folds nothing).
@@ -83,7 +104,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
     return (
       <button key={p.id} type="button" className={`shell-place${p.foot ? ' shell-place--foot' : ''}`} aria-current={here ? 'page' : undefined}
         aria-label={n > 0 ? `${name}, ${n}` : name} title={name} aria-expanded={here && second ? side : undefined}
-        onClick={() => { if (here && second && onSide) onSide(!side); else { props.nav.go(p.id); if (!side && !p.empty?.(props.state)) onSide?.(true); } }}>
+        onClick={() => { if (healthOn) { setHealthShown(false); if (here) return; } if (here && second && onSide) onSide(!side); else { props.nav.go(p.id); if (!side && !p.empty?.(props.state)) onSide?.(true); } }}>
         <Icon name={p.icon} className="size-5" />
         <em aria-hidden>{name}</em>
         {n > 0 && <span key={n} aria-hidden className={`shell-badge${p.tone === 'needs' ? ' shell-badge--needs' : ''}${p.tone === 'warn' ? ' shell-badge--warn' : ''}`}>{p.tone === 'warn' ? '!' : badgeText(n)}</span>}
@@ -117,16 +138,22 @@ export function Shell({ places, props, start, search, end, status, side = true, 
       <nav className="shell-bar" aria-label={t('shell-places')}>
         {places.filter((p) => !p.foot).map(button)}
         <span className="shell-bar__gap" />
+        {/* t-1796985761731023: every machine's health at a glance, above the foot, where Machines is one click away. */}
+        {places.some((p) => p.id === 'machines') && props.state.machines.length > 0 &&
+          <HealthRing level={health.level} percent={health.percent} summary={healthWords} shown={healthOn} onClick={toggleHealth} />}
         {places.filter((p) => p.foot).map(button)}
       </nav>
       {/* The second area at the width dragged on its inner edge (arrows, Home and End on the edge too; a double-click resets it). */}
-      {Second && <div className="shell-side-wrap" style={{ ['--shell-side-w' as string]: `${sideWidth}px` }}>
-        <aside key={place.id} className="shell-side" aria-label={t(place.labelKey)}>
-          <SideFold.Provider value={onSide ? () => onSide(false) : undefined}><Second {...props} /></SideFold.Provider>
+      {(healthOn || Second) && <div className="shell-side-wrap" style={{ ['--shell-side-w' as string]: `${sideWidth}px` }}>
+        <aside key={healthOn ? 'machine-health' : place.id} className="shell-side" aria-label={t(healthOn ? 'machine-health-title' : place.labelKey)}>
+          <SideFold.Provider value={onSide ? () => onSide(false) : undefined}>
+            {healthOn ? <HealthSide health={health} machines={props.state.machines} now={props.state.now} onOpenMachine={(id) => props.nav.go('machines', id)} />
+              : Second && <Second {...props} />}
+          </SideFold.Provider>
         </aside>
         <div className="shell-side__edge"><Resizer side="start" value={sideWidth} min={SIDE_MIN} max={room} reset={SIDE_DEFAULT} onChange={saveSideWidth} /></div>
       </div>}
-      <main data-place={place.id} className={`shell-main${Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><Main key={place.id} {...props} /></main>
+      <main data-place={place.id} className={`shell-main${healthOn || Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><Main key={place.id} {...props} /></main>
       {aside}
       <footer className="shell-status" data-region="status-line" aria-label={t('console-activity')}>
         <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${online > 0 ? 'shell-dot--on' : ''}`} />{machinesWords}</button>
