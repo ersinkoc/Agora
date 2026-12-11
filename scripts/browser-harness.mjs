@@ -79,7 +79,7 @@ const stopChild = (c) => new Promise((resolve) => {
   c.kill();
 });
 
-export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false } = {}) {
+export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {} } = {}) {
   const bin = binary ?? process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
   const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
@@ -170,7 +170,8 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       const code = run(['hub', 'code', '--hub-dir', hubDir]).match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
       run(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', 'laptop']);
     }
-    const node = spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env, stdio: 'ignore' });
+    // `nodeEnv`: variables for the node alone, such as a HOME of the script's own whose files the node's readers find (e2e-terminal-chat).
+    const node = spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env: { ...env, ...nodeEnv }, stdio: 'ignore' });
     children.push(node);
     await new Promise((r) => setTimeout(r, 3000));
     browser = webkit

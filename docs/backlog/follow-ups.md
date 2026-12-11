@@ -17,6 +17,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and rename it into place; a stop or a crash in between leaves the folder (up to every target's program). Nothing lists or serves it
   (`releases::kept` takes only version names), but nothing removes it either, and a sweep at the start of one could remove another's
   that is still running. A sweep of folders older than the longest download (`KEEP_WAIT`) would do.
+- **A terminal agent's Conversation offers Load earlier messages at the file's start** (t-5520 S3 e2e, agent-41, 2026-12-11).
+  `scripts/e2e-terminal-chat.mjs`'s session file is wholly on screen and the button still shows. A click finds nothing older, then
+  the button goes and nothing repeats. The node's first chat snapshot for a transcript could say there is nothing before it when
+  its first piece is the file's first record (`terminal_chat.rs`), as `chat.history` already does.
 - **Claude Code's todo tool and edit hunks are not yet in its Chat view** (t-5520, ADR-0168, 2026-12-10). The `claude-code.jsonl.v1`
   parser shows them as plain tool calls. No session file on gmktec (Claude Code 2.1.341) uses a todo tool or holds a non-empty
   `structuredPatch` hunk, so their keys are unknown. Capture one session that uses each (keys only, as ADR-0150 did). Then add the
