@@ -2010,8 +2010,9 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
         subtasks: progress.get(taskId),
         ...(row.checkpoint && ownerId && !row.done ? { checkpoint: row.checkpoint } : {}),
         ...(row.lastTransfer ? { lastTransfer: row.lastTransfer } : {}),
-        // A row from the snapshot is the TaskSnapshot itself (its flow run there); one from LocalTaskBoardChanged carries none.
-        ...withFlowRun((row as agora.v1.TaskSnapshot.$Properties).flowRun),
+        // A row from the snapshot is the TaskSnapshot itself (its flow run there); one from LocalTaskBoardChanged carries its own
+        // (`LocalTaskBoardRow.flow_run`, t-6003 S3b-3c).
+        ...withFlowRun(row.flowRun),
       });
     }
     localModels.push({

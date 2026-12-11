@@ -1488,4 +1488,86 @@ next = "take"
         let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
         assert_eq!(stored["flows"][0]["state"], "stopped");
     }
+
+    /// t-6003 S3b-3c (`LocalTaskBoardRow.flow_run`, ADR-0169 decision 7): a card in a flow shows its run to the hub: the flow, the step,
+    /// its loops and state. A change of the run sends the card again; once the run ends with the card, it shows none.
+    #[test]
+    fn a_card_in_a_flow_shows_its_run_and_is_sent_again_when_the_run_moves() {
+        let (n, _gives) = giving("flow-card");
+        let task = agent_task(&n, "work");
+        let row = |rows: Vec<v1::LocalTaskBoardRow>| rows.into_iter().find(|r| r.task_id == task);
+        assert_eq!(
+            row(n.mesh.board_rows_for_test(true)).unwrap().flow_run,
+            None
+        );
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        n.mesh.drive_flows(now, &mut cache);
+        let sha = n.mesh.flow_info(P).unwrap().flow_sha256;
+        let shown = row(n.mesh.board_rows_for_test(false))
+            .expect("the card is sent again")
+            .flow_run
+            .expect("its run");
+        assert_eq!(
+            shown,
+            v1::TaskFlowRun {
+                name: "give".into(),
+                flow_sha256: sha.clone(),
+                step_id: "wait".into(),
+                loop_count: 0,
+                last_note: String::new(),
+                state: v1::TaskFlowRunState::Waiting as i32,
+            }
+        );
+        assert_eq!(n.mesh.drive_flows(now + 1000, &mut cache), 0);
+        assert!(
+            row(n.mesh.board_rows_for_test(false)).is_none(),
+            "nothing moved"
+        );
+        // Given back with no reason: the flow gives it again along the back edge, with its note.
+        n.mesh
+            .board_change_for_test(P, |m| Ok(m.task_release(&AgentId::new("b"), &task)))
+            .unwrap();
+        n.mesh.drive_flows(now + 3000, &mut cache);
+        let again = row(n.mesh.board_rows_for_test(false))
+            .unwrap()
+            .flow_run
+            .unwrap();
+        assert_eq!(
+            (
+                again.step_id.as_str(),
+                again.loop_count,
+                again.last_note.as_str()
+            ),
+            ("wait", 1, "Please try again.")
+        );
+        // Stopped: the card shows its run paused.
+        info(&n, stop(&sha)).unwrap();
+        let paused = row(n.mesh.board_rows_for_test(false))
+            .unwrap()
+            .flow_run
+            .unwrap();
+        assert_eq!(paused.state, v1::TaskFlowRunState::Paused as i32);
+        // Reported and the flow enabled again: the run ends with the card, which then shows none.
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_complete(&AgentId::new("b"), &task, "done")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        let enable = signed(
+            &n.owner,
+            "dev-1",
+            GIVE.into(),
+            vec![role("developer", v1::TeamRole::Developer)],
+            3,
+            |s| s.name = "give".into(),
+        );
+        info(&n, enable).unwrap();
+        n.mesh.drive_flows(now + 5000, &mut cache);
+        assert_eq!(
+            row(n.mesh.board_rows_for_test(true)).unwrap().flow_run,
+            None
+        );
+    }
 }

@@ -832,6 +832,7 @@ message LocalTaskBoardRow {
   TaskCheckpoint checkpoint = 9; // ADR-0156 slice 3: the holder's checkpoint at the current claim; absent when none.
   TaskTransferRecord last_transfer = 10; // ADR-0156 slice 3: the task's last transfer; absent when none.
   uint64 claim_revision = 11; // ADR-0156 slice 3 (t-3205 S6b): the claim's revision while the task is claimed; 0 otherwise or not known.
+  TaskFlowRun flow_run = 12; // ADR-0169 (t-6003 S3b-3c): the card's place in a flow of the board's own; absent when it is in none.
 }
 
 // ADR-0156 slice 3 (t-3205): what the holder recorded on its task at one claim revision. `summary` is the holder's untrusted words

@@ -88,6 +88,8 @@ pub(super) struct LocalBoards {
     teams: BTreeMap<String, agora_core::team::TeamState>,
     /// ADR-0169 (t-6003): what each project's flow (kept with its team) has done since it was enabled, as last written.
     flows: BTreeMap<String, flows::FlowRuntime>,
+    /// t-6003 S3b-3c: what each card in a flow shows (`LocalTaskBoardRow.flow_run`), by task id, as of the last commit.
+    flow_runs: BTreeMap<String, agora_protocol::v1::TaskFlowRun>,
     /// ADR-0155: [`TEAM_WRITER`] as this board was opened with it.
     team_writer: bool,
     /// ADR-0155 (t-2125 slice 2b-3a): each team change written since the hub was last told, as the delta it states (in order, one
@@ -297,6 +299,8 @@ impl Row {
                 State::Claimed => self.assignment_revision.unwrap_or(0),
                 _ => 0,
             },
+            // t-6003 S3b-3c: the board's own flows, filled by `LocalBoards::public_row`.
+            flow_run: None,
         }
     }
 
@@ -484,6 +488,7 @@ impl LocalBoards {
             review_off: BTreeSet::new(),
             teams: BTreeMap::new(),
             flows: BTreeMap::new(),
+            flow_runs: BTreeMap::new(),
             team_writer: TEAM_WRITER,
             team_events: Vec::new(),
             team_restate: false,
@@ -543,6 +548,7 @@ impl LocalBoards {
                     return Err(invalid());
                 }
                 boards.flows = flows::restore(stored.flows.clone(), &boards.teams)?;
+                boards.flow_runs = boards.flow_runs_now();
                 if !boards.teams.keys().all(|p| stored.projects.contains(p)) {
                     return Err(invalid());
                 }
@@ -1041,7 +1047,7 @@ impl LocalBoards {
                                 project,
                                 revision - 1,
                                 LocalTaskBoardState::Unspecified,
-                                Some(Task::Upsert(row.public(&self.node))),
+                                Some(Task::Upsert(self.public_row(row))),
                             )
                         }),
                 );
@@ -1062,7 +1068,7 @@ impl LocalBoards {
                         &row.project,
                         self.revision,
                         LocalTaskBoardState::Unspecified,
-                        Some(Task::Upsert(row.public(&self.node))),
+                        Some(Task::Upsert(self.public_row(row))),
                     )
                 }),
         );
@@ -1309,6 +1315,7 @@ impl LocalBoards {
         }
         self.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
         self.revision = revision;
+        self.note_flow_runs();
         self.row_bytes = row_sizes.values().sum();
         self.row_sizes = row_sizes;
         self.committed_rows = stored

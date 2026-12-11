@@ -3,8 +3,8 @@
 Status: format 1, defined with the schema step (t-6001). The parser and validator, one shared implementation for the board's writer and
 the node with no I/O, are built (step 2, t-6002: `agora_core::flow::parse`); the runner comes with step 3 and a node's checks with step
 4 (the run itself is built, S4a). A node's own board takes and stops a flow (S3b-2) and drives its runs (S3b-3a, below) with their
-gives (S3b-3b) and checks (S3b-3c). A card does not show its run yet (`LocalTaskBoardRow.flow_run`, S3b-3c), a node offers no
-`flow.v1`, and only its own control socket brings a `FlowEnable`.
+gives (S3b-3b) and checks (S3b-3c), and its cards show their run (`LocalTaskBoardRow.flow_run`, S3b-3c). A node offers no `flow.v1`
+yet, and only its own control socket brings a `FlowEnable`.
 
 A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
 whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language
@@ -172,8 +172,9 @@ answer is dropped (ADR-0169 decision 7).
 
 A `message` reaches this machine's agents only: the project's leader, or the agents bound to a slot, as a notice of kind `flow`
 (`[flow <name>] <text>`). A message to the person has no inbox on a machine's own board yet: the node's log keeps it. Each step is a
-line in the node's log (the task, the step and what was done); the board's audit is `FlowChanged` and, from S3b-3c, the card's
-`TaskFlowRun` (t-6003 Q1).
+line in the node's log (the task, the step and what was done); the board's audit is `FlowChanged`, and the card in hand (and its review
+task) shows its run as `LocalTaskBoardRow.flow_run` (S3b-3c): the flow, the step, its loops, the last note and whether it runs, waits or
+is paused. A task history of the flow's steps comes with S3d (t-6003 Q1).
 
 ## How a node runs a check
 

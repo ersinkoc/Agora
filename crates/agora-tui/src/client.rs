@@ -549,6 +549,8 @@ impl Seen {
                         last_transfer: row.last_transfer.clone(),
                         // ADR-0156 slice 3 (t-3205 S6b): `agora task take-back` and `transfer` read the claim from here.
                         claim_revision: row.claim_revision,
+                        // ADR-0169 (t-6003 S3b-3c): the card's place in a flow of the board's own.
+                        flow_run: row.flow_run.clone(),
                         ..Default::default()
                     },
                 );

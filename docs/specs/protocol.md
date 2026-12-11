@@ -3971,6 +3971,11 @@ is the writer's own request. The TOML format of a flow is `docs/specs/flows.md`.
 - **`TaskSnapshot.flow_run`** (18, `TaskFlowRun`): a card's place in a flow: the flow's `name` and `flow_sha256`, the current `step_id`,
   `loop_count` (how many times the task went back along a loop edge in this run), `last_note` (the last edge's note, at most 1 KiB,
   untrusted) and `state` (`RUNNING`, `WAITING`, `PAUSED`, `ENDED`). Absent when the task is in no flow.
+- **`LocalTaskBoardRow.flow_run`** (12, `TaskFlowRun`, t-6003 S3b-3c): the same for a card of a machine's own board, filled by its node
+  for the task a flow has in hand and the review task it made for it; the hub carries it into that card's `TaskSnapshot.flow_run`, and a
+  change of the run sends the card again. `state` is `RUNNING` while a give or a check is out, `WAITING` at a step or a `wait`, and
+  `PAUSED` for a run waiting for the owner or a flow stopped, spent or expired. `last_note` is the last edge's note, then the check's
+  output tail when that edge keeps it (redacted by the node), cut to 1 KiB. A row from an older node has none.
 - **Error codes**: `flow.not_enabled`, `flow.budget_spent` (`limit`), `flow.policy_off` (`policy`), `flow.check_refused` (`reason`),
   `flow.check_timeout` (`limit_s`), `flow.stale_version`; `docs/specs/error-codes.md`.
 

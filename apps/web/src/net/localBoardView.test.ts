@@ -151,4 +151,18 @@ describe('the team of a project on its machine\'s board for the team alone (Revi
     expect(card?.checkpoint).toBeUndefined();
     expect(card?.lastTransfer).toEqual(lastTransfer);
   });
+
+  it('shows a card\'s place in its machine\'s flow from the row, and drops it once the row carries none (t-6003 S3b-3c)', () => {
+    const flowRun = {
+      name: 'checked', flowSha256: new Uint8Array(32).fill(0xab), stepId: 'tests', loopCount: 1,
+      lastNote: 'The tests failed.', state: agora.v1.TaskFlowRunState.TASK_FLOW_RUN_STATE_RUNNING,
+    };
+    const view = fromSnapshot({ pos: 8, localReviewBoards: [{ nodeId: 'alpha', projectId: p, revision, state: writable }] });
+    applyEvent(view, 9, event('alpha', { revision: revision.add(1), upsert: { taskId: 't-1', title: 'work', claimedByAgentId: 'alpha/a', flowRun } }));
+    let card = boards(view).find(board => board.writer?.id === 'alpha')?.tasks[0];
+    expect(card?.flowRun).toEqual({ name: 'checked', sha: 'ab'.repeat(32), stepId: 'tests', loopCount: 1, lastNote: 'The tests failed.', state: 'running' });
+    applyEvent(view, 10, event('alpha', { revision: revision.add(2), upsert: { taskId: 't-1', title: 'work', claimedByAgentId: 'alpha/a' } }));
+    card = boards(view).find(board => board.writer?.id === 'alpha')?.tasks[0];
+    expect(card?.flowRun).toBeUndefined();
+  });
 });

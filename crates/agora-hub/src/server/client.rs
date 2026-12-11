@@ -1342,6 +1342,8 @@ fn fit_local_boards(
                 last_transfer: row.last_transfer.clone(),
                 // ADR-0156 slice 3 (t-3205 S6b): the card's claim revision, which a Take back or a hand-on names.
                 claim_revision: row.claim_revision,
+                // ADR-0169 (t-6003 S3b-3c): the card's place in a flow of the board's own, where the row goes.
+                flow_run: row.flow_run.clone(),
                 ..Default::default()
             };
             let size = element_size(8, task.encoded_len());
@@ -2582,6 +2584,45 @@ mod local_board_snapshot_tests {
             Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged { task: Some(Task::Upsert(row)), .. }))
             if row.task_id == "t-1" && row.claim_revision == 12
         )));
+    }
+
+    /// ADR-0169 (t-6003 S3b-3c): a node board's card in one of its flows carries its run into the window's card, as the row goes.
+    #[test]
+    fn a_node_boards_card_carries_its_flow_run() {
+        let mut view = View::default();
+        view.checkouts
+            .insert("a".into(), ("a".into(), "p".into(), "/project".into()));
+        let run = v1::TaskFlowRun {
+            name: "checked".into(),
+            flow_sha256: vec![0xab; 32],
+            step_id: "tests".into(),
+            loop_count: 1,
+            last_note: "The tests failed.".into(),
+            state: v1::TaskFlowRunState::Running as i32,
+        };
+        view.apply(&v1::Event {
+            producer_id: "a".into(),
+            seq: 1,
+            body: Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                project_id: "p".into(),
+                revision: 1,
+                task: Some(Task::Upsert(v1::LocalTaskBoardRow {
+                    task_id: "t-1".into(),
+                    title: "Parser".into(),
+                    claimed_by_agent_id: "a/x".into(),
+                    flow_run: Some(run.clone()),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        let card = snapshot_of(&view, 9)
+            .tasks
+            .into_iter()
+            .find(|t| t.local_board_node_id == "a" && t.task_id == "t-1")
+            .unwrap();
+        assert_eq!(card.flow_run, Some(run));
     }
 
     /// t-2887: a kept legacy refresh goes only to a window that has not read past it and is like the window it was built for.

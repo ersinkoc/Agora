@@ -4,14 +4,32 @@
 //! task in hand. Both are written in the same durable commit, so a restart finds the flow as it was answered.
 
 use super::*;
-use agora_core::flow_run::{FlowUse, Pause, RunState};
+use agora_core::flow_run::{FlowUse, Pause, Phase, RunState};
 use agora_core::team::{KeptFlow, TeamChange, TeamError};
-use agora_protocol::v1::FlowState;
+use agora_protocol::v1::{self, FlowState, LocalTaskBoardRow, TaskFlowRunState};
 
 use super::teams::TeamWrite;
 
 /// The most checks of the last hour a store keeps (the most a statement may allow).
 const MAX_CHECKS: usize = agora_core::flow_run::MAX_CHECKS_PER_HOUR as usize;
+
+/// The most of a card's flow note (`TaskFlowRun.last_note`).
+const MAX_CARD_NOTE: usize = 1024;
+
+/// A card's flow note: the last edge's note and, when that edge keeps it for the next give, the check's output tail (untrusted, already
+/// redacted by the node), at most [`MAX_CARD_NOTE`] bytes cut on a character.
+fn card_note(run: &RunState) -> String {
+    let mut note = run.last_note.clone().unwrap_or_default();
+    if let Some(tail) = run.carried.as_ref().and_then(|c| c.tail.as_deref()) {
+        if !note.is_empty() {
+            note.push('\n');
+        }
+        note.push_str(tail);
+    }
+    let end = note.floor_char_boundary(MAX_CARD_NOTE);
+    note.truncate(end);
+    note
+}
 
 /// What a project's flow has done since it was enabled, as the board keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -472,6 +490,82 @@ impl LocalBoards {
         let next = mesh.lock().unwrap_or_else(|e| e.into_inner()).next_id();
         let rows = self.committed_rows.values().cloned().collect();
         self.commit_rows(next, rows)
+    }
+
+    /// t-6003 S3b-3c (`LocalTaskBoardRow.flow_run`, ADR-0169 decision 7): what each card in a flow shows, by task id: the task in
+    /// hand and the review task the flow made for it, as this board holds them now.
+    pub(super) fn flow_runs_now(&self) -> BTreeMap<String, v1::TaskFlowRun> {
+        let mut runs = BTreeMap::new();
+        for (project, rt) in &self.flows {
+            let Some(task) = rt.task.as_ref() else {
+                continue;
+            };
+            let Some(kept) = self.teams.get(project).and_then(|t| t.flow()) else {
+                continue;
+            };
+            let Ok(statement) = v1::FlowStatement::decode(kept.statement.as_slice()) else {
+                continue;
+            };
+            if kept.sha256 != rt.sha256 {
+                continue;
+            }
+            let run = rt.run.as_ref();
+            let step_id = run
+                .and_then(|r| {
+                    let flow = agora_core::flow::parse(&statement.flow).ok()?;
+                    flow.steps.get(r.step).map(|s| s.id.clone())
+                })
+                .unwrap_or_default();
+            let state = match run {
+                _ if rt.state != FlowState::Enabled => TaskFlowRunState::Paused,
+                Some(r) if r.paused.is_some() => TaskFlowRunState::Paused,
+                Some(r) => match r.phase {
+                    Phase::Given { .. } | Phase::CheckSent { .. } | Phase::Blocking => {
+                        TaskFlowRunState::Running
+                    }
+                    Phase::At | Phase::Waiting { .. } => TaskFlowRunState::Waiting,
+                    Phase::Ended(_) => TaskFlowRunState::Ended,
+                },
+                None => TaskFlowRunState::Waiting,
+            };
+            let view = v1::TaskFlowRun {
+                name: statement.name,
+                flow_sha256: rt.sha256.to_vec(),
+                step_id,
+                loop_count: run.map_or(0, |r| r.loop_count),
+                last_note: run.map(card_note).unwrap_or_default(),
+                state: state as i32,
+            };
+            if let Some(review) = &rt.review_task {
+                runs.insert(review.clone(), view.clone());
+            }
+            runs.insert(task.clone(), view);
+        }
+        runs
+    }
+
+    /// After a commit: the cards whose flow run shows otherwise now are sent again.
+    pub(super) fn note_flow_runs(&mut self) {
+        let now = self.flow_runs_now();
+        let before = std::mem::take(&mut self.flow_runs);
+        for (task, view) in &now {
+            if before.get(task) != Some(view) {
+                self.dirty_rows.insert(task.clone());
+            }
+        }
+        for task in before.keys() {
+            if !now.contains_key(task) {
+                self.dirty_rows.insert(task.clone());
+            }
+        }
+        self.flow_runs = now;
+    }
+
+    /// A card as the hub gets it, with its flow run.
+    pub(super) fn public_row(&self, row: &super::Row) -> LocalTaskBoardRow {
+        let mut public = row.public(&self.node);
+        public.flow_run = self.flow_runs.get(&row.id).cloned();
+        public
     }
 
     /// The projects whose flow is enabled, for the driver to look at.

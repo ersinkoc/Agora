@@ -1072,4 +1072,25 @@ impl MeshServer {
             None => Err(super::board_unavailable(project)),
         }
     }
+
+    /// The cards the board would send the hub now (`full`: all of them; else those changed since the last call).
+    pub(crate) fn board_rows_for_test(&self, full: bool) -> Vec<v1::LocalTaskBoardRow> {
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(board) = boards.as_mut() else {
+            return Vec::new();
+        };
+        board
+            .take_public_events(full)
+            .into_iter()
+            .filter_map(|body| match body {
+                agora_protocol::v1::event::Body::LocalTaskBoardChanged(c) => match c.task {
+                    Some(agora_protocol::v1::local_task_board_changed::Task::Upsert(row)) => {
+                        Some(row)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
 }

@@ -1,5 +1,6 @@
 //! ADR-0169's schema step (t-6001): golden fixtures for `FlowEnable` / `FlowStop` / `FlowCheckRun` (CommandRequest 214 / 215 / 216),
-//! the answers `FlowInfo` and `FlowCheckResult` (CommandOk 102 / 103), `FlowChanged` (Event 132) and `TaskSnapshot.flow_run` (18), in
+//! the answers `FlowInfo` and `FlowCheckResult` (CommandOk 102 / 103), `FlowChanged` (Event 132) and `TaskSnapshot.flow_run` (18), and
+//! a node board's `LocalTaskBoardRow.flow_run` (12, t-6003 S3b-3c), in
 //! `schema/fixtures/flow/` as `agora.v1.<Message>.<case>.json` plus `.bin`, and the statement's shape. A fixture is never edited, only
 //! added. To create the `.bin` of a new JSON fixture: `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test flow`.
 #![allow(clippy::expect_used)] // expect is allowed in tests
@@ -84,6 +85,9 @@ fn the_flow_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "agora.v1.TaskSnapshot" => v1::TaskSnapshot::decode(bin.as_slice())
                 .expect("typed")
                 .encode_to_vec(),
+            "agora.v1.LocalTaskBoardRow" => v1::LocalTaskBoardRow::decode(bin.as_slice())
+                .expect("typed")
+                .encode_to_vec(),
             other => panic!("{file}: unexpected message {other}"),
         };
         assert_eq!(typed, bin, "{path:?}: typed re-encode differs");
@@ -99,6 +103,7 @@ fn the_flow_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "agora.v1.CommandRequest.enable.json",
             "agora.v1.CommandRequest.stop.json",
             "agora.v1.Event.flow_changed.json",
+            "agora.v1.LocalTaskBoardRow.with_flow_run.json",
             "agora.v1.TaskSnapshot.with_flow_run.json",
         ]
     );
@@ -206,6 +211,43 @@ fn the_commands_answers_and_events_read_as_the_flow_arms() {
     assert_eq!(
         (run.step_id.as_str(), run.loop_count, run.state),
         ("wait-developer", 1, v1::TaskFlowRunState::Waiting as i32)
+    );
+    // t-6003 S3b-3c: a node board's card carries its run as field 12; an older row has none.
+    let row = v1::LocalTaskBoardRow::decode(
+        fixture("agora.v1.LocalTaskBoardRow.with_flow_run.bin").as_slice(),
+    )
+    .expect("row");
+    let run = row.flow_run.expect("flow run");
+    assert_eq!(
+        (
+            run.step_id.as_str(),
+            run.loop_count,
+            run.state,
+            row.claim_revision
+        ),
+        ("tests", 1, v1::TaskFlowRunState::Running as i32, 7)
+    );
+    let pool = DescriptorPool::decode(agora_protocol::FILE_DESCRIPTOR_SET).expect("descriptor set");
+    let field = pool
+        .get_message_by_name("agora.v1.LocalTaskBoardRow")
+        .and_then(|m| m.get_field_by_name("flow_run"))
+        .expect("flow_run");
+    assert_eq!(
+        (
+            field.number(),
+            field.kind().as_message().map(|m| m.full_name().to_string())
+        ),
+        (12, Some("agora.v1.TaskFlowRun".to_string()))
+    );
+    let older = v1::LocalTaskBoardRow {
+        task_id: "t-1".into(),
+        ..Default::default()
+    };
+    assert!(
+        v1::LocalTaskBoardRow::decode(older.encode_to_vec().as_slice())
+            .expect("older")
+            .flow_run
+            .is_none()
     );
 }
 
