@@ -31,6 +31,8 @@ _Nothing waits for an answer._
   - [ADR-0175](../adr/0175-every-agent-stays-on-the-mesh.md) (every agent stays on the mesh: mail reaches it through its own hooks,
     the typed wake as fallback, ended runs resumed or reported, the leader known on every machine, delivery reported). No schema
     expected; a step that needs one stops for the maintainer.
+  - The schema of ADR-0175 decision 6 (t-6332, the same day, "evet"): `AgentReachChanged` (Event 137) with `AgentSnapshot` 65/66
+    under `mesh.reach.v1`, and `MeshPost.node_notice = 12` under `mesh.notice.v1`.
 
 - **2026-12-11, the maintainer's answers, fourth round** ("ikisi de evet"):
   - ADR-0157 Amendment B (the owner forgets a known folder of a machine, t-6195 part 3, #1269; was item 22) is accepted with its

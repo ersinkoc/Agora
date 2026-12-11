@@ -79,7 +79,18 @@ reached it.
 
 ## Schema
 
-Aim: none. The team statement already exists (decision 5 widens who receives it). Delivery states and the notice to the sender are
+**Approved 2026-12-11** (the maintainer, to agent-224: "evet", on t-6332's request; numbers checked on 3e968d98c), for decision 6:
+
+- `Event.agent_reach_changed = 137`, a new `AgentReachChanged { agent_id = 1; reach = 2; reason = 3; }` (words, content-free, sent on
+  a change, at most once per agent every 5 s), and `AgentSnapshot.mesh_reach = 65`, `mesh_reach_reason = 66`, under the capability
+  `mesh.reach.v1`;
+- `MeshPost.node_notice = 12` (set only by the recipient's node: `unread` or `gone`, body words only; stored by the receiving broker
+  as a `delivery_waiting` notice, never unread, never a wake or a Stop block), under the capability `mesh.notice.v1`.
+
+Decision 5 uses a handshake word only, `team.statement.v1` ("keeps the hub's statement"), offered by every node with a mesh;
+`team.leader_give.v1` is not widened, since the hub also uses it to choose a writer and route gives.
+
+Otherwise: none. The team statement already exists (decision 5 widens who receives it). Delivery states and the notice to the sender are
 node-local and mesh notices. If the window's "Can't receive mail" needs a field the node does not send today, that step stops for
 the maintainer's OK.
 
