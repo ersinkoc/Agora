@@ -686,6 +686,88 @@ impl Mesh {
         Ok(())
     }
 
+    /// ADR-0169 (t-6003 Q9): the actor a flow's move names as the one that gave a card back.
+    pub const FLOW_RELEASER: &'static str = "flow";
+
+    /// ADR-0169 (t-6003 Q9): the next card a flow's `take` picks on a machine's own board, by the board's order (higher priority, then
+    /// older): open, not archived, not a review task, every dependency done, carrying `label` when one is named (as the window compares
+    /// labels: trimmed, without case), and given back (`blocked`: with a release reason) or not (`todo`: without one).
+    pub fn flow_next_task(
+        &self,
+        project: &str,
+        given_back: bool,
+        label: Option<&str>,
+    ) -> Option<TaskId> {
+        let label = label.map(|l| l.trim().to_lowercase());
+        self.tasks
+            .iter()
+            .filter(|(_, row)| {
+                row.project == project
+                    && !row.is_archived()
+                    && row.reviews.is_none()
+                    && matches!(row.task.state(), TaskState::Open)
+                    && row.depends_on.iter().all(|d| {
+                        self.tasks
+                            .get(d)
+                            .is_some_and(|x| matches!(x.task.state(), TaskState::Done(_)))
+                    })
+            })
+            .filter(|(_, row)| {
+                let fields = row.fields.as_ref();
+                let reason = fields.is_some_and(|f| !f.release_reason.is_empty());
+                reason == given_back
+                    && label.as_ref().is_none_or(|want| {
+                        fields.is_some_and(|f| {
+                            f.labels.iter().any(|l| l.trim().to_lowercase() == *want)
+                        })
+                    })
+            })
+            .min_by_key(|(id, row)| {
+                (
+                    Reverse(row.fields.as_ref().map_or(0, |f| f.priority)),
+                    number(id),
+                )
+            })
+            .map(|(id, _)| id.clone())
+    }
+
+    /// ADR-0169 (t-6003 Q9): a flow's `move` on a machine's own board. The card goes back to open (from its holder, if one holds it):
+    /// with `reason`, given back by the flow (Blocked there); without, with no reason (To do there). Never out of Review or Done
+    /// (ADR-0163): a reported card is the person's.
+    pub fn flow_set_aside(
+        &mut self,
+        project: &str,
+        task: &str,
+        reason: Option<&str>,
+    ) -> Result<(), Error> {
+        let id = TaskId::new(task);
+        self.board_row(project, &id)?;
+        let row = self.tasks.get_mut(&id).ok_or_else(|| missing(task))?;
+        match row.task.state().clone() {
+            TaskState::Open => {}
+            TaskState::Claimed(holder) => {
+                row.task
+                    .release(&holder)
+                    .map_err(|_| invalid("task_state"))?;
+            }
+            TaskState::Review(_) | TaskState::Done(_) => return Err(invalid("task_state")),
+        }
+        let fields = row.fields.get_or_insert_with(TaskFields::default);
+        match reason {
+            Some(reason) => {
+                fields.release_reason = text::visible(reason);
+                fields.released_by = Self::FLOW_RELEASER.to_owned();
+            }
+            None => {
+                fields.release_reason.clear();
+                fields.released_by.clear();
+            }
+        }
+        self.task_changed(&id);
+        self.emit_task_fields(&id);
+        Ok(())
+    }
+
     pub fn give_back(&mut self, by: &AgentId, task: &str, raw: &str) -> Result<(), Error> {
         if task.is_empty() || task.len() > 128 {
             return Err(invalid("task_id"));
@@ -834,6 +916,77 @@ mod tests {
             mesh.tasks[&id].detail,
             "Read this\n\tthen\\u{202e}that\nFinish"
         );
+    }
+
+    /// ADR-0169 (t-6003 Q9): a flow's take picks by the board's order among open, ready cards, given back or not as its column says,
+    /// with its label; its move gives a card back open, with the flow's reason or none, and never touches a reported card. A person's
+    /// take-back clears the reason, so the flow's `take todo` sees the card again.
+    #[test]
+    fn a_flow_takes_ready_cards_by_the_boards_order_and_sets_them_aside() {
+        let mut mesh = Mesh::new(Limits::default());
+        let holder = agent(&mut mesh, "node/a");
+        let create = |title: &str, priority: i32, labels: &[&str], deps: &[&str]| {
+            Edit::Create(BoardTaskCreate {
+                title: title.into(),
+                priority,
+                labels: labels.iter().map(|l| (*l).into()).collect(),
+                depends_on: deps.iter().map(|d| (*d).into()).collect(),
+                ..Default::default()
+            })
+        };
+        let low = mesh
+            .edit_board("p", "owner", create("low", 1, &[], &[]), 0)
+            .unwrap();
+        let high = mesh
+            .edit_board("p", "owner", create("high", 3, &["UI"], &[]), 0)
+            .unwrap();
+        let waits = mesh
+            .edit_board("p", "owner", create("waits", 4, &[], &[low.as_str()]), 0)
+            .unwrap();
+        assert_eq!(mesh.flow_next_task("p", false, None), Some(high.clone()));
+        assert_eq!(
+            mesh.flow_next_task("p", false, Some(" ui ")),
+            Some(high.clone())
+        );
+        assert_eq!(mesh.flow_next_task("p", false, Some("api")), None);
+        assert_eq!(mesh.flow_next_task("q", false, None), None);
+        assert_eq!(mesh.flow_next_task("p", true, None), None);
+        // Held, the card is no one's to take; set aside by the flow it is Blocked (given back), not To do.
+        mesh.task_claim(&holder, high.as_str()).unwrap();
+        assert_eq!(mesh.flow_next_task("p", false, None), Some(low.clone()));
+        mesh.flow_set_aside("p", high.as_str(), Some("blocked"))
+            .unwrap();
+        let fields = mesh.tasks[&high].fields.clone().unwrap();
+        assert_eq!(
+            (fields.release_reason.as_str(), fields.released_by.as_str()),
+            ("blocked", Mesh::FLOW_RELEASER)
+        );
+        // What the flow wrote is what a hand-over takes from an agent's card (the person's own fields of this fixture aside).
+        let agent_card = TaskFields {
+            release_reason: fields.release_reason.clone(),
+            released_by: fields.released_by.clone(),
+            ..Default::default()
+        };
+        assert!(valid_agent_task_fields(&agent_card), "a hand-over takes it");
+        assert_eq!(mesh.flow_next_task("p", true, None), Some(high.clone()));
+        assert_eq!(mesh.flow_next_task("p", false, None), Some(low.clone()));
+        // Moved to To do, it has no reason again.
+        mesh.flow_set_aside("p", high.as_str(), None).unwrap();
+        assert_eq!(mesh.flow_next_task("p", false, None), Some(high.clone()));
+        // A person's take-back clears a reason.
+        mesh.task_claim(&holder, high.as_str()).unwrap();
+        mesh.give_back(&holder, high.as_str(), "stuck").unwrap();
+        assert_eq!(mesh.flow_next_task("p", true, None), Some(high.clone()));
+        mesh.task_claim(&holder, high.as_str()).unwrap();
+        mesh.take_back("p", high.as_str(), &holder).unwrap();
+        assert_eq!(mesh.flow_next_task("p", true, None), None);
+        // A dependency done makes its card ready, first by priority.
+        mesh.task_claim(&holder, low.as_str()).unwrap();
+        mesh.task_complete(&holder, low.as_str(), "ok").unwrap();
+        assert_eq!(mesh.flow_next_task("p", false, None), Some(waits.clone()));
+        // A reported card is the person's.
+        assert!(mesh.flow_set_aside("p", low.as_str(), None).is_err());
+        assert!(mesh.flow_set_aside("q", waits.as_str(), None).is_err());
     }
 
     #[test]

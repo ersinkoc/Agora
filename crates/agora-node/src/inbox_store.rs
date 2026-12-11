@@ -49,6 +49,8 @@ fn kind(word: &str) -> Option<&'static str> {
         "presence",
         // ADR-0156 decision 8 (t-2155): the hub's plan-limit notice.
         "quota_changed",
+        // ADR-0169 (t-6003): a flow's `message` step.
+        "flow",
     ]
     .into_iter()
     .find(|k| *k == word)
@@ -499,6 +501,7 @@ mod tests {
             "delivery_failed",
             "presence",
             "quota_changed",
+            "flow",
         ] {
             let m = Message {
                 kind: k,

@@ -1,0 +1,317 @@
+//! ADR-0169 (t-6003 S3b-3a): a flow's run of its task in hand ([`agora_core::flow_run::RunState`]) as the board's store keeps it, beside
+//! the flow's budget use. The core keeps no serde; this is its stored form, read back only within the bounds a run can reach.
+
+use std::collections::BTreeMap;
+
+use agora_core::flow_run::{EdgeKey, EndWhy, Holder, Note, Pause, Phase, RunState};
+use serde::{Deserialize, Serialize};
+
+/// The longest note or check tail a store keeps (a flow's notes are short; a check's tail is cut to 4 KiB, S4a).
+const MAX_TEXT: usize = 8 * 1024;
+/// The most back edges a run counts (one per edge of a flow of at most [`agora_core::flow::MAX_STEPS`] steps, each with a few edges).
+const MAX_LOOPS: usize = 4 * agora_core::flow::MAX_STEPS;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
+pub(super) enum StoredPhase {
+    At,
+    Given { claim_revision: u64 },
+    CheckSent { run_id: String, at_ms: u64 },
+    Waiting { since_ms: u64 },
+    Blocking,
+    Ended { why: String },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StoredRun {
+    step: usize,
+    phase: StoredPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paused: Option<String>,
+    /// `(step, edge, times taken)` for each back edge taken.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    loops: Vec<(usize, String, u8)>,
+    #[serde(default)]
+    loop_count: u32,
+    #[serde(default)]
+    steps_used: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tail: Option<String>,
+    /// The note the next give carries: its text and the check's tail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    carried: Option<(Option<String>, Option<String>)>,
+    #[serde(default)]
+    sent_back: bool,
+    /// `task` or `review`.
+    given_to: String,
+}
+
+fn pause_word(p: Pause) -> &'static str {
+    match p {
+        Pause::TasksSpent => "tasks_spent",
+        Pause::StepsSpent => "steps_spent",
+        Pause::ChecksSpent => "checks_spent",
+        Pause::Expired => "expired",
+        Pause::CheckLost => "check_lost",
+        Pause::Refused => "refused",
+        Pause::Stopped => "stopped",
+        Pause::Inconsistent => "inconsistent",
+    }
+}
+
+fn pause_of(word: &str) -> Option<Pause> {
+    Some(match word {
+        "tasks_spent" => Pause::TasksSpent,
+        "steps_spent" => Pause::StepsSpent,
+        "checks_spent" => Pause::ChecksSpent,
+        "expired" => Pause::Expired,
+        "check_lost" => Pause::CheckLost,
+        "refused" => Pause::Refused,
+        "stopped" => Pause::Stopped,
+        "inconsistent" => Pause::Inconsistent,
+        _ => return None,
+    })
+}
+
+fn end_word(e: EndWhy) -> &'static str {
+    match e {
+        EndWhy::Next => "next",
+        EndWhy::Returned => "returned",
+        EndWhy::Blocked => "blocked",
+        EndWhy::TaskGone => "task_gone",
+        EndWhy::Stopped => "stopped",
+    }
+}
+
+fn end_of(word: &str) -> Option<EndWhy> {
+    Some(match word {
+        "next" => EndWhy::Next,
+        "returned" => EndWhy::Returned,
+        "blocked" => EndWhy::Blocked,
+        "task_gone" => EndWhy::TaskGone,
+        "stopped" => EndWhy::Stopped,
+        _ => return None,
+    })
+}
+
+fn edge_word(e: EdgeKey) -> &'static str {
+    match e {
+        EdgeKey::Next => "next",
+        EdgeKey::GivenBack => "given_back",
+        EdgeKey::Timeout => "timeout",
+        EdgeKey::IfTrue => "if_true",
+        EdgeKey::IfFalse => "if_false",
+        EdgeKey::Returned => "returned",
+        EdgeKey::Exhausted => "exhausted",
+    }
+}
+
+fn edge_of(word: &str) -> Option<EdgeKey> {
+    Some(match word {
+        "next" => EdgeKey::Next,
+        "given_back" => EdgeKey::GivenBack,
+        "timeout" => EdgeKey::Timeout,
+        "if_true" => EdgeKey::IfTrue,
+        "if_false" => EdgeKey::IfFalse,
+        "returned" => EdgeKey::Returned,
+        "exhausted" => EdgeKey::Exhausted,
+        _ => return None,
+    })
+}
+
+fn hex16(bytes: &[u8; 16]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex16(text: &str) -> Option<[u8; 16]> {
+    if text.len() != 32 {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(out)
+}
+
+fn short(text: &Option<String>) -> bool {
+    text.as_ref().is_none_or(|t| t.len() <= MAX_TEXT)
+}
+
+pub(super) fn store(run: &RunState) -> StoredRun {
+    StoredRun {
+        step: run.step,
+        phase: match &run.phase {
+            Phase::At => StoredPhase::At,
+            Phase::Given { claim_revision } => StoredPhase::Given {
+                claim_revision: *claim_revision,
+            },
+            Phase::CheckSent { run_id, at_ms } => StoredPhase::CheckSent {
+                run_id: hex16(run_id),
+                at_ms: *at_ms,
+            },
+            Phase::Waiting { since_ms } => StoredPhase::Waiting {
+                since_ms: *since_ms,
+            },
+            Phase::Blocking => StoredPhase::Blocking,
+            Phase::Ended(why) => StoredPhase::Ended {
+                why: end_word(*why).into(),
+            },
+        },
+        paused: run.paused.map(|p| pause_word(p).into()),
+        loops: run
+            .loops
+            .iter()
+            .map(|((step, key), n)| (*step, edge_word(*key).into(), *n))
+            .collect(),
+        loop_count: run.loop_count,
+        steps_used: run.steps_used,
+        last_note: run.last_note.clone(),
+        tail: run.tail.clone(),
+        carried: run.carried.clone().map(|n| (n.text, n.tail)),
+        sent_back: run.sent_back,
+        given_to: match run.given_to {
+            Holder::Task => "task",
+            Holder::Review => "review",
+        }
+        .into(),
+    }
+}
+
+/// A stored run, read back; `None` for one no run of a flow could be in (the store is then not this node's).
+pub(super) fn restore(s: StoredRun) -> Option<RunState> {
+    let steps = agora_core::flow::MAX_STEPS;
+    if s.step >= steps
+        || s.loops.len() > MAX_LOOPS
+        || !short(&s.last_note)
+        || !short(&s.tail)
+        || !s
+            .carried
+            .as_ref()
+            .is_none_or(|(text, tail)| short(text) && short(tail))
+    {
+        return None;
+    }
+    let mut loops = BTreeMap::new();
+    for (step, key, n) in s.loops {
+        if step >= steps || loops.insert((step, edge_of(&key)?), n).is_some() {
+            return None;
+        }
+    }
+    Some(RunState {
+        step: s.step,
+        phase: match s.phase {
+            StoredPhase::At => Phase::At,
+            StoredPhase::Given { claim_revision } => Phase::Given { claim_revision },
+            StoredPhase::CheckSent { run_id, at_ms } => Phase::CheckSent {
+                run_id: unhex16(&run_id)?,
+                at_ms,
+            },
+            StoredPhase::Waiting { since_ms } => Phase::Waiting { since_ms },
+            StoredPhase::Blocking => Phase::Blocking,
+            StoredPhase::Ended { why } => Phase::Ended(end_of(&why)?),
+        },
+        paused: match s.paused {
+            Some(word) => Some(pause_of(&word)?),
+            None => None,
+        },
+        loops,
+        loop_count: s.loop_count,
+        steps_used: s.steps_used,
+        last_note: s.last_note,
+        tail: s.tail,
+        carried: s.carried.map(|(text, tail)| Note { text, tail }),
+        sent_back: s.sent_back,
+        given_to: match s.given_to.as_str() {
+            "task" => Holder::Task,
+            "review" => Holder::Review,
+            _ => return None,
+        },
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// Every phase, pause, end and edge a run can hold reads back as itself; a run no flow could be in is refused.
+    #[test]
+    fn a_run_reads_back_as_it_was_stored() {
+        let mut run = RunState {
+            step: 3,
+            phase: Phase::At,
+            paused: None,
+            loops: BTreeMap::from([((4, EdgeKey::IfFalse), 2), ((6, EdgeKey::Returned), 1)]),
+            loop_count: 3,
+            steps_used: 9,
+            last_note: Some("The tests failed.".into()),
+            tail: Some("error[E0308]".into()),
+            carried: Some(Note {
+                text: Some("The tests failed.".into()),
+                tail: Some("error[E0308]".into()),
+            }),
+            sent_back: true,
+            given_to: Holder::Review,
+        };
+        let phases = [
+            Phase::At,
+            Phase::Given { claim_revision: 7 },
+            Phase::CheckSent {
+                run_id: [0xab; 16],
+                at_ms: 5,
+            },
+            Phase::Waiting { since_ms: 6 },
+            Phase::Blocking,
+            Phase::Ended(EndWhy::Next),
+            Phase::Ended(EndWhy::Returned),
+            Phase::Ended(EndWhy::Blocked),
+            Phase::Ended(EndWhy::TaskGone),
+            Phase::Ended(EndWhy::Stopped),
+        ];
+        let pauses = [
+            None,
+            Some(Pause::TasksSpent),
+            Some(Pause::StepsSpent),
+            Some(Pause::ChecksSpent),
+            Some(Pause::Expired),
+            Some(Pause::CheckLost),
+            Some(Pause::Refused),
+            Some(Pause::Stopped),
+            Some(Pause::Inconsistent),
+        ];
+        for phase in phases {
+            for paused in pauses {
+                run.phase = phase.clone();
+                run.paused = paused;
+                let json = serde_json::to_vec(&store(&run)).unwrap();
+                let back = serde_json::from_slice(&json).unwrap();
+                assert_eq!(restore(back), Some(run.clone()));
+            }
+        }
+        for key in [
+            EdgeKey::Next,
+            EdgeKey::GivenBack,
+            EdgeKey::Timeout,
+            EdgeKey::IfTrue,
+            EdgeKey::Exhausted,
+        ] {
+            assert_eq!(edge_of(edge_word(key)), Some(key));
+        }
+        let mut far = store(&run);
+        far.step = agora_core::flow::MAX_STEPS;
+        assert_eq!(restore(far), None);
+        let mut long = store(&run);
+        long.tail = Some("x".repeat(MAX_TEXT + 1));
+        assert_eq!(restore(long), None);
+        let mut odd = store(&run);
+        odd.paused = Some("asleep".into());
+        assert_eq!(restore(odd), None);
+        let mut twice = store(&run);
+        twice.loops.push((4, "if_false".into(), 1));
+        assert_eq!(restore(twice), None);
+    }
+}

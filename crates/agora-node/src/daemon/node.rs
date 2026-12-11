@@ -432,6 +432,25 @@ impl Node {
                 .with_policy_file(cfg.data_dir.join(POLICY_FILE))
                 .with_typing(typing_now),
         );
+        // ADR-0169 (t-6003): before each step of a flow on this node's own board, the owner's statement is checked again (its device
+        // still trusted, by this clock) and the machine's `flow` policy is read again; either failing pauses the flow's run.
+        {
+            let grants = Arc::clone(&grants);
+            let policy_file = cfg.data_dir.join(POLICY_FILE);
+            mesh.set_flow_guard(Box::new(move |statement, now| {
+                use crate::mesh_server::flow_driver::FlowHalt;
+                if read_policy(&policy_file).flow == crate::daemon::policy::FlowPolicy::Off {
+                    return Err(FlowHalt::PolicyOff);
+                }
+                grants
+                    .flow_statement_vouched(statement, now)
+                    .map_err(|_| FlowHalt::Signature)
+            }));
+            // The flows the owner enabled on this node's own board go on from where the store left them, now that each step is checked.
+            if let Err(e) = mesh.spawn_flow_driver() {
+                crate::log_line!("flow: the driver did not start: {e}");
+            }
+        }
 
         let supervisor = Arc::new(Mutex::new(sup));
         {

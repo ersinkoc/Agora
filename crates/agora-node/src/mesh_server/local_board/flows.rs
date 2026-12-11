@@ -4,7 +4,7 @@
 //! task in hand. Both are written in the same durable commit, so a restart finds the flow as it was answered.
 
 use super::*;
-use agora_core::flow_run::FlowUse;
+use agora_core::flow_run::{FlowUse, Pause, RunState};
 use agora_core::team::{KeptFlow, TeamChange, TeamError};
 use agora_protocol::v1::FlowState;
 
@@ -22,6 +22,12 @@ pub(in crate::mesh_server) struct FlowRuntime {
     pub used: FlowUse,
     /// The task the flow has in hand, if any (one at a time, ADR-0169 phase a).
     pub task: Option<String>,
+    /// That task's run (t-6003 S3b-3a): its step, phase, loops and notes.
+    pub run: Option<RunState>,
+    /// The agent the flow last gave the task (or its review task) to: held by another, the task left the run.
+    pub given_agent: Option<String>,
+    /// t-6003 Q7(a): the review task the flow made for the task in hand.
+    pub review_task: Option<String>,
 }
 
 impl FlowRuntime {
@@ -31,6 +37,9 @@ impl FlowRuntime {
             state: FlowState::Enabled,
             used: FlowUse::default(),
             task: None,
+            run: None,
+            given_agent: None,
+            review_task: None,
         }
     }
 }
@@ -51,6 +60,12 @@ pub(super) struct StoredFlow {
     next_take: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     task: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    run: Option<super::run_store::StoredRun>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    given_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review_task: Option<String>,
 }
 
 fn state_word(state: FlowState) -> &'static str {
@@ -99,6 +114,9 @@ pub(super) fn store(flows: &BTreeMap<String, FlowRuntime>) -> Vec<StoredFlow> {
             checks: f.used.checks.clone(),
             next_take: f.used.next_take,
             task: f.task.clone(),
+            run: f.run.as_ref().map(super::run_store::store),
+            given_agent: f.given_agent.clone(),
+            review_task: f.review_task.clone(),
         })
         .collect()
 }
@@ -116,10 +134,25 @@ pub(super) fn restore(
             || f.checks.len() > MAX_CHECKS
             || f.next_take >= agora_core::flow::MAX_STEPS
             || f.task.as_ref().is_some_and(|t| task_number(t).is_none())
+            || f.review_task
+                .as_ref()
+                .is_some_and(|t| task_number(t).is_none())
+            || f.given_agent
+                .as_ref()
+                .is_some_and(|a| a.is_empty() || a.len() > 256)
+            || (f.run.is_some() && f.task.is_none())
             || flows.contains_key(&f.project)
         {
             return Err(invalid());
         }
+        let run = match f.run {
+            // A check out when the node stopped is lost, never sent again by itself (t-6003 Q4).
+            Some(run) => Some(super::run_store::restore(run).ok_or_else(invalid)?).map(|mut r| {
+                r.lose_check();
+                r
+            }),
+            None => None,
+        };
         flows.insert(
             f.project,
             FlowRuntime {
@@ -131,6 +164,9 @@ pub(super) fn restore(
                     next_take: f.next_take,
                 },
                 task: f.task,
+                run,
+                given_agent: f.given_agent,
+                review_task: f.review_task,
             },
         );
     }
@@ -198,6 +234,12 @@ impl LocalBoards {
         if let (true, Some(old)) = (resumed, self.flows.get(project)) {
             runtime.used.next_take = old.used.next_take;
             runtime.task = old.task.clone();
+            runtime.run = old.run.clone().map(|mut run| {
+                run.resume();
+                run
+            });
+            runtime.given_agent = old.given_agent.clone();
+            runtime.review_task = old.review_task.clone();
         }
         let old = self.flow(project).map(|(kept, _)| kept);
         let previous = self.flows.insert(project.to_string(), runtime);
@@ -244,6 +286,14 @@ impl LocalBoards {
         let previous = runtime.clone();
         if let Some(r) = self.flows.get_mut(project) {
             r.state = state;
+            // Its run waits where it stands; enabling the same flow again goes on with it (t-6003 Q4).
+            if let Some(run) = r.run.as_mut().filter(|run| run.paused.is_none()) {
+                run.paused = Some(match state {
+                    FlowState::Expired => Pause::Expired,
+                    FlowState::BudgetSpent => Pause::TasksSpent,
+                    _ => Pause::Stopped,
+                });
+            }
         }
         let next = mesh.lock().unwrap_or_else(|e| e.into_inner()).next_id();
         let rows = self.committed_rows.values().cloned().collect();
@@ -259,5 +309,83 @@ impl LocalBoards {
         }
         self.tell_flow(flow_changed(project, &kept, state));
         Ok(true)
+    }
+}
+
+/// A board change a flow's step makes, applied to the staged broker of its project.
+pub(in crate::mesh_server) type BoardChange<'a> =
+    dyn FnMut(&mut Mesh) -> Result<(), agora_protocol::Error> + 'a;
+
+impl LocalBoards {
+    /// t-6003 S3b-3a: the driver's write. `runtime` (for the flow kept for `project`, the same one it read) is written with `change` to
+    /// the board, when there is one, in one durable commit: a run never records a step its board change did not make, nor the other way
+    /// round. A state other than the one kept is told to the hub. Nothing changes on an error.
+    pub(in crate::mesh_server) fn write_flow(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        runtime: FlowRuntime,
+        change: Option<&mut BoardChange<'_>>,
+    ) -> Result<(), agora_protocol::Error> {
+        let unavailable = || super::super::board_unavailable(project);
+        let Some(kept) = self.teams.get(project).and_then(|t| t.flow()).cloned() else {
+            return Err(agora_protocol::Error::new(
+                agora_protocol::ErrorCode::FlowNotEnabled,
+            ));
+        };
+        let Some(previous) = self.flows.get(project).cloned() else {
+            return Err(agora_protocol::Error::new(
+                agora_protocol::ErrorCode::FlowNotEnabled,
+            ));
+        };
+        if previous.sha256 != runtime.sha256 || kept.sha256 != runtime.sha256 {
+            return Err(agora_protocol::Error::new(
+                agora_protocol::ErrorCode::FlowNotEnabled,
+            ));
+        }
+        if !self.project_writable(project) || self.failed {
+            return Err(unavailable());
+        }
+        let moved = previous.state != runtime.state;
+        self.flows.insert(project.to_string(), runtime);
+        let revision = self.revision;
+        let written = match change {
+            Some(change) => self.mutate(mesh, project, |m| change(m)).and_then(|()| {
+                // The change left the board as it was: the run is written alone.
+                if self.revision == revision {
+                    self.commit_flows_alone(mesh).map_err(|_| unavailable())
+                } else {
+                    Ok(())
+                }
+            }),
+            None => self.commit_flows_alone(mesh).map_err(|_| unavailable()),
+        };
+        if let Err(e) = written {
+            self.flows.insert(project.to_string(), previous);
+            return Err(e);
+        }
+        if moved {
+            let state = self
+                .flows
+                .get(project)
+                .map_or(FlowState::Enabled, |r| r.state);
+            self.tell_flow(flow_changed(project, &kept, state));
+        }
+        Ok(())
+    }
+
+    fn commit_flows_alone(&mut self, mesh: &Mutex<Mesh>) -> io::Result<()> {
+        let next = mesh.lock().unwrap_or_else(|e| e.into_inner()).next_id();
+        let rows = self.committed_rows.values().cloned().collect();
+        self.commit_rows(next, rows)
+    }
+
+    /// The projects whose flow is enabled, for the driver to look at.
+    pub(in crate::mesh_server) fn enabled_flows(&self) -> Vec<String> {
+        self.flows
+            .iter()
+            .filter(|(_, r)| r.state == FlowState::Enabled)
+            .map(|(p, _)| p.clone())
+            .collect()
     }
 }

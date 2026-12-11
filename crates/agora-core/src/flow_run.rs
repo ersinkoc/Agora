@@ -69,6 +69,8 @@ pub enum Unrunnable {
     GoOn { step: String },
     /// An `ask` for `review` on a board without Review: nobody could decide it.
     ReviewOff { step: String },
+    /// A `move` to `doing` on a machine's own board: a card is Doing there only by a give (t-6003 Q2).
+    MoveDoing { step: String },
 }
 
 /// Whether `flow` can run on a board with Review on or off. The writer refuses to enable it otherwise.
@@ -96,6 +98,25 @@ pub fn runnable(flow: &Flow, review_on: bool) -> Result<(), Unrunnable> {
         }
     }
     Ok(())
+}
+
+/// [`runnable`] on a machine's own board, which has no To do or Blocked column (t-6003 Q9): there a card is Doing only by a give.
+pub fn runnable_on_node_board(flow: &Flow, review_on: bool) -> Result<(), Unrunnable> {
+    runnable(flow, review_on)?;
+    match flow.steps.iter().find(|s| {
+        matches!(
+            s.kind,
+            Kind::Move {
+                column: MoveColumn::Doing,
+                ..
+            }
+        )
+    }) {
+        Some(step) => Err(Unrunnable::MoveDoing {
+            step: step.id.clone(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// What an enabled flow has used, kept by the writer with the flow and committed with each change of it.
@@ -232,6 +253,21 @@ pub struct RunState {
 }
 
 impl RunState {
+    /// [`Runner::lost`], for a writer that reads its runs back before it has the flow at hand.
+    pub fn lose_check(&mut self) {
+        if matches!(self.phase, Phase::CheckSent { .. }) {
+            self.phase = Phase::At;
+            self.paused = Some(Pause::CheckLost);
+        }
+    }
+
+    /// [`Runner::resume`]: the owner enabled the same flow again.
+    pub fn resume(&mut self) {
+        if self.paused.take().is_some() {
+            self.steps_used = 0;
+        }
+    }
+
     fn at(step: usize) -> Self {
         Self {
             step,
@@ -644,10 +680,7 @@ impl Runner<'_> {
 
     /// The writer restarted while the run's check was out: its result is lost and the check is not sent again by itself.
     pub fn lost(&self, run: &mut RunState) {
-        if matches!(run.phase, Phase::CheckSent { .. }) {
-            run.phase = Phase::At;
-            run.paused = Some(Pause::CheckLost);
-        }
+        run.lose_check();
     }
 
     /// Pause the run (the owner's Stop, or a refusal the writer met): its step and phase stay, so nothing committed is done again.
@@ -658,9 +691,7 @@ impl Runner<'_> {
 
     /// The owner enabled the same flow again: a paused run goes on where it stood, with a new budget of steps.
     pub fn resume(&self, run: &mut RunState) {
-        if run.paused.take().is_some() {
-            run.steps_used = 0;
-        }
+        run.resume();
     }
 
     /// Take `edge` from step `from`: a loop counts, past its `max` the edge's `exhausted` way (by default: Blocked and the leader told);
@@ -1334,6 +1365,31 @@ next = "tell"
             runnable(&parse(first.as_bytes()).unwrap(), true),
             Err(Unrunnable::FirstNotTake)
         );
+        // t-6003 Q9: on a machine's own board a card is Doing only by a give.
+        let doing = r#"format = 1
+name = "doing"
+slots = []
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "start"
+
+[[steps]]
+id = "start"
+kind = "move"
+column = "doing"
+next = "take"
+"#;
+        let doing = parse(doing.as_bytes()).unwrap();
+        assert_eq!(runnable(&doing, true), Ok(()));
+        assert_eq!(
+            runnable_on_node_board(&doing, true),
+            Err(Unrunnable::MoveDoing {
+                step: "start".into()
+            })
+        );
+        assert_eq!(runnable_on_node_board(&template(), true), Ok(()));
     }
 
     #[test]

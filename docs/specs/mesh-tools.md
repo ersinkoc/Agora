@@ -874,6 +874,8 @@ node offers `team.v1` none of this is offered: no team tool is listed, `reviews`
   fixed notice whatever it says (t-3156). An older node shows it as a plain message from `hub/team`. An agent that has not read its
   last team notice is not given another (t-3669): a burst of changes never pushes older messages out of its inbox, and `team_role`
   says the role as it stands.
+- A flow's `message` step (ADR-0169) puts the owner-signed fixed text in an agent's inbox as a notice of kind `flow`,
+  `[flow <name>] <text>` ([Flows](flows.md#running-a-flow-on-a-nodes-board)). It is information like any message, and grants nothing.
 - When the owner, or the leader under the owner's grant with `task_transfer` (S7), hands a task on to another agent at its holder's
   checkpoint (ADR-0156 slice 3, t-3205: a node's own board, and the hub's shared board, whose hub sends the words to the old holder's
   machine as a `MeshPost` from `hub/board` that the node files as this notice, S8b), the

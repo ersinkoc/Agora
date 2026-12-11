@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 use crate::lease_renewal::{self, Outcome as RenewOutcome, Renewals};
 
 mod connection;
+pub(crate) mod flow_driver;
 pub(crate) mod flow_writer;
 pub(crate) mod hub_team;
 mod leases;
@@ -1291,6 +1292,9 @@ pub struct MeshServer {
     #[cfg(test)]
     pause_leaving: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
     stop: Arc<AtomicBool>,
+    /// ADR-0169 (t-6003): what a flow's step is checked against before it runs (the owner's statement still vouched for, the machine's
+    /// `flow` policy not off), set by the daemon; none set, no flow runs here.
+    flow_guard: std::sync::OnceLock<flow_driver::FlowGuard>,
     ticker: Option<JoinHandle<()>>,
     /// ADR-0039: writes the renewal table to its file when it changed (started by [`Self::open_lease_renewals`]).
     renewal_writer: Mutex<Option<JoinHandle<()>>>,

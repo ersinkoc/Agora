@@ -2,8 +2,9 @@
 
 Status: format 1, defined with the schema step (t-6001). The parser and validator, one shared implementation for the board's writer and
 the node with no I/O, are built (step 2, t-6002: `agora_core::flow::parse`); the runner comes with step 3 and a node's checks with step
-4 (the run itself is built, S4a). A node's own board takes and stops a flow (S3b-2, below) but runs none until the runner drives it
-(S3b-3); until then a node offers no `flow.v1` and only its own control socket brings a `FlowEnable`.
+4 (the run itself is built, S4a). A node's own board takes and stops a flow (S3b-2) and drives its runs (S3b-3a, below), except a
+`give` (S3b-3b) and a `check` (S3b-3c), where a run waits for now; until then a node offers no `flow.v1` and only its own control
+socket brings a `FlowEnable`.
 
 A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
 whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language
@@ -26,12 +27,12 @@ Every step has `id` (a name as above, unique in the flow) and `kind`. Where a st
 
 | `kind` | Keys | Does |
 |---|---|---|
-| `take` | `column` (`todo` by default; or `blocked`), `label` (optional), `next` | Picks the next task of the column, with the label when given, by the board's order (rank, priority, creation, ADR-0148). With none to take, the run waits for one. Each take starts a new task's run and counts against the budget's `tasks`. |
+| `take` | `column` (`todo` by default; or `blocked`), `label` (optional), `next` | Picks the next task of the column, with the label when given, by the board's order (rank, priority, creation, ADR-0148). With none to take, the run waits for one. Each take starts a new task's run and counts against the budget's `tasks`. On a machine's own board see [Running a flow on a node's board](#running-a-flow-on-a-nodes-board). |
 | `give` | `slot`, `next` | Gives the task to a running agent bound to the slot at the current team version, as a leader's give (ADR-0155): the task open and not blocked, the reviewer not an author. |
 | `wait` | `for` (`reported`, `given_back`, `review_decided`), `seconds` (optional), `next`, `given_back` (optional edge), `timeout` (optional edge) | Waits for a board fact the writer committed: the holder reported the task (`done` or Review), gave it back (`blocked`), or a person decided its Review. With `seconds`, after that long it takes `timeout`. A task given back while the step waits for `reported` takes `given_back` (by default: move the card to Blocked and tell the leader). |
 | `check` | `argv`, `dir` (default `.`), `timeout_s` (default 600, at most 3600), `env` (optional table), `metric` (optional), `next` | Runs one command on the task holder's machine, in its checkout (decision 4). `argv` is the program and its arguments (1 to 64 strings, no shell). `dir` is relative to the checkout and never leaves it. `env` adds variables (names `A-Z 0-9 _`) to a clean environment of `PATH` and `HOME`. The outcome is true for exit status 0, or, with `metric = { after = "<text>", at_least = <number> }` (or `at_most`), when the number that follows the last `after` text in the output is within the bound; no such number is false. The next step must be a `branch`. |
 | `branch` | `if_true`, `if_false` | Goes one way on the check before it being true, the other on false. |
-| `move` | `column` (`todo`, `doing`, `blocked`), `next` | Moves the card. A flow never moves a card into Done past a Review or out of Review (ADR-0163). |
+| `move` | `column` (`todo`, `doing`, `blocked`), `next` | Moves the card. A flow never moves a card into Done past a Review or out of Review (ADR-0163). On a machine's own board, To do and Blocked are a card given back without or with a reason ([Running a flow on a node's board](#running-a-flow-on-a-nodes-board), t-6003 Q2 and Q9). |
 | `message` | `to` (`leader`, `person` or a slot), `text`, `next` | Sends the fixed `text` (1 to 1024 bytes) as the flow's notice: to the project's leader, the person who enabled the flow, or the agents bound to a slot. |
 | `ask` | `for` (`review` or `go_on`), `text` (with `go_on`), `next`, `returned` (optional edge) | Waits for a person: the task's Review decision (ADR-0125: only a person accepts or returns it), or a plain "Go on?" card with `text`. Accepted (or Go on) takes `next`; returned (or Stop) takes `returned`, by default ending the task's run. |
 
@@ -97,6 +98,7 @@ For a project only this node writes (its own board, not shared through a hub), t
 - its flow reads (the reading above), its `name` is the statement's, it starts with a `take`, it has no `ask for = "go_on"`, and it
   asks for no Review on a board without one (a board adopted for its team);
 - it binds every slot of the flow and no other, and binds an agent only when it is one of the team's on this node;
+- it moves no card to `doing` (there a card is Doing only by a give; see below);
 - it is signed by one of the owner's own trusted devices ([A machine's part](#a-machines-part)).
 
 The flow is kept with the team (in `local-task-boards.json`, whose version is then 5, so an older node sets the store aside rather than
@@ -108,6 +110,34 @@ with the statement. Enabling the very same flow again (at the next version) goes
 force (`flow.not_enabled` when it is not the flow kept or it is not enabled). Stopping one task's run (`task_id`) comes with the runner.
 It checks no caller, because only the node's own control socket brings it; when a hub relays a `FlowStop` (S3d), the node takes it
 only from the owner's devices or under the project leader's grant (ADR-0169), never from any window.
+
+## Running a flow on a node's board
+
+On a machine's own board the node's driver runs the flows enabled there (t-6003 S3b-3a, `crates/agora-node/src/mesh_server/flow_driver.rs`).
+About once a second, and for each flow, it reads the flow and its run as the board committed them, takes the runner's next step and
+writes the run with the card change that step makes in one durable commit; a notice goes out only after that. It reads facts from the
+committed board, never from an event or from what an agent wrote, so a restart misses none: a run goes on from the step it stood at,
+and a check that was out when the node stopped is lost and pauses its run (enabling the same flow again goes on with it).
+Before each step the node checks again, as for a give or a check ([A machine's part](#a-machines-part)): the owner's statement still
+vouched for here (its device still trusted, by this machine's clock) and the machine's `flow` policy not `off`. Either failing pauses
+the run in hand (refused, written once), and with no run in hand the flow takes nothing.
+
+**On a machine's own board, Blocked is a card given back.** Its board has no To do column and no Blocked state of its own (a node
+takes no stage, t-5512, and the window's Blocked shows a card that waits on an unfinished dependency). So there (t-6003 Q9, which
+refines Q2):
+
+- `take` from `todo` picks an open card that waits on nothing and was not given back (no release reason), by the board's order
+  (higher priority, then older); `take` from `blocked` picks an open card given back (with a reason). A review task is never taken.
+- `move` to `todo` gives the card back open with no reason; `move` to `blocked`, and the Blocked of a used-up loop or of a card given
+  back with nowhere set to go, give it back with the reason `blocked` (by `flow`) and tell the leader. A card the flow blocked is
+  therefore not taken again by `take todo`; the person, or a `take blocked`, picks it. A person's take-back clears the reason.
+- `move` to `doing` is refused at enable: a card is Doing there only by a give.
+- A card in Review or Done is the person's: a `move` of one pauses its run (refused).
+
+A `message` reaches this machine's agents only: the project's leader, or the agents bound to a slot, as a notice of kind `flow`
+(`[flow <name>] <text>`). A message to the person has no inbox on a machine's own board yet: the node's log keeps it. Each step is a
+line in the node's log (the task, the step and what was done); the board's audit is `FlowChanged` and, from S3b-3c, the card's
+`TaskFlowRun` (t-6003 Q1).
 
 ## How a node runs a check
 

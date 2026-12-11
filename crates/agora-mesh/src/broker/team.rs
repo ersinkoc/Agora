@@ -289,6 +289,42 @@ impl Mesh {
         true
     }
 
+    /// ADR-0169 (t-6003): a flow's `message` step: the owner-signed fixed `text` of flow `flow`, told to `to` as a notice of kind
+    /// `flow`, from the agent itself as the broker knows it (as a team notice). Whether the inbox holds it.
+    pub fn flow_notice(&mut self, to: &AgentId, flow: &str, text: &str, now_ms: u64) -> bool {
+        let Some(info) = self.agents.get(to).cloned() else {
+            return false;
+        };
+        if !self.message_ids_open() {
+            return false;
+        }
+        let m = super::Message {
+            id: self.id("m"),
+            provenance: super::Provenance {
+                from: info.id.clone(),
+                kind: info.kind.clone(),
+                node: info.node.clone(),
+                project: info.project.clone(),
+                name: String::new(),
+            },
+            to: info.id.as_str().to_string(),
+            body: format!("[flow {flow}] {text}"),
+            refs: Vec::new(),
+            at_ms: now_ms,
+            reply_to: None,
+            kind: "flow",
+            task_acceptance: None,
+            remote: None,
+            post_id: None,
+        };
+        let inbox = self.inboxes.entry(info.id).or_default();
+        inbox.push_back(m);
+        while inbox.len() > self.limits.inbox_capacity {
+            inbox.pop_front();
+        }
+        true
+    }
+
     /// ADR-0155 decision 5: `by` may take task `rec` only if it never held the task `rec` reviews.
     pub(super) fn may_review(
         &self,

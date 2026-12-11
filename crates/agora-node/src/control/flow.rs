@@ -51,7 +51,9 @@ fn flow_enable(
         .flow_board_review(project)
         .ok_or_else(|| invalid("project_id"))?;
     let flow = agora_core::flow::parse(&s.flow).map_err(|_| invalid("flow"))?;
-    if flow.name != s.name || agora_core::flow_run::runnable(&flow, review_on).is_err() {
+    if flow.name != s.name
+        || agora_core::flow_run::runnable_on_node_board(&flow, review_on).is_err()
+    {
         return Err(invalid("flow"));
     }
     // Every slot bound, and only the flow's: the shape already checked the bindings are sorted and without repeats.
@@ -194,6 +196,18 @@ next = "take"
         bindings: Vec<v1::FlowRoleBinding>,
         expected: u64,
     ) -> Cmd {
+        signed(key, device, flow, bindings, expected, |_| {})
+    }
+
+    /// [`statement`], changed by `edit` before it is signed.
+    fn signed(
+        key: &ring::signature::EcdsaKeyPair,
+        device: &str,
+        flow: Vec<u8>,
+        bindings: Vec<v1::FlowRoleBinding>,
+        expected: u64,
+        edit: impl FnOnce(&mut v1::FlowStatement),
+    ) -> Cmd {
         let now = crate::grants::now_ms();
         let mut s = v1::FlowStatement {
             project_id: P.into(),
@@ -210,6 +224,7 @@ next = "take"
             signer_device_id: device.into(),
             ..Default::default()
         };
+        edit(&mut s);
         let rng = ring::rand::SystemRandom::new();
         s.signature = key
             .sign(&rng, &agora_protocol::flow::message_of(&s))
@@ -384,5 +399,286 @@ next = "take"
             (3, FlowState::Enabled as i32)
         );
         assert!(n.mesh.flows_in_force()(P).is_some());
+    }
+
+    /// t-6003 S3b-3a: a flow with no give or check, `take` → `message` to the leader → `move` to Blocked → `take`.
+    const TRIAGE: &str = r#"format = 1
+name = "triage"
+slots = []
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "tell"
+
+[[steps]]
+id = "tell"
+kind = "message"
+to = "leader"
+text = "Look at this task."
+next = "park"
+
+[[steps]]
+id = "park"
+kind = "move"
+column = "blocked"
+next = "take"
+"#;
+
+    fn agent_task(n: &Node, title: &str) -> String {
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_create(&AgentId::new("b"), title, "", &[])
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap()
+            .as_str()
+            .to_string()
+    }
+
+    /// The daemon's guard over `n`'s flows, with the machine's `flow` policy on while the switch holds.
+    fn guarded(n: &Node) -> Arc<std::sync::atomic::AtomicBool> {
+        use crate::mesh_server::flow_driver::FlowHalt;
+        let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (grants, policy) = (n.ctx.local_review_grants.clone().unwrap(), Arc::clone(&on));
+        n.mesh.set_flow_guard(Box::new(move |statement, now| {
+            if !policy.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(FlowHalt::PolicyOff);
+            }
+            grants
+                .flow_statement_vouched(statement, now)
+                .map_err(|_| FlowHalt::Signature)
+        }));
+        on
+    }
+
+    fn flow_notices(n: &Node, agent: &str) -> Vec<String> {
+        let mesh = n.mesh.mesh();
+        let mesh = mesh.lock().unwrap();
+        mesh.inbox(&AgentId::new(agent), None, 100)
+            .unwrap()
+            .iter()
+            .filter(|m| m.kind == "flow")
+            .map(|m| m.body.clone())
+            .collect()
+    }
+
+    fn reason(n: &Node, task: &str) -> String {
+        let mesh = n.mesh.mesh();
+        let entry = mesh.lock().unwrap().board_task(P, task).unwrap();
+        entry.fields.map(|f| f.release_reason).unwrap_or_default()
+    }
+
+    /// t-6003 S3b-3a (ADR-0169 decisions 3 and 7, Q9): the driver takes the cards in the board's order, tells the leader the flow's
+    /// fixed text, sets each card aside as Blocked (given back by the flow, so `take todo` never takes it again) and, with its tasks
+    /// spent, pauses the whole flow (BUDGET_SPENT, written and told). Every step is in the store, read back after a restart.
+    #[test]
+    fn the_driver_takes_tells_and_sets_aside_until_the_tasks_are_spent() {
+        let n = led("flow-drive");
+        guarded(&n);
+        let first = agent_task(&n, "first");
+        let second = agent_task(&n, "second");
+        let third = agent_task(&n, "third");
+        let enable = signed(&n.owner, "dev-1", TRIAGE.into(), Vec::new(), 1, |s| {
+            s.name = "triage".into();
+            s.budget = Some(v1::FlowBudget {
+                tasks: 2,
+                ..Default::default()
+            });
+        });
+        info(&n, enable).unwrap();
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        let steps = n.mesh.drive_flows(now, &mut cache);
+        assert!(
+            steps >= 6,
+            "two cards taken, told and set aside, then the pause: {steps}"
+        );
+        assert_eq!(reason(&n, &first), "blocked");
+        assert_eq!(reason(&n, &second), "blocked");
+        assert_eq!(reason(&n, &third), "", "the budget took two tasks");
+        assert_eq!(
+            flow_notices(&n, "a"),
+            vec!["[flow triage] Look at this task.".to_string(); 2]
+        );
+        assert!(flow_notices(&n, "b").is_empty(), "the leader only");
+        let paused = n.mesh.flow_info(P).unwrap();
+        assert_eq!(paused.state, FlowState::BudgetSpent as i32);
+        assert!(n.mesh.flows_in_force()(P).is_none());
+        let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        assert_eq!(stored["flows"][0]["state"], "budget_spent");
+        assert_eq!(stored["flows"][0]["tasks_taken"], 2);
+        // Nothing more happens while it is paused.
+        assert_eq!(n.mesh.drive_flows(now + 1000, &mut cache), 0);
+        // A restart reads it back as it was.
+        let again = Arc::new(
+            crate::mesh_server::MeshServer::new(
+                &n.dir.join("m2"),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap(),
+        );
+        again.open_local_boards(&n.dir.join("data"), "n", &BTreeSet::from([P.to_string()]));
+        again.set_team_writer(true);
+        assert_eq!(again.flow_info(P), Some(paused));
+    }
+
+    /// t-6003 S3b-3a (Q4): a run that stands at a give (S3b-3b gives) waits there through a restart; Stop pauses it and enabling the
+    /// same flow again goes on with the same task; past its end the flow is EXPIRED.
+    #[test]
+    fn a_run_waits_through_a_restart_pauses_on_stop_and_goes_on_when_enabled_again() {
+        let n = led("flow-wait");
+        guarded(&n);
+        let task = agent_task(&n, "work");
+        let flow = info(
+            &n,
+            statement(&n.owner, "dev-1", template(false), bound(), 1),
+        )
+        .unwrap();
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        n.mesh.drive_flows(now, &mut cache);
+        let run = |stored: &serde_json::Value| stored["flows"][0]["run"].clone();
+        let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        assert_eq!(stored["flows"][0]["task"], task.as_str());
+        assert_eq!(run(&stored)["step"], 1, "at give-developer");
+        assert_eq!(run(&stored)["phase"]["kind"], "at");
+        assert_eq!(
+            n.mesh.drive_flows(now + 1000, &mut cache),
+            0,
+            "it waits at the give"
+        );
+        // A restarted node finds it waiting at the same step, and does nothing of it again.
+        let restarted = Arc::new(
+            crate::mesh_server::MeshServer::new(
+                &n.dir.join("m3"),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap(),
+        );
+        restarted.open_local_boards(&n.dir.join("data"), "n", &BTreeSet::from([P.to_string()]));
+        restarted.set_team_writer(true);
+        let before = n.store().unwrap();
+        assert_eq!(
+            restarted.drive_flows(now + 2000, &mut Default::default()),
+            0
+        );
+        assert_eq!(n.store().unwrap(), before, "nothing written");
+        drop(restarted);
+        info(&n, stop(&flow.flow_sha256)).unwrap();
+        let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        assert_eq!(run(&stored)["paused"], "stopped");
+        let again = info(
+            &n,
+            statement(&n.owner, "dev-1", template(false), bound(), 2),
+        )
+        .unwrap();
+        assert_eq!(again.state, FlowState::Enabled as i32);
+        let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        assert_eq!(
+            stored["flows"][0]["task"],
+            task.as_str(),
+            "the same task in hand"
+        );
+        assert!(run(&stored).get("paused").is_none(), "going on");
+        // Past the statement's end the flow is EXPIRED and its run waits.
+        n.mesh.drive_flows(now + 2 * 60 * 60 * 1000, &mut cache);
+        assert_eq!(
+            n.mesh.flow_info(P).unwrap().state,
+            FlowState::Expired as i32
+        );
+    }
+
+    /// t-6003 Q9: a flow that moves a card to Doing is refused on a machine's own board; there a card is Doing only by a give.
+    #[test]
+    fn a_flow_that_moves_a_card_to_doing_is_refused_on_a_machines_board() {
+        let n = led("flow-doing");
+        let doing = TRIAGE.replace("column = \"blocked\"", "column = \"doing\"");
+        let enable = signed(&n.owner, "dev-1", doing.into_bytes(), Vec::new(), 1, |s| {
+            s.name = "triage".into();
+        });
+        assert_eq!(
+            info(&n, enable).unwrap_err().code,
+            ErrorCode::ProtocolInvalidMessage
+        );
+    }
+
+    /// agent-224 on S3b-3a: each step checks the owner's statement and the machine's policy again. With the policy off the run in hand
+    /// pauses (written once) and nothing more is done; with no guard nothing runs at all.
+    #[test]
+    fn a_flow_pauses_when_the_machine_turns_its_policy_off() {
+        let n = led("flow-policy");
+        let task = agent_task(&n, "work");
+        info(
+            &n,
+            statement(&n.owner, "dev-1", template(false), bound(), 1),
+        )
+        .unwrap();
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        let stored = |n: &Node| -> serde_json::Value {
+            serde_json::from_slice(&n.store().unwrap()).unwrap()
+        };
+        assert_eq!(
+            n.mesh.drive_flows(now, &mut cache),
+            0,
+            "no guard: nothing runs"
+        );
+        let on = guarded(&n);
+        on.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            n.mesh.drive_flows(now, &mut cache),
+            0,
+            "policy off: no take"
+        );
+        assert!(stored(&n)["flows"][0].get("task").is_none());
+        on.store(true, std::sync::atomic::Ordering::SeqCst);
+        n.mesh.drive_flows(now, &mut cache);
+        assert_eq!(stored(&n)["flows"][0]["task"], task.as_str());
+        assert!(stored(&n)["flows"][0]["run"].get("paused").is_none());
+        // The policy goes off with the run in hand: it pauses before its next step, written once.
+        on.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(n.mesh.drive_flows(now + 1000, &mut cache), 1);
+        assert_eq!(stored(&n)["flows"][0]["run"]["paused"], "refused");
+        assert_eq!(n.mesh.drive_flows(now + 2000, &mut cache), 0);
+    }
+
+    /// agent-224 on S3b-3a: an owner's device removed while its flow is enabled stops the flow's next step here: the run in hand
+    /// pauses (refused) and stays paused when the flow is driven again.
+    #[test]
+    fn a_flow_pauses_when_its_signing_device_is_no_longer_trusted() {
+        let n = led("flow-untrusted");
+        guarded(&n);
+        let task = agent_task(&n, "work");
+        info(
+            &n,
+            statement(&n.owner, "dev-1", template(false), bound(), 1),
+        )
+        .unwrap();
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        n.mesh.drive_flows(now, &mut cache);
+        let stored = |n: &Node| -> serde_json::Value {
+            serde_json::from_slice(&n.store().unwrap()).unwrap()
+        };
+        assert_eq!(stored(&n)["flows"][0]["task"], task.as_str());
+        assert!(stored(&n)["flows"][0]["run"].get("paused").is_none());
+        std::fs::remove_file(
+            n.dir
+                .join("data")
+                .join(crate::approvals::TRUSTED_DEVICES_FILE),
+        )
+        .unwrap();
+        assert_eq!(
+            n.mesh.drive_flows(now + 1000, &mut cache),
+            1,
+            "the pause, written"
+        );
+        assert_eq!(stored(&n)["flows"][0]["run"]["paused"], "refused");
+        assert_eq!(
+            n.mesh.drive_flows(now + 2000, &mut cache),
+            0,
+            "written once"
+        );
     }
 }
