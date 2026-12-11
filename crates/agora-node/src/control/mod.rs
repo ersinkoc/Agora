@@ -112,6 +112,8 @@ pub struct ControlContext {
     default_login: Option<crate::accounts::DefaultLoginProbe>,
     pub(crate) local_review_grants: Option<Arc<crate::grants::Grants>>,
     bound_receipts: bound_receipts::Receipts,
+    #[cfg(test)]
+    bound_terminal_timing: bound_terminal::TestTiming,
     /// ADR-0150: each live agent's own session files, for `AgentLastReply`. `None`: the command is a missing capability.
     reply_files: Option<Arc<crate::last_reply::ReplyFiles>>,
     /// ADR-0168: a terminal agent's conversation, read from the same files for its Chat view. `None`: `chat.subscribe` answers a
@@ -236,6 +238,8 @@ impl ControlContext {
             default_login: None,
             local_review_grants: None,
             bound_receipts: bound_receipts::Receipts::default(),
+            #[cfg(test)]
+            bound_terminal_timing: bound_terminal::TestTiming::default(),
             reply_files: None,
             terminal_chats: None,
             chat,

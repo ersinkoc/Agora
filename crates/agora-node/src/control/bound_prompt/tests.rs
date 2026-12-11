@@ -13,9 +13,7 @@ use v1::agent_prompt_bound_receipt::State;
 const NODE: &str = "fixture-node";
 const TEXT: &str = "Reviewed café\n\tKeep this layout.";
 
-/// How long an input that is meant to expire lives: long enough that a loaded machine's stall between its submit and the test's first
-/// look does not let what it holds come and go unseen (a 1 s life failed under a 1.5 s stall), short enough to wait for.
-const EXPIRING_LIFE_MS: u64 = 5000;
+const SYNTHETIC_ECHO_WAIT: Duration = Duration::from_secs(10);
 
 struct Folder(PathBuf);
 
@@ -54,11 +52,23 @@ impl Fixture {
         self.ctx_with_policy(sup, SignedCommands(Vec::new()))
     }
 
+    fn ctx_for_delivery(&self, sup: Arc<Mutex<Supervisor>>) -> Arc<ControlContext> {
+        let mut ctx = self.control(sup, SignedCommands(Vec::new()));
+        // The delivery test checks the signature, receipts and exact PTY bytes. Allow the synthetic
+        // process and terminal reader more scheduling time to show the same verified echo.
+        ctx.bound_terminal_timing.echo_wait = Some(SYNTHETIC_ECHO_WAIT);
+        ctx.shared()
+    }
+
     fn ctx_with_policy(
         &self,
         sup: Arc<Mutex<Supervisor>>,
         policy: SignedCommands,
     ) -> Arc<ControlContext> {
+        self.control(sup, policy).shared()
+    }
+
+    fn control(&self, sup: Arc<Mutex<Supervisor>>, policy: SignedCommands) -> ControlContext {
         let approvals = Arc::new(NodeApprovals::new(
             NODE,
             Box::new(DeviceKey(self.key.public_key().as_ref().to_vec())),
@@ -78,7 +88,6 @@ impl Fixture {
             Arc::new(crate::chat::ChatBoard::new()),
         )
         .with_local_review_grants(grants)
-        .shared()
     }
 
     fn terminal(&self, sup: &mut Supervisor, kind: &str, mode: &str) -> (AgentId, PathBuf) {
@@ -341,7 +350,7 @@ fn exact_terminal_payload_signatures_retries_and_restart_through_local_control()
     let run = sup.live_run_id(&agent).unwrap();
     let sup = Arc::new(Mutex::new(sup));
     let socket = fixture.directory.0.join("control");
-    let server = ControlServer::start(&socket, fixture.ctx(Arc::clone(&sup))).unwrap();
+    let server = ControlServer::start(&socket, fixture.ctx_for_delivery(Arc::clone(&sup))).unwrap();
     let mut client = Client::connect(&socket).unwrap();
     let request = fixture.submit(&agent, run, 1);
     let submit = Cmd::AgentPromptBound(request.clone());
@@ -361,10 +370,8 @@ fn exact_terminal_payload_signatures_retries_and_restart_through_local_control()
         answer(&mut client, Cmd::AgentPromptBound(conflicting)).unwrap_err(),
         ErrorCode::AgentInputConflict.as_str(),
     );
-    assert_eq!(
-        fixture.wait(&mut client, &request, 0x80).state,
-        i32::from(State::Delivered)
-    );
+    let delivered = fixture.wait(&mut client, &request, 0x80);
+    assert_eq!(delivered.state(), State::Delivered, "{:?}", delivered.error);
     assert_eq!(
         answer(&mut client, submit.clone()).unwrap().state,
         i32::from(State::Delivered)
@@ -439,17 +446,18 @@ fn expired_input_releases_the_typing_hold_before_the_line_unblocks() {
     sup.notice_end(&agent);
     let sup = Arc::new(Mutex::new(sup));
     let socket = fixture.directory.0.join("control");
-    let _server = ControlServer::start(&socket, fixture.ctx(Arc::clone(&sup))).unwrap();
+    let ctx = fixture.ctx_for_delivery(Arc::clone(&sup));
+    let _server = ControlServer::start(&socket, Arc::clone(&ctx)).unwrap();
     let mut client = Client::connect(&socket).unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
-    // It must be seen holding the typing slot before it expires: a stall longer than its life between the submit and the first look
-    // let the hold come and go unseen (seen failing with a 1.5 s stall and a 1 s life). Five seconds of life, then it expires.
+    // Keep the signed input valid while the fixture waits to observe the typing hold.
+    let expires_at = crate::grants::now_ms() + 60_000;
     let expired = fixture.signed_input_until(
         &agent,
         run,
         1,
         "Expired note must never reach the terminal.",
-        crate::grants::now_ms() + EXPIRING_LIFE_MS,
+        expires_at,
     );
     assert_eq!(
         answer(&mut client, Cmd::AgentPromptBound(expired.clone()))
@@ -458,8 +466,9 @@ fn expired_input_releases_the_typing_hold_before_the_line_unblocks() {
         State::Queued
     );
     wait_for_notice_slot(&sup, &agent, false, deadline);
+    ctx.bound_terminal_timing.advance_to(expires_at);
+    let cancelled = fixture.wait(&mut client, &expired, 0x80);
     wait_for_notice_slot(&sup, &agent, true, deadline);
-    let cancelled = answer(&mut client, fixture.status(&expired, 0x80)).unwrap();
     assert_eq!(cancelled.state(), State::Cancelled);
     assert_eq!(
         cancelled.error.unwrap().code,
@@ -469,7 +478,7 @@ fn expired_input_releases_the_typing_hold_before_the_line_unblocks() {
 
     // Let the line drain only after observing cancellation. A fresh note should write once, with no expired bytes in front.
     drop(release);
-    let fresh = fixture.submit(&agent, run, 2);
+    let fresh = fixture.signed_input_until(&agent, run, 2, TEXT, expires_at + 60_000);
     assert_eq!(
         answer(&mut client, Cmd::AgentPromptBound(fresh.clone()))
             .unwrap()
@@ -501,20 +510,21 @@ fn expired_input_releases_a_claimed_job_while_the_writer_is_blocked() {
             let _ = blocked.recv();
         });
     });
-    lock_observed.recv_timeout(Duration::from_secs(2)).unwrap();
+    lock_observed.recv_timeout(Duration::from_secs(30)).unwrap();
 
     let sup = Arc::new(Mutex::new(sup));
     let socket = fixture.directory.0.join("control");
-    let _server = ControlServer::start(&socket, fixture.ctx(Arc::clone(&sup))).unwrap();
+    let ctx = fixture.ctx_for_delivery(Arc::clone(&sup));
+    let _server = ControlServer::start(&socket, Arc::clone(&ctx)).unwrap();
     let mut client = Client::connect(&socket).unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
-    // It must be seen claimed before it expires (see `EXPIRING_LIFE_MS`).
+    let expires_at = crate::grants::now_ms() + 60_000;
     let expired = fixture.signed_input_until(
         &agent,
         run,
         1,
         "Expired note must never reach the terminal.",
-        crate::grants::now_ms() + EXPIRING_LIFE_MS,
+        expires_at,
     );
     assert_eq!(
         answer(&mut client, Cmd::AgentPromptBound(expired.clone()))
@@ -529,8 +539,9 @@ fn expired_input_releases_a_claimed_job_while_the_writer_is_blocked() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+    ctx.bound_terminal_timing.advance_to(expires_at);
+    let cancelled = fixture.wait(&mut client, &expired, 0x80);
     wait_for_notice_slot(&sup, &agent, true, deadline);
-    let cancelled = answer(&mut client, fixture.status(&expired, 0x80)).unwrap();
     assert_eq!(cancelled.state(), State::Cancelled);
     assert_eq!(
         cancelled.error.unwrap().code,
@@ -540,7 +551,7 @@ fn expired_input_releases_a_claimed_job_while_the_writer_is_blocked() {
 
     drop(release);
     writer.join().unwrap();
-    let fresh = fixture.submit(&agent, run, 2);
+    let fresh = fixture.signed_input_until(&agent, run, 2, TEXT, expires_at + 60_000);
     answer(&mut client, Cmd::AgentPromptBound(fresh.clone())).unwrap();
     assert_eq!(
         fixture.wait(&mut client, &fresh, 0xa0).state(),

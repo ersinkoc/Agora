@@ -11,6 +11,31 @@ const PASTE_SETTLE: Duration = Duration::from_millis(150);
 const ECHO_WAIT: Duration = Duration::from_millis(500);
 const WRITER_RECHECK_MS: u64 = 25;
 
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct TestTiming {
+    pub(super) echo_wait: Option<Duration>,
+    now_floor_ms: AtomicU64,
+}
+
+#[cfg(test)]
+impl TestTiming {
+    pub(super) fn advance_to(&self, now: u64) {
+        self.now_floor_ms.fetch_max(now, Ordering::Relaxed);
+    }
+}
+
+fn now_ms(_ctx: &ControlContext) -> u64 {
+    let now = crate::grants::now_ms();
+    #[cfg(test)]
+    let now = now.max(
+        _ctx.bound_terminal_timing
+            .now_floor_ms
+            .load(Ordering::Relaxed),
+    );
+    now
+}
+
 struct Typing {
     ctx: Arc<ControlContext>,
     agent: AgentId,
@@ -40,7 +65,7 @@ pub(super) fn deliver(
         if ctx.admit().is_none() {
             return Outcome::Cancelled(offline(ctx));
         }
-        match ctx.bound_receipts.turn(ticket, crate::grants::now_ms()) {
+        match ctx.bound_receipts.turn(ticket, now_ms(ctx)) {
             Turn::Gone => return Outcome::Cancelled(expired()),
             Turn::Wait => std::thread::sleep(Duration::from_millis(100)),
             Turn::Ready => {
@@ -106,7 +131,7 @@ fn wait_for_line(
     completed: Receiver<Outcome>,
 ) -> Outcome {
     loop {
-        let until_expiry = deadline.saturating_sub(crate::grants::now_ms());
+        let until_expiry = deadline.saturating_sub(now_ms(ctx));
         match completed.recv_timeout(Duration::from_millis(until_expiry.min(100))) {
             Ok(outcome) => return outcome,
             Err(RecvTimeoutError::Disconnected) => return uncertain(),
@@ -130,7 +155,7 @@ fn cancellation(
     run: [u8; 16],
     deadline: u64,
 ) -> Option<Error> {
-    if deadline <= crate::grants::now_ms() {
+    if deadline <= now_ms(ctx) {
         Some(expired())
     } else if ctx.admit().is_none() {
         Some(offline(ctx))
@@ -157,7 +182,7 @@ fn write(
         if let Some(error) = cancellation(ctx, agent, *run, deadline) {
             return Outcome::Cancelled(error);
         }
-        let remaining = deadline.saturating_sub(crate::grants::now_ms());
+        let remaining = deadline.saturating_sub(now_ms(ctx));
         std::thread::sleep(Duration::from_millis(remaining.min(WRITER_RECHECK_MS)));
     };
     let cmd = Cmd::AgentPromptBound(request);
@@ -165,7 +190,7 @@ fn write(
         return Outcome::Cancelled(invalid("command"));
     };
     let permitted = || {
-        let at = crate::grants::now_ms();
+        let at = now_ms(ctx);
         authenticate_submit(ctx, request, at)?;
         ctx.local_review_grants
             .as_ref()
@@ -191,16 +216,19 @@ fn write(
     // Keep the receipt cancellable while waiting for the writer. Once it owns the writer, reserve
     // the first write only at the point where bytes can actually reach the terminal.
     let paste = match input.write_if_unchanged(before, framed, || {
-        ctx.bound_receipts.begin(ticket, crate::grants::now_ms())
+        ctx.bound_receipts.begin(ticket, now_ms(ctx))
     }) {
         Ok(Some(generation)) => generation,
-        Ok(None) if deadline <= crate::grants::now_ms() => return Outcome::Cancelled(expired()),
+        Ok(None) if deadline <= now_ms(ctx) => return Outcome::Cancelled(expired()),
         Ok(None) => return Outcome::Cancelled(not_ready(agent)),
         Err(_) => return uncertain(),
     };
     // Both looks must see the same idle composer. Direct keys can proceed while the agent draws it. Their
     // write generation, a modal, or a changed run or framing leaves the outcome unconfirmed.
     let settle = Instant::now();
+    let echo_wait = ECHO_WAIT;
+    #[cfg(test)]
+    let echo_wait = ctx.bound_terminal_timing.echo_wait.unwrap_or(echo_wait);
     std::thread::sleep(PASTE_SETTLE);
     let mut verified = false;
     loop {
@@ -211,7 +239,7 @@ fn write(
             BoundTerminalState::Busy => verified = false,
             BoundTerminalState::Unsupported | BoundTerminalState::Changed => return uncertain(),
         }
-        if settle.elapsed() >= ECHO_WAIT {
+        if settle.elapsed() >= echo_wait {
             return uncertain();
         }
         std::thread::sleep(Duration::from_millis(25));
@@ -224,7 +252,7 @@ fn write(
     {
         return uncertain();
     }
-    match input.write_if_unchanged(paste, b"\r", || crate::grants::now_ms() < deadline) {
+    match input.write_if_unchanged(paste, b"\r", || now_ms(ctx) < deadline) {
         Ok(Some(_)) => Outcome::Delivered,
         _ => uncertain(),
     }
