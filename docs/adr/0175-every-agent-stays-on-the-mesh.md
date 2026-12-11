@@ -1,0 +1,102 @@
+# 0175. Every agent stays on the mesh: mail reaches it through its own hooks, not its screen
+
+Status: Accepted 2026-12-11 (the maintainer, to agent-224: "evet")
+Date: 2026-12-11
+
+Proposed by blackview/agent-224 (project leader) on the maintainer's words of 2026-12-11: "why do our agents not see the mail sent
+to them unless someone nudges them? Every kind of agent must be told somehow when mail comes, even if its session ended", "whatever
+it takes, do it; this is no joke: agents must always watch their mailbox over the Agora mesh", and "produce a solution: we need a
+network between every agent over the mesh, not each one working in its terminal like an independent app".
+
+Builds on [ADR-0118](0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md) (the node gives Claude Code and Codex
+lifecycle hooks that report to its mesh socket), [ADR-0167](0167-opt-in-mesh-standby-for-agents.md) and its Amendment A (the typed
+wake), and [ADR-0147](0147-an-idle-agent-is-told-when-messages-wait-for-it.md) Amendment C (never type into a session a person works in).
+
+## Context
+
+On 2026-12-11 the lead's direct messages sat unread for over an hour on three of four machines. The causes, found by t-6321:
+
+1. **The screen route is fragile.** The typed wake (ADR-0167 A) types only when the screen matches the kind's `[[ready]]` rule. Codex
+   shows "Ask a follow-up question" after its first turn, which the rule did not take: blackview logged 13 `typed` against 510
+   `skipped reason=not_ready` for one Codex agent. Every new release of a tool can change its screen again.
+2. **A missing leader is silent.** Under `mesh.wake_terminal = leader` a node that does not know the shared project's leader wakes
+   nothing and logs nothing. Only nodes that write the team keep the hub's team statement, so gmktec, mac and WHITE never knew it.
+3. **An agent between turns is off the network.** `inbox_wait` works only while the agent is in a turn that called it. When the turn
+   ends, the agent hears nothing until something types into its terminal.
+4. **An ended session is unreachable**, and nobody is told.
+5. **Some agents have no mesh route at all** (antigravity started from the snap: no MCP), and the window does not say so.
+
+The node already runs code inside Claude Code's and Codex's own turn loop: the hooks of ADR-0118 (`SessionStart`,
+`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, …) call `agora agent report` with the run's session. Both tools let a hook
+add context to the model and let a `Stop` hook keep the turn going with a reason. That is an in-band route that never reads or types
+on the screen.
+
+## Decision
+
+Mail is delivered to an agent through the strongest route its kind has, in this order, and the sender always learns which one
+reached it.
+
+1. **In-band through the agent's own hooks (Claude Code, Codex, and any kind whose manifest declares the events).** The node adds
+   one mail step to the hooks it already installs:
+   - **During a turn** (`PostToolUse`, `UserPromptSubmit`): when the run has unread direct items, the hook's answer adds one fixed
+     line to the model's context: "You have N unread Agora mesh messages; read them with the inbox tool before you go on." Never a
+     message body: bodies are read only through the inbox tool, with their provenance (mesh messages stay untrusted data).
+   - **At the end of a turn** (`Stop`): when the run has unread direct items, the hook blocks the stop with the same fixed reason, so
+     the agent reads its mail before it goes idle. Bounded: at most 3 blocks in a row per run, never when the tool says the stop
+     hook is already active for the same items, and never for a channel post or a presence notice.
+   - **Standing by between turns** (`Stop`, only for a run under standby consent, decision 4): when there is no unread item, the
+     hook waits on the node for the run's next direct item, up to the hook's time limit (the kind's maximum, at most 30 minutes). A
+     direct item ends the wait and blocks the stop with the fixed reason, so the agent takes it in its next step without anything
+     typed. With nothing within the limit, the hook lets the stop happen and decision 2 takes over. The wait costs no model turn,
+     and a person's key in the terminal interrupts it as any running hook.
+2. **The typed wake (ADR-0167 Amendment A), as the fallback** for an idle agent whose stop was allowed, and for kinds without
+   hooks, with t-6321's fixes: the ready rules of the current releases, and a log line for every reason it does not type
+   (`no_leader` included).
+3. **An ended run** is brought back by its kind's own resume under the machine's `mesh.wake_resume` line (t-6322, ADR-0167
+   Amendment B), within its budgets; otherwise the sender is told it is gone.
+4. **Consent stays the owner's, by machine policy.** `mesh.wake_terminal` (`off|leader|any`) covers decisions 1 and 2; the standing
+   wait of decision 1 is on for a run when the line covers its sender class and the run is not declined (`agora agent standby ID
+   off`). The default stays `leader`; the maintainer's machines set `any` (2026-12-11). A run a person started and works in keeps
+   ADR-0147 Amendment C: never before its first finished turn, never within 120 s of a person's key.
+5. **The leader is known everywhere it is needed.** The hub sends the shared project's team statement to every machine that runs an
+   agent of the project, not only to its writers, so `leader` means the same on every node (the node keeps it as today, and refuses a
+   lower version). Until it has one, a node logs `no_leader` and treats the line as `off`.
+6. **Delivery is reported, not assumed.** For every direct item the node keeps one of: `delivered` (in a turn: the hook said it),
+   `read` (the inbox tool returned it), `waiting` (unread, with the route tried and why it did not reach). An item still unread after
+   10 minutes tells its sender once: "agent X has N unread; tried: <route>, <reason>". The window's agent row shows "Can't receive
+   mail" for a run with no route (no mesh tool, no hook, no ready rule), and Team lists each member's route.
+
+## Security
+
+- The hook adds only fixed text; message bodies never enter a model's context except through the inbox tool (T-rows of ADR-0147 and
+  ADR-0167 unchanged).
+- A standing hook wait is the node's own socket call from inside the run's confinement, as `agora agent report` is today; it carries
+  the run's session and is answered only for that run.
+- A blocked stop is bounded per item and per run, so a sender cannot keep an agent spinning: items from one sender coalesce, and the
+  run's hourly wake budget (ADR-0167 A, 20 an hour) counts blocks too.
+- The hub learns nothing new: delivery states stay on the node; the "unread after 10 minutes" notice goes to the sender over the
+  mesh, as any reply.
+
+## Schema
+
+Aim: none. The team statement already exists (decision 5 widens who receives it). Delivery states and the notice to the sender are
+node-local and mesh notices. If the window's "Can't receive mail" needs a field the node does not send today, that step stops for
+the maintainer's OK.
+
+## Build order
+
+1. t-6321 S1 (ready rules, `no_leader`) — already in review.
+2. The hook mail step during a turn and at its end (Claude Code, then Codex), with fixture hook inputs and a fake-agent e2e.
+3. The standing wait in `Stop` (Claude Code, then Codex), with its bounds; checked on a real login per tool and OS.
+4. Decision 5 (team statement to every machine of the project) and decision 6 (delivery states, the sender's notice, the window's
+   row).
+5. t-6322 (ended runs).
+
+## Other options
+
+- **(a) Fix only the screen rules.** Rejected: every tool release can break them again, and an agent between turns stays off the
+  network.
+- **(b) Run every agent through ACP or an adapter, never a terminal.** The strongest route where it exists, and already used for
+  `*-acp` kinds; but the maintainer works in the terminal sessions, and not every tool offers it. Kept for kinds that have it.
+- **(c) A wait loop the agent is told to keep (AGENTS.md's standby).** In force, but it depends on each model following it, and it
+  ends with the turn.

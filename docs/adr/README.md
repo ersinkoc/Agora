@@ -190,3 +190,4 @@ Date: YYYY-MM-DD
 | 0172 | Read a project's GitHub through the machine's own `gh` login | Accepted |
 | 0173 | The leader is told when a shared folder holds unleased or unpushed work too long | Accepted |
 | 0174 | A machine that refuses the hub's team says so in the window | Accepted |
+| 0175 | Every agent stays on the mesh: mail reaches it through its own hooks, not its screen | Accepted |

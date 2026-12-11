@@ -19,26 +19,18 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-23. **ADR-0048 Amendment H: the hub's page may ask the desktop app for its own version and release page** (t-5509, Proposed
-    2026-12-11, agent-227). ADR-0019 Amendment C's C4 (accepted) has the desktop app say that a newer desktop app is out, with a link to
-    that release, but the page that would say it is the hub's page, and it cannot read the app's version. Every new command for that
-    remote page has been its own amendment (A notify, B open in the browser, C zoom). Proposed: a fourth command, `app_release`. It
-    takes nothing, answers the app's version and the release-list page (a constant in the shell), and opens nothing. Settings › About
-    gains a "Desktop app" row, which adds "{version} is out" with a link when a newer release is known (owner of the whole hub). No
-    schema. Blocks: C4. Alternative: a read-only global from an initialization script, which reaches every frame outside the grant.
-    Recommendation: accept the command.
-
-24. **ADR-0169 Amendment A: the hub runs a shared project's flow** (t-6269, Proposed 2026-12-11, agent-75). Flows run only on a
-    machine's own board today; for a shared project the hub is the board's writer, so it runs the flow, and each machine checks the
-    hub's steps against the owner's signed statement it keeps. Proposed: the hub relays the owner's own `FlowEnable`/`FlowStop` to the
-    project's machines, which keep the statement only after checking its signature, team version and expiry (no new message);
-    `TaskDispatch.flow_give = 10` (`FlowGive`), so a machine checks a flow's give against that statement and its own policy; a
-    capability `flow.shared.v1`, so no older node reads a flow's give as a plain dispatch; a shared check runs only for the holder the
-    machine itself recorded from the flow's give, never the hub's word; and Q1's history kind `FLOW_STEP = 20` (approved). Schema.
-    Blocks: t-6269 (S3d). Alternative: a `TeamChanged.flow` field instead of the relay. Recommendation (agent-75 and agent-224):
-    accept as proposed.
+_Nothing waits for an answer._
 
 ## Decided, waiting on the build
+
+- **2026-12-11, the maintainer's answers, fifth round** ("evet"):
+  - ADR-0048 Amendment H (the hub's page asks the desktop app for its version and release page, `app_release`; was item 23), no
+    schema. Unblocks t-5509 C4.
+  - ADR-0169 Amendment A (the hub runs a shared project's flow; was item 24) with its schema: `TaskDispatch.flow_give = 10`
+    (`FlowGive`), the capability `flow.shared.v1`, and `FLOW_STEP = 20` (approved earlier). Unblocks t-6269 S3d-1.
+  - [ADR-0175](../adr/0175-every-agent-stays-on-the-mesh.md) (every agent stays on the mesh: mail reaches it through its own hooks,
+    the typed wake as fallback, ended runs resumed or reported, the leader known on every machine, delivery reported). No schema
+    expected; a step that needs one stops for the maintainer.
 
 - **2026-12-11, the maintainer's answers, fourth round** ("ikisi de evet"):
   - ADR-0157 Amendment B (the owner forgets a known folder of a machine, t-6195 part 3, #1269; was item 22) is accepted with its

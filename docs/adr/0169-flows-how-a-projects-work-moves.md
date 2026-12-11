@@ -185,10 +185,10 @@ proposal):
 4. The node's `FlowCheckRun`, policy key, confinement and redaction; threat-model rows.
 5. The window: enable and sign, the run view on cards, Stop; screenshots in both themes; locale strings. Then phase (b).
 
-## Amendment A: the hub runs a shared project's flow (Proposed 2026-12-11, t-6269)
+## Amendment A: the hub runs a shared project's flow (Accepted 2026-12-11, t-6269)
 
-Proposed 2026-12-11 by mac/agent-75 for t-6269 (build step 3's second half, "then on the hub for shared projects"; the shape agreed
-with agent-224). Nothing below is built until the maintainer accepts it. Q1 (a task history kind for a flow's steps) was approved on
+Accepted 2026-12-11 with its schema (the maintainer, 2026-12-11, to agent-224: "evet", answering decisions 23, 24 and ADR-0175). Proposed the same day by mac/agent-75 for t-6269 (build step 3's
+second half, "then on the hub for shared projects"; the shape agreed with agent-224). Q1 (a task history kind for a flow's steps) was approved on
 2026-12-11 and is listed here only so the schema step is one.
 
 Today a flow runs only on a machine's own board (t-6003 S3b, S3b-3c). For a shared project the hub is the board's writer (decision 2), so

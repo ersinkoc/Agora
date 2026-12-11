@@ -394,10 +394,10 @@ Amendments A to E say. When a tunnel opens, the shell grants them at run time fo
 pattern. This narrows how the grant is made, not what it grants: a plugin's frame page from the same origin is not granted
 ([the round's record](../reviews/2026-12-09-evidence-audit-desktop-surface.md), F1804).
 
-## Amendment H (Proposed 2026-12-11, t-5509): the hub's page may ask the app for its own version and release page
+## Amendment H (Accepted 2026-12-11, t-5509): the hub's page may ask the app for its own version and release page
 
-Status of this amendment: **Proposed** (agent-227 for t-5509's C4, ADR-0019 Amendment C, accepted 2026-12-09; agent-224 asked for it
-to go to the maintainer). Nothing in it is built before the maintainer's answer.
+Status of this amendment: **Accepted** 2026-12-11 (the maintainer, 2026-12-11, to agent-224: "evet", answering decisions 23, 24 and ADR-0175). Proposed by agent-227 for t-5509's C4 (ADR-0019
+Amendment C, accepted 2026-12-09).
 
 **Why.** C4 has the desktop app say that a newer desktop app is out, with a link to that release. The page that would say it is the hub's
 page. That page knows the hub's version and the releases the hub knows of (`ReleaseList`), but not the app's own version, so it cannot
