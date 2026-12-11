@@ -201,6 +201,11 @@ message AgentSnapshot {
   // ADR-0147 Amendment B (t-3966): the last `AgentUnreadChanged.keys`, kept, cleared and admitted as `unread_messages`. A window counts
   // each key once across the agents it shows (the Team chat badge), plus each agent's `unread_messages` beyond its number of keys.
   repeated fixed64 unread_keys = 64;
+  // ADR-0175 decision 6 (t-6332): the last `AgentReachChanged` of the agent's running process, kept by the hub, so a window that opens
+  // later sees how mail reaches it (`none` shows "Can't receive mail"). Scoped as the agent; empty when none was sent (an older node, a
+  // link that did not agree on `mesh.reach.v1`) and cleared when the agent stops.
+  string mesh_reach = 65;
+  string mesh_reach_reason = 66;
 }
 
 message TerminalSnapshot {

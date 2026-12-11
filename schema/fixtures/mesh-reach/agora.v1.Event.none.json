@@ -1,0 +1,10 @@
+{
+  "producerId": "gmktec",
+  "seq": "412",
+  "atMs": "1797030000000",
+  "agentReachChanged": {
+    "agentId": "agent-44",
+    "reach": "none",
+    "reason": "no_mesh_tool"
+  }
+}

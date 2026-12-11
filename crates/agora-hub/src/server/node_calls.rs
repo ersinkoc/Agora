@@ -173,6 +173,9 @@ pub(super) fn post_for_node(
             from_person_name: String::new(),
             // ADR-0147 Amendment B: likewise only the hub's own channel fan-out sets a post id, never one it passes on.
             post_id: String::new(),
+            // ADR-0175 decision 6 (t-6332): a node's notice about its agent is carried only between two nodes that agreed on
+            // `mesh.notice.v1`, from the hub step; until then none is passed on.
+            node_notice: String::new(),
         })),
     };
     let reply = match hub.router().send(target, forwarded) {

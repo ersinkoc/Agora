@@ -3296,6 +3296,30 @@ The window's Team chat badge counts each distinct key once across the running ag
 `unread_messages` beyond its number of keys. An agent of an older node, which sends no keys, adds its whole count as before. The
 per-agent counts do not change.
 
+### How mail reaches an agent (ADR-0175 decision 6)
+
+So that the window can say an agent cannot receive mail, and a sender on another machine can be told its message waits unread, the
+node states each agent's reach and may send a notice about its own agent (t-6332, the maintainer's OK 72190654a). Built so far: the
+schema only; nobody offers `mesh.reach.v1` or `mesh.notice.v1` (hubcli `RESERVED_ON_BOTH_SIDES`).
+- **`AgentReachChanged`** (`Event` 137, capability `mesh.reach.v1`, gated: `gated_events::GATED`): `agent_id`, `reach` and `reason`,
+  words never text. `reach` is the mesh's own word for the agent (`agents_list` `reach`): `waiting`, `wake`, `unread` or `none`, more
+  may come; `reason` says why for `none` (`no_mesh_tool` first, later words such as `no_hook` or `no_ready_rule`) and is empty
+  otherwise. Each is at most 32 bytes of `[a-z_]`. Content-free: no message, sender or count. Sent on a change only, at most once per
+  agent every 5 s with the newest value, and only on a link that agreed `mesh.reach.v1`; on any other link the event goes without its
+  body. Scoped as the agent (whoever sees it). The hub's view keeps nothing of it until the hub step.
+- **`AgentSnapshot.mesh_reach`** (65) and **`mesh_reach_reason`** (66): the last `AgentReachChanged` of the agent's running process,
+  kept by the hub from its step and cleared when the agent stops; empty from an older node or a link that did not agree. A word a
+  window does not know shows nothing; `none` shows "Can't receive mail", and Team lists each member's reach.
+- **`MeshPost.node_notice`** (12, capability `mesh.notice.v1`): set only by the recipient's node on its notice about its own agent
+  `from_agent` to a sender on another machine, never on an agent's post: `unread` (the sender's direct items wait unread for it after
+  10 minutes) or `gone` (its run ended and was not resumed, ADR-0167 Amendment B). `body` then holds only words,
+  `count=<n> route=<word> reason=<word>`, never text. The receiving broker keeps it as a notice (kind `delivery_waiting`): never
+  counted unread, never a wake, a Stop block or a notice in turn. The hub carries it only between two nodes that agreed on
+  `mesh.notice.v1`; until its step it clears it on every post a node sends, as it clears `post_id`.
+
+Fixtures: `schema/fixtures/mesh-reach/` (`tests/mesh_reach.rs`). A sender on the recipient's own machine is told by its broker as
+`delivery_failed` is, with no schema.
+
 ### How long an agent and a request have waited (Office state-time supplement)
 
 `AgentSnapshot.state_since_ms` (62) is `Event.at_ms` (the producer's clock) of the event that put the agent in its current `state`:

@@ -141,6 +141,8 @@ message Event {
     NodeRenamed node_renamed = 135;
     // ADR-0157 Amendment B (t-6195): the owner forgot a known folder of a machine (`KnownFolderForget`). Hub only (producer `hub`).
     KnownFolderForgotten known_folder_forgotten = 136;
+    // ADR-0175 decision 6 (t-6332), capability `mesh.reach.v1`: how mail reaches an agent of the producer now, as its node decides it.
+    AgentReachChanged agent_reach_changed = 137;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -563,6 +565,18 @@ message NodeRenamed {
 message KnownFolderForgotten {
   string node_id = 1;
   string path = 2;
+}
+
+// ADR-0175 decision 6 (t-6332): how mail reaches an agent now, as its node decides it (the mesh's `reach` and `reach_reason`, as
+// `agents_list` shows them). Words, never text: `reach` is one of `waiting`, `wake`, `unread` or `none` (more may come); `reason` names
+// why for `none` (`no_mesh_tool` first; later words such as `no_hook` or `no_ready_rule`) and is empty otherwise. Each at most 32 bytes
+// of `[a-z_]`; a word a window does not know shows nothing, and the hub drops a value that breaks the bound. Content-free: no message,
+// sender or count. Sent on a change only, at most once per agent every 5 s with the newest value, and only on a hub link that
+// negotiated `mesh.reach.v1`; the hub keeps the last in `AgentSnapshot.mesh_reach` and `mesh_reach_reason`.
+message AgentReachChanged {
+  string agent_id = 1;
+  string reach = 2;
+  string reason = 3;
 }
 
 message TerminalOpened {

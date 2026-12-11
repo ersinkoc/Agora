@@ -38,6 +38,8 @@ pub const GATED: &[(u32, &str)] = &[
     (129, handshake::NODE_TYPING_V1),
     // ADR-0173 (t-5974): `WorkspaceHeldChanged`; it names files of a folder, so a hub that did not agree never gets them.
     (133, handshake::WORKSPACE_HELD_NOTICE_V1),
+    // ADR-0175 decision 6 (t-6332): `AgentReachChanged`.
+    (137, handshake::MESH_REACH_V1),
 ];
 
 /// `Event.body`'s `AgentStarted` arm, whose items not given go only on a link that agreed on [`handshake::SHARE_ITEMS_NOT_GIVEN`].
@@ -200,6 +202,14 @@ mod tests {
                     ..Default::default()
                 }),
                 handshake::WORKSPACE_HELD_NOTICE_V1,
+            ),
+            (
+                Body::AgentReachChanged(v1::AgentReachChanged {
+                    agent_id: "agent-44".into(),
+                    reach: "none".into(),
+                    reason: "no_mesh_tool".into(),
+                }),
+                handshake::MESH_REACH_V1,
             ),
         ];
         assert_eq!(arms.len(), GATED.len());

@@ -600,6 +600,8 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             from_person_name: String::new(),
             // ADR-0147 Amendment B: set only by the hub, on its own channel fan-out.
             post_id: String::new(),
+            // ADR-0175 decision 6 (t-6332): this node's notice about its own agent, from the node step; an agent's post never has one.
+            node_notice: String::new(),
         });
         self.queue(PostJob {
             from_agent: from_agent.to_string(),

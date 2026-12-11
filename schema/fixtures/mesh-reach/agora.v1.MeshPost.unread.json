@@ -1,0 +1,7 @@
+{
+  "to": "agent-224",
+  "body": "count=2 route=typed reason=not_ready",
+  "origin": "gmktec",
+  "fromAgent": "agent-40",
+  "nodeNotice": "unread"
+}

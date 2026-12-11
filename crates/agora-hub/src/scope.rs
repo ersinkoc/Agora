@@ -826,6 +826,8 @@ impl Scope {
             // ADR-0147 Amendment A point 4: exactly where the agent's state goes. The count may include items from senders this window
             // cannot see; it never says who or what (that stays behind `MessagePosted`'s own scope).
             Body::AgentUnreadChanged(e) => self.granted(self.agents.get(&q(&e.agent_id))),
+            // ADR-0175 decision 6: as the agent's unread count, whoever sees the agent.
+            Body::AgentReachChanged(e) => self.granted(self.agents.get(&q(&e.agent_id))),
             Body::AgentSessionReported(e) => self.granted(self.agents.get(&q(&e.agent_id))),
             Body::AgentUsageReported(e) => self.granted(self.agents.get(&q(&e.agent_id))),
             Body::AgentSessionOptions(e) => self.granted(self.agents.get(&q(&e.agent_id))),

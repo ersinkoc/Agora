@@ -1248,8 +1248,8 @@ pub(crate) mod tests {
     #[test]
     fn a_blanked_gated_arm_and_its_resend_are_one_event_for_every_gated_arm() {
         use agora_protocol::v1::{
-            AgentUnreadChanged, NodeResources, NodeTyping, NodeTypingMode, QuotaRouteObserved,
-            TeamChanged, WorkspaceHeldChanged,
+            AgentReachChanged, AgentUnreadChanged, NodeResources, NodeTyping, NodeTypingMode,
+            QuotaRouteObserved, TeamChanged, WorkspaceHeldChanged,
         };
         let at = |seq: u64, at_ms: u64, body: Option<Body>| {
             Event {
@@ -1285,6 +1285,11 @@ pub(crate) mod tests {
                 workspace_id: "directory:/w".into(),
                 held_paths: 1,
                 ..Default::default()
+            }),
+            Body::AgentReachChanged(AgentReachChanged {
+                agent_id: "agent-44".into(),
+                reach: "none".into(),
+                reason: "no_mesh_tool".into(),
             }),
         ];
         assert_eq!(arms.len(), agora_protocol::gated_events::GATED.len());

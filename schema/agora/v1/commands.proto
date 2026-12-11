@@ -882,6 +882,13 @@ message MeshPost {
   // item in `AgentUnreadChanged.keys`, and drops any value that is not 32 hex characters. Never shown to the agent, never a
   // `reply_to`; it grants nothing. Empty from an older hub and on every direct post.
   string post_id = 11;
+  // ADR-0175 decision 6 (t-6332), capability `mesh.notice.v1`: set by the recipient's node, never by an agent: this post is that node's
+  // notice about its agent `from_agent`, not words of that agent. `unread`: the sender's direct items wait unread for it after 10
+  // minutes; `gone`: its run ended and was not resumed (ADR-0167 Amendment B). `body` then holds only words (a count, the route tried
+  // and why it did not reach), never text. The receiving broker keeps it as a notice (kind `delivery_waiting`): never counted unread,
+  // never a wake, a Stop block or a notice in turn. The hub carries it only between two nodes that both agreed on `mesh.notice.v1` and
+  // clears it otherwise, as it clears `post_id`.
+  string node_notice = 12;
 }
 
 // ADR-0039. `tool` is one of task_list, task_create, task_claim, task_complete, lease_acquire, lease_release, handoff.

@@ -958,6 +958,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::FlowChanged(_)
         // ADR-0173: a folder on the producer's own machine; it names no other node.
         | Body::WorkspaceHeldChanged(_)
+        // ADR-0175 decision 6: how mail reaches an agent of the producer's own machine; it names no other node.
+        | Body::AgentReachChanged(_)
         // t-606: a pending sign-in of the producer's own machine; it names no other node.
         | Body::AgentSignInRequired(_)
         | Body::AgentSignInEnded(_)
@@ -2510,6 +2512,8 @@ impl View {
                     self.workspace_held.insert(key, (kept, ev.at_ms));
                 }
             }
+            // ADR-0175 decision 6 (t-6332): the view keeps the last in `AgentSnapshot.mesh_reach` from the hub step; nothing yet.
+            Body::AgentReachChanged(_) => {}
             // ADR-0174: a machine refusing the hub's shared team, or no longer; only the hub writes it (`named_node`).
             Body::TeamStatementRefused(e) => {
                 if producer == RESERVED_HUB_ID && !e.node_id.is_empty() && !e.project_id.is_empty() {

@@ -81,6 +81,14 @@ pub const MESH_UNREAD_V1: &str = "mesh.unread.v1";
 /// link that negotiated this; the hub keeps them in `AgentSnapshot.unread_keys`. A channel post's copies carry one `MeshPost.post_id`.
 /// Named in the schema step; offered by nobody until the hub and node steps.
 pub const MESH_UNREAD_KEYS_V1: &str = "mesh.unread_keys.v1";
+/// ADR-0175 decision 6 (t-6332): the node sends `AgentReachChanged` (how mail reaches an agent, in words) only on a link that negotiated
+/// this; the hub keeps the last in `AgentSnapshot.mesh_reach` and `mesh_reach_reason`. Named in the schema step; offered by nobody until
+/// the node and hub steps.
+pub const MESH_REACH_V1: &str = "mesh.reach.v1";
+/// ADR-0175 decision 6 (t-6332): a node sends and takes `MeshPost.node_notice` (its notice about its own agent to a sender on another
+/// machine), and the hub carries it only between two nodes that agreed on this. Named in the schema step; offered by nobody until the
+/// node and hub steps.
+pub const MESH_NOTICE_V1: &str = "mesh.notice.v1";
 /// ADR-0161: the node sends `AgentActivity` frames (an agent's one-line activity, kind `AGENT_ACTIVITY` on the events stream, memory
 /// only) only on a link that negotiated this; the hub keeps the last line in `AgentSnapshot.activity` and lists it to windows.
 pub const AGENT_ACTIVITY_V1: &str = "agent.activity.v1";
@@ -279,6 +287,8 @@ pub const NAMED: &[&str] = &[
     MESH_SPAWN_REMOTE,
     MESH_UNREAD_V1,
     MESH_UNREAD_KEYS_V1,
+    MESH_REACH_V1,
+    MESH_NOTICE_V1,
     AGENT_ACTIVITY_V1,
     TEAM_CHAT_POST_V1,
     CLIPBOARD_V1,

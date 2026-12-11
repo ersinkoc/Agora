@@ -1256,6 +1256,8 @@ fn mesh_post_answering(id: &str, to: &str, origin: &str, reply_to: &str) -> Fram
             from_person_name: "Owner".into(),
             // ADR-0147 Amendment B: a node that writes a channel post's id; only the hub's own fan-out sets one.
             post_id: "5f0c2a9e7d3b41c8a6e1f4b2d9c07a13".into(),
+            // ADR-0175 decision 6 (t-6332): a node's notice, which the hub passes on only from its step, between nodes that agreed.
+            node_notice: "unread".into(),
         })),
     };
     f(STREAM_COMMANDS, 0, req.encode_to_vec())
@@ -1304,6 +1306,10 @@ async fn a_nodes_mesh_post_is_routed_with_the_origin_the_hub_saw_and_nothing_els
         ("", "")
     );
     assert_eq!(p.post_id, "", "the hub clears a post id a node wrote");
+    assert_eq!(
+        p.node_notice, "",
+        "the hub passes on no node notice before its step"
+    );
     assert_eq!(
         p.refs,
         ["src/lib.rs", "commit:abc"],
