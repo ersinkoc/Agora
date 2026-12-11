@@ -2118,6 +2118,7 @@ mod hub_tests {
         // ADR-0155 (t-2931 slice 3d-2): the board brings its team, its leader bound to a run that ended during the freeze.
         snapshot.team = Some(v1::ProjectTeam {
             grant: None,
+            refused_by: Vec::new(),
             project_id: "p".into(),
             local_board_node_id: "source".into(),
             team_version: 3,

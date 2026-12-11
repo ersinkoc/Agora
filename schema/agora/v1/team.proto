@@ -36,6 +36,31 @@ message ProjectTeam {
   // AgentSnapshot.first_run_id: its signature, nonce and signer device id go only to the owner's windows, and it is never in an
   // agent's `team_status` or `team_role` answer.
   TeamGrant grant = 5;
+  // ADR-0174: the machines that refuse this shared project's team because each keeps a newer one, by node id, as the hub's
+  // `TeamStatementRefused` events left them. The owner's full window only, like `grant`; never in an agent's answer.
+  repeated TeamRefusal refused_by = 6;
+}
+
+// ADR-0174: one machine that refuses the hub's statements of a shared project's team.
+message TeamRefusal {
+  string node_id = 1;
+  // The team version the machine keeps (0 when a machine of an earlier build did not say it).
+  uint64 kept_version = 2;
+  // The version of the hub's statement it refused.
+  uint64 hub_version = 3;
+  // When the hub first said this refusal (its event's `at_ms`).
+  uint64 since_ms = 4;
+}
+
+// ADR-0174, `Event` 134, hub only: `node_id` refused the hub's statement of `project_id`'s team at `hub_version`, keeping
+// `kept_version` (said once per pair of versions; a new pair replaces the last), or, with `cleared`, it took a statement of the project
+// again or was forgotten (the versions are then those of the refusal it clears). A node that sends one is refused.
+message TeamStatementRefused {
+  string project_id = 1;
+  string node_id = 2;
+  uint64 kept_version = 3;
+  uint64 hub_version = 4;
+  bool cleared = 5;
 }
 
 message TeamRoleSet {

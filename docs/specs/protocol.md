@@ -3734,7 +3734,15 @@ make it the only thing that gives a leader anything.
   board is joined or loaded, and to a node that announces its first agent or checkout there. Nothing waits on its answer: the hub reads
   it off the router (at most 256 at once, 60 s each), and a refusal for its version is said once per pair of versions in the hub's
   log and as an audit row (`TeamStatement`, outcome `team.grant_refused`, the node and the project); a statement the node takes clears
-  it. A board the hub
+  it. ADR-0174: the same moment is the hub's event **`TeamStatementRefused`** (`Event` 134, producer `hub` only: a node that sends one
+  is refused, `protocol.invalid_message` `field` `team_statement_refused`) with `project_id`, `node_id`, `kept_version` (0 from a
+  machine of an earlier build) and `hub_version`, the refused statement's; one with `cleared` (and the versions of the refusal it
+  clears) when that machine next takes a statement of the project or is forgotten. A refusal for a new pair of versions replaces the
+  last. The hub's record of what it said starts empty at its start, so the next Welcome says a refusal that still holds once again.
+  **`ProjectTeam.refused_by`** (6, `TeamRefusal`: `node_id`, `kept_version`, `hub_version`, `since_ms`, the first event's `at_ms`)
+  holds the refusals not cleared, by node id, so a window opened later shows them. Both are the owner's full window's only, like the
+  grant: a member's, a viewer's or a scoped window gets neither, and neither is in an agent's `team_status` or `team_role` answer.
+  The window offers the fix, `agora team reset-kept PROJECT_ID` on that machine while its local service is stopped. A board the hub
   stored but has not loaded, and a team at version 0, are not stated. A node takes one only for a project of its own whose team its own
   board does not write (`protocol.invalid_message` `field` `project_id` otherwise; `full`, `local_board_node_id`, `team_version`,
   `removed`, `upserted` for a statement that is not full, names a writer, is at version 0, removes members, or names members that do

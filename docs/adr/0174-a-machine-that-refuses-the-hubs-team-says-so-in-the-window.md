@@ -84,6 +84,8 @@ team in the window do not.
 ## Steps
 
 1. Schema: the event arm, `TeamStatementRefused`, `TeamRefusal`, `ProjectTeam.refused_by`; fixtures and protocol spec.
+   Built (2026-12-11): `Event` **134**, since the accepted ADR-0173 names 133 for `WorkspaceHeldChanged`; `ProjectTeam.refused_by` 6;
+   fixtures in `schema/fixtures/team-refused/` and `v1/`; the hub refuses the arm from a node, and keeps nothing of it until step 2.
 2. Hub: append on the first refusal of a pair and on clearing; the projection and the snapshot field; owner-only scoping; tests that a
    member's, a viewer's and a scoped window never get it, and that a restart says a standing refusal again once.
 3. Window: the Machines row and the Team tab line with the command, both themes, an e2e step on a fake refusal.

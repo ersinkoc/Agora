@@ -360,6 +360,7 @@ mod tests {
         };
         let team = |bound: Vec<u8>| v1::ProjectTeam {
             grant: None,
+            refused_by: Vec::new(),
             project_id: "github.com/Acme/Shop".into(),
             local_board_node_id: "desk".into(),
             team_version: 5,

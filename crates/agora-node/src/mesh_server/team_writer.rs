@@ -429,6 +429,8 @@ pub(crate) fn project_team(project: &str, node: &str, team: &TeamState) -> v1::P
     v1::ProjectTeam {
         // ADR-0155 slice 2 supplement (t-2128): filled by the grant's build steps (S7, S8).
         grant: None,
+        // ADR-0174: the hub's alone (machines refusing its shared team); a node-local board has none.
+        refused_by: Vec::new(),
         project_id: project.to_string(),
         local_board_node_id: node.to_string(),
         team_version: team.version(),

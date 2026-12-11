@@ -1,0 +1,28 @@
+{
+  "projectId": "github.com/acme/shop",
+  "teamVersion": "7",
+  "members": [
+    {
+      "agent": {
+        "nodeId": "laptop",
+        "agentId": "agent-1",
+        "firstRunId": "AQEBAQEBAQEBAQEBAQEBAQ=="
+      },
+      "role": "TEAM_ROLE_LEADER",
+      "boundRunId": "oaGhoaGhoaGhoaGhoaGhoQ=="
+    }
+  ],
+  "refusedBy": [
+    {
+      "nodeId": "laptop",
+      "keptVersion": "9",
+      "hubVersion": "7",
+      "sinceMs": "1796960000000"
+    },
+    {
+      "nodeId": "old-vps",
+      "hubVersion": "7",
+      "sinceMs": "1796960000000"
+    }
+  ]
+}

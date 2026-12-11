@@ -133,6 +133,9 @@ message Event {
     // ADR-0173 (t-5974), capability `workspace.held_notice.v1`: a shared folder's unleased or unpushed work held past the node's
     // threshold, from its node; all zero says it holds nothing any more.
     WorkspaceHeldChanged workspace_held_changed = 133;
+    // ADR-0174 (team.proto): a machine refuses the hub's team statements of a shared project because it keeps a newer team, or no
+    // longer does. Hub only (producer `hub`), the owner's full window only.
+    TeamStatementRefused team_statement_refused = 134;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).

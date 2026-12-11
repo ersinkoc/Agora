@@ -1,0 +1,12 @@
+{
+  "producerId": "hub",
+  "seq": "42",
+  "atMs": "1796960600000",
+  "teamStatementRefused": {
+    "projectId": "github.com/acme/shop",
+    "nodeId": "laptop",
+    "keptVersion": "9",
+    "hubVersion": "7",
+    "cleared": true
+  }
+}

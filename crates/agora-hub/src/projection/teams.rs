@@ -68,6 +68,8 @@ impl TeamView {
         ProjectTeam {
             // t-2128 S7a: the grant in force; the caller clears it for any window but the owner's full one.
             grant: self.grant.clone(),
+            // ADR-0174: filled from the hub's refusal events (hub step).
+            refused_by: Vec::new(),
             project_id: project.to_string(),
             local_board_node_id: writer.to_string(),
             team_version: self.version,

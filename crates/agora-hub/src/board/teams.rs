@@ -229,6 +229,8 @@ pub(crate) fn project_team(project: &str, team: &TeamState) -> agora_protocol::v
     agora_protocol::v1::ProjectTeam {
         // ADR-0155 slice 2 (t-2128 S7a): the grant in force (the owner's alone: `Scope`, the snapshot's `owner`).
         grant: team.grant().and_then(wire_grant).map(Box::new),
+        // ADR-0174: the machines refusing this team are the view's (`TeamStatementRefused`), not the board's.
+        refused_by: Vec::new(),
         project_id: project.to_string(),
         local_board_node_id: String::new(),
         team_version: team.version(),

@@ -870,6 +870,8 @@ impl Scope {
             // ADR-0169 (t-6001): a flow's statement carries the owner's signature; the owner's until the runner (S3) decides what a
             // project's members see of it.
             Body::FlowChanged(_) => false,
+            // ADR-0174 decision 3: a machine refusing the hub's team is the owner's to fix; a member's or scoped window never gets it.
+            Body::TeamStatementRefused(_) => false,
             // t-606: signing an agent in acts for the machine's account: the owner's only, never a member's, even of the project.
             Body::AgentSignInRequired(_) | Body::AgentSignInEnded(_) => false,
             // ADR-0019 Amendment A: updating a machine's program is the owner's.
