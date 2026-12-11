@@ -89,6 +89,13 @@ blackview locked up on 2026-11-22 with about ten agents running at once.
 4. Window: Settings section (sign, end), "started by" mark, stop action; TUI mark.
 5. End to end with `agora-fake-agent` on two nodes: granted start, refused start for each limit, policy `forbid` kept.
 
+Built (t-5861, 2026-12-11): step 1 the schema (9dbce83f3); step 2 the node (e289e4afa, 520bdde04 the hub's commands, fe83a4b6e a start
+carried from another machine); step 3 the hub (it agrees on `agent.start_grant.v1`, keeps a member's grant list free of start grants,
+and names a carried start's project itself); step 4 the window (the machine card, its dialog and confirms, the line in Team); step 5
+`crates/agora/tests/hub_dial.rs` `an_agent_starts_agents_on_another_machine_under_the_owners_start_grant` (the grant set through the
+hub, a start with no card, a folder and a full machine refused with their codes and params, `forbid` kept, the stop). The end to end
+found that a carried start's refusal reached the asking agent without its params; the node now passes the target's error as it came.
+
 ## Open questions
 
 1. Default machine limit: 6 running agents? (Proposed: 6 on blackview, the owner may raise it per machine.)

@@ -172,7 +172,7 @@ pub(super) enum FromLink {
     /// The state a remote helper's machine answered (`exited` when it no longer knows it for this caller).
     Followed(String, String),
     /// The target's first answer to a start (the card's id and time, or a grant covered it), or why it was not carried.
-    Accepted(Vec<u8>, Result<v1::CommandOk, String>),
+    Accepted(Vec<u8>, Result<v1::CommandOk, Error>),
     /// A result this node could not hand to the hub: offered again until [`RESEND_FOR`] passed.
     Unsent(v1::HelperStartResult, Instant),
 }
@@ -909,7 +909,7 @@ impl Spawner {
         }
         let back = Arc::clone(&self.from_link);
         let id = start_id.clone();
-        link.request(
+        link.request_refusal(
             v1::command_request::Command::HelperStart(v1::HelperStart {
                 start_id,
                 target_node: target.to_string(),
@@ -1267,10 +1267,11 @@ impl Spawner {
                             }
                         }
                     }
-                    FromLink::Accepted(id, Err(code)) => {
+                    FromLink::Accepted(id, Err(e)) => {
                         if let Some(x) = st.remote.asked.remove(&id) {
+                            // As the target said it: a start grant's `reason` or `limit` goes to the asking agent (ADR-0170).
                             if let Some(t) = st.tickets.get_mut(&x.ticket) {
-                                *t = Some(Err(Error::new(ErrorCode::parse(&code))));
+                                *t = Some(Err(e));
                             }
                             st.busy.remove(&x.caller);
                         }

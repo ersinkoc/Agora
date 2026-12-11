@@ -10726,3 +10726,342 @@ fn adr_0155_acceptance_flow_runs_across_two_machines() {
     drop(desk);
     drop(node);
 }
+
+/// ADR-0170 (t-5861 step 5), end to end through a real hub: the owner's window signs a start grant for beta's project and the hub relays
+/// it (`StartGrantSet`); an agent on alpha then starts an agent on beta with no card (the hub names the asker's project, beta's grant
+/// decides); a folder the grant does not cover and a full machine are refused with the grant's codes, never a card; a grant that lets
+/// agents skip permissions is still refused by beta's own `forbid` policy; and "Stop the agents started by agents" stops what it started.
+#[test]
+fn an_agent_starts_agents_on_another_machine_under_the_owners_start_grant() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    use agora_node::uplink_client::MeshOut;
+    use agora_protocol::frame::kinds;
+    use agora_protocol::frame::{Frame, STREAM_COMMANDS, STREAM_EVENTS};
+    use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
+    use prost::Message;
+    use serde_json::json;
+    const MARKER: &str = "5a1d0b6e-0f1c-4b0e-9d63-8a0c6e1f2b71";
+    let fake = fake_agent_bin::path_buf();
+    let mut hub = hubside("alpha");
+    Arc::get_mut(&mut hub.state)
+        .expect("not shared yet")
+        .support
+        .capabilities
+        .push(agora_protocol::handshake::AGENT_START_GRANT_V1.to_string());
+    let addr = hub.listen("127.0.0.1:0");
+    let (device, _) = agora_tui::device::Device::generate().unwrap();
+    let start = |name: &str, cert: String, key: String| {
+        let dir = tmp(&format!("grant-{name}"));
+        let manifests = dir.join("manifests");
+        std::fs::create_dir_all(&manifests).unwrap();
+        for sub in ["work", "other"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            std::fs::write(
+                dir.join(sub).join(".agent-project.json"),
+                json!({"project_id": MARKER}).to_string(),
+            )
+            .unwrap();
+        }
+        let launch = serde_json::to_string(&vec![
+            fake.to_string_lossy().into_owned(),
+            "--probe-directory".into(),
+            dir.join("probe-{pid}.json").to_string_lossy().into_owned(),
+            "--relay".into(),
+        ])
+        .unwrap();
+        std::fs::write(
+            manifests.join("probe.toml"),
+            format!("kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 3\n[process]\nlaunch = {launch}\n[[launch.option]]\nid = \"skip-permissions\"\nlabel = \"option-skip-permissions\"\nargs = [\"--fake-skip-permissions\"]\nskips_permissions = true\n[mcp]\nmethod = \"cli_flag\"\npath = \".mcp.json\"\nflag = [\"--mcp-config\", \"{{config_file}}\"]\n"),
+        )
+        .unwrap();
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        agora_node::approvals::trust_device(
+            &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+            &device.id,
+            &device.public_key_hex(),
+        )
+        .unwrap();
+        // The owner's own device on both machines: a start grant is the owner's.
+        std::fs::write(
+            data.join(agora_node::device_trust::OWNERS_FILE),
+            format!("{} {}\n", device.id, device.public_key_hex()),
+        )
+        .unwrap();
+        let cfg = agora_node::daemon::NodeConfig {
+            resume_all: false,
+            node_id: name.into(),
+            socket: dir.join("c.sock"),
+            data_dir: data,
+            worktree_root: dir.join("wt"),
+            manifests_dir: manifests,
+            projects: vec![],
+            limits: Default::default(),
+        };
+        let node = agora_node::daemon::Node::start(&cfg).unwrap();
+        let out = MeshOut::new();
+        node.mesh.set_remote(out.clone());
+        node.spawner.set_link(out.clone());
+        let mut link = hub.link(addr);
+        (link.cert_pem, link.key_pem) = (cert, key);
+        link.commands = Some(cfg.socket.clone());
+        link.mesh_out = Some(out);
+        link.mesh = Some(Arc::clone(&node.mesh));
+        link.spawner = Some(Arc::clone(&node.spawner));
+        let up = spawn(Arc::clone(&node.events), link).unwrap();
+        (dir, node, up, cfg.socket)
+    };
+    let (ca, cb) = (hub.enroll("alpha"), hub.enroll("beta"));
+    let (alpha_dir, alpha, _ua, alpha_sock) = start("alpha", ca.0, ca.1);
+    let (beta_dir, beta, _ub, beta_sock) = start("beta", cb.0, cb.1);
+    wait(
+        "both machines to agree on remote starts and start grants",
+        || {
+            let r = hub.state.hub.router();
+            let spawn = r.nodes_with(agora_protocol::handshake::MESH_SPAWN_REMOTE);
+            let grants = r.nodes_with(agora_protocol::handshake::AGENT_START_GRANT_V1);
+            ["alpha", "beta"]
+                .iter()
+                .all(|n| spawn.iter().any(|x| x == n) && grants.iter().any(|x| x == n))
+        },
+    );
+    // The project on each machine, as each names it.
+    let inspect = |sock: &Path, folder: &Path| {
+        let mut c = agora_node::control::Client::connect(sock).unwrap();
+        let path = agora_platform::canonicalize_plain(folder).unwrap();
+        match c
+            .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+                path: path.to_string_lossy().into_owned(),
+                create_project_id: false,
+                authorization: None,
+            }))
+            .unwrap()
+            .unwrap()
+            .result
+        {
+            Some(Ok_::DirectoryInfo(i)) => i,
+            other => panic!("{other:?}"),
+        }
+    };
+    let alpha_work = inspect(&alpha_sock, &alpha_dir.join("work"));
+    let beta_work = inspect(&beta_sock, &beta_dir.join("work"));
+    let beta_other = inspect(&beta_sock, &beta_dir.join("other"));
+    // The asker on alpha.
+    let mut c = agora_node::control::Client::connect(&alpha_sock).unwrap();
+    let asker = match c
+        .call(Cmd::AgentLaunch(v1::AgentLaunch {
+            path: alpha_work.path.clone(),
+            project_id: alpha_work.project_id.clone(),
+            kind: "probe".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    {
+        Some(Ok_::AgentLaunch(r)) => r.agent_id,
+        other => panic!("{other:?}"),
+    };
+    let sock = alpha
+        .mesh
+        .socket_path(&agora_core::AgentId::new(asker.clone()));
+    wait("the asker's mesh socket and hub run identity", || {
+        sock.exists()
+            && hub
+                .state
+                .hub
+                .view()
+                .0
+                .agents
+                .get(&format!("alpha/{asker}"))
+                .is_some_and(|agent| agent.running)
+    });
+
+    // The owner's window: it signs the grant with its device, and the hub relays it to beta.
+    let mut window = hub.client(addr);
+    let f = |stream_id, kind, payload| Frame {
+        stream_id,
+        kind,
+        seq: None,
+        payload,
+    };
+    hub.rt
+        .block_on(window.send(&f(
+            STREAM_EVENTS,
+            kinds::SUBSCRIBE,
+            v1::Subscribe::default().encode_to_vec(),
+        )))
+        .unwrap();
+    let mut sent = 0;
+    let mut call = |target: &str, cmd: Cmd| -> v1::CommandResponse {
+        sent += 1;
+        let request = v1::CommandRequest {
+            request_id: format!("grant-{sent}"),
+            target_node: target.into(),
+            command: Some(cmd),
+            ..Default::default()
+        };
+        hub.rt.block_on(async {
+            window
+                .send(&f(STREAM_COMMANDS, 0, request.encode_to_vec()))
+                .await
+                .unwrap();
+            loop {
+                let frame = tokio::time::timeout(Duration::from_secs(20), window.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                if (frame.stream_id, frame.kind) == (STREAM_COMMANDS, 1) {
+                    let r = v1::CommandResponse::decode(frame.payload.as_slice()).unwrap();
+                    if r.request_id == request.request_id {
+                        return r;
+                    }
+                }
+            }
+        })
+    };
+    let grant_id = |n: u8| {
+        format!(
+            "{:032x}",
+            u128::from(n) << 64 | u128::from(server::now_ms())
+        )
+    };
+    let signed = |id: String, max_running: u32, skip: bool| {
+        let now = server::now_ms();
+        let mut g = v1::StartGrant {
+            node_id: "beta".into(),
+            project_id: beta_work.project_id.clone(),
+            grant_id: id,
+            who: vec!["any".into()],
+            kinds: vec!["probe".into()],
+            folders: vec![beta_work.path.clone()],
+            skip_permissions: skip,
+            max_running,
+            starts_per_hour: 20,
+            quota_percent: 80,
+            issued_at_ms: now,
+            expires_at_ms: now + 3_600_000,
+            signer_device_id: device.id.clone(),
+            signature: Vec::new(),
+        };
+        g.signature = device
+            .sign(&agora_protocol::start_grant::message_of(&g))
+            .unwrap();
+        g
+    };
+    let first = signed(grant_id(1), 1, false);
+    let set = call(
+        "beta",
+        Cmd::StartGrantSet(v1::StartGrantSet {
+            grant: Some(first.clone()),
+        }),
+    );
+    assert!(
+        matches!(
+            &set.result,
+            Some(v1::command_response::Result::Ok(v1::CommandOk {
+                result: Some(Ok_::StartGrant(_))
+            }))
+        ),
+        "{set:?}"
+    );
+
+    // An agent_start from the asker, through its relay; the answer as the tool's JSON.
+    let ask = |args: serde_json::Value| {
+        let mut conn = relay_connect(&sock);
+        mcp(
+            &mut conn,
+            1,
+            "initialize",
+            json!({"protocolVersion": "2025-03-26"}),
+        );
+        let answer = mcp(
+            &mut conn,
+            2,
+            "tools/call",
+            json!({"name": "agent_start", "arguments": args}),
+        );
+        let text = answer["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        serde_json::from_str::<serde_json::Value>(&text).unwrap_or(answer)
+    };
+    // Covered: started on beta at once, no card; its `AgentStarted` names the asker on alpha and the grant.
+    let v = ask(json!({"kind": "probe", "node": "beta", "folder": beta_work.path}));
+    let helper = v["agent_id"].as_str().unwrap_or_default().to_string();
+    assert!(helper.starts_with("beta/agent-"), "{v}");
+    assert!(beta.approvals.waiting().is_empty());
+    let local = helper.trim_start_matches("beta/").to_string();
+    let started = beta
+        .events
+        .events_after(0)
+        .into_iter()
+        .find_map(|e| match e.body {
+            Some(v1::event::Body::AgentStarted(s)) if s.agent_id == local => Some(s),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        (
+            started.parent_node_id.as_str(),
+            started.parent_node_agent_id.as_str(),
+            started.start_grant_id.as_str()
+        ),
+        ("alpha", asker.as_str(), first.grant_id.as_str())
+    );
+    // A folder of the project the grant does not list: refused with the grant's code, no card.
+    let v = ask(json!({"kind": "probe", "node": "beta", "folder": beta_other.path}));
+    assert_eq!(v["error"]["code"], "agent.start_not_granted", "{v}");
+    assert_eq!(v["error"]["params"]["reason"], "folder", "{v}");
+    // The machine is full (one agent at once under this grant, the one it started runs): held back, no card.
+    let v = ask(json!({"kind": "probe", "node": "beta", "folder": beta_work.path}));
+    assert_eq!(v["error"]["code"], "agent.start_quota", "{v}");
+    assert!(beta.approvals.waiting().is_empty());
+
+    // A grant that lets agents skip permissions does not widen beta's own policy: `forbid` refuses the start, naming the policy.
+    beta.supervisor
+        .lock()
+        .unwrap()
+        .set_skip_permissions(agora_node::launch_options::SkipPermissions::Forbid);
+    let skipping = signed(grant_id(2), 8, true);
+    let set = call(
+        "beta",
+        Cmd::StartGrantSet(v1::StartGrantSet {
+            grant: Some(skipping),
+        }),
+    );
+    assert!(
+        set.result.is_some() && !matches!(&set.result, Some(v1::command_response::Result::Err(_))),
+        "{set:?}"
+    );
+    // One start every 10 s per asking agent: past it, so the policy is what answers.
+    std::thread::sleep(Duration::from_secs(11));
+    let v = ask(json!({"kind": "probe", "node": "beta", "folder": beta_work.path}));
+    assert_eq!(v["error"]["code"], "agent.start_policy", "{v}");
+    assert_eq!(v["error"]["params"]["policy"], "forbid", "{v}");
+    assert!(beta.approvals.waiting().is_empty());
+
+    // "Stop the agents started by agents": the helper the first grant started stops.
+    let stop = call(
+        "beta",
+        Cmd::StartedAgentsStop(v1::StartedAgentsStop {
+            project_id: beta_work.project_id.clone(),
+        }),
+    );
+    assert!(
+        !matches!(&stop.result, Some(v1::command_response::Result::Err(_))),
+        "{stop:?}"
+    );
+    wait("the helper the grant started stops", || {
+        beta.supervisor
+            .lock()
+            .unwrap()
+            .list()
+            .into_iter()
+            .all(|v| v.id.as_str() != local || !v.running)
+    });
+}

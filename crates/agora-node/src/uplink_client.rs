@@ -887,6 +887,31 @@ impl MeshOut {
             })),
         });
     }
+
+    /// [`Self::request`], with the refusal as it came: its code and its parameters (ADR-0170: a carried start's `reason` or `limit`
+    /// reaches the asking agent as the target machine said it). The link's own failures carry their code alone.
+    pub fn request_refusal(
+        &self,
+        command: command_request::Command,
+        target_node: &str,
+        done: Box<dyn FnOnce(Result<agora_protocol::v1::CommandOk, agora_protocol::Error>) + Send>,
+    ) {
+        self.queue(PostJob {
+            from_agent: String::new(),
+            to: String::new(),
+            body: String::new(),
+            refs: Vec::new(),
+            raw: Some((command, target_node.to_string())),
+            done: Some(Box::new(move |r| {
+                done(r.map(Option::unwrap_or_default).map_err(|e| match e {
+                    crate::mesh_server::BoardError::Hub(e) => e,
+                    crate::mesh_server::BoardError::Link(code) => {
+                        agora_protocol::Error::new(agora_protocol::ErrorCode::parse(code))
+                    }
+                }))
+            })),
+        });
+    }
 }
 
 /// Posts sent on one connection and not yet answered, by the request id this node chose, with when each was sent. When the
