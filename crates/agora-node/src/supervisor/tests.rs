@@ -2774,7 +2774,18 @@ mod flow_check_confinement_tests {
             )
             .unwrap(),
         );
-        let root = std::env::temp_dir().join(format!("agora-flow-conf-{}", std::process::id()));
+        // Beside the test's own binary (the build's profile folder), never under the temp folder: a confined profile may write and
+        // read `/tmp`, so a file there is no file beside the agent's folder that the check must not read (agent-42's run on gmktec).
+        let base = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.parent()?.to_path_buf()))
+            .expect("the test binary's folder");
+        let root = base.join(format!("agora-flow-conf-{}", std::process::id()));
+        assert!(
+            !root.starts_with("/tmp") && !root.starts_with(std::env::temp_dir()),
+            "the check's folder must be outside the temp folder: {}",
+            root.display()
+        );
         let worktree = root.join("wt");
         std::fs::create_dir_all(&worktree).unwrap();
         let id = AgentId::new("agent-1");
