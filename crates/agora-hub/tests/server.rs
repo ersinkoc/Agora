@@ -69,6 +69,8 @@ fn event(node: &str, seq: u64, body: Body) -> Vec<u8> {
 fn online(node: &str) -> Body {
     Body::NodeOnline(v1::NodeOnline {
         missing_projects: Vec::new(),
+        root_step_build: String::new(),
+        root_step_command: String::new(),
         release_target: String::new(),
         update_channel: String::new(),
         update_auto: String::new(),
@@ -2596,6 +2598,8 @@ async fn a_member_never_receives_another_projects_snapshot_events_or_commands() 
     let online_at = |path: &str| {
         Body::NodeOnline(v1::NodeOnline {
             missing_projects: Vec::new(),
+            root_step_build: String::new(),
+            root_step_command: String::new(),
             release_target: String::new(),
             update_channel: String::new(),
             update_auto: String::new(),

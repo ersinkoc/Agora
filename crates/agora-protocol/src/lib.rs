@@ -59,6 +59,58 @@ pub fn missing_projects_kept<S: AsRef<str>>(folders: &[S]) -> Vec<String> {
         .collect()
 }
 
+/// ADR-0151 Amendment A: the most bytes the root step a machine reports may hold (`NodeOnline.root_step_build` and
+/// `root_step_command` together), as the note `agora update` leaves may.
+pub const MAX_ROOT_STEP_BYTES: usize = 4096;
+/// ADR-0151 Amendment A: the only command a root step may be, before its two paths (the person's program, then the root-owned copy).
+pub const ROOT_STEP_INSTALL: &str = "sudo install -o root -g root -m 0755 ";
+/// ADR-0151 Amendment A (agent-224's review): the one place a root step installs to, the root-owned copy the recipes, CI and the
+/// machines that took the step use (`docs/security/sandbox-recipes.md`). A root copy elsewhere still gets `agora update`'s lines, but
+/// no window shows a root command whose target is not pinned here.
+pub const ROOT_STEP_PROGRAM: &str = "/usr/libexec/agora-step/agora";
+/// ADR-0151 Amendment A: the last part of the path a root step installs from: the updated program, by its file name.
+pub const ROOT_STEP_FROM_NAME: &str = "agora";
+/// ADR-0151 Amendment A: the longest version a root step names.
+pub const MAX_ROOT_STEP_BUILD_BYTES: usize = 64;
+
+/// ADR-0151 Amendment A (agent-224's review): the two paths of a root step's command, which a person pastes into a shell as
+/// administrator, so it is never free text: exactly [`ROOT_STEP_INSTALL`] then two absolute paths made only of `[A-Za-z0-9._/-]`,
+/// separated by one space, with no empty, `.` or `..` part; the first one's last part is [`ROOT_STEP_FROM_NAME`] and the second is
+/// exactly [`ROOT_STEP_PROGRAM`], so it can overwrite nothing else as root. `None` for anything else.
+pub fn root_step_paths(command: &str) -> Option<(&str, &str)> {
+    let path = |p: &str| {
+        p.strip_prefix('/').is_some_and(|rest| {
+            !rest.is_empty()
+                && rest.split('/').all(|part| {
+                    !part.is_empty()
+                        && part != "."
+                        && part != ".."
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+                })
+        })
+    };
+    let (from, to) = command.strip_prefix(ROOT_STEP_INSTALL)?.split_once(' ')?;
+    let named = from.rsplit('/').next() == Some(ROOT_STEP_FROM_NAME);
+    (path(from) && named && to == ROOT_STEP_PROGRAM).then_some((from, to))
+}
+
+/// ADR-0151 Amendment A: a machine's root step as a peer keeps it: both the build and the command, or neither. The build is 1 to
+/// [`MAX_ROOT_STEP_BUILD_BYTES`] of `[A-Za-z0-9.+-]`, the command is [`root_step_paths`]'s, and together they hold at most
+/// [`MAX_ROOT_STEP_BYTES`].
+pub fn root_step_kept(build: &str, command: &str) -> Option<(String, String)> {
+    let version = !build.is_empty()
+        && build.len() <= MAX_ROOT_STEP_BUILD_BYTES
+        && build
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-'));
+    (version
+        && build.len() + command.len() <= MAX_ROOT_STEP_BYTES
+        && root_step_paths(command).is_some())
+    .then(|| (build.to_string(), command.to_string()))
+}
+
 /// ADR-0147 Amendment B: the most keys an `AgentUnreadChanged` carries (`keys`), and so the most an agent's snapshot keeps.
 pub const MAX_UNREAD_KEYS: usize = 64;
 

@@ -1387,6 +1387,9 @@ impl EventSink {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
+            // ADR-0151 Amendment A: nothing fills them before the build step.
+            root_step_build: String::new(),
+            root_step_command: String::new(),
         }));
     }
 

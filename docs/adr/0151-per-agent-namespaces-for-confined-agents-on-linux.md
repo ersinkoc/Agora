@@ -170,10 +170,18 @@ kind.
      taken (and the restart done), and the node removes the note.
    - A note that cannot be read, or holds more than 4 KiB, or a build or command with a control character, is ignored and logged.
      It is never shown.
+   - The command is never free text (agent-224's review, 2026-12-11): the owner pastes it into a root shell. It is kept only as exactly
+     `sudo install -o root -g root -m 0755 <path> /usr/libexec/agora-step/agora` (`agora_protocol::ROOT_STEP_PROGRAM`, so it can
+     overwrite nothing else as root), the first path absolute and ending in `/agora`, both of `[A-Za-z0-9._/-]` with no empty, `.` or
+     `..` part, and the build only of `[A-Za-z0-9.+-]` (`agora_protocol::root_step_kept`). A root copy at another path still gets
+     `agora update`'s lines, but no window notice: never show a root command whose target is not pinned. The node also requires the
+     second path to be the program the namespaces profile names. The hub and the window check the pattern again and show nothing on a
+     mismatch.
 3. **Schema** (append-only; needs the maintainer's explicit OK):
    - `NodeOnline`: `string root_step_build = 13;` and `string root_step_command = 14;`. Both are empty when no step is left, or from
      an older node.
-   - `NodeSnapshot`: the same two, as 30 and 31: this node's latest start, the owner's full snapshot only.
+   - `NodeSnapshot`: the same two, as 32 and 33: this node's latest start, the owner's full snapshot only. (30 and 31, as first
+     written, went to `display_name` and `cert_ends_at_ms` before this step was built.)
    - Like `binary`, the command names the machine's folders, so only the owner's full window receives it. The hub clears both for every
      other window, an owner's device limited to some projects too. No new command, capability or error code: a window that does not
      know the fields shows nothing new.

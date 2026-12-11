@@ -149,6 +149,21 @@ hub drops it and an older window ignores it, which all read as none missing. The
 within the caps (`agora_protocol::missing_projects_kept`), in the event it sends the owner's full window too. Golden fixtures:
 `schema/fixtures/missing-projects/`.
 
+Under ADR-0151 Amendment A, `NodeOnline.root_step_build` (13) and `root_step_command` (14) say that one step as administrator is left
+on a machine whose login services run the root-owned copy of the program (the root step): the version `agora update` installed for
+the person, and the exact command that installs it for the services (the note that update left, `<home>/update/root-step.json`). The
+node sets them only while it does not run that version, and `NodeSnapshot.root_step_build` (32) and `root_step_command` (33) are the
+hub's copy from the node's latest start. The command is never free text, since the owner pastes it into a shell as administrator:
+it is kept only as exactly `sudo install -o root -g root -m 0755 <path> /usr/libexec/agora-step/agora`
+(`agora_protocol::ROOT_STEP_PROGRAM`, the root copy's one pinned location), the first path absolute, ending in `/agora`, both made
+only of `[A-Za-z0-9._/-]` with no empty, `.` or `..` part, and the build only of `[A-Za-z0-9.+-]` (at most 64 bytes); both or neither, at
+most 4,096 bytes together (`agora_protocol::root_step_kept`). The node also requires the second path to be the program the
+namespaces profile names, and the hub and the window check the pattern again and show nothing on a mismatch. The command names the machine's folders, so only the owner's
+full window receives them: the hub clears both in the event for every other window, an owner's device limited to some projects
+included (`redact_account`, live and replayed alike), and leaves the snapshot's empty there. No capability, command or error code:
+an older node sends nothing, an older hub drops them and an older window ignores them, which all read as no step left. The window
+runs nothing; it shows the command to copy. Golden fixtures: `schema/fixtures/root-step/`.
+
 Under ADR-0041 Amendment C (capability `node.typing.v1`), `NodeTyping` (Event body 129) says how the machine gates typing into its
 terminals, as its node applies its own `signed_commands` line: `mode` is `ASKS` (each routed keystroke needs a live grant), `FREE` (no
 grant needed; the owner ran `agora node typing free` there, or never listed the class), `TEAM` (gated because a device of the machine is

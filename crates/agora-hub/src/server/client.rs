@@ -478,6 +478,9 @@ fn fitted_window_snapshot(
                 } else {
                     Vec::new()
                 },
+                // ADR-0151 Amendment A: the owner's full window only; the hub keeps no step before the build step, so empty for everyone.
+                root_step_build: String::new(),
+                root_step_command: String::new(),
                 // ADR-0041 Amendment C (t-3922): the newest report, its reason to the owner's full window only (a scoped window's cut
                 // never holds it: `Scope::filter_view`).
                 typing: n.typing.as_ref().map(|t| v1::NodeTyping {

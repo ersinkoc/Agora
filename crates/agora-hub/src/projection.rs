@@ -3636,6 +3636,8 @@ mod tests {
         let online = |id: &str| {
             Body::NodeOnline(NodeOnline {
                 missing_projects: Vec::new(),
+                root_step_build: String::new(),
+                root_step_command: String::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -3712,6 +3714,8 @@ mod tests {
         let online = |id: &str| {
             Body::NodeOnline(NodeOnline {
                 missing_projects: Vec::new(),
+                root_step_build: String::new(),
+                root_step_command: String::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -3815,6 +3819,8 @@ mod tests {
         let online = |binary: &str| {
             Body::NodeOnline(NodeOnline {
                 missing_projects: Vec::new(),
+                root_step_build: String::new(),
+                root_step_command: String::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -3913,6 +3919,8 @@ mod tests {
     fn an_interrupted_agent_stays_closed_until_it_starts_again_and_one_never_seen_is_listed() {
         let online = Body::NodeOnline(NodeOnline {
             missing_projects: Vec::new(),
+            root_step_build: String::new(),
+            root_step_command: String::new(),
             release_target: String::new(),
             update_channel: String::new(),
             update_auto: String::new(),
@@ -4320,6 +4328,8 @@ mod tests {
     fn node_online(node: &str) -> Body {
         Body::NodeOnline(NodeOnline {
             missing_projects: Vec::new(),
+            root_step_build: String::new(),
+            root_step_command: String::new(),
             release_target: String::new(),
             update_channel: String::new(),
             update_auto: String::new(),
@@ -4474,6 +4484,8 @@ mod tests {
             1,
             Body::NodeOnline(NodeOnline {
                 missing_projects: Vec::new(),
+                root_step_build: String::new(),
+                root_step_command: String::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -4516,6 +4528,8 @@ mod tests {
         let online = || {
             Body::NodeOnline(NodeOnline {
                 missing_projects: Vec::new(),
+                root_step_build: String::new(),
+                root_step_command: String::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -4558,6 +4572,8 @@ mod tests {
         let online = || {
             Body::NodeOnline(NodeOnline {
                 missing_projects: Vec::new(),
+                root_step_build: String::new(),
+                root_step_command: String::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -4916,6 +4932,8 @@ mod tests {
     fn a_kept_agent_taken_up_after_its_node_restarts_keeps_its_counters() {
         let online = Body::NodeOnline(NodeOnline {
             missing_projects: Vec::new(),
+            root_step_build: String::new(),
+            root_step_command: String::new(),
             release_target: String::new(),
             update_channel: String::new(),
             update_auto: String::new(),

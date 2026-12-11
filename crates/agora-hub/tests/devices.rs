@@ -409,6 +409,8 @@ async fn a_client_registers_lists_and_asks_and_the_hub_carries_endorsements_only
     for (seq, body) in [
         Body::NodeOnline(v1::NodeOnline {
             missing_projects: Vec::new(),
+            root_step_build: String::new(),
+            root_step_command: String::new(),
             release_target: String::new(),
             update_channel: String::new(),
             update_auto: String::new(),

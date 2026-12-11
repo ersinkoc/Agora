@@ -187,6 +187,13 @@ message NodeOnline {
   // receives it; the hub clears it for every other window, an owner's device limited to some projects too. Empty from an older node:
   // none missing.
   repeated string missing_projects = 12;
+  // ADR-0151 Amendment A: on a machine whose login services run the root-owned copy of the program (the root step), the version
+  // `agora update` installed for the person and the one command an administrator runs so the services run it too, from the note that
+  // update left (`<home>/update/root-step.json`). Set only while this node does not run that version; at most 4 KiB, with no control
+  // character. The command names the machine's folders: only the owner's full window receives them; the hub clears both for every
+  // other window, an owner's device limited to some projects too. Empty: no step left, or an older node.
+  string root_step_build = 13;
+  string root_step_command = 14;
 }
 
 message RetainedAgentRun {

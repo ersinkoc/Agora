@@ -92,6 +92,10 @@ message NodeSnapshot {
   // t-6183 (M7.3): when the machine's newest unrevoked certificate ends, from the hub's own device rows (never the node's word); 0: not
   // known. A window shows "Needs to join again" for an offline machine whose certificate has ended.
   uint64 cert_ends_at_ms = 31;
+  // ADR-0151 Amendment A: `NodeOnline.root_step_build` and `root_step_command` of this node's latest start; the owner's full snapshot
+  // only, never set for anyone else. Empty: no step left, or not known (an older node or hub).
+  string root_step_build = 32;
+  string root_step_command = 33;
 }
 
 message CheckoutSnapshot {

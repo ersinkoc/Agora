@@ -1,0 +1,8 @@
+{
+  "nodeId": "build-box",
+  "hostname": "build-box",
+  "online": true,
+  "build": "0.3.65",
+  "rootStepBuild": "0.3.66",
+  "rootStepCommand": "sudo install -o root -g root -m 0755 /home/fixture/.local/bin/agora /usr/libexec/agora-step/agora"
+}
