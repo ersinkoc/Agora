@@ -453,10 +453,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   A merge rule (the union of members at a version past both, refused on two leaders) was not taken: the maintainer chose to keep
   refusing (option (a), 2026-12-06). The owner clears that machine's roles (a joined team with no members joins such a board as no team), lets the board
   join, and sets them again on the shared board.
-- **The window's shell clips about 1,400 px more than it shows at 1440 px** (t-5499, 2026-12-09). On the Board at 1440 × 900 with the right
-  sidebar open, `div.shell` (overflow hidden) holds content 1368–1472 px taller than its box; nothing scrolls and nothing on screen is cut
-  in the shots, so the part is out of view. Not seen at 1024 (the sidebar folded). Find which part it is (`scripts/e2e-board-scroll.mjs`
-  logs it as "clipped (no scroll)") and whether it should be there at all.
 - **WebKit's first frame is black for under 100 ms** (UI round 9, "not counted", 2026-12-09). In both themes, headless WebKit paints its
   first load frame black before the theme's surface; Chromium paints the surface at once. Likely a headless artefact. Look once in the
   desktop app (WKWebView, WebKitGTK); if it is real, give `apps/web/index.html` a `color-scheme` meta and an inline background per
