@@ -1459,6 +1459,13 @@ The floor's Labels choice "All" (t-3116) draws every desk's label, at most `DESK
 pass as "Busiest 4". `perf-office.mjs` with `AGORA_PERF_FLOOR=1` on blackview (whole window, 1136×863), base "Busiest 4" vs head "All":
 6 agents p95 1.60 / 1.60 ms, max 2.10 / 2.20 ms; 40 agents p95 1.80 / 1.80 ms, max 1.90 / 1.90 ms; no callback over 8 ms.
 
+The scene's budget is its limits, not the fleet's size (`directory.ts`): at most `CAMPUS_LIMIT` (12) machines on the campus,
+`FLOOR_LIMIT` (4) projects in a building and `DESK_LIMIT` (9) desks on a floor (`CAMPUS_DESKS`, 3, on a campus floor). Past a limit the
+same lists choose for the scene and its tags (t-6313 O1): an agent who needs you, its floor and its machine, the one chosen and a
+route's ends are always drawn; an offline machine takes a lot only after every online one; everything else keeps its name order, so a
+place shown keeps its slot. 10 and 100 agents on a floor draw the same 50–52 calls; each campus machine adds about 23 calls and 50k
+triangles ([the review](../reviews/2026-12-11-office-review.md#6-performance)).
+
 A narrow stage (under 28rem, t-3145) gives the scene insets for its title bar and controls: the campus fit keeps them free, and the label
 pass holds tags between them and moves one that lands on another beside or under it (a few steps at most). A wide stage has no insets;
 its only new work is the "+N" tag's free-place check against the tags already placed. `AGORA_PERF_NARROW=1 AGORA_PERF_VIEW=360x780`

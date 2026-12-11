@@ -5,7 +5,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSelection } from './model';
 import { onBreak, taskColumns } from './model';
-import { includePlaces } from './directory';
+import { CAMPUS_DESKS, CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, includePlaces, shownBuildings, shownDesks, shownFloors } from './directory';
 import { buildingCore, courtyard, houseStyle, officeGarden, plaza, postalStation, repositoryBuilding } from './campus';
 import { campusGrid, fitCampus, perimeterGardens, pavilionFront, PARK_D, PARK_W, POST_SETBACK } from './campusPlan';
 import { WalkControls, type WalkInput } from './walk';
@@ -26,15 +26,13 @@ import { WORK_LEAN, type AvatarPose } from './avatarMotion';
 import { ContactShadows, contactSurfaces, type ContactSurfaces } from './contactShadows';
 import oakUrl from './assets/oak.webp';
 
-export const CAMPUS_LIMIT = 12;
-export const FLOOR_LIMIT = 4;
+export { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT };
 // t-4340: two tags of the floor never come closer than LABEL_GAP (px): stacked 2 px apart, an offline tag (it has no border) read as
 // lying under the one above it. t-5495: meets and the campus's own placement live in labelPlace.ts.
 // t-3145: room kept above the campus for a building's tag stack, in CSS px.
 const CAMPUS_TAG_ROOM = 96;
 // On a narrow stage the farthest building's tags are pushed up over the nearer ones' (placeLabels): one more row of room.
 const CAMPUS_TAG_ROW = 56;
-export const DESK_LIMIT = 9;
 const MAX_FLIGHTS = 12;
 const FLIGHT_MS = 2200;
 const BOARD_DWELL = 1.8;
@@ -299,20 +297,16 @@ export class OfficeScene {
     this.selection = selection;
     const routeChanged = route?.key !== this.route?.key;
     this.route = route;
-    const isEndpoint = (agent: OfficeAgent) => !!route && (agent.id === route.from || agent.id === route.to);
+    // t-6313 O1: past a limit, what needs you is drawn (and so are the one chosen and a route's ends), and an offline machine never
+    // takes an online one's lot; the tags (Office.tsx) read the same lists.
+    const focus = { selection, route };
     const active = buildings.find((building) => building.id === selection?.machine);
-    const visible = active ? [active] : includePlaces(buildings, CAMPUS_LIMIT,
-      (building) => building.id === route?.fromMachine || building.id === route?.toMachine);
-    const floorsOf = (building: OfficeBuilding) => {
-      const floor = building.floors.find((item) => item.id === selection?.floor);
-      return floor ? [floor] : includePlaces(building.floors, FLOOR_LIMIT, (item) => item.agents.some(isEndpoint));
-    };
-    const desksOf = (floor: OfficeFloor) => {
-      return includePlaces(floor.agents, active ? DESK_LIMIT : 3, (agent) => agent.id === selection?.agent || isEndpoint(agent));
-    };
+    const visible = active ? [active] : shownBuildings(buildings, focus);
+    const floorsOf = (building: OfficeBuilding) => shownFloors(building, focus);
+    const desksOf = (building: OfficeBuilding, floor: OfficeFloor) => shownDesks(building, floor, active ? DESK_LIMIT : CAMPUS_DESKS, focus);
     const geometryKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((building) => {
       const floors = floorsOf(building);
-      const desks = floors.map(desksOf);
+      const desks = floors.map((floor) => desksOf(building, floor));
       return [building.id, building.online, gardenSeatIds(building, desks.flat()), floors.map((floor, index) => [floor.id, floor.hasBoard,
         // A state change repaints the desk and the mark in place.
         desks[index]!.map((a) => [a.id, a.kind, selection?.floor ? a.terminal : undefined, a.assigned, a.parentId]),
@@ -373,7 +367,7 @@ export class OfficeScene {
   }
 
   private rebuild(
-    buildings: readonly OfficeBuilding[], floorsOf: (building: OfficeBuilding) => OfficeFloor[], desksOf: (floor: OfficeFloor) => OfficeAgent[],
+    buildings: readonly OfficeBuilding[], floorsOf: (building: OfficeBuilding) => OfficeFloor[], desksOf: (building: OfficeBuilding, floor: OfficeFloor) => OfficeAgent[],
   ) {
     const p = this.palette;
     const active = !!this.selection;
@@ -422,7 +416,7 @@ export class OfficeScene {
     const plans = buildings.map((building) => {
       const floors = floorsOf(building);
       const levels = floors.length ? floors : [undefined];
-      const deskGroups = levels.map((floor) => floor ? desksOf(floor) : []);
+      const deskGroups = levels.map((floor) => floor ? desksOf(building, floor) : []);
       const seats = gardenSeatIds(building, deskGroups.flat());
       return { building, levels, deskGroups, seats, landscape: gardenLayout(seats.length) };
     });

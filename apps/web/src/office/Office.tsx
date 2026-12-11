@@ -23,7 +23,7 @@ import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
 import { askWaited, firstAskedAt, inAttentionOrder, needsWaited, withChanges, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
-import { officePlaces } from './directory';
+import { officePlaces, shownBuildings, shownDesks, shownFloors } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
 import { WalkHud } from './WalkHud';
@@ -296,7 +296,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   useEffect(() => { if (pane === 'traffic') setTrafficSeen(new Set(trafficItems)); }, [pane, trafficItems]);
   const trafficNew = pane === 'traffic' ? 0 : unseenCount(trafficItems, trafficSeen);
   // Desk labels: needs you first, then working, then the rest; the Labels control and the cap keep a full floor readable.
-  const labelAgents = floor ? floor.agents.slice(0, DESK_LIMIT).filter((entry) => !recalling.some((cue) => cue.id === entry.id)) : [];
+  const labelAgents = building && floor ? shownDesks(building, floor, DESK_LIMIT, { selection }).filter((entry) => !recalling.some((cue) => cue.id === entry.id)) : [];
   const labelLimit = narrowStage ? NARROW_LABEL_LIMIT : LABEL_LIMIT;
   const labelPlan = floor && !agent ? officeLabels(labelAgents, labelMode, labelLimit) : undefined;
   const currentFloorKey = building && floor ? officeKey(building.id, floor.id) : undefined;
@@ -413,7 +413,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   };
   const followInvestigation = (id: string, node?: string) => {
     if (!project || project.id !== id) return;
-    const destinations = project.buildings.slice(0, CAMPUS_LIMIT).filter((entry) => entry.floors[0]?.hasBoard);
+    const destinations = shownBuildings(project.buildings).filter((entry) => entry.floors[0]?.hasBoard);
     const destination = destinations.find((entry) => entry.id === node && entry.online)
       ?? destinations.find((entry) => entry.online) ?? destinations[0];
     const floor = destination?.floors[0];
@@ -554,7 +554,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                     <Icon name="branch" />GitHub
                   </button>
                 </>}
-                {sceneBuildings.slice(0, CAMPUS_LIMIT).map((entry) => {
+                {shownBuildings(sceneBuildings).map((entry) => {
                   if (entry.id === investigationTarget?.machine) return null;
                   const counts = buildingCounts(entry);
                   const chips = projectChips(buildingProjects(entry));
@@ -589,7 +589,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   </Fragment>;
                 })}
               </>}
-              {!unavailable && !walking && !route && building && !floor && building.floors.slice(0, FLOOR_LIMIT).map((entry) => {
+              {!unavailable && !walking && !route && building && !floor && shownFloors(building).map((entry) => {
                 const counts = stateCounts(entry.agents);
                 const seen = lastSeen(building);
                 return <Fragment key={entry.id}>
