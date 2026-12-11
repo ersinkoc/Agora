@@ -974,6 +974,61 @@ pub(crate) fn is_forged(ev: &Event) -> bool {
 }
 
 impl View {
+    /// ADR-0157 Amendment B: drops `node`'s checkouts and workspaces at exactly `path`, with the checkouts' worktrees and the workspaces'
+    /// held notices. Agents, boards, projects and leases stay.
+    fn forget_folder(&mut self, node: &str, path: &str) {
+        let checkouts: BTreeSet<String> = self
+            .checkouts
+            .iter()
+            .filter(|(_, (n, _, p))| n == node && p == path)
+            .map(|(id, _)| id.clone())
+            .collect();
+        self.checkouts.retain(|id, _| !checkouts.contains(id));
+        self.worktrees
+            .retain(|_, w| !checkouts.contains(&w.checkout_id));
+        let workspaces: BTreeSet<String> = self
+            .workspaces
+            .iter()
+            .filter(|(_, w)| w.node_id == node && w.path == path)
+            .map(|(id, _)| id.clone())
+            .collect();
+        self.workspaces.retain(|id, _| !workspaces.contains(id));
+        self.workspace_held.retain(|id, _| !workspaces.contains(id));
+        // No agent keeps pointing at a workspace that is gone (the hub refuses the forget while one runs there).
+        self.agent_workspaces.retain(|_, w| !workspaces.contains(w));
+    }
+
+    /// ADR-0157 Amendment B: whether a running agent works in the known folder `path` of `node` (a workspace there, or a worktree of a
+    /// checkout there): such a folder evidently exists, and is not forgotten.
+    pub(crate) fn folder_in_use(&self, node: &str, path: &str) -> bool {
+        self.agents.iter().any(|(key, a)| {
+            a.running
+                && !a.forgotten
+                && a.node_id == node
+                && (self
+                    .agent_workspaces
+                    .get(key)
+                    .and_then(|w| self.workspaces.get(w))
+                    .is_some_and(|w| w.node_id == node && w.path == path)
+                    || self
+                        .worktrees
+                        .get(&a.worktree_id)
+                        .and_then(|w| self.checkouts.get(&w.checkout_id))
+                        .is_some_and(|(n, _, p)| n == node && p == path))
+        })
+    }
+
+    /// ADR-0157 Amendment B: whether the view lists `path` as a known folder of `node` (a checkout or a workspace there).
+    pub(crate) fn knows_folder(&self, node: &str, path: &str) -> bool {
+        self.checkouts
+            .values()
+            .any(|(n, _, p)| n == node && p == path)
+            || self
+                .workspaces
+                .values()
+                .any(|w| w.node_id == node && w.path == path)
+    }
+
     /// ADR-0174: takes the hub's `TeamStatementRefused` at `at_ms`: a refusal replaces the machine's last one for the project (its
     /// `since_ms` is kept when the versions are the same, a restated refusal), a cleared one removes it.
     fn refusal(&mut self, e: &agora_protocol::v1::TeamStatementRefused, at_ms: u64) {
@@ -2397,7 +2452,9 @@ impl View {
             Body::TaskCheckpointChanged(_) => {}
             // t-3741 (schema step): nothing is kept from a person's Team chat message in the view until the hub step.
             Body::PersonMessagePosted(_) => {}
-            // ADR-0157 Amendment B (schema step): the hub writes none yet; the view drops the folder in the hub step.
+            // ADR-0157 Amendment B: the owner forgot a machine's folder: its checkouts at exactly that path (their worktrees with them)
+            // and its workspaces there go, until the machine announces the folder again. Only the hub's word counts.
+            Body::KnownFolderForgotten(e) if producer == RESERVED_HUB_ID => self.forget_folder(&e.node_id, &e.path),
             Body::KnownFolderForgotten(_) => {}
             Body::TaskFieldsChanged(e) if producer == RESERVED_HUB_ID => {
                 let key = format!("{}/{}", e.project_id, e.task_id);

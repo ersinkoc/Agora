@@ -2741,6 +2741,197 @@ mod hub_tests {
         );
     }
 
+    /// ADR-0157 Amendment B: the owner forgets a known folder of an offline machine. The hub records the hub-only
+    /// `KnownFolderForgotten`, its view and snapshot leave out that machine's checkouts (with their worktrees) and workspaces at
+    /// exactly that path, and keep the same path on another machine and the machine's other folders; a path it does not list for that
+    /// machine is refused with nothing recorded; the folder announced again is listed again.
+    #[test]
+    fn the_owner_forgets_a_known_folder_until_its_machine_announces_it_again() {
+        use agora_protocol::v1::{CheckoutDiscovered, WorkspaceRegistered, WorktreeCreated};
+        use agora_protocol::ErrorCode;
+        let (hub, sup) = (hub(), support());
+        let mut s1 = open_session(&hub, &sup, "n1");
+        let mut s2 = open_session(&hub, &sup, "n2");
+        let ev = |node: &str, seq: u64, body: Body| {
+            Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: seq,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        let checkout = |node: &str, id: &str, path: &str| {
+            Body::CheckoutDiscovered(CheckoutDiscovered {
+                checkout_id: id.into(),
+                node_id: node.into(),
+                project_id: "p".into(),
+                path: path.into(),
+            })
+        };
+        hub.ingest(&mut s1, &online("n1", 1)).unwrap();
+        hub.ingest(&mut s1, &ev("n1", 2, checkout("n1", "c-old", "/code/old")))
+            .unwrap();
+        hub.ingest(
+            &mut s1,
+            &ev("n1", 3, checkout("n1", "c-keep", "/code/keep")),
+        )
+        .unwrap();
+        hub.ingest(
+            &mut s1,
+            &ev(
+                "n1",
+                4,
+                Body::WorktreeCreated(WorktreeCreated {
+                    worktree_id: "w-old".into(),
+                    checkout_id: "c-old".into(),
+                    path: "/code/old-wt".into(),
+                    branch: "b".into(),
+                }),
+            ),
+        )
+        .unwrap();
+        hub.ingest(
+            &mut s1,
+            &ev(
+                "n1",
+                5,
+                Body::WorkspaceRegistered(WorkspaceRegistered {
+                    workspace_id: "ws-old".into(),
+                    node_id: "n1".into(),
+                    project_id: "p".into(),
+                    path: "/code/old".into(),
+                    ..Default::default()
+                }),
+            ),
+        )
+        .unwrap();
+        hub.ingest(&mut s2, &online("n2", 1)).unwrap();
+        hub.ingest(&mut s2, &ev("n2", 2, checkout("n2", "c-old", "/code/old")))
+            .unwrap();
+
+        // Not a folder of that machine: refused, nothing recorded.
+        let before = hub.view().1;
+        for (node, path) in [
+            ("n1", "/code/gone"),
+            ("n9", "/code/old"),
+            ("n1", "/code/old/"),
+        ] {
+            let e = hub.forget_known_folder(node, path, 10).unwrap_err();
+            assert_eq!(
+                (e.code, e.params.get("field")),
+                (
+                    ErrorCode::ProtocolInvalidMessage,
+                    Some(&agora_protocol::ParamValue::Str("path".into()))
+                ),
+                "{node} {path}"
+            );
+        }
+        assert_eq!(hub.view().1, before);
+
+        let sub = hub.subscribe(Some(hub.view().1)).unwrap();
+        hub.forget_known_folder("n1", "/code/old", 11).unwrap();
+        let heard = sub.live.try_recv().unwrap();
+        assert_eq!(heard.event.producer_id, crate::ca::RESERVED_HUB_ID);
+        assert!(matches!(
+            heard.event.body,
+            Some(Body::KnownFolderForgotten(ref f)) if f.node_id == "n1" && f.path == "/code/old"
+        ));
+        let (view, _) = hub.view();
+        assert!(!view.checkouts.contains_key("n1/c-old"));
+        assert!(
+            !view.worktrees.contains_key("n1/w-old"),
+            "its worktree goes with it"
+        );
+        assert!(!view.workspaces.contains_key("n1/ws-old"));
+        assert!(
+            view.checkouts.contains_key("n1/c-keep"),
+            "the machine's other folder stays"
+        );
+        assert!(
+            view.checkouts.contains_key("n2/c-old"),
+            "the same path on another machine stays"
+        );
+        let shown = crate::server::snapshot_of(&view, 0);
+        let paths: Vec<_> = shown
+            .checkouts
+            .iter()
+            .map(|c| (c.node_id.as_str(), c.path.as_str()))
+            .collect();
+        assert!(!paths.contains(&("n1", "/code/old")), "{paths:?}");
+        assert!(paths.contains(&("n2", "/code/old")) && paths.contains(&("n1", "/code/keep")));
+        assert_eq!(
+            hub.forget_known_folder("n1", "/code/old", 12)
+                .unwrap_err()
+                .code,
+            ErrorCode::ProtocolInvalidMessage,
+            "forgotten already"
+        );
+
+        // The folder came back: the machine announces it again, and it is listed again.
+        hub.ingest(&mut s1, &ev("n1", 6, checkout("n1", "c-old", "/code/old")))
+            .unwrap();
+        assert!(hub.view().0.checkouts.contains_key("n1/c-old"));
+    }
+
+    /// ADR-0157 Amendment B (agent-224's review): a folder a running agent works in exists, so it is not forgotten
+    /// (`reason=in_use`, nothing recorded); once the agent stops it is, and no agent keeps pointing at the workspace that went.
+    #[test]
+    fn a_folder_a_running_agent_works_in_is_not_forgotten_until_it_stops() {
+        use agora_protocol::v1::{AgentExited, AgentWorkspaceBound, WorkspaceRegistered};
+        use agora_protocol::{ErrorCode, ParamValue};
+        let (hub, sup) = (hub(), support());
+        let mut s = open_session(&hub, &sup, "n1");
+        let ev = |seq: u64, body: Body| {
+            Event {
+                producer_id: "n1".into(),
+                seq,
+                at_ms: seq,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        hub.ingest(&mut s, &online("n1", 1)).unwrap();
+        let workspace = Body::WorkspaceRegistered(WorkspaceRegistered {
+            workspace_id: "ws".into(),
+            node_id: "n1".into(),
+            project_id: "p".into(),
+            path: "/code/old".into(),
+            ..Default::default()
+        });
+        hub.ingest(&mut s, &ev(2, workspace)).unwrap();
+        hub.ingest(&mut s, &agent("n1", 3, "a")).unwrap();
+        let bound = Body::AgentWorkspaceBound(AgentWorkspaceBound {
+            agent_id: "a".into(),
+            workspace_id: "ws".into(),
+        });
+        hub.ingest(&mut s, &ev(4, bound)).unwrap();
+
+        let before = hub.view().1;
+        let e = hub.forget_known_folder("n1", "/code/old", 5).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ProtocolInvalidMessage);
+        assert_eq!(e.params.get("field"), Some(&ParamValue::Str("path".into())));
+        assert_eq!(
+            e.params.get("reason"),
+            Some(&ParamValue::Str("in_use".into()))
+        );
+        assert_eq!(hub.view().1, before, "nothing recorded");
+
+        let exited = Body::AgentExited(AgentExited {
+            agent_id: "a".into(),
+            exit_code: 0,
+        });
+        hub.ingest(&mut s, &ev(5, exited)).unwrap();
+        hub.forget_known_folder("n1", "/code/old", 6).unwrap();
+        let (view, _) = hub.view();
+        assert!(!view.workspaces.contains_key("n1/ws"));
+        assert!(
+            !view.agent_workspaces.contains_key("n1/a"),
+            "{:?}",
+            view.agent_workspaces
+        );
+    }
+
     #[test]
     fn an_offline_machine_can_be_forgotten_and_comes_back_when_it_connects() {
         use agora_protocol::{v1::AgentExited, ErrorCode};

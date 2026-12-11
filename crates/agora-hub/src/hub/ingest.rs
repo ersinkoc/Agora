@@ -462,6 +462,42 @@ impl Hub {
         .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "node.rename"))
     }
 
+    /// ADR-0157 Amendment B: the owner forgets the known folder `path` of `node`: the hub records `KnownFolderForgotten`, and its view
+    /// and snapshots leave out that machine's checkouts and workspaces there until the machine announces the folder again. A folder the
+    /// hub does not list for that machine is `protocol.invalid_message` with `field=path`, and one a running agent works in adds
+    /// `reason=in_use`. The machine may be offline.
+    pub fn forget_known_folder(
+        &self,
+        node: &str,
+        path: &str,
+        now_ms: u64,
+    ) -> Result<(), agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let mut g = self.lock();
+        self.write_unrecorded(&mut g).map_err(|_| {
+            Error::new(ErrorCode::Internal).with("incident_id", "known_folder.forget")
+        })?;
+        if !g.view.knows_folder(node, path) {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "path"));
+        }
+        // An agent runs there: the folder exists, and its agent keeps its workspace.
+        if g.view.folder_in_use(node, path) {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage)
+                .with("field", "path")
+                .with("reason", "in_use"));
+        }
+        self.emit(
+            &mut g,
+            Body::KnownFolderForgotten(agora_protocol::v1::KnownFolderForgotten {
+                node_id: node.to_string(),
+                path: path.to_string(),
+            }),
+            now_ms,
+        )
+        .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "known_folder.forget"))?;
+        Ok(())
+    }
+
     /// A node's connection ended without it saying goodbye: record that it is offline.
     pub fn node_disconnected(&self, node: &str, now_ms: u64) -> Result<(), StoreError> {
         let mut g = self.lock();

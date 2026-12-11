@@ -517,6 +517,18 @@ where
                 refuse(e)
             }
         }),
+        crate::dispatch::Route::ForgetKnownFolder { node_id, path } => {
+            Some(match hub.forget_known_folder(&node_id, &path, now_ms()) {
+                Ok(()) => {
+                    audit(hub, who, "known_folder.forget", &node_id, "ok");
+                    ok_empty(client_request_id.clone())
+                }
+                Err(e) => {
+                    audit(hub, who, "known_folder.forget", &node_id, e.code.as_str());
+                    refuse(e)
+                }
+            })
+        }
         crate::dispatch::Route::AcknowledgeTaskHandoff { delivery_id } => {
             let result = hub.acknowledge_task_handoff(&delivery_id, now_ms());
             let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |()| "ok");

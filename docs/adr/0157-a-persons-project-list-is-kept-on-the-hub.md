@@ -187,3 +187,14 @@ never touches a folder, and a project can keep other folders that still exist.
 - **Forget the folder when its machine reports it missing.** The window learns it only by looking (t-6195), and a folder on a
   removable or network disk is missing for a while and then back. Forgetting is the owner's call.
 - **Change `CheckoutDiscovered` to carry a "gone" flag.** That changes the meaning of a published message, which is not allowed.
+
+### Build (Amendment B)
+
+- Schema step (t-6195): `KnownFolderForget` (`CommandRequest` 223), `KnownFolderForgotten` (`Event` 136), fixtures in
+  `schema/fixtures/known-folder-forget/` (`tests/known_folder_forget.rs`); the hub refuses a node's `KnownFolderForgotten`
+  (`session.rs` `a_node_cannot_say_a_folder_was_forgotten`) and a scoped window never gets it.
+- Hub step: `Hub::forget_known_folder` (owner only, routed as `Route::ForgetKnownFolder`), `View::forget_folder` drops the machine's
+  checkouts (with their worktrees) and workspaces at exactly that path, and the agents' bindings to those workspaces; a later
+  announcement lists the folder again. A folder a running agent works in is refused (`protocol.invalid_message`, `field=path`,
+  `reason=in_use`): it evidently exists. Tests: `hub/tests.rs` `the_owner_forgets_a_known_folder_until_its_machine_announces_it_again`
+  and `a_folder_a_running_agent_works_in_is_not_forgotten_until_it_stops`.

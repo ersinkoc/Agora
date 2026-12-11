@@ -43,6 +43,11 @@ pub enum Route {
         node_id: String,
         display_name: String,
     },
+    /// ADR-0157 Amendment B: the owner forgets a known folder of a machine; answered by the hub.
+    ForgetKnownFolder {
+        node_id: String,
+        path: String,
+    },
     /// ADR-0073: `node.forget` from anyone but the owner. `auth.forbidden`, audited against the named machine.
     ForgetNodeForbidden {
         node_id: String,
@@ -273,11 +278,15 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             node_id: f.node_id.clone(),
             refuse_return: f.refuse_return,
         },
-        // ADR-0157 Amendment B (t-6195, schema step): the hub's own record of a machine's folder; the command names the machine, not a
-        // target, and is never forwarded. Refused for everyone until the hub step forgets folders.
+        // ADR-0157 Amendment B (t-6195): the hub's own record of a machine's folder, the owner's to change; the command names the
+        // machine, not a target, and is never forwarded.
         Some(C::KnownFolderForget(_)) if names_a_node => Route::TargetNotAllowed,
-        Some(C::KnownFolderForget(_)) => Route::Forbidden {
+        Some(C::KnownFolderForget(_)) if who.role != Role::Owner => Route::Forbidden {
             action: command_name(req),
+        },
+        Some(C::KnownFolderForget(f)) => Route::ForgetKnownFolder {
+            node_id: f.node_id.clone(),
+            path: f.path.clone(),
         },
         // ADR-0073 Amendment A (t-6196): naming a machine is the hub's own, the unscoped owner's (checked above).
         Some(C::NodeRename(_)) if names_a_node => Route::TargetNotAllowed,
@@ -2186,6 +2195,49 @@ mod tests {
             route(&member, None, &req("n1", forget_node(false))),
             Route::TargetNotAllowed
         );
+    }
+
+    /// ADR-0157 Amendment B: forgetting a known folder is the hub's answer to the owner only. A member, scoped or not, and a viewer
+    /// are refused; any sender that names a target is told about the target first.
+    #[test]
+    fn only_the_owner_forgets_a_known_folder_and_it_never_goes_to_a_node() {
+        let forget = C::KnownFolderForget(v1::KnownFolderForget {
+            node_id: "n1".into(),
+            path: "/code/old".into(),
+        });
+        assert_eq!(
+            route(&who(Role::Owner), None, &req("", forget.clone())),
+            Route::ForgetKnownFolder {
+                node_id: "n1".into(),
+                path: "/code/old".into()
+            }
+        );
+        let member = Access {
+            projects: Some(["n1/mine".to_string()].into()),
+            ..who(Role::Member)
+        };
+        let scope = Scope::from_view(
+            member.projects.clone().unwrap(),
+            &crate::projection::View::default(),
+        );
+        let refused = Route::Forbidden {
+            action: "KnownFolderForget".into(),
+        };
+        assert_eq!(
+            route(&member, Some(&scope), &req("", forget.clone())),
+            refused
+        );
+        assert_eq!(route(&member, None, &req("", forget.clone())), refused);
+        assert_eq!(
+            route(&who(Role::Viewer), None, &req("", forget.clone())),
+            refused
+        );
+        for access in [who(Role::Owner), member] {
+            assert_eq!(
+                route(&access, None, &req("n1", forget.clone())),
+                Route::TargetNotAllowed
+            );
+        }
     }
 
     /// ADR-0113 decision 6: every signed-in person may read the theme catalog (whether it is on is the hub's answer, not a refusal), and
