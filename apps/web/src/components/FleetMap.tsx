@@ -106,15 +106,19 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
   const seen = useRef<Set<string> | undefined>(undefined);
   const seenTasks = useRef<Set<string> | undefined>(undefined);
   // The pane's size in pixels: the picture is fitted to it, and text and marks keep the same size on screen whatever it is.
-  const box = useRef<HTMLDivElement>(null);
+  // The map's box is unmounted while the Team tab shows and a new one mounts on the way back, so the size is watched on whichever
+  // box is in the page (a callback ref), and a box that left the page (its size read as 0) never shrinks the picture.
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ w: 600, h: 600 });
   useEffect(() => {
-    const el = box.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(([e]) => { if (e) setSize({ w: Math.max(120, e.contentRect.width), h: Math.max(120, e.contentRect.height) }); });
-    ro.observe(el);
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([e]) => {
+      if (!e || !box.isConnected || e.contentRect.width === 0 || e.contentRect.height === 0) return;
+      setSize({ w: Math.max(120, e.contentRect.width), h: Math.max(120, e.contentRect.height) });
+    });
+    ro.observe(box);
     return () => ro.disconnect();
-  }, []);
+  }, [box]);
 
   // New messages since the map opened become flights (the ones already there when it opened do not move).
   useEffect(() => {
@@ -309,7 +313,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
       </div>}
       {shown === 'team' ? <TeamMap fleet={fleet} machines={machines} boards={visibleBoards} onOpen={onOpen} lead={tabs}
         onBoard={(b, trigger) => setTeamBoard({ board: b, trigger })} /> : <>
-      <div className={`fleet-map${empty ? ' fleet-map--empty' : ''}`} ref={box}>
+      <div className={`fleet-map${empty ? ' fleet-map--empty' : ''}`} ref={setBox}>
         {empty ? <p className="muted m-0">{t('machines-empty')}</p> :
           <svg aria-label={grouping === 'machines' ? namesCount : t('map-panel')} viewBox={`0 0 ${size.w} ${size.h}`} role="group">
             {scene}

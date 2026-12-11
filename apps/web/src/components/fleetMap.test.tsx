@@ -102,6 +102,33 @@ describe('the fleet map', () => {
     expect(host.querySelector('.fleet-map__agent--flash')?.getAttribute('aria-label')).toContain('win · w1');
   });
 
+  it('keeps the picture its size after a visit to the Team tab and back', () => {
+    // A stub ResizeObserver: a box in the page reports 800×500, and one that left the page reports 0×0, as browsers do.
+    const observers: { cb: ResizeObserverCallback; els: Element[] }[] = [];
+    vi.stubGlobal('ResizeObserver', class {
+      els: Element[] = [];
+      constructor(private cb: ResizeObserverCallback) { observers.push(this as unknown as { cb: ResizeObserverCallback; els: Element[] }); }
+      observe(el: Element) { this.els.push(el); }
+      disconnect() { this.els = []; }
+    });
+    const report = () => act(() => {
+      for (const o of observers) for (const el of o.els) {
+        const [width, height] = el.isConnected ? [800, 500] : [0, 0];
+        o.cb([{ target: el, contentRect: { width, height } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      }
+    });
+    const boards = [{ projectId: 'Docs', project: 'Docs', folders: [], leases: [], tasks: [] }];
+    act(() => root.render(<FleetMap machines={machines} fleet={fleet} messages={[]} boards={boards} onOpen={() => {}} />));
+    report();
+    expect(host.querySelector('.fleet-map svg')?.getAttribute('viewBox')).toBe('0 0 800 500');
+    const tab = (label: string) => [...host.querySelectorAll('[role=radio]')].find((r) => r.textContent === label) as HTMLElement;
+    act(() => { tab('Team').click(); });
+    report();
+    act(() => { tab('Fleet').click(); });
+    report();
+    expect(host.querySelector('.fleet-map svg')?.getAttribute('viewBox')).toBe('0 0 800 500');
+  });
+
   it('says so when there is no machine yet', () => {
     act(() => root.render(<FleetMap machines={[]} fleet={[]} messages={[]} onOpen={() => {}} />));
     expect(host.textContent).toContain('No machines connected yet.');
