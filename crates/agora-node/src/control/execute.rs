@@ -2270,7 +2270,7 @@ pub(super) fn launch_in_folder(
         sup.reuse_id_for_next_start(id.clone());
     }
     sup.account_for_next_start(account);
-    let started = sup.start_selected_with_options(
+    let prepared = sup.prepare_selected(
         &req,
         project,
         Path::new(&info.git_root),
@@ -2289,20 +2289,43 @@ pub(super) fn launch_in_folder(
         Instant::now(),
         Some(folder),
     );
+    // Taken by the start's first step, under this lock: none of them reaches another start.
     sup.forget_reused_id();
     sup.forget_next_account();
     sup.forget_next_session();
-    let id = started.map_err(|e| {
-        // t-606: an ACP agent nobody signed in: the caller may keep this start for its sign-in.
-        if let SupervisorError::SignInRequired { agent, methods, .. } = &e {
+    // t-606: an ACP agent nobody signed in: the caller may keep this start for its sign-in.
+    let mut note_sign_in = |e: &SupervisorError| {
+        if let SupervisorError::SignInRequired { agent, methods, .. } = e {
             *needs = Some(NeedsSignIn {
                 agent: agent.clone(),
                 project_id: info.project_id.clone(),
                 methods: methods.clone(),
             });
         }
-        sup_err(e)
-    })?;
+    };
+    let id = match prepared {
+        Ok(crate::supervisor::DirectoryStep::Started(id)) => id,
+        // t-6088 B1b: an adapter agent's adapter and its handshake (seconds for a real agent) are started without the lock, then
+        // put back under it; what a refusal leaves (the adapter, a separate worktree) is ended once the lock is let go.
+        Ok(crate::supervisor::DirectoryStep::Launch(mut launch)) => {
+            drop(sup);
+            let spawned = launch.spawn();
+            sup = ctx.sup();
+            match sup.put_back(launch, spawned, Instant::now()) {
+                Ok(id) => id,
+                Err(failed) => {
+                    drop(sup);
+                    let e = failed.undo();
+                    note_sign_in(&e);
+                    return Err(sup_err(e));
+                }
+            }
+        }
+        Err(e) => {
+            note_sign_in(&e);
+            return Err(sup_err(e));
+        }
+    };
     let view = sup
         .list()
         .into_iter()

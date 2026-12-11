@@ -441,3 +441,109 @@ fn a_crashed_adapter_is_restarted_by_the_nodes_loop_without_holding_the_lock() {
     assert!(!agora_platform::process_exists(second));
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// t-6088 B1b: an adapter agent launched in a folder (AgentLaunch) runs its adapter's handshake (2 s here) with the supervisor's lock
+/// let go: the lock is taken at once meanwhile, the agent is in no list until it is put in its place, and then it runs.
+#[test]
+fn an_adapter_launched_in_a_folder_holds_no_lock_through_its_handshake() {
+    if !supported() {
+        return;
+    }
+    let home = std::env::temp_dir().join(format!("agora-launchunlocked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let project = home.join("work");
+    let manifests = home.join("manifests");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&manifests).unwrap();
+    let command = serde_json::to_string(&[
+        fake_agent_bin::path(),
+        "--adapter".into(),
+        "--slow-start".into(),
+    ])
+    .unwrap();
+    std::fs::write(
+        manifests.join("probe.toml"),
+        format!(
+            "kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {command}\n"
+        ),
+    )
+    .unwrap();
+    let node = Node::start(&NodeConfig {
+        resume_all: false,
+        node_id: "launch-unlocked".into(),
+        socket: home.join("node.sock"),
+        data_dir: home.join("data"),
+        worktree_root: home.join("worktrees"),
+        manifests_dir: manifests,
+        projects: Vec::new(),
+        limits: NodeLimits::default(),
+    })
+    .unwrap();
+    let socket = node.socket().unwrap().to_path_buf();
+    let mut client = Client::connect(&socket).unwrap();
+    let Some(Ok_::DirectoryInfo(info)) = client
+        .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+            path: project.to_string_lossy().into_owned(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    else {
+        panic!("the scratch directory should be usable");
+    };
+    let launcher = std::thread::spawn(move || {
+        let mut c = Client::connect(&socket).unwrap();
+        c.call(Cmd::AgentLaunch(v1::AgentLaunch {
+            path: info.path,
+            project_id: info.project_id,
+            kind: "probe".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+    });
+    let end = Instant::now() + Duration::from_secs(20);
+    let agent = loop {
+        if let Some(id) = node.supervisor.lock().unwrap().starting().pop() {
+            break id;
+        }
+        assert!(Instant::now() < end, "the launch never began its handshake");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let (mut longest, mut looked) = (Duration::ZERO, 0);
+    loop {
+        let at = Instant::now();
+        let s = node.supervisor.lock().unwrap();
+        longest = longest.max(at.elapsed());
+        let starting = s.still_starting(&agent);
+        if starting {
+            assert!(!s.list().iter().any(|v| v.id == agent));
+        }
+        drop(s);
+        if !starting {
+            break;
+        }
+        looked += 1;
+        assert!(Instant::now() < end, "the launch never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let Some(Ok_::AgentLaunch(started)) = launcher.join().unwrap().unwrap().result else {
+        panic!("the fake adapter should start");
+    };
+    assert_eq!(started.agent_id, agent.as_str());
+    assert!(looked >= 10, "looked {looked} times during the handshake");
+    assert!(
+        longest < Duration::from_millis(500),
+        "the lock was held {longest:?} during the handshake"
+    );
+    assert!(node
+        .supervisor
+        .lock()
+        .unwrap()
+        .list()
+        .iter()
+        .any(|v| v.id == agent && v.running));
+    drop(client);
+    drop(node);
+    let _ = std::fs::remove_dir_all(&home);
+}

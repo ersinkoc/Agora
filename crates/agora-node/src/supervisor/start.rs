@@ -353,6 +353,7 @@ impl Supervisor {
                 worktree,
                 branch,
                 checkout_root: checkout.root,
+                folder: None,
                 undo: Some(Box::new((workspaces, created))),
                 spawning: Arc::clone(&self.spawning),
                 hook: self.spawn_hook.clone(),
@@ -401,6 +402,7 @@ impl Supervisor {
             worktree,
             branch,
             checkout_root: checkout.root,
+            folder: None,
             undo: Some(Box::new((workspaces, created))),
             spawning: Arc::clone(&self.spawning),
             hook: self.spawn_hook.clone(),
@@ -448,6 +450,7 @@ impl Supervisor {
                         worktree,
                         branch,
                         checkout_root,
+                        folder,
                         _slot,
                         _starting,
                         ..
@@ -486,7 +489,7 @@ impl Supervisor {
                                     cuts_logged: false,
                                     mesh,
                                     launch: choice,
-                                    folder: None,
+                                    folder,
                                     git_config,
                                     confinement,
                                     replayed: Vec::new(),
@@ -611,6 +614,29 @@ impl Supervisor {
         now: Instant,
         checked: Option<agora_platform::HeldFolder>,
     ) -> Result<AgentId, SupervisorError> {
+        match self.prepare_selected(req, project, git_root, separate, options, now, checked)? {
+            DirectoryStep::Started(id) => Ok(id),
+            DirectoryStep::Launch(mut launch) => {
+                let spawned = launch.spawn();
+                self.put_back(launch, spawned, now)
+                    .map_err(FailedStart::undo)
+            }
+        }
+    }
+
+    /// t-6088 B1b: [`Self::start_selected_with_options`] up to an adapter agent's launch, which the caller starts without the lock
+    /// ([`DirectoryStep::Launch`], then [`Self::put_back`]); a terminal agent is started here whole ([`DirectoryStep::Started`]).
+    #[allow(clippy::too_many_arguments)] // each is one part of the launch the caller checked
+    pub(crate) fn prepare_selected(
+        &mut self,
+        req: &StartRequest,
+        project: agora_core::ProjectId,
+        git_root: &Path,
+        separate: bool,
+        options: &Requested,
+        now: Instant,
+        checked: Option<agora_platform::HeldFolder>,
+    ) -> Result<DirectoryStep, SupervisorError> {
         // Refused before anything is created.
         let pid = project.to_string();
         self.launch_choice(&pid, &req.kind, options)?;
@@ -621,7 +647,7 @@ impl Supervisor {
         if !separate {
             self.refuse_protected(&pid, &req.kind, &req.checkout, &req.worktree_root)?;
             let folder = held(checked, &req.checkout)?;
-            return self.start_directory_impl(req, project, now, true, options, Some(&folder));
+            return self.prepare_directory(req, project, now, true, options, Some(folder), None);
         }
         self.check_limits()?;
         self.refuse_unconfinable(&pid, &req.kind)?;
@@ -648,25 +674,25 @@ impl Supervisor {
             }
         }
         let created = self.make_worktree(git_root, &target, &branch, None)?;
-        let mut direct = req.clone();
         // F1012: the new worktree is made from the checkout by its path; one that moved meanwhile may have been another project's.
-        let result = (if folder.in_place() {
+        let cwd = if folder.in_place() {
             selected_worktree_directory(&target, relative)
                 .map_err(|e| SupervisorError::Spawn(e.to_string()))
         } else {
             Err(SupervisorError::FolderMoved)
-        })
-        .and_then(|cwd| {
-            direct.checkout = cwd;
-            self.start_directory_impl(&direct, project, now, false, options, None)
-        });
-        match result {
-            Ok(id) => Ok(id),
+        };
+        let cwd = match cwd {
+            Ok(cwd) => cwd,
             Err(e) => {
                 self.give_back(created);
-                Err(e)
+                return Err(e);
             }
-        }
+        };
+        let mut direct = req.clone();
+        direct.checkout = cwd;
+        // The worktree goes with a start refused or failed, now or at its put-back.
+        let made = Box::new((self.workspaces.clone(), created));
+        self.prepare_directory(&direct, project, now, false, options, None, Some(made))
     }
 
     /// Start in a user-owned directory, without creating, resetting or removing Git state.
@@ -687,8 +713,59 @@ impl Supervisor {
         now: Instant,
         private: bool,
         options: &Requested,
-        folder: Option<&agora_platform::HeldFolder>,
+        folder: Option<agora_platform::HeldFolder>,
     ) -> Result<AgentId, SupervisorError> {
+        match self.prepare_directory(req, project, now, private, options, folder, None)? {
+            DirectoryStep::Started(id) => Ok(id),
+            DirectoryStep::Launch(mut launch) => {
+                let spawned = launch.spawn();
+                self.put_back(launch, spawned, now)
+                    .map_err(FailedStart::undo)
+            }
+        }
+    }
+
+    /// t-6088 B1b: [`Self::start_directory_impl`] up to an adapter agent's launch: a terminal agent is started here whole, as before
+    /// ([`DirectoryStep::Started`]); an adapter agent's launch is judged and prepared ([`DirectoryStep::Launch`]: its adapter and its
+    /// handshake, seconds for a real agent, to start without the lock, then [`Self::put_back`]). `made`: the separate worktree the
+    /// caller made for it, given back with a launch that fails or is refused.
+    #[allow(clippy::too_many_arguments)] // each is one part of the launch the caller checked
+    pub(super) fn prepare_directory(
+        &mut self,
+        req: &StartRequest,
+        project: agora_core::ProjectId,
+        now: Instant,
+        private: bool,
+        options: &Requested,
+        folder: Option<agora_platform::HeldFolder>,
+        made: Option<WorktreeUndo>,
+    ) -> Result<DirectoryStep, SupervisorError> {
+        match self.prepare_directory_once(req, project, now, private, options, folder) {
+            Ok(DirectoryStep::Launch(mut launch)) => {
+                launch.undo = made;
+                Ok(DirectoryStep::Launch(launch))
+            }
+            // Started: the worktree is the agent's now.
+            Ok(started) => Ok(started),
+            Err(e) => {
+                if let Some(made) = made {
+                    let (workspaces, created) = *made;
+                    give_back_worktree(workspaces.as_deref(), created);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    fn prepare_directory_once(
+        &mut self,
+        req: &StartRequest,
+        project: agora_core::ProjectId,
+        now: Instant,
+        private: bool,
+        options: &Requested,
+        folder: Option<agora_platform::HeldFolder>,
+    ) -> Result<DirectoryStep, SupervisorError> {
         self.check_limits()?;
         self.refuse_removing(&req.checkout)?;
         let choice = self.launch_choice(&project.to_string(), &req.kind, options)?;
@@ -734,8 +811,10 @@ impl Supervisor {
                 .enforceable();
             // A start that fails takes back the agent's private temp folder its profile made (agora-ac F1): the folder stays.
             let temp = crate::sandbox::TempBefore::of(&worktree);
-            // F1012: an adapter is started, and given its folder, by path; the folder must be where it was held before and after.
-            let launched = self
+            let folder_path = folder.as_ref().map(|f| f.path().to_path_buf());
+            // F1012: an adapter is started, and given its folder, by path; the folder must be where it was held before and after
+            // (checked in `launch_adapter`, which the plan runs without the lock).
+            let planned = self
                 .launch_account(&id, &project.to_string(), &req.kind)
                 .and_then(|account| {
                     // M8.4: given here, so a start that fails below drops them with the rest (the abort hook).
@@ -745,7 +824,7 @@ impl Supervisor {
                         &req.kind,
                         config::SharedLaunch::Fresh,
                     );
-                    let (profile, file) = self.adapter_sandbox_with(
+                    let (sandbox, git_config) = self.adapter_sandbox_with(
                         &project.to_string(),
                         &req.kind,
                         &worktree,
@@ -754,28 +833,30 @@ impl Supervisor {
                         skills.as_ref(),
                     )?;
                     let runner = self.runner_folder(&req.kind, &id)?;
-                    launch_adapter(
-                        &id,
-                        self.holder.as_ref(),
-                        &spec,
-                        &root,
-                        &worktree,
-                        None,
-                        profile,
-                        mesh.as_ref(),
-                        config::AdapterSkills::add_to(
+                    Ok(AdapterPlanned {
+                        id: id.clone(),
+                        kind: req.kind.clone(),
+                        holder: self.holder.clone(),
+                        spec: spec.clone(),
+                        checkout_root: root.clone(),
+                        worktree: worktree.clone(),
+                        resume: None,
+                        folder,
+                        sandbox,
+                        mesh: mesh.clone(),
+                        credentials: config::AdapterSkills::add_to(
                             skills.as_ref(),
                             self.credential_vars(&req.kind, account.as_ref()),
                         ),
-                        folder,
-                        file,
-                        runner.as_deref(),
+                        git_config,
+                        runner,
                         enforceable,
-                    )
+                        program: self.program_of(&req.kind),
+                    })
                 })
                 .map_err(|e| self.program_missing(&req.kind, e));
-            let (adapter, session_id, capabilities, git_config, confinement, _) = match launched {
-                Ok(l) => l,
+            let plan = match planned {
+                Ok(planned) => AdapterPlan::new(planned, temp),
                 Err(e) => {
                     temp.take_back();
                     if let Some(hook) = &self.abort_hook {
@@ -784,9 +865,7 @@ impl Supervisor {
                     return Err(e);
                 }
             };
-            // P2-16: judged by its first reports before it takes a prompt (by the tick; the caller waits for that off the lock).
-            let awaiting = first_awaited(&capabilities, self.skip_permissions, confinement);
-            let mut agent = Agent::new(
+            let agent = Agent::new(
                 id.clone(),
                 project,
                 self.cfg.node.clone(),
@@ -794,38 +873,27 @@ impl Supervisor {
                 req.kind.clone(),
                 IntegrationLevel::L3Adapter,
             );
-            agent.session = Some(session_id.clone());
-            self.adapters.insert(
-                id.clone(),
-                AdapterEntry {
-                    agent,
-                    state_reported: false,
-                    run_id: process_run_id(adapter.pid(), adapter.is_held()),
-                    adapter: Some(adapter),
-                    session_id,
-                    worktree,
-                    branch: String::new(),
-                    running: true,
+            return Ok(DirectoryStep::Launch(Box::new(LaunchStep {
+                // Marked before the lock is let go: its mesh connections and reports wait for the put-back (`still_starting`).
+                _starting: StartingMark::take(&self.starting_agents, &id),
+                id,
+                agent,
+                kind: req.kind.clone(),
+                what: LaunchWhat::Adapter {
+                    plan: Some(plan),
                     spec,
-                    checkout_root: root,
-                    restarts: 0,
-                    restart_at: None,
-                    capabilities,
-                    options: SessionOptions::default(),
-                    rich: AdapterRich::default(),
-                    cuts_logged: false,
                     mesh,
-                    launch: choice,
-                    folder: folder.map(|f| f.path().to_path_buf()),
-                    git_config,
-                    confinement,
-                    replayed: Vec::new(),
-                    awaiting,
-                    verdict: None,
-                    refusal: Arc::default(),
-                    settling: None,
                 },
-            );
+                choice,
+                worktree,
+                branch: String::new(),
+                checkout_root: root,
+                folder: folder_path,
+                undo: None,
+                spawning: Arc::clone(&self.spawning),
+                hook: self.spawn_hook.clone(),
+                _slot: StartSlot::take(&self.pending_starts),
+            })));
         } else {
             if argv.is_empty() {
                 return Err(SupervisorError::UnknownKind(req.kind.clone()));
@@ -875,7 +943,7 @@ impl Supervisor {
                         resume,
                         &worktree,
                         &extras,
-                        folder,
+                        folder.as_ref(),
                     )
                     .map(|t| (t, Some(session.clone()))),
                 None => self.first_launch(
@@ -885,7 +953,7 @@ impl Supervisor {
                     &argv,
                     &worktree,
                     &extras,
-                    folder,
+                    folder.as_ref(),
                 ),
             };
             let (terminal, session) = match launched {
@@ -945,7 +1013,7 @@ impl Supervisor {
             );
         }
         self.publish_run(&id);
-        Ok(id)
+        Ok(DirectoryStep::Started(id))
     }
 
     /// Registers the agent with the mesh through the launch hook and returns the endpoint it is to be given; `None` without a hook or
@@ -1335,6 +1403,8 @@ pub(crate) struct LaunchStep {
     worktree: PathBuf,
     branch: String,
     checkout_root: PathBuf,
+    /// The selected folder an AgentLaunch started it in (F1012); `None` for an agent in a worktree of its own.
+    folder: Option<PathBuf>,
     undo: Option<WorktreeUndo>,
     spawning: Arc<std::sync::atomic::AtomicUsize>,
     hook: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -1443,4 +1513,12 @@ impl Drop for StartingMark {
             .unwrap_or_else(|e| e.into_inner())
             .remove(&self.id);
     }
+}
+
+/// t-6088 B1b: what [`Supervisor::prepare_selected`] leaves to do.
+pub(crate) enum DirectoryStep {
+    /// Started already (a terminal agent).
+    Started(AgentId),
+    /// An adapter agent's launch, to start without the lock and put back ([`LaunchStep::spawn`], [`Supervisor::put_back`]).
+    Launch(Box<LaunchStep>),
 }

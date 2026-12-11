@@ -47,7 +47,7 @@ pub use sign_in::{sign_in_terminal_id, SignInRun};
 pub(crate) use spawn_plan::SpawnPlan;
 use spawn_plan::{AdapterPlan, AdapterPlanned};
 mod start;
-pub(crate) use start::start_checkout;
+pub(crate) use start::{start_checkout, DirectoryStep};
 
 pub(crate) use bound_input::{BoundAdapter, BoundAdapterError, BoundTerminalState};
 pub(crate) use helpers::log_call_failure;

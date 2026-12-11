@@ -3502,6 +3502,125 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-6088 B1b, measured (`--ignored measure_the_lock_held_by_a_folder_launch --nocapture`): how long an AgentLaunch of an adapter
+    /// whose session's start answers 2 s late holds the lock in its folder, all of it under the lock ("under",
+    /// `start_selected_with_options`, as before) or in steps ("without"). 4 launches each, interleaved twice.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn measure_the_lock_held_by_a_folder_launch() {
+        for round in 0..2 {
+            for without in [false, true] {
+                let way = if without { "without" } else { "under" };
+                let (root, repo, mut sup) = rig(&format!("measure-launch-{round}-{way}"));
+                adapter_kind(&mut sup, "slow", &["--slow-start".into()]);
+                sup.cfg.limits.max_agents = None;
+                let project = start_checkout(&repo).unwrap().project;
+                let asked = crate::launch_options::Requested::default();
+                let mut held = Vec::new();
+                for i in 0..4 {
+                    let r = req(&repo, &root, "slow", &format!("l{i}"));
+                    let at = Instant::now();
+                    if without {
+                        let step = sup.prepare_selected(
+                            &r,
+                            project.clone(),
+                            &repo,
+                            false,
+                            &asked,
+                            Instant::now(),
+                            None,
+                        );
+                        let mut lock = at.elapsed();
+                        let Ok(DirectoryStep::Launch(mut launch)) = step else {
+                            panic!("an adapter's launch");
+                        };
+                        let spawned = launch.spawn();
+                        let at = Instant::now();
+                        assert!(sup.put_back(launch, spawned, Instant::now()).is_ok());
+                        lock += at.elapsed();
+                        held.push(lock);
+                    } else {
+                        sup.start_selected_with_options(
+                            &r,
+                            project.clone(),
+                            &repo,
+                            false,
+                            &asked,
+                            Instant::now(),
+                            None,
+                        )
+                        .unwrap();
+                        held.push(at.elapsed());
+                    }
+                }
+                held.sort();
+                eprintln!(
+                    "t-6088 launches: round {round} {way}: lock held per launch p50={:?} max={:?}",
+                    held[held.len() / 2],
+                    held.last().copied().unwrap_or_default()
+                );
+                drop(sup);
+                let _ = std::fs::remove_dir_all(&root);
+            }
+        }
+    }
+
+    /// t-6088 B1b: an adapter agent's AgentLaunch in a separate worktree, its launch refused at its put-back (the node began to stop
+    /// while its 2 s handshake ran without the lock): its adapter is ended and the worktree made for it given back, once the lock is
+    /// let go.
+    #[test]
+    fn a_launch_in_a_separate_worktree_refused_at_its_put_back_ends_its_adapter_and_gives_the_worktree_back(
+    ) {
+        let (root, repo, mut sup) = rig("selected-refused");
+        let pid_file = root.join("adapter.pid");
+        adapter_kind(
+            &mut sup,
+            "slow",
+            &[
+                "--slow-start".into(),
+                format!("--pid-file={}", pid_file.display()),
+            ],
+        );
+        let project = start_checkout(&repo).unwrap().project;
+        let r = req(&repo, &root, "slow", "separate");
+        let asked = crate::launch_options::Requested::default();
+        let step = sup.prepare_selected(&r, project, &repo, true, &asked, Instant::now(), None);
+        let Ok(DirectoryStep::Launch(mut launch)) = step else {
+            panic!("an adapter's launch to start without the lock");
+        };
+        assert!(root.join("wt/separate").is_dir(), "the worktree was made");
+        let id = launch.id().clone();
+        assert!(sup.still_starting(&id));
+        let spawned = launch.spawn();
+        let pid = pid_in(&pid_file);
+        assert!(agora_platform::process_exists(pid));
+        sup.shutdown();
+        let failed = sup.put_back(launch, spawned, Instant::now()).unwrap_err();
+        let error = failed.undo();
+        assert!(
+            matches!(error, SupervisorError::ShuttingDown(_)),
+            "{error:?}"
+        );
+        wait_for("the refused launch's adapter runs on", || {
+            !agora_platform::process_exists(pid)
+        });
+        assert!(
+            !root.join("wt/separate").exists(),
+            "the worktree was given back"
+        );
+        assert_eq!(
+            git(&repo, &["branch", "--list", "agent/separate"]).trim(),
+            ""
+        );
+        assert!(!sup.still_starting(&id));
+        assert_eq!(
+            sup.pending_starts.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn refused_at_put_back(name: &str, meanwhile: impl FnOnce(&mut Supervisor, &std::path::Path)) {
         if !agora_platform::PTY_SUPPORTED {
             return;

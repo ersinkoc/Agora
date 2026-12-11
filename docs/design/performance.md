@@ -1371,6 +1371,15 @@ restarts of an adapter whose session's start answers 2 s late, in the tick again
 lock held per restart went from 2.00 s to 0.52–0.64 ms. AgentLaunch and the helpers agents start still launch under the lock (t-6088
 B1b, only if numbers call for it: a terminal agent's spawn holds it about 3 ms).
 
+**An adapter agent's AgentLaunch without the lock (t-6088 B1b, 2026-12-11).** A start in a folder (AgentLaunch, in the folder or a
+separate worktree of it) ran an adapter's whole handshake under the lock. Its adapter branch now plans the launch
+(`prepare_selected` → `DirectoryStep::Launch`, the held folder moved into the plan), and AgentLaunch starts it with the lock let go and
+puts it back; a separate worktree is given back with a launch refused at its put-back. A terminal agent's AgentLaunch is still started
+whole under the lock (its spawn, about 3 ms). Measured (`measure_the_lock_held_by_a_folder_launch`: 4 launches of an adapter whose
+session's start answers 2 s late; interleaved twice, load 6–12): the lock held per launch went from 2.01 s to 3.1–3.4 ms, the rest being
+the checkout's `git` lookup. The helpers agents start (`spawn.rs`) still launch under the lock, an adapter helper's handshake included
+(t-6088 B1c: its put-back must judge again that the parent runs and the grant holds).
+
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 
 Rounds 3–5 changed Home, the pane head card, the status bar, Team chat and the shell's chrome. Measured on blackview (Linux 7.0,
