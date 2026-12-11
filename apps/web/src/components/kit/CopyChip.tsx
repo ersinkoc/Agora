@@ -6,7 +6,9 @@ import { Button } from './Button';
 
 // A command or id to copy, shown exactly as it is typed (never translated), in mono, with a Copy button. Where the clipboard is missing
 // or refuses (an insecure origin, a denied permission), the text is selected instead and a line says to copy it with the keyboard.
-export function CopyChip({ text, label }: { text: string; label?: string }) {
+// `oneLine`: a command that must read as typed stays on one line and scrolls sideways in its box on a narrow window (it can take focus,
+// so the keyboard scrolls it too).
+export function CopyChip({ text, label, oneLine }: { text: string; label?: string; oneLine?: boolean }) {
   const [state, setState] = useState<'copied' | 'selected'>();
   const code = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -33,7 +35,7 @@ export function CopyChip({ text, label }: { text: string; label?: string }) {
   return (
     <div className="kit-copy">
       <div className="kit-copy__box">
-        <code ref={code} dir="ltr" className="kit-copy__text">{text}</code>
+        <code ref={code} dir="ltr" className={oneLine ? 'kit-copy__text kit-copy__text--line' : 'kit-copy__text'} tabIndex={oneLine ? 0 : undefined}>{text}</code>
         <Button variant="ghost" size="sm" className="kit-copy__btn" aria-label={label ? `${t('address-copy')} ${label}` : undefined} onClick={() => void copy()}>
           <Icon name={state === 'copied' ? 'check' : 'copy'} className="size-3.5" />{t(state === 'copied' ? 'address-copied' : 'address-copy')}
         </Button>

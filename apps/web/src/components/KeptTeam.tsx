@@ -10,7 +10,7 @@ import { Callout, CopyChip } from './kit';
 function KeptTeam({ r, title, machine }: { r: TeamRefusalV; title: string; machine: string }) {
   return <Callout tone="info" icon="warn" title={title}>
     <p className="m-0">{t('team-kept-why', { machine })}</p>
-    <CopyChip text={resetKeptCommand(r.projectId)} />
+    <CopyChip text={resetKeptCommand(r.projectId)} oneLine />
   </Callout>;
 }
 

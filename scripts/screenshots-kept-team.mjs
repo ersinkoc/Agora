@@ -48,6 +48,8 @@ try {
         check(text.includes(name === 'machine' ? 'Keeps a newer team of auth (version 12) than your Agora (9)' : 'build keeps a newer team (version 12) than your Agora (9)'),
           `${theme}${suffix} ${name}: names the project or machine and both versions`);
         check((await notice.locator('code').textContent()) === 'agora team reset-kept auth', `${theme}${suffix} ${name}: the command to copy`);
+        const oneLine = await notice.locator('code').evaluate((el) => el.offsetHeight <= parseFloat(getComputedStyle(el).lineHeight) * 1.5 + 8);
+        check(oneLine, `${theme}${suffix} ${name}: the command stays on one line`);
         check(await notice.locator('button', { hasText: 'Copy' }).count() === 1, `${theme}${suffix} ${name}: one Copy button`);
         check(!/\b(grant|binding|mesh|node|hub|run id|refus\w*|statement)\b/i.test(text), `${theme}${suffix} ${name}: no internal words`);
         check(await box.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme}${suffix} ${name}: nothing scrolls sideways`);

@@ -17,6 +17,8 @@ describe('ADR-0174 a machine that keeps a newer team', () => {
     expect(text(html)).toContain('Keeps a newer team of github.com/acme/shop#9f1c2d (version 9) than your Agora (7)');
     expect(text(html)).toContain('stop Agora on laptop with "agora down"');
     expect(html).toContain('agora team reset-kept github.com/acme/shop#9f1c2d');
+    // On one line, scrolling sideways on a narrow window rather than wrapping mid-command.
+    expect(html).toContain('kit-copy__text kit-copy__text--line');
     // A machine of an earlier build did not say its own version.
     expect(text(renderToStaticMarkup(<MachineKeptTeams kept={[refusal({ kept: '0' })]} machine="laptop" />))).toContain('Keeps a newer team of github.com/acme/shop#9f1c2d than your Agora (7)');
     // By the name its agents give the project, the command still naming its id.
