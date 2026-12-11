@@ -1161,11 +1161,15 @@ fn look_key(look: &crate::takeovercmd::AutoLook<'_>) -> String {
         look.link_dir.join("url"),
         look.hub_dir.to_path_buf(),
     ];
+    // t-6190: a folder emptied within one tick of the file system's clock keeps its size and time, so whether the hub folder holds
+    // anything is read each time, never inferred from its stamp.
+    let hub_holds = std::fs::read_dir(look.hub_dir).map(|mut d| d.next().is_some());
     format!(
-        "{:?} {:?} {:?}",
+        "{:?} {:?} {:?} {:?}",
         read_line(dir, ACKED_FILE),
         read_line(dir, standby_copy::HEAD_FILE),
         files.iter().map(|f| stamp(f)).collect::<Vec<_>>(),
+        hub_holds.map_err(|e| e.kind()),
     )
 }
 
@@ -2539,6 +2543,32 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    /// t-6190: a hub folder emptied within one tick of the file system's clock (Windows' is about 15.6 ms; Linux' a jiffy) keeps its
+    /// size and modified time, so the look kept for an unchanged copy must not keep calling it full. Here the folder's own time is put
+    /// back to what it was, as such a tick leaves it.
+    #[test]
+    fn a_hub_folder_emptied_within_one_clock_tick_is_seen_empty() {
+        let s = Standby::new("emptied-in-a-tick");
+        s.trust(true);
+        let look = s.look();
+        let mut cache: CopyLook = None;
+        assert_eq!(could_take_over(&look, &mut cache), Ok(()));
+        std::fs::create_dir_all(&s.hub_dir).unwrap();
+        std::fs::write(s.hub_dir.join("hub.db"), b"").unwrap();
+        let full_at = std::fs::metadata(&s.hub_dir).unwrap().modified().unwrap();
+        assert_eq!(could_take_over(&look, &mut cache), Err("hub_dir"));
+        std::fs::remove_file(s.hub_dir.join("hub.db")).unwrap();
+        // A folder opens as a file on Unix; where it does not (Windows), the clock's own tick is what this stands for.
+        if let Ok(folder) = std::fs::File::open(&s.hub_dir) {
+            folder.set_modified(full_at).unwrap();
+        }
+        assert_eq!(
+            could_take_over(&look, &mut cache),
+            Ok(()),
+            "an empty hub folder still read as full"
+        );
     }
 
     /// ADR-0086 Amendment E (t-3558 S6a, agent-224's answer 2): a candidate asks for votes only when the takeover it would then run
