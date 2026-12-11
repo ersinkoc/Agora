@@ -1,0 +1,1 @@
+- A Codex agent started in a terminal can be read as a conversation too, like Claude Code: its messages, reasoning summaries, and the commands and patches it ran, with their output (ADR-0168, t-5520).

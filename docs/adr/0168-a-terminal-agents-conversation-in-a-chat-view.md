@@ -148,3 +148,11 @@ its own permissions and never writes it.
 3. Window: the Chat view in the pane head, the composer through `agent.prompt`, the empty and unavailable states, screenshots in both
    themes, locale strings.
 4. Codex, then WrongStack, each with its parser, fixtures and manifest.
+
+## Built
+
+- Steps 1 to 3 (t-5520 S1 to S3): the schema, the node's reader and `claude-code.jsonl.v1`, older pages from the file, the window's
+  Conversation view in the pane, the full-size view and the phone, and `scripts/e2e-terminal-chat.mjs`.
+- Step 4a (t-5520 S4a): `codex.rollout.v1` (engine 28). Current Codex runs its commands as JavaScript cells of one `exec` tool, so the
+  reader names a cell's one tool and its command or files when the cell gives them as plain text, and otherwise shows the code. It
+  never runs a cell. Codex's own context blocks in the person's role are not the person's.

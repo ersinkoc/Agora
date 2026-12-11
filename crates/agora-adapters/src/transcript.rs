@@ -49,12 +49,15 @@ pub fn place(id: u64) -> (u64, u64) {
 pub enum Format {
     /// Claude Code's JSON lines (`~/.claude/projects/<folder>/<session>.jsonl`; keys checked on 2.1.341, keys only).
     ClaudeCodeJsonlV1,
+    /// Codex's rollout files (`~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl`; keys checked on 0.164 to 0.175, keys only).
+    CodexRolloutV1,
 }
 
 impl Format {
     pub fn named(name: &str) -> Option<Self> {
         match name {
             "claude-code.jsonl.v1" => Some(Self::ClaudeCodeJsonlV1),
+            "codex.rollout.v1" => Some(Self::CodexRolloutV1),
             _ => None,
         }
     }
@@ -89,6 +92,7 @@ pub fn read_line(format: Format, line: &str, id: u64, spec: &ReplySpec) -> Vec<P
         .and_then(parse_rfc3339_ms);
     let said = match format {
         Format::ClaudeCodeJsonlV1 => claude_code(&record, spec),
+        Format::CodexRolloutV1 => codex(&record, spec),
     };
     said.into_iter()
         .take(MAX_PIECES)
@@ -186,6 +190,329 @@ fn claude_code(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
         .collect()
 }
 
+/// Codex (`codex.rollout.v1`). Each line is `{timestamp, type, payload}`, and only `type = "response_item"` is read, by its
+/// `payload.type`:
+/// - `message` (the records `[reply] select` names): the person's role gives the person's message ([`person_message`]) unless it is
+///   one of Codex's own notices ([`codex_notice`]); the agent's role gives each `[reply] text_type` part (`output_text`, in both its
+///   `commentary` and `final_answer` phases) as text; any other role (`developer`) gives nothing;
+/// - `reasoning`: its `summary` parts' text as a thought (most hold only `encrypted_content`, and give nothing);
+/// - `function_call {name, arguments, call_id}` and `custom_tool_call {name, input, call_id}`: a call that starts `pending`
+///   ([`codex_call`]);
+/// - `function_call_output` and `custom_tool_call_output {call_id, output}`: the end of that call, `completed`, its output a string
+///   or text parts.
+///
+/// Every other record (the session's and the turn's settings, token counts, events, compactions) gives nothing.
+fn codex(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
+    if record.get("type").and_then(Value::as_str) != Some("response_item") {
+        return Vec::new();
+    }
+    let Some(payload) = record.get("payload") else {
+        return Vec::new();
+    };
+    let item = match payload.get("type").and_then(Value::as_str) {
+        Some("message") => return codex_message(record, spec),
+        Some("reasoning") => {
+            let summary = parts(payload.get("summary").unwrap_or(&Value::Null))
+                .filter(|(_, p)| p.get("type").and_then(Value::as_str) == Some("summary_text"))
+                .filter_map(|(_, p)| text_of(p, "text"))
+                .collect::<Vec<_>>();
+            if summary.is_empty() {
+                return Vec::new();
+            }
+            ChatItem::Thought(summary.join("\n\n"))
+        }
+        Some(call @ ("function_call" | "custom_tool_call")) => {
+            let Some(call) = codex_call(payload, call == "custom_tool_call") else {
+                return Vec::new();
+            };
+            call
+        }
+        Some("function_call_output" | "custom_tool_call_output") => {
+            let Some(call_id) = text_of(payload, "call_id") else {
+                return Vec::new();
+            };
+            let output = payload
+                .get("output")
+                .map(codex_output)
+                .filter(|t| !t.is_empty());
+            ChatItem::Tool(ToolItem {
+                call_id,
+                status: "completed".into(),
+                output,
+                ..ToolItem::default()
+            })
+        }
+        _ => return Vec::new(),
+    };
+    vec![(0, Said::Agent(item))]
+}
+
+/// A Codex message: the person's (unless a notice of Codex's own) or the agent's text parts, each a piece.
+fn codex_message(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
+    let Some((role, content)) = selected_record(record, spec) else {
+        return Vec::new();
+    };
+    if role == spec.person {
+        return person_message(record, role, content, spec)
+            .filter(|text| !codex_notice(text))
+            .map(|text| (0, Said::Person(text)))
+            .into_iter()
+            .collect();
+    }
+    if role != spec.agent {
+        return Vec::new();
+    }
+    parts(content)
+        .filter(|(_, p)| p.get("type").and_then(Value::as_str) == Some(spec.text_type.as_str()))
+        .filter_map(|(i, p)| Some((i, Said::Agent(ChatItem::Text(text_of(p, &spec.text)?)))))
+        .collect()
+}
+
+/// Text Codex writes in the person's role that the person did not type: its context blocks (`<environment_context>`, `<skill>` and
+/// the like, each opening with a tag) and the project's instructions (`# AGENTS.md instructions`); the same prefixes its `[sessions]
+/// title_skip` names.
+fn codex_notice(text: &str) -> bool {
+    let text = text.trim_start();
+    text.starts_with('<') || text.starts_with("# AGENTS.md")
+}
+
+/// A Codex call. A `function_call`'s `arguments` (JSON text) are kept as they came. A `custom_tool_call`'s `input` is free text:
+/// `apply_patch`'s is a patch (the files it names are the call's locations), and `exec`'s is a JavaScript cell that calls Codex's
+/// tools as `tools.<name>(…)` ([`codex_cell`]). Nothing is run or evaluated: the text is only read for what the window can name.
+fn codex_call(payload: &Value, custom: bool) -> Option<ChatItem> {
+    let call_id = text_of(payload, "call_id")?;
+    let name = text_of(payload, "name")?;
+    let kind = codex_tool_kind(&name);
+    let input = payload.get("input").and_then(Value::as_str).unwrap_or("");
+    let (tool, kind, arguments, locations): CallShape = if !custom {
+        let arguments = payload
+            .get("arguments")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .map(str::to_string);
+        (name, kind, arguments, None)
+    } else if name == "exec" {
+        codex_cell(input)
+    } else if name == "apply_patch" {
+        let (arguments, locations) = patch_arguments(input);
+        (name, kind, arguments, locations)
+    } else {
+        let arguments =
+            (!input.trim().is_empty()).then(|| serde_json::json!({ "input": input }).to_string());
+        (name, kind, arguments, None)
+    };
+    Some(ChatItem::Tool(ToolItem {
+        call_id,
+        kind: kind.into(),
+        tool: Some(tool),
+        arguments_json: arguments,
+        status: "pending".into(),
+        locations,
+        output: None,
+    }))
+}
+
+/// What a Codex call shows: the tool's name, its ACP `ToolKind` word, its arguments (JSON text) and the files it names.
+type CallShape = (
+    String,
+    &'static str,
+    Option<String>,
+    Option<Vec<(String, u32)>>,
+);
+
+/// An `exec` cell, read for the window: a cell that calls one tool is shown as that tool (`exec_command` with its command, when the
+/// cell gives it as a plain string; `apply_patch` with its files); a cell that runs only commands, each a plain string, is shown as
+/// `exec` with those commands, one per line; any other cell as `exec` with its code.
+fn codex_cell(code: &str) -> CallShape {
+    let calls = tool_calls(code);
+    // Each call's own text: from its `(` to the next call (a property it does not give is never taken from the next one).
+    let ends = calls.iter().skip(1).map(|(_, at)| *at).chain([code.len()]);
+    let commands = calls
+        .iter()
+        .zip(ends)
+        .filter(|((name, _), _)| *name == "exec_command")
+        .map(|((_, at), end)| js_property_string(&code[*at..end], "cmd"))
+        .collect::<Option<Vec<_>>>()
+        .filter(|c| !c.is_empty() && c.len() == calls.len());
+    if let [(name, _)] = calls.as_slice() {
+        match *name {
+            "exec_command" => {
+                if let Some([command]) = commands.as_deref() {
+                    let arguments = serde_json::json!({ "cmd": command }).to_string();
+                    return ("exec_command".into(), "execute", Some(arguments), None);
+                }
+            }
+            "apply_patch" => {
+                let (arguments, locations) = patch_arguments(code);
+                return ("apply_patch".into(), "edit", arguments, locations);
+            }
+            other => {
+                let arguments = serde_json::json!({ "code": code }).to_string();
+                return (other.into(), codex_tool_kind(other), Some(arguments), None);
+            }
+        }
+    }
+    if let Some(commands) = commands {
+        let arguments = serde_json::json!({ "cmd": commands.join("\n") }).to_string();
+        return ("exec".into(), "execute", Some(arguments), None);
+    }
+    let arguments =
+        (!code.trim().is_empty()).then(|| serde_json::json!({ "code": code }).to_string());
+    ("exec".into(), codex_tool_kind("exec"), arguments, None)
+}
+
+/// The `tools.<name>(` calls in a cell, in order, each with the byte offset just past its `(`. A name is an identifier, and a `tools`
+/// that ends a longer name (`mytools.x(`) or follows a dot is not Codex's.
+fn tool_calls(code: &str) -> Vec<(&str, usize)> {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(found) = code[from..].find("tools.") {
+        let start = from + found;
+        from = start + "tools.".len();
+        if code[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|c| ident(c) || c == '.')
+        {
+            continue;
+        }
+        let rest = &code[from..];
+        let len = rest.find(|c: char| !ident(c)).unwrap_or(rest.len());
+        if len == 0 {
+            continue;
+        }
+        let after = rest[len..].trim_start();
+        if after.starts_with('(') {
+            let open = code.len() - after.len() + 1;
+            out.push((&rest[..len], open));
+        }
+    }
+    out
+}
+
+/// The value of `key` when it is the first such property after `from` and a plain string literal (`"…"`, `'…'`, or a template with
+/// no `${…}`), with its escapes read; `None` for anything else (a variable, an expression, a template with a placeholder).
+fn js_property_string(from: &str, key: &str) -> Option<String> {
+    let mut at = 0;
+    loop {
+        let found = from[at..].find(key)? + at;
+        at = found + key.len();
+        let before = from[..found].chars().next_back();
+        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$') {
+            continue;
+        }
+        let mut rest = &from[at..];
+        if let Some(quote) = before.filter(|c| matches!(c, '"' | '\'')) {
+            match rest.strip_prefix(quote) {
+                Some(after) => rest = after,
+                None => continue,
+            }
+        }
+        let Some(value) = rest.trim_start().strip_prefix(':') else {
+            continue;
+        };
+        return js_string(value.trim_start());
+    }
+}
+
+/// A JavaScript string literal at the start of `text`, its escapes read.
+fn js_string(text: &str) -> Option<String> {
+    let mut chars = text.chars();
+    let quote = chars.next().filter(|q| matches!(q, '"' | '\'' | '`'))?;
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            c if c == quote => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'r' => out.push('\r'),
+                '0' => out.push('\0'),
+                'x' => {
+                    let hex: String = chars.by_ref().take(2).collect();
+                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                }
+                'u' => {
+                    let hex: String = if chars.clone().next() == Some('{') {
+                        chars.next();
+                        chars.by_ref().take_while(|&c| c != '}').collect()
+                    } else {
+                        chars.by_ref().take(4).collect()
+                    };
+                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                }
+                '\n' => {}
+                other => out.push(other),
+            },
+            '$' if quote == '`' && chars.clone().next() == Some('{') => return None,
+            '\n' if quote != '`' => return None,
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// A patch's files (`*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` lines) as the call's locations, and
+/// its arguments for the window: the first file and the whole patch.
+fn patch_arguments(patch: &str) -> (Option<String>, Option<Vec<(String, u32)>>) {
+    let files = patch
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            [
+                "*** Add File:",
+                "*** Update File:",
+                "*** Delete File:",
+                "*** Move to:",
+            ]
+            .iter()
+            .find_map(|head| line.strip_prefix(*head))
+            .map(|path| path.trim().to_string())
+            .filter(|path| !path.is_empty())
+        })
+        .collect::<Vec<_>>();
+    let arguments = match files.first() {
+        Some(first) => serde_json::json!({ "patch": patch, "path": first }),
+        None if patch.trim().is_empty() => return (None, None),
+        None => serde_json::json!({ "patch": patch }),
+    };
+    let locations = (!files.is_empty()).then(|| files.into_iter().map(|f| (f, 0)).collect());
+    (Some(arguments.to_string()), locations)
+}
+
+/// A Codex call's output: a string as it is, or its text parts joined by a line break (an image part is left out).
+fn codex_output(output: &Value) -> String {
+    match output {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter(|p| {
+                matches!(
+                    p.get("type").and_then(Value::as_str),
+                    Some("input_text" | "output_text" | "text")
+                )
+            })
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// The ACP `ToolKind` word of a Codex tool, by its name; a tool not listed (an MCP server's, a helper's) is `other`.
+fn codex_tool_kind(name: &str) -> &'static str {
+    match name {
+        "exec_command" | "shell" | "local_shell" | "write_stdin" | "exec" => "execute",
+        "apply_patch" => "edit",
+        "view_image" => "read",
+        "web_search" | "web__run" => "fetch",
+        "update_plan" => "think",
+        _ => "other",
+    }
+}
+
 /// A message's content parts with their index: a list's objects (a plain string has none).
 fn parts(content: &Value) -> impl Iterator<Item = (u64, &Value)> {
     content
@@ -260,7 +587,15 @@ mod tests {
             Format::named("claude-code.jsonl.v1"),
             Some(Format::ClaudeCodeJsonlV1)
         );
-        assert_eq!(Format::named("codex.rollout.v1"), None);
+        assert_eq!(
+            Format::named("codex.rollout.v1"),
+            Some(Format::CodexRolloutV1)
+        );
+        assert_eq!(Format::named("wrongstack.jsonl.v1"), None);
+        // Every format the manifest takes has its reader here.
+        for (name, _) in crate::manifest::TRANSCRIPT_FORMATS {
+            assert!(Format::named(name).is_some(), "{name}");
+        }
     }
 
     #[test]
@@ -380,13 +715,12 @@ mod tests {
 
     /// One line per piece of a session file: its place, its time, who and what (tool fields as `name` `kind` `status`), the text as
     /// JSON.
-    fn render(file: &str) -> String {
-        let spec = spec();
+    fn render(format: Format, spec: &ReplySpec, file: &str) -> String {
         let mut out = String::new();
         let mut offset = 0u64;
         for line in file.split_inclusive('\n') {
             let id = position(1, offset).unwrap();
-            for p in read_line(Format::ClaudeCodeJsonlV1, line.trim_end(), id, &spec) {
+            for p in read_line(format, line.trim_end(), id, spec) {
                 let (o, off) = place(p.id);
                 let what = match &p.said {
                     Said::Person(t) => format!("person {t:?}"),
@@ -416,12 +750,151 @@ mod tests {
     fn the_synthetic_session_reads_as_its_expected_pieces() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../manifests/agents/fixtures/claude-code");
-        let got = render(&std::fs::read_to_string(dir.join("reply.jsonl")).unwrap());
+        let got = render(
+            Format::ClaudeCodeJsonlV1,
+            &spec(),
+            &std::fs::read_to_string(dir.join("reply.jsonl")).unwrap(),
+        );
         let expected = dir.join("transcript.pieces");
         if std::env::var_os("AGORA_WRITE_FIXTURES").is_some() && !expected.exists() {
             std::fs::write(&expected, &got).unwrap();
         }
         assert_eq!(got, std::fs::read_to_string(expected).unwrap());
+    }
+
+    /// The `[reply]` rules of the Codex manifest the node ships.
+    fn codex_spec() -> ReplySpec {
+        let m = Manifest::parse(include_str!("../../../manifests/agents/codex.toml"))
+            .expect("codex manifest");
+        assert_eq!(
+            m.transcript.expect("codex [transcript]").format,
+            "codex.rollout.v1"
+        );
+        m.reply.expect("codex [reply]")
+    }
+
+    fn codex(line: &str) -> Vec<Piece> {
+        read_line(
+            Format::CodexRolloutV1,
+            line,
+            position(1, 1000).unwrap(),
+            &codex_spec(),
+        )
+    }
+
+    /// A synthetic Codex session, read whole: the person's message after Codex's own notices, a reasoning summary, text, and calls
+    /// in each shape (a one-command cell, a patch cell, a function call, a cell of two commands, a command built at run time) with
+    /// their outputs. The expected pieces are `manifests/agents/fixtures/codex/transcript.pieces` (`AGORA_WRITE_FIXTURES=1` writes it
+    /// when it is missing).
+    #[test]
+    fn the_synthetic_codex_session_reads_as_its_expected_pieces() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../manifests/agents/fixtures/codex");
+        let got = render(
+            Format::CodexRolloutV1,
+            &codex_spec(),
+            &std::fs::read_to_string(dir.join("transcript.jsonl")).unwrap(),
+        );
+        let expected = dir.join("transcript.pieces");
+        if std::env::var_os("AGORA_WRITE_FIXTURES").is_some() && !expected.exists() {
+            std::fs::write(&expected, &got).unwrap();
+        }
+        assert_eq!(got, std::fs::read_to_string(expected).unwrap());
+    }
+
+    #[test]
+    fn codex_notices_and_other_roles_and_records_give_nothing() {
+        let user = |text: &str| {
+            format!(
+                r#"{{"timestamp":"2026-12-10T10:00:00.000Z","type":"response_item","payload":{{"type":"message","role":"user","content":[{{"type":"input_text","text":{}}}]}}}}"#,
+                serde_json::Value::String(text.into())
+            )
+        };
+        assert_eq!(
+            codex(&user("Fix it"))[0].said,
+            Said::Person("Fix it".into())
+        );
+        for notice in [
+            "<environment_context>\n</environment_context>",
+            "  <skill>\nname</skill>",
+            "<codex_internal_context source=\"x\">y</codex_internal_context>",
+            "# AGENTS.md instructions for /w",
+        ] {
+            assert!(codex(&user(notice)).is_empty(), "{notice}");
+        }
+        for line in [
+            r#"{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"rules"}]}}"#,
+            r#"{"type":"response_item","payload":{"type":"reasoning","summary":[],"encrypted_content":"x"}}"#,
+            r#"{"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{}"}}"#,
+            r#"{"type":"response_item","payload":{"type":"function_call_output","output":"no id"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"agent_message","message":"copy"}}"#,
+            r#"{"type":"session_meta","payload":{"cwd":"/w"}}"#,
+            r#"{"type":"response_item"}"#,
+            "not json",
+        ] {
+            assert!(codex(line).is_empty(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_codex_cell_is_read_never_run() {
+        let call = |input: &str| {
+            let line = format!(
+                r#"{{"type":"response_item","payload":{{"type":"custom_tool_call","name":"exec","call_id":"c","input":{}}}}}"#,
+                serde_json::Value::String(input.into())
+            );
+            let Said::Agent(ChatItem::Tool(t)) = codex(&line).remove(0).said else {
+                panic!("a call");
+            };
+            (
+                t.tool.unwrap_or_default(),
+                t.kind,
+                t.arguments_json.unwrap_or_default(),
+            )
+        };
+        let shown = |tool: &str, kind: &str, arguments: serde_json::Value| {
+            (tool.to_string(), kind.to_string(), arguments.to_string())
+        };
+        // A plain string's escapes are read.
+        assert_eq!(
+            call(r#"text(await tools.exec_command({cmd: "printf 'a\tb\n' \"q\" A \x42 \u{43}"}))"#),
+            shown(
+                "exec_command",
+                "execute",
+                serde_json::json!({ "cmd": "printf 'a\tb\n' \"q\" A B C" })
+            )
+        );
+        // A four-digit `\u` escape (built here, so this file holds none).
+        let four = format!(r#"tools.exec_command({{cmd: "\u{}"}})"#, "0041");
+        assert_eq!(call(&four).2, serde_json::json!({ "cmd": "A" }).to_string());
+        // A shorthand `cmd` in one call never takes the next call's.
+        let shorthand =
+            "const cmd = 'ls'; await tools.exec_command({cmd}); await tools.exec_command({cmd: 'pwd'});";
+        assert_eq!(
+            call(shorthand),
+            shown("exec", "execute", serde_json::json!({ "code": shorthand }))
+        );
+        // One other tool is shown by its name; `mytools.` and `x.tools.` are not Codex's tools.
+        let mesh = "text(await tools.mcp__agora_mesh__inbox({}));";
+        assert_eq!(
+            call(mesh),
+            shown(
+                "mcp__agora_mesh__inbox",
+                "other",
+                serde_json::json!({ "code": mesh })
+            )
+        );
+        assert_eq!(
+            call("mytools.exec_command({cmd: 'ls'}); x.tools.run();").0,
+            "exec"
+        );
+        // An unterminated string, or one that runs past its line, is no command; an escaped line break is one.
+        assert_eq!(call("tools.exec_command({cmd: 'ls})").0, "exec");
+        assert_eq!(call("tools.exec_command({cmd: 'l\ns'})").0, "exec");
+        assert_eq!(
+            call(r"tools.exec_command({cmd: 'l\ns'})").2,
+            serde_json::json!({ "cmd": "l\ns" }).to_string()
+        );
     }
 
     #[test]

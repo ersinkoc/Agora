@@ -2,8 +2,8 @@ kind = "codex"
 display_name = "Codex"
 # ADR-0123: who serves its models.
 provider = "openai"
-version = "2026.12.06.1"
-min_engine = 23
+version = "2026.12.11.1"
+min_engine = 28
 # ADR-0057: before Enter, the last `› ` row (the input box) must hold the typed prompt (and only it), above the shortcuts footer and
 # with no dialog. A prompt long enough to wrap does not match, so it is left for the user rather than sent half-checked.
 input_box = '^─{20,}\n›[^\S\n]+([^\n]*?(?:\n {2}\S[^\n]*)*)[^\S\n]*\n─{20,}$|^›[^\S\n]+(?P<agora_plain>[^\n]*?)[^\S\n]*$'
@@ -137,6 +137,10 @@ parts = "payload.content"
 text_type = "output_text"
 person_text_type = "input_text"
 time = "timestamp"
+
+# ADR-0168: the Chat view reads the same rollout file: messages by [reply], reasoning summaries, and calls with their outputs.
+[transcript]
+format = "codex.rollout.v1"
 
 # ADR-0091: the plan limits Codex reports on its `token_count` lines (`rate_limits.primary` and `.secondary`; the secondary may be absent
 # or null; as ADR-0091 describes it from Codex's own files and community sources, undocumented and not checked against a real file when this was
