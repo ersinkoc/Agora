@@ -1,0 +1,98 @@
+# 0173. The leader is told when a shared folder holds unleased or unpushed work too long
+
+Status: Proposed
+Date: 2026-12-10
+
+Proposed by gmktec-ubuntu/agent-42 for t-5974, with the design answers of blackview/agent-224 (project leader), 2026-12-10. It comes from
+the maintainer's rule of one shared folder per machine (AGENTS.md, 2026-12-03): every agent on a machine works in the same checkout,
+takes a lease before editing, and commits and pushes small and often. When an agent leaves files uncommitted without a lease, or
+commits without pushing, the others cannot fast-forward or rebase in that folder. Today nobody learns of it until a push is blocked.
+
+Builds on [ADR-0052](0052-agents-run-in-selected-directories.md) (agents in a selected folder; decision 5: a shared folder's changes belong
+to the workspace, not to one agent), [ADR-0064](0064-workspace-hygiene.md) (a shared folder uses leases),
+[ADR-0155](0155-project-leaders-roles-and-presets.md) (a project's leader) and the hub's quota notices of
+[ADR-0156](0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md) decision 8 (a pure tracker on the hub's tick, posted
+to agents as a hub `MeshPost`).
+
+## Context
+
+- The node looks at each running agent's folder every 5 s (`watch_git`) but keeps only counts (files changed, insertions, deletions).
+  No record says which agent changed which file, and ADR-0052 says none should be guessed.
+- A shared project's leases are on the hub board; a local project's are in the node's own broker. The node already merges both for
+  `workspace_status`, with `agora_core::lease::paths_overlap` (a folder covers what is below it).
+- The hub knows each shared project's team and its leader; a local project's team is written by its node.
+
+## Decision
+
+1. **Which folders.** Only a *shared folder*: a selected folder (ADR-0052, not a worktree the node made) in which the node runs two or
+   more agents now, or ran two or more at some time in the last 2 hours. A folder one agent has to itself is never looked at.
+
+2. **What is held.** Two things, both measured by the node with its own clock (never commit or file dates, which a rebase or a copy
+   changes):
+   - **Unleased paths:** paths `git status --porcelain=v1 -z --untracked-files=all` lists (so gitignored files never count) that no
+     live lease of the project covers. A path's clock starts when it is first seen both changed and unleased, and starts over when it
+     is committed, reverted, or a lease comes to cover it. Editing it again does not reset it.
+   - **Unpushed commits:** commits on the folder's branch that its upstream lacks (`@{upstream}..HEAD`). The clock starts when the folder
+     is first seen ahead and starts over when it is not ahead. A branch with no upstream is not looked at.
+   A path or a run of commits is *held* once its clock passes the threshold.
+
+3. **When the node looks.** Every 5 minutes per shared folder, through the existing bounded git runner (10 s cap, the slow-folder rest),
+   never on the 5 s poll. The clocks live in a pure type in `agora-core` (no I/O, a test clock), in memory only: a node restart starts
+   every clock again, so a notice can come up to one threshold late. At most 2000 paths are kept per folder; more are counted, not listed.
+
+4. **The threshold.** 2 hours by default; the node's policy can set it from 30 minutes to 24 hours
+   (`workspace.held_after = "2h"`) or turn the whole check off (`workspace.held_notice = off`). It is on by default. A project setting
+   may come later.
+
+5. **The report: the node reports, the hub tells.** When a folder's held state changes (it starts holding, the held path count changes,
+   the oldest age crosses another threshold, the ahead count changes, or it stops holding), the node records one event,
+   `WorkspaceHeldChanged`. At most one per folder every 5 minutes; the event store holds a few a day per shared folder at worst.
+   - For a **shared project** the hub keeps the latest per folder and, on its existing 60 s notice tick, a pure tracker (as
+     `quota_notices::Tracker`) posts a hub `MeshPost` (origin `hub`, from `workspace`).
+   - For a **local project** the node posts the same notice into its own broker with the same tracker type.
+   Either way: one notice when a folder starts holding, then at most one every threshold while it still holds, and one sooner only when
+   the held path count grows by 10 or more, or the ahead count grows. Nothing is sent when it stops holding.
+
+6. **Who is told.** The project's running leader. With no running leader, every agent running in that folder. With neither, nobody; the
+   window shows the state (decision 8).
+
+7. **What the notice says.** It is data, with fixed text from `locales/` and the params:
+   - the folder, as the Start dialog shows it;
+   - the held path count, the first 10 paths (sorted, each at most 200 bytes, control characters escaped), and the oldest age;
+   - the ahead count and its age;
+   - the agents running in that folder now, as *the agents working here*, never as owners.
+   Mesh content stays untrusted (`docs/security/threat-model.md`): a reader gets paths and counts, never a command, and nothing in a
+   path is acted on.
+
+8. **The window** (a later step). The workspace row's changes count says how many of them are held, from the same event. No new screen.
+
+9. **Schema** (append-only; needs the maintainer's explicit OK):
+   - `Event` 133 `WorkspaceHeldChanged { workspace_id, held_paths, first_paths (≤ 10), oldest_held_ms, ahead_commits, ahead_since_ms,
+     threshold_ms, agent_ids }`. Its numbers are counts and node-clock times; an empty one (all zero) says the folder no longer holds.
+     (`Event` 132 is reserved by t-6001.)
+   - The capability `workspace.held_notice.v1`. The node records the event only on a link that agreed on it; the hub agrees once it
+     keeps and tells it. An older hub sees nothing new.
+   - No new command, error code or `MeshPost` field: the notice is an ordinary hub `MeshPost`.
+
+## Consequences
+
+- The leader learns of unleased or unpushed work after 2 hours instead of at the next blocked push, without anyone guessing who left it.
+- The hub's event store now holds up to 10 file names of a shared folder per event. They are the owner's project's names, seen today
+  in the changes view; the event is visible to the owner and the project's members as other workspace events are, nobody else.
+- One more `git status` (and one `rev-list --count`) per shared folder every 5 minutes. Not a hot path: nothing runs per PTY read,
+  frame or detection; the step measures it with `agora-bench footprint` before and after.
+- A lease that covers a whole folder silences every path below it, as leases do today.
+
+## Steps
+
+0. This ADR (Proposed), committed after the 0.3.66 tag.
+1. Schema, capability, golden fixture, threat-model row.
+2a. Node: the pure clocks in `agora-core`, the 5-minute look, the policy words, the event; the local-project notice.
+2b. Hub: keep the latest per folder, the tracker and the notice to the leader or the folder's agents.
+3. Window: the held count on the workspace row, in both themes.
+4. An end-to-end check with `agora-fake-agent`: two agents in one folder, an unleased file and an unpushed commit, aged with a test
+   clock.
+
+## Open questions
+
+None. agent-224 settled the draft's one question (2026-12-10): members see the paths as they see other workspace events.

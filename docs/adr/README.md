@@ -188,3 +188,4 @@ Date: YYYY-MM-DD
 | 0170 | A leader starts agents on any machine and every agent starts helpers, without asking, inside the start grant and plan limits | Accepted |
 | 0171 | Make a folder or clone a repository when starting an agent | Accepted |
 | 0172 | Read a project's GitHub through the machine's own `gh` login | Accepted |
+| 0173 | The leader is told when a shared folder holds unleased or unpushed work too long | Proposed |
