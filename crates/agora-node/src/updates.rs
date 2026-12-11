@@ -338,6 +338,9 @@ pub const UNCHECKED_FILE: &str = "node.update.unchecked";
 /// supervisor reads and removes it after an exit with [`EXIT_UPDATE`] from that pid ([`take_restart`]) and starts the same program at
 /// once, not counted as a crash.
 pub const RESTART_FILE: &str = "node.restart";
+/// ADR-0019 Amendment D decision D3: `<home>/run/hub.restart`, the same marker for the hub (D2's `HubRestartPlain`), read by the hub's
+/// supervisor in the same way.
+pub const HUB_RESTART_FILE: &str = "hub.restart";
 /// How long after its own start a node refuses a restart from the window (`node.restart_too_soon`), so a window that resends, or a
 /// replayed batch of signed decisions, cannot hold a machine in a restart loop.
 pub const RESTART_AFTER_START_MS: u64 = 2 * 60 * 1000;
@@ -347,15 +350,35 @@ pub fn mark_restart(run_dir: &Path, pid: u32) -> std::io::Result<()> {
     agora_platform::write_private(&run_dir.join(RESTART_FILE), format!("{pid}\n").as_bytes())
 }
 
+/// Writes the hub's restart marker ([`HUB_RESTART_FILE`] in `run_dir`) for `pid`, as [`mark_restart`] does the node's.
+pub fn mark_hub_restart(run_dir: &Path, pid: u32) -> std::io::Result<()> {
+    agora_platform::write_private(
+        &run_dir.join(HUB_RESTART_FILE),
+        format!("{pid}\n").as_bytes(),
+    )
+}
+
+/// The one reader of a supervisor's markers (`node.restart`, `hub.restart`, and C3's `node.back`): a line whose last word is the pid
+/// of the child it is for, after any words it carries. Gives those words (empty for a bare pid) when it names `pid`. The file is
+/// removed in any case: one naming another child, or no pid at all, is stale and never read again.
+pub fn take_pid_marker(path: &Path, pid: u32) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok();
+    let _ = std::fs::remove_file(path);
+    let text = text?;
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    let named = words.pop()?.parse::<u32>().ok()?;
+    (named == pid).then(|| words.join(" "))
+}
+
 /// Whether the node `pid` that just ended asked to be restarted as it is ([`RESTART_FILE`] in `run_dir` names it). The marker is
 /// removed in any case: a stale one (another pid, or not a pid) is ignored and never read again.
 pub fn take_restart(run_dir: &Path, pid: u32) -> bool {
-    let path = run_dir.join(RESTART_FILE);
-    let named = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| text.trim().parse::<u32>().ok());
-    let _ = std::fs::remove_file(&path);
-    named == Some(pid)
+    take_pid_marker(&run_dir.join(RESTART_FILE), pid).is_some_and(|words| words.is_empty())
+}
+
+/// Whether the hub `pid` that just ended asked to be restarted as it is ([`HUB_RESTART_FILE`] in `run_dir`), as [`take_restart`].
+pub fn take_hub_restart(run_dir: &Path, pid: u32) -> bool {
+    take_pid_marker(&run_dir.join(HUB_RESTART_FILE), pid).is_some_and(|words| words.is_empty())
 }
 
 /// Says that this node (`version`, `pid`) is up on this machine ([`VERSION_FILE`] in `run_dir`).
@@ -2969,6 +2992,43 @@ mod tests {
         std::fs::write(run.join(RESTART_FILE), "node\n").unwrap();
         assert!(!take_restart(&run, 41));
         assert!(!run.join(RESTART_FILE).exists());
+        let _ = std::fs::remove_dir_all(&run);
+    }
+
+    /// D3: the hub's marker is read the same way, and the one parser gives the words before the pid only for that pid; a stale file
+    /// goes whatever it holds, and a node's marker is never taken for the hub's.
+    #[test]
+    fn the_hub_marker_and_the_shared_reader_take_only_their_own_pid() {
+        let run = staging("restart-hub-marker");
+        mark_hub_restart(&run, 51).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(run.join(HUB_RESTART_FILE)).unwrap(),
+            "51\n"
+        );
+        assert!(!take_restart(&run, 51), "the node's marker is another file");
+        assert!(take_hub_restart(&run, 51));
+        assert!(!run.join(HUB_RESTART_FILE).exists());
+        mark_hub_restart(&run, 51).unwrap();
+        assert!(!take_hub_restart(&run, 52));
+        assert!(!run.join(HUB_RESTART_FILE).exists());
+        let back = run.join("node.back");
+        std::fs::write(&back, "0.3.70 43\n").unwrap();
+        assert_eq!(take_pid_marker(&back, 43).as_deref(), Some("0.3.70"));
+        assert!(!back.exists());
+        for (text, pid) in [
+            ("0.3.70 43\n", 44),
+            ("0.3.70\n", 43),
+            ("", 43),
+            ("43 0.3.70\n", 43),
+        ] {
+            std::fs::write(&back, text).unwrap();
+            assert_eq!(take_pid_marker(&back, pid), None, "{text:?}");
+            assert!(!back.exists(), "{text:?}");
+        }
+        assert_eq!(take_pid_marker(&back, 43), None, "no file");
+        // A marker with words is not a plain restart.
+        std::fs::write(run.join(RESTART_FILE), "0.3.70 41\n").unwrap();
+        assert!(!take_restart(&run, 41));
         let _ = std::fs::remove_dir_all(&run);
     }
 

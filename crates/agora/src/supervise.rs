@@ -92,6 +92,9 @@ pub(crate) enum Event {
     /// ADR-0019 Amendment C, C3 (Q4): the hub's supervisor ended the node of release `version` because that release went back with
     /// the hub; the program now on disk starts at once.
     WentBack { version: String },
+    /// ADR-0019 Amendment D, D3: the child ended with the update code only to start again as it is (`run/node.restart` or
+    /// `run/hub.restart` named it); the same program starts at once, not counted as a crash.
+    AskedRestart,
 }
 
 /// How long the node of a new release has to say it started ([`agora_node::updates::VERSION_FILE`]) before the previous program is
@@ -122,6 +125,11 @@ pub(crate) trait Updater {
     fn went_back(&mut self, _pid: u32) -> Option<String> {
         None
     }
+    /// D3: the child `pid`, which ended with the update code and handed nothing over, asked to start again as it is (its restart
+    /// marker names it; the marker is taken in any case).
+    fn asked_restart(&mut self, _pid: u32) -> bool {
+        false
+    }
 }
 
 /// ADR-0019 Amendment C, C3 (Q4): the home's node that the hub's supervisor ends because its release went back with the hub,
@@ -139,12 +147,7 @@ fn write_node_back(run: &Path, version: &str, pid: u32) -> std::io::Result<()> {
 
 /// The release named for child `pid`, the file taken in any case (one naming another child is stale).
 fn take_node_back(run: &Path, pid: u32) -> Option<String> {
-    let path = run.join(NODE_BACK_FILE);
-    let text = std::fs::read_to_string(&path).ok()?;
-    let _ = std::fs::remove_file(&path);
-    let mut w = text.split_whitespace();
-    let version = w.next()?.to_string();
-    (w.next()?.parse::<u32>().ok()? == pid).then_some(version)
+    agora_node::updates::take_pid_marker(&run.join(NODE_BACK_FILE), pid).filter(|v| !v.is_empty())
 }
 
 /// No updates (a standby; the tests of the restart rule).
@@ -259,6 +262,10 @@ impl Updater for NodeUpdater {
 
     fn went_back(&mut self, pid: u32) -> Option<String> {
         take_node_back(&self.run, pid)
+    }
+
+    fn asked_restart(&mut self, pid: u32) -> bool {
+        agora_node::updates::take_restart(&self.run, pid)
     }
 }
 
@@ -386,6 +393,10 @@ impl Updater for HubUpdater {
         self.handoff = Some(h);
         Some(version)
     }
+
+    fn asked_restart(&mut self, pid: u32) -> bool {
+        agora_node::updates::take_hub_restart(&self.run, pid)
+    }
 }
 
 /// Runs children made by `start` by the rule until one stops, refuses, or the supervisor gives up or is asked to stop. `blocked` is
@@ -486,6 +497,15 @@ pub(crate) fn run(
         // disk starts at once (no wait, no restart counted, and not taken for a refusal although it ended soon after its start).
         if let Some(version) = updater.went_back(b.child.id()) {
             note(&Event::WentBack { version });
+            continue;
+        }
+        // ADR-0019 Amendment D, D3: ended with the update code, handing nothing over, only to start again as it is (a restart from the
+        // window): the same program starts at once, not counted. Without its marker the same end is a crash, as before.
+        if end.signal == 0
+            && end.code == agora_node::updates::EXIT_UPDATE
+            && updater.asked_restart(b.child.id())
+        {
+            note(&Event::AskedRestart);
             continue;
         }
         let now = ms(Instant::now());
@@ -728,6 +748,7 @@ fn text(say: &Say, role: Role, rule: &RestartRule, e: &Event) -> String {
             key!("supervise-went-back"),
             &[("role", r), ("version", version.clone().into())],
         ),
+        Event::AskedRestart => say.text(key!("supervise-asked-restart"), &[("role", r)]),
     }
 }
 
@@ -1178,6 +1199,8 @@ mod tests {
         done: usize,
         /// The release the first ended child ran when the hub's supervisor ended it (Q4), once.
         back: Option<String>,
+        /// D3: the first child that ends with the update code asked to start again as it is, once.
+        restart: bool,
     }
 
     impl Updater for Scripted {
@@ -1198,6 +1221,9 @@ mod tests {
         }
         fn went_back(&mut self, _: u32) -> Option<String> {
             self.back.take()
+        }
+        fn asked_restart(&mut self, _: u32) -> bool {
+            std::mem::take(&mut self.restart)
         }
     }
 
@@ -1232,6 +1258,7 @@ mod tests {
             put_back: 0,
             done: 0,
             back: None,
+            restart: false,
         };
         let (starts, events) =
             supervise_plan(&[(100, agora_node::updates::EXIT_UPDATE), (300, 0)], &mut u);
@@ -1261,6 +1288,7 @@ mod tests {
             put_back: 0,
             done: 0,
             back: Some("0.3.70".into()),
+            restart: false,
         };
         let (starts, events) = supervise_plan(&[(100, 1), (300, 0)], &mut u);
         assert_eq!(starts, 2);
@@ -1280,10 +1308,68 @@ mod tests {
             put_back: 0,
             done: 0,
             back: None,
+            restart: false,
         };
         let (starts, events) = supervise_plan(&[(100, 1), (300, 0)], &mut u);
         assert_eq!(starts, 1);
         assert!(matches!(events[..], [Event::Refused { .. }]), "{events:?}");
+    }
+
+    /// ADR-0019 Amendment D, D3: a child that ended with the update code only to restart (its marker named it) starts again at once,
+    /// though it ended soon after its start; the same end without the marker is a refusal, as is a marker after another end, and an
+    /// update's hand-off goes first.
+    #[test]
+    fn a_child_that_asked_to_restart_starts_again_at_once() {
+        let scripted = |handed, restart| Scripted {
+            starts_up: true,
+            handed,
+            put_back: 0,
+            done: 0,
+            back: None,
+            restart,
+        };
+        let code = agora_node::updates::EXIT_UPDATE;
+        let mut u = scripted(true, true);
+        let (starts, events) = supervise_plan(&[(100, code), (300, 0)], &mut u);
+        assert_eq!(starts, 2);
+        assert_eq!(events, [Event::AskedRestart, Event::Stopped]);
+        let mut u = scripted(true, false);
+        let (starts, events) = supervise_plan(&[(100, code), (300, 0)], &mut u);
+        assert_eq!(starts, 1);
+        assert!(matches!(events[..], [Event::Refused { .. }]), "{events:?}");
+        let mut u = scripted(true, true);
+        let (starts, events) = supervise_plan(&[(100, 1), (300, 0)], &mut u);
+        assert_eq!(starts, 1, "only after the update code");
+        assert!(matches!(events[..], [Event::Refused { .. }]), "{events:?}");
+        let mut u = scripted(false, true);
+        let (_, events) = supervise_plan(&[(100, code), (300, 0)], &mut u);
+        assert_eq!(
+            events[0],
+            Event::UpdateRestart {
+                version: "0.3.50".into()
+            }
+        );
+    }
+
+    /// D3 on real files: each supervisor's updater takes its own role's marker for that child only.
+    #[test]
+    fn the_node_and_hub_updaters_take_their_own_restart_markers() {
+        let home = std::env::temp_dir().join(format!("agora-sv-restart-{}", std::process::id()));
+        let run = home.join("run");
+        std::fs::create_dir_all(&run).unwrap();
+        let mut node = NodeUpdater::new(home.join("bin/agora"), run.clone());
+        let mut hub = HubUpdater::new(home.join("bin/agora"), &home);
+        agora_node::updates::mark_restart(&run, 41).unwrap();
+        assert!(!hub.asked_restart(41));
+        assert!(node.asked_restart(41));
+        assert!(!node.asked_restart(41), "taken once");
+        agora_node::updates::mark_hub_restart(&run, 42).unwrap();
+        assert!(!node.asked_restart(42));
+        assert!(!hub.asked_restart(43), "another pid");
+        assert!(!run.join(agora_node::updates::HUB_RESTART_FILE).exists());
+        agora_node::updates::mark_hub_restart(&run, 42).unwrap();
+        assert!(hub.asked_restart(42));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// The node of the new release never says it is up: it is ended, the previous program put back and started at once.
@@ -1295,6 +1381,7 @@ mod tests {
             put_back: 0,
             done: 0,
             back: None,
+            restart: false,
         };
         let (starts, events) = supervise_plan(
             &[

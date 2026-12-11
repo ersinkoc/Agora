@@ -538,6 +538,12 @@ A window without these keeps today's behaviour; a hub or node without them never
 4. the hub (D2) and its relay of `NodeRestart`; 5. the window (D5), screenshots in both themes; 6. an end-to-end check with
 `agora-fake-agent`: a restart from the window keeps a held agent running and the machine comes back.
 
+**Built (D3, t-6297, agent-227).** `agora supervise` reads `run/node.restart` (node) or `run/hub.restart` (hub) only after an exit with
+the update code that handed nothing over (an update's hand-off goes first, and Q4's `node.back` next), and starts the same program at
+once, uncounted (`supervise-asked-restart` in its log); the same end without the marker is taken as before. One reader serves every
+such marker (`agora_node::updates::take_pid_marker`: the last word is the child's pid, any words before it are the marker's own, the
+file goes in any case), so `node.back` and the two restart markers cannot drift apart; `mark_hub_restart` is the writer D2's hub calls.
+
 **Answered by the maintainer (2026-12-11):**
 1. `node.restart` is on by default.
 2. The 2-minute rule after a start holds.

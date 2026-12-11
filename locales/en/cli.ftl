@@ -1153,6 +1153,7 @@ supervise-update-restart = Supervisor: the { $role } put release { $version } in
 supervise-updated = Supervisor: the { $role } of release { $version } started; the update is done.
 supervise-put-back = Supervisor: the { $role } of release { $version } did not start in time; the previous program was put back and starts again. That release is not applied here again.
 supervise-went-back = Supervisor: the { $role } of release { $version } was ended because your Agora went back from that release; the program now on disk starts again at once.
+supervise-asked-restart = Supervisor: the { $role } asked to restart as it is (from the window); it starts again at once.
 supervise-handoff-lost = The { $role } was stopped while its supervisor was starting (`agora down` ran), so it is not started.
 cli-node-policy-not-understood = node.policy_not_understood: the policy file has a line the local service does not understand ({ $line }), so no agent may start without asking until it is fixed.
 cli-version = Agora { $version }

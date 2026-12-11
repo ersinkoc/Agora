@@ -1107,6 +1107,7 @@ supervise-update-restart = Supervisor: { $role }, { $version } sürümünü yeri
 supervise-updated = Supervisor: { $version } sürümündeki { $role } başladı; güncelleme tamam.
 supervise-put-back = Supervisor: { $version } sürümündeki { $role } zamanında başlamadı; önceki program geri kondu ve yeniden başlıyor. Bu sürüm burada bir daha uygulanmaz.
 supervise-went-back = Supervisor: Agora'nız { $version } sürümünden geri döndüğü için o sürümdeki { $role } durduruldu; diskteki program hemen yeniden başlıyor.
+supervise-asked-restart = Supervisor: { $role } olduğu gibi yeniden başlamayı istedi (pencereden); hemen yeniden başlıyor.
 supervise-handoff-lost = { $role } gözeticisi başlarken durduruldu (`agora down` çalıştı), bu yüzden başlatılmıyor.
 cli-node-policy-not-understood = node.policy_not_understood: ilke dosyasında bu makinenin anlamadığı bir satır var ({ $line }); düzeltilene kadar hiçbir ajan sormadan başlatılamaz.
 cli-version = Agora { $version }
