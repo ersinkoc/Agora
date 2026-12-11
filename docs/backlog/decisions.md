@@ -19,90 +19,32 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-1. **A person reopens a done task, or moves one to Review or Done** (t-3918, follow-ups). The card's Move to lists only the columns an
-   existing action reaches. Blocks: reopening a done card from the window. Options: (a) keep moves to their meaning (ADR-0148: only an
-   agent claims, only a person accepts); (b) a new `BoardEdit` arm that sends a done task back to Backlog, nothing else (schema); (c) (b)
-   plus a person moving any card to Review or Done. Recommendation: (a) until someone asks for it, then (b); (c) blurs who did the work.
-2. **A terminal agent's background jobs outlive it** (agent-86, F2453's follow-up). A held terminal is ended by its process group only,
-   so a job in its own group, or under `nohup`/`disown`, keeps running with nobody able to name it. Blocks: nothing; it is a leak.
-   Options: (a) agent terminals get the pipe agents' session walk (killpg, then every process of the leader's session), a person's
-   Shell keeps today's; (b) both get it; (c) keep today's. Recommendation: (a); a person's Shell jobs may be on purpose.
-3. **Windows PowerShell 5.1 in a confined agent** (t-817, white/agent-73). It does not start confined: it reads `HKCU` keys that grant
-   the user and `RESTRICTED`, not the agent. A confined Shell uses `cmd` meanwhile, and `agora doctor` says why. Options: (a) give the
-   agent's SID read on the few keys it needs, measured key by key (it changes the person's own registry, so the person opts in);
-   (b) keep `cmd`; (c) measure PowerShell 7 (`pwsh`) first and offer it when it starts confined. Recommendation: (c),
-   with (b) until then.
-4. **Two boards for a team-only machine board** (t-2981 leftover, agent-193). A one-machine project with Review off, whose team sits on
-   its machine's board, shows two boards in the window, because `LocalTaskBoardChanged` and `LocalReviewBoardSnapshot` carry no Review
-   flag. Options: (a) an additive Review flag on those two messages (schema); (b) a hub-side rule that hides the hub's empty copy.
-   Recommendation: (a); a rule guesses where the flag would say.
-5. **The window says when a restart would confine an agent more** (ADR-0047 decision 1, t-577,
-   [the design](../design/confinement-restart-to-apply.md)). The node's ledger and `agora agent list` know both levels; no message
-   carries them. Options: yes (two additive fields, schema) or no (the CLI only). Recommendation: yes.
-6. **"Not installed" names the node's PATH** (#1262 part 2). The start window and Settings → Agents say only "cannot find the program
-   on PATH"; the node's own PATH, or "found in a folder not on it", needs a field in `AgentKinds` (schema). Recommendation: yes, one
-   additive field with the folder found, owner only.
-7. **A divergent event ends the node's link with no code** ([the event resend audit](../reviews/2026-12-04-event-resend-audit.md), S5).
-   The node redials and resends forever and the person is told nothing; no path on main reaches it today. Options: (a) a stable error
-   frame on the uplink that the node shows in its status and the doctor, then holds off (schema); (b) leave it until a path reaches it.
-   Recommendation: (a), as a small step after the next schema window.
-8. **Drop the twin suffix now that each agent shows its number?** (t-2346, agent-191). "shell · rose 2 #2" says the number twice. The
-   name is shared by the window, the terminal client and the mesh, so it goes everywhere at once or nowhere. Recommendation: keep it
-   for now; dropping it renames agents other agents already address.
-9. **The node's git in agent folders: a swap between two checks** (G019's review). A `.git`, `objects` or `refs` swapped for a link and
-   back between the check before a command and the one after it is not seen. Options: (a) hold the Git folder open (fd-based pinning)
-   in the node's git calls; (b) record the residual risk and wait for git to refuse links in its folder. Recommendation: (b), written
-   into the threat model; (a) changes every git call the node makes.
-11. **Replication sends only the changed rows** ([the text](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md), sha256
-    d629e509adf7f502a083e324f4943df3ed79185d743335a98baa41b8487aea2b, t-3448; deferred: "şimdilik beklet bakalım"). Its store step
-    (t-3461, the board kept by card) is built; `settings` still goes whole (265 KB on blackview) on any change. Recommendation: keep it
-    deferred until a standby on a slow link shows the cost; then yes.
-13. **Who hears when a leader's give is accepted** (t-2128 S7c). A leader's give on a shared board carries no `dispatch_ref`, so its
-    claim has no verified provenance and its acceptance notifies nobody (a leader is not a person). Options: (a) the owner who granted
-    the leader, with a reference bound to the grant version and checked at the claim, as `issue_transfer` binds a transfer; (b) nobody,
-    the board's own history only. Recommendation: (a).
-14. **What the roadmap still marks decision:**
-    - M8.6 plan limits for tools other than Claude Code wait on the ADR-0091 per-tool decision (where each tool's limits can be read).
-      Recommendation: one short ADR per tool, each when that tool's limits can be read without its token.
-    - M5.4 P4 (link handlers) and P5 (window-side events; node-side automations need an ADR of their own: now or after P5).
-      Recommendation: P4 next, node-side automations after P5.
-    - M5.6 distribution: an "unreviewed but sandboxed" catalog tier, and members installing sandboxed plugins for themselves.
-      Recommendation: wait until the reviewed catalog has outside authors.
-    - M5.3 a machine's frame colour synced across a person's devices (a third `UserSettings` key, schema). Recommendation: yes,
-      when a person asks.
-    - M6.4 a pushed event stream, M6.6 images in terminals, M7.9 install channels and M7.12 a documentation site: K21 kept them
-      waiting for their own start.
-15. **ADR-0160 option (a), the holder** starts confined agents (a later decision the ADR leaves open; option (c), `agora start-step`,
-    is built). Recommendation: leave it closed while the re-exec step holds.
-17. **A schema comment that is stale** (t-2128 S8 plan, agora-ac): `BoardCall.from_run_id` says it is read for `task_take_next` only,
-    but `task_claim`, `task_checkpoint` and `task_give` read it too. A comment-only change still needs the schema OK.
-    Recommendation: yes, folded into the next schema step.
-19. **The Windows binary is over ADR-0022's 40 MB** (t-4447, t-4458, follow-ups; agent-113's and white/agent-85's numbers). The
-    budget is "single binary incl. web assets ≤ 40 MB per platform" ([performance](../design/performance.md)), and ADR-0022 says a
-    change that cannot meet a budget needs an ADR that changes it explicitly.
-    - **Where it stands:** 0.3.61 as installed was Linux 42.6 MB, macOS 36.8 and Windows 48.1. Since t-4458 (9e681b985, in 0.3.62)
-      stores the web app deflated, Linux is 38.5 MB, macOS about 32.7 and Windows about 44. Only Windows is still over, by about 4 MB.
-    - **What Windows adds:** its x64 unwind tables, `.xdata` 4.6 MB and `.pdata` 1.2 MB, which ELF's `.eh_frame` holds more
-      compactly (the [breakdown](follow-ups.md) on WHITE).
-    - **Already tried and rejected:**
-      - `panic = "abort"` would drop the tables (34.9 MB on Windows), but 17 `catch_unwind` sites in the node, the hub, the TUI
-        and the binary contain panics today: a failing job does not end the node.
-      - `opt-level = "s"` (34.0 MB on Linux) costs the hot paths speed.
-    - **Fat LTO** saves about 2 MB: Linux 42.6 → 40.3, Windows 48.1 → 46.2, with the Windows link at about 9 minutes instead
-      of 5. On its own it would leave Windows near 42, still over.
-
-    Blocks: nothing, but until it is decided the budget row is broken on Windows. Options:
-    - (a) **A per-platform budget:** Windows ≤ 48 MB, Linux and macOS keep 40. It is an ADR-0022 amendment and changes the row in
-      performance.md, with the unwind tables as the reason. It costs nothing, and Windows keeps about 4 MB of headroom.
-    - (b) **Fat LTO for releases only:** a release-only Cargo profile (`lto = "fat"`, inheriting `release`) that `release.yml`
-      builds with. Local `--release` builds, benchmarks and CI keep thin LTO and their build time. Every platform gets about 2 MB of
-      headroom, and each release job takes about 4 more minutes. On its own it does not bring Windows under 40.
-    - (c) **Both.**
-
-    Recommendation: (c). (a) records what Windows needs, and (b) keeps every platform's headroom for the code still to come.
+Nothing waits for an answer today: the maintainer decided every item listed here on 2026-12-11 (below).
 
 ## Decided, waiting on the build
 
+- **2026-12-11, the maintainer's answers, third round** ("hepsi öneri gibi olsun": every waiting item as recommended; the full items
+  are in this page's history at 4b756b351). The 0.3.68 cut waits for the in-flight work that is green soon (Flows offered, the gh
+  read, the hub's held-work notice, input before output); the window's "Update everything" (t-5509 C3c) goes to 0.3.69.
+  - Kept as they are, nothing to build: 1 (a person's Move to keeps ADR-0148's meanings; a done card's reopen when someone asks),
+    8 (the twin suffix stays), 11 (replication of changed rows stays deferred), 14 (the roadmap's decision marks each start in their
+    own time: one short ADR per tool for M8.6, P4 next and node-side automations after P5, no unsandboxed catalog tier yet, M5.3 when
+    a person asks), 15 (ADR-0160 option (a) stays closed).
+  - To build:
+    - 2 (a): an agent's terminal is ended with the pipe agents' session walk; a person's Shell keeps today's.
+    - 3 (c): measure PowerShell 7 in a confined agent and offer it when it starts; `cmd` until then.
+    - 4 (a): an additive Review flag on `LocalTaskBoardChanged` and `LocalReviewBoardSnapshot` (approved schema).
+    - 5: two additive fields carry an agent's current and next confinement level, and the window says when a restart confines more
+      (approved schema).
+    - 6: one additive `AgentKinds` field names the folder a missing program was found in, owner only (approved schema).
+    - 7 (a): a stable error frame on the uplink for a divergent event, shown in the node's status and doctor, then holding off
+      (approved schema, after the next schema window).
+    - 9 (b): the swap between the node's two git checks is written into the threat model as a residual risk.
+    - 13 (a): a leader's accepted give notifies the owner who granted the leader, by a reference bound to the grant version and
+      checked at the claim (approved schema).
+    - 17: `BoardCall.from_run_id`'s comment names every reader, folded into the next schema step (approved).
+    - 19 (c): an ADR-0022 amendment sets Windows' budget to 48 MB (Linux and macOS keep 40), and releases build with a fat-LTO
+      profile.
 - **2026-12-11, the maintainer's answers, second round** ("evet 0.3.68 çıkar, D ve A ikisi de kabul"; were items 20 and 21):
   - ADR-0019 Amendment D (restart a machine's Agora or the hub from the window, without an update, t-6172) is accepted with its
     schema: `node.restart` on by default, and the 2-minute rule after a start.
