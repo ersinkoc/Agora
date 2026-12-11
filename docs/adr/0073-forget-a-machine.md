@@ -1,5 +1,5 @@
 # 0073. Old machines are shown as old, and can be cleaned up
-Status: Accepted
+Status: Accepted; Amendment A Proposed 2026-12-11 (a machine's display name, t-6196)
 Date: 2026-11-14
 Accepted: 2026-11-14 (maintainer's explicit answer to the question "what is your decision on ADR-0073?": "Onaylıyorum"). The open questions' proposed answers stand: old means not seen for 24 hours; no automatic cleanup for now.
 Origin: module M1 (connectivity and visibility). The maintainer's hub lists `linux`, a test node from 2026-11-12 (version 0.3.2). No
@@ -109,3 +109,55 @@ and getting rid of several of them must be one action, not one per machine.
   default, and kept as the option.
 - **Edit the hub's database from the CLI while the hub runs** (as `agora hub devices forget` does for the device list): the hub's view is
   a projection held in memory, so a store edit behind it would not show until a restart, and could race the hub's own writes. Rejected.
+
+## Amendment A: a machine's display name (Proposed 2026-12-11, t-6196)
+
+Status: **Proposed** 2026-12-11 by blackview/agent-225 for agent-224, from GitHub issue #1274. Not accepted. Nothing here may be built
+before the maintainer accepts it and its schema.
+
+**Why.** A machine is shown by the host name its node reports (`NodeOnline.hostname`), beside its id when the two differ. The id is
+fixed at the machine's first start: agents, team roles and leader bindings, task history, grants and certificates are keyed by it, so
+changing it means a new machine. Two gaps:
+- The hub's own node reported only its id (a service started without `HOSTNAME` in its environment, as systemd's are). That is fixed
+  without schema in t-6196's first part: the node reports the host name the system gives (`gethostname`), up to its first dot, and the
+  window shows it beside the id.
+- There is no way to give a machine a name of the owner's choosing ("Build server", "Studio") without a new id.
+
+**Decisions proposed:**
+1. **Command `NodeRename { node_id, display_name }`**, answered by the hub itself (no node is involved, as `NodeForget`).
+   - **Owner only:** the unscoped owner; a member, a viewer or a device limited to projects gets `auth.forbidden`. Recorded in the
+     audit trail: who, which machine, the name before and after.
+   - The name is trimmed; at most 64 characters; no control or hidden characters (`agora_core::text::is_hidden`);
+     `protocol.invalid_message` (`field` `display_name`) otherwise. An empty name clears it, and the host name is shown again.
+   - `node.unknown` for a machine the hub never saw. A machine online or offline can be renamed; an old one too.
+   - It never changes the id. Nothing keyed by the id moves.
+2. **Event `NodeRenamed { node_id, display_name }`** (hub-produced, new event number, golden fixture): the hub's own fact, refused from
+   a node as `NodeForgotten` is, carried to a standby with the rest of the store. The projection keeps the newest per machine. A
+   `NodeForgotten` drops it with the machine; a machine forgotten and back again has no name until it is given one again.
+3. **`NodeSnapshot.display_name`**, sent to everyone who sees that machine (a member sees the machines of their projects, as now).
+4. **How a machine is named everywhere** (Machines, the Board, Team, agent cards, the start window, the TUI, `agora hub machines`): its
+   display name, else its host name, else its id; with the host name and the id beside it, in a muted face, when they differ from what
+   is shown. The id is never hidden where a machine is chosen or acted on (Start, Update, Forget), so a name can never pass for
+   another machine.
+5. **Capability `node.rename.v1`** on the hub. Clients offer the action only when it is present.
+6. **Where it appears:**
+   - **Window:** **Rename…** under a machine card's **Manage**, for the owner: one field with the current name (empty shows the host
+     name as its placeholder), **Save** and **Use the host name** (clears it).
+   - **TUI:** the same action on a machine row.
+   - **CLI:** `agora hub machines rename ID "Name"` (and `""` to clear) sends the command to the running hub, signing in from the hub
+     folder as `agora hub machines forget` does; `agora hub machines` prints the name beside the id.
+
+**Schema (append-only; needs the maintainer's explicit OK). Numbers are the next free ones on `main` when the schema step is built,
+posted on #project before they are written:**
+- `message NodeRename { string node_id = 1; string display_name = 2; }`, a `CommandRequest` arm, answered `empty`;
+- `message NodeRenamed { string node_id = 1; string display_name = 2; }`, an `Event` arm;
+- `NodeSnapshot.display_name = 30` (string);
+- the hub capability `node.rename.v1`.
+
+**Threat model (a row to add with the build).** A display name is the owner's text, shown to the owner and to members who see that
+machine: data, cleaned as every shown text is (no control or hidden characters, bidi isolated as names are). It cannot impersonate
+another machine where it matters: the id stays beside it wherever a machine is chosen or acted on. Only the owner sets it, audited.
+
+**Build order:** 1. schema, fixtures, capability (after the maintainer's OK); 2. the hub (command, event, projection, audit, the
+standby copy); 3. the CLI; 4. the window and the TUI, screenshots in both themes and the Docker visual.
+

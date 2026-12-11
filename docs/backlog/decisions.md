@@ -100,6 +100,12 @@ Schema means an additive protocol step that the maintainer approves before it is
     - (c) **Both.**
 
     Recommendation: (c). (a) records what Windows needs, and (b) keeps every platform's headroom for the code still to come.
+20. **ADR-0073 Amendment A: a machine's display name** (t-6196, GitHub #1274, Proposed 2026-12-11, agent-225). A machine is named by
+    the host name its node reports, beside its fixed id; the owner cannot give it a name of their own without a new id, which drops its
+    agents' bindings, roles and grants. Proposed: the owner's audited `NodeRename` (hub only), the hub's event `NodeRenamed`, and
+    `NodeSnapshot.display_name`, shown before the host name with the id beside it. Schema: one `CommandRequest` arm, one `Event` arm,
+    one `NodeSnapshot` field and the capability `node.rename.v1`. Blocks: Rename under a machine's Manage and
+    `agora hub machines rename`. Recommendation: accept.
 
 ## Decided, waiting on the build
 
