@@ -42,7 +42,9 @@ export interface DiffFile {
   partial?: boolean;
   /** ADR-0080: the node treats this file as secret by its name and sent no content; `added` and `removed` are its counts. */
   secret?: boolean;
-  /** ADR-0071: the machine names this file as changed, but the diff was cut before it: no lines here, and no counts. */
+  /** These counts describe the whole file even if its diff text is partial or absent. */
+  numstat?: boolean;
+  /** ADR-0071: the diff text did not reach this file. */
   unread?: boolean;
 }
 
@@ -50,7 +52,7 @@ export interface DiffFile {
 export interface SecretChange { path: string; added: number; removed: number }
 
 /** A changed file as `git.diff` names it (`GitDiffResult.paths`, ADR-0071), whether or not the diff text reached it. */
-export interface ChangedName { path: string; oldPath?: string; status: DiffStatus; binary: boolean }
+export interface ChangedName { path: string; oldPath?: string; status: DiffStatus; binary: boolean; added?: number; removed?: number }
 
 /** A diff as the views take it: the text, or the text with what the node says beside it: the secret files it left out of the text,
  *  every changed file by name (`paths`, at most 5,000: `pathsCut` when there were more) and whether it cut the text (`cut`). */
@@ -68,7 +70,7 @@ export const diffText = (src: DiffSource): string => (typeof src === 'string' ? 
 export interface GitDiffFields {
   diff?: string | null;
   secretFiles?: readonly { path?: string | null; added?: number | null; removed?: number | null }[] | null;
-  paths?: readonly { path?: Uint8Array | null; status?: number | null; oldPath?: Uint8Array | null; binary?: boolean | null }[] | null;
+  paths?: readonly { path?: Uint8Array | null; status?: number | null; oldPath?: Uint8Array | null; binary?: boolean | null; added?: number | null; removed?: number | null }[] | null;
   pathsTruncated?: boolean | null;
   diffTruncated?: boolean | null;
 }
@@ -86,7 +88,8 @@ export function diffSource(r: GitDiffFields | null | undefined): DiffSource {
   const secretFiles = (r?.secretFiles ?? []).map((c) => ({ path: c.path ?? '', added: Number(c.added ?? 0), removed: Number(c.removed ?? 0) }));
   const paths: ChangedName[] = (r?.paths ?? []).map((p) => {
     const oldPath = nameOf(p.oldPath);
-    return { path: nameOf(p.path), ...(oldPath ? { oldPath } : {}), status: STATUS_OF[p.status ?? 0] ?? 'modified', binary: !!p.binary };
+    return { path: nameOf(p.path), ...(oldPath ? { oldPath } : {}), status: STATUS_OF[p.status ?? 0] ?? 'modified', binary: !!p.binary,
+      ...(p.added != null && p.removed != null && !p.binary ? { added: p.added, removed: p.removed } : {}) };
   }).filter((p) => p.path !== '');
   const named = paths.length > 0 || !!r?.diffTruncated;
   if (!named && secretFiles.length === 0) return diff;
@@ -111,11 +114,20 @@ export function readDiff(src: DiffSource): DiffFile[] {
   if (typeof src === 'string') return files;
   const secret = src.secretFiles ?? [];
   const by = new Map(secret.map((c) => [c.path, c]));
-  const inText = new Set(files.map((f) => f.path));
+  const byPath = new Map(files.map((file) => [file.path, file]));
   for (const n of src.paths ?? []) {
-    if (inText.has(n.path)) continue;
-    inText.add(n.path);
-    files.push({ path: n.path, ...(n.oldPath ? { oldPath: n.oldPath } : {}), status: n.status, binary: n.binary, added: 0, removed: 0, lines: [], hunks: [], unread: true });
+    let file = byPath.get(n.path);
+    if (!file) {
+      file = { path: n.path, ...(n.oldPath ? { oldPath: n.oldPath } : {}), status: n.status, binary: n.binary, added: 0, removed: 0, lines: [], hunks: [], unread: true };
+      byPath.set(n.path, file);
+      files.push(file);
+    }
+    file.binary ||= n.binary;
+    if (!file.binary && n.added !== undefined && n.removed !== undefined) {
+      file.added = n.added;
+      file.removed = n.removed;
+      file.numstat = true;
+    }
   }
   if (secret.length === 0) return files;
   for (const f of files) {
@@ -123,6 +135,24 @@ export function readDiff(src: DiffSource): DiffFile[] {
     if (c) { f.secret = true; f.added = c.added; f.removed = c.removed; f.binary = false; f.lines = []; f.hunks = []; delete f.unread; }
   }
   return files;
+}
+
+export function hasLineCounts(file: DiffFile): boolean {
+  return !file.binary && (!!file.secret || !!file.numstat || (!file.unread && !file.partial));
+}
+
+export function lineTotals(files: readonly DiffFile[], missingFiles = false) {
+  let added = 0, removed = 0, counted = 0, incomplete = missingFiles;
+  for (const file of files) {
+    if (hasLineCounts(file)) {
+      added += file.added;
+      removed += file.removed;
+      counted++;
+    } else if (!file.binary) {
+      incomplete = true;
+    }
+  }
+  return { added, removed, counted, incomplete };
 }
 
 /** The most a node answers for one diff (`MAX_DIFF_BYTES` in agora-node's control.rs); it cuts at a character boundary. */

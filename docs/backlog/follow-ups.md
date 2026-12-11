@@ -47,12 +47,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora_platform::symlink`, which is Unix-only, so they never run on Windows; WHITE measured (agent-85) that git there follows a
   symlinked reflog and `packed-refs` with Developer Mode on. Needed: a test with a Windows symlink helper, run with Developer Mode on
   WHITE.
-- **Changes lists changed files from a names-only source (numstat)** (t-5389, UI round 9 finding 1, 2026-12-09). The Changes place
-  shows one row per folder and nothing under it, so a person clicks again to see what changed (shot:
-  `docs/screenshots/ui-round9-2026-12-09/changes-chromium-1440-dark.png`; frame 1 in `docs/ux/mockups/2026-12-round9/`). Listing the
-  files under each row needs their names with +/− counts, and `git.diff` (`GitDiff`) answers only the whole diff, up to 512 KiB a
-  folder: a list from it would load megabytes over the hub per window. Needs a names-and-counts answer from the node (git's
-  `--numstat` with the ADR-0071 names), which is a schema change (an ADR and the maintainer's OK) before the window can use it.
 - **A shared skill's header lines that only a lenient reader takes as keys** (t-5148, 2026-12-09). `skill_header_ok` gives a header
   that holds, after a key, an indented line shaped like `allowed-tools: Bash`, or `description:b`. PyYAML cannot parse such a header, so
   a strict reader sees no key. Claude Code retries a header that fails to parse ("changed its line endings and quoted values"), and

@@ -4992,3 +4992,14 @@ flow-refused-branch = bir denetim kendi “Denetim geçtiyse” adımına gitmel
 flow-refused-unreachable = hiçbir adım ona gitmiyor
 flow-setup-text-refused = Metin henüz bir akış değil
 flow-setup-wider = Akış kurmak ya da değiştirmek için daha geniş bir pencere kullan.
+
+# Değişiklik dosyaları ve satır sayıları (t-5960).
+changes-show-files = Dosyaları göster
+changes-read-files = Tekrar dene
+changes-reading-files = Değişen dosyalar okunuyor…
+changes-read-files-failed = Değişen dosyalar okunamadı.
+changes-binary-mark = İkili dosya
+changes-known-counts = Sayısı bilinen dosyaların toplamı
+changes-counts-unavailable = Satır sayıları yok
+changes-more-files = Daha fazla dosya göster
+changes-line-counts = { $added } eklendi, { $removed } silindi

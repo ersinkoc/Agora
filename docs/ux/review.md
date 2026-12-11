@@ -4,6 +4,10 @@ Opened from Changes in the main window. Review the selected workspace's changes 
 worktree, branch review can also compare against its base. Shared folders have one shared diff; do not attribute it to one agent.
 Non-Git folders have files and sessions without a Git diff/history view (ADR-0052).
 
+In **Changes**, expand **Show files** on a workspace to see each changed path, its added and removed lines, and the workspace totals.
+The list marks binary files separately. When only some line counts are available, the totals cover the files with readable counts.
+Opening the workspace row brings up the full review.
+
 - Header: agent, kind, node, branch → base branch, commits ahead/behind, test status if reported.
 - Left: changed files list with +/− counts, grouped by directory; filter by status.
 - Center: side-by-side or unified diff; syntax highlighting; collapsed unchanged regions.

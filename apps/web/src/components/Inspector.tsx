@@ -20,6 +20,8 @@ import { ChannelNotices, TeamChat } from './TeamChat';
 import { TeamChatComposer } from './TeamChatComposer';
 
 import { PairCards, type PairingUi } from './Pairing';
+import type { DiffSource } from '../net/diff';
+import { ChangeFilesDisclosure } from './ChangeFilesDisclosure';
 import { pathParts } from '../net/paneTools';
 import { badgeText, railItems, railLabel, resolveTab, type RailTab } from './rail';
 import { useCommands } from '../keys/registry';
@@ -151,7 +153,7 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
 
 // One subject of the details, on its own: the Inspector's tabs and the layout's panels (ADR-0068) draw the same thing.
 export type DetailsTab = Tab;
-export function Details({ tab, fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, pairing, calm }: {
+export function Details({ tab, fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, loadChanges, pairing, calm }: {
   calm?: string;
   tab: Tab;
   fleet?: readonly AgentTileModel[];
@@ -174,6 +176,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
   // t-4475: Review on a request the side card cannot show whole: that request on Needs you's page (the shell). Without it, the agent.
   onRequest?: (approvalId: string) => void;
   onPane?: (id: string) => void;
+  loadChanges?: (agent: AgentTileModel) => Promise<DiffSource>;
   pairing?: PairingUi;
 }) {
   const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0);
@@ -200,12 +203,15 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
           onReview={onRequest ? () => onRequest(a.id) : undefined} onResolve={onResolve ? (ok, choice, always) => onResolve(a, ok, choice, always) : undefined} twoLines />; })}
       </div>}
     {tab === 'changes' && (changed.length === 0 ? <EmptyState icon="check" title={t('empty-changes-title')} hint={t('empty-changes-hint')} /> : <ul className="m-0 grid grid-cols-1 list-none gap-1 p-0">
-        {changed.map(a => <li key={a.id} className="flex items-center gap-1">
-          <button type="button" className="ide-row min-w-0 flex-1 justify-between gap-3 py-1.5" onClick={() => (onReview ? onReview(a.id) : onOpen(a.id))} title={`${visible(a.workspace)} · ${visible(a.machine)}`}>
-            <ChangesRowText a={a} />
-            <span className="kit-tag flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>
-          </button>
-          {onPane && <button type="button" className="ide-iconbtn flex-none" onClick={() => onPane(a.id)} aria-label={t('pane-open-beside-named', { name: visible(a.shared ? a.workspace : a.name) })} title={t('pane-open-changes')}><Icon name="splitRight" /></button>}
+        {changed.map(a => <li key={a.id} className="min-w-0">
+          <div className="flex items-center gap-1">
+            <button type="button" className="ide-row min-w-0 flex-1 justify-between gap-3 py-1.5" onClick={() => (onReview ? onReview(a.id) : onOpen(a.id))} title={`${visible(a.workspace)} · ${visible(a.machine)}`}>
+              <ChangesRowText a={a} />
+              <span className="kit-tag flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>
+            </button>
+            {onPane && <button type="button" className="ide-iconbtn flex-none" onClick={() => onPane(a.id)} aria-label={t('pane-open-beside-named', { name: visible(a.shared ? a.workspace : a.name) })} title={t('pane-open-changes')}><Icon name="splitRight" /></button>}
+          </div>
+          {loadChanges && a.workspaceRef && <ChangeFilesDisclosure key={`${a.workspaceRef.node}/${a.workspaceRef.id}`} agent={a} load={loadChanges} />}
         </li>)}
       </ul>)}
     {tab === 'board' && boards.length > 0 && <SharedBoards boards={boards} />}

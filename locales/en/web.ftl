@@ -5226,3 +5226,14 @@ flow-refused-branch = a check must lead to its “If the check passed”, and on
 flow-refused-unreachable = no step leads to it
 flow-setup-text-refused = The text is not a flow yet
 flow-setup-wider = To set a flow up or change it, use a wider window.
+
+# Changes file summaries and line counts (t-5960).
+changes-show-files = Show files
+changes-read-files = Try again
+changes-reading-files = Reading changed files…
+changes-read-files-failed = Could not read the changed files.
+changes-binary-mark = Binary
+changes-known-counts = Known counts only
+changes-counts-unavailable = Counts unavailable
+changes-more-files = Show more files
+changes-line-counts = { $added } added, { $removed } removed

@@ -6,7 +6,7 @@ import { markRanges } from '../net/highlight';
 import { useHighlightedFile, useHighlightedLines } from '../highlight/useHighlight';
 import {
   baseName, byFolder, firstVisible, readDiff, changedSpan, lineEndingOnly, countByStatus, diffCut, fileLines, gapLines, gapsOf, matchesFile, namesAll, pairedLines, parseDiff,
-  sameChange, splitRows, type DiffFile, type DiffLine, type DiffSource, type DiffStatus, type Gap,
+  sameChange, splitRows, hasLineCounts, lineTotals, type DiffFile, type DiffLine, type DiffSource, type DiffStatus, type Gap,
 } from '../net/diff';
 import { Rounds } from '../net/rounds';
 import { Icon } from './Icon';
@@ -39,8 +39,11 @@ export function StatusBadge({ status }: { status: DiffStatus }) {
   return <span className={`w-4 flex-none text-center font-mono text-xs font-bold ${STATUS_CLASS[status]}`} title={t(`changes-status-${status}`)}>{t(`changes-badge-${status}`)}</span>;
 }
 
-function Counts({ added, removed }: { added: number; removed: number }) {
-  return <span className="flex-none font-mono text-xs"><span className="text-finished">+{added}</span> <span className="text-removed">−{removed}</span></span>;
+export function Counts({ added, removed }: { added: number; removed: number }) {
+  return <span className="flex-none font-mono text-xs">
+    <span className="sr-only">{t('changes-line-counts', { added, removed })}</span>
+    <span aria-hidden="true"><span className="text-finished">+{added}</span> <span className="text-removed">−{removed}</span></span>
+  </span>;
 }
 
 export function ChangesView({ load, read, changed }: {
@@ -108,7 +111,8 @@ export function ChangesView({ load, read, changed }: {
   }, [files, filter, query]);
   const groups = useMemo(() => byFolder(visible), [visible]);
   const order = useMemo(() => groups.flatMap((g) => g.files.map((f) => f.path)), [groups]);
-  const totals = useMemo(() => files.reduce((s, f) => ({ added: s.added + f.added, removed: s.removed + f.removed }), { added: 0, removed: 0 }), [files]);
+  const missingFiles = typeof diff === 'object' && diff.truncated && !diff.named;
+  const totals = useMemo(() => lineTotals(files, missingFiles), [files, missingFiles]);
 
   const listed = files.find((f) => f.path === selected);
   const loaded = selected !== undefined ? single.get(selected) : undefined;
@@ -211,7 +215,7 @@ export function ChangesView({ load, read, changed }: {
   return (
     <div className="flex h-full min-h-0 flex-col" onKeyDown={onKey}>
       <div className="ide-bar flex-none flex-wrap gap-y-1.5 border-b py-1.5">
-        <span className="me-1 text-xs text-muted">{t('changes-summary', { count: files.length })} <Counts {...totals} /></span>
+        <span className="me-1 text-xs text-muted">{t('changes-summary', { count: files.length })} {totals.counted > 0 && <><Counts {...totals} />{totals.incomplete && <> · {t('changes-known-counts')}</>}</>}</span>
         <div role="radiogroup" aria-label={t('changes-filter')} className="flex flex-wrap items-center gap-1">
           {filters.filter((f) => f === 'all' || counts[f] > 0).map((f) => (
             <button key={f} type="button" role="radio" aria-checked={filter === f} onClick={() => setFilter(f)}
@@ -251,18 +255,22 @@ export function ChangesView({ load, read, changed }: {
                     <span className="truncate font-mono" dir="ltr">{visibleText(g.folder)}</span>
                   </button>
                 )}
-                {!closed && g.files.map((f) => (
-                  <div key={f.path} id={optionId(f.path)} role="option" aria-selected={f.path === selected} aria-current={f.path === selected}
-                    onClick={() => select(f.path)} {...pathMenu(f.path, { open: () => select(f.path), openLabel: 'files-menu-open-diff' })} title={visibleText(f.oldPath ? `${f.oldPath} → ${f.path}` : f.path)}
-                    className={`ide-row cursor-pointer ${g.folder !== '' ? 'ps-7' : ''}`}>
-                    <StatusBadge status={f.status} />
-                    <span className={`min-w-0 flex-1 truncate font-mono text-xs ${f.status === 'deleted' ? 'text-muted line-through' : ''}`} dir="ltr">{visibleText(baseName(f.path))}</span>
-                    {f.partial && <span className="text-xs text-muted" title={t('changes-partial')}>…</span>}
-                    {f.secret && <span className="flex-none text-muted" title={t('changes-secret')}><Icon name="lock" className="size-3" /><span className="sr-only">{t('changes-secret')}</span></span>}
-                    {f.unread && !readAlone(f.path) ? <span className="flex-none text-xs text-muted" title={t('changes-unread')}>{t('changes-unread-mark')}</span>
-                      : !f.binary && <Counts added={readAlone(f.path)?.added ?? f.added} removed={readAlone(f.path)?.removed ?? f.removed} />}
-                  </div>
-                ))}
+                {!closed && g.files.map((f) => {
+                  const counted = hasLineCounts(f) ? f : readAlone(f.path);
+                  return (
+                    <div key={f.path} id={optionId(f.path)} role="option" aria-selected={f.path === selected} aria-current={f.path === selected}
+                      onClick={() => select(f.path)} {...pathMenu(f.path, { open: () => select(f.path), openLabel: 'files-menu-open-diff' })} title={visibleText(f.oldPath ? `${f.oldPath} → ${f.path}` : f.path)}
+                      className={`ide-row cursor-pointer ${g.folder !== '' ? 'ps-7' : ''}`}>
+                      <StatusBadge status={f.status} />
+                      <span className={`min-w-0 flex-1 truncate font-mono text-xs ${f.status === 'deleted' ? 'text-muted line-through' : ''}`} dir="ltr">{visibleText(baseName(f.path))}</span>
+                      {f.partial && <span className="text-xs text-muted" title={t('changes-partial')}>…</span>}
+                      {f.secret && <span className="flex-none text-muted" title={t('changes-secret')}><Icon name="lock" className="size-3" /><span className="sr-only">{t('changes-secret')}</span></span>}
+                      {f.unread && !readAlone(f.path) && <span className="flex-none text-xs text-muted" title={t('changes-unread')}>{t('changes-unread-mark')}</span>}
+                      {counted && hasLineCounts(counted) ? <Counts {...counted} />
+                        : f.binary ? <span className="flex-none text-xs text-muted">{t('changes-binary-mark')}</span> : null}
+                    </div>
+                  );
+                })}
               </div>
             );
           })}
@@ -279,7 +287,7 @@ export function ChangesView({ load, read, changed }: {
                   <span className="font-semibold text-ink">{visibleText(baseName(file.path))}</span>
                   {file.oldPath && <span className="ms-2 text-xs text-muted">{t('changes-renamed-from', { name: visibleText(file.oldPath) })}</span>}
                 </span>
-                {!file.binary && !file.unread && <Counts added={file.added} removed={file.removed} />}
+                {hasLineCounts(listed ?? file) ? <Counts {...(listed ?? file)} /> : hasLineCounts(file) && <Counts {...file} />}
                 {read && gapsOf(file).length > 0 && <button type="button" className="ide-iconbtn w-auto px-2 text-xs" aria-pressed={whole.has(file.path)} onClick={() => toggleWhole(file)}>{t('changes-whole-file')}</button>}
                 <button type="button" className="ide-iconbtn" disabled={at <= 0} onClick={() => step(-1)} aria-label={t('changes-prev')} title={`${t('changes-prev')} (k)`}><Icon name="chevron" className="-rotate-90" /></button>
                 <button type="button" className="ide-iconbtn" disabled={at < 0 || at >= order.length - 1} onClick={() => step(1)} aria-label={t('changes-next')} title={`${t('changes-next')} (j)`}><Icon name="chevron" className="rotate-90" /></button>
