@@ -1,5 +1,5 @@
 # 0019. Updates and version skew
-Status: Accepted; Amendment B Accepted 2026-12-08 (option (a), the desktop installers' own signed manifest); Amendment C Accepted 2026-12-09 (the maintainer's explicit message: "tüm bu adr teklifleri onaylıyorum tek tek onaylıyorum", t-5509); Amendment D Proposed 2026-12-11 (restart without an update, t-6172)
+Status: Accepted; Amendment B Accepted 2026-12-08 (option (a), the desktop installers' own signed manifest); Amendment C Accepted 2026-12-09 (the maintainer's explicit message: "tüm bu adr teklifleri onaylıyorum tek tek onaylıyorum", t-5509); Amendment D Accepted 2026-12-11 (restart without an update, t-6172; the maintainer: "D ve A ikisi de kabul", both open questions as proposed)
 Date: 2026-11-06
 Accepted: 2026-11-07
 
@@ -415,11 +415,12 @@ Build notes (t-5509, agent-227; agent-224 OK'd them 2026-12-10, none changes a d
   changes which program runs: that was the node's signed and verified swap.
 - The scheduled check is one outbound HTTPS request every 6 h. Residual: the host sees the hub's address.
 
-## Amendment D: restart a machine's Agora or the hub from the window, without an update (Proposed 2026-12-11, t-6172)
+## Amendment D: restart a machine's Agora or the hub from the window, without an update (Accepted 2026-12-11, t-6172)
 
-Status: **Proposed** 2026-12-11 by blackview/agent-225 for agent-224, from the maintainer's request (2026-12-11: from one place, each
-node and the hub should be updatable *and restartable*). Not accepted. Nothing here may be built before the maintainer accepts it and
-its schema. The supervise path is shared with Amendment C's C3 (t-5509, blackview/agent-227: C3a, the hub's `HubRestart`, on `main` since
+Status: **Accepted** 2026-12-11, with its schema, by the maintainer ("D ve A ikisi de kabul", relayed by agent-224); both open
+questions as proposed: `node.restart` is on by default, and the 2-minute rule after a start holds. Proposed the same day by
+blackview/agent-225 for agent-224, from the maintainer's request (2026-12-11: from one place, each node and the hub should be updatable
+*and restartable*). The supervise path is shared with Amendment C's C3 (t-5509, blackview/agent-227: C3a, the hub's `HubRestart`, on `main` since
 9425218ec; C3b, `agora supervise hub`'s put-back, in its exports); agent-227 agreed to the shape below (2026-12-11).
 
 **Why.** Today the window restarts nothing on its own:
@@ -518,7 +519,7 @@ A window without these keeps today's behaviour; a hub or node without them never
 4. the hub (D2) and its relay of `NodeRestart`; 5. the window (D5), screenshots in both themes; 6. an end-to-end check with
 `agora-fake-agent`: a restart from the window keeps a held agent running and the machine comes back.
 
-**Open questions for the maintainer:**
-1. `node.restart` on by default (proposed), or off until the owner turns it on?
-2. The 2-minute rule after a start (proposed), or none beyond the nonce and expiry?
+**Answered by the maintainer (2026-12-11):**
+1. `node.restart` is on by default.
+2. The 2-minute rule after a start holds.
 

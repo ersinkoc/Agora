@@ -1,5 +1,5 @@
 # 0073. Old machines are shown as old, and can be cleaned up
-Status: Accepted; Amendment A Proposed 2026-12-11 (a machine's display name, t-6196)
+Status: Accepted; Amendment A Accepted 2026-12-11 (a machine's display name, t-6196; the maintainer: "D ve A ikisi de kabul")
 Date: 2026-11-14
 Accepted: 2026-11-14 (maintainer's explicit answer to the question "what is your decision on ADR-0073?": "Onaylıyorum"). The open questions' proposed answers stand: old means not seen for 24 hours; no automatic cleanup for now.
 Origin: module M1 (connectivity and visibility). The maintainer's hub lists `linux`, a test node from 2026-11-12 (version 0.3.2). No
@@ -110,10 +110,10 @@ and getting rid of several of them must be one action, not one per machine.
 - **Edit the hub's database from the CLI while the hub runs** (as `agora hub devices forget` does for the device list): the hub's view is
   a projection held in memory, so a store edit behind it would not show until a restart, and could race the hub's own writes. Rejected.
 
-## Amendment A: a machine's display name (Proposed 2026-12-11, t-6196)
+## Amendment A: a machine's display name (Accepted 2026-12-11, t-6196)
 
-Status: **Proposed** 2026-12-11 by blackview/agent-225 for agent-224, from GitHub issue #1274. Not accepted. Nothing here may be built
-before the maintainer accepts it and its schema.
+Status: **Accepted** 2026-12-11, with its schema, by the maintainer ("D ve A ikisi de kabul", relayed by agent-224). Proposed the
+same day by blackview/agent-225 for agent-224, from GitHub issue #1274.
 
 **Why.** A machine is shown by the host name its node reports (`NodeOnline.hostname`), beside its id when the two differ. The id is
 fixed at the machine's first start: agents, team roles and leader bindings, task history, grants and certificates are keyed by it, so

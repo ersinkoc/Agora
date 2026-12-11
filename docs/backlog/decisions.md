@@ -100,22 +100,14 @@ Schema means an additive protocol step that the maintainer approves before it is
     - (c) **Both.**
 
     Recommendation: (c). (a) records what Windows needs, and (b) keeps every platform's headroom for the code still to come.
-20. **ADR-0073 Amendment A: a machine's display name** (t-6196, GitHub #1274, Proposed 2026-12-11, agent-225). A machine is named by
-    the host name its node reports, beside its fixed id; the owner cannot give it a name of their own without a new id, which drops its
-    agents' bindings, roles and grants. Proposed: the owner's audited `NodeRename` (hub only), the hub's event `NodeRenamed`, and
-    `NodeSnapshot.display_name`, shown before the host name with the id beside it. Schema: one `CommandRequest` arm, one `Event` arm,
-    one `NodeSnapshot` field and the capability `node.rename.v1`. Blocks: Rename under a machine's Manage and
-    `agora hub machines rename`. Recommendation: accept.
-21. **ADR-0019 Amendment D: restart a machine's Agora or the hub from the window, without an update** (t-6172, Proposed
-    2026-12-11, agent-225; the supervise path shared with agent-227's C3). A machine restarts from the window only inside an update today,
-    the hub only into a newer release. Proposed: `NodeRestart`, signed by the owner's device and checked on the node (policy
-    `node.restart`, at most one per 2 minutes after a start), and `HubRestartPlain`, the owner's audited command, both through a restart
-    marker `agora supervise` reads. Schema: two `CommandRequest` arms, two capabilities, the signing domain `agora-node-restart-v1`
-    and one error code. Blocks: the window's Restart items. Questions: `node.restart` on by default (recommended) or off; the
-    2-minute rule (recommended) or none. Recommendation: accept with both as proposed.
 
 ## Decided, waiting on the build
 
+- **2026-12-11, the maintainer's answers, second round** ("evet 0.3.68 çıkar, D ve A ikisi de kabul"; were items 20 and 21):
+  - ADR-0019 Amendment D (restart a machine's Agora or the hub from the window, without an update, t-6172) is accepted with its
+    schema: `node.restart` on by default, and the 2-minute rule after a start.
+  - ADR-0073 Amendment A (a machine's display name, t-6196, GitHub #1274) is accepted with its schema.
+  - A 0.3.68 patch release, once the fix for a list made while an agent starts losing its launch level and account is on `main`.
 - **2026-12-11, the maintainer's answers** ("1,2,3 kabul 4 ikisi de evet, 5 evet, 6 anahtar kapalı kalsın, 7 evet, 500, 8 evet"):
   - ADR-0173 (the leader told of held work in a shared folder), ADR-0151 Amendment A (one root step left after an update) and
     ADR-0174 (a machine that refuses the hub's team says so; the signed reset (c2) not now) are accepted with their schema.
