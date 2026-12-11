@@ -10621,10 +10621,15 @@ fn adr_0155_acceptance_flow_runs_across_two_machines() {
     };
     let t_history = history(&mut call, &t);
     let r_history = history(&mut call, &r);
+    // t-6239: a leader's give is claimed under its dispatch reference, so T's history has the hub's Dispatched line naming the leader
+    // A for the owner, with B as the assignee (as the owner's own give has), not a Claimed line by B.
     assert!(
         t_history
             .iter()
-            .any(|h| h.kind() == v1::TaskHistoryKind::Claimed && h.actor_agent_id == b_key),
+            .any(|h| h.kind() == v1::TaskHistoryKind::Dispatched
+                && h.assignee_agent_id == b_key
+                && h.actor_user_id == "owner"
+                && h.text == format!("leader:{a_key}")),
         "{t_history:?}"
     );
     assert!(
