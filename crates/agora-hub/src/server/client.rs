@@ -1830,7 +1830,10 @@ where
         // Watching the connection too: a client that went away ends this task.
         // A terminal frame from a node wakes this loop at once (input and output latency must not wait for the next tick).
         let received = tokio::select! {
+            biased;
             r = tokio::time::timeout(PUSH, conn.recv()) => r,
+            // A node answered: sent at the top of the loop, now (`answer_ready`).
+            () = an_answer(inflight) => continue,
             Some(rf) = relay_frames.recv(), if !paced || room > 0 => {
                 if paced {
                     room = room.saturating_sub(i64::try_from(rf.payload.len()).unwrap_or(i64::MAX));
@@ -1838,8 +1841,6 @@ where
                 conn.send(&frame(rf.stream, rf.kind, rf.payload)).await?;
                 continue;
             }
-            // A node answered: sent at the top of the loop, now (`answer_ready`).
-            () = an_answer(inflight) => continue,
         };
         match received {
             Ok(Ok(Some(f))) => match (f.stream_id, f.kind) {

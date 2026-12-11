@@ -514,3 +514,74 @@ async fn a_keys_echo_through_many_panes_and_windows_with_a_slow_one() {
         row(panes, windows, slow, pane_rate, secs).await;
     }
 }
+
+/// t-5963: continuous input (a held/auto-repeating key) must not starve output frames, and flooding output must not drop or
+/// starve input echoes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn continuous_input_does_not_starve_output() {
+    let (st, addr, rt) = start_hub();
+    let stop = Arc::new(AtomicBool::new(false));
+    let a = node(&st, rt.handle()).await;
+    machine(a, 5, 1024 * 1024, Arc::clone(&stop));
+
+    let mut c = window(addr).await;
+    for pane in 1..=5 {
+        c.send(&subscribe_pane(pane)).await.unwrap();
+    }
+    // Wait until all 5 subscriptions are accepted before typing, so no early key is sent before its relay is live.
+    let mut subs_ok = 0usize;
+    while subs_ok < 5 {
+        let fr = recv(&mut c).await;
+        if fr.stream_id == STREAM_COMMANDS && fr.kind == 1 {
+            subs_ok += 1;
+        }
+    }
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Frame>(128);
+    for n in 0u64..100 {
+        tx.send(key(n, 5)).await.unwrap();
+    }
+    drop(tx);
+
+    let mut echoes = 0usize;
+    let mut flood_bytes = 0usize;
+    let mut owed = 0u64;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+
+    while echoes < 100 || flood_bytes < 64 * 1024 {
+        let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !rem.is_zero(),
+            "timed out: echoes={echoes}, flood_bytes={flood_bytes}"
+        );
+        tokio::select! {
+            biased;
+            Some(k) = rx.recv() => {
+                c.send(&k).await.unwrap();
+            }
+            fr = tokio::time::timeout(rem, c.recv()) => {
+                let fr = fr.unwrap().unwrap().unwrap();
+                if fr.stream_id >= FIRST_DYNAMIC_STREAM && fr.kind == 0 {
+                    owed += fr.payload.len() as u64;
+                    if owed >= 32 * 1024 {
+                        let credit = v1::RelayCredit { bytes: owed };
+                        c.send(&f(STREAM_CONTROL, kinds::RELAY_CREDIT, credit.encode_to_vec())).await.unwrap();
+                        owed = 0;
+                    }
+                    if echo_of(&fr, 5).is_some() {
+                        echoes += 1;
+                    } else {
+                        flood_bytes += fr.payload.len();
+                    }
+                }
+            }
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    rt.shutdown_background();
+    assert_eq!(echoes, 100, "all 100 continuous keys must echo");
+    assert!(
+        flood_bytes >= 64 * 1024,
+        "output must still make progress during continuous input (got {flood_bytes} bytes)"
+    );
+}

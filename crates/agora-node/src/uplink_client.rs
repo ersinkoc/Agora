@@ -1884,6 +1884,7 @@ where
         }
         waited = Wake::now();
         let received = tokio::select! {
+            biased;
             r = tokio::time::timeout(TICK, conn.recv()) => r,
             Some(answer) = answers.recv() => {
                 if waited.jumped(live.suspended_after) {

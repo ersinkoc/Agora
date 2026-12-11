@@ -670,11 +670,7 @@ where
         }
         let idle;
         let received = tokio::select! {
-            r = tokio::time::timeout(ACK_IDLE, frames.recv(conn)) => r,
-            Some(answer) = posted.recv() => {
-                put(conn, &frame(STREAM_COMMANDS, 1, answer.encode_to_vec()), silence).await?;
-                continue;
-            }
+            biased;
             to_node = commands.recv() => {
                 // The router let this connection's queue go: a newer connection of the node replaced it. It ends here, so a node
                 // still talking on it reads the end and dials again. Kept open, it streamed events (the machine's last-seen stayed
@@ -714,6 +710,11 @@ where
                 }
                 continue;
             }
+            Some(answer) = posted.recv() => {
+                put(conn, &frame(STREAM_COMMANDS, 1, answer.encode_to_vec()), silence).await?;
+                continue;
+            }
+            r = tokio::time::timeout(ACK_IDLE, frames.recv(conn)) => r,
             // ADR-0088 Amendment A: preview bytes are the lowest priority and never delay a command (a keystroke is one).
             Some(p) = async { match previews.as_mut() { Some(q) => q.recv().await, None => None } }, if commands.is_empty() => {
                 put(conn, &frame(p.stream, p.kind, p.payload), silence).await?;
