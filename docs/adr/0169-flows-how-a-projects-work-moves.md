@@ -249,6 +249,9 @@ it, until the window has a place for it (the follow-up stays); when the project 
   `TaskDispatch.flow_give` (10); `FLOW_STEP` (20); `flow.shared.v1`, named and offered by neither side; fixtures under
   `schema/fixtures/flow/` and `v1/`. Inert until the build steps: the hub refuses a client's `flow_give` whatever its role, and a node
   answers one `protocol.capability_missing` `flow.shared.v1`.
+- Built (S3d-1a, the hub's part of S3d-1): the hub takes and stops the unscoped owner's flow for a shared project (`Route::SharedFlow`,
+  `Hub::shared_flow_command`), keeps it with the board's team and its state, and records `FlowChanged`. The relay and the node keeping
+  the statement are S3d-1b.
 
 ### Build order
 

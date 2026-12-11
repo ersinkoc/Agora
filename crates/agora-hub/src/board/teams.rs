@@ -6,9 +6,14 @@
 //! without the board. ADR-0155 slice 2 (t-2128 S7a): the leader's grant in force is kept beside it as the owner's signed statement
 //! (`grant`, hex), and read back from those bytes only, so what the hub keeps cannot say other than what the owner signed; a damaged one
 //! is left out without the team. An expired grant is kept: the hub's sweep states its end (`Hub::end_expired_grants`).
+//! ADR-0169 Amendment A (t-6269 S3d-1a): the flow the owner enabled is kept the same way (`flow`: its signed statement, hex, and its
+//! state), read back from the statement only; a damaged one is left out without the team, and a state the hub cannot read is a stop.
 
-use agora_core::team::{AgentIdentity, GrantAction, LeaderGrant, Role, TeamMember, TeamState};
+use agora_core::team::{
+    AgentIdentity, GrantAction, KeptFlow, LeaderGrant, Role, TeamMember, TeamState,
+};
 use agora_core::{AgentId, NodeId, RunId};
+use agora_protocol::v1::FlowState;
 use serde_json::{json, Value};
 
 /// The most members one stored team holds (the writer's own cap).
@@ -19,7 +24,11 @@ fn hex(bytes: &[u8; 16]) -> String {
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) || text.len() > 2 * MAX_STATEMENT {
+    unhex_up_to(text, MAX_STATEMENT)
+}
+
+fn unhex_up_to(text: &str, max: usize) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || text.len() > 2 * max {
         return None;
     }
     (0..text.len())
@@ -30,6 +39,66 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 
 /// The most bytes one stored grant statement holds (a `TeamGrant` is far smaller: ids, two runs, four actions, a signature).
 const MAX_STATEMENT: usize = 16 * 1024;
+
+/// ADR-0169 Amendment A: the most bytes one stored flow statement holds: the flow at its cap, and room for the rest of the statement
+/// (32 bindings, the ids, a signature).
+const MAX_FLOW_STATEMENT: usize = agora_protocol::flow::MAX_FLOW_BYTES + 16 * 1024;
+
+/// ADR-0169 Amendment A (t-6269 S3d-1a): what an owner's flow statement says, for the team, read from `statement` alone (the node's
+/// `flow_of`): `None` for one that does not decode, makes no team version, or whose flow is not the SHA-256 it states. The statement is
+/// kept as received.
+pub(crate) fn flow_from_statement(statement: &[u8]) -> Option<KeptFlow> {
+    if statement.len() > MAX_FLOW_STATEMENT {
+        return None;
+    }
+    let s: agora_protocol::v1::FlowStatement = prost::Message::decode(statement).ok()?;
+    let sha256: [u8; 32] = s.flow_sha256.as_slice().try_into().ok()?;
+    if s.team_version == 0
+        || ring::digest::digest(&ring::digest::SHA256, &s.flow).as_ref() != sha256
+    {
+        return None;
+    }
+    Some(KeptFlow {
+        sha256,
+        version: s.team_version,
+        expires_at_ms: s.expires_at_ms,
+        statement: statement.to_vec(),
+    })
+}
+
+/// The word a stored board keeps for a flow's state. Only the states a kept flow can be in: a replaced flow is no longer kept.
+fn state_word(state: FlowState) -> &'static str {
+    match state {
+        FlowState::Enabled => "enabled",
+        FlowState::BudgetSpent => "budget_spent",
+        FlowState::Expired => "expired",
+        FlowState::Stopped | FlowState::Replaced | FlowState::Unspecified => "stopped",
+    }
+}
+
+/// ADR-0169 Amendment A (t-6269 S3d-1a): `team`'s flow as the stored board keeps it beside the team (`team.flow`), with `state`; `None`
+/// when the team keeps none. A flow with no state known is stored stopped, so nothing the hub cannot account for runs.
+pub(crate) fn flow_json(team: &TeamState, state: Option<FlowState>) -> Option<Value> {
+    let flow = team.flow()?;
+    Some(json!({
+        "statement": flow.statement.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+        "state": state_word(state.unwrap_or(FlowState::Stopped)),
+    }))
+}
+
+/// ADR-0169 Amendment A (t-6269 S3d-1a): the state a stored board keeps for `team`'s flow (`team` as [`team_of`] read it): `None` when
+/// the team keeps no flow; a word the hub does not know is a stop.
+pub(crate) fn flow_state_of(stored: &Value, team: &TeamState) -> Option<FlowState> {
+    team.flow()?;
+    Some(
+        match stored.get("team")?.get("flow")?.get("state")?.as_str() {
+            Some("enabled") => FlowState::Enabled,
+            Some("budget_spent") => FlowState::BudgetSpent,
+            Some("expired") => FlowState::Expired,
+            _ => FlowState::Stopped,
+        },
+    )
+}
 
 /// The owner's signed grant as the protocol carries it, read from the statement the team keeps (`None` if it does not decode).
 pub(crate) fn wire_grant(grant: &LeaderGrant) -> Option<agora_protocol::v1::TeamGrant> {
@@ -153,9 +222,20 @@ pub(crate) fn team_of(stored: &Value) -> Option<TeamState> {
         .and_then(unhex)
         .and_then(|bytes| grant_from_statement(&bytes));
     // A grant that does not hold in this team (another leader, run or a later version) is left out, the team kept.
-    Some(match grant {
+    let team_now = match grant {
         Some(grant) => TeamState::restore_with_grant(version, members, Some(grant)).unwrap_or(bare),
         None => bare,
+    };
+    // ADR-0169 Amendment A: the flow, from its statement alone; one made at a later version than the team's is left out, the team kept.
+    let flow = team
+        .get("flow")
+        .and_then(|f| f.get("statement"))
+        .and_then(Value::as_str)
+        .and_then(|text| unhex_up_to(text, MAX_FLOW_STATEMENT))
+        .and_then(|bytes| flow_from_statement(&bytes));
+    Some(match flow {
+        Some(flow) => team_now.clone().with_flow(Some(flow)).unwrap_or(team_now),
+        None => team_now,
     })
 }
 
@@ -321,6 +401,49 @@ impl super::Boards {
         let team = self.team(project);
         let user = self.granted_by_locked(project, &team)?;
         Some((team.grant()?.version, user))
+    }
+
+    /// ADR-0169 Amendment A (t-6269 S3d-1a): the state of `project`'s flow, for the flow of that SHA-256 (`None`: none known).
+    pub(crate) fn set_flow_state(&self, project: &str, state: Option<([u8; 32], FlowState)>) {
+        let mut states = self.flow_states.lock().unwrap_or_else(|e| e.into_inner());
+        match state {
+            Some(state) => {
+                states.insert(project.to_owned(), state);
+            }
+            None => {
+                states.remove(project);
+            }
+        }
+    }
+
+    /// ADR-0169 Amendment A (t-6269 S3d-1a): the state of `team`'s flow on `project`'s board, for that very flow only (`None`: the team
+    /// keeps no flow, or no state is known for it). Takes only the `flow_states` lock, so a caller may hold `by_project`.
+    pub(crate) fn flow_state_locked(&self, project: &str, team: &TeamState) -> Option<FlowState> {
+        let sha256 = team.flow()?.sha256;
+        self.flow_states
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .filter(|(of, _)| *of == sha256)
+            .map(|(_, state)| *state)
+    }
+
+    /// ADR-0169 Amendment A (t-6269 S3d-1a): the flow `project`'s team keeps and its state (a kept flow with no state known is stopped).
+    pub(crate) fn flow(&self, project: &str) -> Option<(KeptFlow, FlowState)> {
+        let team = self.team(project);
+        let state = self
+            .flow_state_locked(project, &team)
+            .unwrap_or(FlowState::Stopped);
+        Some((team.flow()?.clone(), state))
+    }
+
+    /// The state of `project`'s flow as it is set now, to put back after a store that failed.
+    pub(crate) fn flow_state_saved(&self, project: &str) -> Option<([u8; 32], FlowState)> {
+        self.flow_states
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .copied()
     }
 
     /// Puts `team` in place on `project`'s board, as a stored board's load does.
@@ -498,6 +621,88 @@ mod tests {
         let bare = json!({"team": team_json(&team(), Some("owner")).unwrap()});
         assert!(bare["team"].get("grant_by").is_none());
         assert_eq!(granted_by_of(&stored, &team()), None);
+    }
+
+    /// The owner's flow statement for [`team`]'s project made at `version`, as the window sends it (signed bytes are not checked here).
+    fn flow_statement(version: u64) -> Vec<u8> {
+        let flow = b"format = 1\n".to_vec();
+        prost::Message::encode_to_vec(&agora_protocol::v1::FlowStatement {
+            project_id: "p".into(),
+            name: "lead-dev".into(),
+            flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                .as_ref()
+                .to_vec(),
+            flow,
+            team_version: version,
+            issued_at_ms: 1_000,
+            expires_at_ms: 2_000,
+            signer_device_id: "d1".into(),
+            signature: vec![7; 64],
+            ..Default::default()
+        })
+    }
+
+    /// ADR-0169 Amendment A (t-6269 S3d-1a): the flow is stored with the team as the owner's statement and its state, and read back
+    /// from those bytes alone; a state the hub does not know is a stop, and a damaged flow, or one made after the team's version, is
+    /// left out with the team kept.
+    #[test]
+    fn a_flow_comes_back_from_the_stored_board_with_its_state() {
+        let kept = flow_from_statement(&flow_statement(3)).unwrap();
+        let with_flow = team().with_flow(Some(kept.clone())).unwrap();
+        assert!(
+            flow_json(&team(), Some(FlowState::Enabled)).is_none(),
+            "no flow"
+        );
+        for (state, word) in [
+            (Some(FlowState::Enabled), "enabled"),
+            (Some(FlowState::Stopped), "stopped"),
+            (Some(FlowState::BudgetSpent), "budget_spent"),
+            (Some(FlowState::Expired), "expired"),
+            (None, "stopped"),
+        ] {
+            let mut stored = team_json(&with_flow, None).unwrap();
+            stored["flow"] = flow_json(&with_flow, state).unwrap();
+            assert_eq!(stored["flow"]["state"], word);
+            let stored = json!({ "team": stored });
+            let back = team_of(&stored).unwrap();
+            assert_eq!(back, with_flow);
+            assert_eq!(back.flow(), Some(&kept));
+            assert_eq!(
+                flow_state_of(&stored, &back),
+                Some(state.unwrap_or(FlowState::Stopped))
+            );
+        }
+        let good = {
+            let mut t = team_json(&with_flow, None).unwrap();
+            t["flow"] = flow_json(&with_flow, Some(FlowState::Enabled)).unwrap();
+            t
+        };
+        let mut unknown = good.clone();
+        unknown["flow"]["state"] = json!("running");
+        let unknown = json!({ "team": unknown });
+        assert_eq!(
+            flow_state_of(&unknown, &team_of(&unknown).unwrap()),
+            Some(FlowState::Stopped)
+        );
+        let later = hex_of(&flow_statement(4));
+        let mut changed = flow_statement(3);
+        let at = changed.len() - 70;
+        changed[at] ^= 1;
+        for statement in [later, hex_of(&changed), "zz".into(), String::new()] {
+            let mut t = good.clone();
+            t["flow"]["statement"] = json!(statement);
+            let back = team_of(&json!({ "team": t })).unwrap();
+            assert_eq!((back.flow(), back.version()), (None, 3), "{statement}");
+        }
+        assert!(flow_state_of(
+            &json!({ "team": team_json(&team(), None).unwrap() }),
+            &team()
+        )
+        .is_none());
+    }
+
+    fn hex_of(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     /// t-2128 S7a: a damaged grant, or one that does not hold in the stored team (another run, a later version, an unknown action), is

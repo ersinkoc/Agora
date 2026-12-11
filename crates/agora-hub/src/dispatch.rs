@@ -95,6 +95,10 @@ pub enum Route {
     /// t-3741 (hub step): a person's Team chat post, handled by the hub ([`crate::hub::Hub::team_chat_post`]): the owner, or a person who
     /// holds the project on some machine (`Scope::command_allowed`); each recipient is checked there.
     TeamChatPost(v1::TeamChatPost),
+    /// ADR-0169 Amendment A (t-6269 S3d-1a): the unscoped owner's `FlowEnable` or `FlowStop` that names no machine: the hub answers it
+    /// for a project its shared board writes ([`crate::hub::Hub::shared_flow_command`]); any other project's is
+    /// `protocol.capability_missing` `flow.v1`.
+    SharedFlow,
     /// Everything else goes to the node the request names (the router still checks that it is known, connected and able).
     Forward,
 }
@@ -318,12 +322,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             Route::CapabilityMissing(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
         }
         // ADR-0169 (t-6001): a flow is enabled and stopped where the project's board is written: a node's own board goes to that node
-        // (which names `flow.enable` as missing until its broker runs flows, S3); the shared board's writer is the hub, which runs none
-        // yet. A client's check request never gets here (refused above); kept so no later arm can forward one.
+        // (which names `flow.v1` as missing unless its broker runs flows); the shared board's writer is the hub (Amendment A, S3d-1a).
+        // A client's check request never gets here (refused above); kept so no later arm can forward one.
         Some(C::FlowEnable(_) | C::FlowStop(_)) if names_a_node => Route::Forward,
-        Some(C::FlowEnable(_) | C::FlowStop(_)) => {
-            Route::CapabilityMissing(agora_protocol::handshake::FLOW_V1)
-        }
+        Some(C::FlowEnable(_) | C::FlowStop(_)) => Route::SharedFlow,
         Some(C::FlowCheckRun(_)) => {
             Route::CapabilityMissing(agora_protocol::handshake::FLOW_CHECK_V1)
         }
@@ -1085,8 +1087,8 @@ mod tests {
         ));
     }
 
-    /// ADR-0169 (t-6001 schema step): enabling or stopping a flow is the unscoped owner's; the hub runs no flow yet, so a shared
-    /// project's is a missing `flow.v1`, and a node's own board's goes to that node. A client's check request is refused whatever its
+    /// ADR-0169 (t-6001 schema step): enabling or stopping a flow is the unscoped owner's; one that names no machine is the hub's to
+    /// answer (Amendment A, S3d-1a: a shared project's, or a missing `flow.v1`), and a node's own board's goes to that node. A client's check request is refused whatever its
     /// role, with or without a machine named, so none is ever forwarded.
     #[test]
     fn flows_are_the_owners_and_a_clients_check_request_is_never_forwarded() {
@@ -1106,7 +1108,7 @@ mod tests {
             }
             assert!(matches!(
                 route(&who(Role::Owner), None, &req("", c.clone())),
-                Route::CapabilityMissing(agora_protocol::handshake::FLOW_V1)
+                Route::SharedFlow
             ));
             assert!(matches!(
                 route(&who(Role::Owner), None, &req("laptop", c)),

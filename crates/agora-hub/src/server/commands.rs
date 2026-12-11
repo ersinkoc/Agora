@@ -570,6 +570,29 @@ where
                 Err(e) => refuse(e),
             })
         }
+        // ADR-0169 Amendment A (t-6269 S3d-1a): the owner's flow on a shared project is the hub's, as its writer; another project's
+        // flow that names no machine has no writer here (`flow.v1` missing, as before). Each answer is one audit row.
+        crate::dispatch::Route::SharedFlow => {
+            Some(match hub.shared_flow_command(&req, &who.user, now_ms()) {
+                None => refuse(
+                    Error::new(ErrorCode::ProtocolCapabilityMissing)
+                        .with("capability", agora_protocol::handshake::FLOW_V1),
+                ),
+                Some(result) => {
+                    let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
+                    audit_command(hub, who, &req, &audit_action(&req), outcome);
+                    match result {
+                        Ok(info) => v1::CommandResponse {
+                            request_id: client_request_id.clone(),
+                            result: Some(command_response::Result::Ok(v1::CommandOk {
+                                result: Some(command_ok::Result::Flow(info)),
+                            })),
+                        },
+                        Err(e) => refuse(e),
+                    }
+                }
+            })
+        }
         // t-3741: a person's Team chat post, answered by the hub; each post and each refusal is one audit row (a refusal over the rate
         // after the first of its span is not, nor is a retry), naming the project and the recipient, never the text.
         crate::dispatch::Route::TeamChatPost(post) => {

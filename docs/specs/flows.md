@@ -4,8 +4,9 @@ Status: format 1, defined with the schema step (t-6001). The parser and validato
 the node with no I/O, are built (step 2, t-6002: `agora_core::flow::parse`); the runner comes with step 3 and a node's checks with step
 4 (the run itself is built, S4a). A node's own board takes and stops a flow (S3b-2) and drives its runs (S3b-3a, below) with their
 gives (S3b-3b) and checks (S3b-3c), and its cards show their run (`LocalTaskBoardRow.flow_run`, S3b-3c). It offers `flow.v1`, and
-`flow.give.v1` and `flow.check.v1` under its policy, so the owner's window sets up and stops a flow on it through the hub (S3b-3c). A
-shared project's flows wait for the hub's runner (S3d).
+`flow.give.v1` and `flow.check.v1` under its policy, so the owner's window sets up and stops a flow on it through the hub (S3b-3c). The hub
+takes and stops a shared project's flow (S3d-1a, no machine told yet and no window offered it yet); its runs wait for the hub's runner
+(S3d-2).
 
 A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
 whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language

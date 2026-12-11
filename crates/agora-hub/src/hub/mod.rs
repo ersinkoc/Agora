@@ -28,6 +28,7 @@ use crate::store::{Append, EventStore, SqliteStore, StoreError};
 mod activity;
 mod board_recover;
 mod boards;
+mod flows;
 mod github_drafts;
 pub mod held_notices;
 mod ingest;

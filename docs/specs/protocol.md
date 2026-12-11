@@ -4042,9 +4042,14 @@ carried `HelperStart` names its asker's project as the hub knows it (below). Win
 A node offers `flow.v1` while its mesh writes teams (it runs its own board's flows, t-6003 S3b-3c), and `flow.give.v1` and
 `flow.check.v1` as its policy `flow = give | give_and_check` says when it dials (each give and check reads the policy again); the hub
 agrees on all three and publishes them to windows (`NodeSnapshot.capabilities`), which offer a flow on a machine's own board only where
-that machine runs flows. The hub refuses `FlowEnable` and `FlowStop` from anyone but the unscoped owner (`auth.forbidden`); a shared
-project's is `protocol.capability_missing` `capability` `flow.v1` (the hub runs no flow of its own yet, S3d), and a node's own board's
-goes only to a node that agreed on `flow.v1`. A node told everything again (a new link, or team changes dropped) states each kept flow
+that machine runs flows. The hub refuses `FlowEnable` and `FlowStop` from anyone but the unscoped owner (`auth.forbidden`). One that names no machine is the
+hub's (ADR-0169 Amendment A, S3d-1a): for a project its shared board writes, it takes the statement as a node's board does (the next
+team version, the flow read and runnable with To do and Blocked and the project's Review, every slot bound, a bound agent a member of the
+team, the signature of a device the owner registered on this hub: `approval.signature_invalid` `approval_id` `flow` otherwise), sets the
+flow on the team, stores it with the board and records `FlowChanged` (`REPLACED` for the flow it replaces, then `ENABLED`; `STOPPED` on
+the owner's Stop, `flow.not_enabled` for any other flow or one task's run); any other project's is `protocol.capability_missing`
+`capability` `flow.v1`. It does not run the flow yet (S3d-2) nor offer `flow.v1` for it (S3d-5). A node's own board's goes only to a node
+that agreed on `flow.v1`. A node told everything again (a new link, or team changes dropped) states each kept flow
 as it stands in a `FlowChanged` after the teams. A client's `FlowCheckRun` is never forwarded, whoever sends it: it is the writer's own
 request. The TOML format of a flow is `docs/specs/flows.md`.
 

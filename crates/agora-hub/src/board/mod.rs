@@ -320,6 +320,10 @@ pub struct Boards {
     /// back with it; a grant without one (set before this, or handed over with a machine's board) names nobody, and a leader's hand-on
     /// under it is refused. Taken after `by_project`, never before it.
     granted_by: Mutex<BTreeMap<String, (u64, String)>>,
+    /// ADR-0169 Amendment A (t-6269 S3d-1a): the state of the flow each shared project's team keeps, by project, with the flow's
+    /// SHA-256: a state names only that flow. Stored with the team and read back with it; a kept flow with no state here is stopped.
+    /// Taken after `by_project`, never before it.
+    flow_states: Mutex<BTreeMap<String, ([u8; 32], agora_protocol::v1::FlowState)>>,
 }
 
 /// ADR-0124 Amendment B: the runs whose leases the project's board keeps while their agents are off it (their node started again and
@@ -900,9 +904,13 @@ impl Boards {
         }
         // ADR-0155 (t-2931 slice 3a): the project's team, which an older hub ignores.
         let team = mesh.team(project);
-        if let Some(team_json) =
+        if let Some(mut team_json) =
             teams::team_json(&team, self.granted_by_locked(project, &team).as_deref())
         {
+            // ADR-0169 Amendment A (t-6269 S3d-1a): its flow, which an older hub ignores.
+            if let Some(flow) = teams::flow_json(&team, self.flow_state_locked(project, &team)) {
+                team_json["flow"] = flow;
+            }
             stored["team"] = team_json;
         }
         Some(stored.to_string().into_bytes())
@@ -1648,6 +1656,10 @@ impl Boards {
         let granted_by = team
             .as_ref()
             .and_then(|team| Some((team.grant()?.version, teams::granted_by_of(&v, team)?)));
+        // ADR-0169 Amendment A (t-6269 S3d-1a): the state of its flow, kept only for the flow restored with it.
+        let flow_state = team
+            .as_ref()
+            .and_then(|team| Some((team.flow()?.sha256, teams::flow_state_of(&v, team)?)));
         let restarted = self
             .restarted
             .lock()
@@ -1667,6 +1679,7 @@ impl Boards {
             mesh.install_team(project, team);
         }
         self.set_granted_by(project, granted_by);
+        self.set_flow_state(project, flow_state);
         if v["durable_writer"].as_bool() == Some(true) {
             mesh.pin_shared_board();
         }

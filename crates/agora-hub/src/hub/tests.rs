@@ -1085,6 +1085,310 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0169 Amendment A (t-6269 S3d-1a): the hub takes the owner's flow for a shared project as a node's board takes one for its own:
+    /// the next team version, the flow read and runnable (Review as the project has it), every slot bound, a bound agent a member of the
+    /// team, and the signature of a device the owner registered here. It sets the flow on the team at that version, records it, replaces
+    /// it with another, stops it, and keeps it (stopped) with the board across a restart. A project its board does not write is not its.
+    #[test]
+    fn the_hub_enables_replaces_and_stops_a_shared_projects_flow_signed_by_an_owner_device() {
+        use agora_protocol::v1 as v;
+        use agora_protocol::ErrorCode;
+        let dir = std::env::temp_dir().join(format!("hub-shared-flow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hub.db");
+        let support = support();
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let event = |node: &str, seq, body| {
+            Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: seq,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        let flows = |hub: &Hub| -> Vec<v::FlowChanged> {
+            hub.store()
+                .events_after(0, 1000)
+                .unwrap()
+                .iter()
+                .filter_map(
+                    |row| match Event::decode(row.payload.as_slice()).unwrap().body {
+                        Some(Body::FlowChanged(c)) => Some(c),
+                        _ => None,
+                    },
+                )
+                .collect()
+        };
+        let toml = |name: &str, review: bool| {
+            let ask = if review {
+                "\n[[steps]]\nid = \"review\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"tell-leader\"\n"
+            } else {
+                ""
+            };
+            let after_wait = if review { "review" } else { "tell-leader" };
+            format!(
+                "format = 1\nname = \"{name}\"\nslots = [\"developer\"]\n\n\
+                 [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give-developer\"\n\n\
+                 [[steps]]\nid = \"give-developer\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"wait-developer\"\n\n\
+                 [[steps]]\nid = \"wait-developer\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"{after_wait}\"\n\n\
+                 [[steps]]\nid = \"tell-leader\"\nkind = \"message\"\nto = \"leader\"\ntext = \"Done.\"\nnext = \"take\"\n{ask}"
+            )
+            .into_bytes()
+        };
+        let key = crate::devices::tests::Key::new();
+        let lead = v::TeamAgentIdentity {
+            node_id: "n2".into(),
+            agent_id: "lead".into(),
+            first_run_id: vec![1; 16],
+        };
+        let developer = |to| v::FlowRoleBinding {
+            slot: "developer".into(),
+            to: Some(to),
+        };
+        let as_role = v::flow_role_binding::To::Role(v::TeamRole::Developer as i32);
+        let signed = |name: &str, review: bool, version: u64, device: &str, to| {
+            let flow = toml(name, review);
+            let mut s = v::FlowStatement {
+                project_id: "p".into(),
+                name: name.into(),
+                flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                    .as_ref()
+                    .to_vec(),
+                flow,
+                bindings: vec![developer(to)],
+                budget: None,
+                include_skip_permissions: false,
+                team_version: version,
+                issued_at_ms: real,
+                expires_at_ms: real + 60 * 60 * 1000,
+                nonce: "0123456789abcdef0123456789abcdef".into(),
+                signer_device_id: device.into(),
+                signature: Vec::new(),
+            };
+            s.signature = key.sign(&agora_protocol::flow::message_of(&s));
+            s
+        };
+        let enable = |s: v::FlowStatement, expected: u64| v::CommandRequest {
+            command: Some(v::command_request::Command::FlowEnable(v::FlowEnable {
+                statement: Some(s),
+                expected_team_version: expected,
+            })),
+            ..Default::default()
+        };
+        let stop = |project: &str, sha: &[u8], task: &str| v::CommandRequest {
+            command: Some(v::command_request::Command::FlowStop(v::FlowStop {
+                project_id: project.into(),
+                flow_sha256: sha.to_vec(),
+                task_id: task.into(),
+            })),
+            ..Default::default()
+        };
+        let refused = |r: Option<Result<v::FlowInfo, agora_protocol::Error>>| {
+            let e = r.expect("the hub answers").expect_err("refused");
+            let field = match e.params.get("field") {
+                Some(agora_protocol::ParamValue::Str(f)) => f.clone(),
+                _ => String::new(),
+            };
+            (e.code, field)
+        };
+        let list = v::BoardCall {
+            from_agent: "lead".into(),
+            project_id: "p".into(),
+            tool: "task_list".into(),
+            arguments_json: "{}".into(),
+            ..Default::default()
+        };
+        // The flow with a Review step reads well: the hub refuses it only for the project's Review being off.
+        assert!(agora_core::flow::parse(&toml("lead-dev", true)).is_ok());
+        let first = signed("lead-dev", false, 1, "d1", as_role.clone());
+        let second = signed("lead-dev-two", false, 2, "d1", as_role.clone());
+        {
+            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+            crate::devices::Devices::new(hub.store())
+                .register("owner", &key.register("d1", "phone", real), real)
+                .unwrap();
+            let (mut n1, mut n2) = (
+                open_session(&hub, &support, "n1"),
+                open_session(&hub, &support, "n2"),
+            );
+            for (session, node) in [(&mut n1, "n1"), (&mut n2, "n2")] {
+                hub.ingest(session, &online(node, 1)).unwrap();
+                let checkout = Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                    checkout_id: "c".into(),
+                    node_id: node.into(),
+                    project_id: "p".into(),
+                    path: "/project".into(),
+                });
+                hub.ingest(session, &event(node, 2, checkout)).unwrap();
+            }
+            let mut started = Event::decode(agent("n2", 3, "lead").as_slice()).unwrap();
+            if let Some(Body::AgentStarted(a)) = &mut started.body {
+                a.first_run_id = vec![1; 16];
+                a.run_id = vec![2; 16];
+            }
+            hub.ingest(&mut n2, &started.encode_to_vec()).unwrap();
+            assert!(
+                hub.shared_flow_command(&enable(first.clone(), 0), "owner", now)
+                    .is_none(),
+                "no board for the project yet: not the hub's"
+            );
+            let _ = hub.board_call("n2", &list, now);
+            assert!(hub.boards.has("p"), "the shared board");
+            let mut forged = first.clone();
+            forged.include_skip_permissions = true;
+            let mut elsewhere = first.clone();
+            elsewhere.project_id = "q".into();
+            let mut spelled = first.clone();
+            spelled.project_id = "P".into();
+            let bad_signature = (ErrorCode::ApprovalSignatureInvalid, String::new());
+            let invalid = |field: &str| (ErrorCode::ProtocolInvalidMessage, field.to_string());
+            for (request, user, expected) in [
+                (enable(forged, 0), "owner", bad_signature.clone()),
+                (enable(first.clone(), 0), "member-1", bad_signature.clone()),
+                (
+                    enable(signed("lead-dev", false, 1, "d2", as_role.clone()), 0),
+                    "owner",
+                    bad_signature.clone(),
+                ),
+                (enable(first.clone(), 1), "owner", invalid("statement")),
+                (
+                    enable(signed("lead-dev", false, 2, "d1", as_role.clone()), 1),
+                    "owner",
+                    invalid("team_version"),
+                ),
+                (
+                    enable(signed("lead-dev", true, 1, "d1", as_role.clone()), 0),
+                    "owner",
+                    invalid("flow"),
+                ),
+                (
+                    enable(
+                        signed(
+                            "lead-dev",
+                            false,
+                            1,
+                            "d1",
+                            v::flow_role_binding::To::Agent(lead.clone()),
+                        ),
+                        0,
+                    ),
+                    "owner",
+                    invalid("flow"),
+                ),
+            ] {
+                assert_eq!(
+                    refused(hub.shared_flow_command(&request, user, now)),
+                    expected
+                );
+            }
+            for other in [elsewhere, spelled] {
+                assert!(
+                    hub.shared_flow_command(&enable(other, 0), "owner", now)
+                        .is_none(),
+                    "not the hub's board (an id that is not a remote's path is not folded)"
+                );
+            }
+            assert!(flows(&hub).is_empty(), "a refusal records nothing");
+            let info = hub
+                .shared_flow_command(&enable(first.clone(), 0), "owner", now)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (info.team_version, info.state, info.name.as_str()),
+                (1, v::FlowState::Enabled as i32, "lead-dev")
+            );
+            assert_eq!(hub.boards.team("p").version(), 1, "the flow made version 1");
+            let said = flows(&hub);
+            assert_eq!(said.len(), 1);
+            assert_eq!(
+                (
+                    said[0].state,
+                    said[0].actor_person_id.as_str(),
+                    said[0].actor_device_id.as_str(),
+                    said[0].statement.as_ref()
+                ),
+                (v::FlowState::Enabled as i32, "owner", "d1", Some(&first))
+            );
+            let (view, pos) = hub.view();
+            let snapshot = crate::server::snapshot_of(&view, pos);
+            assert_eq!(snapshot.flows.len(), 1, "the window sees the flow in force");
+            assert_eq!(snapshot.flows[0].local_board_node_id, "", "the hub's board");
+            // Another flow in its place: the first is replaced, at the next version.
+            hub.shared_flow_command(&enable(second.clone(), 1), "owner", now)
+                .unwrap()
+                .unwrap();
+            let said = flows(&hub);
+            assert_eq!(
+                said[1..]
+                    .iter()
+                    .map(|c| (c.state, c.flow_sha256.clone()))
+                    .collect::<Vec<_>>(),
+                [
+                    (v::FlowState::Replaced as i32, first.flow_sha256.clone()),
+                    (v::FlowState::Enabled as i32, second.flow_sha256.clone()),
+                ]
+            );
+            let not_enabled = (ErrorCode::FlowNotEnabled, String::new());
+            for request in [
+                stop("p", &first.flow_sha256, ""),
+                stop("p", &second.flow_sha256, "t-1"),
+            ] {
+                assert_eq!(
+                    refused(hub.shared_flow_command(&request, "owner", now)),
+                    not_enabled
+                );
+            }
+            assert_eq!(
+                refused(hub.shared_flow_command(&stop("p", &[1; 31], ""), "owner", now)),
+                invalid("flow_sha256")
+            );
+            let stopped = hub
+                .shared_flow_command(&stop("p", &second.flow_sha256, ""), "owner", now)
+                .unwrap()
+                .unwrap();
+            assert_eq!(stopped.state, v::FlowState::Stopped as i32);
+            assert_eq!(
+                refused(hub.shared_flow_command(&stop("p", &second.flow_sha256, ""), "owner", now)),
+                not_enabled,
+                "stopped already"
+            );
+            let last = flows(&hub).pop().unwrap();
+            assert_eq!(
+                (
+                    last.state,
+                    last.statement.is_none(),
+                    last.actor_person_id.as_str()
+                ),
+                (v::FlowState::Stopped as i32, true, "owner")
+            );
+            let (view, pos) = hub.view();
+            assert!(crate::server::snapshot_of(&view, pos).flows.is_empty());
+        }
+        // Opened again on the same store: the flow comes back with the board's team, stopped.
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        let _ = hub.board_call("n2", &list, now);
+        let (kept, state) = hub.boards.flow("p").expect("restored with the board");
+        assert_eq!(
+            (kept.sha256.as_slice(), kept.version, state),
+            (second.flow_sha256.as_slice(), 2, v::FlowState::Stopped)
+        );
+        assert_eq!(hub.boards.team("p").version(), 2);
+        // The same flow enabled again at the next version runs; Stop takes it again.
+        let again = signed("lead-dev-two", false, 3, "d1", as_role);
+        hub.shared_flow_command(&enable(again.clone(), 2), "owner", now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            hub.boards.flow("p").map(|(k, s)| (k.version, s)),
+            Some((3, v::FlowState::Enabled))
+        );
+        drop(hub);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// t-2128 S7b: a machine that refuses the hub's team statement for keeping a newer version is said once per pair of versions, in the
     /// audit trail (and the log), off the router; a statement it takes clears it, so the same refusal later is said again. Any other
     /// answer, or none within the wait, says nothing.
