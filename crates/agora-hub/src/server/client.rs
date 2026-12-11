@@ -1520,8 +1520,9 @@ where
     let mut last_pos = sub.after_pos.unwrap_or(0);
     // ADR-0161: what this window was sent of the agents' activity lines: those of its snapshot's view, or none it can rely on.
     let mut activity_feed = crate::activity::Feed::default();
-    // ADR-0171 (t-5890 step 2b): this session's inbox for the progress lines of the clones it starts; closed with the session.
-    let mut clone_inbox = hub.clone_watch().open();
+    // ADR-0171 (t-5890 step 2b, t-6137): this session's inbox for the progress lines of the clones its person starts here or in
+    // another of their windows; closed with the session.
+    let mut clone_inbox = hub.clone_watch().open(&current.user);
     if let Some((view, pos)) = snapshot {
         activity_feed = crate::activity::Feed::after_snapshot(view.activity_version);
         let view = with_live_standbys(view, hub);

@@ -306,7 +306,7 @@ mod hub_tests {
     #[test]
     fn a_finished_clone_is_no_longer_followed() {
         let (hub, support) = (hub(), support());
-        let session = hub.clone_watch().open();
+        let session = hub.clone_watch().open("owner");
         let t = std::time::Instant::now();
         hub.clone_watch().watch("n1", "cl-1-0", session.key(), t);
         hub.clone_watch().watch("n2", "cl-1-0", session.key(), t);

@@ -11,11 +11,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A flow's message to the person on a machine's own board is only in the node's log** (t-6003 Q9, t-6005 S5, 2026-12-11). That board
   has no inbox for the person (`docs/specs/flows.md` "Running a flow on a node's board"); the window shows nothing of it. (A card the flow
   set aside there now says "Blocked by the flow" in Backlog.)
-- **A clone can be stopped only from the window that started it** (t-5890 step 3, agent-226, 2026-12-11). A member who reloads the
-  page, or opens the project in another window, sees the clone's outcome when it ends but cannot press Stop on it: the hub passes a
-  member's stop only for a clone that very window session asked for (`CloneWatch::asked_in`), since a machine stops a clone by its id
-  alone. The owner's full window stops any. Keeping who asked (the person) for the clone's life would let the same person's other
-  windows stop it too.
 - **A flow's checks used this hour are not shown** (t-6005, ADR-0169 decision 7, 2026-12-11). The board's flow line and the Flow page say
   "up to 20 checks an hour" because no message carries how many checks the writer ran this hour (`FlowInfo` and `FlowChanged` hold the
   state and the end only); the tasks taken are counted from the cards. Show "6 of 20 checks this hour" once the schema carries the use.

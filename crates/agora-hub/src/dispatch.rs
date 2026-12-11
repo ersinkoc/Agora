@@ -193,7 +193,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // ADR-0171 decision 5 (t-5890 step 3): making a folder or cloning on a machine is for the people who may start an agent
             // there: the unscoped owner anywhere the machine allows, a member (or an owner's device limited to projects) inside a folder
             // of their projects only (`Scope::command_allowed`; the machine checks the signer's device against its own records too). A
-            // viewer never. A member stops only a clone that window session asked for (`CloneWatch::asked_in`, server/commands.rs).
+            // viewer never. A member stops only a clone they asked for, from any of their windows (`CloneWatch::asked_by`,
+            // server/commands.rs).
             && (!matches!(c, C::FolderCreate(_) | C::RepoClone(_) | C::RepoCloneCancel(_))
                 || (who.role == Role::Owner && who.projects.is_none())
                 || (matches!(who.role, Role::Owner | Role::Member) && scope.is_some()))

@@ -1138,7 +1138,7 @@ impl Scope {
                 (c.name.is_empty() || plain_name(&c.name))
                     && self.granted_folder(node, &c.parent).is_some()
             }
-            // Only on a machine they work on; that this session asked for the clone is checked where it is sent (`CloneWatch::asked_in`).
+            // Only on a machine they work on; that their person asked for the clone is checked where it is sent (`CloneWatch::asked_by`).
             C::RepoCloneCancel(_) => self.node_visible(node),
             // A start names the project of its folder: the machine starts only in the exact real folder named (a path through a link
             // is refused there) and only when that folder is of the project named.

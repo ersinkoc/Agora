@@ -80,6 +80,10 @@ folder is in. The node takes a routed parent only when it is spelled as its real
 is the place it opens, and judges a device it limits to projects again by the real path of the folder it has open.
 `docs/specs/protocol.md` has the details.
 
+t-6137 (2026-12-11, agent-224's review): the stop and the progress lines are the asking person's, not only the asking window's. The
+hub keeps who asked for a clone for its life, so the same person stops it, and follows it, from any of their windows, also after a
+reload; another member is still refused, and the owner's stop of another person's clone names that person in the audit.
+
 ### Build note: staged clones (t-6112, 2026-12-11)
 
 git no longer writes by a path inside the project (agent-224's choice A): it clones into the node's own private staging below its data

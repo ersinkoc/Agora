@@ -808,16 +808,17 @@ where
     if let Some(resp) = resp {
         return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
-    // ADR-0171 decision 5 (t-5890 step 3): a machine stops a clone by its id alone, so a window limited to projects stops only a clone
-    // this very session asked for and the hub still follows; the unscoped owner stops any.
-    if let (Some(_), Some(v1::command_request::Command::RepoCloneCancel(c))) = (scope, &req.command)
-    {
-        if !hub.clone_watch().asked_in(
-            &req.target_node,
-            &c.clone_id,
-            clone_session,
-            std::time::Instant::now(),
-        ) {
+    // ADR-0171 decision 5 (t-5890 step 3, t-6137): a machine stops a clone by its id alone, so a window limited to projects stops only
+    // a clone its own person asked for (from any of their windows) and the hub still follows; the unscoped owner stops any, and a
+    // stop of another person's clone names that person in its audit row.
+    let mut stopped_for: Option<String> = None;
+    if let Some(v1::command_request::Command::RepoCloneCancel(c)) = &req.command {
+        let asker =
+            hub.clone_watch()
+                .asker(&req.target_node, &c.clone_id, std::time::Instant::now());
+        if scope.is_none() {
+            stopped_for = asker.filter(|a| *a != who.user);
+        } else if asker.is_none_or(|a| a.is_empty() || a != who.user) {
             audit_command(hub, who, &req, "RepoCloneCancel", "auth.forbidden");
             let error = Error::new(ErrorCode::AuthForbidden).with("action", "RepoCloneCancel");
             conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
@@ -963,9 +964,12 @@ where
     }
     // An answer may remove its approval from the hub projection. Capture the target before forwarding.
     let (mut audit_target, known) = hub.audit_target(&req);
-    let action = bound
-        .as_ref()
-        .map_or_else(|| audit_action(&req), |verified| verified.action.clone());
+    let action = match (&bound, &stopped_for) {
+        (Some(verified), _) => verified.action.clone(),
+        // t-6137: the owner stopped another person's clone; its asker is named (a person id: letters, digits and '-').
+        (None, Some(asker)) => format!("RepoCloneCancel[asker={asker}]"),
+        (None, None) => audit_action(&req),
+    };
     if let Some(source) = bound.as_ref().and_then(|verified| verified.source.as_ref()) {
         audit_target.set_verified_preview(&source.forward_id);
     }

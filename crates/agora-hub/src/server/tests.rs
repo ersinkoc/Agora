@@ -5069,8 +5069,8 @@ mod clone_progress_tests {
     async fn the_session_that_started_a_clone_follows_it_until_it_ends() {
         let hub =
             Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
-        let mut mine = hub.clone_watch().open();
-        let mut other = hub.clone_watch().open();
+        let mut mine = hub.clone_watch().open("owner");
+        let mut other = hub.clone_watch().open("member");
         let (send, reply) = tokio::sync::oneshot::channel();
         assert!(send.send(started("cl-1-0")).is_ok());
         let mut inflight = vec![Inflight {
@@ -5123,7 +5123,7 @@ mod clone_progress_tests {
     async fn a_members_window_never_receives_a_clone_line() {
         let hub =
             Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
-        let owner_session = hub.clone_watch().open();
+        let owner_session = hub.clone_watch().open("owner");
         hub.clone_watch().watch(
             "laptop",
             "cl-1-0",
@@ -5206,18 +5206,18 @@ mod clone_progress_tests {
         drop(owner_session);
         assert_eq!(
             hub.clone_watch().watched(),
-            0,
-            "a closed session's clones are forgotten"
+            1,
+            "a clone stays its asker's when the asking session closes (t-6137)"
         );
     }
-    /// ADR-0171 decision 5 (t-5890 step 3): a machine stops a clone by its id alone, so a member's window may stop only a clone that
-    /// very session asked for. Another session's clone (the owner's here) and an id the hub does not follow are refused at the hub,
-    /// never sent to the machine.
+    /// ADR-0171 decision 5 (t-5890 step 3, t-6137): a machine stops a clone by its id alone, so a member's window may stop only a clone
+    /// its own person asked for, from any of their windows (here one already closed, as after a reload). Another person's clone (the
+    /// owner's here) and an id the hub does not follow are refused at the hub, never sent to the machine.
     #[tokio::test]
     async fn a_members_window_stops_no_clone_it_did_not_ask_for() {
         let hub =
             Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
-        let owner_session = hub.clone_watch().open();
+        let owner_session = hub.clone_watch().open("owner");
         hub.clone_watch().watch(
             "laptop",
             "cl-1-0",
@@ -5283,19 +5283,13 @@ mod clone_progress_tests {
                 "{id}: {answer:?}"
             );
         }
-        // Its own clone is passed on to the machine (no machine is connected here, so the answer is not the hub's refusal).
+        // Its own clone, asked for in another window of the same person that has since closed, is passed on to the machine (no
+        // machine is connected here, so the answer is not the hub's refusal).
         let until = tokio::time::Instant::now() + Duration::from_secs(3);
-        let mine = loop {
-            match hub.clone_watch().newest_session() {
-                Some(k) if k != owner_session.key() => break k,
-                _ if tokio::time::Instant::now() > until => {
-                    panic!("the window's session never opened")
-                }
-                _ => tokio::time::sleep(Duration::from_millis(20)).await,
-            }
-        };
+        let first = hub.clone_watch().open("member");
         hub.clone_watch()
-            .watch("laptop", "cl-5-0", mine, std::time::Instant::now());
+            .watch("laptop", "cl-5-0", first.key(), std::time::Instant::now());
+        drop(first);
         let ask = v1::CommandRequest {
             request_id: "cancel-own".into(),
             target_node: "laptop".into(),
@@ -5325,11 +5319,90 @@ mod clone_progress_tests {
             "{answer:?}"
         );
         // The owner's clone is still followed: the member's cancel did not reach it.
-        assert!(hub.clone_watch().asked_in(
-            "laptop",
-            "cl-1-0",
-            owner_session.key(),
-            std::time::Instant::now()
-        ));
+        assert!(hub
+            .clone_watch()
+            .asked_by("laptop", "cl-1-0", "owner", std::time::Instant::now()));
+    }
+
+    /// t-6137: the owner's full window stops any clone; a stop of another person's clone names that person in its audit row.
+    #[tokio::test]
+    async fn the_owner_stopping_a_members_clone_is_audited_with_the_asker() {
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        let member = hub.clone_watch().open("member");
+        let t = std::time::Instant::now();
+        hub.clone_watch().watch("laptop", "cl-1-0", member.key(), t);
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let serve_hub = Arc::clone(&hub);
+        let _serving = tokio::spawn(async move {
+            let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+            let access = || {
+                Some(crate::users::Access {
+                    role: crate::users::Role::Owner,
+                    user: "owner".into(),
+                    projects: None,
+                    session: String::new(),
+                })
+            };
+            serve_client_loop(
+                conn,
+                &serve_hub,
+                frame(
+                    STREAM_EVENTS,
+                    kinds::SUBSCRIBE,
+                    v1::Subscribe::default().encode_to_vec(),
+                ),
+                &access,
+                &mut Vec::new(),
+            )
+            .await
+        });
+        let mut window = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        let own = hub.clone_watch().open("owner");
+        hub.clone_watch().watch("laptop", "cl-2-0", own.key(), t);
+        for (n, id) in ["cl-1-0", "cl-2-0"].into_iter().enumerate() {
+            let ask = v1::CommandRequest {
+                request_id: format!("cancel-{n}"),
+                target_node: "laptop".into(),
+                command: Some(command_request::Command::RepoCloneCancel(
+                    v1::RepoCloneCancel {
+                        clone_id: id.into(),
+                    },
+                )),
+                ..Default::default()
+            };
+            window
+                .send(&frame(STREAM_COMMANDS, 0, ask.encode_to_vec()))
+                .await
+                .unwrap();
+            let until = tokio::time::Instant::now() + Duration::from_secs(30);
+            let answer = loop {
+                let Ok(Ok(Some(f))) = tokio::time::timeout_at(until, window.recv()).await else {
+                    panic!("no answer to the cancel of {id}");
+                };
+                if (f.stream_id, f.kind) == (STREAM_COMMANDS, 1) {
+                    break v1::CommandResponse::decode(f.payload.as_slice()).unwrap();
+                }
+            };
+            assert!(
+                !matches!(&answer.result, Some(command_response::Result::Err(e)) if e.code == "auth.forbidden"),
+                "{id}: {answer:?}"
+            );
+        }
+        let actions: Vec<String> = crate::audit::Audit::new(hub.store())
+            .list(0, Some("owner"), 50)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.action)
+            .filter(|a| a.starts_with("RepoCloneCancel"))
+            .collect();
+        assert_eq!(
+            actions,
+            ["RepoCloneCancel[asker=member]", "RepoCloneCancel"],
+            "the member's clone names its asker; the owner's own does not"
+        );
+        drop(own);
     }
 }
