@@ -107,6 +107,12 @@ pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
 /// The doctor's code for a profile that names another program than this one.
 const MOVED: &str = "confined-namespaces-profile-moved";
 
+/// ADR-0151 Amendment A (t-6046): the program the namespaces profile names, if this system has such a profile: the root step's copy
+/// a root-step note must install over.
+pub(crate) fn profile_program() -> Option<PathBuf> {
+    agora_platform::namespaces_profile_program(NAME)
+}
+
 /// t-5157: the profile `enable-namespaces` wrote names another program than the one running (an update or an install moved it), so
 /// confined agents start without namespaces of their own until the root step is run again. The doctor says so
 /// ([`MOVED`]); `agora update` ends its output with [`ProfileMoved::say`] and the node logs [`ProfileMoved::log_line`] at its start,
@@ -235,6 +241,19 @@ pub(crate) struct RootStep {
 }
 
 impl RootStep {
+    /// ADR-0151 Amendment A (t-6046): what `agora update` leaves in `home` for the node to report, so a window shows the step too:
+    /// the note for `wanted` and the install line while the install is owed, else no note (a later update replaces or removes it). A
+    /// note that cannot be written leaves the lines above as the only word: the update itself has succeeded.
+    pub(crate) fn leave_note(step: Option<&Self>, home: &Path, wanted: &str) {
+        let written = match step.and_then(|s| s.install.as_deref()) {
+            Some(install) => agora_node::root_step::write(home, wanted, install).map(drop),
+            None => agora_node::root_step::remove(&agora_node::root_step::note_path(home)),
+        };
+        if let Err(e) = written {
+            agora_node::log_line!("root-step: note not written: {}", e.kind());
+        }
+    }
+
     /// One line for the install, when it is owed, then one for the restart.
     pub(crate) fn say(&self, say: &Say) {
         for line in self.lines(say) {
@@ -513,10 +532,31 @@ mod tests {
         for line in step.lines(&Say(agora_i18n::Catalog::turkish())) {
             assert!(!line.contains("cli-update-"), "{line}");
         }
+        // ADR-0151 Amendment A: the update leaves the note the node reports, in its own home (a scratch one here).
+        let home =
+            std::env::temp_dir().join(format!("agora-root-step-note-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let reader = agora_node::root_step::Source {
+            note: agora_node::root_step::note_path(&home),
+            named: Some(PathBuf::from("/usr/libexec/agora-step/agora")),
+        };
+        RootStep::leave_note(Some(&step), &home, "0.3.66");
+        assert_eq!(
+            reader.step("0.3.65"),
+            Some(("0.3.66".into(), install.into()))
+        );
         // The root copy already says it is the new version (someone ran the install): only the restart.
         let done = moved(false)
             .root_step(&services, || Some("0.3.66".into()), "0.3.66", restart)
             .unwrap();
+        // Once the install is not owed, or the services no longer run the root copy, no note is left.
+        RootStep::leave_note(Some(&done), &home, "0.3.66");
+        assert!(!reader.note.exists());
+        RootStep::leave_note(Some(&step), &home, "0.3.66");
+        RootStep::leave_note(None, &home, "0.3.66");
+        assert!(!reader.note.exists());
+        let _ = std::fs::remove_dir_all(&home);
         assert_eq!(done.install, None);
         assert_eq!(done.lines(&en).len(), 1);
         assert!(done.lines(&en)[0].ends_with("`restart agora-node agora-standby`"));

@@ -67,6 +67,10 @@ pub struct NodeView {
     /// ADR-0157 Amendment A: the project folders the node could not open at its latest start (`NodeOnline.missing_projects`, within
     /// [`agora_protocol::missing_projects_kept`]'s caps); replaced at each start. Shown to the owner's full window only.
     pub missing_projects: Vec<String>,
+    /// ADR-0151 Amendment A (t-6046): the step left as administrator after an update (`NodeOnline.root_step_build` and
+    /// `root_step_command`, only as [`agora_protocol::root_step_kept`] keeps them); replaced at each start. `None`: no step left, or not
+    /// known. Shown to the owner's full window only.
+    pub root_step: Option<(String, String)>,
     /// ADR-0041 Amendment C (t-3922): how the machine last said it gates typing (its newest `NodeTyping`, through [`typing_kept`]),
     /// kept while it is offline as the last known; `None`: not known. `reason` is shown to the owner's full window only.
     pub typing: Option<agora_protocol::v1::NodeTyping>,
@@ -218,6 +222,7 @@ impl NodeView {
             machine: MachineView::default(),
             capabilities: None,
             missing_projects: Vec::new(),
+            root_step: None,
             typing: None,
         }
     }
@@ -1677,6 +1682,8 @@ impl View {
                     };
                 // ADR-0157 Amendment A: replaced at each start (a resync's too), never otherwise.
                 n.missing_projects = agora_protocol::missing_projects_kept(&e.missing_projects);
+                // ADR-0151 Amendment A (t-6046): the same, and only a step the pattern keeps.
+                n.root_step = agora_protocol::root_step_kept(&e.root_step_build, &e.root_step_command);
                 n.online = true;
                 n.last_event_ms = n.last_event_ms.max(ev.at_ms);
             }

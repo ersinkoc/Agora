@@ -698,17 +698,22 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             // said last, with the command that gives it back.
             // t-6046: when the login services run the root-owned copy the profile names, that is all it is: one install line for
             // an administrator, then the restart.
-            if let Some(m) = crate::confinementcmd::ProfileMoved::here() {
-                match m.root_step(
+            // ADR-0151 Amendment A: and leaves the step in a note the node reports, so the owner's window shows it too.
+            let moved = crate::confinementcmd::ProfileMoved::here();
+            let step = moved.as_ref().and_then(|m| {
+                m.root_step(
                     &crate::servicecmd::registered_programs(),
                     || installed_version(m.named()),
                     &wanted,
                     agora_platform::service_restart_command,
-                ) {
-                    Some(step) => step.say(say),
-                    None => m.say(say),
-                }
+                )
+            });
+            match (&step, &moved) {
+                (Some(step), _) => step.say(say),
+                (None, Some(m)) => m.say(say),
+                (None, None) => {}
             }
+            crate::confinementcmd::RootStep::leave_note(step.as_ref(), &home(), &wanted);
             ExitCode::SUCCESS
         }
         Err((id, reason)) => {

@@ -508,6 +508,7 @@ mod board_tests {
                     machine: Default::default(),
                     capabilities: None,
                     missing_projects: Vec::new(),
+                    root_step: None,
                     typing: None,
                 },
             );

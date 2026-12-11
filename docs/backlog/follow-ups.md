@@ -475,6 +475,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora update` names the install and the restart (`systemctl --user restart …`); the restart could go: the supervisor already sees
   its program file replaced (`program_replaced`) and could restart the node and itself on the new copy, so the install is the only
   step. It changes the services' lifecycle: an ADR first (agent-224's answer to the t-6046 design note, item 4).
+- **The window learns of a root step only at the services' next start** (t-6046, ADR-0151 Amendment A, 2026-12-11). The node reads
+  `agora update`'s note when it says `NodeOnline` (its start and a resync), so between an update run in a terminal and the next restart
+  of the services the machine's card says nothing; a restart before the install shows the step, one after it shows none. Saying it
+  sooner needs a message a running node can send (NodeOnline resets the hub's view of the node): its own amendment.
 - **A confined agent reads every process's arguments on Linux** (t-4668, agent-207, 2026-12-09). `/proc/<pid>/cmdline` has no ptrace
   check, so Landlock cannot refuse it. What the node puts there today (read from the manifests and the launch code, not measured):
   - a kind's flags and paths (`--mcp-config <file>`, `--plugin-dir <path>`, a model);

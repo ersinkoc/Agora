@@ -355,6 +355,10 @@ impl Node {
             .collect();
         // ADR-0157 Amendment A: the project folders it could not open, said from its start's `NodeOnline` on.
         events.set_missing_projects(&missing_projects);
+        // ADR-0151 Amendment A (t-6046): the root step left after an update, as the program's start configured where to read it.
+        if let Some(source) = crate::root_step::configured() {
+            events.set_root_step(source.clone());
+        }
         // ADR-0019 Amendment A (t-645): the channel it follows, said only when it takes updates from its hub.
         events.set_update_channel(if !crate::updates::supervised_for_updates() {
             ""

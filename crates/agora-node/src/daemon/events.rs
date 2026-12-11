@@ -142,6 +142,7 @@ impl EventSink {
             update_channel: Mutex::new(String::new()),
             update_auto: Mutex::new((String::new(), String::new())),
             missing_projects: Mutex::new(Vec::new()),
+            root_step: Mutex::new(None),
             github: Mutex::new(Default::default()),
             github_thread: std::sync::OnceLock::new(),
             github_pending: Mutex::new(Default::default()),
@@ -1356,6 +1357,15 @@ impl EventSink {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
+        // ADR-0151 Amendment A (t-6046): the step left as administrator, read again at each start and resync (a few bytes from the
+        // home folder, never on a hot path).
+        let (root_step_build, root_step_command) = self
+            .root_step
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|source| source.step(env!("CARGO_PKG_VERSION")))
+            .unwrap_or_default();
         let host = host_name(
             std::env::var("HOSTNAME")
                 .or_else(|_| std::env::var("COMPUTERNAME"))
@@ -1387,15 +1397,19 @@ impl EventSink {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
-            // ADR-0151 Amendment A: nothing fills them before the build step.
-            root_step_build: String::new(),
-            root_step_command: String::new(),
+            root_step_build,
+            root_step_command,
         }));
     }
 
     /// ADR-0039 Amendment D: this process's run ID, as every `NodeOnline` it records carries it.
     pub fn process_run_id(&self) -> &str {
         &self.process_run_id
+    }
+
+    /// ADR-0151 Amendment A (t-6046): where each `NodeOnline` from the next on reads the root step left after an update.
+    pub fn set_root_step(&self, source: crate::root_step::Source) {
+        *self.root_step.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
     }
 
     /// ADR-0157 Amendment A: the project folders this node was given but could not open at its start, said in each `NodeOnline` from

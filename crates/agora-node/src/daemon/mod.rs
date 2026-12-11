@@ -252,6 +252,8 @@ pub struct EventSink {
     update_auto: Mutex<(String, String)>,
     /// ADR-0157 Amendment A: `NodeOnline.missing_projects`, the project folders this node could not open at its start.
     missing_projects: Mutex<Vec<String>>,
+    /// ADR-0151 Amendment A (t-6046): where `NodeOnline.root_step_build` and `root_step_command` are read, each time it is said.
+    root_step: Mutex<Option<crate::root_step::Source>>,
     /// GitHub summaries for reannouncements. The event log is only ever taken under this lock.
     github: Mutex<std::collections::BTreeMap<String, v1::GitHubStateReported>>,
     github_thread: std::sync::OnceLock<std::thread::Thread>,

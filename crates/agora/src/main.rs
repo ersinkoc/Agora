@@ -1323,6 +1323,12 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     if let Some(m) = confinementcmd::ProfileMoved::here() {
         agora_node::log_line!("{}", m.log_line());
     }
+    // ADR-0151 Amendment A (t-6046): each `NodeOnline` says the step left as administrator after an update, from the note that update
+    // left in this home, while the command installs over the program the namespaces profile names.
+    agora_node::root_step::configure(agora_node::root_step::Source {
+        note: agora_node::root_step::note_path(&h),
+        named: confinementcmd::profile_program(),
+    });
     // ADR-0079: agents start through the terminal holder where there is one, so they outlive this node.
     let node = match Node::start_with_holder(&cfg, hold::setup_for_node(&h)) {
         Ok(n) => n,

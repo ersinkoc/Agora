@@ -478,9 +478,15 @@ fn fitted_window_snapshot(
                 } else {
                     Vec::new()
                 },
-                // ADR-0151 Amendment A: the owner's full window only; the hub keeps no step before the build step, so empty for everyone.
-                root_step_build: String::new(),
-                root_step_command: String::new(),
+                // ADR-0151 Amendment A (t-6046): the owner's full window only (a scoped window's cut never holds it: `Scope::filter_view`).
+                root_step_build: match &n.root_step {
+                    Some((build, _)) if owner => build.clone(),
+                    _ => String::new(),
+                },
+                root_step_command: match &n.root_step {
+                    Some((_, command)) if owner => command.clone(),
+                    _ => String::new(),
+                },
                 // ADR-0041 Amendment C (t-3922): the newest report, its reason to the owner's full window only (a scoped window's cut
                 // never holds it: `Scope::filter_view`).
                 typing: n.typing.as_ref().map(|t| v1::NodeTyping {
@@ -3110,6 +3116,59 @@ mod standby_snapshot_tests {
             folders(snapshot_for_client(&view, 0, true)).is_empty(),
             "the next start replaces them"
         );
+    }
+
+    /// ADR-0151 Amendment A (t-6046): the root step left on a machine is in the owner's full snapshot only, only as the pattern keeps
+    /// it (agent-224's review: never free text), and each start replaces it: the start that runs the new build says none.
+    #[test]
+    fn a_root_step_is_in_the_owners_full_snapshot_only_and_only_as_kept() {
+        const COMMAND: &str =
+            "sudo install -o root -g root -m 0755 /home/eda/.local/bin/agora /usr/libexec/agora-step/agora";
+        let start = |seq: u64, build: &str, command: &str| v1::Event {
+            producer_id: "laptop".into(),
+            seq,
+            at_ms: seq,
+            body: Some(Body::NodeOnline(v1::NodeOnline {
+                node_id: "laptop".into(),
+                build: "0.3.65".into(),
+                root_step_build: build.into(),
+                root_step_command: command.into(),
+                ..Default::default()
+            })),
+        };
+        let mut view = View::default();
+        view.apply(&start(1, "0.3.66", COMMAND));
+        view.apply(&v1::Event {
+            producer_id: "laptop".into(),
+            seq: 2,
+            at_ms: 2,
+            body: Some(Body::CheckoutDiscovered(v1::CheckoutDiscovered {
+                checkout_id: "c1".into(),
+                node_id: "laptop".into(),
+                project_id: "p".into(),
+                path: "/home/eda/p".into(),
+            })),
+        });
+        let step = |view: &View, owner: bool| {
+            let n = snapshot_for_client(view, 0, owner)
+                .nodes
+                .into_iter()
+                .find(|n| n.node_id == "laptop")
+                .unwrap();
+            (n.root_step_build, n.root_step_command)
+        };
+        let none = (String::new(), String::new());
+        assert_eq!(step(&view, true), ("0.3.66".into(), COMMAND.into()));
+        assert_eq!(step(&view, false), none, "a member or viewer");
+        let scoped =
+            crate::scope::Scope::from_view(["laptop/p".into()].into(), &view).filter_view(&view);
+        assert_eq!(step(&scoped, true), none, "a scoped window");
+
+        view.apply(&start(3, "0.3.66", &format!("{COMMAND}; rm -rf ~")));
+        assert_eq!(step(&view, true), none, "not kept, never shown");
+        view.apply(&start(4, "0.3.66", COMMAND));
+        view.apply(&start(5, "", ""));
+        assert_eq!(step(&view, true), none, "the next start replaces it");
     }
 
     /// ADR-0086 step 4 (t-947 4d-4): how a standby machine follows, and since when, is in the owner's snapshot only; one recorded as

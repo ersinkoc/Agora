@@ -96,7 +96,10 @@ log at its start (`confined-namespaces-profile-moved`), each with the command: t
 program you own, a root-owned copy put at the path the profile names (`sudo install -o root -g root -m 0755 <program> <that path>`),
 which the node must then run. When the login services already run that root-owned copy and `agora update` replaced your own, it ends
 with just two lines: the install to run as administrator, then the command that restarts those services (only the restart once that
-copy is already the new version). Where namespaces do
+copy is already the new version). It also leaves that install in `<home>/update/root-step.json`, so the machine's card and Machines
+in the owner's window say "One step left on <machine>" with the command to copy, from the services' next start until they run the new
+version (ADR-0151 Amendment A); the window only shows it, and only as that one install over `/usr/libexec/agora-step/agora`: a root copy
+put elsewhere gets the two lines from `agora update` but no window notice. Where namespaces do
 not apply, the confined agents of one user **share** `/dev/shm`: one can read or replace another's shared-memory objects, and `agora
 doctor` says so; run agents that must not see each other as different OS users.
 

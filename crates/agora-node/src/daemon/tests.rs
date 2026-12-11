@@ -479,6 +479,54 @@ mod announce_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0151 Amendment A (t-6046): `NodeOnline` says the root step the update's note leaves, read again each time it is said: while
+    /// the node does not run that build; once it does, never again, and the note is gone.
+    #[test]
+    fn node_online_says_the_root_step_left_until_it_runs_that_build() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-online-root-step-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = EventSink::open(&dir.join("data"), "n1").unwrap();
+        let online = |s: &EventSink, mark: u64| {
+            said(s, mark)
+                .into_iter()
+                .find_map(|b| match b {
+                    Body::NodeOnline(o) => Some((o.root_step_build, o.root_step_command)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let none = (String::new(), String::new());
+        let mark = s.next_seq() - 1;
+        s.node_online("n1");
+        assert_eq!(online(&s, mark), none, "none before a source is set");
+
+        let home = dir.join("home");
+        let to = "/usr/libexec/agora-step/agora";
+        let command =
+            format!("sudo install -o root -g root -m 0755 /home/eda/.local/bin/agora {to}");
+        s.set_root_step(crate::root_step::Source {
+            note: crate::root_step::note_path(&home),
+            named: Some(std::path::PathBuf::from(to)),
+        });
+        let mark = s.next_seq() - 1;
+        s.node_online("n1");
+        assert_eq!(online(&s, mark), none, "no note, no step");
+
+        crate::root_step::write(&home, "999.0.0", &command).unwrap();
+        let mark = s.next_seq() - 1;
+        s.node_online("n1");
+        assert_eq!(online(&s, mark), ("999.0.0".to_string(), command.clone()));
+
+        // The update after the install: the note names the build this node runs, so the step was taken.
+        crate::root_step::write(&home, env!("CARGO_PKG_VERSION"), &command).unwrap();
+        let mark = s.next_seq() - 1;
+        s.node_online("n1");
+        assert_eq!(online(&s, mark), none);
+        assert!(!crate::root_step::note_path(&home).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0019 Amendment A (t-645): `NodeOnline` names the release target this build runs and, once the node takes updates from its
     /// hub, the channel it follows; before that, no channel.
     #[test]
