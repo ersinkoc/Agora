@@ -6836,7 +6836,8 @@ fn plain_version(v: &str) -> Option<String> {
 }
 
 /// t-4396 on Linux: the installed desktop app's version, where it says one. An AppImage named as Tauri builds it
-/// (`Agora_0.3.61_amd64.AppImage`) has it in its name. The release's own name (`agora-desktop-linux-x86_64.AppImage`) has none, and its
+/// (`Agora_0.3.61_amd64.AppImage` or `agora-desktop_0.3.61_amd64.AppImage`) has it in its name. The release's own name
+/// (`agora-desktop-linux-x86_64.AppImage`) has none, and its
 /// packed `.desktop` entry would need its squashfs opened, so it gives nothing. A program the `.deb` installed gives the version dpkg
 /// (at `dpkg`, `/var/lib/dpkg`) records for the installed package (`agora` or `agora-desktop`) whose file list holds that program.
 /// Nothing on any doubt: `agora update` then names the installer as it did before.
@@ -6844,7 +6845,9 @@ pub(crate) fn desktop_app_version(app: &std::path::Path, dpkg: &std::path::Path)
     use std::io::{BufRead, Read};
     let name = app.file_name()?.to_str()?;
     if let Some(stem) = name.strip_suffix(".AppImage") {
-        let rest = stem.strip_prefix("Agora_")?;
+        let rest = stem
+            .strip_prefix("Agora_")
+            .or_else(|| stem.strip_prefix("agora-desktop_"))?;
         return plain_version(rest.split('_').next()?);
     }
     let program = app.to_str()?;
@@ -7051,6 +7054,15 @@ mod desktop_app_version_tests {
         assert_eq!(at("Agora_0.3.61_amd64.AppImage").as_deref(), Some("0.3.61"));
         assert_eq!(
             at("Agora_0.4.0-rc.1_amd64.AppImage").as_deref(),
+            Some("0.4.0-rc.1")
+        );
+        // find_desktop_app accepts this prefix too; its Tauri name holds the version.
+        assert_eq!(
+            at("agora-desktop_0.3.61_amd64.AppImage").as_deref(),
+            Some("0.3.61")
+        );
+        assert_eq!(
+            at("agora-desktop_0.4.0-rc.1_amd64.AppImage").as_deref(),
             Some("0.4.0-rc.1")
         );
         // The release's own name carries none, nor does a name with no version or an odd one.

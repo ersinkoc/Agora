@@ -87,7 +87,8 @@ pub fn newer(a: &str, b: &str) -> bool {
     order(a, b) == Ordering::Greater
 }
 
-/// Older first: by the version's numbers, a preview before the release it leads to, and by its preview number.
+/// Older first: by the version's numbers, a preview before the release it leads to, and by its preview number. A package revision
+/// after `-` names no other release (a `.deb`'s `0.3.61-1` is `0.3.61`).
 pub fn order(a: &str, b: &str) -> Ordering {
     let key = |v: &str| {
         // Build metadata (`+local`, `+build.7`) names no other version: semver ignores it in precedence, and a part like `63+abc`
@@ -96,6 +97,8 @@ pub fn order(a: &str, b: &str) -> Ordering {
         let (core, pre) = v
             .split_once("-preview.")
             .map_or((v, None), |(c, n)| (c, Some(n)));
+        // A package revision (`0.3.61-1`, as dpkg records a `.deb`) follows the release's dotted numbers and names no other release.
+        let core = core.split('-').next().unwrap_or(core);
         let nums: Vec<u64> = core.split('.').filter_map(|p| p.parse().ok()).collect();
         let pre: u64 = pre.and_then(|n| n.parse().ok()).unwrap_or(u64::MAX);
         (nums, pre)
@@ -184,5 +187,14 @@ mod tests {
         assert_eq!(order("0.3.50-preview.2+x", "0.3.50"), Ordering::Less);
         assert!(newer("0.3.63+abc", "0.3.50"));
         assert!(!newer("0.3.50+local", "0.3.50"));
+    }
+
+    /// t-4396: dpkg records a `.deb` as `X.Y.Z-revision`; the revision is packaging metadata, not an older release.
+    #[test]
+    fn a_package_revision_names_the_same_release() {
+        assert_eq!(order("0.3.61-1", "0.3.61"), Ordering::Equal);
+        assert!(!newer("0.3.61", "0.3.61-1"));
+        assert!(!newer("0.3.61-1", "0.3.61"));
+        assert!(newer("0.3.62", "0.3.61-1"));
     }
 }
