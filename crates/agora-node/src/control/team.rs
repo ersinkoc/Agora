@@ -224,6 +224,7 @@ pub(crate) fn leader_task_dispatch(
             project: give.project.to_string(),
             grant_version: give.grant.version,
             expires_at_ms: give.grant.expires_at_ms,
+            flow: None,
         }),
     )?;
     // The grant may have ended while the task was claimed (agora-ac's F2): a give held or queued under it is dropped now. One already
@@ -265,7 +266,9 @@ pub(super) fn drop_if_grant_gone(
     if stands {
         return 0;
     }
-    withdraw_leader_gives(ctx, |t| t.project == project && t.grant_version == version)
+    withdraw_leader_gives(ctx, |t| {
+        t.flow.is_none() && t.project == project && t.grant_version == version
+    })
 }
 
 /// ADR-0155 slice 2 (t-2128 S4): drops every leader give `ended` says no longer stands that has not reached its agent: a terminal agent's
@@ -354,7 +357,7 @@ pub(super) mod tests {
     }
 
     /// A key pair; when `trusted_as` names a data folder, the key is trusted there as `id` (an owner device when `owner`).
-    fn device_key(
+    pub(in crate::control) fn device_key(
         trusted_as: Option<(&std::path::Path, &str, bool)>,
     ) -> ring::signature::EcdsaKeyPair {
         use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
@@ -1421,6 +1424,7 @@ pub(super) mod tests {
                             project: P.into(),
                             grant_version: version,
                             expires_at_ms: u64::MAX,
+                            flow: None,
                         }),
                     },
                 }
@@ -1476,6 +1480,7 @@ pub(super) mod tests {
                             project: P.into(),
                             grant_version: version,
                             expires_at_ms: u64::MAX,
+                            flow: None,
                         }),
                     },
                 }

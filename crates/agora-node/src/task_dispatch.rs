@@ -50,6 +50,9 @@ pub(crate) struct LeaderTag {
     pub(crate) project: String,
     pub(crate) grant_version: u64,
     pub(crate) expires_at_ms: u64,
+    /// ADR-0169 (t-6003 S3b-3b): a flow's give, by the hash of the flow it was made under (`grant_version` is then the flow's team
+    /// version): dropped when that flow is stopped, replaced or expires, never by a leader's grant ending.
+    pub(crate) flow: Option<[u8; 32]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -842,6 +845,7 @@ mod tests {
             project: "p".into(),
             grant_version: version,
             expires_at_ms: 1_000,
+            flow: None,
         };
         let led = |agent: &str, task: &str, version: u64| Given {
             leader: Some(tag(version)),

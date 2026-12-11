@@ -2280,6 +2280,7 @@ passes it (`hubcli.rs`). To an older node without the capability the hub refuses
   `agent_skips_permissions` (7, the agent acts without asking as the node knows it at the dispatch: a launch option that skips permissions,
   ADR-0059, or for a structured agent the mode or a config option in use that does, ADR-0058, ADR-0090 Amendment A). The prompt itself is not stored. The task's
   move is its own `TaskChanged` as before. Names no machine (the agent is the producer's); a window sees it when it may see the agent.
+  A flow's give on a node's own board names `flow:<name>` in `by_user` (ADR-0169, `docs/specs/flows.md`).
 - **Limits:** at most 8 tries per minute per person, counted by the hub across all that person's windows and connections, every try that
   passed the access check, also one the node then refuses (`task.dispatch_limited`, `limit`); one dispatch per task at a time follows from
   the claim. A command sent on a node's own control socket is not counted (it never reaches the hub).

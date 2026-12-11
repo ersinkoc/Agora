@@ -125,7 +125,7 @@ pub(super) fn dropped_if_grant_gone(
         });
     !stands
         && super::withdraw_leader_gives(ctx, |t| {
-            t.project == project && t.grant_version == grant_version
+            t.flow.is_none() && t.project == project && t.grant_version == grant_version
         }) > 0
 }
 
@@ -191,6 +191,7 @@ pub(crate) fn hub_leader_dispatch(
             project: project.clone(),
             grant_version: grant.version,
             expires_at_ms: grant.expires_at_ms,
+            flow: None,
         }),
     )?;
     // The statement may have ended the grant while the task was claimed: a give held or queued under it is dropped now. One already

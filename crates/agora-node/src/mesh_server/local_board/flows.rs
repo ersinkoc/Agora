@@ -374,6 +374,54 @@ impl LocalBoards {
         Ok(())
     }
 
+    /// t-6003 S3b-3b: a flow's give. `claim` (the card claimed for the agent, under `anchor`) is written with `after`, the run that
+    /// records the give, in one durable commit, and only while the flow kept for `project` is still `before` (`flow.not_enabled`
+    /// otherwise: stopped, replaced or moved on meanwhile). `after`'s give takes that commit's revision as its claim revision. Nothing
+    /// changes on an error: the give is never recorded without its claim, nor the other way round.
+    pub(in crate::mesh_server) fn give_flow_claim<T>(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        before: &FlowRuntime,
+        mut after: FlowRuntime,
+        anchor: Option<&AnchorEdit>,
+        claim: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
+    ) -> Result<T, agora_protocol::Error> {
+        let kept = self
+            .teams
+            .get(project)
+            .and_then(|t| t.flow())
+            .map(|k| k.sha256);
+        if self.flows.get(project) != Some(before)
+            || kept != Some(before.sha256)
+            || after.sha256 != before.sha256
+            || after.state != before.state
+        {
+            return Err(agora_protocol::Error::new(
+                agora_protocol::ErrorCode::FlowNotEnabled,
+            ));
+        }
+        if let Some(agora_core::flow_run::Phase::Given { claim_revision }) =
+            after.run.as_mut().map(|r| &mut r.phase)
+        {
+            *claim_revision = self.revision.saturating_add(1);
+        }
+        let revision = self.revision;
+        let previous = self.flows.insert(project.to_string(), after);
+        let written = self.mutate_with_anchor(mesh, project, anchor, claim);
+        let written = match written {
+            // A claim always changes the board; one that did not leaves nothing to record.
+            Ok(_) if self.revision == revision => Err(super::super::board_unavailable(project)),
+            other => other,
+        };
+        if written.is_err() {
+            if let Some(previous) = previous {
+                self.flows.insert(project.to_string(), previous);
+            }
+        }
+        written
+    }
+
     fn commit_flows_alone(&mut self, mesh: &Mutex<Mesh>) -> io::Result<()> {
         let next = mesh.lock().unwrap_or_else(|e| e.into_inner()).next_id();
         let rows = self.committed_rows.values().cloned().collect();

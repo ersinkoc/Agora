@@ -1296,6 +1296,8 @@ pub struct MeshServer {
     /// ADR-0169 (t-6003): what a flow's step is checked against before it runs (the owner's statement still vouched for, the machine's
     /// `flow` policy not off), set by the daemon; none set, no flow runs here.
     flow_guard: std::sync::OnceLock<flow_driver::FlowGuard>,
+    /// t-6003 S3b-3b: who makes a flow's gives (the daemon's control layer); none set, a run at a give waits.
+    flow_gives: std::sync::OnceLock<Arc<dyn flow_driver::FlowGives>>,
     ticker: Option<JoinHandle<()>>,
     /// ADR-0039: writes the renewal table to its file when it changed (started by [`Self::open_lease_renewals`]).
     renewal_writer: Mutex<Option<JoinHandle<()>>>,

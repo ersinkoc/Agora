@@ -980,11 +980,18 @@ impl Node {
         }
         let ctx = ctx.shared();
         // ADR-0155 slice 2 (t-2128): a leader's `task_give` is carried out through this control context, under `team.leader_give`.
-        mesh.set_leader_gives(Arc::new(super::leader_give::ControlGives {
+        // ADR-0169 (t-6003 S3b-3b): a flow's give on this node's own board goes through it too, under `flow` and the same rates.
+        let gives = Arc::new(super::leader_give::ControlGives {
             ctx: Arc::downgrade(&ctx),
             policy: policy.leader_give,
             rates: std::sync::Mutex::new(super::leader_give::Rates::default()),
-        }));
+            flow_policy: {
+                let policy_file = cfg.data_dir.join(POLICY_FILE);
+                Box::new(move || read_policy(&policy_file).flow)
+            },
+        });
+        mesh.set_leader_gives(Arc::clone(&gives) as Arc<dyn crate::mesh_server::LeaderGives>);
+        mesh.set_flow_gives(gives);
         // ADR-0156 slice 3 (t-3205 S8b step 2c-2): the hub's board handed a task on from an agent here: its prompts are dropped.
         mesh.set_task_prompts(Arc::new(crate::control::ControlPrompts {
             ctx: Arc::downgrade(&ctx),

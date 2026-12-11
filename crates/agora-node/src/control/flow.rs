@@ -5,6 +5,9 @@
 //! board without it), binds every slot of the flow and no other, binds an agent only when it is one of the team's on this node, and
 //! carries the signature of one of the owner's own trusted devices ([`crate::grants::Grants::flow_statement_action`]). The board then
 //! takes it at the next team version ([`crate::mesh_server::MeshServer::enable_flow`]). A Stop only narrows, so it is not signed.
+//!
+//! A flow's give (t-6003 S3b-3b) is made here too, as a leader's give is ([`flow_task_dispatch`]); a Stop, or another flow in its place,
+//! takes back its gives not yet typed.
 
 use super::actions::{capability_missing, invalid};
 use super::*;
@@ -77,8 +80,118 @@ fn flow_enable(
         .ok_or_else(|| capability_missing(agora_protocol::handshake::FLOW_V1))?;
     grants.flow_statement_action(s, now)?;
     let kept = flow_of(s).ok_or_else(|| invalid("flow"))?;
+    let replaced = mesh
+        .flow_info(project)
+        .map(|f| f.flow_sha256)
+        .filter(|sha| sha.as_slice() != kept.sha256.as_slice());
     mesh.enable_flow(project, enable.expected_team_version, kept.clone())?;
+    // ADR-0169 decision 7: the flow in its place gives no more; what it gave and is not typed yet is taken back.
+    if let Some(old) = replaced {
+        withdraw_flow_gives(ctx, project, &old);
+    }
     Ok(flow_info(project, &kept, FlowState::Enabled))
+}
+
+/// ADR-0169 decision 7 (t-6003 S3b-3b): the gives of flow `sha256` of `project` not typed yet are dropped and their cards given back,
+/// as a leader's are when its grant ends; one already typed into its agent stays with it.
+fn withdraw_flow_gives(ctx: &ControlContext, project: &str, sha256: &[u8]) -> usize {
+    super::withdraw_leader_gives(ctx, |t| {
+        t.project == project && t.flow.is_some_and(|f| f.as_slice() == sha256)
+    })
+}
+
+/// ADR-0169 decision 3 (t-6003 S3b-3b): a flow's give on this node's own board, as a leader's give is made
+/// ([`super::leader_task_dispatch`]): the owner's statement checked again; of the agents bound to the step's slot, those running now
+/// under that very identity, without one that acts without asking unless the statement includes them; the rates (`within_rates`,
+/// asked once there is an agent to give to); then the dispatch (`by_user` `flow:<name>`, bound to this node's board), with the
+/// driver's claim, to the first agent that takes it. The machine's `flow` policy is the caller's. A give held or queued for its agent
+/// when the flow is no longer in force is taken back at once.
+pub(crate) fn flow_task_dispatch(
+    ctx: &ControlContext,
+    g: &mut crate::mesh_server::flow_driver::FlowGive<'_>,
+    within_rates: &mut dyn FnMut() -> bool,
+) -> Result<AgentId, crate::mesh_server::flow_driver::FlowGiveRefusal> {
+    use crate::mesh_server::flow_driver::FlowGiveRefusal::{Refused, Wait};
+    let Some(mesh) = ctx.mesh.as_ref() else {
+        return Err(Wait("starting"));
+    };
+    ctx.local_review_grants
+        .as_ref()
+        .ok_or(Refused("signature"))?
+        .flow_statement_vouched(g.statement, g.now_ms)
+        .map_err(|_| Refused("signature"))?;
+    // The board's own, or not at all: while a hand-over freezes it, or once the project is shared, the flow waits.
+    if !mesh.team_board_writable(g.project) {
+        return Err(Wait("board"));
+    }
+    let running: Vec<(AgentId, bool)> = {
+        let sup = ctx.sup();
+        let list = sup.list();
+        g.candidates
+            .iter()
+            .filter(|i| {
+                let first_run = ctx
+                    .ledger
+                    .as_ref()
+                    .and_then(|ledger| ledger.get(i.agent.as_str()))
+                    .and_then(|entry| (!entry.ended).then_some(entry.first_run).flatten());
+                first_run == Some(*i.first_run.as_bytes())
+                    && list.iter().any(|v| {
+                        v.id == i.agent
+                            && v.running
+                            && agora_core::same_project(&v.project, g.project)
+                    })
+            })
+            .map(|i| (i.agent.clone(), sup.skips_permissions_now(&i.agent)))
+            .collect()
+    };
+    if running.is_empty() {
+        return Err(Wait("agent"));
+    }
+    let allowed: Vec<AgentId> = running
+        .into_iter()
+        .filter(|(_, skips)| g.statement.include_skip_permissions || !skips)
+        .map(|(agent, _)| agent)
+        .collect();
+    if allowed.is_empty() {
+        return Err(Refused("skip_permissions"));
+    }
+    if !within_rates() {
+        return Err(Wait("rate"));
+    }
+    for agent in allowed {
+        let given = super::actions::task_dispatch_claiming(
+            ctx,
+            &v1::TaskDispatch {
+                project_id: g.project.to_string(),
+                task_id: g.task.to_string(),
+                agent_id: agent.as_str().to_string(),
+                by_user: format!("flow:{}", g.flow),
+                local_board_node_id: ctx.node_id.clone(),
+                ..Default::default()
+            },
+            Some(crate::task_dispatch::LeaderTag {
+                project: g.project.to_string(),
+                grant_version: g.team_version,
+                expires_at_ms: g.expires_at_ms,
+                flow: Some(g.sha256),
+            }),
+            Some(&mut *g.claim),
+        );
+        if g.claimed.get() {
+            // The flow may have stopped while the card was claimed: a give held or queued under it is taken back now.
+            let stands = mesh.flow_info(g.project).is_some_and(|f| {
+                f.state == FlowState::Enabled as i32
+                    && f.flow_sha256.as_slice() == g.sha256.as_slice()
+                    && crate::grants::now_ms() < g.expires_at_ms
+            });
+            if !stands {
+                withdraw_flow_gives(ctx, g.project, &g.sha256);
+            }
+            return given.map(|_| agent).map_err(|_| Wait("delivery"));
+        }
+    }
+    Err(Wait("busy"))
 }
 
 /// The owner's Stop. It checks no caller: only this node's own control socket (the person at this machine) brings it today. When a hub
@@ -99,7 +212,10 @@ fn flow_stop(
     if !stop.task_id.is_empty() {
         return Err(Error::new(ErrorCode::FlowNotEnabled));
     }
-    mesh.stop_flow(&stop.project_id, &stop.flow_sha256)
+    let stopped = mesh.stop_flow(&stop.project_id, &stop.flow_sha256)?;
+    // ADR-0169 decision 7: no new step starts, and its gives not yet typed are taken back; one typed stays with its agent.
+    withdraw_flow_gives(ctx, &stopped.project_id, &stop.flow_sha256);
+    Ok(stopped)
 }
 
 #[cfg(test)]
@@ -679,6 +795,294 @@ next = "take"
             n.mesh.drive_flows(now + 2000, &mut cache),
             0,
             "written once"
+        );
+    }
+
+    /// t-6003 S3b-3b: take → give the developer → wait for the report (given back: give it again, with the flow's note) → tell the
+    /// leader.
+    const GIVE: &str = r#"format = 1
+name = "give"
+slots = ["developer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "give"
+
+[[steps]]
+id = "give"
+kind = "give"
+slot = "developer"
+next = "wait"
+
+[[steps]]
+id = "wait"
+kind = "wait"
+for = "reported"
+next = "tell"
+given_back = { to = "give", note = "Please try again." }
+
+[[steps]]
+id = "tell"
+kind = "message"
+to = "leader"
+text = "Reported."
+next = "take"
+"#;
+
+    /// The daemon's part of a give, as the tests make it: the first agent bound to the slot gets the card through the driver's claim,
+    /// or the refusal set here is the answer.
+    #[derive(Default)]
+    struct ClaimFirst {
+        refusal: std::sync::Mutex<Option<crate::mesh_server::flow_driver::FlowGiveRefusal>>,
+        prompts: std::sync::Mutex<Vec<String>>,
+        /// The board's store file, and what it held right after each claim.
+        store: std::sync::Mutex<Option<PathBuf>>,
+        after_claim: std::sync::Mutex<Vec<Vec<u8>>>,
+    }
+
+    impl crate::mesh_server::flow_driver::FlowGives for ClaimFirst {
+        fn flow_give(
+            &self,
+            g: &mut crate::mesh_server::flow_driver::FlowGive<'_>,
+        ) -> Result<AgentId, crate::mesh_server::flow_driver::FlowGiveRefusal> {
+            use crate::mesh_server::flow_driver::FlowGiveRefusal::Wait;
+            if let Some(refusal) = *self.refusal.lock().unwrap() {
+                return Err(refusal);
+            }
+            let agent = g.candidates.first().ok_or(Wait("agent"))?.agent.clone();
+            let claim = (g.claim)(g.project, &agent).map_err(|_| Wait("claim"))?;
+            if let Some(file) = self.store.lock().unwrap().as_ref() {
+                self.after_claim
+                    .lock()
+                    .unwrap()
+                    .push(std::fs::read(file).unwrap());
+            }
+            self.prompts.lock().unwrap().push(claim.prompt);
+            Ok(agent)
+        }
+    }
+
+    /// `led`, with b (first run 2) a developer of the team (version 2), and the flow `GIVE` enabled with its gives made by `ClaimFirst`.
+    fn giving(tag: &str) -> (Node, Arc<ClaimFirst>) {
+        let n = led(tag);
+        guarded(&n);
+        n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
+            .unwrap();
+        let enable = signed(
+            &n.owner,
+            "dev-1",
+            GIVE.into(),
+            vec![role("developer", v1::TeamRole::Developer)],
+            2,
+            |s| s.name = "give".into(),
+        );
+        info(&n, enable).unwrap();
+        let gives = Arc::new(ClaimFirst::default());
+        *gives.store.lock().unwrap() = Some(n.dir.join("data").join("local-task-boards.json"));
+        n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
+        (n, gives)
+    }
+
+    fn holder(n: &Node, task: &str) -> Option<String> {
+        let mesh = n.mesh.mesh();
+        let m = mesh.lock().unwrap();
+        m.task_holder(P, task).map(|a| a.as_str().to_string())
+    }
+
+    /// ADR-0169 decision 3 (t-6003 S3b-3b): the flow gives its task to the agent bound to the slot, its claim and the run that records
+    /// it in one commit (the run's claim revision is the commit's). A give that did not reach its agent, the card open again with no
+    /// reason, is read as given back: the flow gives it again with the edge's note, the reason it was given back with cleared. Once
+    /// it is reported, the run goes on.
+    #[test]
+    fn a_flow_gives_its_task_with_the_run_in_one_commit_and_goes_on_once_it_is_reported() {
+        let (n, gives) = giving("flow-give");
+        let task = agent_task(&n, "work");
+        let stored = |n: &Node| -> serde_json::Value {
+            serde_json::from_slice(&n.store().unwrap()).unwrap()
+        };
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        assert_eq!(
+            n.mesh.drive_flows(now, &mut cache),
+            3,
+            "the take, the give, then the wait"
+        );
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+        // The claim's commit holds the run's give, with that commit's revision.
+        let claimed: serde_json::Value =
+            serde_json::from_slice(&gives.after_claim.lock().unwrap()[0]).unwrap();
+        let flow = &claimed["flows"][0];
+        assert_eq!(flow["given_agent"], "b");
+        assert_eq!(flow["run"]["phase"]["kind"], "given");
+        assert_eq!(flow["run"]["phase"]["claim_revision"], claimed["revision"]);
+        let row = claimed["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == task.as_str())
+            .cloned()
+            .unwrap();
+        assert_eq!(row["owner"], "b", "{row}");
+        assert_eq!(row["assignment_revision"], claimed["revision"], "{row}");
+        assert_eq!(stored(&n)["flows"][0]["run"]["phase"]["kind"], "waiting");
+        let first = gives.prompts.lock().unwrap()[0].clone();
+        assert!(
+            first.contains("title: work") && !first.contains("flow-note"),
+            "{first}"
+        );
+        assert_eq!(
+            n.mesh.drive_flows(now + 1000, &mut cache),
+            0,
+            "waits for the report"
+        );
+        // The dispatch could not deliver it and gave it back with no reason.
+        n.mesh
+            .board_change_for_test(P, |m| Ok(m.task_release(&AgentId::new("b"), &task)))
+            .unwrap();
+        assert!(n.mesh.drive_flows(now + 3000, &mut cache) >= 1);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"), "given again");
+        let again = gives.prompts.lock().unwrap()[1].clone();
+        assert!(again.contains("flow-note\nPlease try again.\n"), "{again}");
+        assert_eq!(stored(&n)["flows"][0]["run"]["loop_count"], 1);
+        // Reported: the leader is told, and with no task left the flow waits for one.
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_complete(&AgentId::new("b"), &task, "done")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        assert!(n.mesh.drive_flows(now + 4000, &mut cache) >= 1);
+        assert_eq!(
+            flow_notices(&n, "a"),
+            vec!["[flow give] Reported.".to_string()]
+        );
+        assert!(stored(&n)["flows"][0].get("task").is_none());
+    }
+
+    /// t-6003 S3b-3b: a give the machine answers "not now" (the rates, no bound agent running) changes nothing and is tried again; one
+    /// it refuses (its policy, an agent that skips permissions) pauses the run in hand (refused), the card still open.
+    #[test]
+    fn a_flows_give_waits_or_pauses_as_the_machine_answers() {
+        use crate::mesh_server::flow_driver::FlowGiveRefusal::{Refused, Wait};
+        let (n, gives) = giving("flow-give-no");
+        let task = agent_task(&n, "work");
+        *gives.refusal.lock().unwrap() = Some(Wait("rate"));
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        assert_eq!(n.mesh.drive_flows(now, &mut cache), 1, "the take only");
+        let before = n.store().unwrap();
+        assert_eq!(n.mesh.drive_flows(now + 1000, &mut cache), 0);
+        assert_eq!(n.store().unwrap(), before, "nothing written");
+        assert_eq!(holder(&n, &task), None);
+        *gives.refusal.lock().unwrap() = Some(Refused("policy"));
+        assert_eq!(n.mesh.drive_flows(now + 2000, &mut cache), 1);
+        let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        assert_eq!(stored["flows"][0]["run"]["paused"], "refused");
+        assert_eq!(holder(&n, &task), None);
+        *gives.refusal.lock().unwrap() = None;
+        assert_eq!(
+            n.mesh.drive_flows(now + 3000, &mut cache),
+            0,
+            "paused for the owner"
+        );
+        assert!(gives.prompts.lock().unwrap().is_empty());
+    }
+
+    /// ADR-0169 decision 7 (t-6003 S3b-3b): a Stop takes back the flow's gives not yet typed (a held prompt), never a leader's.
+    #[test]
+    fn a_stop_takes_back_the_flows_gives_not_yet_typed() {
+        let (n, _) = giving("flow-give-stop");
+        let sha = n.mesh.flow_info(P).unwrap().flow_sha256;
+        let dispatches = n.mesh.dispatches();
+        let now = std::time::Instant::now();
+        let hold = |agent: &str, flow: Option<[u8; 32]>| {
+            let t = dispatches.reserve(&AgentId::new(agent), now).unwrap();
+            assert!(dispatches.fill(
+                t,
+                crate::task_dispatch::Held {
+                    prompt: "t".into(),
+                    given: crate::task_dispatch::Given {
+                        agent: AgentId::new(agent),
+                        task_id: format!("t-{agent}"),
+                        shared: false,
+                        anchor: None,
+                        leader: Some(crate::task_dispatch::LeaderTag {
+                            project: P.into(),
+                            grant_version: 3,
+                            expires_at_ms: u64::MAX,
+                            flow,
+                        }),
+                    },
+                }
+            ));
+        };
+        hold("b", Some(sha.as_slice().try_into().unwrap()));
+        hold("a", None);
+        info(&n, stop(&sha)).unwrap();
+        assert!(
+            dispatches.reserve(&AgentId::new("b"), now).is_ok(),
+            "the flow's give is taken back"
+        );
+        assert!(
+            dispatches.reserve(&AgentId::new("a"), now).is_err(),
+            "a leader's stays"
+        );
+    }
+
+    /// t-6003 S3b-3b: the control layer gives only under a statement the owner's device still vouches for, and only to an agent bound to
+    /// the slot that runs now under that identity; the rates are asked only once there is one to give to.
+    #[test]
+    fn a_flows_give_goes_only_to_a_bound_agent_running_now() {
+        use crate::mesh_server::flow_driver::{FlowGive, FlowGiveRefusal};
+        let (n, _) = giving("flow-give-ctl");
+        let statement = |key: &ring::signature::EcdsaKeyPair| {
+            let Cmd::FlowEnable(e) = signed(key, "dev-1", GIVE.into(), Vec::new(), 2, |s| {
+                s.name = "give".into()
+            }) else {
+                unreachable!()
+            };
+            e.statement.unwrap()
+        };
+        let candidates = [identity_of(&who("b", 2)).unwrap()];
+        let give = |s: &v1::FlowStatement| {
+            let claimed = std::cell::Cell::new(false);
+            let mut claim =
+                |_: &str, _: &AgentId| -> Result<crate::mesh_server::DispatchClaim, Error> {
+                    panic!("nothing to claim for")
+                };
+            let mut asked = false;
+            let r = flow_task_dispatch(
+                &n.ctx,
+                &mut FlowGive {
+                    project: P,
+                    task: "t-1",
+                    flow: "give",
+                    sha256: [0; 32],
+                    team_version: 3,
+                    expires_at_ms: u64::MAX,
+                    statement: s,
+                    candidates: &candidates,
+                    now_ms: crate::grants::now_ms(),
+                    claim: &mut claim,
+                    claimed: &claimed,
+                },
+                &mut || {
+                    asked = true;
+                    true
+                },
+            );
+            (r, asked)
+        };
+        let forged = super::super::team::tests::device_key(None);
+        assert_eq!(
+            give(&statement(&forged)),
+            (Err(FlowGiveRefusal::Refused("signature")), false)
+        );
+        // b is in the ledger with that first run, but no agent runs here: not now.
+        assert_eq!(
+            give(&statement(&n.owner)),
+            (Err(FlowGiveRefusal::Wait("agent")), false)
         );
     }
 }

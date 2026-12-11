@@ -1,7 +1,7 @@
 //! ADR-0155 slice 2 (t-2128 S3): the node carries out a leader's `task_give` (the mesh found the calling run is the grant's bound run, with
 //! `give` in force) under this machine's policy `team.leader_give` and the ADR's rates, then through the control layer's give
 //! ([`crate::control::leader_task_dispatch`]), and a leader's `task_transfer` (ADR-0156 slice 3, t-3205 S7) under the same policy and
-//! rates.
+//! rates. A flow's give (ADR-0169, t-6003 S3b-3b) goes under the machine's `flow` policy and the same rates, counted as `flow:<name>`.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, Weak};
@@ -71,6 +71,32 @@ pub(super) struct ControlGives {
     pub(super) ctx: Weak<crate::control::ControlContext>,
     pub(super) policy: Policy,
     pub(super) rates: Mutex<Rates>,
+    /// The machine's `flow` policy, read again for each give (ADR-0169 decision 6: a change applies with no restart).
+    pub(super) flow_policy: Box<dyn Fn() -> super::policy::FlowPolicy + Send + Sync>,
+}
+
+impl crate::mesh_server::flow_driver::FlowGives for ControlGives {
+    fn flow_give(
+        &self,
+        g: &mut crate::mesh_server::flow_driver::FlowGive<'_>,
+    ) -> Result<AgentId, crate::mesh_server::flow_driver::FlowGiveRefusal> {
+        use crate::mesh_server::flow_driver::FlowGiveRefusal::{Refused, Wait};
+        if !(self.flow_policy)().gives() {
+            return Err(Refused("policy"));
+        }
+        let ctx = self.ctx.upgrade().ok_or(Wait("starting"))?;
+        let (giver, project, now) = (
+            AgentId::new(format!("flow:{}", g.flow)),
+            g.project.to_string(),
+            g.now_ms,
+        );
+        crate::control::flow_task_dispatch(&ctx, g, &mut || {
+            self.rates
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(&giver, &project, now)
+        })
+    }
 }
 
 /// t-3205 S11a: this machine's policy for a leader's hand-on the hub carried here (to node `node_id`), by where the hand-on's grant says
@@ -228,7 +254,7 @@ impl LeaderGives for ControlGives {
     fn grant_ended(&self, project: &str, grant_version: u64) {
         if let Some(ctx) = self.ctx.upgrade() {
             crate::control::withdraw_leader_gives(&ctx, |t| {
-                t.project == project && t.grant_version == grant_version
+                t.flow.is_none() && t.project == project && t.grant_version == grant_version
             });
         }
     }
@@ -327,6 +353,7 @@ mod tests {
             ctx: Weak::new(),
             policy: Policy::Off,
             rates: Mutex::new(Rates::default()),
+            flow_policy: Box::new(|| super::super::policy::FlowPolicy::Give),
         };
         let leader = AgentId::new("a");
         let grant = agora_core::team::LeaderGrant {
@@ -365,6 +392,49 @@ mod tests {
             gives.rates.lock().unwrap().last_by_leader.is_empty(),
             "not counted"
         );
+    }
+
+    /// ADR-0169 decision 6 (t-6003 S3b-3b): a flow's give reaches this machine's agents only under `flow = give` or `give_and_check`,
+    /// read for each give; under `off` it is refused before anything else, and the rates are not spent.
+    #[test]
+    fn a_flows_give_needs_the_machines_flow_policy() {
+        use crate::mesh_server::flow_driver::{FlowGive, FlowGiveRefusal, FlowGives};
+        let policy = std::sync::Arc::new(Mutex::new(super::super::policy::FlowPolicy::Off));
+        let gives = ControlGives {
+            ctx: Weak::new(),
+            policy: Policy::Off,
+            rates: Mutex::new(Rates::default()),
+            flow_policy: {
+                let policy = std::sync::Arc::clone(&policy);
+                Box::new(move || *policy.lock().unwrap())
+            },
+        };
+        let statement = agora_protocol::v1::FlowStatement::default();
+        let claimed = std::cell::Cell::new(false);
+        let mut claim =
+            |_: &str, _: &AgentId| -> Result<crate::mesh_server::DispatchClaim, Error> {
+                panic!("not claimed")
+            };
+        let mut give = |gives: &ControlGives| {
+            gives.flow_give(&mut FlowGive {
+                project: "p",
+                task: "t-1",
+                flow: "f",
+                sha256: [0; 32],
+                team_version: 1,
+                expires_at_ms: u64::MAX,
+                statement: &statement,
+                candidates: &[],
+                now_ms: 1,
+                claim: &mut claim,
+                claimed: &claimed,
+            })
+        };
+        assert_eq!(give(&gives), Err(FlowGiveRefusal::Refused("policy")));
+        // Allowed: this node is going away (no control layer), so not now; still nothing counted.
+        *policy.lock().unwrap() = super::super::policy::FlowPolicy::Give;
+        assert_eq!(give(&gives), Err(FlowGiveRefusal::Wait("starting")));
+        assert!(gives.rates.lock().unwrap().by_project.is_empty());
     }
 
     /// t-2128 S8: a give the hub carries here: `off` takes none, `same_machine` only one from a leader of this machine, `other_machines`

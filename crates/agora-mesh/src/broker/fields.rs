@@ -768,6 +768,52 @@ impl Mesh {
         Ok(())
     }
 
+    /// ADR-0169 (t-6003 S3b-3b): a flow's give on a machine's own board: open task `id` of `project` is claimed for `target` (a
+    /// registered agent of the project) as [`Mesh::dispatch`] claims it, any reason it was given back with is cleared (the card is in
+    /// Doing now), and the prompt carries the note the flow's edge left ([`crate::dispatch::build_flow_prompt`]).
+    pub fn flow_dispatch(
+        &mut self,
+        project: &str,
+        target: &AgentId,
+        id: &str,
+        note: Option<&str>,
+        tail: Option<&str>,
+    ) -> Result<String, super::MeshError> {
+        if self.agents.get(target).is_none_or(|a| a.project != project) {
+            return Err(super::MeshError::RecipientUnknown(
+                target.as_str().to_string(),
+            ));
+        }
+        self.task_claim(target, id)?;
+        let tid = TaskId::new(id);
+        let rec = self
+            .tasks
+            .get_mut(&tid)
+            .ok_or_else(|| super::MeshError::TaskUnknown(id.into()))?;
+        let cleared = rec
+            .fields
+            .as_mut()
+            .filter(|f| !f.release_reason.is_empty() || !f.released_by.is_empty())
+            .map(|f| {
+                f.release_reason.clear();
+                f.released_by.clear();
+            })
+            .is_some();
+        let prompt = crate::dispatch::build_flow_prompt(
+            project,
+            id,
+            &rec.task.title,
+            &rec.detail,
+            note,
+            tail,
+            self.limits.max_body_bytes,
+        );
+        if cleared {
+            self.emit_task_fields(&tid);
+        }
+        Ok(prompt)
+    }
+
     pub fn give_back(&mut self, by: &AgentId, task: &str, raw: &str) -> Result<(), Error> {
         if task.is_empty() || task.len() > 128 {
             return Err(invalid("task_id"));
@@ -987,6 +1033,39 @@ mod tests {
         // A reported card is the person's.
         assert!(mesh.flow_set_aside("p", low.as_str(), None).is_err());
         assert!(mesh.flow_set_aside("q", waits.as_str(), None).is_err());
+    }
+
+    /// ADR-0169 (t-6003 S3b-3b): a flow's give claims the card for its agent as a dispatch does, clears the reason it was given back
+    /// with, and carries the flow's note; a card that is not open, or an agent of no project here, is refused and nothing moves.
+    #[test]
+    fn a_flows_give_claims_the_card_clears_its_reason_and_carries_the_note() {
+        let mut mesh = Mesh::new(Limits::default());
+        let holder = agent(&mut mesh, "node/a");
+        let work = mesh
+            .edit_board("p", "owner", new_task("work", &[]), 0)
+            .unwrap();
+        mesh.flow_set_aside("p", work.as_str(), Some("blocked"))
+            .unwrap();
+        let prompt = mesh
+            .flow_dispatch("p", &holder, work.as_str(), Some("Try again."), None)
+            .unwrap();
+        assert!(prompt.contains("flow-note\nTry again.\n"), "{prompt}");
+        assert!(matches!(mesh.tasks[&work].task.state(), TaskState::Claimed(h) if *h == holder));
+        let fields = mesh.tasks[&work].fields.clone().unwrap();
+        assert_eq!(
+            (fields.release_reason.as_str(), fields.released_by.as_str()),
+            ("", "")
+        );
+        assert!(mesh
+            .flow_dispatch("p", &holder, work.as_str(), None, None)
+            .is_err());
+        let other = mesh
+            .edit_board("p", "owner", new_task("other", &[]), 0)
+            .unwrap();
+        assert!(mesh
+            .flow_dispatch("p", &AgentId::new("node/x"), other.as_str(), None, None)
+            .is_err());
+        assert!(matches!(mesh.tasks[&other].task.state(), TaskState::Open));
     }
 
     #[test]

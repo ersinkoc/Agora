@@ -3,8 +3,12 @@
 //! makes in one durable commit ([`super::local_board::flows`]); a notice goes out only after that commit. Facts are read from the
 //! committed board, never from events or from what an agent wrote, so a restart misses none.
 //!
-//! This step drives `take`, `wait`, `branch`, `message`, `move`, the block-and-tell of a spent loop or a give-back, `ask` for a Review,
-//! the end of a run, a spent budget and the expiry. A run at a `give` or a `check` waits there: the give is S3b-3b, the check S3b-3c.
+//! This step drives `take`, `give` (of the task itself, S3b-3b), `wait`, `branch`, `message`, `move`, the block-and-tell of a spent loop
+//! or a give-back, `ask` for a Review, the end of a run, a spent budget and the expiry. A run at a `check`, or at a give of a review task
+//! (S3b-3b part 2), waits there.
+//!
+//! A give is made by the daemon's control layer ([`FlowGives`]) outside the board's lock, since a dispatch claims under it; its claim and
+//! the run that records it are one durable commit ([`super::local_board::LocalBoards::give_flow_claim`]), so a restart never gives twice.
 //! On a machine's own board (t-6003 Q9) "To do" is an open card with no release reason and "Blocked" one given back with a reason.
 
 use std::collections::HashMap;
@@ -12,14 +16,16 @@ use std::sync::{Arc, Weak};
 
 use agora_core::flow::{AskFor, Flow, Kind, MessageTo, MoveColumn, TakeColumn, WaitFor};
 use agora_core::flow_run::{
-    Action, Budget, Done, EndWhy, Facts, Idle, Pause, RunState, Runner, TaskFact,
+    Action, Budget, Done, EndWhy, Facts, GiveTarget, Holder, Idle, Note, Pause, RunState, Runner,
+    TaskFact,
 };
-use agora_core::team::Role;
+use agora_core::team::{AgentIdentity, Role};
+use agora_core::AgentId;
 use agora_mesh::broker::{Mesh, TaskStatus};
 use agora_protocol::v1::{self, flow_role_binding::To, FlowState};
 
-use super::local_board::flows::BoardChange;
-use super::MeshServer;
+use super::local_board::flows::{BoardChange, FlowRuntime};
+use super::{DispatchClaim, MeshServer};
 
 /// How often the driver looks at the flows with nothing to wake it: a wait's `seconds`, the expiry, a card that became ready.
 pub(crate) const TICK: std::time::Duration = std::time::Duration::from_secs(1);
@@ -43,12 +49,50 @@ pub(crate) enum FlowHalt {
 pub(crate) type FlowGuard =
     Box<dyn Fn(&v1::FlowStatement, u64) -> Result<(), FlowHalt> + Send + Sync>;
 
+/// ADR-0169 decision 3 (t-6003 S3b-3b): a give a flow's step asks for, made by the daemon's control layer outside the board's lock, as
+/// a leader's give is (ADR-0155): the machine's `flow` policy, the owner's statement checked again, an agent running now under the
+/// identity bound to the slot, `include_skip_permissions`, the give rates, then the dispatch with [`Self::claim`] as its claim.
+pub(crate) struct FlowGive<'a> {
+    pub(crate) project: &'a str,
+    pub(crate) task: &'a str,
+    /// The flow's name: the give is by `flow:<name>`, and counted against the rates under it.
+    pub(crate) flow: &'a str,
+    pub(crate) sha256: [u8; 32],
+    pub(crate) team_version: u64,
+    pub(crate) expires_at_ms: u64,
+    pub(crate) statement: &'a v1::FlowStatement,
+    /// The team's agents of this machine bound to the step's slot, the ones that hold no card first.
+    pub(crate) candidates: &'a [AgentIdentity],
+    pub(crate) now_ms: u64,
+    /// Claims the card for an agent with the run that records the give, in one commit: the dispatch's claim.
+    pub(crate) claim:
+        &'a mut dyn FnMut(&str, &AgentId) -> Result<DispatchClaim, agora_protocol::Error>,
+    /// Set once [`Self::claim`] committed: the give is made, whatever its delivery does, and no other agent is tried.
+    pub(crate) claimed: &'a std::cell::Cell<bool>,
+}
+
+/// Why a flow's give was not made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FlowGiveRefusal {
+    /// Not now (no bound agent running, the rates, every agent busy): the run waits and tries again.
+    Wait(&'static str),
+    /// Not here (the machine's policy, the statement, an agent that skips permissions): the run pauses for the owner.
+    Refused(&'static str),
+}
+
+/// Who makes a flow's gives: the daemon's control layer, set once.
+pub(crate) trait FlowGives: Send + Sync {
+    /// The agent the card was given to.
+    fn flow_give(&self, give: &mut FlowGive<'_>) -> Result<AgentId, FlowGiveRefusal>;
+}
+
 /// The flows the driver has read, by their hash: a flow's bytes never change under one hash, so each is read once. It also keeps
-/// which flows it found halted, so the reason is written once.
+/// which flows it found halted, and why each give waits, so a reason is written once.
 #[derive(Default)]
 pub(crate) struct FlowCache {
     flows: HashMap<[u8; 32], Option<Arc<Flow>>>,
     halted: HashMap<String, FlowHalt>,
+    waiting: HashMap<String, &'static str>,
 }
 
 impl FlowCache {
@@ -69,6 +113,28 @@ struct Notice {
     /// The flow's name, which the notice names.
     flow: String,
     text: String,
+}
+
+/// What a step of a flow came to.
+enum Step {
+    /// Written, with the notices to send after the commit.
+    Wrote(Vec<Notice>),
+    /// A give to make outside the board's lock.
+    Give(Box<PendingGive>),
+}
+
+/// A give the driver read under the board's lock, to be made after it is let go.
+struct PendingGive {
+    project: String,
+    task: String,
+    statement: v1::FlowStatement,
+    sha256: [u8; 32],
+    expires_at_ms: u64,
+    candidates: Vec<AgentIdentity>,
+    note: Option<Note>,
+    /// The flow's runtime as it was read, and as it is with the give recorded (its claim revision and agent filled in at the commit).
+    before: FlowRuntime,
+    after: FlowRuntime,
 }
 
 /// The state a pause of the whole flow leaves it in.
@@ -102,6 +168,9 @@ fn fact_of(
         TaskStatus::Open if fields.is_some_and(|f| !f.release_reason.is_empty()) => {
             TaskFact::GivenBack
         }
+        // Open again after the flow gave it, with no reason: its give did not reach the agent, or a person took it back. The run
+        // reads it as given back, never as a card to give again by itself (t-6003 S3b-3b).
+        TaskStatus::Open if given_to.is_some() => TaskFact::GivenBack,
         TaskStatus::Open => TaskFact::Open,
         TaskStatus::Claimed => match (&entry.owner, given_to) {
             (Some(owner), Some(given)) if owner.as_str() == given => TaskFact::Held,
@@ -156,6 +225,11 @@ impl MeshServer {
         let _ = self.flow_guard.set(guard);
     }
 
+    /// Sets who makes a flow's gives (the daemon, once).
+    pub(crate) fn set_flow_gives(&self, gives: Arc<dyn FlowGives>) {
+        let _ = self.flow_gives.set(gives);
+    }
+
     /// One pass over the flows enabled on this node's board, at `now_ms`. Returns how many steps it wrote.
     ///
     /// Each step takes the board's lock for itself and lets it go (agent-224 on S3b-3a), so a busy flow never holds agents' claims back
@@ -177,12 +251,19 @@ impl MeshServer {
             }
             for _ in 0..STEPS_PER_PASS {
                 match self.flow_step(&project, now_ms, cache) {
-                    Some(notices) => {
+                    Some(Step::Wrote(notices)) => {
                         written += 1;
                         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
                         for n in notices {
                             mesh.flow_notice(&n.to, &n.flow, &n.text, now_ms);
                         }
+                    }
+                    // Made with no lock of the mesh server held (the dispatch takes them).
+                    Some(Step::Give(give)) => {
+                        if !self.give_flow(*give, now_ms, cache) {
+                            break;
+                        }
+                        written += 1;
                     }
                     None => break,
                 }
@@ -191,8 +272,8 @@ impl MeshServer {
         written
     }
 
-    /// One step of `project`'s flow: `Some(notices to send)` when it wrote one, `None` when the flow waits.
-    fn flow_step(&self, project: &str, now_ms: u64, cache: &mut FlowCache) -> Option<Vec<Notice>> {
+    /// One step of `project`'s flow: `Some` when it wrote one or has a give to make, `None` when the flow waits.
+    fn flow_step(&self, project: &str, now_ms: u64, cache: &mut FlowCache) -> Option<Step> {
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let board = boards.as_mut().filter(|b| b.has_project(project))?;
         let (kept, before) = board.flow(project)?;
@@ -223,7 +304,7 @@ impl MeshServer {
                     return board
                         .write_flow(&self.mesh, project, paused, None)
                         .ok()
-                        .map(|()| Vec::new());
+                        .map(|()| Step::Wrote(Vec::new()));
                 }
                 None => {
                     cache.halted.remove(project);
@@ -285,7 +366,43 @@ impl MeshServer {
                     .map(|s| s.id.clone())
                     .unwrap_or_default();
                 match runner.advance(&mut run, facts, &mut rt.used, now_ms) {
-                    // A give (S3b-3b) and a check (S3b-3c) wait here for their steps.
+                    // The task itself: given outside the lock, the run that records it with its claim.
+                    Action::Give {
+                        slot,
+                        target: GiveTarget::Task { reopen: false },
+                        note,
+                    } => {
+                        let mut given = run.clone();
+                        let mut after = rt.clone();
+                        runner.complete(
+                            &mut given,
+                            Done::Given {
+                                claim_revision: 0,
+                                to: Holder::Task,
+                            },
+                            &mut after.used,
+                            now_ms,
+                        );
+                        after.run = Some(given);
+                        let candidates = {
+                            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut c = slot_agents(&team, &statement, &slot, &node);
+                            c.sort_by_key(|i| mesh.claimed_task(&i.agent).is_some());
+                            c
+                        };
+                        return Some(Step::Give(Box::new(PendingGive {
+                            project: project.to_string(),
+                            task,
+                            sha256: kept.sha256,
+                            expires_at_ms: kept.expires_at_ms,
+                            statement,
+                            candidates,
+                            note,
+                            before,
+                            after,
+                        })));
+                    }
+                    // A review task's give (S3b-3b part 2) and a check (S3b-3c) wait here for their steps.
                     Action::Wait { .. } | Action::Give { .. } | Action::Check { .. } => {
                         rt.run = Some(run)
                     }
@@ -386,7 +503,7 @@ impl MeshServer {
             None => board.write_flow(mesh, project, rt.clone(), None),
         };
         match written {
-            Ok(()) => Some(notices),
+            Ok(()) => Some(Step::Wrote(notices)),
             Err(error) => {
                 // The board refused the move (the card was reported or left meanwhile): the run waits for the person, refused, and
                 // the refusal is written alone. A board that cannot be written waits for the next pass.
@@ -407,9 +524,165 @@ impl MeshServer {
                 board
                     .write_flow(mesh, project, paused, None)
                     .ok()
-                    .map(|()| Vec::new())
+                    .map(|()| Step::Wrote(Vec::new()))
             }
         }
+    }
+
+    /// Makes the give `g` read under the board's lock: through the daemon's [`FlowGives`], with [`Self::flow_give_claim`] as its claim.
+    /// Returns whether it wrote: the claim with the run, or the run paused because the give was refused here. A give that waits is
+    /// tried again at the next pass, its reason logged once.
+    fn give_flow(&self, g: PendingGive, now_ms: u64, cache: &mut FlowCache) -> bool {
+        let name = g.statement.name.as_str();
+        let project = g.project.as_str();
+        let refusal = match self.flow_gives.get() {
+            None => FlowGiveRefusal::Wait("starting"),
+            Some(gives) => {
+                let claimed = std::cell::Cell::new(false);
+                let mut last_claim: Option<agora_protocol::Error> = None;
+                let mut claim = |_: &str, agent: &AgentId| {
+                    let r = self.flow_give_claim(&g, agent);
+                    match &r {
+                        Ok(_) => claimed.set(true),
+                        Err(e) => last_claim = Some(e.clone()),
+                    }
+                    r
+                };
+                let given = gives.flow_give(&mut FlowGive {
+                    project,
+                    task: &g.task,
+                    flow: name,
+                    sha256: g.sha256,
+                    team_version: g.statement.team_version,
+                    expires_at_ms: g.expires_at_ms,
+                    statement: &g.statement,
+                    candidates: &g.candidates,
+                    now_ms,
+                    claim: &mut claim,
+                    claimed: &claimed,
+                });
+                if claimed.get() {
+                    cache.waiting.remove(project);
+                    match given {
+                        Ok(agent) => crate::log_line!(
+                            "flow: {project} {name}: task {} given to {}",
+                            g.task,
+                            agent.as_str()
+                        ),
+                        // The dispatch gives a card that did not reach its agent back; the run reads it so.
+                        Err(_) => crate::log_line!(
+                            "flow: {project} {name}: task {}: given, not delivered",
+                            g.task
+                        ),
+                    }
+                    return true;
+                }
+                match (given, last_claim.map(|e| e.code)) {
+                    // The flow moved on meanwhile (stopped, replaced, another step): read again at the next pass.
+                    (_, Some(agora_protocol::ErrorCode::FlowNotEnabled)) => return false,
+                    (_, Some(agora_protocol::ErrorCode::BoardUnavailable))
+                    | (_, Some(agora_protocol::ErrorCode::BoardFull)) => {
+                        FlowGiveRefusal::Wait("board")
+                    }
+                    (_, Some(agora_protocol::ErrorCode::MeshRecipientUnknown)) => {
+                        FlowGiveRefusal::Wait("agent")
+                    }
+                    // The board refused the claim (the card is not open, it waits on another, the agent may not review it).
+                    (_, Some(_)) => FlowGiveRefusal::Refused("board"),
+                    (Err(refusal), None) => refusal,
+                    (Ok(_), None) => FlowGiveRefusal::Wait("agent"),
+                }
+            }
+        };
+        match refusal {
+            FlowGiveRefusal::Wait(why) => {
+                if cache.waiting.insert(project.to_string(), why) != Some(why) {
+                    crate::log_line!(
+                        "flow: {project} {name}: task {}: the give waits ({why})",
+                        g.task
+                    );
+                }
+                false
+            }
+            FlowGiveRefusal::Refused(why) => {
+                cache.waiting.remove(project);
+                crate::log_line!(
+                    "flow: {project} {name}: task {}: the give was refused here ({why})",
+                    g.task
+                );
+                let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
+                    return false;
+                };
+                if board.flow(project).map(|(_, rt)| rt) != Some(g.before.clone()) {
+                    return false;
+                }
+                let mut paused = g.before;
+                let Some(run) = paused.run.as_mut() else {
+                    return false;
+                };
+                run.paused = Some(Pause::Refused);
+                board.write_flow(&self.mesh, project, paused, None).is_ok()
+            }
+        }
+    }
+
+    /// The claim of a flow's give of card `g.task` for `agent`, as [`Self::dispatch_claim_bound`] makes one on this node's own board
+    /// (the same anchor and checks), with the run that records the give in the same commit.
+    fn flow_give_claim(
+        &self,
+        g: &PendingGive,
+        agent: &AgentId,
+    ) -> Result<DispatchClaim, agora_protocol::Error> {
+        let (project, task) = (g.project.as_str(), g.task.as_str());
+        let limits = {
+            let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            if m.agent_info(agent).is_none_or(|a| a.project != project) {
+                return Err(agora_mesh::broker::MeshError::RecipientUnknown(
+                    agent.as_str().to_string(),
+                )
+                .to_error(&m.limits()));
+            }
+            if !m.durable_board(project) {
+                return Err(super::board_unavailable(project));
+            }
+            m.check_task_claim(agent, task)
+                .map_err(|e| e.to_error(&m.limits()))?;
+            m.limits()
+        };
+        let anchor = self.take_next.capture_task_anchor(agent, project);
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(boards) = boards.as_mut() else {
+            return Err(super::board_unavailable(project));
+        };
+        if !boards.project_writable(project) {
+            return Err(super::board_unavailable(project));
+        }
+        let anchor = anchor.filter(|a| self.take_next.task_anchor_is_current(agent, a));
+        let edit = super::local_board::AnchorEdit::Assign {
+            task: task.to_owned(),
+            owner: agent.clone(),
+            anchor,
+        };
+        let (revision, previous) = boards.previous_assignment(task);
+        let mut after = g.after.clone();
+        after.given_agent = Some(agent.as_str().to_string());
+        let note = g.note.as_ref().and_then(|n| n.text.as_deref());
+        let tail = g.note.as_ref().and_then(|n| n.tail.as_deref());
+        let prompt =
+            boards.give_flow_claim(&self.mesh, project, &g.before, after, Some(&edit), |m| {
+                m.flow_dispatch(project, agent, task, note, tail)
+                    .map_err(|e| e.to_error(&limits))
+            })?;
+        Ok(DispatchClaim {
+            prompt,
+            shared: false,
+            anchor: Some(crate::task_dispatch::DispatchAnchor {
+                project: project.to_owned(),
+                revision,
+                previous,
+            }),
+        })
     }
 }
 
@@ -429,25 +702,37 @@ fn recipients(
             .filter(|(i, _)| here(i))
             .map(|(i, _)| vec![i.agent.clone()])
             .unwrap_or_default(),
-        MessageTo::Slot(slot) => {
-            let Some(binding) = statement.bindings.iter().find(|b| &b.slot == slot) else {
-                return Vec::new();
-            };
-            match &binding.to {
-                Some(To::Role(role)) => {
-                    let role: Option<Role> = super::team_writer::role_of(*role);
-                    team.members()
-                        .filter(|(i, m)| here(i) && Some(m.role) == role)
-                        .map(|(i, _)| i.agent.clone())
-                        .collect()
-                }
-                Some(To::Agent(agent)) => super::team_writer::identity_of(agent)
-                    .filter(|i| here(i) && team.member(i).is_some())
-                    .map(|i| vec![i.agent])
-                    .unwrap_or_default(),
-                None => Vec::new(),
-            }
+        MessageTo::Slot(slot) => slot_agents(team, statement, slot, node)
+            .into_iter()
+            .map(|i| i.agent)
+            .collect(),
+    }
+}
+
+/// The team's agents of this node bound to `slot`: a role's members, in the team's order, or the one agent named.
+fn slot_agents(
+    team: &agora_core::team::TeamState,
+    statement: &v1::FlowStatement,
+    slot: &str,
+    node: &str,
+) -> Vec<AgentIdentity> {
+    let here = |i: &AgentIdentity| i.node.as_str() == node;
+    let Some(binding) = statement.bindings.iter().find(|b| b.slot == slot) else {
+        return Vec::new();
+    };
+    match &binding.to {
+        Some(To::Role(role)) => {
+            let role: Option<Role> = super::team_writer::role_of(*role);
+            team.members()
+                .filter(|(i, m)| here(i) && Some(m.role) == role)
+                .map(|(i, _)| i.clone())
+                .collect()
         }
+        Some(To::Agent(agent)) => super::team_writer::identity_of(agent)
+            .filter(|i| here(i) && team.member(i).is_some())
+            .into_iter()
+            .collect(),
+        None => Vec::new(),
     }
 }
 

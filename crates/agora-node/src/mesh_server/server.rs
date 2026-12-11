@@ -87,6 +87,7 @@ impl MeshServer {
             pause_leaving: Mutex::new(None),
             stop,
             flow_guard: std::sync::OnceLock::new(),
+            flow_gives: std::sync::OnceLock::new(),
             ticker: Some(ticker),
             renewal_writer: Mutex::new(None),
             ids_file,

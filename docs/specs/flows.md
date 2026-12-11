@@ -2,9 +2,9 @@
 
 Status: format 1, defined with the schema step (t-6001). The parser and validator, one shared implementation for the board's writer and
 the node with no I/O, are built (step 2, t-6002: `agora_core::flow::parse`); the runner comes with step 3 and a node's checks with step
-4 (the run itself is built, S4a). A node's own board takes and stops a flow (S3b-2) and drives its runs (S3b-3a, below), except a
-`give` (S3b-3b) and a `check` (S3b-3c), where a run waits for now; until then a node offers no `flow.v1` and only its own control
-socket brings a `FlowEnable`.
+4 (the run itself is built, S4a). A node's own board takes and stops a flow (S3b-2) and drives its runs (S3b-3a, below) with their
+gives of the task itself (S3b-3b), except a give of a review task (S3b-3b part 2) and a `check` (S3b-3c), where a run waits for now;
+until then a node offers no `flow.v1` and only its own control socket brings a `FlowEnable`.
 
 A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
 whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language
@@ -133,6 +133,25 @@ refines Q2):
   therefore not taken again by `take todo`; the person, or a `take blocked`, picks it. A person's take-back clears the reason.
 - `move` to `doing` is refused at enable: a card is Doing there only by a give.
 - A card in Review or Done is the person's: a `move` of one pauses its run (refused).
+
+**A give** (t-6003 S3b-3b) is a leader's give (ADR-0155) made by the flow: the node checks the machine's `flow` policy (`give` or
+`give_and_check`) and the owner's statement again, then gives the card to the first of the slot's agents of this machine (a role's
+members in the team's order, those holding no card first, or the one agent bound) that runs now under that very identity, leaving out
+an agent that acts without asking unless the statement names `include_skip_permissions`. It is counted against the give rates (one a
+second per giver, 30 a minute per project, shared with leaders) as `flow:<name>`, which is also the give's `by_user` in
+`TaskDispatched`. The card's claim and the run that records the give are one durable commit, so a restart never gives twice, and any
+reason the card was given back with is cleared. The prompt is the task's, then the note the last edge carried in a block of its own
+(a check's output tail, from S3b-3c, in another, as untrusted data).
+
+- No bound agent running now, the rates, or every one busy: the run waits and the give is tried again (the reason logged once).
+- The policy, or only agents that act without asking: the run pauses (refused), as does a claim the board refuses (the card not open,
+  waiting on another).
+- A card open again with no reason after the flow gave it (its prompt did not reach the agent, or a person took it back) is read as
+  given back: the `wait` takes its `given_back` edge, by default Blocked and the leader told. It is never given again by itself. This
+  is the fail-closed reading (agent-224): the board cannot tell a prompt that never arrived from a person's take-back, so neither ends
+  the run nor gives the card again.
+- Stop, another flow in its place and the expiry take back the gives not typed yet (a prompt held for its agent or still queued), and
+  give their cards back open; one already typed stays with its agent, as a leader's (ADR-0169 decision 7).
 
 A `message` reaches this machine's agents only: the project's leader, or the agents bound to a slot, as a notice of kind `flow`
 (`[flow <name>] <text>`). A message to the person has no inbox on a machine's own board yet: the node's log keeps it. Each step is a

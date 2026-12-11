@@ -11,6 +11,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A flow's message to the person on a machine's own board is only in the node's log** (t-6003 Q9, t-6005 S5, 2026-12-11). That board
   has no inbox for the person (`docs/specs/flows.md` "Running a flow on a node's board"); the window shows nothing of it. (A card the flow
   set aside there now says "Blocked by the flow" in Backlog.)
+- **A flow's give does not yet look at the plan's routes** (t-6003 S3b-3b, ADR-0169 decision 7, 2026-12-11). On a machine's own
+  board a flow gives as a leader does; when the project shares its plan limits (ADR-0156) and the holder's route is `critical` or
+  `exhausted`, the flow should message the leader instead of giving a new task on that route. A machine's own board shares no plan
+  limits today, so this comes with the hub's runner (S3d).
 - **A flow's checks used this hour are not shown** (t-6005, ADR-0169 decision 7, 2026-12-11). The board's flow line and the Flow page say
   "up to 20 checks an hour" because no message carries how many checks the writer ran this hour (`FlowInfo` and `FlowChanged` hold the
   state and the end only); the tasks taken are counted from the cards. Show "6 of 20 checks this hour" once the schema carries the use.
