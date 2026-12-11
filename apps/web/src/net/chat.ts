@@ -35,6 +35,11 @@ export interface ChatSource {
   older?(beforeId: number): Promise<{ lines: ChatLine[]; more: boolean }>;
 }
 
+/** Whether an entry is the first a conversation can hold, so nothing older can be asked for: a chat agent's ids start at 1, and a
+ *  terminal agent's are places in its session file (ADR-0168), whose first piece the node numbers from the file's start, 2^40
+ *  (the ADR's amendment of 2026-12-11). An older node numbers it by its place, and the reader's first ask finds nothing. */
+export const startsConversation = (id: number): boolean => id <= 1 || id === 2 ** 40;
+
 const KINDS: readonly ChatLine['kind'][] = ['text', 'text', 'tool', 'plan', 'diff', 'notice', 'thought', 'permission'];
 // `ToolKind` (1..10, ACP's names), `ToolStatus` (1..4), `PlanPriority` and `PermissionOutcome`: 0 and anything a newer node adds read as "not said".
 const CALL_KINDS: readonly (CallKind | undefined)[] = [undefined, 'read', 'edit', 'delete', 'move', 'search', 'run', 'think', 'fetch', 'other', 'other'];

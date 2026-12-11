@@ -159,3 +159,11 @@ its own permissions and never writes it.
 - Step 4b (t-5520 S4b): `wrongstack.jsonl.v1` (engine 29), the Claude Code reader's message parts with WrongStack's lower-case tool
   names. Its manifest's `person_origin` (`message.origin = "user_input"`) leaves WrongStack's own notes out of the person's turns,
   for **Copy last reply** too. A message holding tool results is read for them alone.
+
+## Amendment A: the first piece is numbered from the file's start (2026-12-11, t-5520)
+
+Agreed with agent-224, the project leader, who reports it to the maintainer. Decision 2's ids stay places, except one: the first piece
+of the run's first file takes `position(1, 0)`, the file's start, when its line starts in the file's first 8 MiB (a line before it,
+such as a usage or snapshot record, gives none). The first look, the ticks and an older page all number it so from the file's first
+bytes, before and after a node restart. A window then knows from the oldest entry that nothing comes before it and offers no **Load
+earlier messages**. No message changes. An older window keeps the button, and its first ask finds nothing.

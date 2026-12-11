@@ -15,7 +15,9 @@
 //!
 //! **Ids** are the pieces' places in the file ([`agora_adapters::transcript::position`]): the ordinal of the bound file (the run's
 //! files in the order of their last change when first seen, then each new one after them) and the byte offset of the line. A piece
-//! at or below the last id kept is not kept again, so a second look never shows a line twice.
+//! at or below the last id kept is not kept again, so a second look never shows a line twice. The first piece of the run's first
+//! file is numbered from the file's start, `position(1, 0)`, when its line starts in the file's first [`STEP`] (ADR-0168 amendment
+//! of 2026-12-11): a window then knows nothing comes before it. Every reader numbers it so, from [`first_piece`].
 //!
 //! **Older pages** (`chat.history`, [`TerminalChats::page`]) are read back from the place an entry id names, at most [`REACH`] a
 //! page, on the page's own thread, and made into entries in a ring of their own with the node's redaction; the node keeps no copy.
@@ -25,7 +27,7 @@
 //! just started) has an empty conversation until the usage reader binds one.
 
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -88,6 +90,8 @@ struct Follow {
     last_id: u64,
     /// The notice given for the file read now, so it is given once.
     noticed: bool,
+    /// The id of the first piece of the run's first file, once [`first_piece`] found it (it is then numbered `position(1, 0)`).
+    first: Option<u64>,
     /// When a subscription last opened it: a reading is not forgotten for [`FORGET_AFTER_MS`] after that, so a subscription between
     /// its first look and its follow (or an agent whose run binds its first file only later) keeps it.
     opened_ms: u64,
@@ -141,6 +145,7 @@ impl TerminalChats {
                         skipping: false,
                         last_id: 0,
                         noticed: false,
+                        first: None,
                         opened_ms: now_ms,
                     }))
                 }),
@@ -293,14 +298,15 @@ impl TerminalChats {
             }
             end = start;
         }
+        let mut pieces: Vec<Piece> = steps.into_iter().rev().flatten().collect();
+        if ordinal == 1 {
+            // Asked again on each first look: the file may have been replaced since the last.
+            f.first = None;
+            number_first(&mut pieces, &mut f.first, &path, &f.glob, f.format, &f.spec);
+        }
         let keep_from = found.saturating_sub(MAX_ENTRIES);
-        let mut skipped = 0usize;
-        for piece in steps.into_iter().rev().flatten() {
-            if skipped < keep_from {
-                skipped += 1;
-                continue;
-            }
-            self.keep(agent, f, &piece, now_ms);
+        for piece in pieces.iter().skip(keep_from) {
+            self.keep(agent, f, piece, now_ms);
         }
         f.offset = complete_end.unwrap_or(len);
         f.skipping = skip_last;
@@ -315,7 +321,8 @@ impl TerminalChats {
             return;
         };
         let ordinal = i as u64 + 1;
-        let mut file = match open_bound(&f.known[i], &f.glob) {
+        let path = f.known[i].clone();
+        let mut file = match open_bound(&path, &f.glob) {
             Ok(file) => file,
             Err(reason) => return self.unavailable(agent, f, reason, now_ms),
         };
@@ -348,7 +355,11 @@ impl TerminalChats {
             if std::mem::take(&mut f.skipping) {
                 continue;
             }
-            for piece in self.read(f, ordinal, line_start, line) {
+            let mut pieces = self.read(f, ordinal, line_start, line);
+            if ordinal == 1 {
+                number_first(&mut pieces, &mut f.first, &path, &f.glob, f.format, &f.spec);
+            }
+            for piece in pieces {
                 self.keep(agent, f, &piece, now_ms);
             }
         }
@@ -396,7 +407,7 @@ impl TerminalChats {
             return Ok((Vec::new(), false));
         };
         // What the read needs, taken under the reading's lock and read without it, so a tick is never held up by a page.
-        let (known, format, spec, glob, now_at) = {
+        let (known, format, spec, glob, now_at, mut first) = {
             let f = follow.lock().unwrap_or_else(|e| e.into_inner());
             (
                 f.known.clone(),
@@ -404,6 +415,7 @@ impl TerminalChats {
                 f.spec.clone(),
                 f.glob.clone(),
                 f.file.map(|i| (i as u64 + 1, f.offset)),
+                f.first,
             )
         };
         let (mut ordinal, mut end, below) = if before == 0 {
@@ -463,6 +475,9 @@ impl TerminalChats {
             }
             ordinal -= 1;
             end = u64::MAX;
+        }
+        if let Some(path) = known.first() {
+            number_first(&mut pieces, &mut first, path, &glob, format, &spec);
         }
         let entries = self.board.entries_of_pieces(&pieces, now_ms);
         let mut page = Vec::new();
@@ -575,6 +590,64 @@ fn open_bound(path: &std::path::Path, glob: &str) -> Result<std::fs::File, &'sta
     }
     below()?;
     Ok(file)
+}
+
+/// ADR-0168 amendment (2026-12-11): the first piece of the run's first file takes the file's start, `position(1, 0)`, when its line
+/// starts in the file's first [`STEP`], so a window knows nothing comes before it. `first` is what [`first_piece`] said (asked only
+/// when one of `pieces` is in file 1 and starts there, then kept). The rule needs only the file's first bytes, so the first look, the
+/// ticks and a page number a piece alike, before and after a restart.
+fn number_first(
+    pieces: &mut [Piece],
+    first: &mut Option<u64>,
+    path: &std::path::Path,
+    glob: &str,
+    format: Format,
+    spec: &ReplySpec,
+) {
+    let near_start = |id: u64| matches!(place(id), (1, offset) if offset < STEP);
+    if !pieces.iter().any(|p| near_start(p.id)) {
+        return;
+    }
+    if first.is_none() {
+        *first = first_piece(path, glob, format, spec);
+    }
+    if let (Some(id), Some(start)) = (*first, position(1, 0)) {
+        for p in pieces.iter_mut().filter(|p| p.id == id) {
+            p.id = start;
+        }
+    }
+}
+
+/// The id of the first piece in the run's first file (at `path`) whose line starts in its first [`STEP`], read from its start line by
+/// line as the readers read them (a line longer than [`MAX_LINE`] or not ended yet gives none). `None` when there is none yet or the
+/// file cannot be read.
+fn first_piece(
+    path: &std::path::Path,
+    glob: &str,
+    format: Format,
+    spec: &ReplySpec,
+) -> Option<u64> {
+    let file = open_bound(path, glob).ok()?;
+    let mut lines = std::io::BufReader::new(file.take(STEP + MAX_LINE as u64 + 1));
+    let mut line = Vec::new();
+    let mut offset = 0u64;
+    while offset < STEP {
+        line.clear();
+        let n = lines.read_until(b'\n', &mut line).ok()?;
+        if n == 0 || line.last() != Some(&b'\n') {
+            return None;
+        }
+        let body = &line[..n - 1];
+        if body.len() <= MAX_LINE {
+            if let (Some(id), Ok(text)) = (position(1, offset), std::str::from_utf8(body)) {
+                if let Some(p) = read_line(format, text.trim_end_matches('\r'), id, spec).first() {
+                    return Some(p.id);
+                }
+            }
+        }
+        offset += n as u64;
+    }
+    None
 }
 
 /// The pieces of the lines of the file `ordinal` (at `path`) that hold a place below `below`, read back from `end` (clamped to the
@@ -1027,6 +1100,142 @@ mod tests {
         assert_eq!(texts(&r).len(), 3);
         assert_eq!(texts(&r)[2].2, "after");
         drop(sub);
+    }
+
+    /// ADR-0168 amendment (2026-12-11): a session file whose first lines give no piece (a line that is not JSON, a record the reader
+    /// passes over), then a conversation. Its first piece is numbered from the file's start, the others by their places.
+    fn headed() -> (String, Vec<String>) {
+        let head = format!(
+            "{}\n{}\n",
+            "x".repeat(10),
+            r#"{"type":"file-history-snapshot","messageId":"m"}"#
+        );
+        let body = vec![
+            person("one"),
+            agent_text("two"),
+            call("c1"),
+            result("c1", "out"),
+            person("three"),
+        ];
+        (head, body)
+    }
+
+    /// Each entry's text (a call's id for a call) and id.
+    fn ids(entries: &[ChatEntry]) -> Vec<(String, u64)> {
+        let mut v: Vec<(String, u64)> = entries
+            .iter()
+            .map(|e| {
+                let what = if e.call_id.is_empty() {
+                    e.text.clone()
+                } else {
+                    e.call_id.clone()
+                };
+                (what, e.entry_id)
+            })
+            .collect();
+        v.sort_by_key(|(_, id)| *id);
+        v
+    }
+
+    #[test]
+    fn the_first_piece_of_the_first_file_takes_its_start_alike_from_every_reader() {
+        let (head, body) = headed();
+        let lines = |from: usize, to: usize| {
+            body[from..to]
+                .iter()
+                .map(|l| format!("{l}\n"))
+                .collect::<String>()
+        };
+        let start = position(1, 0).unwrap();
+        let one_at = head.len() as u64;
+        let two_at = one_at + body[0].len() as u64 + 1;
+
+        // A first look at the whole file.
+        let whole = rig("first-whole");
+        append(&whole, &(head.clone() + &lines(0, body.len())));
+        open(&whole);
+        let expected = ids(&whole.board.snapshot(&whole.agent));
+        assert_eq!(
+            expected,
+            [
+                ("one".to_owned(), start),
+                ("two".to_owned(), position(1, two_at).unwrap()),
+                (
+                    "c1".to_owned(),
+                    position(1, two_at + body[1].len() as u64 + 1).unwrap()
+                ),
+                (
+                    "three".to_owned(),
+                    position(
+                        1,
+                        one_at + body[..4].iter().map(|l| l.len() as u64 + 1).sum::<u64>()
+                    )
+                    .unwrap()
+                ),
+            ]
+        );
+        assert!(
+            position(1, one_at).unwrap() > start,
+            "the first piece is not at the file's start"
+        );
+
+        // A first look before any piece, then the ticks.
+        let ticks = rig("first-ticks");
+        append(&ticks, &head);
+        open(&ticks);
+        assert!(ticks.board.snapshot(&ticks.agent).is_empty());
+        let (_s, sub) = ticks.board.follow(&ticks.agent);
+        append(&ticks, &lines(0, 2));
+        ticks.chats.tick(2);
+        append(&ticks, &lines(2, body.len()));
+        ticks.chats.tick(3);
+        assert_eq!(ids(&ticks.board.snapshot(&ticks.agent)), expected);
+        drop(sub);
+
+        // A node that restarts in the middle of the file: a first look at its first half, then the ticks.
+        let half = rig("first-half");
+        append(&half, &(head.clone() + &lines(0, 3)));
+        open(&half);
+        let (_s, sub) = half.board.follow(&half.agent);
+        append(&half, &lines(3, body.len()));
+        half.chats.tick(2);
+        assert_eq!(ids(&half.board.snapshot(&half.agent)), expected);
+        drop(sub);
+
+        // A page: the ring holds only later pieces, and the page reads back to the file's start.
+        let paged = rig("first-page");
+        let mut later = String::new();
+        for i in 0..MAX_ENTRIES {
+            later.push_str(&person(&format!("q{i}")));
+            later.push('\n');
+        }
+        append(&paged, &(head.clone() + &lines(0, body.len()) + &later));
+        open(&paged);
+        let ring = paged.board.snapshot(&paged.agent);
+        assert_eq!(ring[0].text, "q0");
+        assert_eq!(ids(&all_pages(&paged, ring[0].entry_id)), expected);
+        // Read whole from where reading stands, and by a page that begins inside the conversation.
+        let all = ids(&all_pages(&paged, 0));
+        assert_eq!(all[..expected.len()], expected[..]);
+        assert_eq!(ids(&all_pages(&paged, expected[2].1)), expected[..2]);
+        // A window that asks for what is before the start gets nothing.
+        assert_eq!(
+            paged.chats.page(&paged.agent, start, 200, 9).unwrap(),
+            (Vec::new(), false)
+        );
+    }
+
+    /// The rule reads only the file's first [`STEP`]: a first piece whose line starts after it keeps its place, from every reader.
+    #[test]
+    fn a_first_piece_that_starts_after_the_first_step_keeps_its_place() {
+        let r = rig("first-far");
+        let pad = format!("{}\n", "x".repeat(STEP as usize));
+        append(&r, &(pad.clone() + &person("one") + "\n"));
+        open(&r);
+        let at = position(1, pad.len() as u64).unwrap();
+        assert_eq!(ids(&r.board.snapshot(&r.agent)), [("one".to_owned(), at)]);
+        let (page, more) = r.chats.page(&r.agent, 0, 200, 9).unwrap();
+        assert_eq!((ids(&page), more), (vec![("one".to_owned(), at)], false));
     }
 
     /// Every older page from `before` until none remain, newest first.

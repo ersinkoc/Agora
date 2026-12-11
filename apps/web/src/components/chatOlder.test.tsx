@@ -65,6 +65,31 @@ describe('older pages of a conversation', () => {
     expect(asked).toBe(0);
   });
 
+  it("a terminal agent's conversation that starts at its session file's start offers nothing older (ADR-0168, 2026-12-11)", async () => {
+    let asked = 0;
+    const start = 2 ** 40;
+    const source: ChatSource = {
+      connect(on) { on([line(start), line(start + 120), line(start + 300)], true); return { close() {} }; },
+      older: () => { asked++; return Promise.resolve({ lines: [], more: false }); },
+    };
+    act(() => root.render(<PromptBox agent={agent} source={source} send={async () => true} />));
+    await flush();
+    expect(host.textContent).toContain(`entry ${start}`);
+    expect(older()).toBeNull();
+    expect(asked).toBe(0);
+  });
+
+  it('negative control: a terminal agent whose oldest entry held is past the file\'s start still offers older pages', async () => {
+    const start = 2 ** 40;
+    const source: ChatSource = {
+      connect(on) { on([line(start + 120), line(start + 300)], true); return { close() {} }; },
+      older: () => Promise.resolve({ lines: [], more: false }),
+    };
+    act(() => root.render(<PromptBox agent={agent} source={source} send={async () => true} />));
+    await flush();
+    expect(older()?.textContent).toBe('Load earlier messages');
+  });
+
   it('an empty older page hides the button (a fresh start whose ids run on from an earlier session)', async () => {
     const source: ChatSource = {
       connect(on) { on([line(40)], true); return { close() {} }; },

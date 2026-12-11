@@ -7,8 +7,8 @@
 //   1. The full-size view has Terminal | Conversation, on Terminal. Conversation shows the request and the first words, with a
 //      composer.
 //   2. A line sent from that composer reaches the terminal. The agent writes it to its file, and the Conversation shows it, then
-//      the Bash call and the answer, in the file's order. Load earlier messages, where offered, finds the file's start and goes,
-//      repeating nothing.
+//      the Bash call and the answer, in the file's order, once each. With the whole file on screen, Load earlier messages is not
+//      offered.
 //   3. In the window, the agent's pane offers Conversation beside Terminal and shows the same conversation.
 //   4. A kind without a `[transcript]` has neither the switch nor the view.
 // Only shells and the fake agents are used; see browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> also writes
@@ -108,13 +108,9 @@ try {
   check(await log.getByText('cargo test -p parser').count() > 0, 'the Bash call is a step of the turn');
   const order = await log.evaluate((el, [a, b]) => { const t = el.textContent ?? ''; return t.indexOf(a) >= 0 && t.indexOf(a) < t.indexOf(b); }, [TYPED, ANSWER]);
   check(order, 'the typed line comes before the answer it led to');
-  // The whole file is on screen: asking for earlier messages finds none and repeats nothing.
-  const earlier = page.getByRole('button', { name: 'Load earlier messages' });
-  if (await earlier.count()) {
-    await earlier.click();
-    await page.waitForTimeout(2000);
-    check(await earlier.count() === 0, 'Load earlier messages goes once it found the file\'s start');
-  }
+  // The whole file is on screen, its usage record first (which gives no entry): the first entry is the file's start (ADR-0168,
+  // 2026-12-11), so nothing older is offered.
+  check(await page.getByRole('button', { name: 'Load earlier messages' }).count() === 0, 'the whole file on screen offers no Load earlier messages');
   // Counted in the log's text until it settles (an older page is merged in as it arrives).
   const times = () => log.evaluate((el, r) => (el.textContent ?? '').split(r).length - 1, REQUEST);
   let shown = await times();

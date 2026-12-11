@@ -3,7 +3,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { machineKey, type AgentTileModel, type SessionModel } from '../model';
-import { isRich, mergeLines, noticeText, queuedNote, queueState, trimLines, type ChatLine, type ChatSource } from '../net/chat';
+import { isRich, mergeLines, noticeText, queuedNote, queueState, startsConversation, trimLines, type ChatLine, type ChatSource } from '../net/chat';
 import { groupTurns, pairDiffs, type TurnItem } from '../net/chatView';
 import { atBottom, grew, jumped, keepPosition, laidOut, resized, scrolled, sizeOf, start, type Follow, type Size } from '../net/follow';
 import { refusalKey, type ActionResult } from '../net/refusal';
@@ -97,7 +97,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   ) : notice(line);
   const [shown, setShown] = useState(PAGE);
   // ADR-0089 decision 4 (M3.3): pages older than what the node's live snapshot held, from its transcript, while the source can ask. Ids
-  // start at 1 and run on across restarts, so a conversation whose oldest entry held is the first has nothing older to offer (agent-160).
+  // start at 1 and run on across restarts, so a conversation whose oldest entry held is the first has nothing older to offer (agent-160);
+  // a terminal agent's first is its session file's start (`startsConversation`).
   const [past, setPast] = useState<'more' | 'loading' | 'none' | 'failed'>('more');
   const [follow, setFollow] = useState<Follow>(start);
   // The "/" menu: where the caret is, which command is highlighted, and whether Escape closed it for what is typed now.
@@ -508,7 +509,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             {lines.length === 0 && <p className="muted m-0">{t(source ? (send ? 'chat-empty' : 'chat-empty-watching') : (send ? 'prompt-intro' : 'prompt-intro-watching'))}</p>}
             {held.trimmed > 0 && <p role="note" className="muted m-0 self-center text-xs" data-trimmed>{t('chat-trimmed', { count: held.trimmed })}</p>}
             {view.hidden > 0 && <button type="button" className="button justify-self-center self-center px-3 py-1 text-xs" onClick={earlier}>{t('chat-earlier-items', { count: view.hidden })}</button>}
-            {view.hidden === 0 && held.trimmed === 0 && (lines[0]?.id ?? 0) > 1 && source?.older && past !== 'none' && (
+            {view.hidden === 0 && held.trimmed === 0 && lines[0] !== undefined && !startsConversation(lines[0].id) && source?.older && past !== 'none' && (
               <button type="button" className="button justify-self-center self-center px-3 py-1 text-xs" onClick={loadOlder} disabled={past === 'loading'} aria-busy={past === 'loading'} data-older>
                 {t(past === 'loading' ? 'chat-older-loading' : past === 'failed' ? 'chat-older-failed' : 'chat-older')}
               </button>
