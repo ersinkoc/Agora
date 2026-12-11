@@ -503,6 +503,20 @@ where
                 refuse(e)
             }
         }),
+        // ADR-0073 Amendment A (t-6196): the owner's name for a machine (the unscoped owner's, decided in `dispatch`).
+        crate::dispatch::Route::RenameNode {
+            node_id,
+            display_name,
+        } => Some(match hub.rename_node(&node_id, &display_name, now_ms()) {
+            Ok(()) => {
+                audit(hub, who, "node.rename", &node_id, "ok");
+                ok_empty(client_request_id.clone())
+            }
+            Err(e) => {
+                audit(hub, who, "node.rename", &node_id, e.code.as_str());
+                refuse(e)
+            }
+        }),
         crate::dispatch::Route::AcknowledgeTaskHandoff { delivery_id } => {
             let result = hub.acknowledge_task_handoff(&delivery_id, now_ms());
             let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |()| "ok");

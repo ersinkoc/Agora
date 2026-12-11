@@ -38,6 +38,11 @@ pub enum Route {
         node_id: String,
         refuse_return: bool,
     },
+    /// ADR-0073 Amendment A (t-6196): the unscoped owner names a machine (the hub checks the name and the machine).
+    RenameNode {
+        node_id: String,
+        display_name: String,
+    },
     /// ADR-0073: `node.forget` from anyone but the owner. `auth.forbidden`, audited against the named machine.
     ForgetNodeForbidden {
         node_id: String,
@@ -274,11 +279,12 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::KnownFolderForget(_)) => Route::Forbidden {
             action: command_name(req),
         },
-        // ADR-0073 Amendment A (t-6196 schema step): naming a machine is the hub's own; until its hub step it names the capability.
+        // ADR-0073 Amendment A (t-6196): naming a machine is the hub's own, the unscoped owner's (checked above).
         Some(C::NodeRename(_)) if names_a_node => Route::TargetNotAllowed,
-        Some(C::NodeRename(_)) => {
-            Route::CapabilityMissing(agora_protocol::handshake::NODE_RENAME_V1)
-        }
+        Some(C::NodeRename(r)) => Route::RenameNode {
+            node_id: r.node_id.clone(),
+            display_name: r.display_name.clone(),
+        },
         // ADR-0019 Amendment D (t-6172 schema step): a machine's restart goes to that machine from its node step; until then no node
         // offers it.
         Some(C::NodeRestart(_)) => {

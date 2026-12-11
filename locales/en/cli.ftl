@@ -59,6 +59,7 @@ cli-usage =
       agora node follow FILE [--yes --fingerprint FP]
       agora hub import FILE [--replace] [--hub-dir DIR]
       agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]
+      agora hub machines rename ID "Name" [--hub-dir DIR]   (an empty name shows the host name again)
       agora hub devices [forget DEVICE_ID] [--hub-dir DIR]
       agora hub releases add VERSION [--channel stable|preview] [--release-url URL] [--release-key FILE] | list | remove VERSION [--hub-dir DIR]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
@@ -1160,6 +1161,7 @@ cli-machine-line = { $id } · { $state ->
     [old] old, last seen { $seen }
    *[other] offline, last seen { $seen }
 }
+cli-machine-named = { $id } · shown as "{ $name }"
 cli-machine-cert-soon = { $id } · its certificate ends on { $date }{ $days ->
     [0] , today
     [1] , in one day
@@ -1174,6 +1176,9 @@ cli-machines-not-asked = Nothing was forgotten: this terminal cannot answer. Run
 cli-machines-hub-unreachable = The running Agora service could not be reached from its folder ({ $reason }). Machines are forgotten by the running Agora service; start it with "agora" or "agora hub run".
 cli-machine-forgotten = { $id } is forgotten.
 cli-machine-not-forgotten = { $id } was not forgotten ({ $code }).
+cli-machine-renamed = { $id } is now shown as "{ $name }". Its id stays { $id }.
+cli-machine-name-cleared = { $id } is shown by its host name again.
+cli-machine-not-renamed = { $id } was not renamed ({ $code }).
 
 cli-metrics-token-created = Metrics token { $name }: { $token }  It is shown only now. It can read `/api/metrics` and nothing else (start your Agora with --metrics); `agora hub metrics-token revoke { $name }` ends it.
 cli-metrics-token-bad-name = A token name has 1 to 64 letters, digits, dots, dashes or underscores.

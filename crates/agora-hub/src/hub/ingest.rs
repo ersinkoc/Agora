@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// ADR-0073 Amendment A (t-6196): the most characters a machine's display name has.
+pub const MAX_DISPLAY_NAME: usize = 64;
+
 impl Hub {
     /// Passes one payload from a node's session through the store, the view and the subscribers.
     pub fn ingest(
@@ -419,6 +422,44 @@ impl Hub {
             crate::log_line!("node.forget: {node}: its pending forgets stay: {e}");
         }
         Ok(())
+    }
+
+    /// ADR-0073 Amendment A (t-6196): the owner's display name for `node`, online or not, its id unchanged. The name is trimmed, at most
+    /// [`MAX_DISPLAY_NAME`] characters, with no control or hidden characters (`protocol.invalid_message`, `field` `display_name`); empty
+    /// clears it. `node.unknown` for a machine the hub never saw, or one forgotten. The same name again writes nothing.
+    pub fn rename_node(
+        &self,
+        node: &str,
+        display_name: &str,
+        now_ms: u64,
+    ) -> Result<(), agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let name = display_name.trim();
+        if name.chars().count() > MAX_DISPLAY_NAME
+            || name
+                .chars()
+                .any(|c| c.is_control() || agora_core::text::is_hidden(c))
+        {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "display_name"));
+        }
+        let mut g = self.lock();
+        match g.view.nodes.get(node) {
+            None => return Err(Error::new(ErrorCode::NodeUnknown).with("node_id", node)),
+            Some(n) if n.forgotten => {
+                return Err(Error::new(ErrorCode::NodeUnknown).with("node_id", node))
+            }
+            Some(n) if n.display_name == name => return Ok(()),
+            Some(_) => {}
+        }
+        self.emit(
+            &mut g,
+            Body::NodeRenamed(agora_protocol::v1::NodeRenamed {
+                node_id: node.to_string(),
+                display_name: name.to_string(),
+            }),
+            now_ms,
+        )
+        .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "node.rename"))
     }
 
     /// A node's connection ended without it saying goodbye: record that it is offline.

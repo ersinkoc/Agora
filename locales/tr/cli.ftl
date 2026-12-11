@@ -59,6 +59,7 @@ cli-usage =
       agora node follow DOSYA [--yes --fingerprint FP]
       agora hub import DOSYA [--replace] [--hub-dir DİZİN]
       agora hub machines [forget AD | forget --old] [--refuse-return] [--yes] [--hub-dir DİZİN]
+      agora hub machines rename KİMLİK "Ad" [--hub-dir DİZİN]   (boş ad yeniden ana makine adını gösterir)
       agora hub devices [forget CİHAZ_ID] [--hub-dir DİZİN]
       agora hub releases add SÜRÜM [--channel stable|preview] [--release-url URL] [--release-key DOSYA] | list | remove SÜRÜM [--hub-dir DİZİN]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
@@ -1114,6 +1115,7 @@ cli-machine-line = { $id } · { $state ->
     [old] eski, son görülme { $seen }
    *[other] çevrimdışı, son görülme { $seen }
 }
+cli-machine-named = { $id } · "{ $name }" olarak gösteriliyor
 cli-machine-cert-soon = { $id } · sertifikası { $date } tarihinde bitiyor{ $days ->
     [0] , bugün
     [1] , bir gün sonra
@@ -1128,6 +1130,9 @@ cli-machines-not-asked = Hiçbir şey unutulmadı: bu terminal cevap veremiyor. 
 cli-machines-hub-unreachable = Çalışan Agora'ya klasöründen ulaşılamadı ({ $reason }). Makineleri çalışan Agora unutur; "agora" ya da "agora hub run" ile başlatın.
 cli-machine-forgotten = { $id } unutuldu.
 cli-machine-not-forgotten = { $id } unutulamadı ({ $code }).
+cli-machine-renamed = { $id } artık "{ $name }" olarak gösteriliyor. Kimliği { $id } olarak kalıyor.
+cli-machine-name-cleared = { $id } yeniden ana makine adıyla gösteriliyor.
+cli-machine-not-renamed = { $id } yeniden adlandırılamadı ({ $code }).
 
 cli-metrics-token-created = Metrik anahtarı { $name }: { $token }  Yalnızca şimdi gösterilir. Yalnızca `/api/metrics` adresini okuyabilir (Agora'yı --metrics ile başlatın); `agora hub metrics-token revoke { $name }` onu sonlandırır.
 cli-metrics-token-bad-name = Anahtar adı 1 ile 64 arasında harf, rakam, nokta, tire veya alt çizgiden oluşur.

@@ -31,12 +31,12 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate) and
-/// ADR-0019 Amendment D's `node.restart.v1` and `hub.restart.plain.v1` (t-6172 schema step; they leave with the node and hub steps)
-/// and ADR-0073 Amendment A's `node.rename.v1` (t-6196 schema step; it leaves with the hub step).
-/// Earlier ones left: ADR-0172's `github.gh_read.v1` with its node step (t-6009, a node offers it under its policy; the hub's relay
-/// came with the schema step), ADR-0169's `flow.v1`, `flow.give.v1` and `flow.check.v1` with t-6003 S3b-3c (a node's own board's
-/// runner and its policy), ADR-0173's `workspace.held_notice.v1` with its node step (t-5974 step 2a, a node offers it under its
-/// policy), ADR-0019 Amendment C's `hub.restart.v1` with C3's hub step (t-5509, offered under a supervisor that restarts into
+/// ADR-0019 Amendment D's `node.restart.v1` and `hub.restart.plain.v1` (t-6172 schema step; they leave with the node and hub steps).
+/// Earlier ones left: ADR-0073 Amendment A's `node.rename.v1` with its hub step (t-6196), ADR-0172's `github.gh_read.v1` with its
+/// node step (t-6009, a node offers it under its policy; the hub's relay came with the schema step), ADR-0169's `flow.v1`,
+/// `flow.give.v1` and `flow.check.v1` with t-6003 S3b-3c (a node's own board's runner and its policy), ADR-0173's
+/// `workspace.held_notice.v1` with its node step (t-5974 step 2a, a node offers it under its policy), ADR-0019 Amendment C's
+/// `hub.restart.v1` with C3's hub step (t-5509, offered under a supervisor that restarts into
 /// it), its `hub.releases.check.v1` with C1 and `ReleaseKeep` (t-5509 slice 2b), ADR-0170's
 /// `agent.start_grant.v1` with its node step (t-5861 step 2), ADR-0171's
 /// `files.folder_create.v1` and `git.clone.v1` with their node step (t-5890 step 2a, a node offers them under its policy), ADR-0168's
@@ -56,8 +56,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // the hub offers `hub.restart.plain.v1` to its owner's window from its hub step.
     agora_protocol::handshake::NODE_RESTART_V1,
     agora_protocol::handshake::HUB_RESTART_PLAIN_V1,
-    // ADR-0073 Amendment A (t-6196 schema step): the hub offers it to its owner's window from its hub step.
-    agora_protocol::handshake::NODE_RENAME_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
@@ -278,6 +276,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // unscoped owner's window only under `agora supervise hub` of a release that restarts into it (`hubrestart::supervised_program`); a
     // node never offers it.
     agora_protocol::handshake::HUB_RESTART_V1,
+    // ADR-0073 Amendment A (t-6196 hub step): keeps its owner's display name for each machine (`NodeRename`, `NodeRenamed`,
+    // `NodeSnapshot.display_name`), offered to the unscoped owner's window; a node never offers it.
+    agora_protocol::handshake::NODE_RENAME_V1,
     // ADR-0019 Amendment A: routes a window's `NodeUpdate` to a node that offers it (and none newer than this hub).
     agora_protocol::handshake::NODE_UPDATE_V1,
     // ADR-0088 Amendment A: the hub routes a window's signed `PreviewOpen`, `PreviewClose` and `PreviewList`, and carries the forward's
@@ -5486,9 +5487,24 @@ pub fn hub_machines(say: &Say, o: &Opts) -> ExitCode {
                         ("seen", utc(n.last_event_ms).into()),
                     ],
                 );
+                // ADR-0073 Amendment A (t-6196): the owner's name for it, on a line of its own.
+                if !n.display_name.is_empty() {
+                    say.out(
+                        key!("cli-machine-named"),
+                        &[
+                            ("id", (*id).clone().into()),
+                            ("name", n.display_name.clone().into()),
+                        ],
+                    );
+                }
                 certificate_note(say, &dir, id, now);
             }
             return ExitCode::SUCCESS;
+        }
+        // ADR-0073 Amendment A (t-6196): `agora hub machines rename ID "Name"` ("" clears it); the running hub checks the name and the
+        // machine, as the window's Rename does.
+        [verb, id, name] if verb == "rename" && !o.old => {
+            return rename_machine(say, &dir, id, name);
         }
         [verb] if verb == "forget" && o.old => machines
             .iter()
@@ -5583,6 +5599,54 @@ pub fn hub_machines(say: &Say, o: &Opts) -> ExitCode {
         }
     }
     code
+}
+
+/// ADR-0073 Amendment A (t-6196): sends the owner's `NodeRename` to the running hub, signed in from its folder as `machines forget` is.
+fn rename_machine(say: &Say, dir: &Path, id: &str, name: &str) -> ExitCode {
+    let session = (|| {
+        let hub = agora_tui::client::Hub {
+            addr: own_hub_addr(dir).unwrap_or_else(|| DEFAULT_LISTEN.to_string()),
+            ca_pem: std::fs::read_to_string(dir.join("ca.pem")).map_err(|e| e.to_string())?,
+        };
+        let code = new_login_code(dir)?;
+        let token = agora_tui::client::sign_in(&hub, &code).map_err(|e| format!("{e:?}"))?;
+        agora_tui::client::Session::connect(&hub, &token).map_err(|e| format!("{e:?}"))
+    })();
+    let mut session = match session {
+        Ok(s) => s,
+        Err(reason) => {
+            say.err(
+                key!("cli-machines-hub-unreachable"),
+                &[("reason", reason.into())],
+            );
+            return ExitCode::from(1);
+        }
+    };
+    let rename =
+        agora_protocol::v1::command_request::Command::NodeRename(agora_protocol::v1::NodeRename {
+            node_id: id.to_string(),
+            display_name: name.to_string(),
+        });
+    match session.command("", rename, std::time::Duration::from_secs(15)) {
+        Ok(()) if name.trim().is_empty() => {
+            say.out(key!("cli-machine-name-cleared"), &[("id", id.into())]);
+            ExitCode::SUCCESS
+        }
+        Ok(()) => {
+            say.out(
+                key!("cli-machine-renamed"),
+                &[("id", id.into()), ("name", name.trim().into())],
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            say.err(
+                key!("cli-machine-not-renamed"),
+                &[("id", id.into()), ("code", e.into())],
+            );
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn load_or_create_token(token_path: &Path) -> Result<String, String> {

@@ -31,6 +31,9 @@ pub(crate) use local_boards::valid_local_board_change;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeView {
     pub hostname: String,
+    /// ADR-0073 Amendment A (t-6196): the owner's name for the machine (`NodeRenamed`, the latest), empty when none; its id never
+    /// changes. `NodeForgotten` clears it.
+    pub display_name: String,
     pub os: String,
     pub build: String,
     /// ADR-0069: the node's executable when its folder is not on the node's PATH (`NodeOnline.binary`); empty otherwise.
@@ -197,6 +200,7 @@ impl NodeView {
     fn unknown(online: bool) -> Self {
         Self {
             hostname: String::new(),
+            display_name: String::new(),
             os: String::new(),
             build: String::new(),
             binary: String::new(),
@@ -1743,6 +1747,8 @@ impl View {
                 }
                 if let Some(n) = self.nodes.get_mut(&e.node_id) {
                     n.forgotten = true;
+                    // ADR-0073 Amendment A: a machine forgotten and back again has no name until it is given one again.
+                    n.display_name.clear();
                 }
                 for a in self.agents.values_mut().filter(|a| a.node_id == e.node_id) {
                     a.forgotten = true;
@@ -1758,7 +1764,12 @@ impl View {
                 }
             }
             Body::NodeForgotten(_) => {}
-            // ADR-0073 Amendment A (t-6196): the view keeps a machine's display name from the hub step; nothing yet.
+            // ADR-0073 Amendment A (t-6196): the owner's name for a machine, written by the hub only (`named_node`).
+            Body::NodeRenamed(e) if producer == RESERVED_HUB_ID => {
+                if let Some(n) = self.nodes.get_mut(&e.node_id) {
+                    n.display_name = e.display_name.clone();
+                }
+            }
             Body::NodeRenamed(_) => {}
             Body::NodeResources(e) => {
                 // A node's numbers are its own: the connection's identity decides, never the id in the body (T19).

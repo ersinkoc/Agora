@@ -2435,6 +2435,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         capabilities.push(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1);
         // ADR-0019 Amendment C (t-5509 slice 2b): the known releases and keeping one.
         capabilities.push(agora_protocol::handshake::HUB_RELEASES_CHECK_V1);
+        // ADR-0073 Amendment A (t-6196): naming a machine.
+        capabilities.push(agora_protocol::handshake::NODE_RENAME_V1);
     }
     assert_eq!(w.capabilities, capabilities);
     assert!(w.server_time_ms > 0);

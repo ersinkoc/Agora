@@ -2893,12 +2893,14 @@ Schema step built: nobody offers its two capabilities yet, and each command is r
 
 ### A machine's display name (ADR-0073 Amendment A, t-6196)
 
-Schema step built: the hub offers `node.rename.v1` from its hub step.
+Schema step and the hub step built (t-6196): the hub offers `node.rename.v1` to its unscoped owner's window, keeps the latest name per
+machine in its view (`NodeView.display_name`) and says it in every `NodeSnapshot` of a window that sees the machine; the same name
+again writes nothing. `agora hub machines rename ID "Name"` sends the command to the running hub from its folder (`""` clears it), and
+`agora hub machines` prints the name beside the id.
 - `NodeRename` (CommandRequest 222: `node_id`, `display_name`), answered `empty` by the hub itself (never forwarded; no `target_node`,
   `protocol.invalid_message` otherwise), from the unscoped owner only (`auth.forbidden` otherwise), audited. The name is trimmed, at
   most 64 characters, without control or hidden characters (`protocol.invalid_message`, `field` `display_name`); empty clears it.
-  `node.unknown` for a machine the hub never saw. The id never changes. Until the hub step the owner gets
-  `protocol.capability_missing` (`capability` `node.rename.v1`).
+  `node.unknown` for a machine the hub never saw or one forgotten. The id never changes. Audited as `node.rename` with its outcome.
 - `NodeRenamed` (Event 135: `node_id`, `display_name`), hub only (refused from a node), seen by whoever sees that machine; the
   latest is `NodeSnapshot.display_name` (30). `NodeForgotten` drops it.
 - A window shows a machine by its display name, else its host name, else its id, with the host name and id beside it wherever a machine

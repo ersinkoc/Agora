@@ -494,6 +494,7 @@ mod board_tests {
                     update_auto: String::new(),
                     update_auto_off: String::new(),
                     hostname: (*n).into(),
+                    display_name: String::new(),
                     os: String::new(),
                     build: String::new(),
                     binary: String::new(),

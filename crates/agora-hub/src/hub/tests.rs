@@ -3260,6 +3260,56 @@ mod hub_tests {
         assert_eq!(again.store().acked(RESERVED_HUB_ID).unwrap(), 3);
     }
 
+    /// ADR-0073 Amendment A (t-6196): the owner names a machine without changing its id; the name is checked, kept by the view and
+    /// in a new hub on the same store, cleared, and dropped with the machine when it is forgotten.
+    #[test]
+    fn the_owner_names_a_machine_and_forgetting_it_drops_the_name() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let sup = support();
+        let mut s = open_session(&hub, &sup, "n1");
+        hub.ingest(&mut s, &online("n1", 1)).unwrap();
+        let name = |hub: &Hub| hub.view().0.nodes.get("n1").map(|n| n.display_name.clone());
+        hub.rename_node("n1", "  Build server ", 10).unwrap();
+        assert_eq!(name(&hub).as_deref(), Some("Build server"));
+        let seq = hub.view().1;
+        // The same name again writes nothing.
+        hub.rename_node("n1", "Build server", 11).unwrap();
+        assert_eq!(hub.view().1, seq);
+        for bad in ["a\u{7}b", "x\u{200b}y", &"n".repeat(65)] {
+            let e = hub.rename_node("n1", bad, 12).unwrap_err();
+            assert_eq!(
+                e.code,
+                agora_protocol::ErrorCode::ProtocolInvalidMessage,
+                "{bad:?}"
+            );
+            assert!(
+                format!("{:?}", e.params).contains("display_name"),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            hub.rename_node("n9", "x", 12).unwrap_err().code,
+            agora_protocol::ErrorCode::NodeUnknown
+        );
+        assert!(hub.rename_node("n1", &"ü".repeat(64), 13).is_ok());
+        hub.rename_node("n1", "", 14).unwrap();
+        assert_eq!(name(&hub).as_deref(), Some(""));
+        hub.rename_node("n1", "Studio", 15).unwrap();
+        let rebuilt = crate::projection::View::rebuild(hub.store()).unwrap().0;
+        assert_eq!(
+            rebuilt.nodes.get("n1").map(|n| n.display_name.as_str()),
+            Some("Studio")
+        );
+        // Forgotten: the name goes with it, and a forgotten machine cannot be named.
+        hub.node_disconnected("n1", 20).unwrap();
+        hub.forget_node("n1", false, 21).unwrap();
+        assert_eq!(name(&hub).as_deref(), Some(""));
+        assert_eq!(
+            hub.rename_node("n1", "x", 22).unwrap_err().code,
+            agora_protocol::ErrorCode::NodeUnknown
+        );
+    }
+
     /// ADR-0070: right after the hub opens no connection exists, so a node the log leaves online (the hub was killed with its
     /// connection open, or only an old `NodeOnline` says so) is recorded offline, once, with "last seen" from the log.
     #[test]

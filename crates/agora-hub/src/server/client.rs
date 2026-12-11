@@ -121,6 +121,11 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
         welcome
             .capabilities
             .push(agora_protocol::handshake::HUB_RELEASES_CHECK_V1.to_owned());
+        // ADR-0073 Amendment A (t-6196): the owner names a machine (`NodeRename`); the hub keeps the name and says it to every window that
+        // sees the machine (`NodeSnapshot.display_name`).
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::NODE_RENAME_V1.to_owned());
     }
     welcome.set_person_role(role);
     welcome
@@ -483,8 +488,8 @@ fn fitted_window_snapshot(
                         String::new()
                     },
                 }),
-                // ADR-0073 Amendment A (t-6196): the owner's name for the machine, from the hub step; none yet.
-                display_name: String::new(),
+                // ADR-0073 Amendment A (t-6196): the owner's name for the machine, to every window that sees it.
+                display_name: n.display_name.clone(),
                 // t-6183 (schema step): not known until the hub step fills it from its certificate rows.
                 cert_ends_at_ms: 0,
             })
