@@ -1,6 +1,6 @@
 // ADR-0168 (t-5520 S3) in a real browser: a terminal agent's conversation, read by its node from the session file its tool writes,
 // reaches the window, and the window's composer types into its terminal.
-//   The agent is a shell of a kind with a `[transcript]` (Claude Code's shape), as crates/agora-node/tests/terminal_chat.rs starts it.
+//   The fixture is a terminal kind with a `[transcript]` (Claude Code's shape), as in crates/agora-node/tests/terminal_chat.rs.
 //   It writes a session file under a HOME of this script's own (the node's readers look there, never in the real one). In it are the
 //   person's request and its first words. Then it waits for a line typed into its terminal and appends that line as the person's
 //   message, a Bash call with its result, and an answer.
@@ -11,11 +11,12 @@
 //      order, once each. With the whole file on screen, Load earlier messages is not offered.
 //   3. In the window, the agent's pane offers Conversation beside Terminal and shows the same conversation.
 //   4. A kind without a `[transcript]` has neither the switch nor the view.
-// Only shells and the fake agents are used; see browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> also writes
+// Only synthetic agents are used; see browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> also writes
 // terminal-chat-e2e-{focus,pane}.png, and terminal-chat-e2e-failed.png on a failure.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startStack } from './browser-harness.mjs';
 
 let failed = false;
@@ -26,37 +27,17 @@ const shots = process.env.E2E_SHOTS;
 const nodeHome = mkdtempSync(join(tmpdir(), 'agt-th-'));
 mkdirSync(join(nodeHome, 'logs/p'), { recursive: true });
 const file = join(nodeHome, 'logs/p/session.jsonl');
-// One record appended by `printf` (no single quote in any record).
-const put = (rec) => `printf '%s\\n' '${JSON.stringify(rec)}' >> "$f"; `;
-const human = (content) => ({ type: 'user', userType: 'external', timestamp: '2026-12-10T10:00:00.000Z', origin: { kind: 'human' }, message: { role: 'user', content } });
-const says = (content, timestamp = '2026-12-10T10:00:01.000Z') => ({ type: 'assistant', userType: 'external', timestamp, message: { role: 'assistant', content } });
+const fixture = fileURLToPath(new URL('./fixtures/terminal-chat-agent.cjs', import.meta.url));
 const REQUEST = 'fix the parser';
 const FIRST = 'Looking at the parser first.';
 const TYPED = 'and keep the old tests';
 const ANSWER = 'Fixed, and the old tests still pass.';
-const script = [
-  `d="$(pwd -P)"; f='${file}'; `,
-  `printf '{"type":"usage","cwd":"%s","model":"m","in":1,"out":1}\\n' "$d" > "$f"; `,
-  put(human(REQUEST)),
-  put(says([{ type: 'text', text: FIRST }])),
-  `echo ready; IFS= read -r line; `,
-  // The person's line as typed (the composer's text; no quote or backslash in it).
-  `printf '{"type":"user","userType":"external","timestamp":"2026-12-10T10:01:00.000Z","origin":{"kind":"human"},"message":{"role":"user","content":"%s"}}\\n' "$line" >> "$f"; `,
-  put(says([{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'cargo test -p parser' } }], '2026-12-10T10:01:01.000Z')),
-  put({ type: 'user', userType: 'external', timestamp: '2026-12-10T10:01:04.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'test result: ok. 12 passed' }] } }),
-  // An Edit, and Claude Code's own record of its change beside the result (t-5520): the change shows under the Edit's row.
-  put(says([{ type: 'tool_use', id: 'toolu_2', name: 'Edit', input: { file_path: 'src/parser.rs', old_string: 'old_rule()', new_string: 'new_rule()' } }], '2026-12-10T10:01:04.500Z')),
-  put({ type: 'user', userType: 'external', timestamp: '2026-12-10T10:01:04.800Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'The file src/parser.rs has been updated successfully.' }] },
-    toolUseResult: { filePath: 'src/parser.rs', structuredPatch: [{ oldStart: 7, oldLines: 3, newStart: 7, newLines: 3, lines: [' fn parse() {', '-    old_rule()', '+    new_rule()', ' }'] }] } }),
-  put(says([{ type: 'text', text: ANSWER }], '2026-12-10T10:01:05.000Z')),
-  'exec sleep 600',
-].join('');
 const manifest = (kind, transcript) => `kind = "${kind}"
 display_name = "${kind}"
 version = "1"
 min_engine = 27
 [process]
-launch = ${JSON.stringify(['sh', '-c', script])}
+launch = ${JSON.stringify([process.execPath, fixture, file])}
 [usage]
 source = "file"
 [usage.file]
