@@ -199,6 +199,13 @@ describe('what a place and a desk say', () => {
     expect(officeLabels(agents, 'every', 4)).toEqual({ shown: [agents[2], agents[1], agents[4], agents[0], agents[5], agents[3]], more: 0 });
     expect(['all', 'every', 'needs-you', 'none', 'busiest', null, 'x'].map(labelModeFrom)).toEqual(['busiest', 'every', 'needs-you', 'none', 'busiest', 'busiest', 'busiest']);
     expect(officeLabels(agents, 'busiest', 0)).toEqual({ shown: [], more: 6 });
+    // t-6313 O4: a floor of 30 draws 9 desks; "+N" counts the 21 with no desk too (not for the needs-you choice, whose agents are all
+    // drawn, nor none).
+    expect(officeLabels(agents, 'busiest', 4, 21).more).toBe(23);
+    expect(officeLabels(agents, 'every', 4, 21)).toEqual({ shown: [agents[2], agents[1], agents[4], agents[0], agents[5], agents[3]], more: 21 });
+    expect(officeLabels(agents, 'needs-you', 4, 21).more).toBe(0);
+    expect(officeLabels(agents, 'none', 4, 21).more).toBe(0);
+    expect(officeLabels(agents, 'busiest', 4, -1).more).toBe(2);
   });
 
   // t-5495: the campus's and a building's tags have their own choice, compact unless the person chose the whole tag or none; a floor's

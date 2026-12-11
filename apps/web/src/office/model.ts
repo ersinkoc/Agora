@@ -289,14 +289,16 @@ export function labelModeFrom(saved: string | null): LabelMode {
   return saved === 'every' || saved === 'needs-you' || saved === 'none' ? saved : 'busiest';
 }
 
-export function officeLabels(agents: readonly OfficeAgent[], mode: LabelMode, limit = LABEL_LIMIT): { shown: OfficeAgent[]; more: number } {
+/** `deskless` (t-6313 O4): agents of the floor with no desk on the map (past DESK_LIMIT); "+N" counts them too, but for the needs-you
+ *  choice (each of those is drawn, pinned) and none. */
+export function officeLabels(agents: readonly OfficeAgent[], mode: LabelMode, limit = LABEL_LIMIT, deskless = 0): { shown: OfficeAgent[]; more: number } {
   if (mode === 'none') return { shown: [], more: 0 };
   if (mode === 'every') limit = agents.length;
   const eligible = mode === 'needs-you' ? agents.filter((agent) => agent.state === 'needs-you') : agents;
   const rank = (agent: OfficeAgent) => agent.state === 'needs-you' ? 0 : agent.state === 'working' ? 1 : agent.state === 'idle' ? 2 : 3;
   const sorted = [...eligible].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const cap = Math.max(0, limit);
-  return { shown: sorted.slice(0, cap), more: Math.max(0, sorted.length - cap) };
+  return { shown: sorted.slice(0, cap), more: Math.max(0, sorted.length - cap) + (mode === 'needs-you' ? 0 : Math.max(0, deskless)) };
 }
 
 /** The first agent that needs you on a machine (or on one of its floors), in the order the map draws floors and agents: officePlan

@@ -296,9 +296,10 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   useEffect(() => { if (pane === 'traffic') setTrafficSeen(new Set(trafficItems)); }, [pane, trafficItems]);
   const trafficNew = pane === 'traffic' ? 0 : unseenCount(trafficItems, trafficSeen);
   // Desk labels: needs you first, then working, then the rest; the Labels control and the cap keep a full floor readable.
-  const labelAgents = building && floor ? shownDesks(building, floor, DESK_LIMIT, { selection }).filter((entry) => !recalling.some((cue) => cue.id === entry.id)) : [];
+  const deskAgents = building && floor ? shownDesks(building, floor, DESK_LIMIT, { selection }) : [];
+  const labelAgents = deskAgents.filter((entry) => !recalling.some((cue) => cue.id === entry.id));
   const labelLimit = narrowStage ? NARROW_LABEL_LIMIT : LABEL_LIMIT;
-  const labelPlan = floor && !agent ? officeLabels(labelAgents, labelMode, labelLimit) : undefined;
+  const labelPlan = floor && !agent ? officeLabels(labelAgents, labelMode, labelLimit, (floor?.agents.length ?? 0) - deskAgents.length) : undefined;
   const currentFloorKey = building && floor ? officeKey(building.id, floor.id) : undefined;
   const walking = !!currentFloorKey && currentFloorKey === walkKey && !route && !unavailable;
   // The camera's own controls: buttons on a wide stage, one View menu on a narrow one (t-3145), the same words and actions.

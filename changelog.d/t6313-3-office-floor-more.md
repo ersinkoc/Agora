@@ -1,0 +1,1 @@
+- A crowded floor's "+N" in the 3D Office counts every agent without a tag, those with no desk on the map too.
