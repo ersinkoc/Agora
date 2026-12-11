@@ -1329,8 +1329,25 @@ under the lock; interleaved, two runs of two rounds, load 3–4):
 | All 40 starts | 1.17–1.21 s | 1.18–1.20 s |
 
 The probe's p99 left is the start's first step (`prepare_start`), the same both ways. A program slower to spawn, or one started through
-the holder, held every other command for its whole spawn before. AgentLaunch, the helpers agents start, resumes and an adapter agent's
-start still spawn under the lock (t-6088 B1b, B2, B3).
+the holder, held every other command for its whole spawn before.
+
+**An adapter agent's start without the lock (t-6088 B2, 2026-12-11).** An adapter agent started through AgentStart made its worktree,
+spawned its adapter and ran the adapter's handshake (`initialize`, the session's start) all under the lock. It now takes the same steps as
+a terminal agent: its worktree is made without the lock (t-5903), its launch is prepared under it (`AdapterPlan`: the account, the
+confinement's profile, the shared skills, the logins), and `launch_adapter` runs without it; `put_back` puts the adapter in its place, or
+ends it (`discard_adapter`) when the node began to stop meanwhile. Measured as above (`measure_the_supervisors_waits_while_adapter_agents_
+start`: 20 starts of the fake adapter, and 4 of one whose session's start answers 2 s late, `--slow-start`, as a real agent's does;
+interleaved twice, load 2–4):
+
+| Adapter starts | handshake under the lock | handshake without the lock |
+| --- | ---: | ---: |
+| Lock held per start, fake adapter, p50 | 2.0–2.3 ms | 0.15–0.16 ms |
+| Probe's wait, fake adapter, p90 | 1.4–1.6 ms | 3.4–5.2 µs |
+| Lock held per start, slow adapter (2 s), p50 | 2.00 s | 0.18 ms |
+| Probe's wait, slow adapter, p99 | 2.00 s | 1.2–1.3 µs |
+| Probe's wait, slow adapter, max | 2.00 s | 2.9–3.0 ms |
+
+AgentLaunch, the helpers agents start, resumes and restarts still launch under the lock (t-6088 B3, B1b).
 
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 

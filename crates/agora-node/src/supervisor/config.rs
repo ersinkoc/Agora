@@ -2107,14 +2107,6 @@ impl Supervisor {
         self.abort_hook = None;
         self.run_hook = None;
     }
-
-    /// A start that failed after the worktree and the mesh endpoint were made: give both back, so repeated failures cannot pile up.
-    pub(super) fn abandon(&self, id: &AgentId, worktree: git::StartWorktree) {
-        if let Some(h) = &self.abort_hook {
-            h(id);
-        }
-        self.give_back(worktree);
-    }
 }
 
 /// M8.4: how an adapter launch takes the owner's shared skills ([`Supervisor::adapter_skills`]).

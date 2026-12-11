@@ -146,26 +146,22 @@ impl Supervisor {
         now: Instant,
     ) -> Result<AgentId, SupervisorError> {
         let checkout = start_checkout(&req.checkout);
-        match self.prepare_start(req, checkout, options)? {
-            StartStep::Done(id) => Ok(id),
-            StartStep::Worktree(p) => {
-                let made = p.make_worktree();
-                self.finish_start(p, made, now).map_err(FailedStart::undo)
-            }
-        }
+        let p = self.prepare_start(req, checkout, options)?;
+        let made = p.make_worktree();
+        self.finish_start(p, made, now).map_err(FailedStart::undo)
     }
 
     /// t-5903, the first of a start's three steps, under the supervisor's lock: everything that judges the start, before anything is
-    /// written. An adapter agent is started here whole ([`StartStep::Done`]). An agent with a terminal is given a place among the node's
-    /// limits ([`StartSlot`]) and its worktree is made next without the lock ([`PreparedStart::make_worktree`], `git worktree add`, half
-    /// of a start's time), then [`Self::finish_start`] launches it. `checkout` is [`start_checkout`] of `req.checkout`, found before
+    /// written. The agent is given a place among the node's limits ([`StartSlot`]) and its worktree is made next without the lock
+    /// ([`PreparedStart::make_worktree`], `git worktree add`, half of a start's time), then [`Self::finish_start`] launches it (t-6088 B2:
+    /// an adapter agent too, which was started here whole, under the lock). `checkout` is [`start_checkout`] of `req.checkout`, found before
     /// the lock (it runs git too).
     pub(crate) fn prepare_start(
         &mut self,
         req: &StartRequest,
         checkout: Result<git::CheckoutInfo, GitError>,
         options: &Requested,
-    ) -> Result<StartStep, SupervisorError> {
+    ) -> Result<Box<PreparedStart>, SupervisorError> {
         // Checked first: a refused start must not leave a worktree behind.
         self.check_limits()?;
         // ADR-0047 decision 1: the project decides the agent's level with its kind, so it is known before anything is judged. A folder
@@ -182,31 +178,38 @@ impl Supervisor {
             .ok_or_else(|| SupervisorError::UnknownKind(req.kind.clone()))?;
         let driver = driver_of(&kind.manifest, &self.sandbox.node_paths());
         self.refuse_unconfinable(&pid, &req.kind)?;
-        if let Some(spec) = driver {
-            if let Some(p) = spec.command.first().and_then(|c| {
-                agora_adapters::package::revoked_publisher_of(
-                    &agora_adapters::package::agora_home(),
-                    c,
-                )
-            }) {
-                return Err(SupervisorError::PublisherRevoked(req.kind.clone(), p));
-            }
-            let mut spec = spec;
-            spec.command.extend(choice.args.iter().cloned());
-            return self.start_adapter(req, &spec, choice).map(StartStep::Done);
-        }
         let argv = kind.manifest.process.launch.clone();
-        if argv.is_empty() {
-            return Err(SupervisorError::UnknownKind(req.kind.clone()));
-        }
+        let adapter = match driver {
+            Some(mut spec) => {
+                if let Some(p) = spec.command.first().and_then(|c| {
+                    agora_adapters::package::revoked_publisher_of(
+                        &agora_adapters::package::agora_home(),
+                        c,
+                    )
+                }) {
+                    return Err(SupervisorError::PublisherRevoked(req.kind.clone(), p));
+                }
+                if spec.command.is_empty() {
+                    return Err(SupervisorError::UnknownKind(req.kind.clone()));
+                }
+                spec.command.extend(choice.args.iter().cloned());
+                Some(spec)
+            }
+            None if argv.is_empty() => return Err(SupervisorError::UnknownKind(req.kind.clone())),
+            None => None,
+        };
         let checkout = checkout?;
         let worktree = req.worktree_root.join(&req.name);
         let branch = format!("agent/{}", req.name);
-        self.refuse_reachable_before_writing(&pid, &req.kind, &worktree, &argv)?;
-        Ok(StartStep::Worktree(Box::new(PreparedStart {
+        // t-3447: a terminal agent's refusals before its worktree is made (an adapter's are checked as it is launched).
+        if adapter.is_none() {
+            self.refuse_reachable_before_writing(&pid, &req.kind, &worktree, &argv)?;
+        }
+        Ok(Box::new(PreparedStart {
             kind: req.kind.clone(),
             pid,
             choice,
+            adapter,
             argv,
             checkout,
             worktree,
@@ -215,7 +218,7 @@ impl Supervisor {
             workspaces: self.workspaces.clone(),
             hook: self.worktree_hook.clone(),
             _slot: StartSlot::take(&self.pending_starts),
-        })))
+        }))
     }
 
     /// t-5903, a start's last step, under the supervisor's lock again, in one go: [`Self::prepare_launch`], its spawn and
@@ -245,6 +248,7 @@ impl Supervisor {
             kind,
             pid,
             choice,
+            adapter,
             argv,
             checkout,
             worktree,
@@ -256,12 +260,12 @@ impl Supervisor {
         let created = made.map_err(|error| FailedStart {
             error,
             undo: None,
-            terminal: None,
+            process: None,
         })?;
         let fail = |error, created| FailedStart {
             error,
             undo: Some(Box::new((workspaces.clone(), created))),
-            terminal: None,
+            process: None,
         };
         if self.shut_down {
             return Err(fail(
@@ -276,6 +280,83 @@ impl Supervisor {
             return Err(fail(SupervisorError::UnknownKind(kind), created));
         }
         let id = self.new_agent_id();
+        if let Some(spec) = adapter {
+            let project = checkout.project.to_string();
+            let mesh = self.adapter_mesh(&id, &kind, &project, &worktree);
+            let enforceable = self.sandbox.for_agent(&project, &kind).enforceable();
+            // A start that fails takes back the agent's private temp folder its profile made (agora-ac F1), and the worktree it made.
+            let temp = crate::sandbox::TempBefore::of(&worktree);
+            let planned = self
+                .launch_account(&id, &project, &kind)
+                .and_then(|account| {
+                    // M8.4: given here, so a start that fails below drops them with the rest (the abort hook).
+                    let skills =
+                        self.adapter_skills(&id, &project, &kind, config::SharedLaunch::Fresh);
+                    let (sandbox, git_config) = self.adapter_sandbox_with(
+                        &project,
+                        &kind,
+                        &worktree,
+                        &spec.command[0],
+                        account.as_ref(),
+                        skills.as_ref(),
+                    )?;
+                    let runner = self.runner_folder(&kind, &id)?;
+                    Ok(AdapterPlanned {
+                        id: id.clone(),
+                        kind: kind.clone(),
+                        holder: self.holder.clone(),
+                        spec: spec.clone(),
+                        checkout_root: checkout.root.clone(),
+                        worktree: worktree.clone(),
+                        sandbox,
+                        mesh: mesh.clone(),
+                        credentials: config::AdapterSkills::add_to(
+                            skills.as_ref(),
+                            self.credential_vars(&kind, account.as_ref()),
+                        ),
+                        git_config,
+                        runner,
+                        enforceable,
+                        program: self.program_of(&kind),
+                    })
+                })
+                .map_err(|e| self.program_missing(&kind, e));
+            let plan = match planned {
+                Ok(planned) => AdapterPlan::new(planned, temp),
+                Err(e) => {
+                    temp.take_back();
+                    self.abort_start(&id);
+                    return Err(fail(e, created));
+                }
+            };
+            let agent = Agent::new(
+                id.clone(),
+                checkout.project,
+                self.cfg.node.clone(),
+                Some(WorktreeId::new(worktree.to_string_lossy())),
+                kind.clone(),
+                IntegrationLevel::L3Adapter,
+            );
+            return Ok(Box::new(LaunchStep {
+                _starting: StartingMark::take(&self.starting_agents, &id),
+                id,
+                agent,
+                kind,
+                what: LaunchWhat::Adapter {
+                    plan: Some(plan),
+                    spec,
+                    mesh,
+                },
+                choice,
+                worktree,
+                branch,
+                checkout_root: checkout.root,
+                undo: Some(Box::new((workspaces, created))),
+                spawning: Arc::clone(&self.spawning),
+                hook: self.spawn_hook.clone(),
+                _slot,
+            }));
+        }
         let extras = match self.inject(&id, &kind, &checkout.project.to_string(), &worktree, None) {
             Ok(x) => Extras {
                 options: choice.args.clone(),
@@ -310,8 +391,10 @@ impl Supervisor {
             id,
             agent,
             kind,
-            plan: Some(plan),
-            extras,
+            what: LaunchWhat::Terminal {
+                plan: Some(plan),
+                extras,
+            },
             choice,
             worktree,
             branch,
@@ -335,13 +418,13 @@ impl Supervisor {
     pub(crate) fn put_back(
         &mut self,
         mut launch: Box<LaunchStep>,
-        spawned: Result<TerminalHandle, SupervisorError>,
+        spawned: Result<Spawned, SupervisorError>,
         now: Instant,
     ) -> Result<AgentId, FailedStart> {
         let id = launch.id.clone();
-        let (error, terminal) = match spawned {
+        let (error, process) = match spawned {
             Err(e) => (e, None),
-            Ok(t) => {
+            Ok(spawned) => {
                 let refusal = if self.shut_down {
                     Some(SupervisorError::ShuttingDown(
                         self.cfg.node.as_str().to_string(),
@@ -354,55 +437,75 @@ impl Supervisor {
                     None
                 };
                 if let Some(e) = refusal {
-                    (e, Some(Box::new(t)))
+                    (e, Some(Box::new(spawned)))
                 } else {
-                    let terminal = self.listed(&id, t);
                     let LaunchStep {
                         agent,
-                        extras,
+                        what,
                         choice,
                         worktree,
                         branch,
+                        checkout_root,
                         _slot,
                         _starting,
                         ..
                     } = *launch;
-                    self.agents.insert(
-                        id.clone(),
-                        Entry {
-                            agent,
-                            state_reported: false,
-                            run_id: process_run_id(terminal.pid(), terminal.is_held()),
-                            worktree,
-                            branch,
-                            terminal: Some(terminal),
-                            pacer: Pacer::default(),
-                            gate: agora_adapters::Gate::default(),
-                            inputs_seen: 0,
-                            report_run: ReportRun::default(),
-                            next_check: now,
-                            inside: None,
-                            next_look: now,
-                            visible: true,
-                            restarts: 0,
-                            restart_at: None,
-                            gave_up: false,
-                            extras,
-                            private_config: None,
-                            carry_on: false,
-                            carried_on: false,
-                            startup: Some(now),
-                            startup_prompt: false,
-                            entered: false,
-                            notice_typing: false,
-                            prompts_typing: 0,
-                            native_since: None,
-                            fresh_next: false,
-                            picked: false,
-                            launch: choice,
-                            folder: None,
-                        },
-                    );
+                    match (what, spawned.0) {
+                        (LaunchWhat::Terminal { extras, .. }, SpawnedWhat::Terminal(t)) => {
+                            self.put_terminal(&id, agent, t, extras, choice, worktree, branch, now);
+                        }
+                        (LaunchWhat::Adapter { spec, mesh, .. }, SpawnedWhat::Adapter(l)) => {
+                            let (adapter, session_id, capabilities, git_config, confinement, _) =
+                                *l;
+                            // P2-16: judged by its first reports before it takes a prompt (by the tick; the caller waits for that
+                            // off the lock).
+                            let awaiting =
+                                first_awaited(&capabilities, self.skip_permissions, confinement);
+                            let mut agent = agent;
+                            agent.session = Some(session_id.clone());
+                            self.adapters.insert(
+                                id.clone(),
+                                AdapterEntry {
+                                    agent,
+                                    state_reported: false,
+                                    run_id: process_run_id(adapter.pid(), adapter.is_held()),
+                                    adapter: Some(adapter),
+                                    session_id,
+                                    worktree,
+                                    branch,
+                                    running: true,
+                                    spec,
+                                    checkout_root,
+                                    restarts: 0,
+                                    restart_at: None,
+                                    capabilities,
+                                    options: SessionOptions::default(),
+                                    rich: AdapterRich::default(),
+                                    cuts_logged: false,
+                                    mesh,
+                                    launch: choice,
+                                    folder: None,
+                                    git_config,
+                                    confinement,
+                                    replayed: Vec::new(),
+                                    awaiting,
+                                    verdict: None,
+                                    refusal: Arc::default(),
+                                    settling: None,
+                                },
+                            );
+                        }
+                        // A step spawns what it planned: a terminal for a terminal agent, an adapter for an adapter agent.
+                        (_, other) => {
+                            Spawned(other).end();
+                            self.abort_start(&id);
+                            return Err(FailedStart {
+                                error: SupervisorError::Spawn("put back".into()),
+                                undo: None,
+                                process: None,
+                            });
+                        }
+                    }
                     // The agent counts among the limits now, and is in the lists: its slot and its mark are let go (under this lock:
                     // no start in between counts it twice or not, no report finds it in neither).
                     drop(_slot);
@@ -416,8 +519,60 @@ impl Supervisor {
         Err(FailedStart {
             error,
             undo: launch.undo.take(),
-            terminal,
+            process,
         })
+    }
+
+    /// A terminal agent's entry, its process put in its place ([`Self::put_back`]).
+    #[allow(clippy::too_many_arguments)] // each is one part of the entry
+    fn put_terminal(
+        &mut self,
+        id: &AgentId,
+        agent: Agent,
+        t: TerminalHandle,
+        extras: Extras,
+        choice: LaunchChoice,
+        worktree: PathBuf,
+        branch: String,
+        now: Instant,
+    ) {
+        let terminal = self.listed(id, t);
+        self.agents.insert(
+            id.clone(),
+            Entry {
+                agent,
+                state_reported: false,
+                run_id: process_run_id(terminal.pid(), terminal.is_held()),
+                worktree,
+                branch,
+                terminal: Some(terminal),
+                pacer: Pacer::default(),
+                gate: agora_adapters::Gate::default(),
+                inputs_seen: 0,
+                report_run: ReportRun::default(),
+                next_check: now,
+                inside: None,
+                next_look: now,
+                visible: true,
+                restarts: 0,
+                restart_at: None,
+                gave_up: false,
+                extras,
+                private_config: None,
+                carry_on: false,
+                carried_on: false,
+                startup: Some(now),
+                startup_prompt: false,
+                entered: false,
+                notice_typing: false,
+                prompts_typing: 0,
+                native_since: None,
+                fresh_next: false,
+                picked: false,
+                launch: choice,
+                folder: None,
+            },
+        );
     }
 
     /// Explicit directory/worktree launch. Only a worktree created here is rolled back after a failed start.
@@ -1053,118 +1208,6 @@ impl Supervisor {
             one_file,
         })
     }
-
-    /// Starts an agent through its L3 adapter: own worktree, adapter process, `initialize`, `session/start`.
-    pub(super) fn start_adapter(
-        &mut self,
-        req: &StartRequest,
-        spec: &agora_adapters::manifest::AdapterSpec,
-        launch: LaunchChoice,
-    ) -> Result<AgentId, SupervisorError> {
-        let mut checkout = git::discover_checkout(&req.checkout)?;
-        checkout.project = crate::directory::checkout_project(&checkout);
-        let worktree = req.worktree_root.join(&req.name);
-        let branch = format!("agent/{}", req.name);
-        if spec.command.is_empty() {
-            return Err(SupervisorError::UnknownKind(req.kind.clone()));
-        }
-        let created =
-            self.make_worktree(&checkout.root, &worktree, &branch, req.base.as_deref())?;
-        let id = self.new_agent_id();
-        let project = checkout.project.to_string();
-        let mesh = self.adapter_mesh(&id, &req.kind, &project, &worktree);
-        let enforceable = self.sandbox.for_agent(&project, &req.kind).enforceable();
-        // A start that fails takes back the agent's private temp folder its profile made (agora-ac F1), as `abandon` takes back the
-        // worktree it made.
-        let temp = crate::sandbox::TempBefore::of(&worktree);
-        let result = self
-            .launch_account(&id, &project, &req.kind)
-            .and_then(|account| {
-                // M8.4: given here, so a start that fails below drops them with the rest (`abandon`).
-                let skills =
-                    self.adapter_skills(&id, &project, &req.kind, config::SharedLaunch::Fresh);
-                let (profile, file) = self.adapter_sandbox_with(
-                    &project,
-                    &req.kind,
-                    &worktree,
-                    &spec.command[0],
-                    account.as_ref(),
-                    skills.as_ref(),
-                )?;
-                let runner = self.runner_folder(&req.kind, &id)?;
-                launch_adapter(
-                    &id,
-                    self.holder.as_ref(),
-                    spec,
-                    &checkout.root,
-                    &worktree,
-                    None,
-                    profile,
-                    mesh.as_ref(),
-                    config::AdapterSkills::add_to(
-                        skills.as_ref(),
-                        self.credential_vars(&req.kind, account.as_ref()),
-                    ),
-                    None,
-                    file,
-                    runner.as_deref(),
-                    enforceable,
-                )
-            })
-            .map_err(|e| self.program_missing(&req.kind, e));
-        let (adapter, session_id, capabilities, git_config, confinement, _) = match result {
-            Ok(started) => started,
-            Err(error) => {
-                temp.take_back();
-                self.abandon(&id, created);
-                return Err(error);
-            }
-        };
-        // P2-16: judged by its first reports before it takes a prompt (by the tick; the caller waits for that off the lock).
-        let awaiting = first_awaited(&capabilities, self.skip_permissions, confinement);
-        let mut agent = Agent::new(
-            id.clone(),
-            checkout.project,
-            self.cfg.node.clone(),
-            Some(WorktreeId::new(worktree.to_string_lossy())),
-            req.kind.clone(),
-            IntegrationLevel::L3Adapter,
-        );
-        agent.session = Some(session_id.clone());
-        self.adapters.insert(
-            id.clone(),
-            AdapterEntry {
-                agent,
-                state_reported: false,
-                run_id: process_run_id(adapter.pid(), adapter.is_held()),
-                adapter: Some(adapter),
-                session_id,
-                worktree,
-                branch,
-                running: true,
-                spec: spec.clone(),
-                checkout_root: checkout.root,
-                restarts: 0,
-                restart_at: None,
-                capabilities,
-                options: SessionOptions::default(),
-                rich: AdapterRich::default(),
-                cuts_logged: false,
-                mesh,
-                launch,
-                folder: None,
-                git_config,
-                confinement,
-                replayed: Vec::new(),
-                awaiting,
-                verdict: None,
-                refusal: Arc::default(),
-                settling: None,
-            },
-        );
-        self.publish_run(&id);
-        Ok(id)
-    }
 }
 
 /// t-5903: the checkout a start is made from ([`Supervisor::prepare_start`]), found before the supervisor's lock is taken (it runs
@@ -1177,19 +1220,13 @@ pub(crate) fn start_checkout(dir: &Path) -> Result<git::CheckoutInfo, GitError> 
     })
 }
 
-/// t-5903: what [`Supervisor::prepare_start`] leaves to do.
-pub(crate) enum StartStep {
-    /// Started already (an adapter agent).
-    Done(AgentId),
-    /// Its worktree to make without the lock ([`PreparedStart::make_worktree`]), then [`Supervisor::finish_start`].
-    Worktree(Box<PreparedStart>),
-}
-
 /// t-5903: a start judged and given its place among the node's limits, whose worktree is made next without the supervisor's lock.
 pub(crate) struct PreparedStart {
     kind: String,
     pid: String,
     choice: LaunchChoice,
+    /// t-6088 B2: an adapter agent's adapter (its command with the launch's options), launched in the start's last step.
+    adapter: Option<agora_adapters::manifest::AdapterSpec>,
     argv: Vec<String>,
     checkout: git::CheckoutInfo,
     worktree: PathBuf,
@@ -1239,8 +1276,8 @@ impl Drop for StartSlot {
 pub(crate) struct FailedStart {
     pub(crate) error: SupervisorError,
     undo: Option<WorktreeUndo>,
-    /// t-6088 B: the process of a start refused at its put-back, ended with the worktree (dropping it kills it, a held one included).
-    terminal: Option<Box<TerminalHandle>>,
+    /// t-6088 B: the process of a start refused at its put-back, ended with the worktree ([`Spawned::end`]).
+    process: Option<Box<Spawned>>,
 }
 
 /// A start's worktree, with where to give it back.
@@ -1254,7 +1291,7 @@ impl std::fmt::Debug for FailedStart {
         f.debug_struct("FailedStart")
             .field("error", &self.error)
             .field("worktree", &self.undo.is_some())
-            .field("process", &self.terminal.is_some())
+            .field("process", &self.process.is_some())
             .finish()
     }
 }
@@ -1263,7 +1300,9 @@ impl FailedStart {
     /// Gives the worktree back and returns the error.
     pub(crate) fn undo(self) -> SupervisorError {
         // The process first: it may still be writing in the worktree.
-        drop(self.terminal);
+        if let Some(p) = self.process {
+            p.end();
+        }
         if let Some(undo) = self.undo {
             let (workspaces, created) = *undo;
             give_back_worktree(workspaces.as_deref(), created);
@@ -1280,8 +1319,7 @@ pub(crate) struct LaunchStep {
     id: AgentId,
     agent: Agent,
     kind: String,
-    plan: Option<SpawnPlan>,
-    extras: Extras,
+    what: LaunchWhat,
     choice: LaunchChoice,
     worktree: PathBuf,
     branch: String,
@@ -1302,16 +1340,69 @@ impl LaunchStep {
 
     /// Starts the agent's process, without the supervisor's lock. [`Supervisor::shutdown`] waits for it (at most
     /// [`SPAWN_WAIT`](super::report::SPAWN_WAIT)), so no process is started after the node stopped without its put-back refusing it.
-    pub(crate) fn spawn(&mut self) -> Result<TerminalHandle, SupervisorError> {
-        let Some(plan) = self.plan.take() else {
-            return Err(SupervisorError::Spawn("spawned twice".into()));
-        };
+    pub(crate) fn spawn(&mut self) -> Result<Spawned, SupervisorError> {
         let _spawning = StartSlot::take(&self.spawning);
-        let spawned = plan.spawn(None);
+        let spawned = match &mut self.what {
+            LaunchWhat::Terminal { plan, .. } => plan
+                .take()
+                .ok_or_else(|| SupervisorError::Spawn("spawned twice".into()))
+                .and_then(|p| p.spawn(None))
+                .map(|t| Spawned(SpawnedWhat::Terminal(t))),
+            // t-6088 B2: the adapter's process, its `initialize` and its session's start.
+            LaunchWhat::Adapter { plan, .. } => plan
+                .take()
+                .ok_or_else(|| SupervisorError::Spawn("spawned twice".into()))
+                .and_then(AdapterPlan::start)
+                .map(|l| Spawned(SpawnedWhat::Adapter(Box::new(l)))),
+        };
         if let Some(hook) = &self.hook {
             hook();
         }
         spawned
+    }
+}
+
+/// What a start launches in its last step: a terminal agent's process, or an adapter agent's adapter.
+enum LaunchWhat {
+    Terminal {
+        plan: Option<SpawnPlan>,
+        extras: Extras,
+    },
+    Adapter {
+        plan: Option<AdapterPlan>,
+        spec: agora_adapters::manifest::AdapterSpec,
+        mesh: Option<agora_adapters::inject::Endpoint>,
+    },
+}
+
+/// t-6088 B: what [`LaunchStep::spawn`] started without the supervisor's lock, for [`Supervisor::put_back`].
+pub(crate) struct Spawned(SpawnedWhat);
+
+enum SpawnedWhat {
+    Terminal(TerminalHandle),
+    Adapter(Box<Launched>),
+}
+
+impl Spawned {
+    /// The process started: a terminal's, or the adapter's.
+    #[cfg(test)]
+    pub(crate) fn pid(&self) -> u32 {
+        match &self.0 {
+            SpawnedWhat::Terminal(t) => t.pid(),
+            SpawnedWhat::Adapter(l) => l.0.pid(),
+        }
+    }
+
+    /// Ends what was started, for a start refused at its put-back: a terminal's process is killed with its handle (a held one too);
+    /// an adapter is ended with what it started, its launch's Git file after it ([`discard_adapter`]).
+    fn end(self) {
+        match self.0 {
+            SpawnedWhat::Terminal(t) => drop(t),
+            SpawnedWhat::Adapter(l) => {
+                let (adapter, _, _, git_config, _, _) = *l;
+                discard_adapter(adapter, git_config);
+            }
+        }
     }
 }
 

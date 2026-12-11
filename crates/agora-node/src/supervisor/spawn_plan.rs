@@ -153,3 +153,104 @@ fn spawn_planned(
         })
         .map_err(|e| SupervisorError::Spawn(e.to_string()))
 }
+
+/// t-6088 B2: an adapter agent's launch judged and prepared under the supervisor's lock ([`Supervisor::prepare_launch`]): everything
+/// [`launch_adapter`] needs, to run without it ([`Self::start`]: the adapter's process, its `initialize` and its session's start,
+/// seconds for a real agent). Dropped without being started, it takes back the private temp folder its profile made, and its Git file
+/// and logins go with it.
+#[must_use]
+pub(crate) struct AdapterPlan {
+    planned: Option<Box<AdapterPlanned>>,
+    temp: crate::sandbox::TempBefore,
+}
+
+pub(super) struct AdapterPlanned {
+    pub(super) id: AgentId,
+    pub(super) kind: String,
+    pub(super) holder: Option<Arc<HolderHub>>,
+    pub(super) spec: agora_adapters::manifest::AdapterSpec,
+    pub(super) checkout_root: PathBuf,
+    pub(super) worktree: PathBuf,
+    pub(super) sandbox: Option<agora_platform::Sandbox>,
+    pub(super) mesh: Option<agora_adapters::inject::Endpoint>,
+    /// The adapter's logins and its account's folder (ADR-0084, ADR-0134): never printed ([`AdapterPlan`]'s `Debug`).
+    pub(super) credentials: Vec<(String, String)>,
+    pub(super) git_config: Option<crate::gitconfig::LaunchFile>,
+    pub(super) runner: Option<PathBuf>,
+    pub(super) enforceable: bool,
+    /// The kind's program and where it may be installed, for a start that failed (`agent.program_missing`).
+    pub(super) program: Option<(String, Vec<PathBuf>)>,
+}
+
+impl std::fmt::Debug for AdapterPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Its logins are in `credentials`: only what names the launch is shown.
+        let mut d = f.debug_struct("AdapterPlan");
+        if let Some(p) = &self.planned {
+            d.field("id", &p.id)
+                .field("kind", &p.kind)
+                .field("held", &p.holder.is_some());
+        }
+        d.finish_non_exhaustive()
+    }
+}
+
+impl AdapterPlan {
+    pub(super) fn new(planned: AdapterPlanned, temp: crate::sandbox::TempBefore) -> Self {
+        Self {
+            planned: Some(Box::new(planned)),
+            temp,
+        }
+    }
+
+    /// Starts the adapter and opens its session, without the supervisor's lock. A start that fails ends what it started
+    /// ([`launch_adapter`]) and takes back the private temp folder its profile made.
+    pub(crate) fn start(mut self) -> Result<super::launch::Launched, SupervisorError> {
+        let Some(p) = self.planned.take() else {
+            return Err(SupervisorError::Spawn("started twice".into()));
+        };
+        let AdapterPlanned {
+            id,
+            kind,
+            holder,
+            spec,
+            checkout_root,
+            worktree,
+            sandbox,
+            mesh,
+            credentials,
+            git_config,
+            runner,
+            enforceable,
+            program,
+        } = *p;
+        let started = super::launch::launch_adapter(
+            &id,
+            holder.as_ref(),
+            &spec,
+            &checkout_root,
+            &worktree,
+            None,
+            sandbox,
+            mesh.as_ref(),
+            credentials,
+            None,
+            git_config,
+            runner.as_deref(),
+            enforceable,
+        )
+        .map_err(|e| program_missing_from(&kind, program.as_ref(), e));
+        if started.is_err() {
+            self.temp.take_back();
+        }
+        started
+    }
+}
+
+impl Drop for AdapterPlan {
+    fn drop(&mut self) {
+        if self.planned.take().is_some() {
+            self.temp.take_back();
+        }
+    }
+}

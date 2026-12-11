@@ -736,27 +736,20 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             // worktree made: about half of a start's 75 ms, measured by `agora-bench pipeline`), nor (t-6088 B) while the agent's
             // process is spawned. The lock is held again from the put-back until the start is answered, as before.
             let checkout = crate::supervisor::start_checkout(&req.checkout);
+            let prepared = ctx.sup().prepare_start(&req, checkout, &requested);
+            let p = prepared.map_err(sup_err)?;
+            let made = p.make_worktree();
+            let prepared = ctx.sup().prepare_launch(p, made);
+            // A refusal's worktree is given back after the lock is let go (git again), and its process ended.
+            let mut launch = prepared.map_err(|failed| sup_err(failed.undo()))?;
+            // t-6088 B: a terminal agent's process, or an adapter agent's adapter with its handshake (B2), started without the lock.
+            let spawned = launch.spawn();
             let mut sup = ctx.sup();
-            let (sup, id) = match sup
-                .prepare_start(&req, checkout, &requested)
-                .map_err(sup_err)?
-            {
-                crate::supervisor::StartStep::Done(id) => (sup, id),
-                crate::supervisor::StartStep::Worktree(p) => {
+            let id = match sup.put_back(launch, spawned, Instant::now()) {
+                Ok(id) => id,
+                Err(failed) => {
                     drop(sup);
-                    let made = p.make_worktree();
-                    let prepared = ctx.sup().prepare_launch(p, made);
-                    // A refusal's worktree is given back after the lock is let go (git again), and its process ended.
-                    let mut launch = prepared.map_err(|failed| sup_err(failed.undo()))?;
-                    let spawned = launch.spawn();
-                    let mut sup = ctx.sup();
-                    match sup.put_back(launch, spawned, Instant::now()) {
-                        Ok(id) => (sup, id),
-                        Err(failed) => {
-                            drop(sup);
-                            return Err(sup_err(failed.undo()));
-                        }
-                    }
+                    return Err(sup_err(failed.undo()));
                 }
             };
             let view = sup.list().into_iter().find(|v| v.id == id);

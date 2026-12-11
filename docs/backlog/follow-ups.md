@@ -176,9 +176,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   leader's, while the leader is not collected), and a plain Shell terminal keeps today's behaviour, its jobs left to the person; a job
   that left the session (`setsid`) is never found either way. Not built.
 - **An agent's launch still holds the node's supervisor lock for about 30 ms** (t-5903, 2026-12-10). Since t-5903 a start makes its
-  worktree without the lock. Its spawn (`first_launch`, median 28 ms, p90 39) runs without it for AgentStart since t-6088 B1, and still
-  under it for AgentLaunch, the helpers agents start, resumes and restarts; so does an adapter agent's whole start. An adapter's stop
-  ends it without the lock since t-6088 A (t-6088 B1b, B2, B3) ([numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
+  worktree without the lock. Its spawn (`first_launch`, median 28 ms, p90 39), and an adapter agent's whole start, run without it for
+  AgentStart since t-6088 B1 and B2, and still under it for AgentLaunch, the helpers agents start, resumes and restarts. An adapter's
+  stop ends it without the lock since t-6088 A (t-6088 B3, B1b) ([numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
 - **Hub delivery to 50 windows: what t-4538 left** (t-803, t-4538, t-5189, 2026-12-09). Since t-4538, no window drops in the six
   t-803 rows on a quiet gmktec ([numbers](../design/performance.md#windows-read-the-boards-adoption-without-the-hubs-lock-t-4538-2026-12-09)).
   A 30-minute soak and slow windows were measured in t-5189 and need nothing
@@ -641,6 +641,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `tests/remote_cli.rs` `remote_off_leaves_a_rule_the_person_changed` (430) and
   `the_tailnet_names_reach_the_running_hubs_certificate_and_doctor_sees_them` (749). Each waits on a clock (a worker, a stream, a
   child process). Unproven which waits are too short; a fix needs a run that fails under the same load (8 copies on 2 CPUs) first.
+  A sixth, in t-6088 B2's gate (load 5–8, 2026-12-11): `agora-node`'s `tests/lease_renewal.rs`
+  `an_agent_taken_up_after_a_node_restart_keeps_its_lease_renewed` (479), 3/3 alone at once (a renewal waited for within the lease's
+  TTL).
 - `agora-node`'s `control::bound_prompt::terminal_tests` (four of them: `a_direct_key_during_echo_gets_through_and_prevents_the_reviewed_enter`,
   `a_replaced_terminal_releases_the_old_pastes_notice_hold`, `expired_input_releases_a_claimed_job_while_the_writer_is_blocked`,
   `expired_input_releases_the_typing_hold_before_the_line_unblocks`) failed together once in a whole `cargo test -p agora-node --lib` on

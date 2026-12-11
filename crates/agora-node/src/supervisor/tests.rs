@@ -2664,8 +2664,7 @@ mod split_start_tests {
         );
         let asked = crate::launch_options::Requested::default();
         let one = req(&repo, &root, "shell", "one");
-        let Ok(StartStep::Worktree(p)) = sup.prepare_start(&one, start_checkout(&repo), &asked)
-        else {
+        let Ok(p) = sup.prepare_start(&one, start_checkout(&repo), &asked) else {
             panic!("not a start with a worktree");
         };
         let two = req(&repo, &root, "shell", "two");
@@ -2719,8 +2718,7 @@ mod split_start_tests {
         );
         let asked = crate::launch_options::Requested::default();
         let one = req(&repo, &root, "shell", "gone");
-        let Ok(StartStep::Worktree(p)) = sup.prepare_start(&one, start_checkout(&repo), &asked)
-        else {
+        let Ok(p) = sup.prepare_start(&one, start_checkout(&repo), &asked) else {
             panic!("not a start with a worktree");
         };
         let made = p.make_worktree();
@@ -2772,8 +2770,7 @@ mod split_start_tests {
         shell(&mut sup);
         let asked = crate::launch_options::Requested::default();
         let one = req(&repo, &root, "shell", "one");
-        let Ok(StartStep::Worktree(p)) = sup.prepare_start(&one, start_checkout(&repo), &asked)
-        else {
+        let Ok(p) = sup.prepare_start(&one, start_checkout(&repo), &asked) else {
             panic!("not a start with a worktree");
         };
         let made = p.make_worktree();
@@ -2838,6 +2835,22 @@ mod split_start_tests {
         if !agora_platform::PTY_SUPPORTED {
             return;
         }
+        measure_starts("terminal", "shell", 40, shell);
+    }
+
+    /// t-6088 B2, measured as [`measure_the_supervisors_waits_while_terminal_agents_start`]: 20 adapter agents of the fake adapter
+    /// (its process, `initialize` and session start), their handshake run under the lock ("under") or without it ("without").
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn measure_the_supervisors_waits_while_adapter_agents_start() {
+        measure_starts("adapter", "fake", 20, |sup| adapter_kind(sup, "fake", &[]));
+        // An agent slow to begin (its session's start answered 2 s late, `--slow-start`), as a real one is.
+        measure_starts("slow adapter", "slow", 4, |sup| {
+            adapter_kind(sup, "slow", &["--slow-start".into()])
+        });
+    }
+
+    fn measure_starts(label: &str, kind: &str, n: usize, register: impl Fn(&mut Supervisor)) {
         fn percentile(sorted: &[Duration], p: f64) -> Duration {
             if sorted.is_empty() {
                 return Duration::ZERO;
@@ -2857,8 +2870,8 @@ mod split_start_tests {
         for round in 0..2 {
             for without in [false, true] {
                 let way = if without { "without" } else { "under" };
-                let (root, repo, mut sup) = rig(&format!("measure-{round}-{way}"));
-                shell(&mut sup);
+                let (root, repo, mut sup) = rig(&format!("measure-{label}-{round}-{way}"));
+                register(&mut sup);
                 sup.cfg.limits.max_agents = None;
                 let sup = Arc::new(Mutex::new(sup));
                 let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2880,14 +2893,14 @@ mod split_start_tests {
                 let mut ids = Vec::new();
                 // Per start: how long its last step held the lock (both ways), and how long its spawn ran without it.
                 let (mut held, mut unlocked) = (Vec::new(), Vec::new());
-                for i in 0..40 {
-                    let r = req(&repo, &root, "shell", &format!("m{i}"));
+                for i in 0..n {
+                    let r = req(&repo, &root, kind, &format!("m{i}"));
                     let step = sup
                         .lock()
                         .unwrap()
                         .prepare_start(&r, start_checkout(&repo), &asked);
-                    let Ok(StartStep::Worktree(p)) = step else {
-                        panic!("not a start with a worktree");
+                    let Ok(p) = step else {
+                        panic!("the start was refused");
                     };
                     let made = p.make_worktree();
                     let id = if without {
@@ -2923,7 +2936,7 @@ mod split_start_tests {
                 held.sort();
                 unlocked.sort();
                 eprintln!(
-                    "t-6088 starts: round {round} {way}: lock held per start p50={:?} p90={:?} max={:?}; spawn without it p50={:?} p90={:?}",
+                    "t-6088 starts: {label} round {round} {way}: lock held per start p50={:?} p90={:?} max={:?}; spawn without it p50={:?} p90={:?}",
                     percentile(&held, 0.5),
                     percentile(&held, 0.9),
                     held.last().copied().unwrap_or_default(),
@@ -2931,7 +2944,7 @@ mod split_start_tests {
                     percentile(&unlocked, 0.9),
                 );
                 eprintln!(
-                    "t-6088 starts: round {round} {way}: 40 terminal starts in {total:?}; probe waits n={} p50={:?} p90={:?} p99={:?} max={:?}",
+                    "t-6088 starts: {label} round {round} {way}: {n} starts in {total:?}; probe waits n={} p50={:?} p90={:?} p99={:?} max={:?}",
                     waits.len(),
                     percentile(&waits, 0.5),
                     percentile(&waits, 0.9),
@@ -2950,6 +2963,177 @@ mod split_start_tests {
         }
     }
 
+    /// An adapter kind of the fake agent, its adapter started with `args`.
+    fn adapter_kind(sup: &mut Supervisor, kind: &str, args: &[String]) {
+        let mut command = vec![
+            crate::supervisor::fake_agent_bin::path(),
+            "--adapter".to_string(),
+        ];
+        command.extend(args.iter().cloned());
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = {kind:?}\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {}\n",
+                serde_json::to_string(&command).unwrap()
+            ))
+            .unwrap(),
+        );
+    }
+
+    /// AgentStart's steps as `control::execute` runs them, each taking the lock only for itself.
+    fn start_as_the_node_does(
+        sup: &Mutex<Supervisor>,
+        r: &StartRequest,
+    ) -> Result<AgentId, SupervisorError> {
+        let asked = crate::launch_options::Requested::default();
+        let p = sup
+            .lock()
+            .unwrap()
+            .prepare_start(r, start_checkout(&r.checkout), &asked)?;
+        let made = p.make_worktree();
+        let prepared = sup.lock().unwrap().prepare_launch(p, made);
+        let mut launch = prepared.map_err(crate::supervisor::start::FailedStart::undo)?;
+        let spawned = launch.spawn();
+        let put = sup
+            .lock()
+            .unwrap()
+            .put_back(launch, spawned, Instant::now());
+        put.map_err(crate::supervisor::start::FailedStart::undo)
+    }
+
+    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(Instant::now() < end, "{what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// t-6088 B2: an adapter agent's start runs its adapter's handshake (`initialize`, the session's start: 2 s here, `--slow-start`)
+    /// with the supervisor's lock let go: every other command takes the lock at once meanwhile. The agent is in no list until its
+    /// put-back, and a stop of it answers `not_found`; then it runs, rooted at its adapter.
+    #[test]
+    fn an_adapter_agents_start_holds_no_lock_through_its_handshake() {
+        let (root, repo, mut sup) = rig("adapter-unlocked");
+        let pid_file = root.join("adapter.pid");
+        adapter_kind(
+            &mut sup,
+            "slow",
+            &[
+                "--slow-start".into(),
+                format!("--pid-file={}", pid_file.display()),
+            ],
+        );
+        let sup = Arc::new(Mutex::new(sup));
+        let starting = {
+            let (sup, r) = (Arc::clone(&sup), req(&repo, &root, "slow", "slow"));
+            std::thread::spawn(move || {
+                let at = Instant::now();
+                (start_as_the_node_does(&sup, &r), at.elapsed())
+            })
+        };
+        wait_for("the adapter never started", || pid_file.exists());
+        let pid: u32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let id = sup
+            .lock()
+            .unwrap()
+            .starting()
+            .pop()
+            .expect("a starting agent");
+        // Through the handshake: the lock is taken at once, the agent is in no list, a stop of it is not found.
+        let mut longest = Duration::ZERO;
+        let mut looked = 0;
+        while !starting.is_finished() {
+            let at = Instant::now();
+            let mut s = sup.lock().unwrap();
+            longest = longest.max(at.elapsed());
+            if s.still_starting(&id) {
+                assert!(!s.list().iter().any(|v| v.id == id));
+                assert!(matches!(s.stop(&id), Err(SupervisorError::NotFound(_))));
+                assert!(matches!(s.mesh_root(&id), MeshRoot::NotNow));
+                looked += 1;
+            }
+            drop(s);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (started, took) = starting.join().unwrap();
+        assert_eq!(started.unwrap(), id);
+        assert!(
+            took >= Duration::from_millis(1500),
+            "the start took {took:?}"
+        );
+        assert!(looked >= 10, "looked {looked} times during the handshake");
+        assert!(
+            longest < Duration::from_millis(500),
+            "the lock was held {longest:?} during the handshake"
+        );
+        let mut s = sup.lock().unwrap();
+        assert!(s.starting().is_empty());
+        assert!(s.list().iter().any(|v| v.id == id && v.running));
+        assert!(matches!(s.mesh_root(&id), MeshRoot::Process(p) if p == pid));
+        s.stop(&id).unwrap();
+        drop(s);
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-6088 B2: the node stops while an adapter agent's handshake runs without the lock. The stop waits for the handshake (a start
+    /// spawning, at most `SPAWN_WAIT`); the start's put-back then finds the node stopped, and its adapter is ended and its worktree given
+    /// back once the lock is let go.
+    #[test]
+    fn a_shutdown_during_an_adapters_handshake_ends_it_and_gives_its_worktree_back() {
+        let (root, repo, mut sup) = rig("adapter-shutdown");
+        let pid_file = root.join("adapter.pid");
+        adapter_kind(
+            &mut sup,
+            "slow",
+            &[
+                "--slow-start".into(),
+                format!("--pid-file={}", pid_file.display()),
+            ],
+        );
+        let sup = Arc::new(Mutex::new(sup));
+        let starting = {
+            let (sup, r) = (Arc::clone(&sup), req(&repo, &root, "slow", "doomed"));
+            std::thread::spawn(move || start_as_the_node_does(&sup, &r))
+        };
+        wait_for("the adapter never started", || pid_file.exists());
+        let pid: u32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(agora_platform::process_exists(pid));
+        sup.lock().unwrap().shutdown();
+        let started = starting.join().unwrap();
+        assert!(
+            matches!(started, Err(SupervisorError::ShuttingDown(_))),
+            "{started:?}"
+        );
+        // Ended off the start's thread (`discard_adapter`), soon after.
+        wait_for("the adapter runs on after the node stopped", || {
+            !agora_platform::process_exists(pid)
+        });
+        assert!(
+            !root.join("wt/doomed").exists(),
+            "the worktree was given back"
+        );
+        assert_eq!(git(&repo, &["branch", "--list", "agent/doomed"]).trim(), "");
+        let s = sup.lock().unwrap();
+        assert!(s.starting().is_empty());
+        assert!(s.list().is_empty());
+        assert_eq!(
+            s.pending_starts.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        drop(s);
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn refused_at_put_back(name: &str, meanwhile: impl FnOnce(&mut Supervisor, &std::path::Path)) {
         if !agora_platform::PTY_SUPPORTED {
             return;
@@ -2958,15 +3142,17 @@ mod split_start_tests {
         shell(&mut sup);
         let asked = crate::launch_options::Requested::default();
         let one = req(&repo, &root, "shell", "late");
-        let Ok(StartStep::Worktree(p)) = sup.prepare_start(&one, start_checkout(&repo), &asked)
-        else {
+        let Ok(p) = sup.prepare_start(&one, start_checkout(&repo), &asked) else {
             panic!("not a start with a worktree");
         };
         let made = p.make_worktree();
         let mut launch = sup.prepare_launch(p, made).unwrap();
         let id = launch.id().clone();
         let spawned = launch.spawn();
-        let pid = spawned.as_ref().map(TerminalHandle::pid).unwrap();
+        let pid = spawned
+            .as_ref()
+            .map(crate::supervisor::start::Spawned::pid)
+            .unwrap();
         assert!(agora_platform::process_exists(pid));
         meanwhile(&mut sup, &root);
         let failed = sup.put_back(launch, spawned, Instant::now()).unwrap_err();
