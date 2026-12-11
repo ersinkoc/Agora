@@ -1,7 +1,7 @@
 // ADR-0171 (t-5890 step 3): a new folder and a repository clone from the Start an agent dialog. The window signs exactly what it asks
 // for (`folder-create-v1`, `repo-clone-v1`; vectors in schema/fixtures/signing/, shared with the node), the machine checks and does
 // it; a clone's progress lines come to the windows of the person who started it only (frame kind 9) and its end is the event
-// `RepoCloneFinished`. A running clone is remembered for this tab (sessionStorage), so a reload shows it again with its Stop (t-6137).
+// `RepoCloneFinished`. A running clone is remembered for this tab (sessionStorage), so a reload shows it again with its Stop (t-6143).
 import type { agora } from '../gen/agora.js';
 import { toHex, type Device } from './approval';
 

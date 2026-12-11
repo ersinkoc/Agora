@@ -5207,10 +5207,10 @@ mod clone_progress_tests {
         assert_eq!(
             hub.clone_watch().watched(),
             1,
-            "a clone stays its asker's when the asking session closes (t-6137)"
+            "a clone stays its asker's when the asking session closes (t-6143)"
         );
     }
-    /// ADR-0171 decision 5 (t-5890 step 3, t-6137): a machine stops a clone by its id alone, so a member's window may stop only a clone
+    /// ADR-0171 decision 5 (t-5890 step 3, t-6143): a machine stops a clone by its id alone, so a member's window may stop only a clone
     /// its own person asked for, from any of their windows (here one already closed, as after a reload). Another person's clone (the
     /// owner's here) and an id the hub does not follow are refused at the hub, never sent to the machine.
     #[tokio::test]
@@ -5324,7 +5324,7 @@ mod clone_progress_tests {
             .asked_by("laptop", "cl-1-0", "owner", std::time::Instant::now()));
     }
 
-    /// t-6137: the owner's full window stops any clone; a stop of another person's clone names that person in its audit row.
+    /// t-6143: the owner's full window stops any clone; a stop of another person's clone names that person in its audit row.
     #[tokio::test]
     async fn the_owner_stopping_a_members_clone_is_audited_with_the_asker() {
         let hub =

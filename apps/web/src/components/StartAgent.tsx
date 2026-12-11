@@ -303,7 +303,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
       }
     }
   };
-  // t-6137: a clone still running on the chosen machine (one this tab started, also before a reload) opens its box, with its Stop.
+  // t-6143: a clone still running on the chosen machine (one this tab started, also before a reload) opens its box, with its Stop.
   useEffect(() => { lookGen.current++; setBrowse(undefined); setCanBrowse(!!list); setCloning(!!(node && folders?.board?.running(node))); }, [node, list, folders?.board]);
   // ADR-0171: what the chosen machine offers from the dialog, and whether the clone form is open.
   const offers = (cap: string) => !!online.find((m) => m.id === node)?.capabilities?.includes(cap);

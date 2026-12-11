@@ -808,7 +808,7 @@ where
     if let Some(resp) = resp {
         return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
-    // ADR-0171 decision 5 (t-5890 step 3, t-6137): a machine stops a clone by its id alone, so a window limited to projects stops only
+    // ADR-0171 decision 5 (t-5890 step 3, t-6143): a machine stops a clone by its id alone, so a window limited to projects stops only
     // a clone its own person asked for (from any of their windows) and the hub still follows; the unscoped owner stops any, and a
     // stop of another person's clone names that person in its audit row.
     let mut stopped_for: Option<String> = None;
@@ -966,7 +966,7 @@ where
     let (mut audit_target, known) = hub.audit_target(&req);
     let action = match (&bound, &stopped_for) {
         (Some(verified), _) => verified.action.clone(),
-        // t-6137: the owner stopped another person's clone; its asker is named (a person id: letters, digits and '-').
+        // t-6143: the owner stopped another person's clone; its asker is named (a person id: letters, digits and '-').
         (None, Some(asker)) => format!("RepoCloneCancel[asker={asker}]"),
         (None, None) => audit_action(&req),
     };

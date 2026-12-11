@@ -73,7 +73,7 @@ export function CloneRepo({ node, parent: initialParent, actions, onCloned, onCl
   onCloned: (path: string) => void;
   onClose: () => void;
 }) {
-  // t-6137: a clone still running on this machine (also one from before a reload) is shown as it was asked, with its Stop.
+  // t-6143: a clone still running on this machine (also one from before a reload) is shown as it was asked, with its Stop.
   const [runningNow] = useState(() => actions.board.running(node));
   const [address, setAddress] = useState(runningNow?.ask?.address ?? '');
   const [parent, setParent] = useState(runningNow?.ask?.parent || initialParent);

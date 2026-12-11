@@ -2632,7 +2632,7 @@ control socket (owner only) needs no signature. While a clone runs, its progress
 `node_id`, `seq` from 1 per clone so a gap shows dropped lines, one `line` of at most 200 bytes with any address's userinfo removed and
 control characters dropped, `percent` or 0) on the events stream, frame kind 9 `REPO_CLONE_PROGRESS`, at most two a second, memory
 only and to the window sessions of the person who asked for it only (the newest 8 of theirs open, so a reload or another window
-of theirs follows it; t-6137), never an event in the store (ADR-0022). The outcome is the event `RepoCloneFinished`
+of theirs follows it; t-6143), never an event in the store (ADR-0022). The outcome is the event `RepoCloneFinished`
 (131: `clone_id`, `node_id`, the normalized `address`, `path`, and on failure a `git.clone_*` `error_code`, its stable `detail` and
 git's `exit_code`), recorded by the node as the audit; it reaches the owner's windows only until the hub step also gives it to the
 session that asked. On a failure nothing was put in the target folder (git cloned into the node's staging, which goes), and a folder the node made for it is taken back while still empty. A missing or refused credential is `git.clone_auth` (`host`);
@@ -2678,7 +2678,7 @@ is (`Scope::command_allowed`: an absolute path, no `.` or `..` part, the project
 two projects share that depth), and a `FolderCreate` name (or a non-empty `RepoClone` name) is one plain part; else `auth.forbidden`
 (the command's name). Its `RepoCloneCancel` is relayed only for a clone the hub follows that the same person asked for, from any of
 their windows, the asking one closed or not (`CloneWatch::asked_by`; the hub keeps the asker for the clone's life, until its
-`RepoCloneFinished` or 35 minutes, t-6137), else `auth.forbidden` (`RepoCloneCancel`), since a machine stops a clone by its id alone;
+`RepoCloneFinished` or 35 minutes, t-6143), else `auth.forbidden` (`RepoCloneCancel`), since a machine stops a clone by its id alone;
 the unscoped owner stops any, and its stop of another person's clone is audited as `RepoCloneCancel[asker=<person>]`. A
 `RepoCloneFinished` reaches every window that holds the project its `path` is in (the asker among them); progress lines go to the
 asker's own sessions only. The machine stays the final judge. A routed `FolderCreate` or `RepoClone` (one that carries an

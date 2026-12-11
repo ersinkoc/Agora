@@ -47,7 +47,7 @@ describe('a new folder and a clone (ADR-0171)', () => {
     stop();
   });
 
-  it('remembers a running clone for a reload of the tab until it ends (t-6137)', () => {
+  it('remembers a running clone for a reload of the tab until it ends (t-6143)', () => {
     const kept = new Map<string, string>();
     const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } };
     let now = 1_000_000;

@@ -128,7 +128,7 @@ describe('a new folder and a clone from the start window (ADR-0171)', () => {
     expect(button('Try again')).toBeDefined();
   });
 
-  it('opens a clone still running after a reload with its Stop, and forgets one that ended unseen (t-6137)', async () => {
+  it('opens a clone still running after a reload with its Stop, and forgets one that ended unseen (t-6143)', async () => {
     const kept = new Map<string, string>();
     const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } };
     new CloneBoard(store, 'k').started('n1', 'cl-7', '/home/a/r', { address: 'o/r', parent: '/home/a', name: 'r', branch: '', submodules: false });

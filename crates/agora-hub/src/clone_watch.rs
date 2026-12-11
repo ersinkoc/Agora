@@ -4,7 +4,7 @@
 //! A session opens an inbox here when it starts, with its person ([`CloneWatch::open`]); when a node's `RepoCloneStarted` answer
 //! passes back to a session, the hub keeps that node's clone id with that session's person, the clone's asker ([`CloneWatch::watch`]),
 //! for the clone's life: the asking session may end (a reload, a closed tab) and the asker's other sessions still follow it and may
-//! stop it (t-6137). A node's `REPO_CLONE_PROGRESS` frame (kind 9) is decoded, bounded again here (the node is not trusted to have done
+//! stop it (t-6143). A node's `REPO_CLONE_PROGRESS` frame (kind 9) is decoded, bounded again here (the node is not trusted to have done
 //! it), and put in the inbox of each open session of the asker, at most [`MAX_FANOUT`], newest first ([`CloneWatch::deliver`]); a line
 //! for no kept clone is dropped. Memory only: never stored, never in the event log (ADR-0022). Bounded: at most [`MAX_WATCHED`]
 //! clones, each kept at most [`KEEP`], at most one line per [`LINE_GAP`] from each, and a session's inbox holds [`INBOX`] lines (a
@@ -26,7 +26,7 @@ pub const LINE_GAP: Duration = Duration::from_millis(400);
 pub const INBOX: usize = 16;
 /// Longest line passed on, in bytes (cut on a character boundary).
 pub const MAX_LINE: usize = 200;
-/// Most sessions of the asker one line goes to (t-6137).
+/// Most sessions of the asker one line goes to (t-6143).
 pub const MAX_FANOUT: usize = 8;
 const MAX_ID: usize = 64;
 
@@ -180,7 +180,7 @@ impl CloneWatch {
         taken
     }
 
-    /// ADR-0171 decision 5 (t-5890 step 3, t-6137): who asked for `clone_id` on `node`, while it is followed. A window limited to
+    /// ADR-0171 decision 5 (t-5890 step 3, t-6143): who asked for `clone_id` on `node`, while it is followed. A window limited to
     /// projects stops only a clone its own person asked for, from any of their sessions (a machine stops a clone by its id alone).
     pub fn asker(&self, node: &str, clone_id: &str, now: Instant) -> Option<String> {
         self.lock()
@@ -265,7 +265,7 @@ mod tests {
         assert!(!w.deliver("laptop", line("cl-9-9", "x"), t + LINE_GAP));
     }
 
-    /// t-6137: a line goes to at most [`MAX_FANOUT`] of the asker's sessions, the newest.
+    /// t-6143: a line goes to at most [`MAX_FANOUT`] of the asker's sessions, the newest.
     #[test]
     fn a_line_goes_to_the_askers_newest_sessions_only() {
         let w = CloneWatch::default();
@@ -281,7 +281,7 @@ mod tests {
         assert!(!got[0] && !got[1] && got[MAX_FANOUT + 1]);
     }
 
-    /// t-5890 step 3, t-6137: the asker is the person, for the clone's life: any of their sessions counts, the asking one closed or not;
+    /// t-5890 step 3, t-6143: the asker is the person, for the clone's life: any of their sessions counts, the asking one closed or not;
     /// another person never; nobody once the clone ended or after [`KEEP`].
     #[test]
     fn the_person_who_asked_is_the_clones_asker_for_its_life() {
