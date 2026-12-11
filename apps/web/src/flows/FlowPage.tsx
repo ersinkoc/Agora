@@ -63,7 +63,8 @@ export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean 
     <div className="flow-page grid gap-3" data-flow-page={flow.state}>
       <section className="kit-card grid gap-3" aria-label={flow.name}>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="flex min-w-0 flex-1 items-center gap-2"><b className="truncate text-title">{flow.name}</b><FlowStatePill state={flow.state} /></span>
+          {/* The name keeps at least 14rem: when the buttons leave it less, they take their own row under it (as on the board's line). */}
+          <span className="flex min-w-0 flex-1 basis-56 items-center gap-2"><b className="truncate text-title">{flow.name}</b><FlowStatePill state={flow.state} /></span>
           {source.enable && !phone && <SetupFlowButton source={source} projectId={board.projectId} current={flow} label={t(flow.state === 'enabled' ? 'flow-setup-change-open' : 'flow-setup-again')} />}
           {!phone && <StopFlowButton source={source} flow={flow} />}
         </div>
