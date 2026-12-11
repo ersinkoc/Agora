@@ -3920,7 +3920,7 @@ mod viewer_console_tests {
         let t0 = src.find("\npub fn tui(").unwrap();
         let tui = &src[t0..t0 + src[t0..].find("\n}\n").unwrap()];
         assert!(tui.contains("(Some(c), _) if !code_used => c.clone(),"));
-        assert!(tui.contains("if !matches!(signed, Err(ClientError::Unreachable))"));
+        assert!(tui.contains("if !matches!(signed, Err(SignInError::Unreachable))"));
         assert!(tui.contains("code_used = true;"));
         assert!(!tui.contains("if first => c.clone(),"));
         // Once a code was answered, a remote hub gets no new one from the flag.
