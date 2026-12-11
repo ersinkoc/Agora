@@ -30,11 +30,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **ADR-0163 leaves a machine's own board for later** (t-5512, 2026-12-11). A machine's own board (ADR-0095 Amendment A) has no To do
   stage, reopen, Mark done or Send to review: the hub refuses a stage or `waits` from a node (`valid_agent_task_fields`), so the step that
   brings them must loosen that check for a person-set stage (ADR-0163 Build order step 2). (Add inside To do on the hub's board is done.)
-- **A release download stopped halfway leaves its staging folder** (t-5509 slice 2b, 2026-12-10, found by agent-227). `agora hub
-  releases add`, `agora update` on the hub's machine (C0) and the hub's `ReleaseKeep` download into `<hub>/releases/agora-update-<hex>/`
-  and rename it into place; a stop or a crash in between leaves the folder (up to every target's program). Nothing lists or serves it
-  (`releases::kept` takes only version names), but nothing removes it either, and a sweep at the start of one could remove another's
-  that is still running. A sweep of folders older than the longest download (`KEEP_WAIT`) would do.
 - **Claude Code's todo tool is not yet a plan in its Chat view** (t-5520, ADR-0168, 2026-12-11). Its edit hunks are read (from
   `toolUseResult.structuredPatch`), but no session on gmktec uses a todo tool: Claude Code 2.1.345 offers none outside team mode, so
   its keys are unknown and a todo call shows as a plain step. When a Claude Code writes one again, capture one session's keys only (as
