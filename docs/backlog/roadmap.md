@@ -1,4 +1,4 @@
-# Roadmap (from 2026-11-21, updated 2026-12-08)
+# Roadmap (from 2026-11-21, updated 2026-12-11)
 
 The order the work is done in. One milestone at a time, top to bottom; inside a milestone, the tasks in their order unless a task waits
 on a gate. From 2026-11-26 work lands straight on `main` after local tests (fmt, clippy, the affected tests, the web checks, docs
@@ -26,7 +26,8 @@ Accepted work (M2, M3, M7), with real-machine proof (M1) alongside.
 The [architecture gap review](../reviews/2026-11-26-architecture-gap-review.md) is the source of M5 and M6; its gap numbers (G1 to G15)
 are cited in the tasks.
 
-Where things stand (2026-12-08): 0.3.61 is released (v0.3.61 = 70b20088d) and runs on all four machines.
+Where things stand (2026-12-11): v0.3.67 is tagged at `a2f802fbf` and runs on all four machines (Blackview, gmktec-ubuntu,
+macOS and WHITE). Both desktop apps run 0.3.67.
 
 UI rounds 3 and 4: the window shell is brought to the t-3703 frames ([round 3's opening audit](../reviews/2026-12-08-ui-round3-gaps.md),
 [its close](../reviews/2026-12-08-ui-round3-close.md)).
@@ -88,8 +89,8 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   ([ADR-0130](../adr/0130-notify-the-dispatcher-and-project-on-task-acceptance.md), Accepted, schema approved) are built at the hub
   and in the owner's window. The human dispatcher gets a personal notice (Amendment B, `991f50da7`, end-to-end test `7450f6c2b`).
   Scoped members can see their shared boards (`ed1c16497`, `cda50c2c2`) and read project notices in the web and terminal clients
-  (t-4724). The hub checks project access on every page and sends refresh hints only to eligible subscribers. The agent-facing
-  messages need schema approval, and the recipient for accepted leader-assigned tasks needs a decision (t-2128 S7c).
+  (t-4724). The hub checks project access on every page and sends refresh hints only to eligible subscribers.
+  The recipient for acceptance notices on leader-assigned tasks still needs a decision (t-2128 S7c).
   Opt-in task pickup ([ADR-0131](../adr/0131-an-idle-agent-can-ask-for-the-next-task.md), Accepted, schema approved) is built
   at the hub, node and owner's window (`3eef1fa96`, `933356be9`, `ffd6e2441`). The restart tests cover a reply lost after commit
   (`df96be61d`) and a node reattaching a run that the holder kept (`b048367b3`, ADR-0124 Amendment A).
@@ -310,7 +311,8 @@ checkpoint and retention decision.
     on blackview 2026-12-02; the abstract-socket and signal scopes are on); `agora doctor` says so (`sockets-abstract`). Built when a kernel offers one.
   - [x] the Windows socket rule (ADR-0083 Amendment A, accepted and built 2026-12-01): the confinement refuses pipes and sockets an agent
     was not given, and `sandbox.sockets` grants an AF_UNIX socket file
-- [ ] **M2.4 Team mode** (ADR-0049, P7-09): the remaining steps in `phase-7.md`, then a two-person run on the LAN (**human**)
+- [ ] **M2.4 Team mode** (ADR-0049, [P7-09](phase-7.md)): per-user devices and members' shared-board access are built.
+  Postgres (T3) and a two-person run on the LAN (**human**) remain open.
 - [ ] **M2.5 Desktop app** (ADR-0048, P7-06): the remaining steps; signed and notarized builds wait on M4.2. Built for 0.3.61 (ADR-0048
   Amendment F): `agora desktop` / `agora --ui desktop` opens the installed app with the machine's hub filled in (t-4246, 245cb8e54), and
   every release publishes the NSIS, DMG, AppImage and `.deb` with `.sha256` and the release key's `.sig` (t-4247, ee28131d2).
@@ -330,10 +332,10 @@ checkpoint and retention decision.
   - [x] Windows support for the status line reporter (t-823, `2d2df3f63`): Git Bash, else PowerShell, with the person's own line
     chained. A real Claude Code reply on WHITE reported both plan windows through Git Bash
     ([live check](../reviews/2026-12-04-audit-t823-windows-status-line.md), `386bbfa96`).
-- [ ] **M2.9 ACP registry** (ADR-0092): the next steps after the conversion (the reviewed list in a release, "Add an agent" reads it).
-  Done 2026-12-01 (t-591): `scripts/update-acp-registry.sh` and the reviewed update to the registry of 2026-11-30 (40 agents). Done
-  2026-12-03: `scripts/build-agent-list.sh` assembles the reviewed entries (`manifests/agents/list/`) into the list's payload, the
-  same bytes every run. Left: reviewed entries; signing it in the release and how a node gets it (ADR-0142 Amendment B, Proposed).
+- [x] **M2.9 ACP registry** (ADR-0092): the reviewed registry feeds the release-signed first-party list used by "Add an agent".
+  `scripts/update-acp-registry.sh` updates the registry and `scripts/build-agent-list.sh` assembles the reviewed entries
+  (`manifests/agents/list/`) into the same bytes every run. ADR-0142 Amendment B is Accepted and built: the release signs the list
+  (`5593e5692`), and the hub can offer it to nodes (`49f171137`).
 - [x] **M2.10 Preview a local web server** (ADR-0088): node forwarder, hub relay (Amendment A, Accepted 2026-11-27), the Preview
   panel, suggestions; end to end in a real browser by `scripts/e2e-preview.mjs` (2026-12-01). Left in follow-ups: a measurement on a
   real remote node before it is turned on in a release
@@ -399,13 +401,10 @@ checkpoint and retention decision.
   - [x] continuous replication with a drill (design: `docs/design/hub-replication.md`; Amendment B accepted, K7, ce366ce23; built
     in t-947, the audit hash chain first; its last step 19936886e, 2026-12-04): a standby copy follows the hub, and
     `agora hub takeover --from-standby` makes it the hub.
-  - [ ] automatic takeover (3+ machines, t-3558, in progress).
-    - Done:
-      - ADR-0086 Amendment E is Accepted (1b3fde209), with [the plan](../reviews/2026-12-06-automatic-hub-takeover-plan.md);
-      - its pure rules are in agora-core (37e6b550b, 8b6e3cd18, 14abfb4f0);
-      - [its schema supplement](../reviews/2026-12-06-auto-takeover-schema-supplement.md) was accepted 2026-12-07 (t-3558).
-    - Left: the `.proto` step and what follows. Its gate is one real manual takeover and back on the real machines (**human**: the
-      owner's key and the machines' firewalls; [the checklist](../reviews/2026-12-07-live-takeover-checklist.md)).
+  - [ ] automatic takeover (3+ machines, t-3558): ADR-0086 Amendment E steps S1–S6b are on main, through the standby's vote and
+    takeover path (`9cce5b8ac`, `62b6251c7`). Automatic takeover requires the owner's signed grant. On 2026-12-10 the maintainer
+    dropped the real manual takeover as a build gate and kept it as a recommendation before signing the first grant. S6c waits
+    for the drill ([live takeover checklist](../reviews/2026-12-07-live-takeover-checklist.md)).
 - [ ] **M3.10 Agent login and accounts**. [ADR-0134](../adr/0134-agent-accounts-are-configured-on-the-node.md)
   - [x] Show the default Claude Code subscription login per machine to the owner ([ADR-0149](../adr/0149-show-the-default-subscription-account-on-its-machine.md)).
   (Accepted) starts with node-local account management (built 2026-11-30: `agora node account`). Built since: a confined agent's own
