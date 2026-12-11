@@ -661,6 +661,17 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                         env!("CARGO_PKG_VERSION"),
                     )
                 }));
+                // ADR-0019 Amendment D, D2 (t-6297): and the owner's `HubRestartPlain` restarts it into the program it runs, not
+                // within two minutes of this start; the supervisor starts it again at once (`run/hub.restart`, D3).
+                let (plain_dir, started) = (run_dir.clone(), std::time::Instant::now());
+                state.hub.restart_plain_with(Arc::new(move || {
+                    crate::hubrestart::plain(
+                        &plain_dir,
+                        env!("CARGO_PKG_VERSION"),
+                        std::process::id(),
+                        started.elapsed(),
+                    )
+                }));
                 let _ = crate::hubrestart::write_started(
                     &run_dir,
                     env!("CARGO_PKG_VERSION"),

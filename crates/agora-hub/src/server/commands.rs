@@ -281,8 +281,13 @@ where
         return Ok(());
     }
     // ADR-0019 Amendment C, C3 step 3 (t-5509): the owner restarts the hub into its machine's new release. Answered (and audited)
-    // before the hub is asked to restart, so the window has the answer before the connection ends.
+    // before the hub is asked to restart, so the window has the answer before the connection ends. Amendment D, D2 (t-6297): into the
+    // program it runs, audited under its own name.
     if let Some(resp) = hub_restart(hub, who, &req).await {
+        let action = match &req.command {
+            Some(command_request::Command::HubRestartPlain(_)) => "HubRestartPlain",
+            _ => "HubRestart",
+        };
         let restarts = matches!(resp.result, Some(command_response::Result::Ok(_)));
         let outcome = match &resp.result {
             Some(command_response::Result::Err(e)) => e.code.clone(),
@@ -292,7 +297,7 @@ where
             &who.session,
             now_ms(),
             &who.user,
-            "HubRestart",
+            action,
             &outcome,
             &crate::audit::Target::default(),
         );

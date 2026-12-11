@@ -390,6 +390,9 @@ pub struct Hub {
     /// ADR-0019 Amendment C, C3 step 3 (t-5509): how the hub checks and readies its restart into its machine's new release
     /// (`HubRestart`), set by the hub's command only under a supervisor that restarts into it.
     hub_restarter: std::sync::OnceLock<crate::releases::Restarter>,
+    /// ADR-0019 Amendment D, D2 (t-6297): how the hub readies a restart into the program it runs (`HubRestartPlain`), set by the hub's
+    /// command under the same supervisor.
+    hub_plain_restarter: std::sync::OnceLock<crate::releases::Restarter>,
     /// One `HubRestart` at a time; cleared when its check refuses, kept once the hub restarts.
     hub_restarting: Arc<std::sync::atomic::AtomicBool>,
     /// Woken once the owner's `HubRestart` was answered: the hub's command then stops as on a stop request and ends with the update code.
@@ -681,6 +684,7 @@ impl Hub {
             release_keeper: std::sync::OnceLock::new(),
             release_keeping: Arc::default(),
             hub_restarter: std::sync::OnceLock::new(),
+            hub_plain_restarter: std::sync::OnceLock::new(),
             hub_restarting: Arc::default(),
             restart_wanted: tokio::sync::Notify::new(),
             local_node: std::sync::OnceLock::new(),
@@ -996,7 +1000,19 @@ impl Hub {
         self.hub_restarter.get().cloned()
     }
 
-    /// Whether a `HubRestart` runs now (one at a time).
+    /// ADR-0019 Amendment D, D2 (t-6297): restarts into the program it runs with `restart` (said once at the hub's start by its
+    /// command, under the same supervisor as [`Self::restart_with`]). A hub never told offers no `hub.restart.plain.v1` and answers
+    /// `HubRestartPlain` with `protocol.capability_missing`.
+    pub fn restart_plain_with(&self, restart: crate::releases::Restarter) {
+        let _ = self.hub_plain_restarter.set(restart);
+    }
+
+    /// How the hub restarts into the program it runs, when its command said so.
+    pub fn plain_restarter(&self) -> Option<crate::releases::Restarter> {
+        self.hub_plain_restarter.get().cloned()
+    }
+
+    /// Whether a `HubRestart` or `HubRestartPlain` runs now (one at a time).
     pub fn hub_restarting(&self) -> &Arc<std::sync::atomic::AtomicBool> {
         &self.hub_restarting
     }

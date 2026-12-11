@@ -538,6 +538,13 @@ A window without these keeps today's behaviour; a hub or node without them never
 4. the hub (D2) and its relay of `NodeRestart`; 5. the window (D5), screenshots in both themes; 6. an end-to-end check with
 `agora-fake-agent`: a restart from the window keeps a held agent running and the machine comes back.
 
+**Built (D2, t-6297, agent-227).** The hub takes `HubRestartPlain` beside `HubRestart` in one handler (`hub_restart`): the unscoped
+owner only, never a request naming a node, one at a time with `HubRestart` (one busy flag), audited as `HubRestartPlain`. Its own
+restarter is set by `agora hub run` under the same supervisor condition as C3's (`hubrestart::supervised_program`), and the Welcome
+offers `hub.restart.plain.v1` from it alone; it refuses within two minutes of the hub's start (`node.restart_too_soon`, the seconds
+left rounded up), else writes `run/hub.restart` with the hub's pid (D3 reads it) and answers its own version; the hub then ends with
+the update code as after `HubRestart`.
+
 **Built (D3, t-6297, agent-227).** `agora supervise` reads `run/node.restart` (node) or `run/hub.restart` (hub) only after an exit with
 the update code that handed nothing over (an update's hand-off goes first, and Q4's `node.back` next), and starts the same program at
 once, uncounted (`supervise-asked-restart` in its log); the same end without the marker is taken as before. One reader serves every

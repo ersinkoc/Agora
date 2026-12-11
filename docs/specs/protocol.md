@@ -2896,7 +2896,7 @@ Schema `release.proto`, additive; nothing offers the capabilities yet, so a wind
 
 ### Restart without an update (ADR-0019 Amendment D, t-6172)
 
-Schema step built, and `NodeRestart`'s node step with the hub's relay (t-6297); `HubRestartPlain` is refused until its hub step.
+Schema step built, `NodeRestart`'s node step with the hub's relay, `HubRestartPlain`'s hub step and the supervisor's marker (t-6297).
 - `NodeRestart` (CommandRequest 220: `expires_at_ms`, `nonce`, `signer_device_id`, `signature`), client → hub → node, answered `empty`:
   the owner's decision to restart a machine's Agora into the program it runs. A trusted device signs `agora-node-restart-v1`:
   `F(node_id) F(expires_at_ms) F(nonce)` (`agora_protocol::node_restart::signed_message`, vectors in
@@ -2914,8 +2914,10 @@ Schema step built, and `NodeRestart`'s node step with the hub's relay (t-6297); 
 - `HubRestartPlain` (CommandRequest 221, empty) answers `HubRestartResult` (CommandOk 101, the version it restarts into): the hub
   restarts into the program it runs under `agora supervise hub`, without `HubRestart`'s guard. The hub's own command, never forwarded,
   from the unscoped owner only (`auth.forbidden`, `action` `hub.restart_plain`, otherwise), audited, one at a time with `HubRestart`
-  (`update.busy`), not within 2 minutes of the hub's start (`node.restart_too_soon`). Capability `hub.restart.plain.v1`; until its hub
-  step the owner gets `protocol.capability_missing`.
+  (`update.busy`), not within 2 minutes of the hub's start (`node.restart_too_soon`, `retry_after_s`). Capability `hub.restart.plain.v1`,
+  in that owner's `Welcome` only from a hub under `agora supervise hub` of a release that restarts it (the same condition as
+  `hub.restart.v1`); any other hub answers `protocol.capability_missing`. Answered, the hub writes `run/hub.restart` (its pid) and
+  stops cleanly with the update code 75; the version in the answer is its own.
 - `agora supervise` reads a restart marker (`run/node.restart`, `run/hub.restart`, holding the pid that wrote it) only after an exit
   with the update code 75 from that pid, and starts the same program again at once, not counted as a crash.
 - Code: `node.restart_too_soon` (`retry_after_s`). Fixtures: `schema/fixtures/restart-rename/` and the new messages in

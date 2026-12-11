@@ -227,13 +227,65 @@ pub(crate) fn ready(
     Ok(h.version)
 }
 
+/// ADR-0019 Amendment D, D2 (t-6297): what `agora hub run` gives the hub as its plain restarter (`HubRestartPlain`): refused within
+/// [`agora_node::updates::RESTART_AFTER_START_MS`] of this hub's start (`node.restart_too_soon`, with the seconds left, rounded up), as a
+/// node refuses its own; otherwise the restart marker for this hub's `pid` in `run_dir` (D3: its supervisor starts the same program at
+/// once), and the version it runs, which is what it comes back on.
+pub(crate) fn plain(
+    run_dir: &Path,
+    running: &str,
+    pid: u32,
+    up: std::time::Duration,
+) -> Result<String, Error> {
+    let after = std::time::Duration::from_millis(agora_node::updates::RESTART_AFTER_START_MS);
+    if let Some(left) = after.checked_sub(up).filter(|left| !left.is_zero()) {
+        let secs = left.as_millis().div_ceil(1000).max(1);
+        return Err(Error::new(ErrorCode::NodeRestartTooSoon)
+            .with("retry_after_s", i64::try_from(secs).unwrap_or(i64::MAX)));
+    }
+    agora_node::updates::mark_hub_restart(run_dir, pid)
+        .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "hub-restart"))?;
+    Ok(running.to_string())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use std::process::Command;
 
+    use agora_protocol::ParamValue;
+
     const TARGET: &str = "x86_64-unknown-linux-gnu";
+
+    /// D2: refused for the first two minutes with the seconds left; then the marker names this hub and the answer is its own version.
+    #[test]
+    fn a_plain_restart_waits_two_minutes_then_marks_this_hub() {
+        use std::time::Duration;
+        let run = std::env::temp_dir().join(format!("agora-hr-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&run).unwrap();
+        let retry = |up: Duration| {
+            let e = plain(&run, "0.3.69", 77, up).unwrap_err();
+            assert_eq!(e.code, ErrorCode::NodeRestartTooSoon);
+            e.params.get("retry_after_s").cloned()
+        };
+        assert_eq!(retry(Duration::ZERO), Some(ParamValue::Int(120)));
+        assert_eq!(
+            retry(Duration::from_millis(60_500)),
+            Some(ParamValue::Int(60))
+        );
+        assert_eq!(
+            retry(Duration::from_millis(119_001)),
+            Some(ParamValue::Int(1))
+        );
+        assert!(!run.join(agora_node::updates::HUB_RESTART_FILE).exists());
+        assert_eq!(
+            plain(&run, "0.3.69", 77, Duration::from_secs(120)).unwrap(),
+            "0.3.69"
+        );
+        assert!(agora_node::updates::take_hub_restart(&run, 77));
+        let _ = std::fs::remove_dir_all(&run);
+    }
 
     fn keygen(dir: &Path, name: &str) -> PathBuf {
         let key = dir.join(name);

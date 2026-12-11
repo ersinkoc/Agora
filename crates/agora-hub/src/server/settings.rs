@@ -241,7 +241,7 @@ pub(crate) fn release_command(
         // ADR-0019 Amendment C (t-5509): keeping a known release (C1) and the hub's restart (C3) are its unscoped owner's; a hub
         // without the keeper or the restarter (a test's; for the restart, one not under `agora supervise hub` of this release) names the
         // capability it does not offer.
-        // ADR-0019 Amendment D (t-6172 schema step): the plain restart likewise, until its hub step.
+        // ADR-0019 Amendment D, D2 (t-6297): the plain restart likewise, from a hub without its restarter.
         Some(
             command_request::Command::ReleaseKeep(_)
             | command_request::Command::HubRestart(_)
@@ -399,14 +399,17 @@ pub(crate) fn release_keep(
 /// supervise hub`); `None` for anything else, which [`release_command`] answers (a request naming a node, anyone else, a hub without the
 /// restarter). The check (the program on its machine is a kept, verified release newer than the hub) runs off this loop; one restart at
 /// a time (`update.busy`). Its answer says whether the hub restarts: the caller sends it, then asks the hub to restart
-/// ([`Hub::request_restart`]).
+/// ([`Hub::request_restart`]). Amendment D, D2 (t-6297): `HubRestartPlain` the same way with the hub's plain restarter (its own
+/// checks: not within 2 minutes of the hub's start), one at a time with `HubRestart`.
 pub(crate) async fn hub_restart(
     hub: &Hub,
     who: &crate::users::Access,
     req: &v1::CommandRequest,
 ) -> Option<v1::CommandResponse> {
-    let Some(command_request::Command::HubRestart(_)) = &req.command else {
-        return None;
+    let plain = match &req.command {
+        Some(command_request::Command::HubRestart(_)) => false,
+        Some(command_request::Command::HubRestartPlain(_)) => true,
+        _ => return None,
     };
     if !req.target_node.is_empty()
         || who.role != crate::users::Role::Owner
@@ -414,7 +417,11 @@ pub(crate) async fn hub_restart(
     {
         return None;
     }
-    let restarter = hub.restarter()?;
+    let restarter = if plain {
+        hub.plain_restarter()?
+    } else {
+        hub.restarter()?
+    };
     let busy = Arc::clone(hub.hub_restarting());
     let result = if busy
         .compare_exchange(

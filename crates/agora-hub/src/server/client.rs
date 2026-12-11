@@ -133,16 +133,24 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
 
 /// ADR-0019 Amendment C, C3 step 3 (t-5509): `hub.restart.v1` in the unscoped owner's `Welcome`, only from a hub that was told how to
 /// restart (`restarts`: under `agora supervise hub` of a release that restarts into an update). Every other window, and every window of
-/// a hub started another way, is not offered it, and the hub refuses its `HubRestart`.
+/// a hub started another way, is not offered it, and the hub refuses its `HubRestart`. Amendment D, D2 (t-6297): `hub.restart.plain.v1`
+/// the same way, from a hub told how to restart into the program it runs (`plain`).
 pub(crate) fn offer_hub_restart(
     welcome: &mut v1::Welcome,
     access: &crate::users::Access,
     restarts: bool,
+    plain: bool,
 ) {
-    if restarts && access.role == crate::users::Role::Owner && access.projects.is_none() {
-        welcome
-            .capabilities
-            .push(agora_protocol::handshake::HUB_RESTART_V1.to_owned());
+    if access.role != crate::users::Role::Owner || access.projects.is_some() {
+        return;
+    }
+    for (offered, word) in [
+        (restarts, agora_protocol::handshake::HUB_RESTART_V1),
+        (plain, agora_protocol::handshake::HUB_RESTART_PLAIN_V1),
+    ] {
+        if offered {
+            welcome.capabilities.push(word.to_owned());
+        }
     }
 }
 
@@ -1561,7 +1569,12 @@ where
         hub_epoch: hub.hub_epoch(),
         ..client_welcome(&current, now_ms())
     };
-    offer_hub_restart(&mut welcome, &current, hub.restarter().is_some());
+    offer_hub_restart(
+        &mut welcome,
+        &current,
+        hub.restarter().is_some(),
+        hub.plain_restarter().is_some(),
+    );
     conn.send(&frame(
         STREAM_CONTROL,
         kinds::WELCOME,

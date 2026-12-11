@@ -4320,7 +4320,7 @@ mod release_list_tests {
         assert!(hub_restart(&hub, &owner, &req("")).await.is_none());
         let offered = |access: &Access, restarts: bool| {
             let mut w = super::client::client_welcome(access, 0);
-            super::client::offer_hub_restart(&mut w, access, restarts);
+            super::client::offer_hub_restart(&mut w, access, restarts, false);
             w.capabilities
                 .iter()
                 .any(|c| c == agora_protocol::handshake::HUB_RESTART_V1)
@@ -4372,6 +4372,117 @@ mod release_list_tests {
             Err("update.busy".to_string())
         );
         assert_eq!(asked.load(Ordering::SeqCst), 2);
+    }
+
+    /// ADR-0019 Amendment D, D2 (t-6297): `HubRestartPlain` is taken from the unscoped owner of a hub told how, with its own restarter
+    /// (never `HubRestart`'s), one at a time with `HubRestart` (a ready one of either makes the other busy); its refusal (too soon) lets
+    /// the next try. Only that owner's window is offered `hub.restart.plain.v1`, and only by such a hub; a hub not told answers it in
+    /// `release_command` as a missing capability.
+    #[tokio::test]
+    async fn the_unscoped_owner_restarts_a_hub_into_its_own_program_one_at_a_time() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        let who = |role, projects: Option<std::collections::BTreeSet<String>>| Access {
+            role,
+            user: "u".into(),
+            projects,
+            session: String::new(),
+        };
+        let req = |node: &str, plain: bool| v1::CommandRequest {
+            request_id: "r".into(),
+            target_node: node.into(),
+            command: Some(if plain {
+                command_request::Command::HubRestartPlain(v1::HubRestartPlain {})
+            } else {
+                command_request::Command::HubRestart(v1::HubRestart {})
+            }),
+            ..Default::default()
+        };
+        let owner = who(Role::Owner, None);
+        assert!(hub_restart(&hub, &owner, &req("", true)).await.is_none());
+        match release_command(&hub, &owner, &req("", true))
+            .unwrap()
+            .result
+        {
+            Some(command_response::Result::Err(e)) => {
+                assert_eq!(e.code, "protocol.capability_missing");
+                assert!(
+                    format!("{e:?}").contains(agora_protocol::handshake::HUB_RESTART_PLAIN_V1),
+                    "{e:?}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        let offered = |access: &Access, restarts: bool, plain: bool| {
+            let mut w = super::client::client_welcome(access, 0);
+            super::client::offer_hub_restart(&mut w, access, restarts, plain);
+            let has = |word: &str| w.capabilities.iter().any(|c| c == word);
+            (
+                has(agora_protocol::handshake::HUB_RESTART_V1),
+                has(agora_protocol::handshake::HUB_RESTART_PLAIN_V1),
+            )
+        };
+        assert_eq!(offered(&owner, false, true), (false, true));
+        assert_eq!(offered(&owner, true, false), (true, false));
+        assert_eq!(offered(&owner, true, true), (true, true));
+        let scoped = who(Role::Owner, Some(["n/p".to_string()].into()));
+        for w in [&scoped, &who(Role::Member, None), &who(Role::Viewer, None)] {
+            assert_eq!(offered(w, true, true), (false, false));
+        }
+        let soon = Arc::new(AtomicBool::new(true));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let (s, a) = (Arc::clone(&soon), Arc::clone(&asked));
+        hub.restart_plain_with(Arc::new(move || {
+            a.fetch_add(1, Ordering::SeqCst);
+            if s.load(Ordering::SeqCst) {
+                Err(Error::new(ErrorCode::NodeRestartTooSoon).with("retry_after_s", 90_i64))
+            } else {
+                Ok("0.3.69".to_string())
+            }
+        }));
+        let updates = Arc::new(AtomicUsize::new(0));
+        let u = Arc::clone(&updates);
+        hub.restart_with(Arc::new(move || {
+            u.fetch_add(1, Ordering::SeqCst);
+            Ok("0.3.99".to_string())
+        }));
+        for w in [&scoped, &who(Role::Member, None), &who(Role::Viewer, None)] {
+            assert!(hub_restart(&hub, w, &req("", true)).await.is_none());
+        }
+        assert!(hub_restart(&hub, &owner, &req("n", true)).await.is_none());
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        let answer = |resp: v1::CommandResponse| match resp.result {
+            Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::HubRestart(r)),
+            })) => Ok(r.version),
+            Some(command_response::Result::Err(e)) => Err(e.code),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            answer(hub_restart(&hub, &owner, &req("", true)).await.unwrap()),
+            Err("node.restart_too_soon".to_string())
+        );
+        soon.store(false, Ordering::SeqCst);
+        assert_eq!(
+            answer(hub_restart(&hub, &owner, &req("", true)).await.unwrap()),
+            Ok("0.3.69".to_string())
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            updates.load(Ordering::SeqCst),
+            0,
+            "never the update's restarter"
+        );
+        // Ready: neither restart runs its check again.
+        for plain in [true, false] {
+            assert_eq!(
+                answer(hub_restart(&hub, &owner, &req("", plain)).await.unwrap()),
+                Err("update.busy".to_string())
+            );
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        assert_eq!(updates.load(Ordering::SeqCst), 0);
     }
 
     /// ADR-0019 Amendment C, C3 step 2 (t-5509): an update newer than the hub goes ahead of it only to the node of its own home (by its
