@@ -5251,7 +5251,6 @@ flow-setup-from-paste = Paste
 flow-setup-text = The flow as text
 flow-setup-edit-text = Edit as text
 flow-setup-show-steps = Show the steps
-flow-setup-change = Change
 flow-setup-checks-where = { $count ->
     [one] Step { $steps } runs on the machine of the agent that holds the task.
    *[other] Steps { $steps } run on the machine of the agent that holds the task.
@@ -5293,6 +5292,58 @@ flow-refused-branch = a check must lead to its “If the check passed”, and on
 flow-refused-unreachable = no step leads to it
 flow-setup-text-refused = The text is not a flow yet
 flow-setup-wider = To set a flow up or change it, use a wider window.
+
+## t-6175: Set up a flow's steps, editable (docs/ux/flows.md "Editing a flow").
+flow-edit-comments = Changing the steps here writes the text again, without its comments (#).
+flow-edit-anyway = Change anyway
+flow-edit-refused = Not changed: { $reason }
+flow-edit-up = Move up
+flow-edit-down = Move down
+flow-edit-add = Add a step after
+flow-edit-remove = Remove
+flow-edit-kind-give = Give it to an agent
+flow-edit-kind-wait = Wait
+flow-edit-kind-check = Run a check
+flow-edit-kind-move = Move it on the board
+flow-edit-kind-message = Send a message
+flow-edit-kind-ask = Wait for its Review
+flow-edit-kind-take = Take the next task
+flow-edit-column = Column
+flow-edit-label = Only tasks labelled
+flow-edit-slot = To
+flow-edit-wait-for = Until
+flow-edit-wait-reported = It is reported
+flow-edit-wait-given-back = It is given back
+flow-edit-wait-review-decided = Its Review is decided
+flow-edit-seconds = After (seconds)
+flow-edit-command = Command
+flow-edit-dir = Folder
+flow-edit-timeout = Time limit (seconds)
+flow-edit-more-in-text = Its settings and the number it reads change in Edit as text.
+flow-edit-to = To
+flow-edit-to-leader = The leader
+flow-edit-to-person = You
+flow-edit-text = Text
+flow-edit-new-message = The flow reached this step.
+flow-edit-ask-for = Asks for
+flow-edit-ask-review = Its Review
+flow-edit-ask-go-on = Go on?
+flow-edit-way-next = Then
+flow-edit-way-check = Then, by its result
+flow-edit-way-if-true = If it passed
+flow-edit-way-if-false = If it failed
+flow-edit-way-given-back = If it is given back
+flow-edit-way-timeout = If the time runs out
+flow-edit-way-returned = If it is returned
+flow-edit-way-exhausted = When the times are used up
+flow-edit-way-none = Nothing else
+flow-edit-max = At most
+flow-edit-times = { $count ->
+    [one] once
+   *[other] { $count } times
+}
+flow-edit-note = Note
+flow-edit-tail = Add the check’s output
 
 # Changes file summaries and line counts (t-5960).
 changes-show-files = Show files

@@ -1,0 +1,399 @@
+// t-6175 (ADR-0169 phase (b), docs/ux/flows.md "Editing a flow"): Set up a flow's steps, editable. The same numbered sentences as the
+// read-only list, with the edges drawn in two gutters (flowGutter.ts): choosing a step opens its details under its row, every way of it a
+// "Goes to" choice, a loop's cap, note and way out beside it. Each change goes through flowEdit.ts, so it is written back as the TOML the
+// owner signs and read again as the node reads it; one the reading refuses snaps back with the reading's own words. Alt+↑/↓ moves the
+// chosen step, so nothing needs a pointer. A text with comments (#) asks first: a change rewrites it in the one canonical form.
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Button } from '../components/kit';
+import { Icon } from '../components/Icon';
+import { t } from '../i18n';
+import { Menu } from '../layout/Menu';
+import { commandLine, isBackEdge, loopMax, slotWord, stepSentence, type Flow, type FlowBinding, type FlowEdge, type FlowStep, type FlowStepKind } from './flow';
+import { connect, edgeAt, edgeKeysOf, insert, moveStep, remove, setEdge, setStep, type EdgeKey, type EdgePath, type Edited, type NewStep } from './flowEdit';
+import { arcPath, arcsOf, arrowPath, LANES } from './flowGutter';
+import { MAX_LOOP, type FlowError } from './flowRead';
+import { STEP_ICON } from './FlowSteps';
+import { refusalLine } from './SetupFlow';
+import './flows.css';
+
+/** Pixels between two lanes of a gutter. */
+const LANE = 7;
+/** A gutter's width: as many lanes as its arcs use and one more, or none (the steps keep the room, which a phone needs). */
+const gutterOf = (lanes: number) => (lanes === 0 ? 0 : LANE * (Math.min(lanes, LANES) + 1));
+
+const FIELD_CLASS = 'min-h-9 min-w-0 rounded-s border border-line bg-surface-1 px-2 text-sm pointer-coarse:min-h-11';
+
+/** Whether a flow's text holds a TOML comment (a `#` outside every string), which a change in the editor does not keep. */
+export function hasComment(text: string): boolean {
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i]!;
+    if (c === '#') return true;
+    if (c === '"' || c === "'") {
+      const triple = text.startsWith(c.repeat(3), i);
+      const end = triple ? c.repeat(3) : c;
+      i += end.length;
+      while (i < text.length && !text.startsWith(end, i)) {
+        if (c === '"' && text[i] === '\\') i++;
+        else if (!triple && text[i] === '\n') break;
+        i++;
+      }
+      i += end.length;
+      continue;
+    }
+    i++;
+  }
+  return false;
+}
+
+/** A command typed as one line, back to its words: split at spaces, a word in double quotes may hold spaces and `\"`. */
+export function commandWords(line: string): string[] {
+  const words: string[] = [];
+  const re = /"((?:[^"\\]|\\.)*)"|(\S+)/g;
+  for (let m = re.exec(line); m; m = re.exec(line)) words.push(m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1') : m[2]!);
+  return words;
+}
+
+/** A whole number typed in a field: `undefined` when left empty, `null` when it is not one (refused as `invalid` for its key). */
+export function wholeNumber(v: string): number | undefined | null {
+  const s = v.trim();
+  return s === '' ? undefined : /^[0-9]+$/.test(s) ? Number(s) : null;
+}
+
+/** What a new step of each kind starts as (`insert` gives its id and ways); the person changes it in its details. */
+function newStep(kind: Exclude<FlowStepKind, 'branch'>, flow: Flow): NewStep {
+  switch (kind) {
+    case 'take': return { kind, column: 'todo' };
+    case 'give': return { kind, slot: flow.slots[0] ?? '' };
+    case 'wait': return { kind, on: 'reported' };
+    case 'check': return { kind, argv: ['true'], dir: '.', timeoutS: 600, env: [] };
+    case 'move': return { kind, column: 'doing' };
+    case 'message': return { kind, to: { leader: true }, text: t('flow-edit-new-message') };
+    case 'ask': return { kind, on: 'review' };
+  }
+}
+
+const ADDABLE: Exclude<FlowStepKind, 'branch'>[] = ['give', 'wait', 'check', 'move', 'message', 'ask', 'take'];
+
+/** A way's name in the details: "Then", "If it passed", … */
+function wayLabel(step: FlowStep, path: EdgePath): string {
+  if (path.endsWith('.exhausted')) return t('flow-edit-way-exhausted');
+  const key = path as EdgeKey;
+  if (key === 'next') return t(step.kind === 'check' ? 'flow-edit-way-check' : 'flow-edit-way-next');
+  return t(`flow-edit-way-${key.replace('_', '-')}`);
+}
+
+export function FlowEditor({ flow, text, bindings, disabled, onChange }: {
+  flow: Flow;
+  /** The text `flow` was read from: a change replaces it. */
+  text: string;
+  bindings?: readonly FlowBinding[];
+  disabled?: boolean;
+  /** A change the reading takes: the new text. */
+  onChange: (text: string) => void;
+}) {
+  const [chosen, setChosen] = useState<number>();
+  const [refused, setRefused] = useState<FlowError>();
+  const [agreed, setAgreed] = useState(false);
+  const commented = useMemo(() => hasComment(text), [text]);
+  const locked = disabled || (commented && !agreed);
+  const apply = (e: Edited, choose?: number) => {
+    if (!e.ok) { setRefused(e.error); return; }
+    setRefused(undefined);
+    if (choose !== undefined) setChosen(choose);
+    onChange(e.text);
+  };
+  const move = (from: number, to: number) => {
+    if (locked || to < 0 || to >= flow.steps.length) return;
+    apply(moveStep(flow, from, to), to);
+  };
+  const rowKey = (e: KeyboardEvent, i: number) => {
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault();
+    move(i, e.key === 'ArrowUp' ? i - 1 : i + 1);
+  };
+
+  // The rows' middles, for the gutters.
+  const list = useRef<HTMLOListElement>(null);
+  const heads = useRef(new Map<number, HTMLElement>());
+  const [ys, setYs] = useState<number[]>([]);
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const measure = () => {
+      const top = el.getBoundingClientRect().top;
+      setYs(flow.steps.map((_, i) => {
+        const r = heads.current.get(i)?.getBoundingClientRect();
+        return r ? Math.round(r.top - top + Math.min(r.height, 28) / 2) : 0;
+      }));
+      setHeight(el.getBoundingClientRect().height);
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(el);
+    return () => observer?.disconnect();
+  }, [flow, chosen]);
+  const arcs = useMemo(() => arcsOf(flow), [flow]);
+  // The gutters are physical sides: a loop is drawn on the left in a right-to-left page too.
+  const lanes = (side: 'left' | 'right') => arcs.reduce((m, a) => (a.side === side ? Math.max(m, a.lane + 1) : m), 0);
+  const gl = gutterOf(lanes('left')), gr = gutterOf(lanes('right'));
+  const width = list.current?.getBoundingClientRect().width ?? 0;
+
+  return (
+    <div className="flow-edit" data-flow-editor="" style={{ paddingLeft: gl, paddingRight: gr }}>
+      {commented && !agreed && (
+        <p className="flow-replace m-0 mb-2" data-flow-edit-comments="">
+          <Icon name="warn" className="size-4 flex-none text-needs-you" />
+          <span className="flex-1">{t('flow-edit-comments')}</span>
+          <Button size="sm" disabled={disabled} data-flow-edit-anyway="" onClick={() => setAgreed(true)}>{t('flow-edit-anyway')}</Button>
+        </p>
+      )}
+      <div className="relative">
+        <svg aria-hidden className="flow-edit__gutters" width={width + gl + gr} height={height} style={{ left: -gl }}>
+          {arcs.map((a) => {
+            const y1 = ys[a.from], y2 = ys[a.to];
+            if (y1 === undefined || y2 === undefined) return null;
+            const left = a.side === 'left';
+            const x0 = left ? gl : gl + width;
+            const x = left ? gl - LANE * (a.lane + 1) : gl + width + LANE * (a.lane + 1);
+            const active = chosen === a.from || chosen === a.to;
+            return (
+              <g key={`${a.from}-${a.path}`} className={`flow-edit__arc${a.way ? ` flow-edit__arc--${a.way}` : ''}${a.path.includes('.') ? ' flow-edit__arc--out' : ''}${active ? ' is-active' : ''}`}
+                data-flow-arc={`${a.from}:${a.path}:${a.to}`}>
+                <path d={arcPath(x0, x, y1, y2)} />
+                <path className="flow-edit__head-mark" d={arrowPath(x0, y1 === y2 ? y2 + 5 : y2, left)} />
+                {a.cap !== undefined && <text x={x} y={(y1 + y2) / 2} textAnchor="middle" dominantBaseline="middle" className="flow-edit__cap">{`×${a.cap}`}</text>}
+              </g>
+            );
+          })}
+        </svg>
+        <ol ref={list} className="flow-steps flow-edit__list" data-flow-steps="">
+          {flow.steps.map((step, i) => {
+            const s = stepSentence(flow, i, bindings);
+            const open = chosen === i;
+            return (
+              <li key={step.id} className={`flow-step flow-edit__row${open ? ' is-chosen' : ''}`} data-flow-step={step.id}>
+                <button type="button" className="flow-edit__head" aria-expanded={open} data-flow-edit-step={i}
+                  ref={(el) => { if (el) heads.current.set(i, el); else heads.current.delete(i); }}
+                  onClick={() => setChosen(open ? undefined : i)} onKeyDown={(e) => rowKey(e, i)}>
+                  <span className="flow-step__n">{i + 1}</span>
+                  <span className={`flow-step__kind flow-step__kind--${step.kind}`}><Icon name={STEP_ICON[step.kind]} className="size-3.5" /></span>
+                  <span className="flow-step__text" dir="auto">
+                    {s.text}{s.code !== undefined && <> <code className="flow-step__code">{s.code}</code></>}
+                    {s.sub && <span className="flow-step__sub">{s.sub}</span>}
+                    {s.arms && (
+                      <span className="flow-step__arms">
+                        <span className="flow-step__arm"><b className="flow-step__arm-word flow-step__arm-word--passed">{t('flow-arm-passed')}</b><span>{s.arms.passed}</span></span>
+                        <span className="flow-step__arm"><b className="flow-step__arm-word flow-step__arm-word--failed">{t('flow-arm-failed')}</b><span>{s.arms.failed}{s.arms.loop && <span className="text-muted"> · {s.arms.loop}</span>}</span></span>
+                      </span>
+                    )}
+                    {s.then && i !== flow.steps.length - 1 && <span className="flow-step__sub">{s.then}</span>}
+                  </span>
+                  <Icon name="chevronDown" className={`size-3.5 flex-none text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
+                </button>
+                {open && <StepDetails flow={flow} index={i} bindings={bindings} locked={locked} apply={apply} move={move} refused={refused} />}
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+      {refused && chosen === undefined && <Refused error={refused} />}
+    </div>
+  );
+}
+
+/** Why the last change was not made, where the person made it: in the open step's details, else under the list. */
+function Refused({ error }: { error: FlowError }) {
+  return <p role="alert" className="flow-replace flow-edit__refused m-0" data-flow-edit-refused={error.code}>
+    <Icon name="warn" className="size-4 flex-none text-danger" />{t('flow-edit-refused', { reason: refusalLine(error) })}
+  </p>;
+}
+
+function StepDetails({ flow, index, bindings, locked, apply, move, refused }: {
+  flow: Flow; index: number; bindings?: readonly FlowBinding[]; locked: boolean;
+  apply: (e: Edited, choose?: number) => void; move: (from: number, to: number) => void; refused?: FlowError;
+}) {
+  const step = flow.steps[index]!;
+  const set = (patch: Record<string, unknown>) => apply(setStep(flow, index, patch as Partial<FlowStep>));
+  const ways: EdgePath[] = [];
+  for (const key of edgeKeysOf(step)) {
+    ways.push(key);
+    const e = edgeAt(step, key);
+    if (e && isBackEdge(flow, index, e)) ways.push(`${key}.exhausted`);
+  }
+  const addItems = ADDABLE.map((kind) => ({
+    label: t(`flow-edit-kind-${kind}`), icon: STEP_ICON[kind],
+    run: () => apply(insert(flow, index, step.kind === 'branch' ? 'if_true' : 'next', newStep(kind, flow)), index + 1),
+  }));
+  return (
+    <div className="flow-edit__details" data-flow-edit-details={step.id}>
+      <div className="flow-edit__fields empty:hidden"><StepFields flow={flow} step={step} bindings={bindings} locked={locked} set={set}
+        refuse={(key) => apply({ ok: false, error: { code: 'invalid', at: step.id, key } })} /></div>
+      {ways.map((path) => <Way key={path} flow={flow} index={index} path={path} locked={locked} apply={apply} />)}
+      {refused && <Refused error={refused} />}
+      <div className="flow-edit__actions">
+        <Button size="sm" variant="ghost" disabled={locked || index === 0} data-flow-edit-up="" onClick={() => move(index, index - 1)}>
+          <Icon name="arrowUp" className="size-3.5" />{t('flow-edit-up')}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={locked || index === flow.steps.length - 1} data-flow-edit-down="" onClick={() => move(index, index + 1)}>
+          <Icon name="arrowUp" className="size-3.5 rotate-180" />{t('flow-edit-down')}
+        </Button>
+        <Menu label={t('flow-edit-add')} items={addItems} disabled={locked} align="start" className="kit-btn kit-btn--ghost kit-btn--sm">
+          <Icon name="plus" className="size-3.5" />{t('flow-edit-add')}
+        </Menu>
+        <Button size="sm" variant="ghost" className="ms-auto" disabled={locked || flow.steps.length === 1} data-flow-edit-remove="" onClick={() => apply(remove(flow, index), Math.max(0, index - 1))}>
+          <Icon name="trash" className="size-3.5" />{t('flow-edit-remove')}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, wide, children }: { label: string; wide?: boolean; children: (id: string) => ReactNode }) {
+  const id = useId();
+  return <div className={`flow-edit__field${wide ? ' flow-edit__field--wide' : ''}`}><label htmlFor={id} className="text-xs text-muted">{label}</label>{children(id)}</div>;
+}
+
+/** A text the reading checks: sent when the person leaves the field or presses Enter, put back when refused. */
+function TextField({ label, value, locked, mono, wide, onCommit, data }: {
+  label: string; value: string; locked: boolean; mono?: boolean; wide?: boolean; onCommit: (v: string) => void; data: string;
+}) {
+  const [draft, setDraft] = useState<string>();
+  const commit = () => { if (draft !== undefined && draft !== value) onCommit(draft); setDraft(undefined); };
+  return <Field label={label} wide={wide}>{(id) => (
+    <input id={id} dir="auto" value={draft ?? value} disabled={locked} data-flow-edit-field={data}
+      className={`${FIELD_CLASS}${mono ? ' font-mono' : ''}`} onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); commit(); } else if (e.key === 'Escape' && draft !== undefined) { e.stopPropagation(); setDraft(undefined); } }} />
+  )}</Field>;
+}
+
+function Choice<V extends string>({ label, value, options, locked, onChange, data }: {
+  label: string; value: V; options: readonly (readonly [V, string])[]; locked: boolean; onChange: (v: V) => void; data: string;
+}) {
+  return <Field label={label}>{(id) => (
+    <select id={id} value={value} disabled={locked} data-flow-edit-field={data} className={FIELD_CLASS} onChange={(e) => onChange(e.target.value as V)}>
+      {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+    </select>
+  )}</Field>;
+}
+
+const column = (c: string) => t(`board-col-${c}`);
+
+function StepFields({ flow, step, bindings, locked, set, refuse }: {
+  flow: Flow; step: FlowStep; bindings?: readonly FlowBinding[]; locked: boolean; set: (patch: Record<string, unknown>) => void; refuse: (key: string) => void;
+}) {
+  const slots = flow.slots.map((s) => [s, slotWord(s, bindings)] as const);
+  switch (step.kind) {
+    case 'take':
+      return <>
+        <Choice label={t('flow-edit-column')} value={step.column} locked={locked} data="column" onChange={(c) => set({ column: c })}
+          options={[['todo', column('todo')], ['blocked', column('blocked')]]} />
+        <TextField label={t('flow-edit-label')} value={step.label ?? ''} locked={locked} data="label" onCommit={(v) => set({ label: v === '' ? undefined : v })} />
+      </>;
+    case 'give':
+      return <Choice label={t('flow-edit-slot')} value={step.slot} locked={locked} data="slot" onChange={(slot) => set({ slot })} options={slots} />;
+    case 'wait':
+      return <>
+        <Choice label={t('flow-edit-wait-for')} value={step.on} locked={locked} data="for" onChange={(on) => set({ on })}
+          options={[['reported', t('flow-edit-wait-reported')], ['given_back', t('flow-edit-wait-given-back')], ['review_decided', t('flow-edit-wait-review-decided')]]} />
+      </>;
+    case 'check':
+      return <>
+        <TextField label={t('flow-edit-command')} value={commandLine(step.argv)} locked={locked} mono data="argv" onCommit={(v) => set({ argv: commandWords(v) })} />
+        <TextField label={t('flow-edit-dir')} value={step.dir} locked={locked} mono data="dir" onCommit={(v) => set({ dir: v.trim() === '' ? undefined : v })} />
+        <TextField label={t('flow-edit-timeout')} value={String(step.timeoutS)} locked={locked} data="timeout_s" onCommit={(v) => { const n = wholeNumber(v); if (n === null) refuse('timeout_s'); else set({ timeoutS: n }); }} />
+        {(step.env.length > 0 || step.metric) && <p className="m-0 text-caption text-muted">{t('flow-edit-more-in-text')}</p>}
+      </>;
+    case 'branch':
+      return null;
+    case 'move':
+      return <Choice label={t('flow-edit-column')} value={step.column} locked={locked} data="column" onChange={(c) => set({ column: c })}
+        options={[['todo', column('todo')], ['doing', column('doing')], ['blocked', column('blocked')]]} />;
+    case 'message': {
+      const to = 'leader' in step.to ? 'leader' : 'person' in step.to ? 'person' : `slot:${step.to.slot}`;
+      return <>
+        <Choice label={t('flow-edit-to')} value={to} locked={locked} data="to"
+          onChange={(v) => set({ to: v === 'leader' ? { leader: true } : v === 'person' ? { person: true } : { slot: v.slice(5) } })}
+          options={[['leader', t('flow-edit-to-leader')], ['person', t('flow-edit-to-person')], ...slots.map(([s, w]) => [`slot:${s}`, w] as const)]} />
+        <TextField label={t('flow-edit-text')} value={step.text} locked={locked} data="text" onCommit={(v) => set({ text: v === '' ? undefined : v })} />
+      </>;
+    }
+    case 'ask':
+      // A machine does not take a "Go on?" question yet (flows.md, "A machine's part"): it is not offered, only kept or turned into a Review.
+      return step.on === 'go_on' ? <>
+        <Choice label={t('flow-edit-ask-for')} value={step.on} locked={locked} data="for" onChange={(on) => set({ on, text: undefined })}
+          options={[['review', t('flow-edit-ask-review')], ['go_on', t('flow-edit-ask-go-on')]]} />
+        <TextField label={t('flow-edit-text')} value={step.text ?? ''} locked={locked} data="text" onCommit={(v) => set({ text: v === '' ? undefined : v })} />
+      </> : null;
+  }
+}
+
+/** A wait's time limit goes with its `timeout` way (the reading needs both or neither): `flow` with that step's `seconds` set or gone,
+ *  not yet read again, for the one change that also sets or removes the way. */
+function withSeconds(flow: Flow, index: number, seconds: number | undefined): Flow {
+  const steps = flow.steps.map((s, i) => {
+    if (i !== index || s.kind !== 'wait') return s;
+    const { seconds: _gone, ...rest } = s;
+    return (seconds === undefined ? rest : { ...rest, seconds }) as FlowStep;
+  });
+  return { ...flow, steps };
+}
+
+/** A new time limit's seconds: ten minutes, as a check's. */
+const NEW_WAIT_SECONDS = 600;
+
+/** One way of a step: where it goes, and for a loop its cap, note and way out. */
+function Way({ flow, index, path, locked, apply }: { flow: Flow; index: number; path: EdgePath; locked: boolean; apply: (e: Edited) => void }) {
+  const step = flow.steps[index]!;
+  const edge: FlowEdge | undefined = edgeAt(step, path);
+  const exhausted = path.endsWith('.exhausted');
+  const optional = exhausted || path === 'given_back' || path === 'timeout' || path === 'returned';
+  const back = edge !== undefined && !exhausted && isBackEdge(flow, index, edge);
+  const name = (i: number) => {
+    const s = stepSentence(flow, i);
+    const text = s.code === undefined ? s.text : `${s.text} ${s.code}`;
+    return `${i + 1} · ${text.length > 48 ? `${text.slice(0, 47)}…` : text}`;
+  };
+  const none = exhausted ? t('flow-edge-exhausted-default', { column: column('blocked') }) : t('flow-edit-way-none');
+  return (
+    <div className={`flow-edit__way${exhausted ? ' flow-edit__way--out' : ''}`} data-flow-edit-way={path}>
+      <Field label={wayLabel(step, path)}>{(id) => (
+        <select id={id} value={edge ? String(edge.to) : ''} disabled={locked} data-flow-edit-goes="" className={FIELD_CLASS}
+          onChange={(e) => {
+            const to = e.target.value === '' ? undefined : Number(e.target.value);
+            // A wait's time limit comes and goes with its way.
+            const base = path === 'timeout' && step.kind === 'wait' ? withSeconds(flow, index, to === undefined ? undefined : step.seconds ?? NEW_WAIT_SECONDS) : flow;
+            apply(connect(base, index, path, to));
+          }}>
+          {optional && <option value="">{none}</option>}
+          {flow.steps.map((_, i) => <option key={i} value={i}>{name(i)}</option>)}
+        </select>
+      )}</Field>
+      {path === 'timeout' && step.kind === 'wait' && step.seconds !== undefined && (
+        <TextField label={t('flow-edit-seconds')} value={String(step.seconds)} locked={locked} data="seconds"
+          onCommit={(v) => {
+            const n = wholeNumber(v);
+            apply(n === null ? { ok: false, error: { code: 'invalid', at: step.id, key: 'seconds' } } : setStep(flow, index, { seconds: n } as Partial<FlowStep>));
+          }} />
+      )}
+      {back && edge && <>
+        <Field label={t('flow-edit-max')}>{(id) => (
+          <select id={id} value={loopMax(edge)} disabled={locked} data-flow-edit-max="" className={FIELD_CLASS}
+            onChange={(e) => apply(setEdge(flow, index, path, { max: Number(e.target.value) }))}>
+            {Array.from({ length: MAX_LOOP }, (_, n) => n + 1).map((n) => <option key={n} value={n}>{t('flow-edit-times', { count: n })}</option>)}
+          </select>
+        )}</Field>
+      </>}
+      {edge && (back || edge.note !== undefined) && (
+        <TextField wide label={t('flow-edit-note')} value={edge.note ?? ''} locked={locked} data="note" onCommit={(v) => apply(setEdge(flow, index, path, { note: v === '' ? undefined : v }))} />
+      )}
+      {edge && step.kind === 'branch' && !exhausted && (
+        <label className="flow-edit__field--wide flex min-h-9 items-center gap-2 text-sm pointer-coarse:min-h-11">
+          <input type="checkbox" checked={!!edge.tail} disabled={locked} data-flow-edit-tail="" onChange={(e) => apply(setEdge(flow, index, path, { tail: e.target.checked }))} />
+          {t('flow-edit-tail')}
+        </label>
+      )}
+    </div>
+  );
+}

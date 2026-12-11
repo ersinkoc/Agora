@@ -11,7 +11,7 @@ import { TEAM_ROLES, type TeamRoleName } from '../net/team';
 import { visible } from '../net/hidden';
 import { slotWord, type Flow, type FlowBinding } from './flow';
 import { readFlow, type FlowError } from './flowRead';
-import { FlowSteps } from './FlowSteps';
+import { FlowEditor } from './FlowEditor';
 import { PartRoleStart } from './PartRoleStart';
 import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
 import { DEFAULT_LIMITS, type FlowLimits, type FlowSource, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from './flowSource';
@@ -146,8 +146,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
                 ? <textarea id={textId} dir="ltr" spellCheck={false} rows={18} value={text} disabled={busy} data-flow-text=""
                   className="flow-setup__text" onChange={(e) => setText(e.target.value)} />
                 : flow
-                  ? <div className="kit-card"><FlowSteps flow={flow} bindings={bindings} action={(i) => flow.steps[i]?.kind === 'check'
-                    ? <Button size="sm" variant="ghost" data-flow-change-check="" onClick={() => setEditing(true)}><Icon name="pencil" className="size-3.5" />{t('flow-setup-change')}</Button> : null} /></div>
+                  ? <div className="kit-card"><FlowEditor flow={flow} text={text} bindings={bindings} disabled={busy} onChange={setText} /></div>
                   : null}
               {!reading.ok && <p role="alert" className="flow-replace m-0" data-flow-refused={reading.error.code}><Icon name="warn" className="size-4 flex-none text-danger" />{refusalLine(reading.error)}</p>}
             </div>

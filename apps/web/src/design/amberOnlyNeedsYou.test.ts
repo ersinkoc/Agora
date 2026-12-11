@@ -17,6 +17,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'office/office.css': { uses: 8, why: 'the labels of agents who need you, the Needs you button on each machine or floor with waiting agents, and how long a request has waited in the close-up' },
   'design/tokens.css': { uses: 3, why: 'the token itself, Dark and Light' },
   'flows/flow.ts': { uses: 2, why: 'a card waiting in a flow for the person: its Review decision or a Go on? (t-6005, ADR-0169)' },
+  'flows/FlowEditor.tsx': { uses: 1, why: 'a text with comments: the first change to its steps waits for the owner to say Change anyway (t-6175)' },
   'flows/FlowBoard.tsx': { uses: 2, why: 'a flow paused at its limits, which waits for the person to set it up again: its tone and its icon (t-6005)' },
   'flows/flows.css': { uses: 6, why: 'the flow step and run line that wait for the person, the line of a paused flow (its tint and hairline), and the notes of Set up a flow the person must act on (t-6005)' },
   'flows/SetupFlow.tsx': { uses: 3, why: 'what the owner must settle before Start flow: a flow it replaces, a part nobody runs, and the reason beside Start flow (t-6005)' },

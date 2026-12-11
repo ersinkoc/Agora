@@ -65,7 +65,7 @@ Owner only, with this device's key; a wide dialog.
   to the *slot*; Wait until it is reported (and what happens if it is given back, or after a time); Check: `argv` in *dir*, at most
   *n* min, on the machine of the agent that holds it; If the check passed: **Passed** → *step*, **Failed** → back to *step* with *note*
   and the check's output, at most *max* times, then *exhausted*; Move it to *column*; Tell *whom* "*text*"; Wait for your Review
-  decision / Ask you "*text*"; Then the next task. A check's step has **Change**, which edits its command in the text.
+  decision / Ask you "*text*"; Then the next task. The steps can be changed in place: see [Editing a flow](#editing-a-flow).
 - **A refusal** (frame 4b) names the step and what is wrong in words ("Step `tests`: the command is empty"), from the reader's stable
   code, step and key; **Start flow** stays off.
 - **Who does each part:** for each slot, in plain words (Developer, Reviewer; the slot's file name shows only in Edit as text), a role
@@ -89,6 +89,37 @@ Owner only, with this device's key; a wide dialog.
 **Stop flow** asks once: "No new step starts. Tasks already given stay with their agents, and a check that is running is ended."
 **Stop for this task** says the task stays with its holder and the flow goes on with the others. Only the owner's windows show Stop
 (the writer refuses it from anyone else).
+
+## Editing a flow
+
+ADR-0169 phase (b), t-6175: Set up's steps are the editor, with no canvas beside them. A step's place in the order is all its layout is,
+and nothing else is stored. The window writes the flow back as text in one form (`docs/specs/flows.md` "How the window writes a flow")
+and reads it again, as the machine will.
+
+- **The edges** are drawn beside the list:
+  - an edge to the next step, or to a Take (the next task), is the list itself and is not drawn;
+  - a way forward that skips steps is a line in the right margin;
+  - a way back (a loop) is a line in the left margin, with its cap ("×3");
+  - lines that overlap take lanes further out, the shorter inside.
+  - A branch's two ways keep their colour and a line of their own: Passed is solid, Failed is dashed. The words **Passed** and **Failed**
+    stay in the row, so colour is never the only sign.
+- **Choosing a step** (a click or a tap on its row) opens its details under the row, and its lines come forward:
+  - its own fields: the column and label of a Take, who a Give goes to, what a Wait waits for, a check's command (one line, a quoted
+    word kept whole), folder and time limit, where a Move goes, a message's reader and text;
+  - for each of its ways, a **Goes to** choice of every step by number and sentence;
+  - a way back adds **At most** *n* **times** (1 to 10), its **Note**, and **When the times are used up** (by default, move it to
+    Blocked and tell the leader). A branch's way adds **Add the check's output**;
+  - a Wait's time limit comes with its **If the time runs out** way, and goes with it;
+  - **Move up**, **Move down**, **Add a step after** (a check comes with its branch), and **Remove** (what led to the step goes where
+    it went).
+- **The keyboard:** Alt+↑ / Alt+↓ on a chosen step's row moves it, and every way has its choice, so nothing needs a pointer.
+- **A change the reading refuses** snaps back: the text stays as it was, and one line under the list says why, in the words Edit as
+  text uses ("Not changed: Step `tests`: …"). A move that would turn a way between forward and back is refused: the order never
+  changes what a flow does.
+- **Comments:** if the text has comments (`#`), the first change waits behind one line ("Changing the steps here writes the text
+  again, without its comments") and **Change anyway**. Edit as text keeps them.
+- **Not offered:** a "Go on?" question for a new Ask (a machine does not take one yet), and a check's settings and the number it reads
+  (they change in Edit as text).
 
 ## Phone (frame 6)
 
@@ -124,3 +155,5 @@ before this window opened", with no limits and no "until". The Flow page has no 
    Flow section, Stop's confirmations, Set up with the template and Edit as text; the phone. Screenshots in both themes; the gallery.
 2. **S5b, wired** once the writer and the node offer `flow.v1`, `flow.give.v1` and `flow.check.v1`: `FlowEnable` and `FlowStop`,
    `FlowChanged`, `TaskSnapshot.flow_run`, the machines' choices from their capabilities, A file in the project.
+3. **t-6175, phase (b):** the window writes a flow back (S1), the editor's operations (S2), the steps editable in Set up (S3a), then
+   dragging a row or a way's end onto a row, the browser walk and the screenshots (S3b).

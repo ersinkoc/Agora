@@ -5017,7 +5017,6 @@ flow-setup-from-paste = Yapıştır
 flow-setup-text = Akışın metni
 flow-setup-edit-text = Metin olarak düzenle
 flow-setup-show-steps = Adımları göster
-flow-setup-change = Değiştir
 flow-setup-checks-where = { $count ->
     [one] { $steps }. adım, görevi tutan ajanın makinesinde çalışır.
    *[other] { $steps }. adımlar, görevi tutan ajanın makinesinde çalışır.
@@ -5059,6 +5058,58 @@ flow-refused-branch = bir denetim kendi “Denetim geçtiyse” adımına gitmel
 flow-refused-unreachable = hiçbir adım ona gitmiyor
 flow-setup-text-refused = Metin henüz bir akış değil
 flow-setup-wider = Akış kurmak ya da değiştirmek için daha geniş bir pencere kullan.
+
+## t-6175: Set up a flow's steps, editable (docs/ux/flows.md "Editing a flow").
+flow-edit-comments = Adımları burada değiştirmek metni yeniden yazar; yorumları (#) kalmaz.
+flow-edit-anyway = Yine de değiştir
+flow-edit-refused = Değiştirilmedi: { $reason }
+flow-edit-up = Yukarı taşı
+flow-edit-down = Aşağı taşı
+flow-edit-add = Sonrasına adım ekle
+flow-edit-remove = Kaldır
+flow-edit-kind-give = Bir ajana ver
+flow-edit-kind-wait = Bekle
+flow-edit-kind-check = Denetim çalıştır
+flow-edit-kind-move = Panoda taşı
+flow-edit-kind-message = Mesaj gönder
+flow-edit-kind-ask = İnceleme kararını bekle
+flow-edit-kind-take = Sıradaki görevi al
+flow-edit-column = Sütun
+flow-edit-label = Yalnızca şu etiketli görevler
+flow-edit-slot = Kime
+flow-edit-wait-for = Şuna kadar
+flow-edit-wait-reported = Raporlanana
+flow-edit-wait-given-back = Geri verilene
+flow-edit-wait-review-decided = İncelemesi karara bağlanana
+flow-edit-seconds = Sonra (saniye)
+flow-edit-command = Komut
+flow-edit-dir = Klasör
+flow-edit-timeout = Süre sınırı (saniye)
+flow-edit-more-in-text = Ayarları ve okuduğu sayı Metin olarak düzenle’de değişir.
+flow-edit-to = Kime
+flow-edit-to-leader = Lider
+flow-edit-to-person = Sen
+flow-edit-text = Metin
+flow-edit-new-message = Akış bu adıma geldi.
+flow-edit-ask-for = Ne için
+flow-edit-ask-review = İncelemesi
+flow-edit-ask-go-on = Devam edilsin mi?
+flow-edit-way-next = Sonra
+flow-edit-way-check = Sonra, sonucuna göre
+flow-edit-way-if-true = Geçerse
+flow-edit-way-if-false = Kalırsa
+flow-edit-way-given-back = Geri verilirse
+flow-edit-way-timeout = Süre dolarsa
+flow-edit-way-returned = Geri gönderilirse
+flow-edit-way-exhausted = Hakları bitince
+flow-edit-way-none = Başka bir şey yok
+flow-edit-max = En çok
+flow-edit-times = { $count ->
+    [one] bir kez
+   *[other] { $count } kez
+}
+flow-edit-note = Not
+flow-edit-tail = Denetimin çıktısını ekle
 
 # Değişiklik dosyaları ve satır sayıları (t-5960).
 changes-show-files = Dosyaları göster
