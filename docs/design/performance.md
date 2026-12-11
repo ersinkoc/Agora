@@ -1349,6 +1349,20 @@ interleaved twice, load 2–4):
 
 AgentLaunch, the helpers agents start, resumes and restarts still launch under the lock (t-6088 B3, B1b).
 
+**A resume without the lock (t-6088 B3a, 2026-12-11).** A resume (AgentResume, and the node's own resume at its start) launched the
+agent's process under the lock (`resume_in`): an adapter's whole handshake. It now takes a start's steps (`prepare_resume`, the spawn
+without the lock, `put_back_resume`); the agent's entry stays listed meanwhile, a second resume of it is refused (`agent.still_running`),
+and a stop waits for the put-back (at most 10 s) and then stops it as any running agent. Measured
+(`measure_the_supervisors_waits_while_agents_resume`: 4 resumes of an adapter whose session's start answers 2 s late, a probe on the
+lock every 2 ms; `resume_in` under the lock against the steps; interleaved twice, load 4–5):
+
+| 4 resumes of a slow adapter | under the lock | without the lock |
+| --- | ---: | ---: |
+| Lock held per resume, p50 | 2.00 s | 0.19–0.23 ms |
+| Probe's wait, max | 2.00 s | 0.11–0.16 ms |
+
+AgentLaunch, the helpers agents start and a tick's restart after a crash still launch under the lock (t-6088 B3b, B1b).
+
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 
 Rounds 3–5 changed Home, the pane head card, the status bar, Team chat and the shell's chrome. Measured on blackview (Linux 7.0,

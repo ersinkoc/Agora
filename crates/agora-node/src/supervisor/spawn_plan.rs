@@ -171,6 +171,10 @@ pub(super) struct AdapterPlanned {
     pub(super) spec: agora_adapters::manifest::AdapterSpec,
     pub(super) checkout_root: PathBuf,
     pub(super) worktree: PathBuf,
+    /// The session a resume continues (t-6088 B3); `None` for a start.
+    pub(super) resume: Option<String>,
+    /// The selected folder a resume holds (F1021): where its path must lead before and after the adapter starts.
+    pub(super) folder: Option<agora_platform::HeldFolder>,
     pub(super) sandbox: Option<agora_platform::Sandbox>,
     pub(super) mesh: Option<agora_adapters::inject::Endpoint>,
     /// The adapter's logins and its account's folder (ADR-0084, ADR-0134): never printed ([`AdapterPlan`]'s `Debug`).
@@ -216,6 +220,8 @@ impl AdapterPlan {
             spec,
             checkout_root,
             worktree,
+            resume,
+            folder,
             sandbox,
             mesh,
             credentials,
@@ -230,11 +236,11 @@ impl AdapterPlan {
             &spec,
             &checkout_root,
             &worktree,
-            None,
+            resume.as_deref(),
             sandbox,
             mesh.as_ref(),
             credentials,
-            None,
+            folder.as_ref(),
             git_config,
             runner.as_deref(),
             enforceable,

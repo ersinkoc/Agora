@@ -822,6 +822,9 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 }
                 _ => Vec::new(),
             };
+            // t-6088 B3: an agent whose process is starting just now without the lock (a resume) is stopped once that process is its
+            // own, so the session ledger records it ended only after its process is collected; waited for without the lock, bounded.
+            wait_while_starting(ctx, &id);
             // t-6088: the supervisor is let go before the agent's process ends (an adapter's stop takes up to 6 s), so no other command
             // waits behind it; the guard is this statement's alone.
             let stopped_now = ctx.sup().stop_detached(&id);
@@ -1670,6 +1673,7 @@ pub(crate) fn resume_agent(
     };
     let (events, views, has_terminal, carried) = {
         let mut sup = ctx.sup();
+        // t-6088 B3: judged and prepared under the lock, its process started without it, then put back under it again.
         // ADR-0108: checked again under the supervisor's lock, under which a forget drops the agent from the ledger: a forget that came
         // after the check above is not undone by bringing the agent back (with the conversation it removed in its ring).
         if !ledger.get(agent_id).is_some_and(|e| e.interrupted()) {
@@ -1698,7 +1702,21 @@ pub(crate) fn resume_agent(
         if let Some(p) = &parent {
             sup.set_parent(&id, p);
         }
-        match sup.resume_in(&id, Instant::now(), checked) {
+        let mut step = match sup.prepare_resume(&id, checked) {
+            Ok(step) => step,
+            Err(e) => {
+                sup.unrestore(&id);
+                return Err(sup_err(e));
+            }
+        };
+        drop(sup);
+        let spawned = step.spawn();
+        let mut sup = ctx.sup();
+        // ADR-0108 again: a forget while its process started drops it from the ledger; it is not brought back then.
+        if !ledger.get(agent_id).is_some_and(|e| e.interrupted()) {
+            sup.cancel_starting(&id);
+        }
+        match sup.put_back_resume(*step, spawned, Instant::now()) {
             // Still under the supervisor's lock: the new adapter's first words are recorded by the supervision tick, which needs it,
             // so the transcript is seeded before any of them.
             Ok(events) => {
@@ -1715,9 +1733,11 @@ pub(crate) fn resume_agent(
                     sup.carried_on(&id),
                 )
             }
-            Err(e) => {
+            Err(failed) => {
                 sup.unrestore(&id);
-                return Err(sup_err(e));
+                drop(sup);
+                // Its new process is ended with the lock let go.
+                return Err(sup_err(failed.undo()));
             }
         }
     };
@@ -2162,6 +2182,19 @@ fn wire_account_status(status: crate::accounts::Status) -> v1::AccountStatus {
         Status::NeedsLogin => v1::AccountStatus::NeedsLogin,
         Status::Unknown => v1::AccountStatus::Unknown,
         Status::Unavailable => v1::AccountStatus::Unavailable,
+    }
+}
+
+/// t-6088 B3: how long a stop waits for an agent whose process is starting without the supervisor's lock (a resume: a terminal agent's
+/// spawn takes milliseconds, an adapter's handshake up to its own timeouts). Past it the stop goes ahead and the start's put-back ends
+/// the new process ([`crate::supervisor::Supervisor::cancel_starting`]).
+const STOP_WAITS_FOR_START: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// t-6088 B3: waits, without the supervisor's lock, while `id`'s process is starting (at most [`STOP_WAITS_FOR_START`]).
+fn wait_while_starting(ctx: &ControlContext, id: &AgentId) {
+    let until = Instant::now() + STOP_WAITS_FOR_START;
+    while ctx.sup().still_starting(id) && Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 

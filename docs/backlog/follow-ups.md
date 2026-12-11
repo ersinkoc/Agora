@@ -167,10 +167,19 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   maintainer's decision): agent terminals get the same session walk as pipe agents (killpg, then every process whose session is the
   leader's, while the leader is not collected), and a plain Shell terminal keeps today's behaviour, its jobs left to the person; a job
   that left the session (`setsid`) is never found either way. Not built.
+- **A process a node killed mid-start may outlive it unrecorded** (t-6088, agent-224's review, 2026-12-11). The session ledger takes
+  an agent's process from the supervision tick after the agent is in its place (`record_new_processes`: a scope's helper becomes the
+  program a moment later, so it is read again until it has), so a node killed (`kill -9`) between a terminal agent's spawn and that
+  tick leaves the process running with no record; a terminal agent in its own session outlives the node (an adapter ends with its
+  input, and the holder's agents are ended at the next take-up unless the ledger holds them). This is every start's window (one tick);
+  t-6088 B adds the spawn without the lock and the put-back's wait for it. A second, narrower one since t-6088 B3a: a stop that waited
+  10 s for a resume's put-back goes ahead and records the agent ended, and the put-back ends the new process; a node killed in between
+  leaves it, ended in the ledger. Closing both needs the process written to the ledger before the start is answered, under its own
+  identity once the scope's helper has become the program.
 - **An agent's launch still holds the node's supervisor lock for about 30 ms** (t-5903, 2026-12-10). Since t-5903 a start makes its
   worktree without the lock. Its spawn (`first_launch`, median 28 ms, p90 39), and an adapter agent's whole start, run without it for
-  AgentStart since t-6088 B1 and B2, and still under it for AgentLaunch, the helpers agents start, resumes and restarts. An adapter's
-  stop ends it without the lock since t-6088 A (t-6088 B3, B1b) ([numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
+  AgentStart and resumes since t-6088 B1, B2 and B3a, and still under it for AgentLaunch, the helpers agents start and a tick's restart
+  after a crash. An adapter's stop ends it without the lock since t-6088 A (t-6088 B3b, B1b) ([numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
 - **Hub delivery to 50 windows: what t-4538 left** (t-803, t-4538, t-5189, 2026-12-09). Since t-4538, no window drops in the six
   t-803 rows on a quiet gmktec ([numbers](../design/performance.md#windows-read-the-boards-adoption-without-the-hubs-lock-t-4538-2026-12-09)).
   A 30-minute soak and slow windows were measured in t-5189 and need nothing

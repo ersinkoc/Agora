@@ -188,3 +188,139 @@ fn a_stopping_adapter_is_not_resumed_and_stays_running_in_the_ledger_until_its_p
     drop(node);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// t-6088 B3: a resume starts its adapter (a 2 s handshake here, `--slow-start`) without the supervisor's lock. A stop that comes
+/// meanwhile, through the node's control socket, waits for the resume's put-back and then stops the agent as any running one: it
+/// answers once the resumed process is collected, the session ledger records the agent ended only then, and that process is gone.
+#[test]
+fn a_stop_during_a_resume_waits_for_it_and_the_ledger_ends_the_agent_after_its_process() {
+    if !supported() {
+        return;
+    }
+    let home = std::env::temp_dir().join(format!("agora-stopresume-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let project = home.join("work");
+    let manifests = home.join("manifests");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&manifests).unwrap();
+    let pid_file = home.join("adapter.pid");
+    let command = serde_json::to_string(&[
+        fake_agent_bin::path(),
+        "--adapter".into(),
+        "--slow-start".into(),
+        format!("--pid-file={}", pid_file.display()),
+    ])
+    .unwrap();
+    std::fs::write(
+        manifests.join("probe.toml"),
+        format!(
+            "kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {command}\n"
+        ),
+    )
+    .unwrap();
+    let config = NodeConfig {
+        resume_all: false,
+        node_id: "stop-resume".into(),
+        socket: home.join("node.sock"),
+        data_dir: home.join("data"),
+        worktree_root: home.join("worktrees"),
+        manifests_dir: manifests,
+        projects: Vec::new(),
+        limits: NodeLimits::default(),
+    };
+    let id = {
+        let node = Node::start(&config).unwrap();
+        let mut client = Client::connect(node.socket().unwrap()).unwrap();
+        let Some(Ok_::DirectoryInfo(info)) = client
+            .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+                path: project.to_string_lossy().into_owned(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap()
+            .result
+        else {
+            panic!("the scratch directory should be usable");
+        };
+        let Some(Ok_::AgentLaunch(started)) = client
+            .call(Cmd::AgentLaunch(v1::AgentLaunch {
+                path: info.path,
+                project_id: info.project_id,
+                kind: "probe".into(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap()
+            .result
+        else {
+            panic!("the fake adapter should start");
+        };
+        let end = Instant::now() + Duration::from_secs(10);
+        while node.ledger.get(&started.agent_id).is_none_or(|e| e.ended) {
+            assert!(Instant::now() < end, "the ledger never recorded the agent");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The node stops: its adapter ends with it, and the agent is left interrupted, to resume.
+        started.agent_id
+    };
+    let _ = std::fs::remove_file(&pid_file);
+    let node = Node::start(&config).unwrap();
+    assert!(node.ledger.get(&id).is_some_and(|e| e.interrupted()));
+    let socket = node.socket().unwrap().to_path_buf();
+    let resumer = {
+        let (socket, id) = (socket.clone(), id.clone());
+        std::thread::spawn(move || {
+            let mut c = Client::connect(&socket).unwrap();
+            let r = c
+                .call(Cmd::AgentResume(v1::AgentResume {
+                    agent_id: id,
+                    new_session: false,
+                    authorization: None,
+                }))
+                .unwrap();
+            (r, Instant::now())
+        })
+    };
+    // The resumed adapter runs, and its handshake has begun.
+    let end = Instant::now() + Duration::from_secs(20);
+    while !pid_file.exists() {
+        assert!(Instant::now() < end, "the resumed adapter never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pid: u32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let agent = agora_core::AgentId::new(&id);
+    assert!(node.supervisor.lock().unwrap().still_starting(&agent));
+    let mut client = Client::connect(&socket).unwrap();
+    let stopped = client
+        .call(Cmd::AgentStop(v1::AgentStop {
+            agent_id: id.clone(),
+            stop_helpers: false,
+        }))
+        .unwrap();
+    let stop_answered = Instant::now();
+    assert!(stopped.is_ok(), "{stopped:?}");
+    let (resumed, resume_answered) = resumer.join().unwrap();
+    assert!(resumed.is_ok(), "the resume: {resumed:?}");
+    // The stop waited for the resume, then ended its process.
+    assert!(
+        stop_answered >= resume_answered - Duration::from_millis(50),
+        "the stop answered before the resume was put back"
+    );
+    assert!(
+        !agora_platform::process_exists(pid),
+        "the resumed adapter runs on"
+    );
+    let end = Instant::now() + Duration::from_secs(5);
+    while node.ledger.get(&id).is_some_and(|e| !e.ended) {
+        assert!(Instant::now() < end, "the ledger never recorded the stop");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!node.supervisor.lock().unwrap().still_starting(&agent));
+    drop(client);
+    drop(node);
+    let _ = std::fs::remove_dir_all(&home);
+}

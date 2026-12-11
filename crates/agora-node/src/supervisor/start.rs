@@ -308,6 +308,8 @@ impl Supervisor {
                         spec: spec.clone(),
                         checkout_root: checkout.root.clone(),
                         worktree: worktree.clone(),
+                        resume: None,
+                        folder: None,
                         sandbox,
                         mesh: mesh.clone(),
                         credentials: config::AdapterSkills::add_to(
@@ -1297,6 +1299,15 @@ impl std::fmt::Debug for FailedStart {
 }
 
 impl FailedStart {
+    /// t-6088 B3: a resume refused or failed at its put-back, with the process to end once the lock is let go (no worktree of its own).
+    pub(super) fn ended(error: SupervisorError, process: Option<Spawned>) -> Self {
+        Self {
+            error,
+            undo: None,
+            process: process.map(Box::new),
+        }
+    }
+
     /// Gives the worktree back and returns the error.
     pub(crate) fn undo(self) -> SupervisorError {
         // The process first: it may still be writing in the worktree.
@@ -1376,9 +1387,9 @@ enum LaunchWhat {
 }
 
 /// t-6088 B: what [`LaunchStep::spawn`] started without the supervisor's lock, for [`Supervisor::put_back`].
-pub(crate) struct Spawned(SpawnedWhat);
+pub(crate) struct Spawned(pub(super) SpawnedWhat);
 
-enum SpawnedWhat {
+pub(super) enum SpawnedWhat {
     Terminal(TerminalHandle),
     Adapter(Box<Launched>),
 }
@@ -1414,7 +1425,7 @@ pub(crate) struct StartingMark {
 }
 
 impl StartingMark {
-    fn take(set: &Arc<Mutex<BTreeSet<AgentId>>>, id: &AgentId) -> Self {
+    pub(super) fn take(set: &Arc<Mutex<BTreeSet<AgentId>>>, id: &AgentId) -> Self {
         set.lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(id.clone());

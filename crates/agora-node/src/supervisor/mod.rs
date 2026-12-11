@@ -38,6 +38,7 @@ pub use lifecycle::Ending;
 mod report;
 pub use config::CheckConfinement;
 pub use report::MeshRoot;
+mod resume;
 mod sign_in;
 mod spawn_plan;
 pub use sign_in::{sign_in_terminal_id, SignInRun};
@@ -1704,6 +1705,8 @@ pub struct Supervisor {
     starting_agents: Arc<Mutex<BTreeSet<AgentId>>>,
     /// t-6088 B: starts spawning their process without the lock just now; [`Supervisor::shutdown`] waits for them.
     spawning: Arc<std::sync::atomic::AtomicUsize>,
+    /// t-6088 B3: resumes a stop cancelled while they started ([`Supervisor::cancel_starting`]); their put-back ends the new process.
+    cancelled_starts: BTreeSet<AgentId>,
     /// t-5903: [`Supervisor::shutdown`] ran; a start that made its worktree without the lock meanwhile launches nothing.
     shut_down: bool,
     /// ADR-0118: the owner's `agents.self_report = off`: no report token is given and every report is refused.
@@ -1774,6 +1777,7 @@ impl Supervisor {
             spawn_hook: None,
             starting_agents: Arc::default(),
             spawning: Arc::default(),
+            cancelled_starts: BTreeSet::new(),
             shut_down: false,
             self_report_off: false,
             hooks_root: None,

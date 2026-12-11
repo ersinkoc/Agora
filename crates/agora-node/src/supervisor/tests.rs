@@ -3134,6 +3134,213 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A slow adapter agent of `kind` started and stopped, to resume: its id and the file its next process writes its pid to.
+    fn stopped_slow_adapter(
+        sup: &mut Supervisor,
+        root: &std::path::Path,
+        repo: &std::path::Path,
+    ) -> (AgentId, std::path::PathBuf) {
+        let pid_file = root.join("adapter.pid");
+        adapter_kind(
+            sup,
+            "slow",
+            &[
+                "--slow-start".into(),
+                format!("--pid-file={}", pid_file.display()),
+            ],
+        );
+        let id = sup
+            .start(&req(repo, root, "slow", "again"), Instant::now())
+            .unwrap();
+        sup.stop(&id).unwrap();
+        let _ = std::fs::remove_file(&pid_file);
+        (id, pid_file)
+    }
+
+    fn pid_in(file: &std::path::Path) -> u32 {
+        wait_for("the adapter never started", || file.exists());
+        std::fs::read_to_string(file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    /// A resume's steps as `control::execute` runs them, each taking the lock only for itself.
+    fn resume_as_the_node_does(
+        sup: &Mutex<Supervisor>,
+        id: &AgentId,
+    ) -> Result<Vec<SupervisorEvent>, SupervisorError> {
+        let prepared = sup.lock().unwrap().prepare_resume(id, None);
+        let mut step = prepared?;
+        let spawned = step.spawn();
+        let put = sup
+            .lock()
+            .unwrap()
+            .put_back_resume(*step, spawned, Instant::now());
+        put.map_err(crate::supervisor::start::FailedStart::undo)
+    }
+
+    /// t-6088 B3, measured (`--ignored measure_the_supervisors_waits_while_agents_resume --nocapture`): 4 adapter agents whose session's
+    /// start answers 2 s late (`--slow-start`) are resumed one after another while a probe takes the lock every 2 ms, by `resume_in`
+    /// under the lock ("under", as before) or in steps ("without"). Interleaved twice.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn measure_the_supervisors_waits_while_agents_resume() {
+        for round in 0..2 {
+            for without in [false, true] {
+                let way = if without { "without" } else { "under" };
+                let (root, repo, mut sup) = rig(&format!("measure-resume-{round}-{way}"));
+                adapter_kind(&mut sup, "slow", &["--slow-start".into()]);
+                sup.cfg.limits.max_agents = None;
+                let ids: Vec<AgentId> = (0..4)
+                    .map(|i| {
+                        let id = sup
+                            .start(&req(&repo, &root, "slow", &format!("r{i}")), Instant::now())
+                            .unwrap();
+                        sup.stop(&id).unwrap();
+                        id
+                    })
+                    .collect();
+                let sup = Arc::new(Mutex::new(sup));
+                let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let probe = {
+                    let (sup, stop) = (Arc::clone(&sup), Arc::clone(&stop));
+                    std::thread::spawn(move || {
+                        let mut waits = Vec::new();
+                        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                            let at = Instant::now();
+                            drop(sup.lock().unwrap());
+                            waits.push(at.elapsed());
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
+                        waits
+                    })
+                };
+                let mut held = Vec::new();
+                for id in &ids {
+                    if without {
+                        let at = Instant::now();
+                        let prepared = sup.lock().unwrap().prepare_resume(id, None);
+                        let mut lock = at.elapsed();
+                        let mut step = prepared.unwrap();
+                        let spawned = step.spawn();
+                        let mut guard = sup.lock().unwrap();
+                        let at = Instant::now();
+                        guard
+                            .put_back_resume(*step, spawned, Instant::now())
+                            .unwrap();
+                        lock += at.elapsed();
+                        held.push(lock);
+                    } else {
+                        let mut guard = sup.lock().unwrap();
+                        let at = Instant::now();
+                        guard.resume_in(id, Instant::now(), None).unwrap();
+                        held.push(at.elapsed());
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                let mut waits = probe.join().unwrap();
+                waits.sort();
+                held.sort();
+                eprintln!(
+                    "t-6088 resumes: round {round} {way}: lock held per resume p50={:?} max={:?}; probe waits n={} p50={:?} p99={:?} max={:?}",
+                    held[held.len() / 2],
+                    held.last().copied().unwrap_or_default(),
+                    waits.len(),
+                    waits.get(waits.len() / 2).copied().unwrap_or_default(),
+                    waits.get(waits.len() * 99 / 100).copied().unwrap_or_default(),
+                    waits.last().copied().unwrap_or_default(),
+                );
+                let mut s = sup.lock().unwrap();
+                for id in &ids {
+                    let _ = s.stop(id);
+                }
+                drop(s);
+                drop(sup);
+                let _ = std::fs::remove_dir_all(&root);
+            }
+        }
+    }
+
+    /// t-6088 B3: a resume runs its adapter's handshake (2 s, `--slow-start`) with the lock let go: the lock is taken at once
+    /// meanwhile, and a second resume of the same agent is refused (`StillRunning`): no second process on its session. Then it runs.
+    #[test]
+    fn a_resume_holds_no_lock_through_its_handshake_and_a_second_one_is_refused() {
+        let (root, repo, mut sup) = rig("resume-unlocked");
+        let (id, pid_file) = stopped_slow_adapter(&mut sup, &root, &repo);
+        let sup = Arc::new(Mutex::new(sup));
+        let resuming = {
+            let (sup, id) = (Arc::clone(&sup), id.clone());
+            std::thread::spawn(move || resume_as_the_node_does(&sup, &id))
+        };
+        let pid = pid_in(&pid_file);
+        let (mut longest, mut looked) = (Duration::ZERO, 0);
+        while !resuming.is_finished() {
+            let at = Instant::now();
+            let mut s = sup.lock().unwrap();
+            longest = longest.max(at.elapsed());
+            if s.still_starting(&id) {
+                assert!(matches!(
+                    s.resume(&id, Instant::now()),
+                    Err(SupervisorError::StillRunning(_))
+                ));
+                assert!(matches!(s.mesh_root(&id), MeshRoot::NotNow));
+                looked += 1;
+            }
+            drop(s);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let events = resuming.join().unwrap().unwrap();
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, SupervisorEvent::Resumed { agent, .. } if *agent == id)));
+        assert!(looked >= 10, "looked {looked} times during the handshake");
+        assert!(
+            longest < Duration::from_millis(500),
+            "the lock was held {longest:?} during the handshake"
+        );
+        let mut s = sup.lock().unwrap();
+        assert!(s.list().iter().any(|v| v.id == id && v.running));
+        assert!(matches!(s.mesh_root(&id), MeshRoot::Process(p) if p == pid));
+        s.stop(&id).unwrap();
+        drop(s);
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-6088 B3: a stop that did not wait for a resume's put-back (the node's stop waits, bounded; past the bound it goes ahead)
+    /// cancels it: the agent is stopped, and the put-back ends the resume's new process instead of giving it to the agent.
+    #[test]
+    fn a_stop_that_does_not_wait_cancels_the_resume_and_its_process_is_ended() {
+        let (root, repo, mut sup) = rig("resume-cancelled");
+        let (id, pid_file) = stopped_slow_adapter(&mut sup, &root, &repo);
+        let sup = Arc::new(Mutex::new(sup));
+        let resuming = {
+            let (sup, id) = (Arc::clone(&sup), id.clone());
+            std::thread::spawn(move || resume_as_the_node_does(&sup, &id))
+        };
+        let pid = pid_in(&pid_file);
+        wait_for("never starting", || sup.lock().unwrap().still_starting(&id));
+        sup.lock().unwrap().stop(&id).unwrap();
+        let resumed = resuming.join().unwrap();
+        assert!(
+            matches!(resumed, Err(SupervisorError::NotFound(_))),
+            "{resumed:?}"
+        );
+        wait_for("the cancelled resume's adapter runs on", || {
+            !agora_platform::process_exists(pid)
+        });
+        let s = sup.lock().unwrap();
+        assert!(!s.still_starting(&id));
+        assert!(!s.list().iter().any(|v| v.id == id && v.running));
+        assert!(s.cancelled_starts.is_empty());
+        drop(s);
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn refused_at_put_back(name: &str, meanwhile: impl FnOnce(&mut Supervisor, &std::path::Path)) {
         if !agora_platform::PTY_SUPPORTED {
             return;
