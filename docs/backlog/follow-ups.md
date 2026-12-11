@@ -406,13 +406,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   starts the node again, agents can resume from their sessions where the kind supports it.
 
 - **The node's git in agent folders, what G019 left** (review of G019, 2026-12-02):
-  - A change undone between the check before a command and the one after it (t-688 checks both) is not seen: a `.git`, `objects` or
-    `refs` swapped for a link and back, or an alternates file written and removed, timed by the agent (inotify on its own `.git`).
-    Closing it needs the Git folder held open (fd-based pinning) or git itself refusing links in its folder; record the decision.
   - Since F2410 (cd934136b, 2026-12-04) the node's work-tree reads (`status`, `diff`, the changed-file list, the removal checks, the
     ignored-file list) refuse a checked-out submodule whose Git data is not where git puts it (`submodules_contained`, before and after
     each read; the submodule list is cached by a hash of the index and listed from a private copy of the hashed bytes). Left:
-    - a submodule `.git` or the index swapped and put back between the two checks (as above);
+    - a submodule `.git` or the index swapped and put back between the two checks (the residual risk threat-model T8b records);
     - a process without the node's data folder (the command line), or an index over 64 MiB, lists the live index on every call and
       keeps nothing;
     - an untracked nested repository (`nest/.git` naming another Git folder) still makes `status`/`ls-files --others` open that
