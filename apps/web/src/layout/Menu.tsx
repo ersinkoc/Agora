@@ -23,6 +23,7 @@ export interface MenuItem {
   why?: string; // on a disabled row: one short line under the label saying why, also its description
   danger?: boolean; // Delete, Reset, Close: the danger colour, last in its group
   heading?: string; // a muted heading above this row, naming the group it starts
+  headingLead?: ReactNode; // a mark before the heading (an agent's state dot, t-5511)
 }
 
 // The next enabled row, after `from` and round again, whose label starts with `letter` (typed in a menu, as in a native one).
@@ -176,7 +177,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
         )
       ) : (
         <div key={`${i}-${item.label}`} className={item.divider ? 'mt-1 border-t border-line pt-1' : ''}>
-          {item.heading && <div data-menu-heading role="presentation" className="px-2 pb-0.5 pt-1.5 text-xs font-semibold text-muted">{visible(item.heading)}</div>}
+          {item.heading && <div data-menu-heading role="presentation" className="flex min-w-0 items-center gap-1.5 px-2 pb-0.5 pt-1.5 text-xs font-semibold text-muted">{item.headingLead}<span className="min-w-0 truncate">{visible(item.heading)}</span></div>}
           <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} aria-haspopup={item.items ? 'menu' : undefined}
             aria-keyshortcuts={item.command ? ariaKey(keymap, item.command) : undefined} aria-describedby={item.disabled && item.why ? `${ids}-${i}-why` : undefined}
             data-index={i} data-label={visible(item.label)} data-danger={item.danger || undefined} disabled={item.disabled}

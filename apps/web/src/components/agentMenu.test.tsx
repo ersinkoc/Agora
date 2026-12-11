@@ -8,7 +8,7 @@ import type { AgentTileModel } from '../model';
 import { closeAsk } from '../net/closeAgent';
 import { lastReplyAsk } from '../net/lastReply';
 import { ContextMenuHost, closeContextMenu } from '../layout/ContextMenu';
-import { AgentMenuArea, AgentMenuContext, type AgentMenuActions, agentMenuItems, restartOf } from './agentMenu';
+import { AgentMenuArea, AgentMenuContext, type AgentMenuActions, agentMenuItems, restartOf, useAgentMenuAt } from './agentMenu';
 import { AgentTile } from './AgentTile';
 import { CloseAgentContext } from './CloseAgent';
 
@@ -74,9 +74,39 @@ describe('where it opens', () => {
     rightClick(host.querySelector('.tile') as Element);
     expect(document.body.querySelector('[role=menu]')?.getAttribute('aria-label')).toBe('Actions for claude · amber');
     expect(menuLabels()).toEqual(['Open', 'Close agent', 'Show on board']);
+    // Where the agent is plain from the element, the menu names no one above its rows.
+    expect(document.body.querySelector('[role=menu] [data-menu-heading]')).toBeNull();
     act(() => (document.body.querySelector('[role=menu] [role=menuitem]') as HTMLElement).click());
     expect(open).toHaveBeenCalledWith('n/a');
     rightClick(host.querySelector('.header') as Element);
     expect(menuLabels()).toEqual(['Open', 'Close agent', 'Show on board']);
+  });
+
+  // t-5511: the 3D Office's canvas draws no element per agent; a right click on an avatar opens the same menu at the pointer.
+  it('at a point, for a part of the window with no element per agent (the 3D Office), with the same items', () => {
+    const open = vi.fn();
+    let at: ((x: number, y: number) => void) | undefined;
+    function Canvas() {
+      const menuAt = useAgentMenuAt('row');
+      at = (x, y) => menuAt(agent(), x, y, null);
+      return null;
+    }
+    act(() => root.render(
+      <CloseAgentContext.Provider value={async () => undefined}>
+        <AgentMenuContext.Provider value={{ open, showBoard: vi.fn() }}>
+          <Canvas />
+          <ContextMenuHost />
+        </AgentMenuContext.Provider>
+      </CloseAgentContext.Provider>));
+    act(() => at?.(120, 80));
+    expect(document.body.querySelector('[role=menu]')?.getAttribute('aria-label')).toBe('Actions for claude · amber');
+    expect(menuLabels()).toEqual(['Open', 'Close agent', 'Show on board']);
+    // Two agents may stand close together in the scene: the menu names whose it is, its state dot and name, above its first row.
+    const heading = document.body.querySelector('[role=menu] [data-menu-heading]');
+    expect(heading?.textContent).toBe('claude · amber');
+    expect(heading?.querySelector('.state--working .state__mark')).not.toBeNull();
+    expect(heading?.getAttribute('role')).toBe('presentation');
+    act(() => (document.body.querySelector('[role=menu] [role=menuitem]') as HTMLElement).click());
+    expect(open).toHaveBeenCalledWith('n/a');
   });
 });

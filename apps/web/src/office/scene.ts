@@ -125,6 +125,7 @@ export class OfficeScene {
   private walker: WalkControls;
   private aimed?: WalkTarget;
   private press?: { id: number; x: number; y: number };
+  private rightPress?: { x: number; y: number };
   private ray = new Raycaster();
   private cursor = new Vector2();
   private route?: OfficeActivity;
@@ -208,6 +209,8 @@ export class OfficeScene {
     private onBoard?: (projectId: string) => void,
     private onRecalls?: (cues: readonly RecallCue[]) => void,
     private onRepository?: () => void,
+    /** t-5511: a right click on an agent's avatar or desk, with the viewport point it was at. */
+    private onAgentMenu?: (agentId: string, x: number, y: number) => void,
   ) {
     this.palette = officePalette(host);
     this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
@@ -247,6 +250,8 @@ export class OfficeScene {
     canvas.addEventListener('pointermove', this.movePick);
     canvas.addEventListener('pointerup', this.pick);
     canvas.addEventListener('pointercancel', this.cancelPick);
+    // Before OrbitControls' own (which only keeps the browser's menu away): an agent under the pointer opens its menu.
+    canvas.addEventListener('contextmenu', this.agentMenu);
     host.append(canvas);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.listenToKeyEvents(canvas);
@@ -749,6 +754,24 @@ export class OfficeScene {
 
   private beginPick = (event: PointerEvent) => {
     this.press = !this.walker.active && event.isPrimary && event.button === 0 ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined;
+    if (event.button === 2) this.rightPress = { x: event.clientX, y: event.clientY };
+  };
+
+  /** t-5511: a right click on an agent opens that agent's menu, as its card does elsewhere. A right drag pans the camera: where the menu
+   *  event comes after the button goes up (Windows, Linux), a drag opens none; macOS sends it as the button goes down. In walk mode the
+   *  pointer steers, so nothing opens. */
+  private agentMenu = (event: MouseEvent) => {
+    const press = this.rightPress;
+    this.rightPress = undefined;
+    if (this.walker.active || !this.onAgentMenu) return;
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const at = new Vector2((event.clientX - rect.x) * 2 / rect.width - 1, 1 - (event.clientY - rect.y) * 2 / rect.height);
+    const agent = this.hit(at, Infinity, false)?.location?.agent;
+    if (!agent) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.onAgentMenu(agent, event.clientX, event.clientY);
   };
 
   private movePick = (event: PointerEvent) => {
@@ -1424,6 +1447,7 @@ export class OfficeScene {
     this.renderer.domElement.removeEventListener('pointermove', this.movePick);
     this.renderer.domElement.removeEventListener('pointerup', this.pick);
     this.renderer.domElement.removeEventListener('pointercancel', this.cancelPick);
+    this.renderer.domElement.removeEventListener('contextmenu', this.agentMenu);
     this.renderer.domElement.removeEventListener('keydown', this.cameraKeyMoved);
     this.renderer.dispose();
     this.renderer.forceContextLoss();

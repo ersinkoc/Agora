@@ -862,5 +862,3 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - M7.8 (2026-12-02): the first real update of each OS from a published release, through the window, once the release after 0.3.50 is
   cut (the rehearsal used test keys and loopback): on macOS whether an ad hoc program swapped in asks for Local Network again on a LAN
   hub address; a put-back is reported only by programs from that release on.
-- **A right click on an agent in the Office** (t-5511, 2026-12-09). The 3D Office's canvas prevents the browser's menu and opens
-  none of its own; a picked avatar could open that agent's menu (`useAgentMenu`), as its card does elsewhere.

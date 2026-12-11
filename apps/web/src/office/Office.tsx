@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useAgentMenu, useAgentMenuAt } from '../components/agentMenu';
 import { SidebarNeeds } from './sidebarNeeds';
 import { useTouch } from '../terminal/KeyBar';
 import { PHONE_QUERY } from '../phone/nav';
@@ -324,6 +325,15 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const skipMemory = useSkipMemory();
   const asking = useMemo(() => requestsByAgent(approvals, isDismissedUnknown), [approvals, skipMemory]);
   const tiles = useMemo(() => new Map(fleet.map((entry) => [entry.id, entry])), [fleet]);
+  // t-5511: an agent's own menu on a right click, as its card has elsewhere: on its floor tag, and on its avatar or desk in the scene.
+  const agentMenu = useAgentMenu('row', true);
+  const agentMenuAt = useAgentMenuAt('row');
+  const sceneMenu = useRef<(agentId: string, x: number, y: number) => void>(() => {});
+  sceneMenu.current = (agentId, x, y) => {
+    const tile = tiles.get(agentId);
+    if (tile) agentMenuAt(tile, x, y, host.current?.querySelector('canvas') ?? null);
+  };
+  const openSceneAgentMenu = useCallback((agentId: string, x: number, y: number) => sceneMenu.current(agentId, x, y), []);
   // Office round 5: the floor's agents that share a workspace; its changed files are said once, by the floor, not on each of their tags.
   const sharing = useMemo(() => (floor ? sharingWorkspace(floor.agents, tiles) : new Set<string>()), [floor, tiles]);
   // Office round 5: Campus's "Needs you" in the window's own order, the request that runs out first, then who has waited longest.
@@ -457,7 +467,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     if (!host.current || !labels.current || unavailable) return;
     let scene: OfficeScene;
     try {
-      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit, setWalkTarget, leaveWalk, openSceneBoard, setRecallCues, showRepository);
+      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit, setWalkTarget, leaveWalk, openSceneBoard, setRecallCues, showRepository, openSceneAgentMenu);
     } catch {
       setUnavailable(true);
       return;
@@ -467,7 +477,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
       scene.dispose();
       engine.current = null;
     };
-  }, [hasBuildings, unavailable, visit, leaveWalk, openSceneBoard, showRepository]);
+  }, [hasBuildings, unavailable, visit, leaveWalk, openSceneBoard, showRepository, openSceneAgentMenu]);
 
   // t-3145: on a narrow stage (the compact one of office.css, 28rem) the title card and the controls cover much of the canvas; the
   // scene frames the campus between them. Measured when any of the three changes size, never per frame.
@@ -605,7 +615,9 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   const what = building.online ? doing(entry) : undefined;
                   const stuck = stalled(entry, building.online);
                   const unread = officeUnread(tiles.get(entry.id), building.online);
+                  const tile = tiles.get(entry.id);
                   return <button key={entry.id} type="button" className="office-tag office-agent-tag" data-state={state} data-stalled={stuck || undefined}
+                    {...(tile ? agentMenu(tile) : {})}
                     data-point={officeKey(building.id, floor.id, entry.id)} data-sig={JSON.stringify([state, what, entry.state, stuck, unread])} hidden
                     onClick={() => agent ? onOpen(entry.id) : selectAgent(entry.id)}>
                     <Mark state={state} />

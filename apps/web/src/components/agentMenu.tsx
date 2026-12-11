@@ -8,9 +8,10 @@ import type { AgentTileModel, ResumeAction } from '../model';
 import { closeAsk, type CloseAsk } from '../net/closeAgent';
 import { visible } from '../net/hidden';
 import { lastReplyAsk } from '../net/lastReply';
-import { contextMenu } from '../layout/ContextMenu';
+import { contextMenu, openContextMenu } from '../layout/ContextMenu';
 import type { MenuItem } from '../layout/Menu';
 import { CloseAgentContext } from './CloseAgent';
+import { Mark } from './StateBadge';
 import { LastReplyContext } from './LastReply';
 
 export interface AgentMenuActions {
@@ -33,6 +34,9 @@ export interface AgentMenuFacts {
   lastReply: boolean; // this agent's last reply can be read
   rename?: () => void;
   where: CloseAsk['where'];
+  /** t-5511: the menu names its agent above its first row (its state dot and name), where the click that opened it may have been near
+   *  another agent's (the 3D Office's scene and floor tags). */
+  named?: boolean;
 }
 
 /** What ended the agent offers to do again: resume it, start it again, or stop its old process first (as its row's button). */
@@ -56,16 +60,27 @@ export function agentMenuItems(a: AgentTileModel, f: AgentMenuFacts): MenuItem[]
   const out = items.filter((x): x is MenuItem => !!x);
   // A divider never opens the list.
   if (out[0]?.divider) out[0] = { ...out[0], divider: false };
+  if (f.named && out[0]) out[0] = { ...out[0], heading: a.name, headingLead: <span className={`state state--${a.state}`}><Mark state={a.state} /></span> };
   return out;
 }
 
 /** The right-click handlers for an agent in this part of the window: `menuFor(agent, rename?)` gives an element's handlers. */
-export function useAgentMenu(where: CloseAsk['where']) {
+export function useAgentMenu(where: CloseAsk['where'], named = false) {
   const actions = useContext(AgentMenuContext);
   const canClose = !!useContext(CloseAgentContext);
   const lastReply = useContext(LastReplyContext);
   return (a: AgentTileModel, rename?: () => void) => contextMenu(t('agent-actions', { name: visible(a.name) }),
-    () => agentMenuItems(a, { actions, canClose, lastReply: !!lastReply?.offered(a), where, ...(rename ? { rename } : {}) }));
+    () => agentMenuItems(a, { actions, canClose, lastReply: !!lastReply?.offered(a), where, named, ...(rename ? { rename } : {}) }));
+}
+
+/** Opens an agent's menu at a viewport point, for a part of the window that draws no element of its own for each agent: the 3D Office's
+ *  canvas, where a right click on an agent's avatar opens it (t-5511). */
+export function useAgentMenuAt(where: CloseAsk['where']) {
+  const actions = useContext(AgentMenuContext);
+  const canClose = !!useContext(CloseAgentContext);
+  const lastReply = useContext(LastReplyContext);
+  return (a: AgentTileModel, x: number, y: number, opener: HTMLElement | null) => openContextMenu(t('agent-actions', { name: visible(a.name) }),
+    agentMenuItems(a, { actions, canClose, lastReply: !!lastReply?.offered(a), where, named: true }), x, y, opener);
 }
 
 /** An area (a pane's header) whose right-click menu is its agent's. */

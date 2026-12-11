@@ -248,7 +248,10 @@ Focus + strip:
   on a row, link, field or selection opens its menu. Fields keep the system's editing menu where the browser cannot read the clipboard.
   In the window shell the rows with a ⋯ or a card menu answer a right click with the same items: a project row on Home and Board its
   project menu, a machine row on Home and Machines the machine card's (Start an agent here while it is online, Copy machine ID, …),
-  and a row in Needs you its agent's menu, never Allow or Deny, which stay on the signed request.
+  and a row in Needs you its agent's menu, never Allow or Deny, which stay on the signed request. In the 3D Office an agent's name tag
+  on its floor, and the agent itself in the scene (where a left click would select it), answer a right click with its agent's menu
+  (t-5511), named above its first row (state dot and name), since two agents can stand close together; a right drag still pans the
+  camera and opens none, the ground opens none, and walk mode opens none.
   The desktop shell disables developer tools in release builds and prevents the WebView menu at the window boundary, including while the page is
   loading. Its connection screen provides its own edit menu for the address and certificate. Keyboard paste remains available
   when the engine does not expose a clipboard reader to that screen.
