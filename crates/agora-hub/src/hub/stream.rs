@@ -390,6 +390,8 @@ impl Hub {
             Some(C::BoardJoin(c)) => &mut c.project_id,
             Some(C::DeliverTaskHandoff(c)) => &mut c.project_id,
             Some(C::DeliverTaskAcceptanceNotice(c)) => &mut c.project_id,
+            // ADR-0170 (t-5861 step 3): a start grant on the target is kept under the target's own spelling of the project.
+            Some(C::HelperStart(c)) => &mut c.from_project_id,
             _ => return req,
         };
         let g = self.lock();

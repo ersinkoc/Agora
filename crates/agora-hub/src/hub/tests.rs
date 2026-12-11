@@ -3428,6 +3428,23 @@ mod hub_tests {
             join.command,
             Some(agora_protocol::v1::command_request::Command::BoardJoin(j)) if j.project_id == old
         ));
+        // ADR-0170 (t-5861 step 3): a carried start's asker's project, for a start grant the target keeps under its own spelling.
+        let carried = hub.spelled_for(
+            "old",
+            agora_protocol::v1::CommandRequest {
+                command: Some(agora_protocol::v1::command_request::Command::HelperStart(
+                    agora_protocol::v1::HelperStart {
+                        from_project_id: folded.clone(),
+                        ..Default::default()
+                    },
+                )),
+                ..Default::default()
+            },
+        );
+        assert!(matches!(
+            carried.command,
+            Some(agora_protocol::v1::command_request::Command::HelperStart(h)) if h.from_project_id == old
+        ));
         // Stored events keep what the node sent.
         let stored = hub.store().events_after(0, 100).unwrap();
         assert!(stored.iter().any(|stored| {

@@ -938,10 +938,12 @@ impl Scope {
     /// t-3777: what a member sees of a machine's grants: the typing and command grants they signed, with a device of theirs
     /// (`signers`), for their own projects and agents. A grant the owner or another member signed for the same project is theirs, not
     /// this member's. A helper's grant (ADR-0057, with a kind and a folder) is the owner's answer to an agent's ask, and a standing
-    /// grant for another machine's starts (ADR-0119) concerns the whole machine: neither is shown.
+    /// grant for another machine's starts (ADR-0119) concerns the whole machine: neither is shown. Nor is a start grant (ADR-0170,
+    /// t-5861 step 3): the owner's, for the whole machine, with its signature.
     fn confine_grants(&self, node: &str, l: &mut v1::GrantListResult, signers: &BTreeSet<String>) {
         l.grants.retain(|g| self.grant_theirs(node, g, signers));
         l.remote_grants.clear();
+        l.start_grants.clear();
     }
 
     /// t-3777: a typing or command grant (no helper's kind) one of the member's devices signed, for a scope they hold.
@@ -962,7 +964,13 @@ impl Scope {
         id: &str,
         signers: &BTreeSet<String>,
     ) -> bool {
-        if id.is_empty() || list.remote_grants.iter().any(|r| r.grant_id == id) {
+        if id.is_empty()
+            || list.remote_grants.iter().any(|r| r.grant_id == id)
+            || list
+                .start_grants
+                .iter()
+                .any(|s| s.grant.as_ref().is_some_and(|g| g.grant_id == id))
+        {
             return false;
         }
         let mut same = list.grants.iter().filter(|g| g.grant_id == id);
@@ -2248,7 +2256,16 @@ mod tests {
                 grant_id: "r-1".into(),
                 ..Default::default()
             }],
-            start_grants: Vec::new(),
+            // ADR-0170 (t-5861 step 3): the owner's start grant for the machine, signed.
+            start_grants: vec![v1::StartGrantInfo {
+                grant: Some(v1::StartGrant {
+                    grant_id: "s-1".into(),
+                    project_id: "github.com/Team/Repo#root".into(),
+                    signature: vec![1; 64],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
         };
         let mut resp = v1::CommandResponse {
             request_id: "c".into(),
@@ -2266,6 +2283,7 @@ mod tests {
         let ids: Vec<&str> = l.grants.iter().map(|g| g.grant_id.as_str()).collect();
         assert_eq!(ids, ["g-project", "g-agent", "g-old-device"]);
         assert!(l.remote_grants.is_empty());
+        assert!(l.start_grants.is_empty());
         // Without the member's devices the list is not theirs to see at all.
         let mut unknown = v1::CommandResponse {
             request_id: "c".into(),
@@ -2311,6 +2329,13 @@ mod tests {
         let mut helper_twin = listed();
         helper_twin.grants[5].grant_id = "g-project".into();
         assert!(!s.may_revoke("n1", &helper_twin, "g-project", &signers));
+        // Nor an id that is also a start grant's.
+        let mut start_twin = listed();
+        if let Some(g) = start_twin.start_grants[0].grant.as_mut() {
+            g.grant_id = "g-agent".into();
+        }
+        assert!(!s.may_revoke("n1", &start_twin, "g-agent", &signers));
+        assert!(!s.may_revoke("n1", &listed(), "s-1", &signers));
     }
 
     #[test]

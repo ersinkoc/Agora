@@ -3782,7 +3782,9 @@ make it the only thing that gives a leader anything.
 Node step: a node offers `agent.start_grant.v1` and answers `StartGrantSet`, `StartGrantEnd`, `StartedAgentsStop` and the start grants
 of `GrantList` where the hub's commands enter, never on its local socket. The hub relays them only from the unscoped owner's session and
 only to a node that offers it (`protocol.capability_missing` `capability` `agent.start_grant.v1` otherwise), and agrees on the capability
-from its own step (t-5861 step 3): until then no grant reaches a node.
+from its own step (t-5861 step 3). Hub step: a member's (or a scoped window's) `GrantList` answer never shows a machine's start grants
+(the owner's, for the whole machine, with their signatures), and a member may not end a grant by an id that is also a start grant's; a
+carried `HelperStart` names its asker's project as the hub knows it (below).
 
 - **What it changes.** A machine's owner may let agents start agents on that machine with no card. With a start grant in force for a
   project on a machine, an agent's `agent_start` there (from an agent of the same machine, or carried as `HelperStart` from another)
@@ -3836,11 +3838,13 @@ from its own step (t-5861 step 3): until then no grant reaches a node.
   covered start launches the kind with the prompt exactly as given as its first turn, with its option that skips permissions when the
   grant says so and the kind has one (a kind without one starts without it), answers the asking agent `{ agent_id, skips_permissions }`,
   and announces `AgentStarted` with `parent_agent_id` (who asked) and `start_grant_id` (41), which the node's ledger keeps across a restart.
-  A carried start answers `HelperStartAccepted` with `granted` and the start grant's id. `HelperStart.from_project_id` (17) is the asking
-  machine's word for the asking agent's project; `who` checks it and the team's bound leader run, and against a hostile hub it is
-  advisory: the owner-signed machine, project, kinds, folders, limits and end are the boundary (threat model T130). **Carried starts
-  (2b-3):** the asking machine fills `from_project_id` with the asking agent's project as it keeps it (the folded id) and keeps its own
-  checks (the asker may ask, its depth, its helpers), so under ADR-0170 a project's top agent, its leader, starts agents on any machine.
+  A carried start answers `HelperStartAccepted` with `granted` and the start grant's id. `HelperStart.from_project_id` (17) is the hub's
+  word for the asking agent's project: the hub writes it from its own record of the asking agent's running run (as it writes `origin` and
+  the chain), in the target's spelling of the project (ADR-0115), and leaves it empty for an asker it does not know as running, whatever
+  the asking machine claimed; `who` checks it and the team's bound leader run, and against a hostile hub it is advisory: the
+  owner-signed machine, project, kinds, folders, limits and end are the boundary (threat model T130). **Carried starts (2b-3):** the
+  asking machine fills `from_project_id` with the asking agent's project as it keeps it (the folded id), which the hub replaces, and
+  keeps its own checks (the asker may ask, its depth, its helpers), so under ADR-0170 a project's top agent, its leader, starts agents on any machine.
   The receiving machine takes a carried start only when its own `mesh.remote_helpers` policy allows carried starts at all; then a grant
   in force there for `from_project_id` decides it alone (the asker named `<origin>/<agent>`; `leader` is the team's bound leader run on
   the asking machine), with the grant's limits in place of ADR-0119's helpers per machine and per run, and its refusal code is the

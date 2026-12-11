@@ -22,12 +22,12 @@ use crate::{home, Opts, Say};
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 
 /// What a node offers that this hub does not agree on yet, so it refuses every command that needs it. Each one names the step that
-/// takes it out of here and adds it to `HUB_CAPABILITIES`: ADR-0170's `agent.start_grant.v1` (t-5861 step 2, the node keeps and
-/// checks the grants; it leaves with step 3, the hub's relay). Earlier: ADR-0100 Amendment A's `terminal.repaint.v1` left with its hub
-/// step (t-4606 step 3), t-3741's `team_chat.post.v1` with its hub step, ADR-0041 Amendment C's `node.typing.v1` with its hub step
-/// (t-3922 step 3), ADR-0161's `agent.activity.v1` with its hub step.
+/// takes it out of here and adds it to `HUB_CAPABILITIES`. None now: ADR-0170's `agent.start_grant.v1` left with t-5861 step 3 (the
+/// hub's relay); earlier, ADR-0100 Amendment A's `terminal.repaint.v1` with its hub step (t-4606 step 3), t-3741's
+/// `team_chat.post.v1` with its hub step, ADR-0041 Amendment C's `node.typing.v1` with its hub step (t-3922 step 3), ADR-0161's
+/// `agent.activity.v1` with its hub step.
 #[cfg(test)]
-const NOT_YET_ON_THE_HUB: &[&str] = &[agora_protocol::handshake::AGENT_START_GRANT_V1];
+const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate) and ADR-0019 Amendment C's `hub.restart.v1` (t-5509 schema step; it leaves with C3) and
@@ -71,6 +71,10 @@ const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// `directory.list` was missing once, #378); `the_hub_agrees_on_every_capability_a_node_offers` checks it. A capability added here
 /// that no node offers (only the hub or clients use it) is not covered by that check: give it a test of its own.
 const HUB_CAPABILITIES: &[&str] = &[
+    // ADR-0170 (t-5861 step 3): the owner's start grants (`StartGrantSet`, `StartGrantEnd`, `StartedAgentsStop`) go to a node that keeps
+    // them, from the unscoped owner only; a member's grant list never shows them; a carried start names its asker's project as the hub
+    // knows it.
+    agora_protocol::handshake::AGENT_START_GRANT_V1,
     // ADR-0122 Amendment B decision 7: an agent's start may name the items it was not given (`SharedItemRef.not_given_code`); the hub
     // keeps them in the agent's snapshot with the code, and the window says why.
     agora_protocol::handshake::SHARE_ITEMS_NOT_GIVEN,

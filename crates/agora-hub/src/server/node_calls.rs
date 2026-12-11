@@ -247,6 +247,12 @@ pub(super) fn helper_for_node(
             }
             h.origin = node_id.to_string();
             let parent = hub.helper_notice_parent(node_id, &h.from_agent, &h.from_run_id);
+            // ADR-0170 (t-5861 step 3): the asker's project is the hub's word, from its own record of the asking agent's running run
+            // (a start grant on the target is for that project); an asker it does not know as running names none.
+            h.from_project_id = parent
+                .as_ref()
+                .map(|p| p.project_id.clone())
+                .unwrap_or_default();
             let mut chain = hub
                 .helpers()
                 .chain_of(node_id, &h.from_agent, &h.from_run_id);
@@ -356,6 +362,8 @@ pub(super) fn helper_for_node(
         target_node: String::new(),
         command: Some(command),
     };
+    // ADR-0115: the target reads a project in its own spelling (a carried start's asker's project, ADR-0170).
+    let forwarded = hub.spelled_for(&target, forwarded);
     let reply = match hub.router().send(&target, forwarded) {
         Ok(r) => r,
         Err(e) => {

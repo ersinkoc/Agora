@@ -5872,6 +5872,61 @@ fn helper_start(id: &str, target: &str, claimed_origin: &str, depth: u32) -> Fra
     f(STREAM_COMMANDS, 0, req.encode_to_vec())
 }
 
+/// ADR-0170 (t-5861 step 3): a carried start names the asking agent's project as the hub knows it (the agent's running run, as its
+/// machine announced it), never as the asking machine claims it: a start grant on the target is for that project. An asker the hub does
+/// not know as running names none (so the target decides it as ADR-0119 says).
+#[tokio::test]
+async fn a_carried_start_names_the_askers_project_as_the_hub_knows_it() {
+    let st = helpers_state();
+    let mut n1 = helper_node(&st, "n1").await;
+    let mut n2 = helper_node(&st, "n2").await;
+    let claimed = |id: &str, agent: &str, start: u8| {
+        let mut req =
+            v1::CommandRequest::decode(helper_start(id, "n2", "", 0).payload.as_slice()).unwrap();
+        let Some(command_request::Command::HelperStart(h)) = &mut req.command else {
+            panic!("not a helper start");
+        };
+        h.from_agent = agent.into();
+        h.start_id = vec![start; 16];
+        h.from_project_id = "github.com/acme/other".into();
+        f(STREAM_COMMANDS, 0, req.encode_to_vec())
+    };
+    let carried_project = |got: v1::CommandRequest| match got.command {
+        Some(command_request::Command::HelperStart(h)) => h.from_project_id,
+        other => panic!("not a helper start: {other:?}"),
+    };
+    n1.send(&claimed("p1", "agent-5", 11)).await.unwrap();
+    let got = command_to_node(&mut n2, Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(carried_project(got), "");
+    // The hub sees agent-3 run in a project on n1: its start names that project, whatever n1 claims.
+    n1.send(&f(
+        STREAM_EVENTS,
+        kinds::EVENT,
+        event(
+            "n1",
+            2,
+            Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-3".into(),
+                node_id: "n1".into(),
+                kind: "codex".into(),
+                project_id: "github.com/acme/shop".into(),
+                run_id: vec![1; 16],
+                ..Default::default()
+            }),
+        ),
+    ))
+    .await
+    .unwrap();
+    next_ack(&mut n1).await;
+    n1.send(&claimed("p2", "agent-3", 12)).await.unwrap();
+    let got = command_to_node(&mut n2, Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(carried_project(got), "github.com/acme/shop");
+}
+
 /// ADR-0119 decision 2 and Amendment A: the hub writes the origin and root, carries the depth floor, and remembers the effective
 /// depth for the helper's own starts. The hub relays the first answer and carries the result back only for a start it carried.
 #[tokio::test]
