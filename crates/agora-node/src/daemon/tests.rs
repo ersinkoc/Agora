@@ -2436,3 +2436,21 @@ mod standby_look_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// t-6196 (#1274): a machine says the name its environment gives (whole, as the browser tests set it), else its host name now up to
+/// its first dot, whatever its id; with neither it says its id.
+#[test]
+fn a_machine_says_its_host_name_now_beside_its_first_id() {
+    use super::events::host_name;
+    let sys = |h: &str| Some(h.to_string());
+    assert_eq!(host_name(None, sys("new-name"), "old-name"), "new-name");
+    assert_eq!(host_name(None, sys(" mac.lan\n"), "mac"), "mac");
+    assert_eq!(host_name(None, sys("DESKTOP-1"), "pc"), "DESKTOP-1");
+    assert_eq!(host_name(None, sys("."), "pc"), "pc");
+    assert_eq!(host_name(None, None, "pc"), "pc");
+    assert_eq!(
+        host_name(sys("Build server"), sys("ci-7"), "pc"),
+        "Build server"
+    );
+    assert_eq!(host_name(sys(" "), sys("ci-7"), "pc"), "ci-7");
+}

@@ -2,6 +2,22 @@
 
 use super::*;
 
+/// t-6196 (#1274): the name `NodeOnline` gives this machine. `HOSTNAME` (or `COMPUTERNAME`) when its environment names one, whole, as
+/// before (a shell exports it, and the browser tests name their machines with it); else its host name now, as the system says it, up
+/// to its first dot (`mac` for `mac.lan`, as its id was made from it); else its id. A service started without `HOSTNAME` (systemd's,
+/// so the hub's own node) used to say only its id, so a machine whose host name changed after its first start showed its old one.
+pub(super) fn host_name(env: Option<String>, system: Option<String>, node: &str) -> String {
+    if let Some(named) = env.filter(|h| !h.trim().is_empty()) {
+        return named;
+    }
+    system
+        .as_deref()
+        .map(str::trim)
+        .and_then(|h| h.split('.').next())
+        .filter(|h| !h.is_empty())
+        .map_or_else(|| node.to_string(), str::to_string)
+}
+
 impl EventSink {
     pub(crate) fn redact_task_text(&self, text: &mut String, cap: usize) {
         if let Some(store) = self.secrets.get() {
@@ -1296,9 +1312,13 @@ impl EventSink {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let host = std::env::var("HOSTNAME")
-            .or_else(|_| std::env::var("COMPUTERNAME"))
-            .unwrap_or_else(|_| node.to_string());
+        let host = host_name(
+            std::env::var("HOSTNAME")
+                .or_else(|_| std::env::var("COMPUTERNAME"))
+                .ok(),
+            agora_platform::hostname(),
+            node,
+        );
         self.record(Body::NodeOnline(v1::NodeOnline {
             node_id: node.to_string(),
             hostname: host,
