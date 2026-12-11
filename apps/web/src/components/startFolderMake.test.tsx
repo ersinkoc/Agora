@@ -127,4 +127,23 @@ describe('a new folder and a clone from the start window (ADR-0171)', () => {
     expect(win().querySelector('[data-clone-repo] [role=alert]')?.textContent).toContain('cancelled');
     expect(button('Try again')).toBeDefined();
   });
+
+  it('opens a clone still running after a reload with its Stop, and forgets one that ended unseen (t-6137)', async () => {
+    const kept = new Map<string, string>();
+    const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } };
+    new CloneBoard(store, 'k').started('n1', 'cl-7', '/home/a/r', { address: 'o/r', parent: '/home/a', name: 'r', branch: '', submodules: false });
+    const board = new CloneBoard(store, 'k');
+    const cancelClone = vi.fn(async () => { throw new CommandError('auth.forbidden', { action: 'RepoCloneCancel' }); });
+    await open(both, { clone: vi.fn(), cancelClone, board });
+    expect(win().querySelector('[data-clone-repo]')).not.toBeNull();
+    expect(labelled('Repository address')?.value).toBe('o/r');
+    expect(win().querySelector('[data-clone-progress]')).not.toBeNull();
+    click(button('Cancel the clone'));
+    await flush();
+    expect(cancelClone).toHaveBeenCalledWith('n1', 'cl-7');
+    expect(win().querySelector('[data-clone-progress]')).toBeNull();
+    expect(board.running('n1')).toBeUndefined();
+    expect(kept.has('k')).toBe(false);
+  });
 });
+

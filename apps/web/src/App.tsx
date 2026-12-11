@@ -372,7 +372,13 @@ export function App() {
   // clone's progress lines and end come over the link into this window's board. Decision 5 (step 3): whoever may start an agent there,
   // so a member too, in the folders of their projects the dialog's browser shows (the hub and the machine check the place); a viewer
   // never. An older hub refuses a member's (`auth.forbidden`).
-  const cloneBoard = useMemo(() => new CloneBoard(), [hub]);
+  // t-6137: a running clone is remembered for this tab, per hub, so a reload shows it again with its Stop (the hub follows a clone for
+  // its asker's every window).
+  const cloneBoard = useMemo(() => {
+    let store: Storage | undefined;
+    try { store = window.sessionStorage; } catch { store = undefined; }
+    return new CloneBoard(store, `agora.clones.${hub?.url ?? ''}`);
+  }, [hub]);
   const folderActions = useMemo<FolderActions | undefined>(() => (api && device && mayChange(role) ? {
     board: cloneBoard,
     makeFolder: async (node, parent, name) => {
@@ -391,7 +397,7 @@ export function App() {
       const ok = await api.command(node, { repoClone: { ...ask, authorization } });
       const s = ok.repoCloneStarted;
       if (!s?.cloneId) throw { code: 'protocol.capability_missing' };
-      cloneBoard.started(node, s.cloneId, s.path ?? '');
+      cloneBoard.started(node, s.cloneId, s.path ?? '', typed);
       return { cloneId: s.cloneId, path: s.path ?? '' };
     },
     cancelClone: async (node, cloneId) => { await api.command(node, { repoCloneCancel: { cloneId } }); },

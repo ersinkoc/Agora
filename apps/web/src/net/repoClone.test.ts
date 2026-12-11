@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { toHex } from './approval';
-import { CloneBoard, folderCreateMessage, hostOf, repoCloneMessage, repoName } from './repoClone';
+import { CLONE_KEEP_MS, CloneBoard, folderCreateMessage, hostOf, repoCloneMessage, repoName } from './repoClone';
 
 // ADR-0171 (t-5890): the window signs the same bytes as the node checks (vectors shared with crates/agora-protocol and the node).
 interface FolderCase { name: string; node_id: string; parent: string; folder: string; nonce: string; expires_at_ms: number; signed_hex: string }
@@ -45,5 +45,34 @@ describe('a new folder and a clone (ADR-0171)', () => {
     b.progress({ nodeId: 'laptop', cloneId: 'cl-1', line: 'late', percent: 99 });
     expect(seen).toEqual([40, 40]);
     stop();
+  });
+
+  it('remembers a running clone for a reload of the tab until it ends (t-6137)', () => {
+    const kept = new Map<string, string>();
+    const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } };
+    let now = 1_000_000;
+    const ask = { address: 'o/r', parent: '/w', name: 'r', branch: 'main', submodules: true };
+    const before = new CloneBoard(store, 'k', () => now);
+    before.started('laptop', 'cl-1', '/w/r', ask);
+    before.started('laptop', 'cl-2', '/w/s');
+    before.finished({ nodeId: 'laptop', cloneId: 'cl-2', path: '/w/s' });
+    // The reload: a new board over the same storage has the running one, as asked, and not the ended one.
+    const after = new CloneBoard(store, 'k', () => now);
+    expect(after.running('laptop')).toMatchObject({ cloneId: 'cl-1', path: '/w/r', done: false, restored: true, ask });
+    expect(after.get('laptop', 'cl-2')).toBeUndefined();
+    expect(after.running('desk')).toBeUndefined();
+    after.progress({ nodeId: 'laptop', cloneId: 'cl-1', line: 'Receiving objects:  10%', percent: 10 });
+    expect(after.get('laptop', 'cl-1')?.percent).toBe(10);
+    // Forgotten after 35 minutes, and when it ends.
+    now += CLONE_KEEP_MS;
+    expect(new CloneBoard(store, 'k', () => now).running('laptop')).toBeUndefined();
+    now -= CLONE_KEEP_MS;
+    after.finished({ nodeId: 'laptop', cloneId: 'cl-1', path: '/w/r' });
+    expect(kept.has('k')).toBe(false);
+    // Anything else in the storage is nothing.
+    kept.set('k', '[{"node":"laptop"},7,null,{"node":"x","cloneId":"c","path":"/p","at":"soon"}]');
+    expect(new CloneBoard(store, 'k', () => now).running('laptop')).toBeUndefined();
+    kept.set('k', '{');
+    expect(new CloneBoard(store, 'k', () => now).running('x')).toBeUndefined();
   });
 });

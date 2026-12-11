@@ -144,8 +144,10 @@ beside Browse folders opens a short form: the address (`https://…`, `ssh://…
 to clone into (the one being browsed, or the typed path), a folder name (the repository's name when left empty), a branch (the default one
 when left empty) and **With submodules**. The machine clones with its own Git sign-in; the form shows git's progress line and a bar, and
 **Cancel the clone** stops it. When it finishes the dialog goes on with the new folder chosen, as if it had been browsed to; a refusal or a
-failure is said in words (an address with a password in it, a name already there, a host the machine cannot sign in to). Each choice shows
-only when the chosen machine offers it (its policy can switch either off), and only in the owner's window for now.
+failure is said in words (an address with a password in it, a name already there, a host the machine cannot sign in to). A clone still
+running when the page is reloaded is shown again, as it was asked, with its progress and **Cancel the clone**, when the dialog is opened
+on that machine (t-6137); one that ended unseen meanwhile is dropped when Cancel finds it gone. Each choice shows only when the chosen
+machine offers it (its policy can switch either off), and only to people who may start an agent there, never a viewer.
 Screens: `docs/ux/screens/start-new-folder-*.png`, `start-clone-*.png` (`scripts/screenshots-start-clone.mjs`).
 
 ## The side panel's lists

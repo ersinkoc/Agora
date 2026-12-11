@@ -73,14 +73,16 @@ export function CloneRepo({ node, parent: initialParent, actions, onCloned, onCl
   onCloned: (path: string) => void;
   onClose: () => void;
 }) {
-  const [address, setAddress] = useState('');
-  const [parent, setParent] = useState(initialParent);
-  const [name, setName] = useState('');
-  const [branch, setBranch] = useState('');
-  const [submodules, setSubmodules] = useState(false);
+  // t-6137: a clone still running on this machine (also one from before a reload) is shown as it was asked, with its Stop.
+  const [runningNow] = useState(() => actions.board.running(node));
+  const [address, setAddress] = useState(runningNow?.ask?.address ?? '');
+  const [parent, setParent] = useState(runningNow?.ask?.parent || initialParent);
+  const [name, setName] = useState(runningNow?.ask?.name ?? '');
+  const [branch, setBranch] = useState(runningNow?.ask?.branch ?? '');
+  const [submodules, setSubmodules] = useState(runningNow?.ask?.submodules ?? false);
   const [starting, setStarting] = useState(false);
   const [failed, setFailed] = useState<Failure | undefined>();
-  const [state, setState] = useState<CloneState | undefined>();
+  const [state, setState] = useState<CloneState | undefined>(runningNow);
   const [cancelling, setCancelling] = useState(false);
   const told = useRef(false);
   useEffect(() => {
@@ -109,7 +111,13 @@ export function CloneRepo({ node, parent: initialParent, actions, onCloned, onCl
   const cancel = async () => {
     if (!state || !actions.cancelClone) return;
     setCancelling(true);
-    try { await actions.cancelClone(node, state.cloneId); } catch { /* the clone's end says what happened */ } finally { setCancelling(false); }
+    try {
+      await actions.cancelClone(node, state.cloneId);
+    } catch (e) {
+      // A clone brought back after a reload may have ended unseen: the hub no longer follows it, so it is forgotten here too.
+      // Otherwise the clone's end says what happened.
+      if (state.restored && failureOf(e).code === 'auth.forbidden') { actions.board.forget(node, state.cloneId); setState(undefined); }
+    } finally { setCancelling(false); }
   };
   const ended = state?.done && state.error ? state.error : undefined;
   const locked = starting || running;

@@ -1,7 +1,7 @@
 // ADR-0171 (t-5890 step 3): a new folder and a repository clone from the Start an agent dialog. The window signs exactly what it asks
 // for (`folder-create-v1`, `repo-clone-v1`; vectors in schema/fixtures/signing/, shared with the node), the machine checks and does
-// it; a clone's progress lines come to the window session that started it only (frame kind 9) and its end is the event
-// `RepoCloneFinished`.
+// it; a clone's progress lines come to the windows of the person who started it only (frame kind 9) and its end is the event
+// `RepoCloneFinished`. A running clone is remembered for this tab (sessionStorage), so a reload shows it again with its Stop (t-6137).
 import type { agora } from '../gen/agora.js';
 import { toHex, type Device } from './approval';
 
@@ -66,20 +66,61 @@ export interface CloneState {
   percent: number;
   done: boolean;
   error?: { code: string; params: Record<string, string> };
+  /** What was asked, so the box shows it again after a reload. */
+  ask?: CloneAsk;
+  /** Brought back from this tab's storage after a reload: the clone may have ended meanwhile, unseen. */
+  restored?: boolean;
 }
 
-/** The clones this window started, fed by the link (progress frames and the ending events). Memory only. */
+/** How long a running clone is remembered: the machine's 30-minute limit and a margin, as the hub follows it. */
+export const CLONE_KEEP_MS = 35 * 60 * 1000;
+
+/** Where running clones are remembered (sessionStorage in the window). */
+export type CloneStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+interface KeptClone { node: string; cloneId: string; path: string; ask?: CloneAsk; at: number }
+
+const text = (v: unknown, max: number) => (typeof v === 'string' && v.length <= max ? v : undefined);
+
+/** One remembered clone, or nothing for anything else: the storage is this tab's, but still read as data. */
+function keptClone(v: unknown): KeptClone | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const r = v as Record<string, unknown>;
+  const node = text(r.node, 128), cloneId = text(r.cloneId, 64), path = text(r.path, 4096);
+  if (!node || !cloneId || path === undefined || typeof r.at !== 'number') return undefined;
+  const a = r.ask as Record<string, unknown> | undefined;
+  const ask = a && typeof a === 'object' ? {
+    address: text(a.address, 2048) ?? '', parent: text(a.parent, 4096) ?? '', name: text(a.name, 255) ?? '',
+    branch: text(a.branch, 255) ?? '', submodules: a.submodules === true,
+  } : undefined;
+  return { node, cloneId, path, ask, at: r.at };
+}
+
+/** The clones this window started, fed by the link (progress frames and the ending events). Running ones are also remembered in
+ *  `store` under `storeKey`, for a reload of this tab, until each ends or [`CLONE_KEEP_MS`] passes. */
 export class CloneBoard {
   private readonly states = new Map<string, CloneState>();
   private readonly watchers = new Map<string, Set<(s: CloneState) => void>>();
   private static key(node: string, id: string) { return `${node}\0${id}`; }
 
-  /** A clone this window started (the machine's answer). */
-  started(node: string, cloneId: string, path: string): CloneState {
-    const s: CloneState = { node, cloneId, path, line: '', percent: 0, done: false };
+  constructor(private readonly store?: CloneStore, private readonly storeKey = 'agora.clones', private readonly now = () => Date.now()) {
+    for (const k of this.kept()) {
+      this.states.set(CloneBoard.key(k.node, k.cloneId), { node: k.node, cloneId: k.cloneId, path: k.path, line: '', percent: 0, done: false, ask: k.ask, restored: true });
+    }
+  }
+
+  /** A clone this window started (the machine's answer), with what was asked. */
+  started(node: string, cloneId: string, path: string, ask?: CloneAsk): CloneState {
+    const s: CloneState = { node, cloneId, path, line: '', percent: 0, done: false, ...(ask ? { ask } : {}) };
     this.states.set(CloneBoard.key(node, cloneId), s);
+    this.keep([...this.kept().filter((k) => k.node !== node || k.cloneId !== cloneId), { node, cloneId, path, ask, at: this.now() }]);
     this.tell(s);
     return s;
+  }
+
+  /** The newest clone still running on `node` that this window knows. */
+  running(node: string): CloneState | undefined {
+    return [...this.states.values()].reverse().find((s) => s.node === node && !s.done);
   }
 
   /** A progress line (frame kind 9). A line for a clone this window did not start, or one already ended, is dropped. */
@@ -95,6 +136,7 @@ export class CloneBoard {
     if (!s || s.done) return;
     const code = f.errorCode ?? '';
     const params: Record<string, string> = { detail: f.detail ?? '', exit_code: String(f.exitCode ?? 0), path: f.path || s.path, host: hostOf(f.address ?? '') };
+    this.unkeep(s.node, s.cloneId);
     this.set({ ...s, done: true, ...(f.path ? { path: f.path } : {}), ...(code ? { error: { code, params } } : { percent: 100 }) });
   }
 
@@ -110,7 +152,31 @@ export class CloneBoard {
   }
 
   /** Forgets a clone the window is done with. */
-  forget(node: string, cloneId: string) { this.states.delete(CloneBoard.key(node, cloneId)); }
+  forget(node: string, cloneId: string) { this.states.delete(CloneBoard.key(node, cloneId)); this.unkeep(node, cloneId); }
+
+  /** The remembered running clones still within [`CLONE_KEEP_MS`] (anything unreadable is nothing). */
+  private kept(): KeptClone[] {
+    if (!this.store) return [];
+    try {
+      const all: unknown = JSON.parse(this.store.getItem(this.storeKey) ?? '[]');
+      const since = this.now() - CLONE_KEEP_MS;
+      return Array.isArray(all) ? all.slice(0, 16).map(keptClone).filter((k): k is KeptClone => !!k && k.at > since && k.at <= this.now() + 60_000) : [];
+    } catch { return []; }
+  }
+
+  private keep(list: KeptClone[]) {
+    if (!this.store) return;
+    try {
+      if (list.length === 0) this.store.removeItem(this.storeKey);
+      else this.store.setItem(this.storeKey, JSON.stringify(list.slice(-16)));
+    } catch { /* storage full or refused: a reload then forgets the clone, as before */ }
+  }
+
+  private unkeep(node: string, cloneId: string) {
+    const kept = this.kept();
+    const left = kept.filter((k) => k.node !== node || k.cloneId !== cloneId);
+    if (left.length !== kept.length) this.keep(left);
+  }
 
   private set(s: CloneState) { this.states.set(CloneBoard.key(s.node, s.cloneId), s); this.tell(s); }
   private tell(s: CloneState) { for (const on of this.watchers.get(CloneBoard.key(s.node, s.cloneId)) ?? []) on(s); }
