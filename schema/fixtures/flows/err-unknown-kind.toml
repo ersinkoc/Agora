@@ -1,0 +1,8 @@
+format = 1
+name = "f"
+slots = ["dev"]
+
+[[steps]]
+id = "s"
+kind = "sleep"
+next = "s"

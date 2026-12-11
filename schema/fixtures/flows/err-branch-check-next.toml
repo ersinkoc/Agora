@@ -1,0 +1,14 @@
+format = 1
+name = "f"
+slots = ["dev"]
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "c"
+
+[[steps]]
+id = "c"
+kind = "check"
+argv = ["make"]
+next = "take"

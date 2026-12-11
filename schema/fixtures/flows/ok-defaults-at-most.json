@@ -1,0 +1,61 @@
+{
+  "ok": {
+    "name": "defaults",
+    "slots": [],
+    "steps": [
+      {
+        "id": "take",
+        "kind": "take",
+        "column": "todo",
+        "label": null,
+        "next": {
+          "to": 1,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "c",
+        "kind": "check",
+        "argv": [
+          "make",
+          "test"
+        ],
+        "dir": ".",
+        "timeout_s": 600,
+        "env": [],
+        "metric": {
+          "after": "warnings:",
+          "at_most": 3
+        },
+        "next": {
+          "to": 2,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "ok",
+        "kind": "branch",
+        "if_true": {
+          "to": 0,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        },
+        "if_false": {
+          "to": 0,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      }
+    ]
+  }
+}

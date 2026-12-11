@@ -1,0 +1,14 @@
+format = 1
+name = "f"
+slots = ["dev"]
+
+[[steps]]
+id = "take"
+kind = "take"
+next = { to = "give", tail = true }
+
+[[steps]]
+id = "give"
+kind = "give"
+slot = "dev"
+next = "take"

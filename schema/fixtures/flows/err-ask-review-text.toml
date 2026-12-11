@@ -1,0 +1,10 @@
+format = 1
+name = "f"
+slots = ["dev"]
+
+[[steps]]
+id = "a"
+kind = "ask"
+for = "review"
+text = "Sure?"
+next = "a"

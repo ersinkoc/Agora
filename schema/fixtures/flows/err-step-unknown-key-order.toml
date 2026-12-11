@@ -1,0 +1,10 @@
+format = 1
+name = "f"
+slots = ["dev"]
+
+[[steps]]
+id = "t"
+kind = "take"
+zz = 1
+aa = 1
+next = "t"

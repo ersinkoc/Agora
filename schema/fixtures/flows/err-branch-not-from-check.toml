@@ -1,0 +1,14 @@
+format = 1
+name = "f"
+slots = ["dev"]
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "b"
+
+[[steps]]
+id = "b"
+kind = "branch"
+if_true = "take"
+if_false = "take"

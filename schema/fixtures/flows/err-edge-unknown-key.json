@@ -1,0 +1,7 @@
+{
+  "err": {
+    "code": "unknown_key",
+    "at": "give",
+    "key": "next.bad"
+  }
+}

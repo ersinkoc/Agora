@@ -1,0 +1,14 @@
+format = 1
+name = "f"
+slots = ["dev"]
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "give"
+
+[[steps]]
+id = "give"
+kind = "give"
+slot = "qa"
+next = "take"

@@ -1,0 +1,9 @@
+format = 1
+name = "f"
+slots = ["dev"]
+
+[[steps]]
+id = "t"
+kind = "take"
+label = "a\u0007"
+next = "t"

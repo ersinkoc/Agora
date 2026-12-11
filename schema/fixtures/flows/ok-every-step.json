@@ -1,0 +1,210 @@
+{
+  "ok": {
+    "name": "every-step",
+    "slots": [
+      "developer",
+      "reviewer",
+      "qa"
+    ],
+    "steps": [
+      {
+        "id": "take",
+        "kind": "take",
+        "column": "blocked",
+        "label": "flow",
+        "next": {
+          "to": 1,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "give",
+        "kind": "give",
+        "slot": "developer",
+        "next": {
+          "to": 2,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "wait",
+        "kind": "wait",
+        "for": "reported",
+        "seconds": 3600,
+        "next": {
+          "to": 3,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        },
+        "given_back": {
+          "to": 7,
+          "note": "It came back.",
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        },
+        "timeout": {
+          "to": 9,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "bench",
+        "kind": "check",
+        "argv": [
+          "cargo",
+          "bench",
+          "--",
+          "--quick"
+        ],
+        "dir": "crates/agora-vt",
+        "timeout_s": 900,
+        "env": [
+          [
+            "CARGO_TERM_COLOR",
+            "never"
+          ],
+          [
+            "RUST_LOG",
+            "warn"
+          ]
+        ],
+        "metric": {
+          "after": "throughput:",
+          "at_least": 120.5
+        },
+        "next": {
+          "to": 4,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "bench-ok",
+        "kind": "branch",
+        "if_true": {
+          "to": 5,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        },
+        "if_false": {
+          "to": 1,
+          "note": "Too slow.",
+          "tail": true,
+          "max": 5,
+          "exhausted": {
+            "to": 7,
+            "note": "Gave up.",
+            "tail": false,
+            "max": null,
+            "exhausted": null
+          }
+        }
+      },
+      {
+        "id": "to-doing",
+        "kind": "move",
+        "column": "doing",
+        "next": {
+          "to": 6,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "wait-review",
+        "kind": "wait",
+        "for": "review_decided",
+        "seconds": null,
+        "next": {
+          "to": 7,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        },
+        "given_back": null,
+        "timeout": null
+      },
+      {
+        "id": "say-qa",
+        "kind": "message",
+        "to": {
+          "slot": "qa"
+        },
+        "text": "Over to you.",
+        "next": {
+          "to": 8,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "tell-person",
+        "kind": "message",
+        "to": "person",
+        "text": "Done.",
+        "next": {
+          "to": 9,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "ask-go-on",
+        "kind": "ask",
+        "for": "go_on",
+        "text": "Go on?",
+        "next": {
+          "to": 10,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        },
+        "returned": {
+          "to": 0,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        }
+      },
+      {
+        "id": "ask-review",
+        "kind": "ask",
+        "for": "review",
+        "text": null,
+        "next": {
+          "to": 0,
+          "note": null,
+          "tail": false,
+          "max": null,
+          "exhausted": null
+        },
+        "returned": null
+      }
+    ]
+  }
+}

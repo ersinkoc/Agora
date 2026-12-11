@@ -1,0 +1,10 @@
+format = 1
+name = "f"
+slots = ["dev"]
+
+[[steps]]
+id = "w"
+kind = "wait"
+for = "reported"
+seconds = 5
+next = "w"
