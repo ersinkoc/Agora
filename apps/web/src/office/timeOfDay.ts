@@ -1,0 +1,94 @@
+export type TimeOfDayPreset = 'day' | 'evening' | 'night';
+export type TimeOfDayMode = 'auto' | TimeOfDayPreset;
+
+export const TIME_OF_DAY_STORAGE_KEY = 'agora.office.timeOfDay';
+
+export function isTimeOfDayMode(value: string | null): value is TimeOfDayMode {
+  return value === 'auto' || value === 'day' || value === 'evening' || value === 'night';
+}
+
+export function resolveTimeOfDay(mode: TimeOfDayMode, now: Date = new Date()): TimeOfDayPreset {
+  if (mode !== 'auto') return mode;
+  const hour = now.getHours();
+  if (hour >= 6 && hour < 17) return 'day';
+  if (hour >= 17 && hour < 20) return 'evening';
+  return 'night';
+}
+
+export interface TimeOfDayRig {
+  skyTop: string;
+  skyBottom: string;
+  sunColor: string;
+  sunIntensity: number;
+  sunPosition: readonly [number, number, number];
+  ambientSky: string;
+  ambientGround: string;
+  ambientIntensity: number;
+  fillColor: string;
+  fillIntensity: number;
+  rimColor: string;
+  rimIntensity: number;
+  envIntensity: number;
+  exposure: number;
+  /** How strongly active building windows glow (`0` = muted glass, `1` = warm lit at night). */
+  windowGlow: number;
+}
+
+export function timeOfDayRig(preset: TimeOfDayPreset, daylightTheme: boolean): TimeOfDayRig {
+  switch (preset) {
+    case 'day':
+      return {
+        skyTop: 'transparent',
+        skyBottom: 'transparent',
+        sunColor: daylightTheme ? '#faf4ee' : '#f2ece6',
+        sunIntensity: daylightTheme ? 1.85 : 2.05,
+        sunPosition: [-0.65, 1.3, 0.65],
+        ambientSky: daylightTheme ? '#eef2fb' : '#dce6fa',
+        ambientGround: daylightTheme ? '#d2d4df' : '#64687a',
+        ambientIntensity: daylightTheme ? 0.65 : 0.95,
+        fillColor: daylightTheme ? '#c7d8f5' : '#8aa4d6',
+        fillIntensity: daylightTheme ? 0.45 : 0.85,
+        rimColor: daylightTheme ? '#d9e5fa' : '#b2c8f0',
+        rimIntensity: daylightTheme ? 0.65 : 1.05,
+        envIntensity: daylightTheme ? 0.52 : 0.34,
+        exposure: daylightTheme ? 1.05 : 1.15,
+        windowGlow: 0,
+      };
+    case 'evening':
+      return {
+        skyTop: daylightTheme ? '#c9888c' : '#2f1c36',
+        skyBottom: daylightTheme ? '#f2be8f' : '#18142b',
+        sunColor: '#ff9447',
+        sunIntensity: daylightTheme ? 2.25 : 2.1,
+        sunPosition: [1.65, 0.34, 0.72],
+        ambientSky: daylightTheme ? '#f0a684' : '#785680',
+        ambientGround: daylightTheme ? '#4c3b5c' : '#1d162c',
+        ambientIntensity: daylightTheme ? 0.45 : 0.38,
+        fillColor: '#697cc4',
+        fillIntensity: daylightTheme ? 0.28 : 0.25,
+        rimColor: '#ffb570',
+        rimIntensity: 0.75,
+        envIntensity: daylightTheme ? 0.20 : 0.16,
+        exposure: daylightTheme ? 1.02 : 1.08,
+        windowGlow: 0.72,
+      };
+    case 'night':
+      return {
+        skyTop: daylightTheme ? '#0c1428' : '#050812',
+        skyBottom: daylightTheme ? '#18274a' : '#0c152b',
+        sunColor: '#7ea8ff',
+        sunIntensity: daylightTheme ? 0.48 : 0.42,
+        sunPosition: [-0.92, 0.72, -0.58],
+        ambientSky: '#3b548a',
+        ambientGround: '#0e1320',
+        ambientIntensity: daylightTheme ? 0.18 : 0.14,
+        fillColor: '#364a78',
+        fillIntensity: 0.12,
+        rimColor: '#72a0ff',
+        rimIntensity: 0.48,
+        envIntensity: 0.04,
+        exposure: 0.96,
+        windowGlow: 1,
+      };
+  }
+}

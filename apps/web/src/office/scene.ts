@@ -1,5 +1,5 @@
 import {
-  ACESFilmicToneMapping, Box3, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Mesh, MeshBasicMaterial, PCFSoftShadowMap, PerspectiveCamera, PMREMGenerator, QuadraticBezierCurve3, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TextureLoader, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Curve,
+  ACESFilmicToneMapping, Box3, Color, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Mesh, MeshBasicMaterial, PCFSoftShadowMap, PerspectiveCamera, PMREMGenerator, QuadraticBezierCurve3, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TextureLoader, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Curve,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -24,6 +24,7 @@ import { FloorPulse } from './floorPulse';
 import { LABEL_GAP, meets, placeOffBody, type Rect } from './labelPlace';
 import { WORK_LEAN, type AvatarPose } from './avatarMotion';
 import { ContactShadows, contactSurfaces, type ContactSurfaces } from './contactShadows';
+import { timeOfDayRig, type TimeOfDayPreset, type TimeOfDayRig } from './timeOfDay';
 import oakUrl from './assets/oak.webp';
 
 export { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT };
@@ -164,6 +165,13 @@ export class OfficeScene {
   // Each drawn floor's light strips: the signal they show now and how to paint them again (a change of state rebuilds nothing, t-635).
   private floorStrips = new Map<string, { signal: FloorSignal; paint: FloorPaint }>();
   private floorPulse = new FloorPulse(() => this.invalidate());
+  private buildingWindows = new Map<string, { paint: (activeFloors: readonly boolean[], glow: number) => void; active: boolean[] }>();
+  private timeOfDay: TimeOfDayPreset = 'day';
+  private shadowExtent = 12;
+  private currentGlow = 0;
+  private lightTween?: { from: TimeOfDayRig; to: TimeOfDayRig; start: number; duration: number };
+  private cameraTween?: { fromTarget: Vector3; toTarget: Vector3; fromPos: Vector3; toPos: Vector3; start: number; duration: number };
+  private cameraTweenReady = false;
   private recallTrail = new RecallTrail();
   private recallCues: RecallCue[] = [];
   private nextCues: RecallCue[] = [];
@@ -209,6 +217,7 @@ export class OfficeScene {
     private onRepository?: () => void,
     /** t-5511: a right click on an agent's avatar or desk, with the viewport point it was at. */
     private onAgentMenu?: (agentId: string, x: number, y: number) => void,
+    private onUserInput?: () => void,
   ) {
     this.palette = officePalette(host);
     this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
@@ -341,11 +350,81 @@ export class OfficeScene {
     this.invalidate();
   }
 
+  setTimeOfDay(preset: TimeOfDayPreset, instant = false) {
+    if (this.timeOfDay === preset && !instant) return;
+    this.timeOfDay = preset;
+    const to = timeOfDayRig(preset, this.palette.daylight);
+    if (instant || this.reduced.matches) {
+      this.lightTween = undefined;
+      this.applyTimeOfDayRig(to);
+      this.invalidate();
+      return;
+    }
+    this.lightTween = { from: this.snapshotRig(), to, start: performance.now(), duration: 600 };
+    this.invalidate();
+  }
+
+  private snapshotRig(): TimeOfDayRig {
+    const pos = this.sun.position.clone().sub(this.center);
+    const scale = Math.max(1, this.shadowExtent);
+    return {
+      skyTop: this.host.style.getPropertyValue('--office-sky-top') || 'transparent',
+      skyBottom: this.host.style.getPropertyValue('--office-sky-bottom') || 'transparent',
+      sunColor: `#${this.sun.color.getHexString()}`,
+      sunIntensity: this.sun.intensity,
+      sunPosition: [pos.x / scale, pos.y / scale, pos.z / scale],
+      ambientSky: `#${this.ambient.color.getHexString()}`,
+      ambientGround: `#${this.ambient.groundColor.getHexString()}`,
+      ambientIntensity: this.ambient.intensity,
+      fillColor: `#${this.fill.color.getHexString()}`,
+      fillIntensity: this.fill.intensity,
+      rimColor: `#${this.rim.color.getHexString()}`,
+      rimIntensity: this.rim.intensity,
+      envIntensity: this.scene.environmentIntensity,
+      exposure: this.renderer.toneMappingExposure,
+      windowGlow: this.currentGlow,
+    };
+  }
+
+  private applyTimeOfDayRig(rig: TimeOfDayRig) {
+    this.renderer.toneMappingExposure = rig.exposure;
+    this.scene.environmentIntensity = rig.envIntensity;
+    this.ambient.color.set(rig.ambientSky);
+    this.ambient.groundColor.set(rig.ambientGround);
+    this.ambient.intensity = rig.ambientIntensity;
+    this.sun.color.set(rig.sunColor);
+    this.sun.intensity = rig.sunIntensity;
+    const extent = Math.max(12, this.shadowExtent);
+    this.sun.position.set(
+      this.center.x + rig.sunPosition[0] * extent,
+      this.center.y + Math.max(8, rig.sunPosition[1] * extent),
+      this.center.z + rig.sunPosition[2] * extent,
+    );
+    this.fill.color.set(rig.fillColor);
+    this.fill.intensity = rig.fillIntensity;
+    this.rim.color.set(rig.rimColor);
+    this.rim.intensity = rig.rimIntensity;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.currentGlow = rig.windowGlow;
+    for (const entry of this.buildingWindows.values()) entry.paint(entry.active, rig.windowGlow);
+    if (rig.skyTop === 'transparent') {
+      this.host.style.removeProperty('--office-sky-top');
+      this.host.style.removeProperty('--office-sky-bottom');
+    } else {
+      this.host.style.setProperty('--office-sky-top', rig.skyTop);
+      this.host.style.setProperty('--office-sky-bottom', rig.skyBottom);
+    }
+  }
+
   // Each figure takes its agent as it is now; one whose state changed is painted again (desk and mark), nothing rebuilt.
   private restate(buildings: readonly OfficeBuilding[]) {
     for (const building of buildings) {
       if (!building.online) continue;
-      for (const floor of building.floors) {
+      const windows = this.buildingWindows.get(building.id);
+      building.floors.forEach((floor, level) => {
+        if (windows && level < windows.active.length) {
+          windows.active[level] = floor.agents.some((a) => a.state === 'working' || a.state === 'needs-you');
+        }
         const strips = this.floorStrips.get(officeKey(building.id, floor.id));
         const signal = floorSignal(floor.agents);
         if (strips && strips.signal !== signal) {
@@ -362,7 +441,8 @@ export class OfficeScene {
           }
           figure.agent = agent;
         }
-      }
+      });
+      if (windows && this.currentGlow > 0) windows.paint(windows.active, this.currentGlow);
     }
   }
 
@@ -406,6 +486,7 @@ export class OfficeScene {
     this.catBody = undefined;
     this.catSurface = undefined;
     this.floorStrips.clear();
+    this.buildingWindows.clear();
     this.floorPulse.clear();
     this.buildingPorts.clear();
     this.boardPorts.clear();
@@ -477,7 +558,11 @@ export class OfficeScene {
         deck.width / 2, deck.depth / 2, landscape.obstacles, 0.21,
       );
       const style = houseStyle(p, building.id, building.online);
-      buildingCore(b, p, base, levels.length, style, building.online, showFloor);
+      const paintWindows = buildingCore(b, p, base, levels.length, style, building.online, showFloor);
+      this.buildingWindows.set(building.id, {
+        paint: paintWindows,
+        active: levels.map((floor) => building.online && !!floor?.agents.some((a) => a.state === 'working' || a.state === 'needs-you')),
+      });
       const view = officeGarden(b, p, base, style.facade, levels.length, landscape, building.online);
       this.model.add(view.car);
       this.lifts.set(building.id, { use: lift, cabin, view });
@@ -645,9 +730,9 @@ export class OfficeScene {
     this.frame.getCenter(this.center);
     const frameSize = this.frame.getSize(new Vector3());
     const shadowExtent = Math.max(12, frameSize.x, frameSize.z) * 0.72;
+    this.shadowExtent = shadowExtent;
     this.sun.target.position.copy(this.center);
     this.sun.target.updateMatrixWorld();
-    this.sun.position.set(this.center.x - shadowExtent * 0.65, this.center.y + Math.max(22, frameSize.y * 2.2), this.center.z + shadowExtent * 0.65);
     const shadowCam = this.sun.shadow.camera;
     shadowCam.left = -shadowExtent;
     shadowCam.right = shadowExtent;
@@ -656,7 +741,7 @@ export class OfficeScene {
     shadowCam.near = 1;
     shadowCam.far = Math.max(60, shadowExtent * 3.5);
     shadowCam.updateProjectionMatrix();
-    this.renderer.shadowMap.needsUpdate = true;
+    this.applyTimeOfDayRig(timeOfDayRig(this.timeOfDay, p.daylight));
     for (const flight of activeFlights) this.flights.push({ ...flight, model: this.flightModel(flight.kind, this.flights) });
     this.drawActors(performance.now());
   }
@@ -923,14 +1008,35 @@ export class OfficeScene {
         }
       }
     }
-    this.controls.target.copy(target);
-    this.controls.cursor.copy(this.center);
     this.controls.maxDistance = Math.max(260, distance * 1.2);
     this.controls.maxTargetRadius = Math.max(15, distance);
-    this.camera.position.copy(target).addScaledVector(view, distance);
-    this.controls.update();
-    this.invalidate();
+    this.easeCamera(target, distance, view, false);
   };
+
+  /** Shared camera tween (reused by navigation reset and Tour). Instant on first frame or under reduced motion. */
+  easeCamera(target: Vector3, distance: number, view: Vector3, instant = false) {
+    const toPos = target.clone().addScaledVector(view, distance);
+    if (instant || this.reduced.matches || !this.cameraTweenReady) {
+      this.cameraTweenReady = true;
+      this.cameraTween = undefined;
+      this.controls.target.copy(target);
+      this.controls.cursor.copy(this.center);
+      this.camera.position.copy(toPos);
+      this.controls.update();
+      this.invalidate();
+      return;
+    }
+    this.controls.cursor.copy(this.center);
+    this.cameraTween = {
+      fromTarget: this.controls.target.clone(),
+      toTarget: target.clone(),
+      fromPos: this.camera.position.clone(),
+      toPos,
+      start: performance.now(),
+      duration: 350,
+    };
+    this.invalidate();
+  }
 
   /** t-3145: how far the title card reaches down over the canvas, and the controls up, in CSS px (0 where they leave the campus alone,
    *  as on a wide stage). The campus is framed between them the next time the camera is at home. */
@@ -946,7 +1052,11 @@ export class OfficeScene {
     this.reset();
   }
 
-  private cameraMoved = () => { this.atHome = false; };
+  private cameraMoved = () => {
+    this.atHome = false;
+    this.cameraTween = undefined;
+    this.onUserInput?.();
+  };
 
   // OrbitControls handles arrows without emitting the pointer and wheel "start" event.
   private cameraKeyMoved = (event: KeyboardEvent) => {
@@ -1019,10 +1129,56 @@ export class OfficeScene {
     if (!this.raf && this.sceneVisible && !document.hidden) this.raf = requestAnimationFrame(this.tick);
   };
 
+  private advanceTweens(now: number) {
+    let active = false;
+    if (this.lightTween) {
+      const { from, to, start, duration } = this.lightTween;
+      const raw = Math.min(1, Math.max(0, (now - start) / duration));
+      const t = 1 - (1 - raw) ** 3;
+      const lerpColor = (a: string, b: string) => `#${new Color(a).lerp(new Color(b), t).getHexString()}`;
+      const lerpNum = (a: number, b: number) => a + (b - a) * t;
+      this.applyTimeOfDayRig({
+        skyTop: to.skyTop === 'transparent' && raw >= 1 ? 'transparent' : lerpColor(from.skyTop === 'transparent' ? (this.palette.daylight ? '#f7f9fd' : '#10141f') : from.skyTop, to.skyTop === 'transparent' ? (this.palette.daylight ? '#f7f9fd' : '#10141f') : to.skyTop),
+        skyBottom: to.skyBottom === 'transparent' && raw >= 1 ? 'transparent' : lerpColor(from.skyBottom === 'transparent' ? (this.palette.daylight ? '#f7f9fd' : '#10141f') : from.skyBottom, to.skyBottom === 'transparent' ? (this.palette.daylight ? '#f7f9fd' : '#10141f') : to.skyBottom),
+        sunColor: lerpColor(from.sunColor, to.sunColor),
+        sunIntensity: lerpNum(from.sunIntensity, to.sunIntensity),
+        sunPosition: [
+          lerpNum(from.sunPosition[0], to.sunPosition[0]),
+          lerpNum(from.sunPosition[1], to.sunPosition[1]),
+          lerpNum(from.sunPosition[2], to.sunPosition[2]),
+        ],
+        ambientSky: lerpColor(from.ambientSky, to.ambientSky),
+        ambientGround: lerpColor(from.ambientGround, to.ambientGround),
+        ambientIntensity: lerpNum(from.ambientIntensity, to.ambientIntensity),
+        fillColor: lerpColor(from.fillColor, to.fillColor),
+        fillIntensity: lerpNum(from.fillIntensity, to.fillIntensity),
+        rimColor: lerpColor(from.rimColor, to.rimColor),
+        rimIntensity: lerpNum(from.rimIntensity, to.rimIntensity),
+        envIntensity: lerpNum(from.envIntensity, to.envIntensity),
+        exposure: lerpNum(from.exposure, to.exposure),
+        windowGlow: lerpNum(from.windowGlow, to.windowGlow),
+      });
+      if (raw >= 1) this.lightTween = undefined;
+      else active = true;
+    }
+    if (this.cameraTween) {
+      const { fromTarget, toTarget, fromPos, toPos, start, duration } = this.cameraTween;
+      const raw = Math.min(1, Math.max(0, (now - start) / duration));
+      const t = 1 - (1 - raw) ** 3;
+      this.controls.target.lerpVectors(fromTarget, toTarget, t);
+      this.camera.position.lerpVectors(fromPos, toPos, t);
+      this.controls.update();
+      if (raw >= 1) this.cameraTween = undefined;
+      else active = true;
+    }
+    return active;
+  }
+
   private tick = (now: number) => {
     this.raf = 0;
     const animate = !this.paused && !this.reduced.matches;
-    const changed = (this.walker.active && this.walker.advance(now)) || this.dirty;
+    const tweening = this.advanceTweens(now);
+    const changed = tweening || (this.walker.active && this.walker.advance(now)) || this.dirty;
     if (changed || (animate && now - this.lastFrame >= 1000 / 30)) {
       this.dirty = false;
       this.lastFrame = now;
@@ -1032,7 +1188,7 @@ export class OfficeScene {
       this.renderer.render(this.scene, this.camera);
       this.placeLabels();
     }
-    if ((animate && (this.cat || this.figures.size || this.flights.length)) || this.walker.moving) this.raf = requestAnimationFrame(this.tick);
+    if (tweening || (animate && (this.cat || this.figures.size || this.flights.length)) || this.walker.moving) this.raf = requestAnimationFrame(this.tick);
   };
 
   private drawActors(now: number) {

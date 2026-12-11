@@ -3934,6 +3934,16 @@ office-labels = Etiketler
 office-labels-all = Tümü
 office-labels-busiest = En meşgul { $count }
 office-labels-none = Hiçbiri
+# t-6314: time of day lighting and camera tour in the 3D Office.
+office-time-label = Zaman
+office-time-auto = Yerel saatime uy
+office-time-day = Gündüz
+office-time-evening = Akşam
+office-time-night = Gece
+office-tour = Tur
+office-tour-stop = Turu durdur
+office-tour-stop-label = { $step }/{ $total } · { $title }
+office-tour-more = Yerler'de { $count } tane daha
 office-labels-compact = Kısa
 office-labels-full = Tam
 office-labels-needs-only = Yalnızca sizi bekleyenler

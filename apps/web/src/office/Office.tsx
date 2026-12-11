@@ -19,6 +19,8 @@ import { attentionList } from '../net/fleet';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
 import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, campusTagged, NARROW_CAMPUS_ROOM, NARROW_CAMPUS_TAGS, mapLabelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type MapLabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
+import { isTimeOfDayMode, resolveTimeOfDay, TIME_OF_DAY_STORAGE_KEY, type TimeOfDayMode } from './timeOfDay';
+import { planTour, type TourStop } from './tour';
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
@@ -176,6 +178,15 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const [mapLabels, setMapLabels] = useState<MapLabelMode>(() => {
     try { return mapLabelModeFrom(localStorage.getItem('agora.office.mapLabels')); } catch { return 'compact'; }
   });
+  const [timeMode, setTimeMode] = useState<TimeOfDayMode>(() => {
+    try {
+      const saved = localStorage.getItem(TIME_OF_DAY_STORAGE_KEY);
+      return isTimeOfDayMode(saved) ? saved : 'auto';
+    } catch { return 'auto'; }
+  });
+  const [timeTick, setTimeTick] = useState(0);
+  const [tour, setTour] = useState<{ stops: TourStop[]; index: number; moreInPlaces: number }>();
+  const timeInitialized = useRef(false);
   const focusTimer = useRef<number | undefined>(undefined);
   const shell = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -303,8 +314,18 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const currentFloorKey = building && floor ? officeKey(building.id, floor.id) : undefined;
   const walking = !!currentFloorKey && currentFloorKey === walkKey && !route && !unavailable;
   // The camera's own controls: buttons on a wide stage, one View menu on a narrow one (t-3145), the same words and actions.
+  const stopTour = useCallback(() => setTour(undefined), []);
+  const startTour = useCallback(() => {
+    const planResult = planTour(sceneBuildings);
+    if (!planResult.stops.length) return;
+    setWalkKey(undefined);
+    setRouteKey(undefined);
+    setTour({ stops: planResult.stops, index: 0, moreInPlaces: planResult.moreInPlaces });
+    visit(planResult.stops[0]!.location);
+  }, [sceneBuildings, visit]);
   const viewActions: { key: string; label: string; pressed?: boolean; run: () => void }[] = [
     { key: 'reset', label: t(walking ? 'office-walk-reset' : 'office-reset'), run: () => engine.current?.reset() },
+    ...(!walking && !route ? [{ key: 'tour', label: t(tour ? 'office-tour-stop' : 'office-tour'), pressed: !!tour, run: () => (tour ? stopTour() : startTour()) }] : []),
     ...(!walking ? [{ key: 'plan', label: t(plan ? 'office-camera-perspective' : 'office-camera-plan'), pressed: plan, run: () => setPlan(!plan) }] : []),
     ...(currentFloorKey && !route ? [{ key: 'walk', label: t(walking ? 'office-walk-exit' : 'office-walk-enter'), pressed: walking,
       run: () => setWalkKey(walking ? undefined : currentFloorKey) }] : []),
@@ -447,6 +468,42 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     setMapLabels(mode);
     try { localStorage.setItem('agora.office.mapLabels', mode); } catch { /* a device may refuse storage */ }
   };
+  const chooseTimeMode = (mode: TimeOfDayMode) => {
+    setTimeMode(mode);
+    try { localStorage.setItem(TIME_OF_DAY_STORAGE_KEY, mode); } catch { /* a device may refuse storage */ }
+  };
+
+  useEffect(() => {
+    if (timeMode !== 'auto') return;
+    const timer = setInterval(() => setTimeTick((n) => n + 1), 60_000);
+    return () => clearInterval(timer);
+  }, [timeMode]);
+
+  useEffect(() => {
+    if (!tour) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        stopTour();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    const timer = window.setTimeout(() => {
+      const next = tour.index + 1;
+      if (next >= tour.stops.length) {
+        stopTour();
+        setPicked(undefined);
+        setPane('campus');
+        return;
+      }
+      setTour({ ...tour, index: next });
+      visit(tour.stops[next]!.location);
+    }, 3500);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.clearTimeout(timer);
+    };
+  }, [tour, stopTour, visit]);
 
   // A floor's desk labels say how long each agent has been in its state, and an offline building when it was last seen: read the clock
   // again twice a minute while one is shown.
@@ -468,7 +525,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     if (!host.current || !labels.current || unavailable) return;
     let scene: OfficeScene;
     try {
-      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit, setWalkTarget, leaveWalk, openSceneBoard, setRecallCues, showRepository, openSceneAgentMenu);
+      scene = new OfficeScene(host.current, labels.current, () => setUnavailable(true), visit, setWalkTarget, leaveWalk, openSceneBoard, setRecallCues, showRepository, openSceneAgentMenu, stopTour);
     } catch {
       setUnavailable(true);
       return;
@@ -499,6 +556,15 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     measure();
     return () => observer.disconnect();
   }, [hasBuildings, unavailable, visit, leaveWalk, openSceneBoard, showRepository]);
+
+  useEffect(() => {
+    if (!hasBuildings || unavailable) return;
+    const scene = engine.current;
+    if (!scene) return;
+    const preset = resolveTimeOfDay(timeMode, new Date());
+    scene.setTimeOfDay(preset, !timeInitialized.current);
+    timeInitialized.current = true;
+  }, [hasBuildings, unavailable, timeMode, timeTick]);
 
   useEffect(() => {
     const scene = engine.current;
@@ -677,11 +743,34 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
           </div>
           {walking && <WalkHud label={prompt} press={(input, active) => engine.current?.walkPad(input, active)}
             nudge={(input) => engine.current?.walkNudge(input)} inspect={() => engine.current?.inspect()} />}
+          {tour && (() => {
+            const stop = tour.stops[tour.index];
+            if (!stop) return null;
+            const title = stop.agentName
+              ? `${visible(stop.machineName)} · ${visible(stop.agentName)} — ${t(`state-${stop.reason}`)}`
+              : visible(stop.machineName);
+            const more = tour.moreInPlaces > 0 ? ` · ${t('office-tour-more', { count: tour.moreInPlaces })}` : '';
+            return (
+              <div className="office-tour-caption" role="status" aria-live="polite">
+                <span>{t('office-tour-stop-label', { step: tour.index + 1, total: tour.stops.length, title })}{more}</span>
+                <button type="button" className="kit-btn kit-btn--sm" onClick={stopTour}>{t('office-tour-stop')}</button>
+              </div>
+            );
+          })()}
           {!unavailable && <div className="office-hud" ref={hud}>
             {!walking && hint ? <p className="office-more">{t(hint, { count: leftOut })}
               <button type="button" className="kit-btn kit-btn--sm" onClick={showPlaces}>{t('office-more-show')}</button></p>
               : <p>{t(walking ? 'office-walk-help' : touch ? 'office-controls-touch' : 'office-controls')}</p>}
             <div className="office-actions">
+              {!walking && !route && <label className="office-label-mode">
+                <span>{t('office-time-label')}</span>
+                <select aria-label={t('office-time-label')} value={timeMode} onChange={(event) => chooseTimeMode(event.target.value as TimeOfDayMode)}>
+                  <option value="auto">{t('office-time-auto')}</option>
+                  <option value="day">{t('office-time-day')}</option>
+                  <option value="evening">{t('office-time-evening')}</option>
+                  <option value="night">{t('office-time-night')}</option>
+                </select>
+              </label>}
               {!floor && !walking && !route && <label className="office-label-mode">
                 <span>{t('office-labels')}</span>
                 <select aria-label={t('office-labels')} value={mapLabels} onChange={(event) => chooseMapLabels(event.target.value as MapLabelMode)}>

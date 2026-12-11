@@ -39,3 +39,8 @@ Both layouts show the same three machines, four projects, and 20 agents.
 | 1440 | [Dark](screens/fleet-map/machines-1440-dark.png), [light](screens/fleet-map/machines-1440-light.png) | [Dark](screens/fleet-map/projects-1440-dark.png), [light](screens/fleet-map/projects-1440-light.png) |
 | 1024 | [Dark](screens/fleet-map/machines-1024-dark.png), [light](screens/fleet-map/machines-1024-light.png) | [Dark](screens/fleet-map/projects-1024-dark.png), [light](screens/fleet-map/projects-1024-light.png) |
 | 390 | [Dark](screens/fleet-map/machines-390-dark.png), [light](screens/fleet-map/machines-390-light.png) | [Dark](screens/fleet-map/projects-390-dark.png), [light](screens/fleet-map/projects-390-light.png) |
+
+## 3D Office
+
+- **Time** (`Follow my local time` default, **Day**, **Evening**, **Night**, remembered per device) smoothly shifts the sky, directional sun/moon lighting, and active building window glow without rebuilding the scene.
+- **Tour** steps the camera across up to eight visible stops (`Needs you` first, then `Working`, or online buildings when idle) with a caption and `N more in Places` when capped; `Esc`, any camera input, or **Stop tour** ends it, and `prefers-reduced-motion` cuts instead of flying.

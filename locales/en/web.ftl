@@ -4085,6 +4085,16 @@ office-labels = Labels
 office-labels-all = All
 office-labels-busiest = Busiest { $count }
 office-labels-none = None
+# t-6314: time of day lighting and camera tour in the 3D Office.
+office-time-label = Time
+office-time-auto = Follow my local time
+office-time-day = Day
+office-time-evening = Evening
+office-time-night = Night
+office-tour = Tour
+office-tour-stop = Stop tour
+office-tour-stop-label = { $step }/{ $total } · { $title }
+office-tour-more = { $count } more in Places
 office-labels-compact = Compact
 office-labels-full = Full
 office-labels-needs-only = Needs you only

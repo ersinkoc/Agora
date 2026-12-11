@@ -27,7 +27,27 @@
 
 .office-canvas { display: block; outline-offset: -3px; }
 .office-viewport {
-  background: radial-gradient(ellipse at 48% 59%, color-mix(in srgb, var(--accent) 12%, var(--surface-1)), var(--surface-0) 78%);
+  background: linear-gradient(180deg, var(--office-sky-top, transparent), var(--office-sky-bottom, transparent)),
+    radial-gradient(ellipse at 48% 59%, color-mix(in srgb, var(--accent) 12%, var(--surface-1)), var(--surface-0) 78%);
+}
+
+.office-tour-caption {
+  position: absolute;
+  left: 50%;
+  top: 1rem;
+  z-index: 5;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: calc(100% - 2rem);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2);
+  background: color-mix(in srgb, var(--surface-1) 92%, transparent);
+  color: var(--text);
+  font-size: 0.8125rem;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.24);
 }
 .office-labels { z-index: 1; pointer-events: none; overflow: hidden; }
 

@@ -1,4 +1,7 @@
-import type { Color, Vector3 } from 'three';
+import { Color, type Vector3 } from 'three';
+
+const WARM_WINDOW = new Color('#ffe07a');
+const DARK_WINDOW = new Color('#131926');
 import {
   PARK_D, PARK_W, PAVILION_BASE, PAVILION_BENCHES, PAVILION_DECK, PAVILION_LANTERNS, PAVILION_POSTS, type GardenPlot,
 } from './campusPlan';
@@ -232,6 +235,7 @@ export function buildingCore(b: Blocks, p: Palette, base: Vector3, levels: numbe
     b.add(liftX + 0.66, y + 1.51, rear + 0.67, 0.078, 0.08, 0.31, online ? p.accent : p.muted, online);
     b.add(x + 5.14, y - 0.24, (floorRear + rear) / 2 + 0.49, 1.19, 0.28, floorRear - rear + 0.93, shell);
   }
+  const windowSlots: { level: number; slot: Slot }[] = [];
   if (!close) {
     // At campus distance the rear screen defines the building silhouette and leaves the desks exposed.
     const fins = p.stone.clone().lerp(facade, 0.62);
@@ -239,11 +243,14 @@ export function buildingCore(b: Blocks, p: Palette, base: Vector3, levels: numbe
       const tall = top + 1.32 + (profile === 2 ? bay * 0.11 : 0);
       b.add(x - 4.9 + bay * 0.91, tall / 2, rear - 0.38, profile === 1 ? 0.32 : 0.12, tall, 0.34, fins);
     }
-    // Window bays between the rear fins: softly lit when the machine is online, dark when offline.
+    // Window bays between the rear fins: softly lit when the machine is online, dark when offline; repainted in place by time of day.
     for (let level = 0; level < levels; level++) {
       const wy = 0.42 + level * LEVEL_H + 0.95;
       for (let bay = 0; bay < 6; bay++) {
-        b.add(x - 4.445 + bay * 0.91, wy, rear - 0.25, 0.54, 1.08, 0.07, online ? p.litGlass : p.back, online);
+        windowSlots.push({
+          level,
+          slot: b.addSlot(x - 4.445 + bay * 0.91, wy, rear - 0.25, 0.54, 1.08, 0.07, online ? p.litGlass : p.back, online),
+        });
       }
     }
     b.add(x - 1.71, top + 2.48, rear + 0.23, 8.12, 0.32, 1.76, shell);
@@ -289,6 +296,15 @@ export function buildingCore(b: Blocks, p: Palette, base: Vector3, levels: numbe
       }
     }
   }
+  return (activeFloors: readonly boolean[], glow: number) => {
+    if (!online || !windowSlots.length) return;
+    const clamped = Math.max(0, Math.min(1, glow));
+    const lit = p.litGlass.clone().lerp(WARM_WINDOW, clamped);
+    const dim = p.litGlass.clone().lerp(DARK_WINDOW, clamped * 0.9);
+    for (const { level, slot } of windowSlots) {
+      b.paint(slot, activeFloors[level] ? lit : dim);
+    }
+  };
 }
 
 export function postalStation(b: Blocks, p: Palette, mail: Vector3, floorZ: number, facade: Color, online: boolean) {
