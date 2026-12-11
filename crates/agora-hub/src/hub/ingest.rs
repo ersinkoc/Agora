@@ -397,6 +397,8 @@ impl Hub {
             now_ms,
         )
         .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "node.forget"))?;
+        // ADR-0174: nor does it refuse a team any more.
+        self.clear_forgotten_refusals(&mut g, node, now_ms);
         // #1150: nor are its board notices.
         if let Err(e) = self
             .store

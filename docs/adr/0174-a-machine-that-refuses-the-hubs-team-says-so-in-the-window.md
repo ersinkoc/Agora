@@ -88,6 +88,9 @@ team in the window do not.
    fixtures in `schema/fixtures/team-refused/` and `v1/`; the hub refuses the arm from a node, and keeps nothing of it until step 2.
 2. Hub: append on the first refusal of a pair and on clearing; the projection and the snapshot field; owner-only scoping; tests that a
    member's, a viewer's and a scoped window never get it, and that a restart says a standing refusal again once.
+   Built (2026-12-11): an answer is owed to the record and the serving hub's loop writes it against what the record holds, so a
+   refusal said again after a restart (in the log and audit trail, as Part A does) adds no event, and a statement taken clears one
+   recorded before the restart too; forgetting the machine clears its refusals under the forget's lock. A standby writes none.
 3. Window: the Machines row and the Team tab line with the command, both themes, an e2e step on a fake refusal.
 4. Only if (c2) is chosen: its schema, signing fixture, the node's check and the CLI path for a running node.
 

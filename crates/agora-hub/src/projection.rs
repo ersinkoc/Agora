@@ -512,6 +512,10 @@ pub struct View {
     pub standby_grants: BTreeMap<String, crate::standby::Kept>,
     /// ADR-0086 step 4 (t-947 4d-4): each standby machine's `StandbyFollowing` (as its number) as the hub last recorded it, and since when.
     pub standby_following: BTreeMap<String, (i32, u64)>,
+    /// ADR-0174: the machines that refuse a shared project's team, by folded project id and then node id, as the hub's last
+    /// `TeamStatementRefused` for each left it (a cleared one is gone). The owner's full snapshot only (`ProjectTeam.refused_by`); a
+    /// member's or scoped cut never copies it.
+    pub(crate) team_refusals: BTreeMap<String, BTreeMap<String, agora_protocol::v1::TeamRefusal>>,
     /// t-606: the pending sign-ins, keyed `<node>/<agent>`: the node's announcement, as it said it (at most
     /// [`SIGN_INS_PER_NODE`] per node). The owner's only ([`Self::sign_ins`] is read for an owner's snapshot alone).
     pub(crate) sign_ins: BTreeMap<String, agora_protocol::v1::AgentSignInRequired>,
@@ -932,6 +936,43 @@ pub(crate) fn is_forged(ev: &Event) -> bool {
 }
 
 impl View {
+    /// ADR-0174: takes the hub's `TeamStatementRefused` at `at_ms`: a refusal replaces the machine's last one for the project (its
+    /// `since_ms` is kept when the versions are the same, a restated refusal), a cleared one removes it.
+    fn refusal(&mut self, e: &agora_protocol::v1::TeamStatementRefused, at_ms: u64) {
+        let project = agora_core::fold_project_id(&e.project_id).into_owned();
+        if e.cleared {
+            if let Some(nodes) = self.team_refusals.get_mut(&project) {
+                nodes.remove(&e.node_id);
+                if nodes.is_empty() {
+                    self.team_refusals.remove(&project);
+                }
+            }
+            return;
+        }
+        let nodes = self.team_refusals.entry(project).or_default();
+        let since_ms = nodes
+            .get(&e.node_id)
+            .filter(|r| (r.kept_version, r.hub_version) == (e.kept_version, e.hub_version))
+            .map_or(at_ms, |r| r.since_ms);
+        nodes.insert(
+            e.node_id.clone(),
+            agora_protocol::v1::TeamRefusal {
+                node_id: e.node_id.clone(),
+                kept_version: e.kept_version,
+                hub_version: e.hub_version,
+                since_ms,
+            },
+        );
+    }
+
+    /// ADR-0174: the machines refusing shared project `project`'s team, by node id (the owner's alone).
+    pub(crate) fn team_refused_by(&self, project: &str) -> Vec<agora_protocol::v1::TeamRefusal> {
+        self.team_refusals
+            .get(agora_core::fold_project_id(project).as_ref())
+            .map(|nodes| nodes.values().cloned().collect())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn local_board_member(&self, writer: &str, project: &str) -> bool {
         // The session binds checkout and workspace facts to their authenticated
         // producer, and project_memberships reads the producer key for agents.
@@ -2289,8 +2330,12 @@ impl View {
             Body::FlowChanged(_) => {}
             // ADR-0173 (t-5974): the view keeps the latest per folder from the hub step (2b); nothing yet.
             Body::WorkspaceHeldChanged(_) => {}
-            // ADR-0174: the view keeps the machines refusing a shared team from the hub step on; nothing yet.
-            Body::TeamStatementRefused(_) => {}
+            // ADR-0174: a machine refusing the hub's shared team, or no longer; only the hub writes it (`named_node`).
+            Body::TeamStatementRefused(e) => {
+                if producer == RESERVED_HUB_ID && !e.node_id.is_empty() && !e.project_id.is_empty() {
+                    self.refusal(e, ev.at_ms);
+                }
+            }
             // t-606: the view keeps the pending sign-ins from the hub step on; nothing yet.
             // t-606: a pending sign-in of the producer's machine, as it announced it; ended by its outcome or the node's next start.
             // ADR-0019 Amendment A (t-601): the view keeps nothing of an update's progress yet (hub delivery step).

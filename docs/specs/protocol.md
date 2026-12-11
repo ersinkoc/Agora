@@ -3739,7 +3739,9 @@ make it the only thing that gives a leader anything.
   is refused, `protocol.invalid_message` `field` `team_statement_refused`) with `project_id`, `node_id`, `kept_version` (0 from a
   machine of an earlier build) and `hub_version`, the refused statement's; one with `cleared` (and the versions of the refusal it
   clears) when that machine next takes a statement of the project or is forgotten. A refusal for a new pair of versions replaces the
-  last. The hub's record of what it said starts empty at its start, so the next Welcome says a refusal that still holds once again.
+  last. The hub's record of what it said starts empty at its start, so the next Welcome says a refusal that still holds once again in
+  its log and audit trail; the event is written only by the serving hub, against what its view holds, so that adds none, and a
+  statement taken clears a refusal recorded before the start too.
   **`ProjectTeam.refused_by`** (6, `TeamRefusal`: `node_id`, `kept_version`, `hub_version`, `since_ms`, the first event's `at_ms`)
   holds the refusals not cleared, by node id, so a window opened later shows them. Both are the owner's full window's only, like the
   grant: a member's, a viewer's or a scoped window gets neither, and neither is in an agent's `team_status` or `team_role` answer.

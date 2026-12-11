@@ -1179,6 +1179,129 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0174: a machine's refusal of the hub's team is recorded once as the hub's `TeamStatementRefused` and kept for the owner's
+    /// window; a statement it takes clears it; a refusal said again after the hub's start, or a take with nothing to clear, records
+    /// nothing; forgetting the machine clears what it refused.
+    #[test]
+    fn a_machines_refusal_of_the_hubs_team_is_recorded_once_and_cleared() {
+        use agora_protocol::v1 as v;
+        let path =
+            std::env::temp_dir().join(format!("agora-hub-team-refusals-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let sup = support();
+        let param = |s: &str| v::ParamValue {
+            value: Some(v::param_value::Value::Str(s.into())),
+        };
+        let int = |n: i64| v::ParamValue {
+            value: Some(v::param_value::Value::Int(n)),
+        };
+        let refused = |kept: i64, stated: i64| v::CommandResponse {
+            result: Some(v::command_response::Result::Err(v::ErrorInfo {
+                code: "team.grant_refused".into(),
+                params: [
+                    ("reason".to_string(), param("version")),
+                    ("kept_version".to_string(), int(kept)),
+                    ("team_version".to_string(), int(stated)),
+                ]
+                .into(),
+            })),
+            ..Default::default()
+        };
+        let taken = || v::CommandResponse {
+            result: Some(v::command_response::Result::Ok(v::CommandOk::default())),
+            ..Default::default()
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // Each answer through the hub's own wait, then the serving loop's write.
+        let answer = |hub: &Hub, node: &str, stated: u64, response: v::CommandResponse, at: u64| {
+            runtime.block_on(async {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                hub.await_statement_answer(node, "github.com/acme/shop", stated, rx);
+                tx.send(response).unwrap();
+                for _ in 0..50 {
+                    tokio::task::yield_now().await;
+                }
+            });
+            hub.write_team_refusals(at);
+        };
+        let recorded = |hub: &Hub| {
+            hub.store()
+                .events_after(0, 1000)
+                .unwrap()
+                .into_iter()
+                .filter_map(|e| match Event::decode(e.payload.as_slice()).ok()?.body {
+                    Some(Body::TeamStatementRefused(r)) => Some((
+                        e.producer,
+                        r.node_id,
+                        r.kept_version,
+                        r.hub_version,
+                        r.cleared,
+                    )),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let held = |hub: &Hub| {
+            hub.view()
+                .0
+                .team_refused_by("github.com/acme/shop")
+                .into_iter()
+                .map(|r| (r.node_id, r.kept_version, r.hub_version, r.since_ms))
+                .collect::<Vec<_>>()
+        };
+        let row = |cleared: bool, kept: u64, stated: u64| {
+            (
+                RESERVED_HUB_ID.to_string(),
+                "n2".to_string(),
+                kept,
+                stated,
+                cleared,
+            )
+        };
+        {
+            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+            let mut s = open_session(&hub, &sup, "n2");
+            hub.ingest(&mut s, &online("n2", 1)).unwrap();
+            answer(&hub, "n2", 3, refused(5, 3), 100);
+            assert_eq!(recorded(&hub), [row(false, 5, 3)]);
+            assert_eq!(held(&hub), [("n2".to_string(), 5, 3, 100)]);
+            // Said again at the next Welcome: nothing new.
+            answer(&hub, "n2", 3, refused(5, 3), 110);
+            assert_eq!(recorded(&hub).len(), 1);
+            // Taken: cleared once; taken again: nothing to clear.
+            answer(&hub, "n2", 6, taken(), 120);
+            assert_eq!(recorded(&hub), [row(false, 5, 3), row(true, 5, 3)]);
+            assert!(held(&hub).is_empty());
+            answer(&hub, "n2", 6, taken(), 130);
+            assert_eq!(recorded(&hub).len(), 2);
+            // A new pair replaces nothing held and is recorded.
+            answer(&hub, "n2", 4, refused(5, 4), 140);
+            assert_eq!(held(&hub), [("n2".to_string(), 5, 4, 140)]);
+            hub.node_disconnected("n2", 150).unwrap();
+        }
+        // A new hub process: what it said is gone, so the next Welcome says the refusal again, but the record holds it already.
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        assert_eq!(held(&hub), [("n2".to_string(), 5, 4, 140)]);
+        answer(&hub, "n2", 4, refused(5, 4), 200);
+        assert_eq!(recorded(&hub).len(), 3, "not recorded twice");
+        assert_eq!(
+            held(&hub),
+            [("n2".to_string(), 5, 4, 140)],
+            "since its first saying"
+        );
+        // The machine is forgotten: what it refused is cleared.
+        hub.forget_node("n2", false, 210).unwrap();
+        assert_eq!(recorded(&hub).last(), Some(&row(true, 5, 4)));
+        assert!(held(&hub).is_empty());
+        hub.write_team_refusals(220);
+        assert_eq!(recorded(&hub).len(), 4, "nothing owed after the forget");
+        drop(hub);
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// t-2128 S7b: the hub states a shared project's team, whole and with the grant in force, to each machine that agreed
     /// `team.leader_give.v1` and has an agent or a checkout of the project: after each stored change, at its Welcome, and when a machine
     /// finds its first checkout of the project. A machine without the capability, or without the project, gets none.

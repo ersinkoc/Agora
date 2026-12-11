@@ -141,10 +141,17 @@ const STATEMENT_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_sec
 
 /// t-2128 S7b: the machines' answers to the hub's team statements: how many it waits for, and per (project, machine) the refusal it
 /// said last, `(kept, stated)`, so a statement restated at every Welcome is said once; a statement the machine takes clears it.
+/// ADR-0174: per (folded project, machine), a refusal's `(kept, stated)` or a statement taken (`None`).
+type Owed = std::collections::HashMap<(String, String), Option<(u64, u64)>>;
+
 #[derive(Default)]
 pub(crate) struct StatementAnswers {
     pub(super) waiting: std::sync::atomic::AtomicUsize,
     said: Mutex<std::collections::HashMap<(String, String), (u64, u64)>>,
+    /// ADR-0174: per (folded project, machine), the last answer the window's record (`TeamStatementRefused`) still has to take: a
+    /// refusal `Some((kept, stated))` or a statement taken `None`. Written by the serving hub's loop ([`Hub::write_team_refusals`]).
+    owed: Mutex<Owed>,
+    owed_ready: tokio::sync::Notify,
 }
 
 impl StatementAnswers {
@@ -165,6 +172,9 @@ impl StatementAnswers {
         let err = match &response.result {
             Some(v1::command_response::Result::Ok(_)) => {
                 said.remove(&key);
+                drop(said);
+                // ADR-0174: a refusal the window's record still holds (one said before this hub's start among them) is cleared.
+                self.owe(project, node, None);
                 return;
             }
             Some(v1::command_response::Result::Err(err)) => err,
@@ -193,6 +203,7 @@ impl StatementAnswers {
         }
         said.insert(key, pair);
         drop(said);
+        self.owe(project, node, Some(pair));
         crate::log_line!(
             "hub: machine {node} keeps team version {} of project {project}, newer than the hub's {}; it refuses the hub's team \
              until the hub's changes pass it or its owner runs `team reset-kept` there",
@@ -212,6 +223,36 @@ impl StatementAnswers {
 
 /// t-2128 S7b: the most (project, machine) refusals the hub remembers having said.
 const MAX_SAID_REFUSALS: usize = 4096;
+
+impl StatementAnswers {
+    /// ADR-0174: `node`'s last answer about `project` (a refusal's pair, or `None` for a statement taken) is owed to the record; a later
+    /// answer replaces one not written yet. At most [`MAX_SAID_REFUSALS`] are owed at once.
+    fn owe(&self, project: &str, node: &str, refusal: Option<(u64, u64)>) {
+        let key = (
+            agora_core::fold_project_id(project).into_owned(),
+            node.to_string(),
+        );
+        let mut owed = self.owed.lock().unwrap_or_else(|e| e.into_inner());
+        if owed.len() >= MAX_SAID_REFUSALS && !owed.contains_key(&key) {
+            return;
+        }
+        owed.insert(key, refusal);
+        drop(owed);
+        self.owed_ready.notify_one();
+    }
+
+    /// ADR-0174: a forgotten machine's refusals are neither said again nor owed (its record is cleared by the forget itself).
+    pub(super) fn forget_node(&self, node: &str) {
+        self.said
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(_, n), _| n != node);
+        self.owed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(_, n), _| n != node);
+    }
+}
 
 impl Hub {
     /// `req`'s answer when it is a team command for a project this hub's shared board writes (one loaded, or stored), `None`
@@ -479,6 +520,87 @@ impl Hub {
             };
             if let Ok(answer) = self.router().send(node, request) {
                 self.await_statement_answer(node, project, statement.team_version, answer);
+            }
+        }
+    }
+
+    /// ADR-0174: waits until a machine's answer to a team statement is owed to the record ([`Self::write_team_refusals`]).
+    pub(crate) async fn team_refusals_owed(&self) {
+        self.statement_answers.owed_ready.notified().await;
+    }
+
+    /// ADR-0174: writes the owed answers as the hub's `TeamStatementRefused`, each against what the record holds for that project and
+    /// machine: a refusal it does not hold at those versions is recorded, a statement taken clears a refusal it holds, and anything
+    /// else (a refusal said again after this hub's start, a take with nothing to clear) writes nothing. Run by the serving hub's loop,
+    /// off the runtime's threads; a standby writes none. A failed write is said in the log and not retried (the next answer is).
+    pub(crate) fn write_team_refusals(&self, now_ms: u64) {
+        let owed = std::mem::take(
+            &mut *self
+                .statement_answers
+                .owed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        if owed.is_empty() {
+            return;
+        }
+        let mut g = self.lock();
+        for ((project, node), answer) in owed {
+            let held = g
+                .view
+                .team_refusals
+                .get(&project)
+                .and_then(|nodes| nodes.get(&node))
+                .map(|r| (r.kept_version, r.hub_version));
+            let (pair, cleared) = match (answer, held) {
+                (Some(pair), held) if held != Some(pair) => (pair, false),
+                (None, Some(pair)) => (pair, true),
+                _ => continue,
+            };
+            let body = Body::TeamStatementRefused(v1::TeamStatementRefused {
+                project_id: project.clone(),
+                node_id: node.clone(),
+                kept_version: pair.0,
+                hub_version: pair.1,
+                cleared,
+            });
+            if let Err(e) = self.emit(&mut g, body, now_ms) {
+                // Operational log, not UI text.
+                crate::log_line!(
+                    "hub: machine {node}'s answer about the team of {project} not recorded: {}",
+                    e.0
+                );
+            }
+        }
+    }
+
+    /// ADR-0174: a forgotten machine refuses no team any more: each refusal the record holds for it is cleared, under the forget's lock.
+    pub(super) fn clear_forgotten_refusals(&self, g: &mut Inner, node: &str, now_ms: u64) {
+        self.statement_answers.forget_node(node);
+        let held: Vec<(String, (u64, u64))> = g
+            .view
+            .team_refusals
+            .iter()
+            .filter_map(|(project, nodes)| {
+                nodes
+                    .get(node)
+                    .map(|r| (project.clone(), (r.kept_version, r.hub_version)))
+            })
+            .collect();
+        for (project, pair) in held {
+            let body = Body::TeamStatementRefused(v1::TeamStatementRefused {
+                project_id: project.clone(),
+                node_id: node.to_string(),
+                kept_version: pair.0,
+                hub_version: pair.1,
+                cleared: true,
+            });
+            if let Err(e) = self.emit(g, body, now_ms) {
+                // Operational log, not UI text.
+                crate::log_line!(
+                    "hub: forgotten machine {node}'s refusal of {project}'s team not cleared: {}",
+                    e.0
+                );
             }
         }
     }

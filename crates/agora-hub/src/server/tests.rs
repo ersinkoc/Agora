@@ -2924,6 +2924,87 @@ mod hub_record_tests {
         rebuilt.apply(&published);
         assert_eq!(rebuilt.hub_record, Some(r));
     }
+
+    /// ADR-0174 decision 3: the machines refusing the hub's shared team are on that team in the owner's full snapshot only; a viewer's
+    /// snapshot, a member's or scoped cut and every non-owner stream leave them out, and a node cannot write the event.
+    #[test]
+    fn a_machines_refusal_reaches_the_owners_full_window_only() {
+        let hub_event = |seq: u64, body| v1::Event {
+            producer_id: crate::ca::RESERVED_HUB_ID.into(),
+            seq,
+            at_ms: 100 + seq,
+            body: Some(body),
+        };
+        let mut view = crate::projection::View::default();
+        view.apply(&hub_event(
+            1,
+            v1::event::Body::TeamChanged(v1::TeamChanged {
+                project_id: "github.com/acme/shop".into(),
+                team_version: 3,
+                full: true,
+                upserted: vec![v1::TeamMember {
+                    agent: Some(v1::TeamAgentIdentity {
+                        node_id: "n1".into(),
+                        agent_id: "agent-1".into(),
+                        first_run_id: vec![1; 16],
+                    }),
+                    role: v1::TeamRole::Leader as i32,
+                    bound_run_id: Vec::new(),
+                }],
+                ..Default::default()
+            }),
+        ));
+        let refused = |seq: u64, node: &str, cleared: bool| {
+            hub_event(
+                seq,
+                v1::event::Body::TeamStatementRefused(v1::TeamStatementRefused {
+                    project_id: "github.com/acme/shop".into(),
+                    node_id: node.into(),
+                    kept_version: 5,
+                    hub_version: 3,
+                    cleared,
+                }),
+            )
+        };
+        view.apply(&refused(2, "n2", false));
+        view.apply(&refused(3, "n1", false));
+        let refused_by = |snapshot: &v1::Snapshot| {
+            snapshot
+                .team
+                .iter()
+                .find(|t| {
+                    t.project_id == "github.com/acme/shop" && t.local_board_node_id.is_empty()
+                })
+                .expect("the shared team")
+                .refused_by
+                .iter()
+                .map(|r| (r.node_id.clone(), r.kept_version, r.hub_version, r.since_ms))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            refused_by(&snapshot_for_client(&view, 3, true)),
+            [("n1".to_string(), 5, 3, 103), ("n2".to_string(), 5, 3, 102)]
+        );
+        assert!(refused_by(&snapshot_for_client(&view, 3, false)).is_empty());
+        let scope = Scope::from_view(["n1/github.com/acme/shop".into()].into(), &view);
+        let cut = scope.filter_view(&view);
+        assert!(cut.team_refusals.is_empty());
+        assert!(snapshot_of(&cut, 3)
+            .team
+            .iter()
+            .all(|t| t.refused_by.is_empty()));
+        let event = refused(4, "n2", true);
+        assert!(owner_window_only(&event));
+        let mut member = Scope::from_view(["n1/github.com/acme/shop".into()].into(), &view);
+        assert!(!member.admit(&event));
+        assert!(crate::projection::named_node(event.body.as_ref().unwrap()).is_err());
+        // Cleared: the machine is gone from the team's list.
+        view.apply(&event);
+        assert_eq!(
+            refused_by(&snapshot_for_client(&view, 4, true)),
+            [("n1".to_string(), 5, 3, 103)]
+        );
+    }
 }
 
 #[cfg(test)]

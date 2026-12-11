@@ -340,6 +340,9 @@ fn fitted_window_snapshot(
                 let mut wire = team.wire(writer, project);
                 if !owner {
                     wire.grant = None;
+                } else if writer.is_empty() {
+                    // ADR-0174: the machines refusing the hub's shared team, the owner's alone (a scoped cut holds none).
+                    wire.refused_by = view.team_refused_by(project);
                 }
                 wire
             })

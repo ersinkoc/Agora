@@ -524,6 +524,7 @@ pub(super) async fn run_with(
         () = flush_audit_rollups(Arc::clone(&state.hub)) => {}
         () = send_quota_notices(Arc::clone(&state.hub)) => {}
         () = end_expired_grants(Arc::clone(&state.hub)) => {}
+        () = record_team_refusals(Arc::clone(&state.hub)) => {}
         () = accept_connections(listener, Arc::clone(&state), tls) => {}
     }
 }
@@ -558,6 +559,16 @@ pub(super) async fn end_expired_grants(hub: Arc<Hub>) {
         tick.tick().await;
         let hub = Arc::clone(&hub);
         let _ = tokio::task::spawn_blocking(move || hub.end_expired_grants(now_ms())).await;
+    }
+}
+
+/// ADR-0174: each time machines' answers to the hub's team statements are owed to the record, they are written
+/// (`Hub::write_team_refusals`), off the runtime's threads (it writes the store). Only a serving hub runs this loop; a standby runs none.
+pub(super) async fn record_team_refusals(hub: Arc<Hub>) {
+    loop {
+        hub.team_refusals_owed().await;
+        let hub = Arc::clone(&hub);
+        let _ = tokio::task::spawn_blocking(move || hub.write_team_refusals(now_ms())).await;
     }
 }
 
