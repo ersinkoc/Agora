@@ -1221,11 +1221,19 @@ impl AutoRig {
                 .filter_map(|w| w.parse().ok())
                 .collect()
         };
-        wait("the lag known", Duration::from_secs(30), || {
-            let (s, h) = (words("session"), words("head"));
+        // The lag known and none, as an automatic takeover needs it (`standbyrun::could_take_over`, stricter than a typed one, which
+        // takes a lower bound of none): the run keeping the copy is alive and learned the hub's head after it started, on the stream (its
+        // marker), and the copy acknowledged that head. A hub lost before then leaves the lag unknown for the whole outage.
+        wait("the lag known and none", Duration::from_secs(30), || {
+            let (s, h, a) = (words("session"), words("head"), words("acked"));
             s.len() == 3
                 && h.len() == 2
+                && a.len() == 3
                 && s[2] <= h[1]
+                && a[0] >= h[0]
+                && standby
+                    .join(agora_hub::standby_copy::HEAD_STREAM_FILE)
+                    .is_file()
                 && agora_platform::process_start_time(s[0] as u32) == Some(s[1])
         });
         // The hub is lost; the standby runs on.
@@ -1244,8 +1252,10 @@ impl AutoRig {
         format!("0.0.0.0:{}", self.port)
     }
 
+    /// The automatic takeover, as a won round starts it. A refusal's output ends with the standby's files the lag is read from, so a
+    /// failing step says which of them it saw.
     fn auto(&self, listen: &str) -> (bool, String) {
-        self.m.agora(&[
+        let (ok, mut out) = self.m.agora(&[
             "hub",
             "takeover",
             "--from-standby",
@@ -1255,7 +1265,17 @@ impl AutoRig {
             "--auto",
             "--listen",
             listen,
-        ])
+        ]);
+        if !ok {
+            for name in ["session", "head", "acked", "head-stream", "state"] {
+                let text = std::fs::read_to_string(self.standby.join(name));
+                out.push_str(&format!(
+                    "\n[standby {name}] {}",
+                    text.as_deref().map_or("(none)", str::trim)
+                ));
+            }
+        }
+        (ok, out)
     }
 
     fn won_file(&self) -> PathBuf {
