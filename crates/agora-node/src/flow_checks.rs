@@ -797,15 +797,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The folder and the environment are read in two checks, each with output far below [`MAX_TAIL`]: a machine's whole environment
+    /// can be longer than the tail (WHITE's PATH, 2026-12-11), which then starts mid-variable.
     #[test]
     fn a_check_runs_in_its_folder_with_a_clean_environment() {
         let d = temp("env");
         let no = AtomicBool::new(false);
-        let mut c = check(if cfg!(windows) {
-            sh("cd && set")
-        } else {
-            sh("pwd && env")
-        });
+        let mut c = check(if cfg!(windows) { sh("cd") } else { sh("pwd") });
         c.dir = "sub".into();
         c.env = vec![("FLOW_LEVEL".into(), "two".into())];
         std::env::set_var("AGORA_FLOW_CHECK_TEST_SECRET", "x");
@@ -818,10 +816,19 @@ mod tests {
             sub.canonicalize().ok(),
             "{first}"
         );
+        // Only the two names asked about: the check's own variable is there, the node's secret is not.
+        c.argv = if cfg!(windows) {
+            sh("set FLOW_LEVEL && (set AGORA_FLOW_CHECK_TEST_SECRET || echo no-secret)")
+        } else {
+            sh("echo FLOW_LEVEL=$FLOW_LEVEL && (printenv AGORA_FLOW_CHECK_TEST_SECRET || echo no-secret)")
+        };
+        let o = ran(run(&c, &here(&d), &plain, &no));
+        assert!(o.outcome, "{:?}", o.tail);
         assert!(o.tail.contains("FLOW_LEVEL=two"), "{:?}", o.tail);
         assert!(
-            !o.tail.contains("AGORA_FLOW_CHECK_TEST_SECRET"),
-            "the node's environment stays out"
+            o.tail.contains("no-secret") && !o.tail.contains("AGORA_FLOW_CHECK_TEST_SECRET=x"),
+            "the node's environment stays out: {:?}",
+            o.tail
         );
         let _ = std::fs::remove_dir_all(&d);
     }

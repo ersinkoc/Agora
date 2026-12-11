@@ -8,10 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **The Flow check's environment test can lose its working-directory line on Windows** (WHITE, 2026-12-11, **win**).
-  `cargo test -p agora-node --lib flow_checks::tests::a_check_runs_in_its_folder_with_a_clean_environment -- --exact --nocapture`
-  fails on a long `PATH` when the test reads a truncated `cd && set` output tail. The first line is a fragment of `PATH`, so
-  canonicalizing it returns `None` instead of the `sub` folder. This also reproduces on a build from before t-6250.
 - **A flow on a machine's own board under-counts its tasks taken** (t-6003 S3b-3c-3, 2026-12-11, seen in `scripts/e2e-flow.mjs`). The
   window counts the cards in a run of the flow (`tasksTaken`), and a run ends at Accept, so after two tasks the flow line and the Flow
   page say "1 of 10 tasks taken". `FlowChanged` carries no tasks used yet; the count needs the board's own (S3d or a field).
