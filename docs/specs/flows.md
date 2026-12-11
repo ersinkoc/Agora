@@ -77,6 +77,14 @@ edge's path, such as `if_false.exhausted`). Besides the tables above:
 | `branch` | A `check` whose `next` is not a `branch`, or a `branch` reached other than from a check's `next`. |
 | `unreachable` | A step the first one never leads to. |
 
+## A machine's part
+
+Each machine opts in with its own policy line `flow = off | give | give_and_check` (ADR-0169 decision 6, default `off`): `give` lets
+a flow's gives reach this machine's agents, and `give_and_check` also runs its checks here. A value it does not understand, and a
+policy file it cannot read, are `off`; the hub cannot set it. Before a flow's give or check reaches an agent, the machine checks the
+owner's statement again itself: not expired by its own clock, `flow_sha256` the hash of the flow's bytes, and signed by one of the
+owner's own devices it trusts and has not limited to projects (`approval.signature_invalid` `approval_id` `flow` otherwise).
+
 ## How a node runs a check
 
 Build step 4 (t-6004). S4a, built: how the check runs once the node took the request (`crates/agora-node/src/flow_checks.rs`); nothing

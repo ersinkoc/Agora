@@ -40,6 +40,11 @@ pub struct Policy {
     /// `same_machine` only those of a leader on this machine, `other_machines` those of a leader on another machine too. A value it does
     /// not understand, and an unreadable file, are `off`: the hub can never widen it, and a typo never does.
     pub leader_give: LeaderGive,
+    /// ADR-0169 decision 6 (t-6003): whether this machine takes part in the project flows the owner enables
+    /// (`flow = off | give | give_and_check`, default `off`): `give` lets a flow's gives reach this machine's agents, `give_and_check`
+    /// also runs its checks here. A value it does not understand, and an unreadable file, are `off`: the hub can never widen it, and a
+    /// typo never does.
+    pub flow: FlowPolicy,
     /// ADR-0028 Amendment A: a single approval decision must be signed over `agora-approval-v2`, which binds the action and the detail
     /// the person read (`approvals.signed_detail = required`; `optional`, the default, also takes `agora-approval-v1`). Any other value,
     /// and an unreadable file, require it: a typo never widens.
@@ -200,6 +205,7 @@ impl Default for Policy {
             checkpoint_fetch: false,
             manifest_updates: false,
             leader_give: LeaderGive::SameMachine,
+            flow: FlowPolicy::Off,
             signed_detail_required: false,
             // ADR-0147 Amendment C point 1: off unless the owner turns it on.
             tell_idle: crate::mesh_notice::TellIdle::Off,
@@ -358,6 +364,8 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             p.wake_terminal = crate::mesh_notice::WakeTerminal::Off;
             // ...and may refuse a leader's gives (ADR-0155 slice 2).
             p.leader_give = LeaderGive::Off;
+            // ...and takes part in no flow (ADR-0169 decision 6).
+            p.flow = FlowPolicy::Off;
             // ...and may deny preview ports (ADR-0088 decision 3).
             p.preview_ports.deny_all = true;
             // ...and may confine any agent (ADR-0047 decision 1, maintainer 2026-11-30): no agent starts, rather than one unconfined.
@@ -434,6 +442,18 @@ pub fn policy_of(text: &str) -> Policy {
                         _ => {
                             p.problems.push(line.chars().take(80).collect());
                             LeaderGive::Off
+                        }
+                    }
+                }
+                // ADR-0169 decision 6: anything but the three words keeps it off and is a line not understood.
+                "flow" => {
+                    p.flow = match unquote(v) {
+                        "off" => FlowPolicy::Off,
+                        "give" => FlowPolicy::Give,
+                        "give_and_check" => FlowPolicy::GiveAndCheck,
+                        _ => {
+                            p.problems.push(line.chars().take(80).collect());
+                            FlowPolicy::Off
                         }
                     }
                 }
@@ -819,6 +839,34 @@ mod quota_share_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0169 decision 6 (t-6003): `flow` is off unless the line says `give` or `give_and_check`; a typo keeps it off and is a line not
+    /// understood, and a missing file keeps it off.
+    #[test]
+    fn a_machine_takes_part_in_no_flow_unless_the_owner_says_so() {
+        use super::FlowPolicy;
+        let dir = std::env::temp_dir().join(format!("agora-flow-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |text: &str| {
+            let f = dir.join("policy");
+            std::fs::write(&f, text).unwrap();
+            read_policy(&f)
+        };
+        assert_eq!(read_policy(&dir.join("absent")).flow, FlowPolicy::Off);
+        assert_eq!(read("flow = give\n").flow, FlowPolicy::Give);
+        assert_eq!(
+            read("flow = \"give_and_check\"\n").flow,
+            FlowPolicy::GiveAndCheck
+        );
+        assert_eq!(read("flow = off\n").flow, FlowPolicy::Off);
+        let typo = read("flow = check\n");
+        assert_eq!(typo.flow, FlowPolicy::Off);
+        assert_eq!(typo.problems.len(), 1);
+        assert!(FlowPolicy::Give.gives() && !FlowPolicy::Give.checks());
+        assert!(FlowPolicy::GiveAndCheck.gives() && FlowPolicy::GiveAndCheck.checks());
+        assert!(!FlowPolicy::Off.gives());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0117 Amendment A: `manifests.updates` is off unless the line says `on` or `true`; a typo keeps it off and is a line not
     /// understood, and a missing file keeps it off.
     #[test]
@@ -847,6 +895,35 @@ pub enum LeaderGive {
     Off,
     SameMachine,
     OtherMachines,
+}
+
+/// ADR-0169 decision 6: `flow`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowPolicy {
+    Off,
+    Give,
+    GiveAndCheck,
+}
+
+impl FlowPolicy {
+    /// Whether a flow's give may reach this machine's agents.
+    pub fn gives(self) -> bool {
+        matches!(self, Self::Give | Self::GiveAndCheck)
+    }
+
+    /// Whether a flow's check may run here.
+    pub fn checks(self) -> bool {
+        self == Self::GiveAndCheck
+    }
+
+    /// The word `flow.policy_off` names as `policy`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Give => "give",
+            Self::GiveAndCheck => "give_and_check",
+        }
+    }
 }
 
 #[cfg(test)]

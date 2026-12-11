@@ -1285,6 +1285,69 @@ impl Grants {
         Ok(())
     }
 
+    /// ADR-0169 decision 5 (t-6003 S3b): checks the owner's statement that enables a flow, as the board's writer takes it: the shape
+    /// (`agora_protocol::flow::shape`: names, a flow of 1 byte to 64 KiB, bindings sorted and bound, a budget within its caps, at most
+    /// 24 h, not yet expired, signed within 15 minutes of this machine's clock, a 32-character lowercase hex nonce, a 64-byte signature),
+    /// that `flow_sha256` is the SHA-256 of `flow` (the bytes are signed through their hash), and the signature of one of the owner's own
+    /// devices this node trusts, not limited to projects, over `agora-flow-enable-v1`. No device's trust is renewed. No nonce is kept: a
+    /// statement names the exact next team version, so it applies once.
+    pub fn flow_statement_action(
+        &self,
+        s: &agora_protocol::v1::FlowStatement,
+        now: u64,
+    ) -> Result<(), Error> {
+        use agora_protocol::flow::{message_of, shape, FlowShape};
+        match shape(s, now) {
+            Ok(()) => {}
+            Err(FlowShape::Invalid) => return Err(flow_invalid()),
+            Err(FlowShape::Expired) => return Err(Error::new(ErrorCode::FlowNotEnabled)),
+            Err(FlowShape::Signature) => return Err(flow_signature_invalid()),
+        }
+        if !flow_hash_ok(s) {
+            return Err(flow_invalid());
+        }
+        // The device is limited only after the signature, as for the other signed actions (`owner_signed`).
+        self.owner_signed(&s.signer_device_id, &message_of(s), &s.signature, now)
+            .map_err(|code| {
+                if code == ErrorCode::AuthForbidden {
+                    Error::new(ErrorCode::AuthForbidden).with("action", "flow")
+                } else {
+                    flow_signature_invalid()
+                }
+            })
+    }
+
+    /// ADR-0169 decisions 3 and 4 (t-6003 S3b): checks a flow statement this node took earlier again, before a give or a check of that
+    /// flow reaches an agent here: not expired by this machine's clock, `flow_sha256` still the hash of `flow`, and the owner's own
+    /// trusted device, not limited, still vouching for its signed bytes. A check, not a use: no device's trust is renewed, and the signing
+    /// time is not held to a window (the statement was taken when it was fresh). That it is the flow in force at the team version this node
+    /// keeps is the caller's check.
+    pub fn flow_statement_vouched(
+        &self,
+        s: &agora_protocol::v1::FlowStatement,
+        now: u64,
+    ) -> Result<(), Error> {
+        if s.expires_at_ms <= now {
+            return Err(Error::new(ErrorCode::FlowNotEnabled));
+        }
+        let device = s.signer_device_id.as_str();
+        if device.is_empty()
+            || device.len() > 4096
+            || device.contains('\0')
+            || s.signature.len() != 64
+            || !flow_hash_ok(s)
+        {
+            return Err(flow_signature_invalid());
+        }
+        self.owner_signed(
+            device,
+            &agora_protocol::flow::message_of(s),
+            &s.signature,
+            now,
+        )
+        .map_err(|_| flow_signature_invalid())
+    }
+
     /// ADR-0088: checks a `PreviewOpen` the hub routed here: a device this node trusts signed exactly this open (this node, this port,
     /// this lifetime) under `preview-action-v1`, the signature is unexpired and at most 5 minutes ahead, and its nonce is new (kept,
     /// on disk, until the signature's expiry). The signing device's id, which the forward names as its creator. A device the owner
@@ -1729,6 +1792,21 @@ impl Grants {
     }
 }
 
+/// ADR-0169: a flow statement whose shape, flow or hash is not one (`protocol.invalid_message` `field` `flow`).
+fn flow_invalid() -> Error {
+    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "flow")
+}
+
+/// ADR-0169: a flow statement's signature that does not check (`approval.signature_invalid` `approval_id` `flow`).
+fn flow_signature_invalid() -> Error {
+    Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "flow")
+}
+
+/// Whether `flow_sha256` is the SHA-256 of `flow`: the owner signs the flow's bytes through their hash, so a checker hashes them itself.
+fn flow_hash_ok(s: &agora_protocol::v1::FlowStatement) -> bool {
+    s.flow_sha256.as_slice() == ring::digest::digest(&ring::digest::SHA256, &s.flow).as_ref()
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1757,6 +1835,73 @@ mod tests {
             approvals,
             SignedCommands(policy.iter().map(|s| (*s).to_string()).collect()),
         )
+    }
+
+    /// ADR-0169 (t-6003 S3b): a flow statement is refused before any signature for its shape, its expiry, or a `flow_sha256` that is not
+    /// the hash of its flow; without an owner device this node trusts, it is refused as a signature. The owner-signed path is the control
+    /// layer's `FlowEnable` test.
+    #[test]
+    fn a_flow_statement_is_held_to_its_shape_its_hash_and_an_owner_device() {
+        let g = grants(&[]);
+        let flow = b"format = 1\n".to_vec();
+        let ok = agora_protocol::v1::FlowStatement {
+            project_id: "p".into(),
+            name: "f".into(),
+            flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                .as_ref()
+                .to_vec(),
+            flow,
+            team_version: 1,
+            issued_at_ms: NOW,
+            expires_at_ms: NOW + HOUR,
+            nonce: "00112233445566778899aabbccddeeff".into(),
+            signer_device_id: "dev-1".into(),
+            signature: vec![1; 64],
+            ..Default::default()
+        };
+        let code = |r: Result<(), Error>| r.unwrap_err().code;
+        // No owner file here: a well-formed statement fails only at the signature.
+        assert_eq!(
+            code(g.flow_statement_action(&ok, NOW)),
+            ErrorCode::ApprovalSignatureInvalid
+        );
+        assert_eq!(
+            code(g.flow_statement_vouched(&ok, NOW)),
+            ErrorCode::ApprovalSignatureInvalid
+        );
+        let other_hash = agora_protocol::v1::FlowStatement {
+            flow_sha256: vec![0; 32],
+            ..ok.clone()
+        };
+        assert_eq!(
+            code(g.flow_statement_action(&other_hash, NOW)),
+            ErrorCode::ProtocolInvalidMessage
+        );
+        assert_eq!(
+            code(g.flow_statement_vouched(&other_hash, NOW)),
+            ErrorCode::ApprovalSignatureInvalid
+        );
+        assert_eq!(
+            code(g.flow_statement_action(&ok, NOW + HOUR)),
+            ErrorCode::FlowNotEnabled
+        );
+        assert_eq!(
+            code(g.flow_statement_vouched(&ok, NOW + HOUR)),
+            ErrorCode::FlowNotEnabled
+        );
+        // A fresh statement must be signed near this machine's clock; a kept one is not held to that window.
+        assert_eq!(
+            code(g.flow_statement_action(&ok, NOW + HOUR / 2)),
+            ErrorCode::ApprovalSignatureInvalid
+        );
+        let no_project = agora_protocol::v1::FlowStatement {
+            project_id: String::new(),
+            ..ok.clone()
+        };
+        assert_eq!(
+            code(g.flow_statement_action(&no_project, NOW)),
+            ErrorCode::ProtocolInvalidMessage
+        );
     }
 
     /// t-3777 (agora-ac): a grant id that a live helper grant (an approval id) or another machine's standing grant holds is refused, so
