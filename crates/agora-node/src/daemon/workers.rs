@@ -826,6 +826,8 @@ pub(super) fn look_for_notices(
     let now = Instant::now();
     let ids: Vec<AgentId> = running.iter().map(|v| v.id.clone()).collect();
     let mut facts = mesh.unread_of(&ids);
+    // t-6321: the covered runs whose direct items can't wake them because no leader is known here, as (count, newest).
+    let mut no_leader: Vec<Option<(usize, u64)>> = vec![None; running.len()];
     // Amendment A, `leader`: a run the machine's line covers (and the owner did not enroll) is woken only for its project's leader's
     // items. The leader is read before the broker's lock is taken again.
     if wake == crate::mesh_notice::WakeTerminal::Leader {
@@ -840,6 +842,9 @@ pub(super) fn look_for_notices(
             let leaders = mesh.leaders_of(&asked);
             for (&i, leader) in only_line.iter().zip(leaders) {
                 if let Some((_, Some(u))) = facts.get_mut(i) {
+                    if leader.is_none() && u.direct > 0 {
+                        no_leader[i] = Some((u.direct, u.direct_newest));
+                    }
                     let (direct, newest, oldest) = leader
                         .as_ref()
                         .map_or((0, 0, 0), |l| mesh.unread_from_leader(&running[i].id, l));
@@ -854,25 +859,29 @@ pub(super) fn look_for_notices(
         .iter()
         .zip(routes)
         .zip(facts)
+        .zip(no_leader)
         .map(
-            |((v, (route, entered, input_at)), (waiting, unread))| crate::mesh_notice::Seen {
-                id: v.id.clone(),
-                run: v.run_id,
-                kind: v.kind.clone(),
-                state: v.state,
-                route: route.map(|(r, _)| r),
-                // In its startup window, or a task's prompt is about to reach it (ADR-0095).
-                starting: route.is_some_and(|(_, starting)| starting)
-                    || mesh.dispatches().busy_with(&v.id, now),
-                waiting,
-                unread,
-                // ADR-0147 Amendment C: only an agent another agent started or one running a dispatched task, and only after its
-                // first turn.
-                helper: v.parent.is_some() || mesh.dispatches().runs_dispatched(&v.id),
-                turned: entered,
-                enrolled: notices.standby_enrolled(&v.id, v.run_id),
-                machine: covered.contains(&v.id),
-                input_at,
+            |(((v, (route, entered, input_at)), (waiting, unread)), no_leader)| {
+                crate::mesh_notice::Seen {
+                    id: v.id.clone(),
+                    run: v.run_id,
+                    kind: v.kind.clone(),
+                    state: v.state,
+                    route: route.map(|(r, _)| r),
+                    // In its startup window, or a task's prompt is about to reach it (ADR-0095).
+                    starting: route.is_some_and(|(_, starting)| starting)
+                        || mesh.dispatches().busy_with(&v.id, now),
+                    waiting,
+                    unread,
+                    // ADR-0147 Amendment C: only an agent another agent started or one running a dispatched task, and only after its
+                    // first turn.
+                    helper: v.parent.is_some() || mesh.dispatches().runs_dispatched(&v.id),
+                    turned: entered,
+                    enrolled: notices.standby_enrolled(&v.id, v.run_id),
+                    machine: covered.contains(&v.id),
+                    input_at,
+                    no_leader,
+                }
             },
         )
         .collect();

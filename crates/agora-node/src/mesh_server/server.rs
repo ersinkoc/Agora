@@ -54,6 +54,7 @@ impl MeshServer {
             remote,
             subtasks_agreed: Arc::new(AtomicBool::new(false)),
             team_hub: Arc::new(std::sync::atomic::AtomicU8::new(HUB_TEAM_OFF)),
+            hub_leaders: Arc::default(),
             take_next: Arc::new(TakeNext::default()),
             fleet: Arc::new(Fleet {
                 allowed: AtomicBool::new(true),
@@ -1428,8 +1429,71 @@ impl MeshServer {
         };
         projects
             .iter()
-            .map(|p| (!p.is_empty()).then(|| self.bound_leader_of(p)).flatten())
+            .zip(agents)
+            .map(|(p, asker)| {
+                if p.is_empty() {
+                    return None;
+                }
+                self.bound_leader_of(p)
+                    .or_else(|| self.hub_leader_of(asker, p))
+            })
             .collect()
+    }
+
+    /// t-6321: `project`'s bound leader as the hub's board last said it (`team_status`, asked as `asker`, one of its agents), for a
+    /// node that keeps no statement of that team (one without a board of its own never gets one). The ask is never waited for: the
+    /// look that finds the kept answer older than [`HUB_LEADER_FOR`] (or none) sends it and goes on with what was known, and the
+    /// answer, a "none" too (a project not shared, a refusal, no answer), is kept for the next look.
+    fn hub_leader_of(&self, asker: &AgentId, project: &str) -> Option<(String, String)> {
+        let kept = {
+            let mut leaders = self.hub_leaders.lock().unwrap_or_else(|e| e.into_inner());
+            match leaders.get(project) {
+                Some((at, leader)) if at.elapsed() < HUB_LEADER_FOR => return leader.clone(),
+                found => {
+                    // Asked again now; what was known stays the answer until the hub's comes (and for as long if none comes).
+                    let kept = found.and_then(|(_, l)| l.clone());
+                    leaders.insert(project.to_string(), (Instant::now(), kept.clone()));
+                    kept
+                }
+            }
+        };
+        // Never waited for here: this runs in the node's supervision loop, and a slow hub must not hold it (nor any lock: none is
+        // held now). The link answers on its own thread, within its own deadline, and the answer is kept for the next look.
+        let durable = self
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .durable_board(project);
+        let link = self
+            .remote
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let (false, Some(link)) = (durable, link) {
+            let leaders = Arc::clone(&self.hub_leaders);
+            let key = project.to_string();
+            link.board(
+                asker.as_str(),
+                project,
+                agora_mesh::mcp::TEAM_STATUS_TOOL,
+                "{}",
+                Box::new(move |answer| {
+                    let leader = answer
+                        .ok()
+                        .filter(|r| r.shared)
+                        .and_then(|r| serde_json::from_str::<Value>(&r.result_json).ok())
+                        .filter(|v| v.get("isError").and_then(Value::as_bool) != Some(true))
+                        .and_then(|v| agora_mesh::mcp::tool_result_value(&v))
+                        .and_then(|status| bound_leader(&status));
+                    // A refusal, a project not shared or no answer: none, kept as long, so a look never asks at every tick.
+                    leaders
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(key, (Instant::now(), leader));
+                }),
+            );
+        }
+        kept
     }
 
     /// ADR-0167 Amendment A: of `agent`'s unread items addressed to it, those its project's leader `(node, agent)` sent (an agent of
@@ -2808,3 +2872,14 @@ thread_local! {
 
 /// ADR-0173 (t-5974): the hub's `workspace_status` cuts each lease path to this many bytes.
 const HUB_LEASE_PATH_BYTES: usize = 512;
+
+/// t-6321: the bound leader `(node, agent)` in a hub board's `team_status` answer; `None` when it names none, or one not bound to a run.
+fn bound_leader(status: &Value) -> Option<(String, String)> {
+    let l = status.get("leader")?;
+    if l.get("bound").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let node = l.get("node")?.as_str()?;
+    let agent = l.get("agent")?.as_str()?;
+    (!node.is_empty() && !agent.is_empty()).then(|| (node.to_string(), agent.to_string()))
+}

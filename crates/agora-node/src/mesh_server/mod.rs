@@ -57,6 +57,12 @@ const TRANSFER_WAIT: Duration = Duration::from_secs(45);
 const LEADER_RUN_WAIT: Duration = Duration::from_secs(2);
 /// How long "this project is not shared" is believed before the hub is asked again.
 const LOCAL_FOR: Duration = Duration::from_secs(10);
+/// A machine and an agent on it, as a team names its leader (`(node, agent)`).
+type NodeAgent = (String, String);
+/// t-6321: each shared project's leader as the hub's board last said it (`None`: none), and when it was asked.
+type HubLeaders = HashMap<String, (Instant, Option<NodeAgent>)>;
+/// t-6321: how long a shared project's leader as the hub's board said it is kept ([`MeshServer::hub_leader_of`]).
+const HUB_LEADER_FOR: Duration = Duration::from_secs(60);
 
 /// ADR-0155 (t-3069): what the node knows of its hub's board and a shared project's team tools. No hub, or one that did not agree
 /// `team.v1`: none. A hub that agreed it may be older than its team tools (a release with `team.v1` answers them `invalid_message`), so
@@ -1242,6 +1248,9 @@ pub struct MeshServer {
     subtasks_agreed: Arc<AtomicBool>,
     /// ADR-0155 (t-3069): whether the hub answers a shared project's team tools on its board (`HUB_TEAM_*`).
     team_hub: Arc<std::sync::atomic::AtomicU8>,
+    /// t-6321: each shared project's bound leader as the hub's board last said it (`None`: none bound), and when, for a node that
+    /// keeps no statement of that team ([`Self::leaders_of`]); asked again after [`HUB_LEADER_FOR`].
+    hub_leaders: Arc<Mutex<HubLeaders>>,
     /// ADR-0131.
     take_next: Arc<TakeNext>,
     shares: Arc<Shares>,

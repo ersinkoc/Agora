@@ -693,7 +693,7 @@ pub(super) fn route(
     let hub_team = !local_team
         && project.as_deref().is_some_and(|p| {
             let mut ask = || {
-                tools_list(text)
+                (tools_list(text) || team_tool_call(text))
                     && !s
                         .team_probe_failed
                         .is_some_and(|at| at.elapsed() < LOCAL_FOR)

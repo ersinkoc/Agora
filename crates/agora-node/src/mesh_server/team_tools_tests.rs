@@ -251,7 +251,8 @@ impl RemoteLink for TeamHub {
         let shared = self.shared.load(std::sync::atomic::Ordering::SeqCst);
         let answer = match tool {
             "team_status" => {
-                json!({"project": project, "team_version": 7, "you": {"role": "reviewer"}})
+                json!({"project": project, "team_version": 7, "you": {"role": "reviewer"},
+                    "leader": {"node": "hubnode", "agent": "lead", "role": "leader", "bound": true}})
             }
             "team_role" => json!({"role": "reviewer", "team_version": 7}),
             _ => json!({"task_id": "t-9"}),
@@ -331,6 +332,87 @@ fn a_shared_projects_agents_get_the_team_tools_and_the_hubs_board_answers_them()
     server.hub_disconnected();
     assert!(!a.has_team_tools());
     drop((a, c, server));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// t-6321: an agent whose client listed its tools before the node knew the hub answers the team tools (a client lists once, at its
+/// start; the node's link may come up, or back, later) still reaches the hub's team: its first `team_status` call asks the hub's board
+/// as a list would, instead of falling to the node's broker (which has no team and answered `-32602`).
+#[test]
+fn a_team_call_without_a_list_first_asks_the_hubs_board() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("team-tools-call-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    server.set_team_writer(true);
+    server.set_agent_identities(Arc::new(Ledger([("a", [1; 16])].into_iter().collect())));
+    let hub = TeamHub::new(true);
+    server.set_remote(hub.clone());
+    server.hub_welcomed(&[agora_protocol::handshake::TEAM_V1.into()]);
+    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+    // No `tools/list`: the call itself asks whether the project is shared, then the hub's board answers it.
+    let status = agora_mesh::mcp::tool_result_value(&a.call("team_status")["result"]).unwrap();
+    assert_eq!(status["team_version"], 7, "{status}");
+    assert_eq!(
+        hub.asked("team_status").len(),
+        2,
+        "the probe, then the call"
+    );
+    // Known shared now: a later call is the hub's at once.
+    let role = agora_mesh::mcp::tool_result_value(&a.call("team_role")["result"]).unwrap();
+    assert_eq!(role["role"], "reviewer", "{role}");
+    assert_eq!(hub.asked("team_status").len(), 2);
+    drop((a, server));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// t-6321: a node that keeps no statement of a shared project's team (one without a board of its own never gets one) learns the
+/// project's bound leader from the hub's board, so `mesh.wake_terminal = leader` can wake its agents for the leader's items. The ask
+/// is never waited for (the look runs in the supervision loop), and the answer, a "none" too, is kept a while.
+#[test]
+fn a_node_without_the_teams_statement_learns_the_leader_from_the_hubs_board() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("team-leader-hub-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    let hub = TeamHub::new(true);
+    server.set_remote(hub.clone());
+    let _a = server.register(agent("a", "p")).unwrap();
+    let a = AgentId::new("a");
+    let leader = Some(("hubnode".to_string(), "lead".to_string()));
+    // The first look sends the ask and goes on without waiting (it runs in the supervision loop); the next one has the answer.
+    assert_eq!(server.leaders_of(std::slice::from_ref(&a)), [None]);
+    assert_eq!(
+        server.leaders_of(std::slice::from_ref(&a)),
+        std::slice::from_ref(&leader)
+    );
+    assert_eq!(server.leaders_of(std::slice::from_ref(&a)), [leader]);
+    assert_eq!(
+        hub.asked("team_status").len(),
+        1,
+        "kept, not asked at every look"
+    );
+    // A project the hub says is not shared has none, kept as long.
+    hub.shared.store(false, std::sync::atomic::Ordering::SeqCst);
+    let _b = server.register(agent("b", "q")).unwrap();
+    let b = AgentId::new("b");
+    assert_eq!(server.leaders_of(std::slice::from_ref(&b)), [None]);
+    assert_eq!(server.leaders_of(std::slice::from_ref(&b)), [None]);
+    assert_eq!(hub.asked("team_status").len(), 2);
+    // A hub that never answers holds nothing up: the look goes on with none.
+    hub.silent.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _c = server.register(agent("c", "r")).unwrap();
+    let started = std::time::Instant::now();
+    assert_eq!(server.leaders_of(&[AgentId::new("c")]), [None]);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "never waited for"
+    );
+    drop(server);
     let _ = std::fs::remove_dir_all(dir);
 }
 

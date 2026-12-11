@@ -172,6 +172,9 @@ pub enum Skip {
     Budget,
     /// `input` (ADR-0167 Amendment A): input reached the terminal within [`QUIET`] when the wake was about to be typed; nothing typed.
     Input,
+    /// `no_leader` (t-6321): under `mesh.wake_terminal = leader`, direct items wait but this node knows no bound leader for the run's
+    /// project, so none of them can wake it; noted once per newest item.
+    NoLeader,
 }
 
 impl Skip {
@@ -229,6 +232,7 @@ impl Outcome {
             Self::Skipped(Skip::Consent) => ("consent", None),
             Self::Skipped(Skip::Budget) => ("budget", None),
             Self::Skipped(Skip::Input) => ("input", None),
+            Self::Skipped(Skip::NoLeader) => ("no_leader", None),
         };
         format!("skipped reason={reason}{}", seen.unwrap_or_default())
     }
@@ -268,6 +272,10 @@ pub struct Seen {
     pub machine: bool,
     /// ADR-0167 Amendment A: when input last reached its terminal (`None`: none since the node took it up).
     pub input_at: Option<Instant>,
+    /// t-6321: under `mesh.wake_terminal = leader`, the direct items waiting for this covered run (count, newest) while this node knows
+    /// no bound leader for its project: nothing can wake it for them, and that is said once per newest item (`skipped
+    /// reason=no_leader`), never left silent.
+    pub no_leader: Option<(usize, u64)>,
 }
 
 /// A notice to deliver now; in flight until [`Notices::finished`].
@@ -329,6 +337,8 @@ struct PerRun {
     /// ADR-0167 Amendment A: when the rule first saw this run (a terminal with no input since the node took it up counts as quiet
     /// only from here).
     seen_at: Option<Instant>,
+    /// t-6321: the newest direct item a `skipped reason=no_leader` was recorded for (0: none).
+    no_leader_noted: u64,
 }
 
 #[derive(Default)]
@@ -546,6 +556,7 @@ impl Notices {
         runs.retain(|id, _| seen.iter().any(|v| &v.id == id));
         let mut out = Vec::new();
         let mut over_budget = Vec::new();
+        let mut no_leader = Vec::new();
         for v in seen {
             let r = runs.entry(v.id.clone()).or_default();
             if r.run != v.run {
@@ -586,6 +597,15 @@ impl Notices {
             } else {
                 v.unread.clone()
             };
+            // t-6321: a run only the machine's line covers, with direct items it can't be woken for (no leader known here).
+            match v.no_leader.filter(|_| standby && v.machine && !v.enrolled) {
+                Some((count, newest)) if count > 0 && newest > r.no_leader_noted => {
+                    r.no_leader_noted = newest;
+                    no_leader.push((v.id.clone(), count));
+                }
+                Some(_) => {}
+                None => r.no_leader_noted = 0,
+            }
             // What is unread is followed whatever the agent does, so the grace counts while it works too.
             let Some(unread) = unread.as_ref().filter(|u| u.count > 0) else {
                 r.unread_since = None;
@@ -668,11 +688,14 @@ impl Notices {
             });
         }
         drop(s);
-        if !over_budget.is_empty() {
+        if !over_budget.is_empty() || !no_leader.is_empty() {
             let path = self.audit.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some(path) = path {
                 for (id, count) in over_budget {
                     audit(&path, now_ms, &id, count, Outcome::Skipped(Skip::Budget));
+                }
+                for (id, count) in no_leader {
+                    audit(&path, now_ms, &id, count, Outcome::Skipped(Skip::NoLeader));
                 }
             }
         }
@@ -961,6 +984,7 @@ mod tests {
             enrolled: false,
             machine: false,
             input_at: None,
+            no_leader: None,
         }
     }
 
@@ -1448,6 +1472,59 @@ mod tests {
         assert_eq!(n.tick(&[enrolled(newer)], t0 + 160 * SEC, 160_000).len(), 1);
     }
 
+    /// t-6321: a terminal run only the machine's `leader` line covers, with direct items but no leader known on this node, is never
+    /// woken for them (its direct view holds none) and that is said once per newest item, not left silent.
+    #[test]
+    fn a_covered_run_without_a_known_leader_is_logged_once_per_newest_item() {
+        let d = std::env::temp_dir().join(format!("agora-notice-noleader-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let n = Notices::default();
+        n.set_audit_dir(&d);
+        let covered = |direct: usize, newest: u64| Seen {
+            route: Some(Route::Terminal),
+            helper: false,
+            machine: true,
+            // The leader's items only: none, as no leader is known.
+            no_leader: Some((direct, newest)),
+            ..seen(AgentState::Idle, mixed(direct, newest, 0, 0))
+        };
+        let t0 = Instant::now();
+        for (i, (direct, newest)) in [(1, 5), (1, 5), (2, 7), (2, 7)].into_iter().enumerate() {
+            let at = 600 * (i as u64 + 1);
+            assert!(n
+                .tick(
+                    &[covered(direct, newest)],
+                    t0 + Duration::from_secs(at),
+                    at * 1000
+                )
+                .is_empty());
+        }
+        let log = std::fs::read_to_string(d.join(AUDIT_FILE)).unwrap();
+        let lines: Vec<&str> = log
+            .lines()
+            .filter(|l| l.ends_with("skipped reason=no_leader"))
+            .collect();
+        assert_eq!(lines.len(), 2, "once for item 5, once for item 7: {log}");
+        assert!(
+            lines[0].contains(" agent-1 count=1 ") && lines[1].contains(" count=2 "),
+            "{log}"
+        );
+        // A run the owner enrolled is woken for any direct item: no such line for it.
+        let enrolled_run = Seen {
+            enrolled: true,
+            ..covered(1, 9)
+        };
+        n.tick(&[enrolled_run], t0 + 3000 * SEC, 3_000_000);
+        let after = std::fs::read_to_string(d.join(AUDIT_FILE)).unwrap();
+        assert_eq!(
+            after.lines().filter(|l| l.ends_with("no_leader")).count(),
+            2,
+            "{after}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn standby_wakes_stop_at_the_budget_until_the_window_rolls() {
         let d = std::env::temp_dir().join(format!("agora-notice-budget-{}", std::process::id()));
@@ -1564,6 +1641,7 @@ mod tests {
                 "skipped reason=typed state=idle shows=no",
             ),
             (Outcome::Skipped(Skip::Gone), "skipped reason=gone"),
+            (Outcome::Skipped(Skip::NoLeader), "skipped reason=no_leader"),
             (Outcome::Skipped(Skip::Narrow), "skipped reason=narrow"),
             (Outcome::Skipped(Skip::InTurn), "skipped reason=in_turn"),
             (Outcome::Skipped(Skip::Failed), "skipped reason=failed"),

@@ -315,7 +315,9 @@ id = "empty_prompt_box"
 state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
-regex = '^›[^\S\n]+Ask Codex to do anything[^\S\n]*$'
+# t-6321: after its first turn Codex's empty box says "Ask a follow-up question" (both strings are in the 0.175 program), so an agent that
+# had worked once was never woken.
+regex = '^›[^\S\n]+(?:Ask Codex to do anything|Ask a follow-up question)[^\S\n]*$'
 all = [{ contains = "? for shortcuts" }]
 not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }]
 
@@ -329,7 +331,7 @@ region = "bottom_non_empty_lines(12)"
 regex = '^›[^\S\n]+\S[^\n]*\n[^\n]*\n[^\n]*\? for shortcuts[^\n]*\z'
 all = [{ contains = "? for shortcuts" }]
 # A numbered row (`› 1. …`) is a menu's selection, not typed text.
-not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "t trust all" }, { regex = '^›[^\S\n]+[0-9]+\. ' }]
+not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "Ask a follow-up question" }, { contains = "t trust all" }, { regex = '^›[^\S\n]+[0-9]+\. ' }]
 
 [[typed]]
 id = "typed_framed_prompt_box"
@@ -339,7 +341,7 @@ region = "bottom_non_empty_lines(12)"
 # Codex 0.174 hides shortcuts when the composer holds text. Continuations are indented inside the same frame. A status line and its
 # optional warning follow the frame when enabled. The unframed composer below still reads only one line.
 regex = '^─{20,}\n›[^\S\n]+\S[^\n]*(?:\n {2}\S[^\n]*)*\n─{20,}(?:\n {2}\S[^\n]* · [^\n]+(?:\n[^\S\n]*⚠ [0-9]+ warnings? · f2 to view)?)?\z'
-not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "t trust all" }, { regex = '^›[^\S\n]+[0-9]+\. ' }]
+not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "Ask a follow-up question" }, { contains = "t trust all" }, { regex = '^›[^\S\n]+[0-9]+\. ' }]
 
 [[typed]]
 id = "typed_unframed_prompt_box"
@@ -350,7 +352,7 @@ region = "bottom_non_empty_lines(12)"
 # second-to-last line, over the status line and the optional warning only. Neither rule above matched it, so a notice was typed and
 # never entered. Two `›` rows in a row are not one box.
 regex = '^›[^\S\n]+\S[^\n]*\n {2}\S[^\n]* · [^\n]+(?:\n[^\S\n]*⚠ [0-9]+ warnings? · f2 to view)?\z'
-not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "t trust all" }, { regex = '^›[^\S\n]+[0-9]+\. ' }, { regex = '^›[^\n]*\n›' }]
+not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "Ask a follow-up question" }, { contains = "t trust all" }, { regex = '^›[^\S\n]+[0-9]+\. ' }, { regex = '^›[^\n]*\n›' }]
 
 # ADR-0166: the tool's own updater, run by the node only for a codex the owner installed outside Agora's folder, at the owner's signed
 # word. Checked on blackview (2026-12-10): `codex update`; `codex --version` prints `codex-cli 0.175.0`.

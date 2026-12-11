@@ -74,6 +74,21 @@ pub(super) fn tools_list(line: &str) -> bool {
         )
 }
 
+/// t-6321: whether `line` is a `tools/call` of a team tool (`team_status`, `team_role`), a cheap look first. Such a call asks the
+/// hub's board as a `tools/list` does when the node does not know yet whether it answers them, so an agent whose client listed its
+/// tools before the node's link was up (or before it came back) still reaches its project's team.
+pub(super) fn team_tool_call(line: &str) -> bool {
+    (line.contains(agora_mesh::mcp::TEAM_STATUS_TOOL)
+        || line.contains(agora_mesh::mcp::TEAM_ROLE_TOOL))
+        && matches!(
+            agora_protocol::jsonrpc::parse_line(line),
+            Ok(Message::Request { method, params, .. }) if method == "tools/call"
+                && params.get("name").and_then(Value::as_str).is_some_and(|n| {
+                    n == agora_mesh::mcp::TEAM_STATUS_TOOL || n == agora_mesh::mcp::TEAM_ROLE_TOOL
+                })
+        )
+}
+
 /// ADR-0155 (t-3069): the hub's board, asked before a `tools/list` with its own read-only `team_status`: whether `project` is shared
 /// (kept as a board call's answer is), and whether this hub answers the team tools at all (`team_hub`: an older hub that agreed
 /// `team.v1` refuses the tool with `protocol.invalid_message`, and is not asked again on this link). A project the node knows is not

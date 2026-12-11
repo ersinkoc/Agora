@@ -153,6 +153,7 @@ with any text of a message or of the screen. The outcome is `typed`, `confirmed`
 | `in_turn` | A structured agent not between turns. |
 | `failed` | The adapter refused the prompt or did not take it. |
 | `fault` | The delivery's thread did not start or stopped on an error. |
+| `no_leader` | t-6321: under `mesh.wake_terminal = leader`, direct items wait for a run only the machine's line covers, but this node knows no bound leader for its project, so none of them wakes it. Said once per newest item; `mesh.wake_terminal = any` (or enrolling the run) wakes it for them. |
 
 Past 1 MiB the file is moved to `mesh-notices.log.1`. The window does not show the unread count yet: the agent's state has no field for it, and adding one is a
 schema change (ADR-0147 point 5).
@@ -206,7 +207,12 @@ and the quiet time cover it.
 **The machine's line (Amendment A).** The node policy line `mesh.wake_terminal = off | leader | any` (default `leader`) is the
 owner's consent to wake this machine's terminal agents of a kind above without a per-run enrollment: under `leader`, only for items
 addressed to the agent whose sender is its project's leader bound to a run (ADR-0155: by the team this node's board writes, else by
-the hub's newest team statement this node kept; matched by node and agent, an agent of another machine as the hub carried it); under
+the hub's newest team statement this node kept, else (t-6321: a node without a board of its own is never given that statement) by
+the hub's board's own `team_status`, asked as one of the project's agents without waiting for it and kept for 60 s, a "none" too;
+that answer is not signed as the kept statement is, but under `leader` it only decides whose items may have the fixed notice
+typed, and the hub already vouches for the sender of every item it carries from another machine, so it adds no trust and widens no
+policy; matched by node and agent, an agent of another machine as the hub carried it; with none known, `skipped reason=no_leader`
+is audited); under
 `any`, for every item addressed to it. A run enrolled per run is woken for every item addressed to it, as above, and a run the owner
 turned `off` is not covered. Any other value, and an unreadable policy file, are `off`; `mesh.standby = off` turns the line off
 too. The node reads its policy when it starts, so a changed line takes effect at the next start. The same gates, budget and audit
@@ -868,7 +874,9 @@ node offers `team.v1` none of this is offered: no team tool is listed, `reviews`
   reads the team from its own board and matches the caller on the identity its machine announced (the machine from the link's
   certificate, the agent, and that machine's `AgentStarted.first_run_id` in the same project), never on a word of the call. A
   `tools/list` asks the hub's board first (`team_status`, at most 3 s) when the node does not yet know whether this hub answers it, or
-  whether a project not on its own board is shared, so an agent of a shared project is listed them at its first list; with no answer,
+  whether a project not on its own board is shared, so an agent of a shared project is listed them at its first list; so does a call
+  of `team_status` or `team_role` (t-6321: a client lists its tools once, at its start, and the node may learn of the hub only later,
+  or again after its link came back); with no answer,
   that agent's connection does not ask again for 10 s. If the hub then says the project is not shared, a team tool answers
   `board.unavailable` (never the node's own broker, which holds no team of it) and the next list drops them. The hub's board takes
   `task_create`'s `reviews` with the same independence rule. Roles change only through the owner's `TeamRoleSet` and `TeamUnbind`,
