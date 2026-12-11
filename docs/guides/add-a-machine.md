@@ -158,6 +158,18 @@ machine then runs your Agora and keeps its last standby copy in `standby/`. The 
 machines that have to join again. If the previous machine comes back, its Agora service stops serving requests once it learns
 of the takeover.
 
+### Let machines take over by themselves
+
+With two or more machines that keep a standby copy, they can take over without you when the machine running your Agora is lost.
+Set it up in the window, or from a terminal on the machine running your Agora where you signed in as the owner with `agora tui`:
+```
+agora hub record --takeover mac,gmktec --voter white --days 30
+```
+The machines after `--takeover` may take over, the first one first. The ones after `--voter` only vote: a Windows machine can only
+vote for now. The permission lasts the number of days you give, at most 90. The command shows the list and when it ends, and asks
+before signing (`--yes` signs without asking). Each machine must have said it takes part since your Agora last started; if one has
+not, wait until it connects again. `agora hub record` shows the list in force, and `agora hub record --takeover-off` turns it off.
+
 ## If something goes wrong
 
 | You see | Do |

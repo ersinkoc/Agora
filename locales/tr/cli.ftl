@@ -53,7 +53,7 @@ cli-usage =
       agora hub backup [DOSYA] [--keep N] [--hub-dir DİZİN]
       agora hub restore DOSYA [--hub-dir DİZİN]
       agora hub export DOSYA [--hub-dir DİZİN]
-      agora hub record [--takeover-off] [--hub-dir DİZİN]
+      agora hub record [--takeover-off | --takeover MAKİNE[,…] [--voter MAKİNE[,…]] --days N [--yes]] [--hub-dir DİZİN]
       agora hub takeover --from DOSYA [--listen ADRES] [--name AD]... [--replace] [--yes --old-hub AD] [--hub-dir DİZİN]
       agora hub takeover --from-standby [--listen ADRES] [--name AD]... [--yes --old-hub AD [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DİZİN]
       agora node follow DOSYA [--yes --fingerprint FP]
@@ -580,6 +580,28 @@ cli-hub-record-takeover-off-written = Otomatik devir olmadan { $serial } numaral
 cli-hub-record-takeover-off-taken = Agora'nız { $serial } numaralı kaydı aldı: otomatik devir kapalı. Duraklatılmışsa birkaç saniye içinde pencerelere ve makinelere yeniden hizmet verir.
 cli-hub-record-takeover-off-refused = Agora'nız { $serial } numaralı kaydı reddetti: { $reason }
 cli-hub-record-takeover-off-no-answer = Agora'nız { $seconds } sn içinde yanıt vermedi. Çalışmıyorsa isteği başlayınca alır; reddedildiyse `agora status` söyler.
+# ADR-0086 Ek E (t-6136): hub'ın kendi makinesinde `agora hub record --takeover …`.
+cli-hub-record-takeover-usage = Devralabilecek en az bir makineyi ve iznin kaç gün süreceğini (1 ile { $days } arası) belirtin: agora hub record --takeover MAKİNE[,MAKİNE…] [--voter MAKİNE[,…]] --days N [--yes]
+cli-hub-record-takeover-not-owner = Bu makinenin terminal anahtarı bu Agora'da sahibin cihazlarından biri değil, bu yüzden kaydı imzalayamaz. Önce bu makinede `agora tui` ile sahip olarak giriş yapın ya da otomatik devri sahibin penceresinden ayarlayın.
+cli-hub-record-takeover-no-hub-machine = Agora'nız hangi makinede çalıştığını söylemedi, bu yüzden liste onu adlandıramaz. Hiçbir şey imzalanmadı.
+cli-hub-record-takeover-unknown = Bu Agora'da "{ $machine }" adlı bir makine yok. Hiçbir şey imzalanmadı.
+cli-hub-record-takeover-ambiguous = "{ $machine }" adlı birden çok makine var. Onu kimliğiyle belirtin. Hiçbir şey imzalanmadı.
+cli-hub-record-takeover-twice = { $machine } makinesi iki kez belirtildi. Hiçbir şey imzalanmadı.
+cli-hub-record-takeover-hub-machine = { $machine } makinesi Agora'nızın çalıştığı makine, bu yüzden listede olamaz. Hiçbir şey imzalanmadı.
+cli-hub-record-takeover-count = Listede bu makine dışında en az 2, en çok { $most } makine olmalı. Hiçbir şey imzalanmadı.
+cli-hub-record-takeover-plan = Bu, Agora'nızın { $serial } numaralı kaydını (dönem { $epoch }) otomatik devirle imzalar:
+cli-hub-record-takeover-ask = Bu makinenin terminal anahtarıyla imzalansın mı? [e/H]
+cli-hub-record-takeover-cancelled = Hiçbir şey imzalanmadı.
+cli-hub-record-takeover-no-terminal = Onaylanacak bir terminal yok. Sormadan imzalamak için --yes ile yeniden çalıştırın. Hiçbir şey imzalanmadı.
+cli-hub-record-takeover-set = Agora'nız { $serial } numaralı kaydı aldı: otomatik devir { $until } tarihine kadar açık.
+cli-hub-record-takeover-refused = Agora'nız kaydı reddetti: { $reason ->
+    [standby] listedeki bir makinenin yedek kopyası, Agora'nız başladığından beri katıldığını söylemedi. Yeniden bağlanana kadar bekleyin.
+    [windows] Windows sürümleri imzalanana kadar bir Windows makinesi yalnızca oy verebilir. Onu --voter ile listeleyin.
+    [members] listedeki bir makinenin devralma izni yok. İzni `agora hub standby allow` ile verin.
+    [hub] Agora'nızın çalıştığı makine olarak başka bir makineyi adlandırıyor.
+    [end] bitiş ileride değil ya da 90 günden daha ileride.
+   *[changed] kaydı bu arada değişti. Komutu yeniden çalıştırın.
+    } Hiçbir şey değişmedi.
 cli-hub-offer-reason-file = dosya bir bağlantıydı ya da başka bir kullanıcı ona yazabiliyordu.
 cli-hub-offer-reason-part = otomatik devri kapatmaktan fazlasını değiştiriyor ya da otomatik devir zaten kapalıydı.
 cli-hub-offer-reason-signer = bu Agora'da sahibin cihazlarından biriyle imzalanmamış.

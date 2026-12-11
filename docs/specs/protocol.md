@@ -1404,6 +1404,14 @@ node with no record, a refused record or no hub keeps its agents running.
     is written to `<hub dir>/record-offer-result` and is an audit row (`hub.record_offer_taken[serial=N]`, `hub.record_offer_refused`
     with the error code and field), and `agora status` shows the last refusal and why. With the part gone the hub serves again at its
     next look.
+  - **Turning it on from the hub's machine** (t-6136). `agora hub record --takeover MACHINE[,…] [--voter MACHINE[,…]] --days N`
+    does what the owner's window does, over a session with the hub folder's token: `HubRecordDraft`, then the list (the
+    `--takeover` machines as candidates in the order given, then the voters), `takeover_hub_node_id` (the machine the owner's snapshot
+    marks `hub_local`) and `auto_takeover_until_ms` (now plus 1 to 90 days) set on the draft, both signatures by that machine's terminal
+    key (`tui-device.p8`, one of the owner's devices on this hub, not removed; never made by the command) over the same bytes, then
+    `HubRecordPublish`, which runs the checks above. Machines are named by node id or by a name only one machine has. It refuses
+    locally, before signing, a list of fewer than 2 or more than 16 machines, one named twice and the hub's own machine. It shows the
+    list and the end and signs only after a yes or `--yes`. A paused hub serves no session, so there only `--takeover-off` works.
   - The votes travel over UDP (`AGORA-VOTE1`, docs/specs/pairing.md).
 - **Who signs: one of the owner's own devices**, never the hub (its CA key is on the hub; a record the hub could sign would let a
   stolen hub machine or a copied database claim to be the hub). At the node the signer must, at the moment the record arrives:

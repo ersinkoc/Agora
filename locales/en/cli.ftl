@@ -53,7 +53,7 @@ cli-usage =
       agora hub backup [FILE] [--keep N] [--hub-dir DIR]
       agora hub restore FILE [--hub-dir DIR]
       agora hub export FILE [--hub-dir DIR]
-      agora hub record [--takeover-off] [--hub-dir DIR]
+      agora hub record [--takeover-off | --takeover MACHINE[,…] [--voter MACHINE[,…]] --days N [--yes]] [--hub-dir DIR]
       agora hub takeover --from FILE [--listen ADDR] [--name N]... [--replace] [--yes --old-hub NAME] [--hub-dir DIR]
       agora hub takeover --from-standby [--listen ADDR] [--name N]... [--yes --old-hub NAME [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DIR]
       agora node follow FILE [--yes --fingerprint FP]
@@ -617,6 +617,28 @@ cli-hub-record-takeover-off-written = Wrote record { $serial } without automatic
 cli-hub-record-takeover-off-taken = Your Agora took record { $serial }: automatic takeover is off. If it was paused, it serves windows and machines again within a few seconds.
 cli-hub-record-takeover-off-refused = Your Agora refused record { $serial }: { $reason }
 cli-hub-record-takeover-off-no-answer = Your Agora did not answer within { $seconds } s. If it is not running, it takes the request when it starts; `agora status` says if it was refused.
+# ADR-0086 Amendment E (t-6136): `agora hub record --takeover …` on the hub's own machine.
+cli-hub-record-takeover-usage = Name at least one machine that may take over and how many days the permission lasts (1 to { $days }): agora hub record --takeover MACHINE[,MACHINE…] [--voter MACHINE[,…]] --days N [--yes]
+cli-hub-record-takeover-not-owner = This machine's terminal key is not one of the owner's devices on this Agora, so it cannot sign the record. Sign in as the owner with `agora tui` on this machine first, or set automatic takeover in the owner's window.
+cli-hub-record-takeover-no-hub-machine = Your Agora did not say which machine it runs on, so the list cannot name it. Nothing was signed.
+cli-hub-record-takeover-unknown = No machine of this Agora is called "{ $machine }". Nothing was signed.
+cli-hub-record-takeover-ambiguous = More than one machine is called "{ $machine }". Name it by its id instead. Nothing was signed.
+cli-hub-record-takeover-twice = Machine { $machine } is named twice. Nothing was signed.
+cli-hub-record-takeover-hub-machine = Machine { $machine } is the one your Agora runs on, so it cannot be on the list. Nothing was signed.
+cli-hub-record-takeover-count = The list needs at least 2 machines besides this one, and at most { $most }. Nothing was signed.
+cli-hub-record-takeover-plan = This signs record { $serial } of your Agora (epoch { $epoch }), with automatic takeover:
+cli-hub-record-takeover-ask = Sign it with this machine's terminal key? [y/N]
+cli-hub-record-takeover-cancelled = Nothing was signed.
+cli-hub-record-takeover-no-terminal = There is no terminal to confirm in. Run it again with --yes to sign without asking. Nothing was signed.
+cli-hub-record-takeover-set = Your Agora took record { $serial }: automatic takeover is on until { $until }.
+cli-hub-record-takeover-refused = Your Agora refused the record: { $reason ->
+    [standby] a listed machine's standby copy has not said it takes part since your Agora started. Wait until it has connected again.
+    [windows] a Windows machine may only vote until Windows builds are signed. List it with --voter.
+    [members] a listed machine has no permission to take over. Give it with `agora hub standby allow`.
+    [hub] it names another machine as the one your Agora runs on.
+    [end] the end is not ahead or is more than 90 days ahead.
+   *[changed] its record changed meanwhile. Run the command again.
+    } Nothing was changed.
 cli-hub-offer-reason-file = the file was a link, or another user could write it.
 cli-hub-offer-reason-part = it changes more than turning automatic takeover off, or automatic takeover was already off.
 cli-hub-offer-reason-signer = it is not signed by one of the owner's devices on this Agora.

@@ -28,7 +28,7 @@ pub fn hub_standby(say: &Say, o: &Opts) -> ExitCode {
 }
 
 /// The running hub, as its owner (the hub folder's token), as `agora pair` connects.
-fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
+pub(crate) fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
     let dir = hub_dir(o);
     // Read as `agora hub` reads its own files: a regular file of the hub folder, never through a link.
     let read = |name: &str, max: u64| {

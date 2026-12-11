@@ -3499,6 +3499,9 @@ const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 /// control and hidden characters, the CA fingerprint as `agora hub fingerprint` prints it.
 pub fn hub_record(say: &Say, o: &Opts) -> ExitCode {
     use agora_hub::store::EventStore;
+    if !o.takeover_machines.is_empty() || !o.voters.is_empty() || o.days.is_some() {
+        return crate::takeoverpartcmd::set(say, o);
+    }
     if o.takeover_off {
         return hub_record_takeover_off(say, o);
     }
@@ -3597,7 +3600,7 @@ pub fn hub_record(say: &Say, o: &Opts) -> ExitCode {
 }
 
 /// A SHA-256 in lowercase hex as `agora hub fingerprint` prints it (uppercase pairs joined by `:`); anything else cleaned and as it is.
-fn fingerprint_text(hex: &str) -> String {
+pub(crate) fn fingerprint_text(hex: &str) -> String {
     if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         hex.as_bytes()
             .chunks(2)

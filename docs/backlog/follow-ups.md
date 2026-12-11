@@ -100,9 +100,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   not. Left: antigravity-acp from `agora mesh stdio` up to `agora acp-bridge` on Linux, macOS and Windows, and on Windows any ACP
   kind (none measured there), opencode-acp on Linux.
 
-- **A command-line way to sign a record's takeover part** (ADR-0086 Amendment E, t-3558 S3, agent-226, 2026-12-10). Only the owner's
-  window signs the list and its end (S3b). A terminal on the hub's machine could do it as `agora hub standby allow` signs a grant
-  (`tui-device.p8`), for an owner without a window open there.
 - **`AGORA-VOTE1` and `AGORA-VOTE1A` overlap** (ADR-0086 Amendment E, t-3558 S6a; agent-224, 2026-12-11). A request is the prefix
   `AGORA-VOTE1` and then a random nonce, so one whose nonce began with `A` read as an answer (`AGORA-VOTE1A`) and every voter left it
   unanswered: 1 round in 256 got no vote. The candidate now never sends such a nonce (`vote_ask::nonce_on`), which keeps the voters

@@ -180,7 +180,7 @@ Each gap below needs new protocol messages (schema, the maintainer's OK), and G1
   off; a publish with a part is checked whole against this hub's machine, the standby grants in force, what each standby stated
   (`hub.auto_takeover.v1`, kept in memory since the hub started), Windows (only a voter) and an end at most 90 days ahead; one serial
   with another part is a conflict; the draft carries a part that has not ended. `agora hub record` shows the part. A command-line way to sign a part is a
-  follow-up. **The window's half is built** (S3b): the owner's window signs a part with the record's own device key whenever the draft
+  follow-up (built 2026-12-11, t-6136: `agora hub record --takeover`). **The window's half is built** (S3b): the owner's window signs a part with the record's own device key whenever the draft
   carries one (the record card says so, with the end); the machines page has an "Automatic take-over" card, only while the hub states
   `hub.auto_takeover.v1` (S4), to set up, change or turn off the list (machines allowed to take over, their order, Windows only voting,
   7 or 30 days), docs/ux/main-window.md "Automatic take-over".

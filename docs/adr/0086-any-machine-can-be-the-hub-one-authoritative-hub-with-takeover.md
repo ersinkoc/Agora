@@ -568,7 +568,9 @@ machines. Answer 1's real run moves from a build gate to a recommendation before
   - Only a machine that holds a standby grant in force (Amendment B), and states `hub.auto_takeover.v1`, may be listed. The hub
     refuses a draft that lists another.
   - At least two members, so three machines with the hub. A Windows machine may be listed only as voter only until ADR-0077 signing
-    is live (answer 5). The window and `agora hub record` show the list and the end.
+    is live (answer 5). The window and `agora hub record` show the list and the end. The owner signs the list and the end in the
+    window, or from a terminal on the hub's machine with that machine's terminal key (`agora hub record --takeover`, built
+    2026-12-11, t-6136); the hub checks both the same way.
 - **The majority.**
   - The members plus the hub make `N`; a majority is `N / 2 + 1` (integer division).
   - **The hub lease (answer 6).** While its record's takeover part is in force, the serving hub counts itself and every member whose

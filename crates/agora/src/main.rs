@@ -206,6 +206,7 @@ mod statuslinecmd;
 mod supervise;
 mod tailscale;
 mod takeovercmd;
+mod takeoverpartcmd;
 mod taskcmd;
 mod teamcmd;
 mod teamgrant;
@@ -350,6 +351,10 @@ pub(crate) struct Opts {
     yes: bool,
     /// ADR-0086 Amendment E (t-3558 S4b): `agora hub record --takeover-off`.
     takeover_off: bool,
+    /// ADR-0086 Amendment E (t-6136): `agora hub record --takeover MACHINE[,…] [--voter MACHINE[,…]] --days N`.
+    takeover_machines: Vec<String>,
+    voters: Vec<String>,
+    days: Option<u64>,
     unsigned: bool,
     /// `agora hub audit verify --allow-unlinked`: rows an older Agora wrote without links do not fail the check (during an update).
     allow_unlinked: bool,
@@ -507,6 +512,9 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--test" => o.test = true,
             "--yes" => o.yes = true,
             "--takeover-off" => o.takeover_off = true,
+            "--takeover" => o.takeover_machines.push(it.next()?.clone()),
+            "--voter" => o.voters.push(it.next()?.clone()),
+            "--days" => o.days = Some(parse_uint(it.next()?)?),
             "--metrics" => o.metrics = true,
             "--preview-ports" => {
                 let (a, b) = it.next()?.split_once('-')?;
