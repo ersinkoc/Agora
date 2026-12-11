@@ -91,3 +91,19 @@ already names its repository in its `origin` remote. These two facts are enough 
   - The binding's machine is the existing `ProjectGitHubResult.node_id`.
   - Decision 2's "unauthorized in the tab" is `GitHubPollState` `UNAUTHORIZED` (6), so the tab can say `gh auth login` rather than
     "unavailable".
+- **Node step (t-6009, agent-227).**
+  - "GET only" became "GET, or the fixed read-only GraphQL query" (agent-224's choice B): the poll reads open work with the same
+    GraphQL query an App binding uses. `github/gh_read.rs`'s `GhRead` lets through only a GET of `/repositories/<id>` or
+    `/repos/<owner>/<name>`, and a POST to `/graphql` whose body is exactly the module's constant query and its variables. Any
+    other request is refused before it leaves the machine, and tests change every byte of the query to prove it. The query is
+    a single `query` operation, no `mutation` or `subscription`.
+  - The token: read with `gh auth token --hostname github.com` for one poll and dropped after it. It is in no error (the client's
+    errors carry no text), no log line, and no redirect (the client follows none).
+  - `GitHubStateReported.read_only` (10) carries the label to the hub, which copies it to `ProjectGitHubResult.read_only`.
+  - The machine's own CLI is `agora node github connect` / `disconnect`, run in the project's folder, over the node's local socket.
+  - `agora doctor` says `github.gh_read = off`, and each gh binding with a warning when it cannot read (policy off, or no `gh`
+    found at start).
+  - Review (agent-224): the unsigned plan runs `gh` and spends the person's GitHub quota, so one node plans one repository at most
+    once per 10 s (`rate_limited`, before `gh` starts). The bound follows the repository, not the project id, since every spelling of
+    a project reads the same folder; the machine's own CLI is held to it too. An unreadable policy file refuses the plan and the
+    connect alike (decision 5), and the signed connect's checks have one test per refusal.

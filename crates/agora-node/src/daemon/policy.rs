@@ -117,6 +117,11 @@ pub struct Policy {
     /// (`workspace.held_after = 2h`; minutes `m` or hours `h`, from `30m` to `24h`, default 2 hours). A value it does not understand
     /// keeps the default and is a line not understood.
     pub held_after_ms: u64,
+    /// ADR-0172 decision 5: whether a project's GitHub may be read through this machine's own `gh` login (`github.gh_read = off |
+    /// owner`, default `owner`: the machine's own `agora github connect` and the owner's signed connect from the window). A value
+    /// other than `off` or `owner` switches it off, and so does an unreadable policy file; the gh bindings stop polling at the next
+    /// start.
+    pub gh_read_off: bool,
     /// ADR-0118: whether a terminal agent with hooks may report its own state (`agents.self_report = on | off`, default on). A value
     /// other than `on` or `off` switches it off, and so does an unreadable policy file.
     pub self_report: bool,
@@ -237,6 +242,7 @@ impl Default for Policy {
             git_clone_off: false,
             held_notice: true,
             held_after_ms: agora_core::held::DEFAULT_THRESHOLD_MS,
+            gh_read_off: false,
             self_report: true,
             update_preview: false,
             update_auto: UpdateAuto::Off,
@@ -366,6 +372,8 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             p.git_clone_off = true;
             // ...and may switch off the held-work look (ADR-0173).
             p.held_notice = false;
+            // ...and may switch off reading GitHub through the machine's own login (ADR-0172).
+            p.gh_read_off = true;
             // ...and may require single decisions to name what was read (ADR-0028 Amendment A).
             p.signed_detail_required = true;
             p.self_report = false;
@@ -766,6 +774,14 @@ pub fn policy_of(text: &str) -> Policy {
                 "workspace.held_after" => match agora_core::held::parse_threshold(unquote(v)) {
                     Some(ms) => p.held_after_ms = ms,
                     None => p.problems.push(line.chars().take(80).collect()),
+                },
+                "github.gh_read" => match unquote(v) {
+                    "owner" => p.gh_read_off = false,
+                    "off" => p.gh_read_off = true,
+                    _ => {
+                        p.gh_read_off = true;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
                 },
                 "agents.registry" => match unquote(v) {
                     "on" => p.registry.off = false,

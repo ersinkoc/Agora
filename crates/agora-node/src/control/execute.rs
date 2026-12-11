@@ -162,6 +162,63 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 }),
             })
         }
+        // ADR-0172: a routed connect arrives here only after its signature was verified where the hub's command entered
+        // (`grants::github_connect_action`), or from the local socket, which is the owner. The plan and the disconnect are not signed.
+        Cmd::ProjectGithubConnectPlan(_)
+        | Cmd::ProjectGithubConnect(_)
+        | Cmd::ProjectGithubDisconnect(_) => {
+            let gh = ctx
+                .gh_connect
+                .as_ref()
+                .ok_or_else(|| capability_missing(agora_protocol::handshake::GITHUB_GH_READ_V1))?;
+            let origin = |folder: &std::path::Path| crate::git::origin_url(folder);
+            let project = match cmd {
+                Cmd::ProjectGithubConnectPlan(p) => p.project_id.as_str(),
+                Cmd::ProjectGithubConnect(c) => c.project_id.as_str(),
+                Cmd::ProjectGithubDisconnect(d) => d.project_id.as_str(),
+                _ => "",
+            };
+            let here = crate::github::connect::Here {
+                folders: ctx.project_folders(project),
+                origin: &origin,
+            };
+            let api = crate::github::Http::new(std::sync::Arc::new(
+                std::sync::atomic::AtomicBool::new(false),
+            ));
+            let gh_token = || crate::github::gh::Gh::find().token();
+            let result = match cmd {
+                Cmd::ProjectGithubConnectPlan(p) => Ok_::ProjectGithubConnectPlan(gh.plan(
+                    p,
+                    &here,
+                    &api,
+                    &gh_token,
+                    crate::grants::now_ms(),
+                )?),
+                Cmd::ProjectGithubConnect(c) => {
+                    let connected = gh.connect(c, &here, &api, &gh_token)?;
+                    if let Some(events) = &ctx.events {
+                        events.github_bindings_changed();
+                    }
+                    Ok_::ProjectGithubConnected(connected)
+                }
+                Cmd::ProjectGithubDisconnect(d) => {
+                    if gh.disconnect(d)?.is_some() {
+                        if let Some(events) = &ctx.events {
+                            events.github_bindings_changed();
+                        }
+                    }
+                    Ok_::Empty(v1::Empty {})
+                }
+                _ => {
+                    return Err(capability_missing(
+                        agora_protocol::handshake::GITHUB_GH_READ_V1,
+                    ))
+                }
+            };
+            Ok(v1::CommandOk {
+                result: Some(result),
+            })
+        }
         Cmd::AgentSelfUpdatePlan(_) | Cmd::AgentSelfUpdate(_) => {
             let updates = ctx
                 .self_updates

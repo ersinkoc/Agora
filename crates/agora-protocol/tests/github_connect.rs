@@ -1,6 +1,7 @@
 //! ADR-0172's schema step (t-6009): golden fixtures for `ProjectGitHubConnectPlan`, `ProjectGitHubConnect` and
 //! `ProjectGitHubDisconnect` (CommandRequest 217 to 219), their answers `ProjectGitHubConnectPlanResult` / `ProjectGitHubConnected`
-//! (CommandOk 104 / 105), `ProjectGitHubResult.read_only` (11) and `GitHubPollState::Unauthorized` (6), in
+//! (CommandOk 104 / 105), `ProjectGitHubResult.read_only` (11), the node step's `GitHubStateReported.read_only` (10) and
+//! `GitHubPollState::Unauthorized` (6), in
 //! `schema/fixtures/github-gh/` as `agora.v1.<Message>.<case>.json` plus `.bin`; the signed bytes `project-github-connect-v1` against `schema/fixtures/signing/project-github-connect-v1.json`; and the
 //! step's fixed names. A fixture is never edited, only added. To create the `.bin` of a new JSON fixture:
 //! `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test github_connect`.
@@ -63,6 +64,9 @@ fn the_gh_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "agora.v1.ProjectGitHubResult" => v1::ProjectGitHubResult::decode(bin.as_slice())
                 .expect("typed decode")
                 .encode_to_vec(),
+            "agora.v1.GitHubStateReported" => v1::GitHubStateReported::decode(bin.as_slice())
+                .expect("typed decode")
+                .encode_to_vec(),
             other => panic!("{file}: unexpected message {other}"),
         };
         assert_eq!(typed, bin, "{path:?}: typed re-encode differs");
@@ -78,6 +82,7 @@ fn the_gh_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "agora.v1.CommandRequest.connect_local.json",
             "agora.v1.CommandRequest.connect_plan.json",
             "agora.v1.CommandRequest.disconnect.json",
+            "agora.v1.GitHubStateReported.read_only.json",
             "agora.v1.ProjectGitHubResult.read_only.json",
             "agora.v1.ProjectGitHubResult.unauthorized.json",
         ]
@@ -138,6 +143,13 @@ fn the_commands_and_answers_read_as_the_new_arms() {
     .expect("result");
     assert!(read.read_only && read.can_refresh && !read.can_prepare_action);
     assert_eq!(read.node_id, "laptop");
+    // The node step: a gh binding's report says it reads only; the hub copies it to `ProjectGitHubResult.read_only`.
+    let reported = v1::GitHubStateReported::decode(
+        fixture("agora.v1.GitHubStateReported.read_only.bin").as_slice(),
+    )
+    .expect("report");
+    assert!(reported.read_only);
+    assert_eq!(reported.repository_id, 123_456_789);
     // ADR-0172 decision 2: a logged-out `gh` reads as its own state, not "unavailable".
     let unauthorized = v1::ProjectGitHubResult::decode(
         fixture("agora.v1.ProjectGitHubResult.unauthorized.bin").as_slice(),

@@ -145,6 +145,7 @@ impl EventSink {
             github: Mutex::new(Default::default()),
             github_thread: std::sync::OnceLock::new(),
             github_pending: Mutex::new(Default::default()),
+            github_reload: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -1249,6 +1250,37 @@ impl EventSink {
 
     pub(crate) fn github_poller(&self, thread: std::thread::Thread) {
         let _ = self.github_thread.set(thread);
+    }
+
+    /// ADR-0172: the gh bindings in `github.toml` changed (a connect or a disconnect); the poller picks them up at once. `false`
+    /// when no poller runs (`github.gh_read = off` at start).
+    pub(crate) fn github_bindings_changed(&self) -> bool {
+        let Some(worker) = self.github_thread.get() else {
+            return false;
+        };
+        self.github_reload
+            .store(true, std::sync::atomic::Ordering::Release);
+        worker.unpark();
+        true
+    }
+
+    pub(crate) fn github_reload_take(&self) -> bool {
+        self.github_reload
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    /// A binding this machine no longer holds: the hub drops its summary (`GitHubPollState::Removed`).
+    pub(crate) fn github_removed(&self, project_id: &str, repository_id: u64) {
+        let mut github = self.github.lock().unwrap_or_else(|e| e.into_inner());
+        let project_id = agora_core::fold_project_id(project_id).into_owned();
+        let mut report = v1::GitHubStateReported {
+            project_id: project_id.clone(),
+            repository_id,
+            ..Default::default()
+        };
+        report.set_state(v1::GitHubPollState::Removed);
+        self.record(Body::GithubStateReported(report));
+        github.remove(&project_id);
     }
 
     pub(crate) fn github_refresh(

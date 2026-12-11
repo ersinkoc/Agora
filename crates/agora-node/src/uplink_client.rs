@@ -1251,6 +1251,7 @@ async fn talk_at(
                     folders: crate::clones::folders_offered_for(link.state_dir.as_deref()),
                     clones: crate::clones::clones_offered_for(link.state_dir.as_deref()),
                     flow: crate::daemon::flow_policy_for(link.state_dir.as_deref()),
+                    gh_read: crate::github::connect::gh_read_offered_for(link.state_dir.as_deref()),
                 },
                 link.state_dir.as_ref().map(|dir| crate::hub_record::Place {
                     dir: dir.clone(),
@@ -1439,6 +1440,8 @@ pub struct PolicyOffers {
     /// ADR-0169 decision 6 (t-6003 S3b-3c): this machine's `flow` policy as it dials, for the window to show (`flow.give.v1`,
     /// `flow.check.v1`). Each give and check reads the policy again itself.
     pub flow: crate::daemon::FlowPolicy,
+    /// ADR-0172: reading a project's GitHub through the machine's own `gh` login (`github.gh_read`).
+    pub gh_read: bool,
 }
 
 /// ADR-0169 (t-6003 S3b-3c): the flow words a node offers. `flow.v1` while its mesh writes teams (a flow is kept with its board's
@@ -1577,6 +1580,10 @@ where
     }
     if offers.clones {
         capabilities.push(crate::clones::CLONE_CAPABILITY);
+    }
+    // ADR-0172: offered only while this machine's policy reads GitHub through its own login.
+    if offers.gh_read {
+        capabilities.push(agora_protocol::handshake::GITHUB_GH_READ_V1);
     }
     if mesh.as_ref().is_some_and(|mesh| mesh.remote_allowed()) {
         capabilities.push(agora_protocol::handshake::BOARD_SUBTASKS_V1);
@@ -3504,6 +3511,19 @@ fn run_local_on(
                 .with("node_id", ""),
         );
     }
+    // ADR-0172: nor binds a project's GitHub for the hub.
+    if grants.is_none()
+        && matches!(
+            req.command,
+            Some(command_request::Command::ProjectGithubConnect(_))
+        )
+    {
+        return fail(
+            Error::new(ErrorCode::NodePolicyDenied)
+                .with("rule", "github.authorization")
+                .with("node_id", ""),
+        );
+    }
     // ADR-0088: a node that cannot check a device's signature opens no preview for the hub.
     if grants.is_none() && matches!(req.command, Some(command_request::Command::PreviewOpen(_))) {
         return fail(
@@ -3574,6 +3594,13 @@ fn run_local_on(
                 | command_request::Command::RepoClone(_)),
             ) => {
                 if let Err(e) = g.folder_action(c, now) {
+                    return fail(e);
+                }
+            }
+            // ADR-0172: binding a project's GitHub through the machine's own login only at the owner's signature over exactly it, never
+            // a grant. The plan and the disconnect are not signed: one changes nothing, the other only narrows.
+            Some(c @ command_request::Command::ProjectGithubConnect(_)) => {
+                if let Err(e) = g.github_connect_action(c, now) {
                     return fail(e);
                 }
             }

@@ -39,6 +39,26 @@ fn unlabelable_folder_check(folder: Option<&Path>) -> Option<Check> {
     })
 }
 
+/// ADR-0172 decision 5: `github-gh-read-off` when the policy turns reading through `gh` off, then one line per binding (detail: the
+/// project; `$repository_id`): `github-gh-binding`, or a warning when it cannot read now (`github-gh-binding-off`: the policy;
+/// `github-gh-binding-no-gh`: no `gh` on the PATH).
+fn gh_read_checks(data: &Path, off: bool, gh_found: bool) -> Vec<Check> {
+    let mut out = Vec::new();
+    if off {
+        out.push(check("github-gh-read-off", Status::Ok, ""));
+    }
+    for b in crate::github::Config::load_gh(data) {
+        let mut c = match (off, gh_found) {
+            (true, _) => check("github-gh-binding-off", Status::Warn, b.project_id),
+            (false, false) => check("github-gh-binding-no-gh", Status::Warn, b.project_id),
+            (false, true) => check("github-gh-binding", Status::Ok, b.project_id),
+        };
+        c.args.push(("repository_id", b.repository_id.to_string()));
+        out.push(c);
+    }
+    out
+}
+
 fn check(id: &'static str, status: Status, detail: impl Into<String>) -> Check {
     Check {
         id,
@@ -245,6 +265,14 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     // What the node's policy asks for, and whether this machine can do it (ADR-0047).
     let policy_file = inputs.data_dir.join(crate::daemon::POLICY_FILE);
     let policy = crate::daemon::read_policy(&policy_file);
+
+    // ADR-0172 decision 5: reading through the machine's own `gh` login: the policy's value when it is off, and each binding, warned
+    // when it cannot read (the policy is off, or no `gh` is on the PATH).
+    out.extend(gh_read_checks(
+        &inputs.data_dir,
+        policy.gh_read_off,
+        crate::github::gh::Gh::find().found(),
+    ));
     // ADR-0047 decision 1: the strictest level any agent may have here (the default, or a project's or kind's line).
     let sandbox = policy.sandbox.strictest();
     let level = sandbox.level;
@@ -1435,6 +1463,58 @@ mod tests {
             assert_eq!(find(program, &[]), Some("~/second"));
         }
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// ADR-0172 decision 5: the policy's value when it is off, and one line per gh binding, warned when it cannot read now.
+    #[test]
+    fn doctor_names_each_gh_binding_and_why_it_cannot_read() {
+        let d = std::env::temp_dir().join(format!("agora-doctor-gh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(gh_read_checks(&d, false, true).is_empty());
+        std::fs::write(
+            d.join("github.toml"),
+            "[[gh_bindings]]\nproject_id = \"id:p\"\nrepository_id = 14\n",
+        )
+        .unwrap();
+        let line = |off, found| {
+            gh_read_checks(&d, off, found)
+                .into_iter()
+                .map(|c| (c.id, c.status, c.detail, c.args))
+                .collect::<Vec<_>>()
+        };
+        let args = vec![("repository_id", "14".to_string())];
+        assert_eq!(
+            line(false, true),
+            [(
+                "github-gh-binding",
+                Status::Ok,
+                "id:p".to_string(),
+                args.clone()
+            )]
+        );
+        assert_eq!(
+            line(false, false),
+            [(
+                "github-gh-binding-no-gh",
+                Status::Warn,
+                "id:p".to_string(),
+                args.clone()
+            )]
+        );
+        let off = line(true, true);
+        assert_eq!(off.len(), 2);
+        assert_eq!(off[0].0, "github-gh-read-off");
+        assert_eq!(
+            off[1],
+            (
+                "github-gh-binding-off",
+                Status::Warn,
+                "id:p".to_string(),
+                args
+            )
+        );
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// F2451's review: a program just written is "busy" while a child some other thread forked before the file was closed has not

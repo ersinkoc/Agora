@@ -39,6 +39,23 @@ prepared text periodically.
 The machine keeps up to 1,024 delivery attempts. Further sends are refused when the journal is
 full. The journal preserves the evidence used to prevent repeated sends.
 
+## Read with the machine's own GitHub login
+
+A machine that has the GitHub CLI (`gh`) logged in can read a project's open pull requests and issues
+with that login, read only, with no GitHub App. In the project's folder on that machine run:
+
+```
+agora node github connect
+```
+
+The machine reads the folder's `origin` (a github.com remote), asks GitHub for that repository with
+its `gh` login, and binds the project to GitHub's numeric repository id, which it follows across
+renames. Everyone who can read the project sees the titles, also those of a private repository.
+`agora node github disconnect` removes the binding; a GitHub App binding is never touched. A project
+with an App binding on that machine reads through the App already. The machine reads its `gh` token
+only for a check, never keeps or sends it, and sends GitHub nothing but reads. Set
+`github.gh_read = "off"` in the machine's policy file to turn this off; `agora doctor` shows the value.
+
 ## Connect a repository
 
 1. Choose one machine that has a folder for the project. In **Projects → Workspaces** copy the

@@ -88,7 +88,7 @@ cli-usage =
       agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME
       agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]
       agora agent source add FILE
-      agora node github forget ACTION
+      agora node github forget ACTION | connect | disconnect [--project NAME|PATH]
       agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]
       agora doctor [--data DIR] [--manifests DIR] [--socket PATH]
       agora manual [TOPIC] [--json]
@@ -227,6 +227,10 @@ doctor-desktop-app = The Agora app is installed ({ $detail }); `agora desktop` o
 doctor-desktop-app-none = The Agora app is not installed; `agora web` opens Agora in the browser. The app's installers are at { $detail }.
 doctor-desktop-app-missing = This machine opens the Agora app (ui = "desktop"), but it is not installed, so the browser opens instead. Get it from { $detail }.
 doctor-github-key-readable = The file mode for the GitHub App key at { $detail } grants read access to its group or other users. Restrict its mode to 0600.
+doctor-github-gh-read-off = Reading a project’s GitHub with this machine’s own gh login is off (github.gh_read = off in the policy file).
+doctor-github-gh-binding = Project { $detail } reads GitHub repository { $repository_id } with this machine’s gh login, read only.
+doctor-github-gh-binding-off = Project { $detail } is connected to GitHub repository { $repository_id } through gh, but the policy file turns that off (github.gh_read = off), so it is not read.
+doctor-github-gh-binding-no-gh = Project { $detail } is connected to GitHub repository { $repository_id } through gh, but no gh was found on the local service’s PATH when it started. Install the GitHub CLI and restart the local service.
 doctor-git-identity-missing = Agents here have no git identity, so they cannot commit. Set "user.name" and "user.email" with "git config --global".
 doctor-control-token-reachable = Agents here could read the local service’s control token ({ $detail }), because the local service’s folder lies inside a folder agents may read or write (a local service folder under /tmp). Agents will not start. Move the local service’s folder (--data) outside the folders in the policy.
 doctor-protected-path-reachable = Agents here could read the local service's own files ({ $detail }), because they lie inside a folder agents may read or write (under /tmp, /var, /opt, /etc or /run, or a folder in the policy), and this system cannot keep them closed there. Agents will not start. Move the local service’s data folder (--data) or its agent types folder (--manifests) outside those folders, for example under your home folder.
@@ -1436,6 +1440,10 @@ cli-github-forget-node-running = The local service is running and writes the sam
 cli-github-forgot = Forgot the GitHub action { $action }. Check on GitHub that it did not happen twice before you send the item another one.
 cli-github-forget-none = No GitHub action { $action } with an unknown outcome on this machine. Nothing was changed.
 cli-github-forget-failed = The record of GitHub actions could not be read or written. Nothing was changed.
+cli-github-not-a-project = { $path } is not a project folder on this machine. Run it in the project’s folder, or name it with --project.
+cli-github-connected = This machine now reads { $repository }’s open work with its own gh login, read only. Everyone who can see the project sees the titles.
+cli-github-connected-private = This machine now reads { $repository }’s open work with its own gh login, read only. The repository is private: everyone who can see the project sees its titles.
+cli-github-disconnected = This machine no longer reads the project’s GitHub with its gh login. A GitHub App connection, if any, stays.
 
 ## agora agent explain: which screen rule decides a captured screen. Rule ids, regions and states are the manifest's own words.
 cli-explain-header = Agent kind { $kind } ({ $source ->

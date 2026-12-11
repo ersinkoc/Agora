@@ -945,6 +945,7 @@ impl Node {
         .with_installs(installs)
         .with_self_updates(self_updates)
         .with_clones(clones)
+        .with_gh_connect(&cfg.data_dir, cfg.data_dir.join(POLICY_FILE))
         .with_stopping(Arc::clone(&stop))
         // ADR-0019 Amendment A (t-601): updates from the hub, at a person's signature, from the channel the policy follows.
         .with_updates(Arc::clone(&updates))
@@ -1903,12 +1904,16 @@ impl Node {
                     })?,
             )
         };
-        let github_watch =
-            crate::github::start(cfg.data_dir.clone(), Arc::clone(&events), Arc::clone(&stop))
-                .unwrap_or_else(|_| {
-                    crate::log_line!("github.worker_unavailable");
-                    None
-                });
+        let github_watch = crate::github::start(
+            cfg.data_dir.clone(),
+            Arc::clone(&events),
+            Arc::clone(&stop),
+            !policy.gh_read_off,
+        )
+        .unwrap_or_else(|_| {
+            crate::log_line!("github.worker_unavailable");
+            None
+        });
         let github_webhook =
             crate::github::start_webhooks(&cfg.data_dir, Arc::clone(&events), Arc::clone(&stop))
                 .unwrap_or_else(|_| {

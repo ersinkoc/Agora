@@ -3394,9 +3394,10 @@ bodies do not become instructions in the task prompt.
 
 ### A project's GitHub through the machine's own `gh` login (ADR-0172)
 
-Schema step (t-6009); nothing offers the capability yet, so nothing changes. A node with a read-only binding of kind `gh` reads the
-project's pull requests, issues and checks with the machine's own GitHub CLI login and reports them as `GitHubStateReported`, as an
-App binding does. The window learns which way a binding reads from `ProjectGitHubResult.read_only` (11): `true` for a `gh` binding,
+Schema and node steps (t-6009); the window's connect is still to come, so a binding is made with the machine's own CLI. A node with a
+read-only binding of kind `gh` reads the project's pull requests, issues and checks with the machine's own GitHub CLI login and reports
+them as `GitHubStateReported`, as an App binding does, with `GitHubStateReported.read_only` (10) set; the hub copies it to
+`ProjectGitHubResult.read_only` (11), from which the window learns which way a binding reads: `true` for a `gh` binding,
 which never writes, so the window offers no actions, no drafts' Review action and no receipts there, and the node answers any of
 them `github.binding_read_only`. The binding's machine is `ProjectGitHubResult.node_id`, as before. A `gh` binding whose machine has
 no `gh`, or whose `gh` is logged out or gives no token, reports `GitHubPollState` `UNAUTHORIZED` (6), and the tab says to run
@@ -3409,7 +3410,9 @@ Capability `github.gh_read.v1` (`handshake::GITHUB_GH_READ_V1`), offered by a no
 - `ProjectGitHubConnectPlan` (217: `project_id`), not signed, changes nothing. The node reads its own project folder's `origin`
   (a github.com remote only, https or ssh), asks its `gh` for a token and GitHub for that repository, and answers
   `ProjectGitHubConnectPlanResult` (CommandOk 104: GitHub's `repository` owner/name, its numeric `repository_id`, `private`). It
-  refuses with `github.remote_not_github`, `github.gh_missing`, `github.gh_logged_out` or `node.policy_denied`. The owner's empty
+  refuses with `github.remote_not_github`, `github.gh_missing`, `github.gh_logged_out` or `node.policy_denied`. It runs `gh` and
+  spends the person's GitHub quota, so a node plans one repository at most once per 10 s, from the hub or its own CLI alike, and
+  refuses sooner with `rate_limited` (`limit` 6) before `gh` starts. A plan that fails at `gh` or at GitHub counts too. The owner's empty
   GitHub tab asks each of the project's machines that offers the capability and lists those that answered a plan.
 - `ProjectGitHubConnect` (218: `project_id`, `repository`, `authorization`). Over the hub it carries a `DirectoryAuthorization`
   signed by a trusted device over `project-github-connect-v1` (`agora_protocol::github_connect`; vectors in
@@ -3418,11 +3421,13 @@ Capability `github.gh_read.v1` (`handshake::GITHUB_GH_READ_V1`), offered by a no
   its own trusted devices, its policy, that its folder's `origin` names `repository` (`github.repository_mismatch`, with the folder's
   `repository`, otherwise) and that `gh` reads it; then it writes a `[[gh_bindings]]` entry with the numeric id and answers
   `ProjectGitHubConnected` (CommandOk 105: `repository`, `repository_id`, `private`). From then on the binding follows the id, never
-  the remote. The node's own `agora github connect` needs no signature.
+  the remote. The machine's own `agora node github connect` (over the node's local socket) needs no signature.
 - `ProjectGitHubDisconnect` (219: `project_id`), not signed (it only narrows), removes that machine's `gh` binding of the project and
   answers `empty`, also when there was none; an App binding is not touched.
 
-The token `gh` gives is held in memory for one poll's requests only and never sent in any message, log, event or URL.
+The token `gh` gives is held in memory for one poll's requests only and never sent in any message, log, event or URL. Through it the
+node sends GitHub only a GET of `/repositories/<id>` or `/repos/<owner>/<name>` and a POST to `/graphql` of its one fixed read-only
+query; anything else is refused on the machine (ADR-0172 build notes).
 Fixtures: `schema/fixtures/github-gh/` (`crates/agora-protocol/tests/github_connect.rs`).
 
 ### Project GitHub action drafts (ADR-0143)

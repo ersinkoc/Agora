@@ -31,12 +31,12 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate) and
-/// ADR-0172's `github.gh_read.v1` (t-6009 schema step; it leaves with the node step, a node offering it under its policy) and
 /// ADR-0019 Amendment D's `node.restart.v1` and `hub.restart.plain.v1` (t-6172 schema step; they leave with the node and hub steps)
 /// and ADR-0073 Amendment A's `node.rename.v1` (t-6196 schema step; it leaves with the hub step).
-/// Earlier ones left: ADR-0169's `flow.v1`, `flow.give.v1` and `flow.check.v1` with t-6003 S3b-3c (a node's own board's runner and
-/// its policy), ADR-0173's `workspace.held_notice.v1` with its node step (t-5974 step 2a, a node offers it under its policy),
-/// ADR-0019 Amendment C's `hub.restart.v1` with C3's hub step (t-5509, offered under a supervisor that restarts into
+/// Earlier ones left: ADR-0172's `github.gh_read.v1` with its node step (t-6009, a node offers it under its policy; the hub's relay
+/// came with the schema step), ADR-0169's `flow.v1`, `flow.give.v1` and `flow.check.v1` with t-6003 S3b-3c (a node's own board's
+/// runner and its policy), ADR-0173's `workspace.held_notice.v1` with its node step (t-5974 step 2a, a node offers it under its
+/// policy), ADR-0019 Amendment C's `hub.restart.v1` with C3's hub step (t-5509, offered under a supervisor that restarts into
 /// it), its `hub.releases.check.v1` with C1 and `ReleaseKeep` (t-5509 slice 2b), ADR-0170's
 /// `agent.start_grant.v1` with its node step (t-5861 step 2), ADR-0171's
 /// `files.folder_create.v1` and `git.clone.v1` with their node step (t-5890 step 2a, a node offers them under its policy), ADR-0168's
@@ -52,8 +52,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
-    // ADR-0172 (t-6009 schema step): a node offers it from the node step, under `github.gh_read`; the hub only relays.
-    agora_protocol::handshake::GITHUB_GH_READ_V1,
     // ADR-0019 Amendment D (t-6172 schema step): a node offers `node.restart.v1` from its node step under its policy `node.restart`;
     // the hub offers `hub.restart.plain.v1` to its owner's window from its hub step.
     agora_protocol::handshake::NODE_RESTART_V1,
@@ -205,6 +203,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // progress lines (`REPO_CLONE_PROGRESS` frames) to the window session that started it only (`agora_hub::clone_watch`).
     agora_protocol::handshake::FILES_FOLDER_CREATE_V1,
     agora_protocol::handshake::GIT_CLONE_V1,
+    // ADR-0172 (t-6009): reading a project's GitHub through the machine's own `gh` login, offered by a node under `github.gh_read`;
+    // the plan, the signed connect and the disconnect are relayed from the unscoped owner only (`agora_hub::dispatch`).
+    agora_protocol::handshake::GITHUB_GH_READ_V1,
     // ADR-0058
     "agent.set_mode",
     "agent.set_model",

@@ -3674,6 +3674,11 @@ mod github_access_tests {
     }
 
     fn hub_with_test_github_binding() -> Hub {
+        hub_with_github_binding(false)
+    }
+
+    /// ADR-0172: `read_only` is a binding through the machine's own `gh` login.
+    fn hub_with_github_binding(read_only: bool) -> Hub {
         use v1::event::Body;
         let hub = Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
         let support = Support {
@@ -3715,6 +3720,7 @@ mod github_access_tests {
                     title: "Private issue".into(),
                     ..Default::default()
                 }],
+                read_only,
                 ..Default::default()
             }),
         ];
@@ -3901,6 +3907,53 @@ mod github_access_tests {
         assert!(forwarded.binding_node_id.is_empty());
         assert_eq!(forwarded.repository_id, 14);
         assert_eq!(forwarded.decision, request.decision);
+    }
+
+    /// ADR-0172 decision 1: a binding read through the machine's own `gh` login is said read-only, and no action is offered on it even
+    /// where the machine offers actions (an App binding of another project there); drafts stay, since they live in the hub.
+    #[tokio::test]
+    async fn a_gh_binding_is_read_only_and_offers_no_action() {
+        use crate::users::{Access, Role};
+        let owner = Access {
+            role: Role::Owner,
+            user: "owner".into(),
+            projects: None,
+            session: String::new(),
+        };
+        let request = v1::CommandRequest {
+            command: Some(command_request::Command::ProjectGithubGet(
+                v1::ProjectGitHubGet {
+                    project_id: "github.com/owner/repo#root".into(),
+                    refresh: false,
+                },
+            )),
+            ..Default::default()
+        };
+        for read_only in [false, true] {
+            let hub = hub_with_github_binding(read_only);
+            let (_registration, _routed) = hub.router().register_with_capabilities(
+                "n",
+                vec![
+                    agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1.into(),
+                    agora_protocol::handshake::GITHUB_ACTIONS_V1.into(),
+                ],
+            );
+            let page = match settings::github_project_command(&hub, &owner, &request)
+                .await
+                .unwrap()
+                .result
+                .unwrap()
+            {
+                command_response::Result::Ok(v1::CommandOk {
+                    result: Some(command_ok::Result::ProjectGithub(page)),
+                }) => page,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(page.read_only, read_only);
+            assert!(page.can_draft);
+            assert_eq!(page.can_prepare_action, !read_only);
+            assert_eq!(page.can_read_action_status, !read_only);
+        }
     }
 
     #[tokio::test]

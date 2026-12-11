@@ -1,6 +1,11 @@
 //! `agora node github forget ACTION` (ADR-0143): the owner checked GitHub by hand and forgets one GitHub action attempt whose outcome the
 //! node could not learn, so later actions on that item are no longer refused (`unknown_previous_attempt`). Only while the node is
 //! stopped: the node writes the same journal. A delivered attempt is never forgotten this way.
+//!
+//! `agora node github connect` and `disconnect` (ADR-0172 decisions 3 and 4): the machine's own owner binds the project of the folder
+//! it runs in (or `--project`/`--cwd`) read-only to the repository its `origin` names, through this machine's `gh` login, or removes
+//! that binding. They go to the running node over its local socket, which checks its policy, the folder and GitHub as for a signed
+//! connect from the window; an App binding is never touched.
 
 use std::process::ExitCode;
 
@@ -23,6 +28,11 @@ pub fn github(say: &Say, o: &Opts) -> ExitCode {
                 ExitCode::from(1)
             }
         };
+    }
+    match args.as_slice() {
+        ["connect"] => return gh_connect(say, o),
+        ["disconnect"] => return gh_disconnect(say, o),
+        _ => {}
     }
     let ["forget", action] = args.as_slice() else {
         say.err(key!("cli-bad-arguments"), &[]);
@@ -53,6 +63,83 @@ pub fn github(say: &Say, o: &Opts) -> ExitCode {
             say.err(key!("cli-github-forget-failed"), &[]);
             ExitCode::from(1)
         }
+    }
+}
+
+/// The project of the folder the command names (`--project`, `--cwd`, else the current folder), on the running node.
+fn project_here(say: &Say, o: &Opts) -> Result<(agora_node::control::Client, String), ExitCode> {
+    let mut c = crate::connect(say, o)?;
+    let info = crate::inspect_directory(say, &mut c, &crate::selected_path(o), false)?;
+    if info.project_id.is_empty() {
+        say.err(
+            key!("cli-github-not-a-project"),
+            &[("path", info.path.into())],
+        );
+        return Err(ExitCode::from(1));
+    }
+    Ok((c, info.project_id))
+}
+
+fn gh_connect(say: &Say, o: &Opts) -> ExitCode {
+    use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
+    let (mut c, project_id) = match project_here(say, o) {
+        Ok(found) => found,
+        Err(code) => return code,
+    };
+    let plan = match crate::call(
+        say,
+        &mut c,
+        Cmd::ProjectGithubConnectPlan(v1::ProjectGitHubConnectPlan {
+            project_id: project_id.clone(),
+        }),
+    ) {
+        Ok(v1::CommandOk {
+            result: Some(Ok_::ProjectGithubConnectPlan(plan)),
+        }) => plan,
+        Ok(_) => return ExitCode::from(1),
+        Err(code) => return code,
+    };
+    match crate::call(
+        say,
+        &mut c,
+        Cmd::ProjectGithubConnect(v1::ProjectGitHubConnect {
+            project_id,
+            repository: plan.repository,
+            authorization: None,
+        }),
+    ) {
+        Ok(v1::CommandOk {
+            result: Some(Ok_::ProjectGithubConnected(done)),
+        }) => {
+            let key = if done.private {
+                key!("cli-github-connected-private")
+            } else {
+                key!("cli-github-connected")
+            };
+            say.out(key, &[("repository", done.repository.into())]);
+            ExitCode::SUCCESS
+        }
+        Ok(_) => ExitCode::from(1),
+        Err(code) => code,
+    }
+}
+
+fn gh_disconnect(say: &Say, o: &Opts) -> ExitCode {
+    use agora_protocol::v1::{self, command_request::Command as Cmd};
+    let (mut c, project_id) = match project_here(say, o) {
+        Ok(found) => found,
+        Err(code) => return code,
+    };
+    match crate::call(
+        say,
+        &mut c,
+        Cmd::ProjectGithubDisconnect(v1::ProjectGitHubDisconnect { project_id }),
+    ) {
+        Ok(_) => {
+            say.out(key!("cli-github-disconnected"), &[]);
+            ExitCode::SUCCESS
+        }
+        Err(code) => code,
     }
 }
 

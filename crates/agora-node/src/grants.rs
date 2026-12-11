@@ -728,6 +728,61 @@ impl Grants {
         Ok(())
     }
 
+    /// ADR-0172 decisions 3 and 4: checks a `ProjectGitHubConnect` the hub routed here: a device this node trusts, and not one the
+    /// owner limited to some projects (binding a project's GitHub is the owner's), signed exactly it (`project-github-connect-v1`:
+    /// this node, the project, the repository, then the nonce and the expiry), at most five minutes ahead, with a nonce never used (the
+    /// directory actions' cache). A grant never stands in for the signature. Other commands pass.
+    pub fn github_connect_action(&self, c: &Cmd, now: u64) -> Result<(), Error> {
+        let Cmd::ProjectGithubConnect(g) = c else {
+            return Ok(());
+        };
+        let msg = agora_protocol::github_connect::project_github_connect_message(
+            &self.node_id,
+            &g.project_id,
+            &g.repository,
+            g.authorization.as_ref().map_or("", |a| a.nonce.as_str()),
+            g.authorization.as_ref().map_or(0, |a| a.expires_at_ms),
+        );
+        let bad = || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "github");
+        let a = g.authorization.as_ref().ok_or_else(bad)?;
+        if a.device_id.is_empty()
+            || a.device_id.len() > 4096
+            || a.device_id.contains('\0')
+            || a.nonce.len() != 32
+            || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(bad());
+        }
+        if a.expires_at_ms <= now || a.expires_at_ms > now.saturating_add(5 * 60 * 1000) {
+            self.approvals.trust_generation();
+            return Err(
+                if self
+                    .approvals
+                    .vouches(&a.device_id, &msg, &a.signature)
+                    .is_some()
+                {
+                    Error::new(ErrorCode::ApprovalExpired).with("approval_id", "github")
+                } else {
+                    bad()
+                },
+            );
+        }
+        if !self
+            .approvals
+            .check_device(&a.device_id, &msg, &a.signature)
+        {
+            return Err(bad());
+        }
+        // Checked after the signature, so only a device this node trusts learns that it is limited.
+        if self.limits.is_limited(&a.device_id) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "github"));
+        }
+        self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
+            .map_err(|_| bad())?;
+        self.approvals.renew_use(&a.device_id);
+        Ok(())
+    }
+
     /// ADR-0171 decision 5 (t-5890 step 3): the second look at a new folder's or a clone's parent, once the node has it open: a
     /// request signed by a device limited to some projects ([`Self::folder_action`] verified it on the hub's path) acts only when the
     /// folder its handle really holds is in one of them. The first look placed the folder as the request spelled it; an agent of the
@@ -2241,6 +2296,131 @@ mod tests {
         assert!(
             after_use.is_some_and(|e| e > end),
             "a use renews the device"
+        );
+    }
+
+    /// ADR-0172 decisions 3 and 4 (t-6009): a routed GitHub connect needs a device this node trusts, signed over exactly this node, this
+    /// project and this repository (`project-github-connect-v1`), at most five minutes ahead, with a nonce never used; a device limited
+    /// to some projects learns it is forbidden only after a valid signature, and a refusal leaves the nonce unspent. Other commands
+    /// pass untouched.
+    #[test]
+    fn a_github_connect_needs_a_fresh_owner_signature_over_exactly_it() {
+        let ask = |device: &str, signed: [&str; 3], nonce: &str, expiry: u64, good: bool| {
+            let msg = agora_protocol::github_connect::project_github_connect_message(
+                signed[0], signed[1], signed[2], nonce, expiry,
+            );
+            Cmd::ProjectGithubConnect(v1::ProjectGitHubConnect {
+                project_id: "p-1".into(),
+                repository: "owner/repo".into(),
+                authorization: Some(v1::DirectoryAuthorization {
+                    device_id: device.into(),
+                    nonce: nonce.into(),
+                    expires_at_ms: expiry,
+                    signature: if good { sign(&msg) } else { b"forged".to_vec() },
+                }),
+            })
+        };
+        const EXACT: [&str; 3] = ["node-a", "p-1", "owner/repo"];
+        let n = |c: char| c.to_string().repeat(32);
+        let soon = NOW + 60_000;
+        let invalid =
+            Err(Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "github"));
+        let expired = Err(Error::new(ErrorCode::ApprovalExpired).with("approval_id", "github"));
+        let g = grants(&[]);
+
+        let unsigned = Cmd::ProjectGithubConnect(v1::ProjectGitHubConnect {
+            project_id: "p-1".into(),
+            repository: "owner/repo".into(),
+            authorization: None,
+        });
+        assert_eq!(
+            g.github_connect_action(&unsigned, NOW),
+            invalid,
+            "no authorization"
+        );
+        assert_eq!(
+            g.github_connect_action(&ask("dev-1", EXACT, &n('1'), soon, false), NOW),
+            invalid,
+            "a bad signature"
+        );
+        for other in [
+            ["node-b", "p-1", "owner/repo"],
+            ["node-a", "p-2", "owner/repo"],
+            ["node-a", "p-1", "owner/other"],
+        ] {
+            assert_eq!(
+                g.github_connect_action(&ask("dev-1", other, &n('1'), soon, true), NOW),
+                invalid,
+                "signed over {other:?}"
+            );
+        }
+        // The hub swaps what a valid signature names: the command no longer matches the signed bytes.
+        let swapped = |project: &str, repository: &str| {
+            let Cmd::ProjectGithubConnect(mut c) = ask("dev-1", EXACT, &n('1'), soon, true) else {
+                unreachable!()
+            };
+            c.project_id = project.into();
+            c.repository = repository.into();
+            Cmd::ProjectGithubConnect(c)
+        };
+        assert_eq!(
+            g.github_connect_action(&swapped("p-2", "owner/repo"), NOW),
+            invalid,
+            "another project"
+        );
+        assert_eq!(
+            g.github_connect_action(&swapped("p-1", "owner/other"), NOW),
+            invalid,
+            "another repository"
+        );
+        assert_eq!(
+            g.github_connect_action(&ask("dev-1", EXACT, &n('1'), NOW, true), NOW),
+            expired,
+            "expired"
+        );
+        assert_eq!(
+            g.github_connect_action(
+                &ask("dev-1", EXACT, &n('1'), NOW + 5 * 60 * 1000 + 1, true),
+                NOW
+            ),
+            expired,
+            "more than five minutes ahead"
+        );
+        assert_eq!(
+            g.github_connect_action(&ask("dev-2", EXACT, &n('1'), soon, true), NOW),
+            invalid,
+            "an untrusted device"
+        );
+        // None of the refusals above spent the nonce.
+        assert_eq!(
+            g.github_connect_action(&ask("dev-1", EXACT, &n('1'), soon, true), NOW),
+            Ok(())
+        );
+        assert_eq!(
+            g.github_connect_action(&ask("dev-1", EXACT, &n('1'), soon, true), NOW),
+            invalid,
+            "a replayed nonce"
+        );
+
+        let limits = Arc::new(crate::limits::DeviceLimits::new(
+            [("dev-1".to_string(), ["p-1".to_string()].into())].into(),
+        ));
+        let approvals = Arc::new(NodeApprovals::new("node-a", Box::new(Fake)));
+        let limited = Grants::new("node-a", approvals, SignedCommands(vec![])).with_limits(limits);
+        assert_eq!(
+            limited.github_connect_action(&ask("dev-1", EXACT, &n('2'), soon, false), NOW),
+            invalid,
+            "a limited device with a bad signature learns nothing"
+        );
+        assert_eq!(
+            limited.github_connect_action(&ask("dev-1", EXACT, &n('2'), soon, true), NOW),
+            Err(Error::new(ErrorCode::AuthForbidden).with("action", "github")),
+            "a limited device, even of this very project"
+        );
+        assert_eq!(
+            g.github_connect_action(&prompt("a-1"), NOW),
+            Ok(()),
+            "another command"
         );
     }
 

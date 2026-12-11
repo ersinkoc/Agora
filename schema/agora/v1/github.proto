@@ -13,6 +13,9 @@ message GitHubStateReported {
   repeated GitHubItem issues = 7;
   bool pulls_partial = 8;
   bool issues_partial = 9;
+  // ADR-0172: the binding reads through the machine's own `gh` login and never writes; the hub says so as
+  // `ProjectGitHubResult.read_only` and offers no action on it. An older node sends false: its bindings are App bindings.
+  bool read_only = 10;
 }
 
 // ADR-0144. Private node receipt for one verified GitHub delivery. The hub takes the

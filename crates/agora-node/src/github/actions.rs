@@ -93,7 +93,7 @@ impl Preparer {
                 agora_core::fold_project_id(&binding.project_id) == project
                     && binding.repository_id == request.repository_id
             })
-            .ok_or_else(|| invalid("binding"))?;
+            .ok_or_else(|| no_binding(&self.data, &project, request.repository_id))?;
         let binding_revision = binding_revision(binding);
         let identity = read_revision(&mut state.read_tokens, binding, input);
         state.next = Some(
@@ -167,7 +167,21 @@ fn find_binding(data: &Path, project: &str, repository: u64) -> Result<Binding, 
             agora_core::fold_project_id(&binding.project_id) == project
                 && binding.repository_id == repository
         })
-        .ok_or_else(|| invalid("binding"))
+        .ok_or_else(|| no_binding(data, project, repository))
+}
+
+/// No App binding of the repository here: one through the machine's own `gh` login never writes (ADR-0172 decision 1), so the
+/// action is refused as such; otherwise the binding is unknown.
+fn no_binding(data: &Path, project: &str, repository: u64) -> Error {
+    let read_only = Config::load_gh(data).iter().any(|binding| {
+        agora_core::fold_project_id(&binding.project_id) == project
+            && binding.repository_id == repository
+    });
+    if read_only {
+        Error::new(ErrorCode::GithubBindingReadOnly)
+    } else {
+        invalid("binding")
+    }
 }
 
 fn current_revision(data: &Path, project: &str, repository: u64) -> Result<Vec<u8>, Error> {

@@ -1,6 +1,10 @@
 //! ADR-0141: repository-scoped GitHub App reads on the configured machine.
 
 pub(crate) mod actions;
+pub(crate) mod connect;
+pub(crate) mod gh;
+pub(crate) mod gh_config;
+pub(crate) mod gh_read;
 pub(crate) mod post_commit;
 mod webhook;
 
@@ -47,7 +51,7 @@ query ProjectWork($id: ID!, $issueAfter: String, $pullAfter: String, $issues: Bo
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Config {
+pub(crate) struct Config {
     #[serde(default)]
     webhook_port: Option<u16>,
     #[serde(default)]
@@ -56,9 +60,21 @@ struct Config {
     local_post_commit: bool,
     #[serde(default)]
     bindings: Vec<Binding>,
+    /// ADR-0172: read-only bindings through the machine's own `gh` login.
+    #[serde(default)]
+    gh_bindings: Vec<GhBinding>,
 }
 
-#[derive(Deserialize)]
+/// ADR-0172 decision 1: a read-only binding of kind `gh`. It reads with the machine's own `gh` login and never writes; it follows
+/// GitHub's numeric repository id, taken when it was connected.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GhBinding {
+    pub(crate) project_id: String,
+    pub(crate) repository_id: u64,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Binding {
     project_id: String,
@@ -74,6 +90,11 @@ struct Binding {
 impl Config {
     fn load(data: &Path) -> Vec<Binding> {
         Self::read(data).map_or_else(Vec::new, |config| config.bindings)
+    }
+
+    /// ADR-0172: the read-only `gh` bindings of a valid file (none when it is missing or invalid, as for the App bindings).
+    pub(crate) fn load_gh(data: &Path) -> Vec<GhBinding> {
+        Self::read(data).map_or_else(Vec::new, |config| config.gh_bindings)
     }
 
     fn read(data: &Path) -> Option<Self> {
@@ -98,33 +119,40 @@ impl Config {
 
     fn valid(&self) -> bool {
         let mut projects = BTreeSet::new();
-        self.bindings.len() <= MAX_BINDINGS
+        let project_ok =
+            |id: &str| !id.is_empty() && id.len() <= 512 && !id.chars().any(char::is_control);
+        // ADR-0172 decision 1: an App binding and a `gh` binding of one project on one node is a configuration error, as two App
+        // bindings are; both lists share the bound.
+        self.bindings.len() + self.gh_bindings.len() <= MAX_BINDINGS
             && self.bindings.iter().all(|b| {
-                !b.project_id.is_empty()
-                    && b.project_id.len() <= 512
-                    && !b.project_id.chars().any(char::is_control)
+                project_ok(&b.project_id)
                     && b.repository_id != 0
                     && b.app_id != 0
                     && b.installation_id != 0
+                    && projects.insert(agora_core::fold_project_id(&b.project_id))
+            })
+            && self.gh_bindings.iter().all(|b| {
+                project_ok(&b.project_id)
+                    && b.repository_id != 0
                     && projects.insert(agora_core::fold_project_id(&b.project_id))
             })
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum PollError {
+pub(crate) enum PollError {
     Unavailable,
     Unauthorized,
     RateLimited(Duration),
 }
 
-struct Response {
+pub(crate) struct Response {
     status: u16,
     retry_after: Option<Duration>,
     value: Value,
 }
 
-trait GetGitHub {
+pub(crate) trait GetGitHub {
     fn request(
         &self,
         path: &str,
@@ -133,10 +161,10 @@ trait GetGitHub {
     ) -> Result<Response, PollError>;
 }
 
-struct Http(ureq::Agent, Arc<AtomicBool>);
+pub(crate) struct Http(ureq::Agent, Arc<AtomicBool>);
 
 impl Http {
-    fn new(stop: Arc<AtomicBool>) -> Self {
+    pub(crate) fn new(stop: Arc<AtomicBool>) -> Self {
         use ureq::tls::{Certificate, RootCerts, TlsConfig};
         // A missing root store fails certificate verification. The App credential is never sent over unverified TLS.
         let roots: RootCerts = rustls_native_certs::load_native_certs()
@@ -437,6 +465,24 @@ fn poll(
     auth: &Installation,
     binding: &Binding,
 ) -> Result<GitHubStateReported, PollError> {
+    poll_repository(
+        api,
+        &auth.token,
+        &auth.node_id,
+        &binding.project_id,
+        binding.repository_id,
+    )
+}
+
+/// One read of a repository's open work with `QUERY`, from its GraphQL node id: an App binding's (with its installation token) and
+/// a `gh` binding's (ADR-0172, through `gh_read::GhRead` with the machine's login) alike.
+fn poll_repository(
+    api: &impl GetGitHub,
+    token: &str,
+    node_id: &str,
+    project_id: &str,
+    repository_id: u64,
+) -> Result<GitHubStateReported, PollError> {
     let (mut pulls, mut issues) = (List::default(), List::default());
     let mut repository = String::new();
     for index in 0..PAGES {
@@ -445,8 +491,8 @@ fn poll(
         if !read_pulls && !read_issues {
             break;
         }
-        let response = api.request("/graphql", &auth.token, Some(json!({"query": QUERY, "variables": {
-            "id": auth.node_id, "pullAfter": pulls.cursor, "issueAfter": issues.cursor, "pulls": read_pulls, "issues": read_issues,
+        let response = api.request("/graphql", token, Some(json!({"query": QUERY, "variables": {
+            "id": node_id, "pullAfter": pulls.cursor, "issueAfter": issues.cursor, "pulls": read_pulls, "issues": read_issues,
         }})))?;
         let retry = response.retry_after;
         let value = response.into_json()?;
@@ -460,7 +506,7 @@ fn poll(
             return Err(PollError::Unavailable);
         }
         let repo = &value["data"]["node"];
-        if repo["id"].as_str() != Some(&auth.node_id) {
+        if repo["id"].as_str() != Some(node_id) {
             return Err(PollError::Unavailable);
         }
         repository = repo["nameWithOwner"]
@@ -476,8 +522,8 @@ fn poll(
         }
     }
     Ok(GitHubStateReported {
-        project_id: agora_core::fold_project_id(&binding.project_id).into_owned(),
-        repository_id: binding.repository_id,
+        project_id: agora_core::fold_project_id(project_id).into_owned(),
+        repository_id,
         repository,
         checked_at_ms: unix_seconds().saturating_mul(1000),
         state: GitHubPollState::Current.into(),
@@ -485,24 +531,67 @@ fn poll(
         issues_partial: issues.cursor.is_some(),
         pull_requests: pulls.rows.into_values().rev().collect(),
         issues: issues.rows.into_values().rev().collect(),
+        // Set by the caller for a gh binding (ADR-0172).
+        read_only: false,
     })
+}
+
+fn cache_key(project_id: &str) -> String {
+    let id = agora_core::fold_project_id(project_id);
+    let hash = ring::digest::digest(&ring::digest::SHA256, id.as_bytes());
+    URL_SAFE_NO_PAD.encode(hash.as_ref())
 }
 
 fn cache_path(data: &Path, binding: &Binding) -> PathBuf {
     // The local config controls these numeric values. A cache from a different installation is not reused.
-    let id = agora_core::fold_project_id(&binding.project_id);
-    let hash = ring::digest::digest(&ring::digest::SHA256, id.as_bytes());
-    let key = URL_SAFE_NO_PAD.encode(hash.as_ref());
+    let key = cache_key(&binding.project_id);
     data.join(format!(
         "github-{}-{}-{}-{key}.pb",
         binding.app_id, binding.installation_id, binding.repository_id
     ))
 }
 
+/// What the machine's own `gh` login gives for one poll: its token, or why there is none.
+pub(crate) type GhToken<'a> = &'a dyn Fn() -> Result<String, gh::GhError>;
+
+/// What a watch reads with (ADR-0172 decision 1).
+enum Source {
+    /// A GitHub App installation, with its token while it lasts.
+    App(Binding, Option<Installation>),
+    /// The machine's own `gh` login, read-only through `gh_read::GhRead`, with the repository's GraphQL node id once known.
+    Gh(GhBinding, Option<String>),
+}
+
+impl Source {
+    fn project_id(&self) -> &str {
+        match self {
+            Self::App(binding, _) => &binding.project_id,
+            Self::Gh(binding, _) => &binding.project_id,
+        }
+    }
+
+    fn repository_id(&self) -> u64 {
+        match self {
+            Self::App(binding, _) => binding.repository_id,
+            Self::Gh(binding, _) => binding.repository_id,
+        }
+    }
+
+    fn cache(&self, data: &Path) -> PathBuf {
+        match self {
+            Self::App(binding, _) => cache_path(data, binding),
+            Self::Gh(binding, _) => data.join(format!(
+                "github-gh-{}-{}.pb",
+                binding.repository_id,
+                cache_key(&binding.project_id)
+            )),
+        }
+    }
+}
+
 struct Watch {
     state: GitHubStateReported,
-    binding: Binding,
-    auth: Option<Installation>,
+    source: Source,
     failures: u32,
     next: Instant,
     next_manual: Instant,
@@ -510,28 +599,36 @@ struct Watch {
 
 impl Watch {
     fn new(data: &Path, binding: Binding) -> Self {
-        let project_id = agora_core::fold_project_id(&binding.project_id).into_owned();
-        let cached = agora_platform::read_small_regular_file_no_follow(
-            &cache_path(data, &binding),
-            MAX_CACHE,
-        )
-        .ok()
-        .and_then(|bytes| GitHubStateReported::decode(bytes.as_slice()).ok())
-        .filter(|s| {
-            s.project_id == project_id
-                && s.repository_id == binding.repository_id
-                && repository_name(&s.repository)
-        });
+        Self::of(data, Source::App(binding, None))
+    }
+
+    /// ADR-0172: a read-only binding through the machine's own `gh` login.
+    fn gh(data: &Path, binding: GhBinding) -> Self {
+        Self::of(data, Source::Gh(binding, None))
+    }
+
+    fn of(data: &Path, source: Source) -> Self {
+        let project_id = agora_core::fold_project_id(source.project_id()).into_owned();
+        let cached =
+            agora_platform::read_small_regular_file_no_follow(&source.cache(data), MAX_CACHE)
+                .ok()
+                .and_then(|bytes| GitHubStateReported::decode(bytes.as_slice()).ok())
+                .filter(|s| {
+                    s.project_id == project_id
+                        && s.repository_id == source.repository_id()
+                        && repository_name(&s.repository)
+                });
         let mut state = cached.unwrap_or_else(|| GitHubStateReported {
             project_id,
-            repository_id: binding.repository_id,
+            repository_id: source.repository_id(),
             ..Default::default()
         });
         state.set_state(GitHubPollState::Waiting);
+        // Said from the first report, the cached one included.
+        state.read_only = matches!(source, Source::Gh(..));
         Self {
             state,
-            binding,
-            auth: None,
+            source,
             failures: 0,
             next: Instant::now(),
             next_manual: Instant::now(),
@@ -542,41 +639,69 @@ impl Watch {
         &mut self,
         data: &Path,
         api: &impl GetGitHub,
+        gh_token: GhToken<'_>,
     ) -> Result<GitHubStateReported, PollError> {
-        if self
-            .auth
-            .as_ref()
-            .is_none_or(|auth| auth.refresh_at <= Instant::now())
-        {
-            self.auth = Some(install(
-                api,
-                &self.binding,
-                &app_jwt(data, self.binding.app_id)?,
-            )?);
+        match &mut self.source {
+            Source::App(binding, auth) => {
+                if auth
+                    .as_ref()
+                    .is_none_or(|auth| auth.refresh_at <= Instant::now())
+                {
+                    *auth = Some(install(api, binding, &app_jwt(data, binding.app_id)?)?);
+                }
+                let result = poll(api, auth.as_ref().ok_or(PollError::Unavailable)?, binding);
+                if result == Err(PollError::Unauthorized) {
+                    *auth = None;
+                }
+                result
+            }
+            Source::Gh(binding, node_id) => {
+                // No `gh`, a logged-out one or one that gives no token: the tab says to log in there (decision 2). The token lives
+                // only for this poll's requests.
+                let token = gh_token().map_err(|_| PollError::Unauthorized)?;
+                let read = gh_read::GhRead(api);
+                let id = match node_id {
+                    Some(id) => id.clone(),
+                    None => {
+                        let repository = read.repository_by_id(binding.repository_id, &token)?;
+                        node_id.insert(repository.node_id).clone()
+                    }
+                };
+                let result = poll_repository(
+                    &read,
+                    &token,
+                    &id,
+                    &binding.project_id,
+                    binding.repository_id,
+                )
+                .map(|state| GitHubStateReported {
+                    read_only: true,
+                    ..state
+                });
+                if result.is_err() {
+                    *node_id = None;
+                }
+                result
+            }
         }
-        let result = poll(
-            api,
-            self.auth.as_ref().ok_or(PollError::Unavailable)?,
-            &self.binding,
-        );
-        if result == Err(PollError::Unauthorized) {
-            self.auth = None;
-        }
-        result
     }
 
-    fn update(&mut self, data: &Path, api: &impl GetGitHub, stop: &AtomicBool) {
-        let fetched = self.fetch(data, api);
+    fn update(
+        &mut self,
+        data: &Path,
+        api: &impl GetGitHub,
+        gh_token: GhToken<'_>,
+        stop: &AtomicBool,
+    ) {
+        let fetched = self.fetch(data, api, gh_token);
         self.next_manual = Instant::now() + Duration::from_secs(30);
         if stop.load(Ordering::Acquire) {
             return;
         }
         match fetched {
             Ok(state) => {
-                let _ = agora_platform::write_private(
-                    &cache_path(data, &self.binding),
-                    &state.encode_to_vec(),
-                );
+                let _ =
+                    agora_platform::write_private(&self.source.cache(data), &state.encode_to_vec());
                 self.state = state;
                 self.failures = 0;
                 self.next = Instant::now() + INTERVAL;
@@ -589,6 +714,11 @@ impl Watch {
                         GitHubPollState::RateLimited,
                         delay.max(retry.min(Duration::from_secs(86_400))),
                     ),
+                    // A gh binding the machine's login cannot read: asked again at the usual interval, since logging in there is
+                    // the fix and asking `gh` costs GitHub nothing.
+                    PollError::Unauthorized if matches!(self.source, Source::Gh(..)) => {
+                        (GitHubPollState::Unauthorized, INTERVAL)
+                    }
                     _ => (GitHubPollState::Unavailable, delay),
                 };
                 self.state.set_state(state);
@@ -647,13 +777,41 @@ pub(crate) fn start_webhooks(
     webhook::start(data, port, host, config.bindings, events, stop)
 }
 
+/// The watches of `github.toml`'s gh list, kept where unchanged (their state and node id), new ones added; a binding that left is
+/// said to the hub as removed.
+fn reload_gh(data: &Path, watches: &mut Vec<Watch>, sink: &EventSink) {
+    let wanted = Config::load_gh(data);
+    watches.retain(|watch| match &watch.source {
+        Source::Gh(binding, _) if !wanted.contains(binding) => {
+            sink.github_removed(&binding.project_id, binding.repository_id);
+            false
+        }
+        _ => true,
+    });
+    for binding in wanted {
+        let held = watches
+            .iter()
+            .any(|watch| matches!(&watch.source, Source::Gh(b, _) if *b == binding));
+        if !held {
+            let watch = Watch::gh(data, binding);
+            sink.github_state(watch.state.clone());
+            watches.push(watch);
+        }
+    }
+}
+
+/// `gh_read`: the policy `github.gh_read` is not `off` (ADR-0172), so the gh bindings are read and the poller runs to pick up the
+/// ones connected later.
 pub(crate) fn start(
     data: PathBuf,
     events: Arc<EventSink>,
     stop: Arc<AtomicBool>,
+    gh_read: bool,
 ) -> std::io::Result<Option<std::thread::JoinHandle<()>>> {
     let bindings = Config::load(&data);
-    if bindings.is_empty() && !actions::has_preparations(&data) {
+    // Expired action preparations are swept only where the App side has something (as before ADR-0172).
+    let app_side = !bindings.is_empty() || actions::has_preparations(&data);
+    if !app_side && !gh_read {
         return Ok(None);
     }
     let mut watches: Vec<_> = bindings
@@ -663,13 +821,20 @@ pub(crate) fn start(
     for watch in &watches {
         events.github_state(watch.state.clone());
     }
+    if gh_read {
+        reload_gh(&data, &mut watches, &events);
+    }
     let sink = Arc::clone(&events);
     let worker = std::thread::Builder::new()
         .name("agora-github".into())
         .spawn(move || {
             let api = Http::new(Arc::clone(&stop));
+            let gh_token = || gh::Gh::find().token();
             let mut next_cleanup = Instant::now();
             while !stop.load(Ordering::Acquire) {
+                if gh_read && sink.github_reload_take() {
+                    reload_gh(&data, &mut watches, &sink);
+                }
                 let pending = sink.github_pending();
                 for watch in &mut watches {
                     if watch.failures == 0 && pending.contains(&watch.state.project_id) {
@@ -677,7 +842,7 @@ pub(crate) fn start(
                     }
                 }
                 let now = Instant::now();
-                if now >= next_cleanup {
+                if app_side && now >= next_cleanup {
                     if actions::prune_expired(&data, crate::daemon::now_ms()).is_err() {
                         crate::log_line!("github.action_cleanup_failed");
                     }
@@ -687,7 +852,7 @@ pub(crate) fn start(
                     if stop.load(Ordering::Acquire) {
                         return;
                     }
-                    watch.update(&data, &api, &stop);
+                    watch.update(&data, &api, &gh_token, &stop);
                     if stop.load(Ordering::Acquire) {
                         return;
                     }
@@ -697,8 +862,13 @@ pub(crate) fn start(
                     .iter()
                     .map(|w| w.next.saturating_duration_since(Instant::now()))
                     .min()
-                    .unwrap_or(INTERVAL)
-                    .min(next_cleanup.saturating_duration_since(Instant::now()));
+                    .unwrap_or(INTERVAL);
+                // Only the App side sweeps, so only it wakes for the sweep (without it the deadline never moves on).
+                let sleep = if app_side {
+                    sleep.min(next_cleanup.saturating_duration_since(Instant::now()))
+                } else {
+                    sleep
+                };
                 std::thread::park_timeout(sleep);
             }
         })?;
@@ -771,6 +941,61 @@ mod tests {
 
     fn list(rows: Value, cursor: Option<&str>) -> Value {
         json!({"nodes": rows, "pageInfo": {"hasNextPage": cursor.is_some(), "endCursor": cursor}})
+    }
+
+    /// A fresh data folder of its own for each call (tests run in parallel).
+    fn data_folder() -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "agora-gh-config-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn config(text: &str) -> Option<Config> {
+        let dir = data_folder();
+        std::fs::write(dir.join("github.toml"), text).unwrap();
+        let config = Config::read(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        config
+    }
+
+    /// ADR-0172 decision 1: `[[gh_bindings]]` beside the App bindings; one project bound twice, in either list, is refused as a whole.
+    #[test]
+    fn gh_bindings_are_read_beside_app_bindings_and_one_project_is_bound_once() {
+        let app = "[[bindings]]\nproject_id = \"id:a\"\nrepository_id = 1\napp_id = 2\ninstallation_id = 3\n";
+        let gh = |project: &str, id: u64| {
+            format!("[[gh_bindings]]\nproject_id = \"{project}\"\nrepository_id = {id}\n")
+        };
+        let both = config(&format!("{app}{}", gh("id:b", 9))).unwrap();
+        assert_eq!(both.bindings.len(), 1);
+        assert_eq!(
+            both.gh_bindings,
+            [GhBinding {
+                project_id: "id:b".into(),
+                repository_id: 9
+            }]
+        );
+        // The same project in both lists, twice in the gh list, a zero id or an unknown field: the whole file is refused.
+        assert!(config(&format!("{app}{}", gh("id:a", 9))).is_none());
+        assert!(config(&format!("{}{}", gh("id:b", 9), gh("id:b", 8))).is_none());
+        assert!(config(&gh("id:b", 0)).is_none());
+        assert!(
+            config("[[gh_bindings]]\nproject_id = \"id:b\"\nrepository_id = 9\napp_id = 2\n")
+                .is_none()
+        );
+        // Together they share the bound of 16.
+        let many: String = (0..17).map(|i| gh(&format!("id:{i}"), 1 + i)).collect();
+        assert!(config(&many).is_none());
+        let dir = data_folder();
+        std::fs::write(dir.join("github.toml"), gh("id:b", 9)).unwrap();
+        assert_eq!(Config::load_gh(&dir).len(), 1);
+        assert!(Config::load(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -862,14 +1087,22 @@ mod tests {
         });
         let mut watch = Watch::new(Path::new("."), binding());
         watch.state.checked_at_ms = 25;
-        watch.auth = Some(Installation {
-            token: "token".into(),
-            node_id: "repository-id".into(),
-            refresh_at: Instant::now() + INTERVAL,
-            expires_at_ms: None,
-        });
+        watch.source = Source::App(
+            binding(),
+            Some(Installation {
+                token: "token".into(),
+                node_id: "repository-id".into(),
+                refresh_at: Instant::now() + INTERVAL,
+                expires_at_ms: None,
+            }),
+        );
         let before = Instant::now();
-        watch.update(Path::new("."), &fake, &AtomicBool::new(false));
+        watch.update(
+            Path::new("."),
+            &fake,
+            &|| unreachable!("an App binding never asks gh"),
+            &AtomicBool::new(false),
+        );
         assert_eq!(watch.state.state(), GitHubPollState::RateLimited);
         assert_eq!(watch.state.checked_at_ms, 25);
         assert!(watch.next.duration_since(before) >= retry);

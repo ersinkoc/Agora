@@ -1154,6 +1154,14 @@ pub(crate) fn refs_only(dir: &Path) -> GitCommand {
 }
 
 /// [`git`] for the commands [`refs_only`] names.
+/// ADR-0172: the folder's `origin` URL as git reads it (no network), or `None`.
+pub(crate) fn origin_url(dir: &Path) -> Option<String> {
+    git_refs(dir, &["remote", "get-url", "origin"])
+        .ok()
+        .map(|url| url.trim().to_owned())
+        .filter(|url| !url.is_empty())
+}
+
 fn git_refs(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     run(refs_only(dir), args)
 }

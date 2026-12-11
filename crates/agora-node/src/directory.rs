@@ -278,6 +278,19 @@ impl Bindings {
     }
     /// t-6016: whether the owner confirmed a folder of `project` here (a folder-launched project); compared folded, as the ids are
     /// kept. A file that could not be read confirms nothing.
+    /// ADR-0172: the folders the owner confirmed for `project` (compared folded); none when the file could not be read.
+    pub fn folders_of(&self, project: &str) -> Vec<PathBuf> {
+        let project = agora_core::fold_project_id(project);
+        if !self.valid {
+            return Vec::new();
+        }
+        self.ids
+            .iter()
+            .filter(|(_, id)| **id == *project)
+            .map(|(path, _)| PathBuf::from(path))
+            .collect()
+    }
+
     pub fn has_project(&self, project: &str) -> bool {
         let project = agora_core::fold_project_id(project);
         self.valid && self.ids.values().any(|id| *id == *project)

@@ -1119,13 +1119,16 @@ pub(super) async fn github_project_command(
             .summary
             .as_ref()
             .is_some_and(|s| !s.repository.is_empty());
+    // ADR-0172 decision 1: nothing is written through a `gh` binding, so no action is offered on one (drafts stay: they live here).
     result.can_prepare_action = result.can_draft
+        && !result.read_only
         && result.online
         && hub.router().has_capability(
             &result.node_id,
             agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,
         );
     result.can_read_action_status = result.can_draft
+        && !result.read_only
         && result.online
         && hub.router().has_capability(
             &result.node_id,

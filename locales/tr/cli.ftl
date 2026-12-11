@@ -88,7 +88,7 @@ cli-usage =
       agora adapter install AD [--registry URL] [--root-key DOSYA] [--yes] | update [AD] | list | remove AD
       agora agent install AD --list DOSYA [--root-key HEX|DOSYA] [--go-back]
       agora agent source add DOSYA
-      agora node github forget EYLEM
+      agora node github forget EYLEM | connect | disconnect [--project AD|YOL]
       agora plugin new KİMLİK [KLASÖR] | check KLASÖR|DOSYA | pack KLASÖR [--out DOSYA] [--write-hashes] [--watch]
       agora doctor [--data DİZİN] [--manifests DİZİN] [--socket YOL]
       agora manual [KONU] [--json]
@@ -223,6 +223,10 @@ doctor-desktop-app = Agora uygulaması kurulu ({ $detail }); `agora desktop` onu
 doctor-desktop-app-none = Agora uygulaması kurulu değil; `agora web` Agora'yı tarayıcıda açar. Uygulamanın kurulum dosyaları { $detail } adresinde.
 doctor-desktop-app-missing = Bu makine Agora uygulamasını açıyor (ui = "desktop"), ama uygulama kurulu değil, bu yüzden tarayıcı açılıyor. { $detail } adresinden alın.
 doctor-github-key-readable = { $detail } konumundaki GitHub App anahtarının dosya izinleri, gruba veya diğer kullanıcılara okuma izni veriyor. İzinleri 0600 olarak ayarlayın.
+doctor-github-gh-read-off = Bir projenin GitHub’ını bu makinenin kendi gh oturumuyla okumak kapalı (ilke dosyasında github.gh_read = off).
+doctor-github-gh-binding = { $detail } projesi { $repository_id } numaralı GitHub deposunu bu makinenin gh oturumuyla, yalnızca okuyarak okuyor.
+doctor-github-gh-binding-off = { $detail } projesi gh üzerinden { $repository_id } numaralı GitHub deposuna bağlı, ama ilke dosyası bunu kapatıyor (github.gh_read = off); okunmuyor.
+doctor-github-gh-binding-no-gh = { $detail } projesi gh üzerinden { $repository_id } numaralı GitHub deposuna bağlı, ama yerel hizmet başlarken PATH üzerinde gh bulunamadı. GitHub CLI’ı kurun ve yerel hizmeti yeniden başlatın.
 doctor-git-identity-missing = Buradaki ajanların git kimliği yok, bu yüzden commit yapamazlar. "git config --global" ile "user.name" ve "user.email" değerlerini ayarlayın.
 doctor-control-token-reachable = Buradaki ajanlar yerel hizmetin denetim belirtecini ({ $detail }) okuyabilir, çünkü yerel hizmetin klasörü ajanların okuyabildiği veya yazabildiği bir klasörün içinde (örneğin /tmp altında). Ajanlar başlamayacak. Yerel hizmetin klasörünü (--data) ilkedeki klasörlerin dışına taşıyın.
 doctor-protected-path-reachable = Buradaki ajanlar bu yerel hizmetin kendi dosyalarını ({ $detail }) okuyabilir, çünkü bunlar ajanların okuyabildiği veya yazabildiği bir klasörün içinde (/tmp, /var, /opt, /etc ya da /run altında veya ilkedeki bir klasörde) ve bu sistem onları orada kapalı tutamıyor. Ajanlar başlamayacak. Yerel hizmetin veri klasörünü (--data) ya da ajan türleri klasörünü (--manifests) bu klasörlerin dışına, örneğin ev klasörünüzün altına taşıyın.
@@ -1412,6 +1416,10 @@ cli-github-forget-node-running = Yerel hizmet çalışıyor ve aynı kaydı yaz�
 cli-github-forgot = GitHub eylemi { $action } unutuldu. Bu öğeye başka bir eylem göndermeden önce GitHub'da iki kez olmadığını kontrol edin.
 cli-github-forget-none = Bu makinede sonucu bilinmeyen { $action } GitHub eylemi yok. Hiçbir şey değişmedi.
 cli-github-forget-failed = GitHub eylemlerinin kaydı okunamadı ya da yazılamadı. Hiçbir şey değişmedi.
+cli-github-not-a-project = { $path } bu makinede bir proje klasörü değil. Komutu projenin klasöründe çalıştırın ya da --project ile adını verin.
+cli-github-connected = Bu makine artık { $repository } deposunun açık işlerini kendi gh oturumuyla, yalnızca okuyarak okuyor. Projeyi görebilen herkes başlıkları görür.
+cli-github-connected-private = Bu makine artık { $repository } deposunun açık işlerini kendi gh oturumuyla, yalnızca okuyarak okuyor. Depo gizli: projeyi görebilen herkes başlıklarını görür.
+cli-github-disconnected = Bu makine artık projenin GitHub’ını gh oturumuyla okumuyor. Varsa GitHub App bağlantısı kalır.
 
 ## agora agent explain: yakalanmış bir ekranda hangi ekran kuralının karar verdiği. Kural kimlikleri, bölgeler ve durumlar manifestin kendi sözcükleridir.
 cli-explain-header = Ajan türü { $kind } ({ $source ->

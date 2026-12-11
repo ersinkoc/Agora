@@ -230,6 +230,8 @@ impl View {
         }
         ProjectGitHubResult {
             summary: Some(summary.clone()),
+            // ADR-0172: a binding through the machine's own `gh` login never writes.
+            read_only: summary.read_only,
             node_id: node.clone(),
             online: known.online,
             recent_deliveries: self

@@ -256,6 +256,8 @@ pub struct EventSink {
     github: Mutex<std::collections::BTreeMap<String, v1::GitHubStateReported>>,
     github_thread: std::sync::OnceLock<std::thread::Thread>,
     github_pending: Mutex<crate::github::Refreshes>,
+    /// ADR-0172: a `gh` binding was connected or disconnected here; the poller reads `github.toml`'s gh list again.
+    github_reload: std::sync::atomic::AtomicBool,
     /// ADR-0147 Amendment A: the last hub link agreed on `mesh.unread.v1` (both sides offered it), so the node records its agents'
     /// unread counts ([`EventSink::unread_link`]). Set at each welcome; kept while the link is down, since what is recorded meanwhile
     /// is buffered for the same hub, and a count that drops while offline must still reach it.

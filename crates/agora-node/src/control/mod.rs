@@ -124,6 +124,8 @@ pub struct ControlContext {
     self_updates: Option<Arc<crate::self_updates::SelfUpdates>>,
     /// ADR-0171: new folders and clones from the Start an agent dialog. `None`: the three commands are a missing capability.
     clones: Option<Arc<crate::clones::Clones>>,
+    /// ADR-0172: connecting a project's GitHub through the machine's own `gh` login. `None`: not offered here.
+    gh_connect: Option<crate::github::connect::GhConnect>,
     /// Transcripts of agents without a terminal (ADR-0038).
     pub chat: Arc<crate::chat::ChatBoard>,
     directories: Mutex<crate::directory::Bindings>,
@@ -252,6 +254,7 @@ impl ControlContext {
             installs: None,
             self_updates: None,
             clones: None,
+            gh_connect: None,
             seen: Mutex::new(IdempotencyCache::default()),
             settled: Condvar::new(),
             sign_ins: None,
@@ -418,6 +421,36 @@ impl ControlContext {
     pub fn with_clones(mut self, clones: Arc<crate::clones::Clones>) -> Self {
         self.clones = Some(clones);
         self
+    }
+
+    /// ADR-0172: the plan, connect and disconnect of a read-only GitHub binding, under the policy file at `policy` (read again at each
+    /// command).
+    #[must_use]
+    pub fn with_gh_connect(mut self, data: &Path, policy: PathBuf) -> Self {
+        self.gh_connect = Some(crate::github::connect::GhConnect::new(
+            &self.node_id,
+            data,
+            Some(policy),
+        ));
+        self
+    }
+
+    /// ADR-0172: the folders this node holds of `project`: a project it was started with, and folders the owner confirmed for it.
+    pub(crate) fn project_folders(&self, project: &str) -> Vec<PathBuf> {
+        let folded = agora_core::fold_project_id(project);
+        let mut folders: Vec<PathBuf> = self
+            .projects
+            .iter()
+            .filter(|p| agora_core::fold_project_id(&p.id) == folded)
+            .map(|p| p.root.clone())
+            .collect();
+        folders.extend(
+            self.directories
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .folders_of(&folded),
+        );
+        folders
     }
 
     /// ADR-0080: secret files are shown (the owner's policy `files.show_secret = true`). Set at start from the policy file only.
