@@ -18,6 +18,10 @@ mod fake_agent_bin;
 const NODE: &str = "fixture-node";
 const TEXT: &str = "Reviewed café\n\tKeep this layout.";
 
+/// How long an input that is meant to expire lives: long enough that a loaded machine's stall between its submit and the test's first
+/// look does not let what it holds come and go unseen (a 1 s life failed under a 1.5 s stall), short enough to wait for.
+const EXPIRING_LIFE_MS: u64 = 5000;
+
 struct Folder(PathBuf);
 
 impl Drop for Folder {
@@ -247,12 +251,15 @@ all = [{{ contains = "TYPED-FIXTURE" }}]
         request: &v1::AgentPromptBound,
         first_nonce: u8,
     ) -> v1::AgentPromptBoundReceipt {
+        // A loaded machine can stall the delivery for seconds: the asks back off (32 nonces cover about 30 s), never a fixed second.
+        let mut pause = Duration::from_millis(30);
         for nonce in first_nonce..first_nonce + 32 {
             let actual = answer(client, self.status(request, nonce)).unwrap();
             if actual.state != i32::from(State::Queued) {
                 return actual;
             }
-            std::thread::sleep(Duration::from_millis(30));
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_secs(1));
         }
         panic!("synthetic input remained queued");
     }
@@ -268,7 +275,8 @@ fn answer(client: &mut Client, command: Cmd) -> Result<v1::AgentPromptBoundRecei
                 command: Some(command),
                 ..Default::default()
             },
-            Duration::from_secs(5),
+            // A loaded machine (the whole lib at a load of 15) took longer than 5 s to answer once.
+            Duration::from_secs(30),
         )
         .unwrap();
     match answer.result.unwrap() {
@@ -290,7 +298,7 @@ fn supervisor() -> Supervisor {
 }
 
 fn wait_for_record(path: &Path, len: usize) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while std::fs::metadata(path).unwrap().len() < len as u64 {
         assert!(
             Instant::now() < deadline,
@@ -438,13 +446,15 @@ fn expired_input_releases_the_typing_hold_before_the_line_unblocks() {
     let socket = fixture.directory.0.join("control");
     let _server = ControlServer::start(&socket, fixture.ctx(Arc::clone(&sup))).unwrap();
     let mut client = Client::connect(&socket).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // It must be seen holding the typing slot before it expires: a stall longer than its life between the submit and the first look
+    // let the hold come and go unseen (seen failing with a 1.5 s stall and a 1 s life). Five seconds of life, then it expires.
     let expired = fixture.signed_input_until(
         &agent,
         run,
         1,
         "Expired note must never reach the terminal.",
-        crate::grants::now_ms() + 1000,
+        crate::grants::now_ms() + EXPIRING_LIFE_MS,
     );
     assert_eq!(
         answer(&mut client, Cmd::AgentPromptBound(expired.clone()))
@@ -502,13 +512,14 @@ fn expired_input_releases_a_claimed_job_while_the_writer_is_blocked() {
     let socket = fixture.directory.0.join("control");
     let _server = ControlServer::start(&socket, fixture.ctx(Arc::clone(&sup))).unwrap();
     let mut client = Client::connect(&socket).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // It must be seen claimed before it expires (see `EXPIRING_LIFE_MS`).
     let expired = fixture.signed_input_until(
         &agent,
         run,
         1,
         "Expired note must never reach the terminal.",
-        crate::grants::now_ms() + 1000,
+        crate::grants::now_ms() + EXPIRING_LIFE_MS,
     );
     assert_eq!(
         answer(&mut client, Cmd::AgentPromptBound(expired.clone()))

@@ -447,6 +447,11 @@ fn a_node_cut_off_from_the_hub_loses_the_lease_at_its_ttl_and_does_not_take_it_b
 /// Review of #1243 (F2): an agent the next run of the node takes up again (from the holder, after a restart) keeps having its
 /// leases renewed: the table is kept in the node's data folder, read back when the node starts, and given back when the agent joins
 /// the mesh again; the agent's original id still releases the lease the earlier run renewed.
+/// The lease's life in [`an_agent_taken_up_after_a_node_restart_keeps_its_lease_renewed`]: a kept lease is taken up only while it is
+/// younger than its life, so the restart between its last renewal and the next run's start must fit in it. Four seconds did not, once,
+/// under load (the first run's stop and the next one's start took more than 3.5 s; seen failing with that stall injected).
+const RESTART_TTL_S: u64 = 8;
+
 #[test]
 fn an_agent_taken_up_after_a_node_restart_keeps_its_lease_renewed() {
     let dir = Directory::new();
@@ -457,13 +462,19 @@ fn an_agent_taken_up_after_a_node_restart_keeps_its_lease_renewed() {
     first.set_remote(board.clone() as Arc<dyn RemoteLink>);
     let socket = first.register(agent_a()).unwrap();
     let mut client = Client::connect(&socket);
-    let (answer, failed) = client.tool("lease_acquire", json!({"paths": [PATH], "ttl_s": TTL_S}));
+    let (answer, failed) = client.tool(
+        "lease_acquire",
+        json!({"paths": [PATH], "ttl_s": RESTART_TTL_S}),
+    );
     assert!(!failed, "{answer}");
     let id = answer["lease_id"].as_str().unwrap().to_string();
     // Renewed once by the first run (its board id changed), then the node stops; the agent keeps running in the holder.
     let start = Instant::now();
     while board.acquires_by_a(0) < 2 {
-        assert!(start.elapsed() < Duration::from_secs(TTL_S), "not renewed");
+        assert!(
+            start.elapsed() < Duration::from_secs(RESTART_TTL_S),
+            "not renewed"
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     drop(client);
@@ -482,7 +493,7 @@ fn an_agent_taken_up_after_a_node_restart_keeps_its_lease_renewed() {
         "taken up with its lease"
     );
     let restarted = Instant::now();
-    while restarted.elapsed() < Duration::from_secs(TTL_S * 2) {
+    while restarted.elapsed() < Duration::from_secs(RESTART_TTL_S * 2) {
         assert_eq!(
             board.probe(),
             Err("lease.held".to_string()),
