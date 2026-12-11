@@ -94,8 +94,9 @@ impl MeshServer {
         Some(flow_info(project, &kept, runtime.state))
     }
 
-    /// ADR-0169 (t-6003): the agent of this node's board that holds `task_id` of `project`, for a node's own checks (t-6004 S4b's
-    /// `holder`). `None` for a project this node's board does not write: a shared project's holders are the hub's (S3d).
+    /// ADR-0169 (t-6003): the agent of this node's board that holds `task_id` of `project`, or reported it with no decision yet (S3b-3c:
+    /// a check after a `wait` for the report runs in that agent's checkout), for a node's own checks (t-6004 S4b's `holder`). `None` for
+    /// a project this node's board does not write: a shared project's holders are the hub's (S3d).
     pub(crate) fn flow_task_holder(
         &self,
         project: &str,
@@ -103,7 +104,7 @@ impl MeshServer {
     ) -> Option<agora_core::AgentId> {
         self.flow_board_review(project)?;
         let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-        mesh.task_holder(project, task_id).cloned()
+        mesh.flow_check_holder(project, task_id).cloned()
     }
 
     /// The flow in force on this node's board for a project, as the team version it was enabled at and the owner's statement this

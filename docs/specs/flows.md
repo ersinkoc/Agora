@@ -3,8 +3,8 @@
 Status: format 1, defined with the schema step (t-6001). The parser and validator, one shared implementation for the board's writer and
 the node with no I/O, are built (step 2, t-6002: `agora_core::flow::parse`); the runner comes with step 3 and a node's checks with step
 4 (the run itself is built, S4a). A node's own board takes and stops a flow (S3b-2) and drives its runs (S3b-3a, below) with their
-gives (S3b-3b), except a `check` (S3b-3c), where a run waits for now; until then a node offers no `flow.v1` and only its own control
-socket brings a `FlowEnable`.
+gives (S3b-3b) and checks (S3b-3c). A card does not show its run yet (`LocalTaskBoardRow.flow_run`, S3b-3c), a node offers no
+`flow.v1`, and only its own control socket brings a `FlowEnable`.
 
 A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
 whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language
@@ -159,6 +159,17 @@ reason the card was given back with is cleared. The prompt is the task's, then t
 - Stop, another flow in its place and the expiry take back the gives not typed yet (a prompt held for its agent or still queued), and
   give their cards back open; one already typed stays with its agent, as a leader's (ADR-0169 decision 7).
 
+**A check** (t-6003 S3b-3c) runs on this machine ([How a node runs a check](#how-a-node-runs-a-check)) in the checkout of the agent the
+run last gave its card to: the task's, or its review task's. That agent holds the card or reported it with no decision yet; a check
+of a finished or open card is refused (`checkout`). The check sees that checkout as it is when it runs: work the agent went on with
+there since its report is part of it (agent-224). The run is written as having sent the check, under a fresh `run_id`, before the
+check leaves, so a restart never sends it twice: a check out when the node stopped pauses its run (lost). The answer comes back on the
+check's own thread and the next step takes it, only for the check the run waits on, once: its outcome picks the `branch`'s way, and
+an edge with `tail = true` keeps the output tail for the next give's prompt. A check this machine refuses or that runs past its time
+(`flow.policy_off`, `flow.check_refused`, `flow.check_timeout`, `flow.budget_spent`) pauses the run (refused, t-6003 Q5); the code is
+in the node's log. Stop, another flow in its place, the expiry and a run paused or ended otherwise end the check still running, and its
+answer is dropped (ADR-0169 decision 7).
+
 A `message` reaches this machine's agents only: the project's leader, or the agents bound to a slot, as a notice of kind `flow`
 (`[flow <name>] <text>`). A message to the person has no inbox on a machine's own board yet: the node's log keeps it. Each step is a
 line in the node's log (the task, the step and what was done); the board's audit is `FlowChanged` and, from S3b-3c, the card's
@@ -167,20 +178,21 @@ line in the node's log (the task, the step and what was done); the board's audit
 ## How a node runs a check
 
 Build step 4 (t-6004), in `crates/agora-node/src/flow_checks.rs`. S4a, built: how the check runs once the node took the request. S4b:
-the request itself (`FlowChecks`, built) and the node's own service, built (S4b-2a): the mesh keeps it for the broker's runner, which
-starts its checks (S3b); the hub's `FlowCheckRun` and the `flow.check.v1` offer come with shared projects' flows (S3d). Threat model
-T136.
+the request itself (`FlowChecks`, built) and the node's own service, built (S4b-2a): the mesh keeps it for the driver of a machine's
+own board, which starts its checks (S3b-3c, [A check](#running-a-flow-on-a-nodes-board)); the hub's `FlowCheckRun` and the
+`flow.check.v1` offer come with shared projects' flows (S3d). Threat model T136.
 
 - **Taking the request.** In this order, each refusal at once and before anything runs: the machine's `flow` policy is
   `give_and_check` (`flow.policy_off` `policy`); a `run_id` of 16 bytes, a `flow_sha256` of 32 and a statement
   (`protocol.invalid_message`); a flow in force for the project on this machine (`flow.not_enabled`) that is exactly the statement the
   request carries (`flow.stale_version`); not past its end by this machine's clock (`flow.check_refused` `expired`); its `flow` hashing
   to its version and the owner's device still trusted for it, with no issue window since the node kept it while fresh (`signature`); a
-  `check` step `step_id` in its TOML (`step`); `agent_id` a running agent of the project here holding `task_id` (`checkout`); no check of
-  that agent running (`busy`); fewer of the project's checks in the last hour than the statement's `checks_per_hour` (20 when unset,
-  120 at most) by this machine's own count (`flow.budget_spent` `limit` `checks`); and the `run_id` not taken before (`replayed`),
-  spent only when all the rest passed. A refused request starts nothing and counts for nothing.
-- **Whose.** The task's holder as this machine's own board records it, a running agent of the project here. Its check gets the
+  `check` step `step_id` in its TOML (`step`); `agent_id` a running agent of the project here holding `task_id` or having reported it
+  (`checkout`); no check of that agent running (`busy`); fewer of the project's checks in the last hour than the statement's
+  `checks_per_hour` (20 when unset, 120 at most) by this machine's own count (`flow.budget_spent` `limit` `checks`); and the `run_id`
+  not taken before (`replayed`), spent only when all the rest passed. A refused request starts nothing and counts for nothing.
+- **Whose.** The task's holder as this machine's own board records it (the agent holding it, or that reported it with no decision
+  yet), a running agent of the project here. Its check gets the
   narrower of the confinement its current launch was recorded with and the machine's setting now, which must be the same level:
   unconfined only for an agent launched unconfined on a machine that does not confine now, the profile its kind gets in that checkout
   for a confined one (never wider than the agent's), and `confinement` when the launch's level is not known (a run taken up from the

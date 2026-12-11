@@ -1298,6 +1298,8 @@ pub struct MeshServer {
     flow_guard: std::sync::OnceLock<flow_driver::FlowGuard>,
     /// t-6003 S3b-3b: who makes a flow's gives (the daemon's control layer); none set, a run at a give waits.
     flow_gives: std::sync::OnceLock<Arc<dyn flow_driver::FlowGives>>,
+    /// t-6003 S3b-3c: the answers of the checks the driver sent, queued by their threads for its next pass.
+    flow_answers: Arc<Mutex<Vec<flow_driver::CheckAnswer>>>,
     ticker: Option<JoinHandle<()>>,
     /// ADR-0039: writes the renewal table to its file when it changed (started by [`Self::open_lease_renewals`]).
     renewal_writer: Mutex<Option<JoinHandle<()>>>,

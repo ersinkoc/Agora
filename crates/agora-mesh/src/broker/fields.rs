@@ -815,6 +815,19 @@ impl Mesh {
         Ok(prompt)
     }
 
+    /// ADR-0169 decision 4 (t-6003 S3b-3c): the agent whose checkout a flow's check of task `id` of `project` runs in: the one that
+    /// holds it, or that reported it and no person decided it yet (Review). Never for an open, finished or archived task.
+    pub fn flow_check_holder(&self, project: &str, id: &str) -> Option<&AgentId> {
+        let rec = self.tasks.get(&TaskId::new(id))?;
+        if rec.project != project || rec.is_archived() {
+            return None;
+        }
+        match rec.task.state() {
+            TaskState::Claimed(agent) | TaskState::Review(agent) => Some(agent),
+            TaskState::Open | TaskState::Done(_) => None,
+        }
+    }
+
     /// ADR-0155 and t-6003 Q7(a): the review task a flow makes for task `reviews` of `project` (open, on the board, not archived), as
     /// the board's own create makes a card (its limits and rates, by [`Self::FLOW_RELEASER`] as its creator), titled as the task it
     /// reviews and linked to it: the reviewed task's holders so far may never take it.
@@ -1136,6 +1149,27 @@ mod tests {
             "{prompt}"
         );
         assert!(mesh.flow_create_review("q", work.as_str(), 0).is_err());
+    }
+
+    /// t-6003 S3b-3c: a flow's check runs where the work is: the holder's checkout, also once it reported the task; never for an open
+    /// or finished one.
+    #[test]
+    fn a_flows_check_holder_is_the_agent_that_holds_or_reported_the_task() {
+        let mut mesh = Mesh::new(Limits::default());
+        mesh.enable_review("p");
+        let holder = agent(&mut mesh, "node/a");
+        let work = mesh
+            .edit_board("p", "owner", new_task("work", &[]), 0)
+            .unwrap();
+        assert_eq!(mesh.flow_check_holder("p", work.as_str()), None);
+        mesh.task_claim(&holder, work.as_str()).unwrap();
+        assert_eq!(mesh.flow_check_holder("p", work.as_str()), Some(&holder));
+        assert_eq!(mesh.flow_check_holder("q", work.as_str()), None);
+        mesh.task_complete(&holder, work.as_str(), "done").unwrap();
+        assert_eq!(mesh.flow_check_holder("p", work.as_str()), Some(&holder));
+        mesh.review_decide("p", work.as_str(), 1, "owner", true, 1)
+            .unwrap();
+        assert_eq!(mesh.flow_check_holder("p", work.as_str()), None, "done");
     }
 
     #[test]

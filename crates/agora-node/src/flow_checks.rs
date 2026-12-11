@@ -355,8 +355,8 @@ pub struct Sources {
     pub in_force: InForce,
     /// The owner's device still vouches for a kept statement now (no issue window, no renewal; `grants::flow_statement_vouched`).
     pub vouched: Vouched,
-    /// The task's holder on this machine: `agent_id` a running agent of `project_id` here holding `task_id`, with the confinement its
-    /// own launch got (`confinement` when that is not known or cannot be built now).
+    /// The task's holder on this machine: `agent_id` a running agent of `project_id` here holding `task_id` (or having reported it, with
+    /// no decision yet), with the confinement its own launch got (`confinement` when that is not known or cannot be built now).
     pub holder: HolderOf,
     /// Spends a run id once, kept until `until_ms` across a restart.
     pub spend: Spend,

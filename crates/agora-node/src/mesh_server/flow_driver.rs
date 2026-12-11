@@ -4,9 +4,13 @@
 //! committed board, never from events or from what an agent wrote, so a restart misses none.
 //!
 //! This step drives `take`, `give` (S3b-3b), `wait`, `branch`, `message`, `move`, the block-and-tell of a spent loop or a give-back,
-//! `ask` for a Review, the end of a run, a spent budget and the expiry. A run at a `check` waits there (S3b-3c). A give after the task
-//! was reported gives a review task the flow makes for it (t-6003 Q7(a), ADR-0155's review independence): made first, with the run that
-//! names it, then given as the task itself is.
+//! `ask` for a Review, `check` (S3b-3c), the end of a run, a spent budget and the expiry. A give after the task was reported gives a
+//! review task the flow makes for it (t-6003 Q7(a), ADR-0155's review independence): made first, with the run that names it, then given
+//! as the task itself is.
+//!
+//! A check is written as sent before it leaves (a restart then pauses its run, never sends it again), and goes to this machine's own
+//! [`crate::flow_checks::FlowChecks`] with no lock held. Its answer comes back on the check's thread into a queue the next pass reads:
+//! the run takes it only for the check it waits on, once; a refusal or a timeout pauses it (t-6003 Q5).
 //!
 //! A give is made by the daemon's control layer ([`FlowGives`]) outside the board's lock, since a dispatch claims under it; its claim and
 //! the run that records it are one durable commit ([`super::local_board::LocalBoards::give_flow_claim`]), so a restart never gives twice.
@@ -17,8 +21,8 @@ use std::sync::{Arc, Weak};
 
 use agora_core::flow::{AskFor, Flow, Kind, MessageTo, MoveColumn, TakeColumn, WaitFor};
 use agora_core::flow_run::{
-    Action, Budget, Done, EndWhy, Facts, GiveTarget, Holder, Idle, Note, Pause, RunState, Runner,
-    TaskFact,
+    Action, Budget, Done, EndWhy, Facts, GiveTarget, Holder, Idle, Note, Pause, Phase, RunState,
+    Runner, TaskFact,
 };
 use agora_core::team::{AgentIdentity, Role};
 use agora_core::AgentId;
@@ -122,6 +126,35 @@ enum Step {
     Wrote(Vec<Notice>),
     /// A give to make outside the board's lock.
     Give(Box<PendingGive>),
+    /// A check to write as sent, then send outside the board's lock.
+    Check(Box<PendingCheck>),
+}
+
+/// A check the driver read under the board's lock.
+struct PendingCheck {
+    project: String,
+    name: String,
+    run_id: [u8; 16],
+    request: v1::FlowCheckRun,
+    /// The flow's runtime as it was read, and with the check recorded as sent.
+    before: FlowRuntime,
+    after: FlowRuntime,
+}
+
+/// A check's answer, for the flow of `project` whose run waits on `run_id`.
+pub(crate) struct CheckAnswer {
+    project: String,
+    run_id: [u8; 16],
+    result: Result<v1::FlowCheckResult, agora_protocol::Error>,
+}
+
+/// Whether `rt`'s run waits on a check it sent.
+fn waits_on_check(rt: &FlowRuntime) -> bool {
+    rt.state == FlowState::Enabled
+        && rt
+            .run
+            .as_ref()
+            .is_some_and(|r| r.paused.is_none() && matches!(r.phase, Phase::CheckSent { .. }))
 }
 
 /// A give the driver read under the board's lock, to be made after it is let go.
@@ -255,7 +288,7 @@ impl MeshServer {
                 None => return 0,
             }
         };
-        let mut written = 0;
+        let mut written = self.take_check_answers(cache);
         for project in projects {
             // A shared project's flow is the hub's (S3d).
             if self.is_shared(&project) {
@@ -273,6 +306,12 @@ impl MeshServer {
                     // Made with no lock of the mesh server held (the dispatch takes them).
                     Some(Step::Give(give)) => {
                         if !self.give_flow(*give, now_ms, cache) {
+                            break;
+                        }
+                        written += 1;
+                    }
+                    Some(Step::Check(check)) => {
+                        if !self.send_check(*check, cache) {
                             break;
                         }
                         written += 1;
@@ -313,10 +352,11 @@ impl MeshServer {
                     let mut paused = before.clone();
                     let run = paused.run.as_mut().filter(|r| r.paused.is_none())?;
                     run.paused = Some(Pause::Refused);
-                    return board
-                        .write_flow(&self.mesh, project, paused, None)
-                        .ok()
-                        .map(|()| Step::Wrote(Vec::new()));
+                    board
+                        .write_flow(&self.mesh, project, paused.clone(), None)
+                        .ok()?;
+                    self.end_left_check(project, &before, &paused);
+                    return Some(Step::Wrote(Vec::new()));
                 }
                 None => {
                     cache.halted.remove(project);
@@ -477,10 +517,46 @@ impl MeshServer {
                             after,
                         })));
                     }
-                    // A check (S3b-3c) waits here for its step; a reported task sent back is never given here (Q7(b) is off).
-                    Action::Wait { .. } | Action::Give { .. } | Action::Check { .. } => {
-                        rt.run = Some(run)
+                    // t-6003 S3b-3c: in the checkout of the agent the run last gave its task (or its review task) to.
+                    Action::Check { step_id } => {
+                        let checked = match run.given_to {
+                            Holder::Task => Some(task.clone()),
+                            Holder::Review => rt.review_task.clone(),
+                        };
+                        let mut run_id = [0u8; 16];
+                        ring::rand::SecureRandom::fill(
+                            &ring::rand::SystemRandom::new(),
+                            &mut run_id,
+                        )
+                        .ok()?;
+                        let mut sent = run.clone();
+                        let mut after = rt.clone();
+                        runner.complete(
+                            &mut sent,
+                            Done::CheckSent { run_id },
+                            &mut after.used,
+                            now_ms,
+                        );
+                        after.run = Some(sent);
+                        return Some(Step::Check(Box::new(PendingCheck {
+                            project: project.to_string(),
+                            name: name.to_string(),
+                            run_id,
+                            request: v1::FlowCheckRun {
+                                project_id: project.to_string(),
+                                flow_sha256: kept.sha256.to_vec(),
+                                step_id,
+                                task_id: checked.unwrap_or_default(),
+                                agent_id: rt.given_agent.clone().unwrap_or_default(),
+                                run_id: run_id.to_vec(),
+                                statement: Some(statement.clone()),
+                            },
+                            before,
+                            after,
+                        })));
                     }
+                    // A reported task sent back is never given here (Q7(b) is off).
+                    Action::Wait { .. } | Action::Give { .. } => rt.run = Some(run),
                     Action::Move { column } => {
                         let reason = match column {
                             MoveColumn::Blocked => Some(BLOCKED_REASON),
@@ -578,7 +654,10 @@ impl MeshServer {
             None => board.write_flow(mesh, project, rt.clone(), None),
         };
         match written {
-            Ok(()) => Some(Step::Wrote(notices)),
+            Ok(()) => {
+                self.end_left_check(project, &before, &rt);
+                Some(Step::Wrote(notices))
+            }
             Err(error) => {
                 // The board refused the move (the card was reported or left meanwhile): the run waits for the person, refused, and
                 // the refusal is written alone. A board that cannot be written waits for the next pass.
@@ -602,6 +681,144 @@ impl MeshServer {
                     .map(|()| Step::Wrote(Vec::new()))
             }
         }
+    }
+
+    /// ADR-0169 decision 7: a check the run waited on and no longer does (the run paused, ended, or the whole flow did) is ended; its
+    /// answer, if one still comes, is dropped.
+    fn end_left_check(&self, project: &str, before: &FlowRuntime, after: &FlowRuntime) {
+        if waits_on_check(before) && !waits_on_check(after) {
+            if let Some(checks) = self.flow_checks.get() {
+                checks.end(project, &before.sha256, None);
+            }
+        }
+    }
+
+    /// Writes check `c` as sent, then sends it to this machine's checks, with no lock held. Returns whether it wrote. With no checks
+    /// on this node yet, the run waits.
+    fn send_check(&self, c: PendingCheck, cache: &mut FlowCache) -> bool {
+        let (project, name) = (c.project.as_str(), c.name.as_str());
+        let Some(checks) = self.flow_checks.get().cloned() else {
+            if cache.waiting.insert(project.to_string(), "checks") != Some("checks") {
+                crate::log_line!("flow: {project} {name}: the check waits (checks)");
+            }
+            return false;
+        };
+        {
+            let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
+                return false;
+            };
+            if board.flow(project).map(|(_, rt)| rt) != Some(c.before)
+                || board
+                    .write_flow(&self.mesh, project, c.after, None)
+                    .is_err()
+            {
+                return false;
+            }
+        }
+        cache.waiting.remove(project);
+        crate::log_line!(
+            "flow: {project} {name}: task {} step {}: check sent to {}",
+            c.request.task_id,
+            c.request.step_id,
+            c.request.agent_id
+        );
+        let answers = Arc::clone(&self.flow_answers);
+        let (p, run_id) = (c.project.clone(), c.run_id);
+        let done: crate::flow_checks::Done = Box::new(move |result| {
+            answers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(CheckAnswer {
+                    project: p,
+                    run_id,
+                    result,
+                });
+        });
+        if let Err(error) = checks.start(&c.request, done) {
+            self.flow_answers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(CheckAnswer {
+                    project: c.project,
+                    run_id,
+                    result: Err(error),
+                });
+        }
+        true
+    }
+
+    /// The checks' answers since the last pass, each taken by its run under the board's lock and written alone: only for the check the
+    /// run waits on, once. An outcome moves the run along its branch; a refusal or a timeout pauses it (refused). Returns how many it
+    /// wrote.
+    fn take_check_answers(&self, cache: &mut FlowCache) -> usize {
+        let answers =
+            std::mem::take(&mut *self.flow_answers.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut written = 0;
+        for a in answers {
+            let project = a.project.as_str();
+            let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
+                continue;
+            };
+            let Some((kept, mut rt)) = board.flow(project) else {
+                continue;
+            };
+            let waited = rt.run.as_ref().is_some_and(|r| {
+                r.paused.is_none()
+                    && matches!(r.phase, Phase::CheckSent { run_id, .. } if run_id == a.run_id)
+            });
+            let Some(mut run) = rt.run.take().filter(|_| waited) else {
+                crate::log_line!("flow: {project}: a check's answer no run waits on, dropped");
+                continue;
+            };
+            match a.result {
+                Ok(r) => {
+                    let Some(statement) =
+                        <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
+                            .ok()
+                    else {
+                        continue;
+                    };
+                    let Some(flow) = cache.get(kept.sha256, &statement.flow) else {
+                        continue;
+                    };
+                    let b = statement.budget.unwrap_or_default();
+                    let Some(budget) =
+                        Budget::resolve(b.tasks, b.steps_per_task, b.checks_per_hour)
+                    else {
+                        continue;
+                    };
+                    let runner = Runner {
+                        flow: &flow,
+                        budget,
+                        expires_at_ms: kept.expires_at_ms,
+                        sends_reported_back: false,
+                    };
+                    let tail = (!r.output_tail.is_empty()).then_some(r.output_tail);
+                    if !runner.check_result(&mut run, a.run_id, r.outcome, tail, &mut rt.used) {
+                        continue;
+                    }
+                    crate::log_line!(
+                        "flow: {project} {}: check answered ({})",
+                        statement.name,
+                        if r.outcome { "true" } else { "false" }
+                    );
+                }
+                Err(error) => {
+                    crate::log_line!(
+                        "flow: {project}: check not run ({:?}): the run waits for the owner",
+                        error.code
+                    );
+                    run.paused = Some(Pause::Refused);
+                }
+            }
+            rt.run = Some(run);
+            if board.write_flow(&self.mesh, project, rt, None).is_ok() {
+                written += 1;
+            }
+        }
+        written
     }
 
     /// A review task the board would not make for a give: a board that cannot be written waits for the next pass; any other refusal

@@ -87,7 +87,7 @@ fn flow_enable(
     mesh.enable_flow(project, enable.expected_team_version, kept.clone())?;
     // ADR-0169 decision 7: the flow in its place gives no more; what it gave and is not typed yet is taken back.
     if let Some(old) = replaced {
-        withdraw_flow_gives(ctx, project, &old);
+        take_back_flow_work(ctx, project, &old);
     }
     Ok(flow_info(project, &kept, FlowState::Enabled))
 }
@@ -98,6 +98,15 @@ fn withdraw_flow_gives(ctx: &ControlContext, project: &str, sha256: &[u8]) -> us
     super::withdraw_leader_gives(ctx, |t| {
         t.project == project && t.flow.is_some_and(|f| f.as_slice() == sha256)
     })
+}
+
+/// ADR-0169 decision 7 (t-6003 S3b-3c): Stop, or another flow in its place: no new step starts, its checks running here are ended (their
+/// answers dropped), and its gives not yet typed are taken back.
+fn take_back_flow_work(ctx: &ControlContext, project: &str, sha256: &[u8]) {
+    if let Some(checks) = ctx.mesh.as_ref().and_then(|m| m.flow_checks()) {
+        checks.end(project, sha256, None);
+    }
+    withdraw_flow_gives(ctx, project, sha256);
 }
 
 /// ADR-0169 decision 3 (t-6003 S3b-3b): a flow's give on this node's own board, as a leader's give is made
@@ -214,7 +223,7 @@ fn flow_stop(
     }
     let stopped = mesh.stop_flow(&stop.project_id, &stop.flow_sha256)?;
     // ADR-0169 decision 7: no new step starts, and its gives not yet typed are taken back; one typed stays with its agent.
-    withdraw_flow_gives(ctx, &stopped.project_id, &stop.flow_sha256);
+    take_back_flow_work(ctx, &stopped.project_id, &stop.flow_sha256);
     Ok(stopped)
 }
 
@@ -1246,5 +1255,237 @@ next = "take"
         );
         // Paused: no second review task is made.
         assert_eq!(n.mesh.drive_flows(now + 2000, &mut cache), 0);
+    }
+
+    /// t-6003 S3b-3c: take → give the developer → wait for the report → check → (true) tell the leader, (false) back to the give with
+    /// the flow's note and the check's tail. `line` is the check's shell line.
+    fn checked(line: &str) -> Vec<u8> {
+        let argv = if cfg!(windows) {
+            format!("[\"cmd\", \"/C\", {line:?}]")
+        } else {
+            format!("[\"sh\", \"-c\", {line:?}]")
+        };
+        format!(
+            r#"format = 1
+name = "checked"
+slots = ["developer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "give"
+
+[[steps]]
+id = "give"
+kind = "give"
+slot = "developer"
+next = "wait"
+
+[[steps]]
+id = "wait"
+kind = "wait"
+for = "reported"
+next = "tests"
+
+[[steps]]
+id = "tests"
+kind = "check"
+argv = {argv}
+timeout_s = 60
+next = "passed"
+
+[[steps]]
+id = "passed"
+kind = "branch"
+if_true = "tell"
+if_false = {{ to = "give", note = "The tests failed.", tail = true }}
+
+[[steps]]
+id = "tell"
+kind = "message"
+to = "leader"
+text = "Passed."
+next = "take"
+"#
+        )
+        .into_bytes()
+    }
+
+    /// `giving`'s node with the flow `checked(line)` enabled instead, and this machine's checks run in a folder of the node's (the
+    /// holder's checkout), under `flow = give_and_check` while `checks` holds (`give` otherwise).
+    fn checking(
+        tag: &str,
+        line: &str,
+    ) -> (
+        Node,
+        Arc<ClaimFirst>,
+        Arc<crate::flow_checks::FlowChecks>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let n = led(tag);
+        guarded(&n);
+        n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
+            .unwrap();
+        let enable = signed(
+            &n.owner,
+            "dev-1",
+            checked(line),
+            vec![role("developer", v1::TeamRole::Developer)],
+            2,
+            |s| s.name = "checked".into(),
+        );
+        info(&n, enable).unwrap();
+        let gives = Arc::new(ClaimFirst::default());
+        n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
+        let checkout = n.dir.join("checkout");
+        std::fs::create_dir_all(&checkout).unwrap();
+        let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (policy, mesh, grants) = (
+            Arc::clone(&on),
+            Arc::downgrade(&n.mesh),
+            n.ctx.local_review_grants.clone().unwrap(),
+        );
+        let checks = Arc::new(crate::flow_checks::FlowChecks::new(
+            crate::flow_checks::Sources {
+                policy: Box::new(move || {
+                    if policy.load(std::sync::atomic::Ordering::SeqCst) {
+                        "give_and_check"
+                    } else {
+                        "give"
+                    }
+                }),
+                in_force: n.mesh.flows_in_force(),
+                vouched: Box::new(move |s, now| grants.flow_statement_vouched(s, now)),
+                holder: Box::new(move |agent, project, task| {
+                    let held = mesh
+                        .upgrade()
+                        .and_then(|m| m.flow_task_holder(project, task))
+                        .ok_or("checkout")?;
+                    if held.as_str() != agent {
+                        return Err("checkout");
+                    }
+                    Ok(crate::flow_checks::Holder {
+                        checkout: checkout.clone(),
+                        sandbox: None,
+                        git_file: None,
+                    })
+                }),
+                spend: Box::new(|_, _| Ok(())),
+                redact: Box::new(|t| t.to_string()),
+                path: std::env::var_os("PATH"),
+                home: std::env::var_os("HOME"),
+            },
+            crate::grants::now_ms,
+        ));
+        n.mesh.set_flow_checks(Arc::clone(&checks));
+        (n, gives, checks, on)
+    }
+
+    /// Drives `n`'s flows until its stored flow meets `until` (a check answers on its own thread), at most 20 s.
+    fn drive_until(
+        n: &Node,
+        cache: &mut crate::mesh_server::flow_driver::FlowCache,
+        until: impl Fn(&serde_json::Value) -> bool,
+    ) -> serde_json::Value {
+        for _ in 0..400 {
+            n.mesh.drive_flows(crate::grants::now_ms(), cache);
+            let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+            if until(&stored["flows"][0]) {
+                return stored["flows"][0].clone();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the flow never got there");
+    }
+
+    fn report(n: &Node, task: &str) {
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_complete(&AgentId::new("b"), task, "done")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+    }
+
+    /// ADR-0169 decision 4 (t-6003 S3b-3c): once the developer reported the task, the check runs in its checkout. Passing, the run
+    /// goes on (the leader told); failing, its tail is kept with the run, and the back edge to a reported task waits for the owner (Q7(b)
+    /// is off). Each check is written as sent before it runs.
+    #[test]
+    fn a_flows_check_runs_where_the_reported_work_is_and_its_outcome_picks_the_way() {
+        let pass = if cfg!(windows) {
+            "if exist pass (exit 0) else (echo boom & exit 1)"
+        } else {
+            "if [ -f pass ]; then exit 0; fi; echo boom; exit 1"
+        };
+        let (n, gives, _checks, _) = checking("flow-check", pass);
+        std::fs::write(n.dir.join("checkout").join("pass"), "").unwrap();
+        let first = agent_task(&n, "first");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &first);
+        drive_until(&n, &mut cache, |f| f["task"].is_null());
+        assert_eq!(
+            flow_notices(&n, "a"),
+            vec!["[flow checked] Passed.".to_string()]
+        );
+        // The next task fails its check: the tail is kept, and the run waits for the owner at the give.
+        std::fs::remove_file(n.dir.join("checkout").join("pass")).unwrap();
+        let second = agent_task(&n, "second");
+        drive_until(&n, &mut cache, |f| {
+            f["task"] == second.as_str() && f["given_agent"] == "b"
+        });
+        report(&n, &second);
+        let flow = drive_until(&n, &mut cache, |f| f["run"]["paused"] == "refused");
+        assert!(
+            flow["run"]["tail"].as_str().unwrap().contains("boom"),
+            "{flow}"
+        );
+        assert_eq!(flow["run"]["loop_count"], 1);
+        assert_eq!(gives.prompts.lock().unwrap().len(), 2);
+    }
+
+    /// t-6003 Q5: a check this machine will not run (its policy is `give` only) pauses the run (refused); the run never waits forever.
+    #[test]
+    fn a_check_the_machine_refuses_pauses_the_run() {
+        let (n, _, checks, on) = checking("flow-check-off", "exit 0");
+        on.store(false, std::sync::atomic::Ordering::SeqCst);
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        let flow = drive_until(&n, &mut cache, |f| f["run"]["paused"] == "refused");
+        assert_eq!(flow["run"]["phase"]["kind"], "check_sent", "{flow}");
+        assert_eq!(checks.running(), 0);
+    }
+
+    /// ADR-0169 decision 7: Stop ends the flow's check running here; its answer is dropped.
+    #[test]
+    fn a_stop_ends_the_flows_running_check() {
+        let long = if cfg!(windows) {
+            "ping -n 30 127.0.0.1 >nul"
+        } else {
+            "sleep 30"
+        };
+        let (n, _, checks, _) = checking("flow-check-stop", long);
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        drive_until(&n, &mut cache, |f| {
+            f["run"]["phase"]["kind"] == "check_sent"
+        });
+        assert_eq!(checks.running(), 1);
+        let sha = n.mesh.flow_info(P).unwrap().flow_sha256;
+        info(&n, stop(&sha)).unwrap();
+        for _ in 0..200 {
+            if checks.running() == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(checks.running(), 0, "ended");
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        assert_eq!(stored["flows"][0]["state"], "stopped");
     }
 }
