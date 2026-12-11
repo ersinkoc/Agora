@@ -541,6 +541,48 @@ pub fn confirm_by_rule_seen(
     (outcome, last)
 }
 
+/// t-6321: the box holds exactly `text`, the node's own notice an earlier try typed, but the kind's `[[typed]]` rules do not see it
+/// there (a frame or a status line they do not know): its Enter, only when [`LOOKS`] fresh looks in a row show an idle screen whose
+/// box, as the kind's `input_box` reads it, is exactly `text` and nothing else ([`crate::notice_box::is_own_notice`]). Nothing is
+/// typed. Without it one unconfirmed try left the notice in the box for good: every later try found the box not empty.
+pub fn confirm_own_box(
+    supervisor: &Mutex<Supervisor>,
+    agent: &AgentId,
+    text: &str,
+) -> Result<(), StartupRefusal> {
+    let sup = || {
+        supervisor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    for look in 0..LOOKS {
+        if look > 0 {
+            std::thread::sleep(LOOK_EVERY);
+        }
+        let s = sup();
+        let idle = s
+            .screen_check(agent, text)
+            .is_some_and(|c| c.state == Some(AgentState::Idle));
+        let own =
+            s.input_box_is(agent, |t| crate::notice_box::is_own_notice(t, text)) == Some(true);
+        if !(idle && own) {
+            return Err(StartupRefusal::NotReady);
+        }
+    }
+    let control = sup()
+        .terminal(agent)
+        .and_then(|t| t.input_handle().ok())
+        .ok_or(StartupRefusal::Gone)?;
+    control
+        .then(1, |c| {
+            let _ = c.write_input(b"\r");
+        })
+        .map_err(|e| match e {
+            crate::terminal::LineError::Full => StartupRefusal::NotReady,
+            crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
+        })
+}
+
 #[derive(Default)]
 struct State {
     requests: HashMap<String, Request>,

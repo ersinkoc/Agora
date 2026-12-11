@@ -146,7 +146,7 @@ with any text of a message or of the screen. The outcome is `typed`, `confirmed`
 | `reason=` | Why nothing was entered |
 |---|---|
 | `not_ready state=<s> ready=<yes\|no>` | The screen was not idle with the kind's empty box; nothing typed. `state` and `ready` are what the rule's last look saw (`state=none`: no rule matched). A box holding other text shows `state=idle ready=no`, also one stuck with a notice of the older wording that carried a count (it needs a person's Enter). |
-| `typed state=<s> shows=<yes\|no>` | Typed, but the box never showed exactly the notice under the `[[typed]]` rules: no Enter, the text stays in the box, so the next tries are `not_ready`. |
+| `typed state=<s> shows=<yes\|no>` | Typed, but the box never showed exactly the notice under the `[[typed]]` rules: no Enter. The next try gives a box that holds exactly the node's own notice its Enter (`confirmed`), by the `[[typed]]` rules or else by the box as `input_box` reads it (t-6321: before, a screen the `[[typed]]` rules did not know left the notice in the box for good, every later try `not_ready`); any other text stays for the person. |
 | `narrow` | The box reads one line and the notice does not fit (above); nothing typed. |
 | `busy` | A person's prompt or the startup prompt was being typed into the agent; no look taken. |
 | `gone` | The agent or its terminal ended. |

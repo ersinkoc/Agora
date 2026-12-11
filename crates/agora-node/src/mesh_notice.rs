@@ -926,6 +926,25 @@ fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt, notices: &Notices) -> Ou
                     crate::spawn::confirm_by_rule_seen(sup, &attempt.agent, &attempt.text);
                 (confirmed.map(|()| Outcome::Confirmed), seen)
             }
+            // t-6321: the box holds exactly the notice but the `[[typed]]` rules do not see it (a screen they do not know): its Enter
+            // all the same, by the box as `input_box` reads it, so one unconfirmed try never leaves the agent unreachable.
+            // Never within the quiet time after input reached the terminal (a person's key, checked again here for every try, not
+            // only a standby wake's), so a box someone is working in gets no Enter.
+            (Err(StartupRefusal::NotReady), Some(c))
+                if c.state == Some(AgentState::Idle)
+                    && lock()
+                        .terminal_last_input(&attempt.agent)
+                        .is_none_or(|at| at.elapsed() >= notices.quiet())
+                    && lock().input_box_is(&attempt.agent, |t| {
+                        crate::notice_box::is_own_notice(t, &attempt.text)
+                    }) == Some(true) =>
+            {
+                (
+                    crate::spawn::confirm_own_box(sup, &attempt.agent, &attempt.text)
+                        .map(|()| Outcome::Confirmed),
+                    Some(c),
+                )
+            }
             (Err(refusal), seen) => (Err(refusal), seen),
         }
     };

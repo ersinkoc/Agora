@@ -445,12 +445,12 @@ fn a_dialog_on_screen_gets_nothing_typed() {
     assert!(!env.screen(&id).contains("[Agora]"), "{}", env.screen(&id));
 }
 
-/// The box does not show exactly the notice once typed (keys someone else typed stand for it here): no Enter is sent, and the text
-/// stays in the box for the person. t-2311: the audit says so (`reason=typed`), and every later try finds the box not empty
-/// (`reason=not_ready`, the `[[ready]]` rules not matching an idle screen). That is what a kind whose `[[typed]]` rules miss its real
-/// box shows: Codex 0.174 without the frame, whose notices were all `skipped`.
+/// The box does not show the notice as the kind's `[[typed]]` rules know it once typed (this kind's rule wants `first`): no Enter on
+/// that try, which the audit says (`reason=typed`, t-2311). t-6321: the box, as `input_box` reads it, holds exactly the node's own
+/// notice, so the next try gives it its Enter (`confirmed`) instead of finding the box not empty for good: one unconfirmed try once
+/// left a Codex agent on gmktec unreachable (every later try `not_ready`).
 #[test]
-fn a_box_that_does_not_show_exactly_the_notice_gets_no_enter() {
+fn a_notice_the_typed_rules_miss_still_gets_its_enter_on_the_next_try() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
@@ -462,17 +462,62 @@ fn a_box_that_does_not_show_exactly_the_notice_gets_no_enter() {
             "mesh_notice {id} count=1 skipped reason=typed state=idle shows=no"
         ))
     });
-    env.wait("the next try", || {
-        env.audit().contains(&format!(
-            "mesh_notice {id} count=1 skipped reason=not_ready state=idle ready=no"
-        ))
+    env.wait("the next try confirms it", || {
+        env.audit()
+            .contains(&format!("mesh_notice {id} count=1 confirmed"))
     });
+    let entered = format!("SUBMITTED:{}", notice());
+    env.wait("the notice entered", || env.screen(&id).contains(&entered));
     let s = env.screen(&id);
-    assert!(
-        s.contains(&format!(">{}", notice())),
-        "typed into the box: {s}"
+    assert_eq!(
+        s.matches("[Agora]").count(),
+        2,
+        "its echo and its line only, nothing typed again: {s}"
     );
-    assert!(!s.contains("SUBMITTED:[Agora]"), "no Enter: {s}");
+    // A try within the quiet time after the node's own typing waits (`not_ready`); the one after it confirms: never left for good.
+    let audit = env.audit();
+    let confirmed_at = audit.find("confirmed").expect("confirmed");
+    assert!(
+        !audit[confirmed_at..].contains("reason=not_ready"),
+        "nothing left after the Enter: {audit}"
+    );
+}
+
+/// t-6321: under the machine's line, a box holding exactly the node's own notice gets its Enter only after the terminal was quiet:
+/// a key a person typed there just now holds it back (ADR-0147 Amendment C's quiet time, here 2 s), then it is entered.
+#[test]
+fn the_nodes_own_notice_in_a_box_waits_for_the_terminal_to_be_quiet() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("own-quiet", "mesh.wake_terminal = any\n");
+    let id = env.launch_by_person("tell-foreign");
+    env.first_prompt(&id);
+    // The notice left in the box, as a person's keys put it there just now.
+    env.type_raw(&id, NOTICE);
+    let in_box = format!(">{}", notice());
+    env.wait("the notice in the box", || {
+        env.screen(&id).ends_with(&in_box)
+    });
+    env.send(&id, &["hello"]);
+    std::thread::sleep(Duration::from_millis(1200));
+    let entered = format!("SUBMITTED:{}", notice());
+    assert!(
+        !env.screen(&id).contains(&entered),
+        "no Enter within the quiet time: {}",
+        env.screen(&id)
+    );
+    env.wait("the notice confirmed once quiet", || {
+        env.audit()
+            .contains(&format!("mesh_notice {id} count=1 confirmed"))
+    });
+    env.wait("the notice entered", || env.screen(&id).contains(&entered));
+    assert_eq!(
+        env.screen(&id).matches("[Agora]").count(),
+        2,
+        "{}",
+        env.screen(&id)
+    );
 }
 
 /// t-2542: the box already holds exactly the notice (an earlier try typed it and got no Enter, the stuck Codex box): the next try

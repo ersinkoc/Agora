@@ -56,6 +56,14 @@ pub fn is_old_notice(text: &str) -> bool {
         .is_some_and(|ids| !ids.is_empty() && !ids.contains(')'))
 }
 
+/// t-6321: whether `text`, an input box as the kind's `input_box` rule reads it, is exactly `notice` (the node's own current notice),
+/// whitespace aside (a box wraps its text over lines as it likes). Nothing before or after it: a person's draft that quotes it is not.
+pub fn is_own_notice(text: &str, notice: &str) -> bool {
+    let squash = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let t = squash(text);
+    !t.is_empty() && t == squash(notice)
+}
+
 /// An agent id as the note may hold it: what an audit line takes, and not too long.
 fn id_ok(id: &str) -> bool {
     !id.is_empty()
@@ -157,6 +165,23 @@ pub fn read(data_dir: &Path) -> Vec<(String, u64)> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+
+    /// t-6321: the node's own notice, whitespace aside, is its own; anything before or after it, another notice or an empty box is not.
+    #[test]
+    fn the_nodes_own_notice_is_known_in_a_box_whatever_its_wrapping() {
+        let notice = "[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.";
+        assert!(super::is_own_notice(notice, notice));
+        assert!(super::is_own_notice(
+            "[Agora] New messages are waiting in your inbox. Read them with the agora-mesh\n  inbox tool.",
+            notice
+        ));
+        for other in ["", "  ", "ok [Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.",
+            "[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool. and more",
+            "[Agora] 1 new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool."]
+        {
+            assert!(!super::is_own_notice(other, notice), "{other}");
+        }
+    }
     use super::*;
 
     #[test]

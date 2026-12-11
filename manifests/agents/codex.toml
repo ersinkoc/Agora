@@ -340,7 +340,10 @@ priority = 100
 region = "bottom_non_empty_lines(12)"
 # Codex 0.174 hides shortcuts when the composer holds text. Continuations are indented inside the same frame. A status line and its
 # optional warning follow the frame when enabled. The unframed composer below still reads only one line.
-regex = '^─{20,}\n›[^\S\n]+\S[^\n]*(?:\n {2}\S[^\n]*)*\n─{20,}(?:\n {2}\S[^\n]* · [^\n]+(?:\n[^\S\n]*⚠ [0-9]+ warnings? · f2 to view)?)?\z'
+# t-6321 (gmktec's codex 0.175, live screens): the status line under the frame wraps onto a second indented row in a narrow pane
+# (`typed_wrapped@80x30`), and the warning row may carry more before it (`Goal stalled (/goal resume) · ⚠ 2 warnings`,
+# `typed_wrapped@128x24`). Neither matched, so a notice was typed and never entered.
+regex = '^─{20,}\n›[^\S\n]+\S[^\n]*(?:\n {2}\S[^\n]*)*\n─{20,}(?:\n {2}\S[^\n]* · [^\n]+(?:\n {2}\S[^\n]*)?(?:\n[^\S\n]*(?:[^\n]* · )?⚠ [0-9]+ warnings? · f2 to view)?)?\z'
 not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "Ask a follow-up question" }, { contains = "t trust all" }, { regex = '^›[^\S\n]+[0-9]+\. ' }]
 
 [[typed]]
