@@ -130,7 +130,8 @@ describe('Campus "Needs you" beside an open sidebar', () => {
     expect(host.querySelector('.office-needs-row')).toBeNull();
     const line = host.querySelector('[data-office-needs-sidebar] button') as HTMLButtonElement;
     // t-5495/t-5498 polish: it names who waits.
-    expect(line.textContent).toBe('2 agents wait: codex\u00a0·\u00a0mint, claude\u00a0·\u00a0plum');
+    expect(line.textContent).toBe('2 agents wait: codex · mint, claude · plum');
+    expect([...line.querySelectorAll('.office-needs-name')].map((name) => name.textContent)).toEqual(['codex · mint', 'claude · plum']);
     act(() => line.click());
     expect(opened).toEqual(['needs']);
     act(() => root.render(<Campus needsYou={rows} asks={asks} />));
@@ -154,7 +155,9 @@ describe('Campus "Needs you" beside an open sidebar', () => {
     const five = ['mint', 'plum', 'teal', 'amber', 'sky'].map((name, i) => row(`n1/a${i}`, `claude · ${name}`));
     act(() => root.render(<Campus needsYou={five} asks={asks} inSidebar={() => {}} />));
     expect((host.querySelector('[data-office-needs-sidebar] button') as HTMLButtonElement).textContent)
-      .toBe('5 agents wait: claude\u00a0·\u00a0mint, claude\u00a0·\u00a0plum, claude\u00a0·\u00a0teal and 2 more');
+      .toBe('5 agents wait: claude · mint, claude · plum, claude · teal and 2 more');
+    // The mark where the names go never reaches the page.
+    expect(host.textContent).not.toContain('\ue000');
   });
 
   it('closes a card that was open when the sidebar opens', () => {

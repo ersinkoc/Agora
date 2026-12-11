@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
@@ -8,8 +8,8 @@ import type { UiState } from '../model';
 import type { OfficeActivity, OfficeSelection } from './model';
 import { ChangeList } from './ChangeList';
 import type { OfficeChange } from './changes';
-import { putBackProject, runningInProject } from '../net/projectList';
-import { useProjectRemoval } from '../components/SidebarProjects';
+import { putBackProject, runningInProject, useProjectList } from '../net/projectList';
+import { ProjectMenu, useProjectRemoval } from '../components/SidebarProjects';
 import type { AgentTileModel } from '../model';
 import type { campusOverview, campusProjects } from './overview';
 
@@ -24,11 +24,18 @@ function SidebarNeeds({ needsYou, asks }: { needsYou: Overview['needsYou']; asks
     const words = first.location.agent ? asks?.(first.location.agent)?.words : undefined;
     return <span>{visible(first.name)}{words && <small className="office-needs-ask">{words}</small>}</span>;
   }
-  // Each name holds together (no break at its " · "): the line breaks only between names.
-  const names = needsYou.slice(0, SIDEBAR_NAMES).map(({ name }) => visible(name).replace(/ /g, '\u00a0')).join(', ');
+  // Each name holds together (no break at its " · " or a kind's "-"): the line breaks only between names. The words are formatted around
+  // a mark where the names go, and the names drawn there, each its own unbroken span.
   const more = needsYou.length - SIDEBAR_NAMES;
-  return <span>{more > 0 ? t('office-needs-wait-more', { count: needsYou.length, names, left: more }) : t('office-needs-wait', { count: needsYou.length, names })}</span>;
+  const words = more > 0 ? t('office-needs-wait-more', { count: needsYou.length, names: NAMES_MARK, left: more })
+    : t('office-needs-wait', { count: needsYou.length, names: NAMES_MARK });
+  const [before, after = ''] = words.split(NAMES_MARK);
+  return <span>{before}{needsYou.slice(0, SIDEBAR_NAMES).map(({ name, location }, i) =>
+    <Fragment key={location.agent ?? i}>{i > 0 && ', '}<span className="office-needs-name">{visible(name)}</span></Fragment>)}{after}</span>;
 }
+
+/** Where the names go in the formatted words (a private-use character no name or translation holds). */
+const NAMES_MARK = '\ue000';
 
 const SIDEBAR_NAMES = 3;
 
@@ -86,6 +93,7 @@ export function CampusOverview({ overview, projects, removedProjects = [], fleet
   const top = useRef<HTMLDivElement>(null);
   const [removedOpen, setRemovedOpen] = useState(false);
   const removal = useProjectRemoval(runningInProject(fleet), 'm-0 mb-1.5');
+  const projectList = useProjectList();
   // t-4478: while the sidebar holds the requests no card opens here, so one open closes.
   const openCard = !inSidebar && !!answering && needsYou.some((entry) => entry.location.agent === answering) && !!ask?.(answering);
   // t-3145: while this list is on screen, the window's "N things need you" banner is a copy of it for what it draws (each row's agent and
@@ -215,8 +223,9 @@ export function CampusOverview({ overview, projects, removedProjects = [], fleet
                 <Icon name="folder" /><span>{visible(name)}<small>{t('office-campus-task-count', { count })}
                   {review > 0 && <> · {t('office-task-review')} {review}</>}</small></span><Icon name="chevron" />
               </button>
-              <button type="button" className="ide-chip text-muted hover:text-ink" onClick={() => removal.ask({ key: id, name })}
-                aria-label={t('project-remove')}>{t('project-remove')}</button>
+              {/* Remove from list is in the row's ⋯, as a project row's everywhere: a standing button took the row's width (t-6019). */}
+              <ProjectMenu row={{ key: id, name, pinned: !!projectList.get(id)?.pinned }} onRemove={() => removal.ask({ key: id, name })}
+                className="ide-iconbtn size-6 flex-none" />
             </div>
             {floors.length > 0 && <div className="office-project-floors">
               {floors.slice(0, 2).map((floor) => (

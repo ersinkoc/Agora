@@ -1,7 +1,9 @@
 // The 3D Office with agents in every state (the legibility pass of 2026-12-02): a campus of four machines (one offline) whose labels
 // and floor light strips say what their agents do, the legend, one building of two floors (Studio, whose second project's agent needs
 // you) and its rail, a floor whose agents need you, work and rest (laptop's one floor, opened straight from the campus), and one
-// agent up close, in both themes. Machines and agents are throw-away; every tool kind runs the fake adapter.
+// agent up close, in both themes. Machines and agents are throw-away; every tool kind runs the fake adapter. Also, at 1280, the campus
+// beside the right sidebar open on Needs you: the campus column's Needs you is then one line naming who waits (t-4478, t-5495/t-5498
+// polish), written as `office-needs-sidebar-1280-<scheme>.png` (docs/ux/main-window.md).
 //   PW_DIR=<dir with node_modules/playwright-core> AGORA_PERF_BIN=<agora> [AGORA_PERF_WEB=<web dist>] node scripts/screenshots-office-states.mjs [outdir] [prefix]
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -130,6 +132,27 @@ try {
     const addressLater = page.getByRole('button', { name: 'Not now', exact: true });
     if (await addressLater.isVisible()) await addressLater.click();
     await page.screenshot({ path: join(out, `${prefix}-campus-${scheme}.png`) });
+    // The campus beside the right sidebar on Needs you, at 1280: the column's Needs you is one line naming who waits, which opens it.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const sidebar = page.locator('[data-sidebar-switch]');
+    if ((await sidebar.getAttribute('aria-pressed')) !== 'true') await sidebar.click();
+    const needsTab = page.locator('#rail-needs');
+    if ((await needsTab.getAttribute('aria-selected')) !== 'true') await needsTab.click();
+    // Beside the sidebar the stage is narrow, and the Office folds its panel there: show it (the person's own choice, kept until hidden).
+    const panelShow = page.locator('.office-panel-show');
+    await page.waitForTimeout(800);
+    if (await panelShow.isVisible()) await panelShow.click();
+    const needsLine = page.locator('[data-office-needs-sidebar] button');
+    await needsLine.waitFor();
+    console.log('needs line:', await needsLine.textContent());
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: join(out, `office-needs-sidebar-1280-${scheme}.png`) });
+    await sidebar.click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // The panel back to following the width (the Office keeps the choice), for the shots after this one and the next pass's reload.
+    await page.evaluate(() => localStorage.removeItem('agora.office.panel'));
+    await page.waitForTimeout(1500);
     await page.locator('.office-legend summary').click();
     await page.waitForTimeout(300);
     await page.screenshot({ path: join(out, `${prefix}-legend-${scheme}.png`), clip: { x: 0, y: 36, width: 560, height: 470 } });
