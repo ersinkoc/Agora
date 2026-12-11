@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import Long from 'long';
 import { agora } from '../gen/agora.js';
-import { applyEvent, boardKey, boards, fromSnapshot } from './view';
+import { applyEvent, boardKey, boards, fromSnapshot, projectBoard } from './view';
 import { teamBoard, teamKey } from './team';
 import { teamRequest } from './teamActions';
 
@@ -164,5 +164,46 @@ describe('the team of a project on its machine\'s board for the team alone (Revi
     applyEvent(view, 10, event('alpha', { revision: revision.add(2), upsert: { taskId: 't-1', title: 'work', claimedByAgentId: 'alpha/a' } }));
     card = boards(view).find(board => board.writer?.id === 'alpha')?.tasks[0];
     expect(card?.flowRun).toBeUndefined();
+  });
+});
+
+describe('a machine board that holds the project\'s team alone stands in for the project (t-6238)', () => {
+  const q = 'github.com/owner/plain#root';
+  const checkout = (nodeId: string) => ({ checkoutId: `c-${nodeId}`, nodeId, projectId: q, path: `/home/${nodeId}/plain` });
+  const local = (nodeId: string, teamOnly?: boolean) => ({ nodeId, projectId: q, revision, state: writable, ...(teamOnly ? { teamOnly } : {}) });
+  const of = (view: ReturnType<typeof fromSnapshot>) => boards(view).filter((b) => b.projectId === q);
+
+  it('is the project\'s one board when the hub\'s copy holds nothing: Review off, the copy\'s held files with it', () => {
+    const view = fromSnapshot({ pos: 3, checkouts: [checkout('alpha')], localReviewBoards: [local('alpha', true)],
+      worktrees: [{ worktreeId: 'w', checkoutId: 'c-alpha', path: '/x', branch: 'b' }],
+      agents: [{ agentId: 'alpha/a1', nodeId: 'alpha', worktreeId: 'w', kind: 'claude', running: true }],
+      leases: [{ agentId: 'alpha/a1', path: 'src/x.rs', expiresAtMs: 9000 }],
+      tasks: [{ projectId: q, localBoardNodeId: 'alpha', ...task('team work') }] });
+    const models = of(view);
+    expect(models.map((b) => [b.writer?.id, b.teamOnly, b.reviewEnabled])).toEqual([['alpha', true, false]]);
+    expect(models[0]?.leases.map((l) => l.path)).toEqual(['src/x.rs']);
+    expect(projectBoard(models, q)?.tasks.map((t) => t.title)).toEqual(['team work']);
+    // A card's change leaves the flag; the machine's next state statement without it (Review turned on) makes it a Review board.
+    applyEvent(view, 4, event('alpha', { projectId: q, revision, upsert: { taskId: 't-2', title: 'more' } }));
+    expect(of(view).map((b) => b.teamOnly)).toEqual([true]);
+    applyEvent(view, 5, event('alpha', { projectId: q, revision: Long.fromString('9007199254740994', true), state: writable }));
+    expect(of(view).map((b) => [b.writer?.id, b.reviewEnabled])).toEqual([[undefined, undefined], ['alpha', true]]);
+    expect(projectBoard(of(view), q)?.writer).toBeUndefined();
+  });
+
+  it('leaves the hub\'s copy in front when it holds cards, and stands nothing in for two machines\' boards', () => {
+    const cards = fromSnapshot({ pos: 3, checkouts: [checkout('alpha')], localReviewBoards: [local('alpha', true)],
+      tasks: [{ projectId: q, ...task('on the hub') }] });
+    expect(of(cards).map((b) => b.writer?.id)).toEqual([undefined, 'alpha']);
+    expect(projectBoard(of(cards), q)?.writer).toBeUndefined();
+    const two = fromSnapshot({ pos: 3, checkouts: [checkout('alpha'), checkout('beta')], localReviewBoards: [local('alpha', true), local('beta', true)] });
+    expect(of(two).map((b) => b.writer?.id)).toEqual([undefined, 'alpha', 'beta']);
+    expect(projectBoard(of(two), q)?.writer).toBeUndefined();
+  });
+
+  it('keeps today\'s two boards for an older machine\'s board, which says nothing of its team', () => {
+    const view = fromSnapshot({ pos: 3, checkouts: [checkout('alpha')], localReviewBoards: [local('alpha')] });
+    expect(of(view).map((b) => [b.writer?.id, b.reviewEnabled, b.teamOnly])).toEqual([[undefined, undefined, undefined], ['alpha', true, undefined]]);
+    expect(projectBoard(of(view), q)?.writer).toBeUndefined();
   });
 });

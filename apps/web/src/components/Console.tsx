@@ -14,6 +14,7 @@ import { agentDoing } from '../office/model';
 import { type AgentTileModel, machineKey, needsAttention, sortFleet, type ResumeAction } from '../model';
 import type { UsageSummary } from '../net/usage';
 import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost, ProjectLocation } from '../net/view';
+import { projectBoard } from '../net/view';
 import type { TerminalSource } from '../terminal/source';
 import { TypingGrantsStatus } from '../terminal/TypingGrantChip';
 import { DiffDialog } from './DiffDialog';
@@ -488,7 +489,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // the board task it holds, else what it is doing now (ADR-0161).
   const doingOf = useMemo(() => {
     const asking = new Map(approvals.map((approval) => [approval.agentId, approval]));
-    const tasksOf = new Map(boards.filter((board) => !board.writer).map((board) => [board.projectId, board.tasks]));
+    const tasksOf = new Map(boards.filter((board) => projectBoard(boards, board.projectId) === board).map((board) => [board.projectId, board.tasks]));
     return (a: AgentTileModel): string | undefined => {
       const ask = a.state === 'needs-you' ? asking.get(a.id) : undefined;
       if (ask) return t(`office-asks-${askKind(ask)}`);

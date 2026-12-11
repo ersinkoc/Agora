@@ -1,7 +1,7 @@
 // What the file browser shows next to a file's text, derived from data it already has: the change marks in the gutter (from the
 // workspace diff), which files and folders hold changes, matches of a search, and the folders of a path. Pure: data in, data out.
 import type { DiffFile, DiffStatus } from './diff';
-import type { BoardModel } from './view';
+import { projectBoard, type BoardModel } from './view';
 
 /** A line's mark in the gutter: added, changed, or "lines were removed just above this line". */
 export type ChangeMark = 'add' | 'mod' | 'del';
@@ -142,7 +142,7 @@ export interface HeldFile { path: string; holder: string; untilMs: number }
  *  folder, the tree's to the agent's: the same for an agent in the project's folder or in a worktree of it. */
 export function heldFiles(boards: readonly BoardModel[], agent: { id: string; projectId?: string }): HeldFile[] {
   if (!agent.projectId) return [];
-  const board = boards.find((b) => b.projectId === agent.projectId && !b.writer);
+  const board = projectBoard(boards, agent.projectId);
   return (board?.leases ?? []).filter((l) => l.holderId !== agent.id).map((l) => ({ path: l.path, holder: l.holder, untilMs: l.expiresAtMs }));
 }
 

@@ -12,7 +12,7 @@ import { StateBadge } from './StateBadge';
 import { Icon } from './Icon';
 import { TeamMap } from './TeamMap';
 import type { BoardModel, MachineModel, MessageModel, ProjectLocation } from '../net/view';
-import { boardKey, visible } from '../net/view';
+import { boardKey, projectBoard, visible } from '../net/view';
 import { contextMenu } from '../layout/ContextMenu';
 import { useProjectColourOf } from '../net/projectColour';
 import { isQuietProject, pinProject, putBackProject, runningInProject, useProjectList } from '../net/projectList';
@@ -94,7 +94,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
     items={[{ value: 'fleet', label: t('map-tab-fleet') }, { value: 'team', label: t('map-tab-team') }]}
     onChange={(next) => { setTab(next); remember(TAB_KEY, next); }} />;
   const [teamBoardOpen, setTeamBoard] = useState<{ board: BoardModel; trigger: HTMLElement }>();
-  const board = opened?.project ? visibleBoards.find((board) => board.projectId === opened.project && !board.writer)
+  const board = opened?.project ? projectBoard(visibleBoards, opened.project)
     ?? visibleBoards.find((board) => board.projectId === opened.project) : undefined;
   const visibleFleet = useMemo(() => grouping === 'projects'
     ? fleet.map((a) => (a.projectId && list.get(a.projectId)?.removed ? { ...a, projectId: undefined, project: undefined } : a))

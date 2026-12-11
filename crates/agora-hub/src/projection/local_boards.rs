@@ -20,6 +20,9 @@ pub(crate) struct LocalBoardView {
     pub revision: u64,
     pub(crate) adopted_at: u64,
     pub state: LocalTaskBoardState,
+    /// t-6238: the last state statement's `team_only`: the board holds the project's team alone, with Review off (ADR-0155). A
+    /// task-only change leaves it; an older node's board never sets it (a Review board, as before).
+    pub team_only: bool,
     pub tasks: BTreeMap<String, LocalTaskBoardRow>,
     touched: BTreeSet<String>,
 }
@@ -172,6 +175,7 @@ pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChange
                 revision: 0,
                 adopted_at: 0,
                 state: Writable,
+                team_only: false,
                 tasks: BTreeMap::new(),
                 touched: BTreeSet::new(),
             })
@@ -210,7 +214,10 @@ pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChange
     let state = change.state();
     match state {
         Unspecified => {}
-        Writable | Frozen => board.state = state,
+        Writable | Frozen => {
+            board.state = state;
+            board.team_only = change.team_only;
+        }
         Promoted => {
             let before = view.tasks.len();
             view.tasks.retain(|_, task| {
@@ -223,6 +230,7 @@ pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChange
             board.tasks.clear();
             board.touched.clear();
             board.state = Promoted;
+            board.team_only = false;
             // ADR-0155 (t-2931 slice 3d-2): the machine's team of the project went with its board; the hub's board writes it now.
             let team = (writer.to_owned(), project.to_string());
             if view.teams.contains_key(&team) {
@@ -259,6 +267,39 @@ mod tests {
             })),
             ..Default::default()
         }
+    }
+
+    /// t-6238: a board keeps the last state statement's `team_only`; a card's change leaves it, a later statement without it clears
+    /// it (Review turned on), and a rebuild from the same events holds the same.
+    #[test]
+    fn a_board_keeps_whether_it_holds_its_team_alone_from_its_state_statements() {
+        let state = |revision, team_only| LocalTaskBoardChanged {
+            project_id: "p".into(),
+            revision,
+            state: LocalTaskBoardState::Writable as i32,
+            team_only,
+            ..Default::default()
+        };
+        let changes = [state(1, true), task(2, "first"), state(3, false)];
+        let mut view = View::default();
+        view.checkouts
+            .insert("a".into(), ("a".into(), "p".into(), "/proj".into()));
+        let key = ("a".to_string(), "p".to_string());
+        send(&mut view, "a", changes[0].clone());
+        assert!(view.local_boards[&key].team_only);
+        // A card's change carries no flag and leaves the board's.
+        send(&mut view, "a", changes[1].clone());
+        assert!(view.local_boards[&key].team_only);
+        send(&mut view, "a", changes[2].clone());
+        assert!(!view.local_boards[&key].team_only);
+        let mut rebuilt = View::default();
+        rebuilt
+            .checkouts
+            .insert("a".into(), ("a".into(), "p".into(), "/proj".into()));
+        for change in changes {
+            send(&mut rebuilt, "a", change);
+        }
+        assert_eq!(rebuilt.local_boards[&key], view.local_boards[&key]);
     }
 
     #[test]

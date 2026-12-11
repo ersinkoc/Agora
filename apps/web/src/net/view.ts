@@ -350,6 +350,8 @@ export interface LocalBoardV {
   projectId: string;
   revision: bigint;
   state: agora.v1.LocalTaskBoardState;
+  /** t-6238: the board holds the project's team alone (Review off, ADR-0155), as its last state statement said. Never set by an older node. */
+  teamOnly?: boolean;
   tasks: Map<string, agora.v1.LocalTaskBoardRow.$Properties>;
 }
 
@@ -377,7 +379,12 @@ function recordLocalBoard(
   if (before && revision === before.revision && state !== states.LOCAL_TASK_BOARD_STATE_UNSPECIFIED && state !== before.state) return;
   const board = before ?? { writer, projectId, revision, state: states.LOCAL_TASK_BOARD_STATE_WRITABLE, tasks: new Map() };
   board.revision = revision;
-  if (state !== states.LOCAL_TASK_BOARD_STATE_UNSPECIFIED) board.state = state;
+  if (state !== states.LOCAL_TASK_BOARD_STATE_UNSPECIFIED) {
+    board.state = state;
+    // t-6238: a state statement says whether the board holds the team alone; a card's change leaves it.
+    if (change.teamOnly) board.teamOnly = true;
+    else delete board.teamOnly;
+  }
   // ADR-0155 (t-2931 slice 3d-3): the machine's team leaves with its handed-over board, and the hub's board writes the team from then on.
   if (state === states.LOCAL_TASK_BOARD_STATE_PROMOTED) {
     board.tasks.clear();
@@ -1834,7 +1841,9 @@ export interface BoardFolderModel { nodeId: string; machine: string; path: strin
  * the project's team is on its machine's board for the team alone (Review off: the window has no board of that machine to show it on);
  * `null` when the window shows that machine's own board, which then has the Team tab. Absent: the team of the board's own writer.
  */
-export interface BoardModel { teamWriter?: string | null; shared?: boolean; machineIds?: readonly string[]; projectId: string; project: string; writer?: { id: string; name: string }; frozen?: boolean; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
+export interface BoardModel { teamWriter?: string | null; shared?: boolean;
+  /** t-6238: a machine's own board that holds the project's team alone (Review off); see `projectBoard`. */
+  teamOnly?: boolean; machineIds?: readonly string[]; projectId: string; project: string; writer?: { id: string; name: string }; frozen?: boolean; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
 
 export function boardKey(board: BoardModel): string {
   return boardWriterKey(board.projectId, board.writer?.id);
@@ -2038,10 +2047,22 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
     }
     localModels.push({
       machineIds, projectId: local.projectId, project: context?.project || local.projectId,
-      writer: machine, reviewEnabled: true, frozen: local.state === states.LOCAL_TASK_BOARD_STATE_FROZEN,
+      writer: machine, reviewEnabled: !local.teamOnly, ...(local.teamOnly ? { teamOnly: true } : {}),
+      frozen: local.state === states.LOCAL_TASK_BOARD_STATE_FROZEN,
       folders: [...(context?.folders.values() ?? [])].filter(folder => folder.nodeId === local.writer),
       tasks, leases: [],
     });
+  }
+  // t-6238 (t-2981's leftover): a machine's board that holds the project's team alone (Review off) is the project's one board. The
+  // hub's copy beside it is left out when it holds nothing of its own (no card, not shared), and its held files go with the board. Two
+  // machines' boards of one project, or a copy with cards, are both shown: the window does not guess.
+  const locals = new Map<string, number>();
+  for (const m of localModels) locals.set(m.projectId, (locals.get(m.projectId) ?? 0) + 1);
+  for (const m of localModels) {
+    const copy = by.get(m.projectId);
+    if (!m.teamOnly || locals.get(m.projectId) !== 1 || !copy || copy.tasks.length > 0 || copy.shared) continue;
+    m.leases = copy.leases;
+    by.delete(m.projectId);
   }
   const shownLocal = new Set(localModels.map((m) => m.projectId));
   for (const b of by.values()) {
@@ -2050,6 +2071,17 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
   }
   return [...by.values(), ...localModels].sort((a, b) => a.project.localeCompare(b.project)
     || a.projectId.localeCompare(b.projectId) || (a.writer?.id ?? '').localeCompare(b.writer?.id ?? ''));
+}
+
+/**
+ * t-6238: the board that is the project's own: the hub's copy, else the one machine board that holds the project's team alone (Review
+ * off), which `boards` lets stand in for an empty copy. A Review board of a machine is never the project's board (as before).
+ */
+export function projectBoard<B extends Pick<BoardModel, 'projectId' | 'writer' | 'teamOnly'>>(list: readonly B[], projectId: string): B | undefined {
+  const copy = list.find((b) => b.projectId === projectId && !b.writer);
+  if (copy) return copy;
+  const alone = list.filter((b) => b.projectId === projectId && b.teamOnly);
+  return alone.length === 1 ? alone[0] : undefined;
 }
 
 /**

@@ -6,6 +6,7 @@ import { teamBoard, teamKey } from '../net/team';
 import { teamGraph, type TeamColumn, type TeamNode } from '../net/teamGraph';
 import { teamEdges, type Box, type Edge } from '../net/teamEdges';
 import type { BoardModel, MachineModel } from '../net/view';
+import { projectBoard } from '../net/view';
 import { Icon } from './Icon';
 import { AgentAvatar, StatusPill, Pill, Toggle } from './kit';
 import { TeamContext } from './ProjectTeam';
@@ -52,7 +53,7 @@ export function TeamMap({ fleet, machines, boards, onOpen, onBoard, badge, conte
   const [machine, setMachine] = useState<string>();
   const [runningOnly, setRunningOnly] = useState(() => stored(RUNNING_KEY) === '1');
   const runningId = useId();
-  const board = projectId ? boards.find((b) => b.projectId === projectId && !b.writer) ?? boards.find((b) => b.projectId === projectId) : undefined;
+  const board = projectId ? projectBoard(boards, projectId) ?? boards.find((b) => b.projectId === projectId) : undefined;
   const where = board ? teamBoard(board) : undefined;
   const team = where ? source?.teams?.get(teamKey(where.projectId, where.writer?.id)) : undefined;
   const graph = useMemo(() => projectId ? teamGraph({

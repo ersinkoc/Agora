@@ -26,7 +26,7 @@ import { LoadingList, LoadingPane, waitingForFleet } from './LoadingShape';
 import type { Crumb, Place, PlaceProps } from './place';
 import { visible } from '../net/hidden';
 import { BoardAddTask, BoardProjectPage, BoardProjectRows, BoardShowRows, Two, openBoardPage, useBoardPage } from './boardProject';
-import { boardKey } from '../net/view';
+import { boardKey, projectBoard } from '../net/view';
 import { isQuietProject, putBackProject, runningInProject, useProjectList } from '../net/projectList';
 import { useProjectColourOf } from '../net/projectColour';
 import { pinnedFirst, projectRowActions, useProjectMenu, useProjectRemoval } from '../components/SidebarProjects';
@@ -280,7 +280,9 @@ function BoardSecond({ state, nav }: PlaceProps) {
 function useListedBoards(state: Pick<PanelState, 'fleet' | 'boards' | 'machines'>) {
   const list = useProjectList();
   return useMemo(() => {
-    const own = namedBoards(state).filter((b) => !b.writer);
+    // t-6238: each project's own board: the hub's copy, or the machine board that stands in for it (`projectBoard`).
+    const named = namedBoards(state);
+    const own = named.filter((b) => projectBoard(named, b.projectId) === b);
     const onlineNodes = new Set(state.machines.filter((m) => m.online).map((m) => m.id));
     const active = own.filter((b) => !list.get(b.projectId)?.removed);
     const listed = pinnedFirst(active.filter((b) => !isQuietProject(b.projectId, state.fleet, state.boards, onlineNodes)), list, (b) => b.projectId, (b) => b.project);

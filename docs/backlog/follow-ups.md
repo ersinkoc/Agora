@@ -116,11 +116,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `Event` arm, e.g. `TeamGiveRefused { project_id, task_id, node_id, agent_id, code }` after `AgentStartRefused` (events.proto field
   65), written by the hub when a carried give's answer is an error and sent only to the project owner's windows, so the window offers
   the typing grant for that machine and agent. It needs an ADR-0155 amendment and the maintainer's OK.
-- **Two boards for a team-only machine board** (t-2981 leftover, agent-193): a one-machine project with Review off, whose team was put
-  on its machine's board, shows two boards in the window: the hub's copy ("One machine", now without a Team tab) and the machine's
-  board (with the team). The window cannot tell a team-only machine board from a Review board (`LocalTaskBoardChanged` and
-  `LocalReviewBoardSnapshot` carry no Review flag), so it cannot fold them into one. Needs a field (schema, the maintainer's OK) or a
-  hub-side rule.
 - **Measure antigravity-acp's MCP chain once a signed-in agy is available** (ADR-0158 step 2, t-2797). Adapter and ACP agents are
   rooted at their adapter process, so an agent's MCP server must start below it. wrongstack-acp (Linux, macOS: t-5277) and
   opencode-acp (macOS) were measured; `agy acp` answers `session/new` with "Authentication required" without a login, so its chain is

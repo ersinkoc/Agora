@@ -1325,7 +1325,8 @@ fn fit_local_boards(
             continue;
         }
         let metadata = v1::LocalReviewBoardSnapshot {
-            team_only: false,
+            // t-6238: whether the board holds the project's team alone (Review off), as its last state statement said.
+            team_only: board.team_only,
             node_id: writer.clone(),
             project_id: project.clone(),
             revision: board.revision,
@@ -1336,7 +1337,8 @@ fn fit_local_boards(
                 pos,
                 writer,
                 Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
-                    team_only: false,
+                    // t-6238: a state statement carries the flag; a card's change does not.
+                    team_only: state != 0 && board.team_only,
                     project_id: project.clone(),
                     revision: board.revision,
                     state,
@@ -2395,6 +2397,59 @@ mod local_board_snapshot_tests {
             [v1::Event { producer_id, body: Some(Body::TaskChanged(row)), .. }]
             if producer_id == crate::ca::RESERVED_HUB_ID && row.task_id == legacy.tasks[1].task_id
         ));
+    }
+
+    /// t-6238: a team-only machine board says so in the window's snapshot, in its metadata or, when that does not fit, in the overflow's
+    /// state statement (not in its cards' changes).
+    #[test]
+    fn a_team_only_board_says_so_in_the_snapshot_and_its_overflow() {
+        let mut view = View::default();
+        view.checkouts
+            .insert("a".into(), ("a".into(), "p".into(), "/project".into()));
+        for (seq, change) in [
+            v1::LocalTaskBoardChanged {
+                project_id: "p".into(),
+                revision: 1,
+                state: v1::LocalTaskBoardState::Writable as i32,
+                team_only: true,
+                ..Default::default()
+            },
+            v1::LocalTaskBoardChanged {
+                project_id: "p".into(),
+                revision: 2,
+                task: Some(Task::Upsert(v1::LocalTaskBoardRow {
+                    task_id: "t-1".into(),
+                    title: "first".into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            view.apply(&v1::Event {
+                producer_id: "a".into(),
+                seq: seq as u64 + 1,
+                body: Some(Body::LocalTaskBoardChanged(change)),
+                ..Default::default()
+            });
+        }
+        let snapshot = snapshot_of(&view, 9);
+        assert!(snapshot.local_review_boards[0].team_only);
+        let (mut snapshot, mut overflow) = (v1::Snapshot::default(), Vec::new());
+        fit_local_boards(&view, 9, &mut 0, &mut snapshot, &mut overflow);
+        let flags: Vec<_> = overflow
+            .iter()
+            .map(|event| match event.body.as_ref() {
+                Some(Body::LocalTaskBoardChanged(change)) => (change.state, change.team_only),
+                other => panic!("not a board change: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            flags,
+            [(v1::LocalTaskBoardState::Writable as i32, true), (0, false)]
+        );
     }
 
     /// ADR-0156 slice 3 (t-3205 S9): a node board's card in a window's snapshot keeps its holder's checkpoint and its last transfer,

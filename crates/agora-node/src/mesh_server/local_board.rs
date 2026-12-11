@@ -1019,9 +1019,13 @@ impl LocalBoards {
             return Vec::new();
         }
         let mut events = Vec::new();
+        let review_off = &self.review_off;
         let event = |project: &str, revision: u64, state: LocalTaskBoardState, task| {
             Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
-                team_only: false,
+                // t-6238: a state statement says whether the board holds the project's team alone (adopted for its team, Review off,
+                // ADR-0155), so the window shows it as the project's one board; a card's change carries no flag.
+                team_only: state != LocalTaskBoardState::Unspecified
+                    && review_off.contains(project),
                 project_id: project.to_owned(),
                 revision,
                 state: state as i32,
@@ -1567,6 +1571,53 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(!board.without_review("q") && review.review_enabled("q"));
+    }
+
+    /// t-6238: the board's state statements say which projects it holds for their teams alone (Review off); a card's change says
+    /// nothing; the owner turning Review on for one makes its next full statement say it is a Review board again.
+    #[test]
+    fn a_state_statement_says_whether_the_board_holds_its_team_alone() {
+        let dir = fresh_dir("team-only-flag");
+        let mut active = Mesh::new(Limits::default());
+        active.register(agent_in("a", "p"));
+        active.register(agent_in("b", "q"));
+        let mut board = LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut active, false)
+            .unwrap()
+            .unwrap();
+        active
+            .task_create(&AgentId::new("b"), "team work", "", &[])
+            .unwrap();
+        adopt(&mut board, "q", &mut active).unwrap();
+        let flags = |events: Vec<Body>| {
+            let mut flags: Vec<_> = events
+                .into_iter()
+                .filter_map(|body| match body {
+                    Body::LocalTaskBoardChanged(change) => {
+                        Some((change.project_id, change.task.is_some(), change.team_only))
+                    }
+                    _ => None,
+                })
+                .collect();
+            flags.sort();
+            flags.dedup();
+            flags
+        };
+        assert_eq!(
+            flags(board.take_public_events(true)),
+            [
+                ("p".to_string(), false, false),
+                ("q".to_string(), false, true),
+                ("q".to_string(), true, false),
+            ]
+        );
+        drop(board);
+        let mut review = Mesh::new(Limits::default());
+        let mut board = LocalBoards::open(&dir, "n", &["p".into(), "q".into()].into(), &mut review)
+            .unwrap()
+            .unwrap();
+        assert!(flags(board.take_public_events(true))
+            .iter()
+            .all(|(_, _, team_only)| !team_only));
     }
 
     /// ADR-0155: a board that holds only projects adopted for their teams offers no Review, when it is started and when it is opened

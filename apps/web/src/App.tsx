@@ -53,7 +53,7 @@ import { StartAgent, readyName, type KindChoice } from './components/StartAgent'
 import { ApprovalTrustProvider, type TrustHintProps } from './components/TrustHint';
 import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/presets';
 import { leftTyped, notSent, readyStarted, settleInstruction, takeDue, type FirstMessage } from './readyAgent/instruction';
-import { quotaObs, approvalList, boards, costByProject, projectChoices, projectChannels, projectLocations, recentMessages, HELD_MESSAGES, machines, machinesOnline, shown, tiles, type ApprovalModel, type View } from './net/view';
+import { quotaObs, approvalList, boards, costByProject, projectBoard, projectChoices, projectChannels, projectLocations, recentMessages, HELD_MESSAGES, machines, machinesOnline, shown, tiles, type ApprovalModel, type View } from './net/view';
 import { signUpdate, type UpdateActions } from './net/nodeUpdate';
 import { demoHubRelease, demoRelease, demoUpdate, demoUpdateActions, withDemoUpdates } from './demoUpdate';
 import { approvalFailureKey, indexedDbStore, isUntrustedRefusal, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type RemoteGrantChoice } from './net/approval';
@@ -1113,7 +1113,7 @@ export function App() {
   const readPickupFor = useMemo(() => (api && noticesOwner ? (projectId: string) => readPickup(api.command, projectId) : undefined), [api, noticesOwner, link === 'live']); // eslint-disable-line react-hooks/exhaustive-deps
   const boardPickup = useMemo<BoardPickupApi | undefined>(() => (api && readPickupFor ? {
     machines: (projectId) => {
-      const folders = boardList.find((b) => b.projectId === projectId && !b.writer)?.folders ?? [];
+      const folders = projectBoard(boardList, projectId)?.folders ?? [];
       return [...new Map(folders.map((f) => [f.nodeId, { id: f.nodeId, name: f.machine }])).values()];
     },
     kinds: (projectId) => [...new Set(agents.flatMap((a) => (a.projectId === projectId && a.kind ? [a.kind] : [])))],

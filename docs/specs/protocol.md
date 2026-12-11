@@ -3671,9 +3671,9 @@ the project is not touched.
 The machine's side (t-2931 slice 3d-3): a project with a team (a positive version, also with every role cleared) or a review link is
 prepared only for a hub whose `Welcome` agreed on `team.v1`; to another one the join waits. A project on the board for its team only
 (Review off) is never prepared. Its state statements say so (`LocalTaskBoardChanged.team_only`, 6, t-6238; the hub's copy carries the
-last one as `LocalReviewBoardSnapshot.team_only`, 5), so a window shows that board as the project's one board, not beside the hub's
-copy; an older node's board without the flag is a Review board, as before. Named in the schema step; set by nobody until the node
-step. The prepare freezes the team with the board (team commands answer `team.joining`) and carries it at
+last one as `LocalReviewBoardSnapshot.team_only`, 5, and states it again in a snapshot's overflow), so a window shows that board as
+the project's one board when the hub's copy holds nothing of its own (no card, not shared, the only such machine board), with Review
+off; an older node's board without the flag is a Review board, as before. The prepare freezes the team with the board (team commands answer `team.joining`) and carries it at
 its version, with each card's `reviews` by its id on that machine; a retried prepare gets the same snapshot. A refusal unfreezes
 both, and the same team is not offered again for an hour after the refusal (the hub's time, or this machine's first look at it if
 earlier) unless it changes (a refusal says no
