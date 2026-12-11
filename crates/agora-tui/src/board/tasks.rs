@@ -188,6 +188,8 @@ fn history_key(kind: TaskHistoryKind) -> &'static str {
         TaskHistoryKind::Reopened => key!("tui-task-history-reopened"),
         TaskHistoryKind::MarkedDone => key!("tui-task-history-marked-done"),
         TaskHistoryKind::SentToReview => key!("tui-task-history-sent-to-review"),
+        // ADR-0169 Amendment A (t-6269): a step the flow in force took on the task.
+        TaskHistoryKind::FlowStep => key!("tui-task-history-flow-step"),
     }
 }
 

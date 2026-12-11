@@ -179,6 +179,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             && !matches!(c, C::TaskDispatch(d) if d.leader_give.is_some())
             // t-3205 S11: nor a leader's hand-on, which only the hub fills on its own probe and dispatch (S11b).
             && !matches!(c, C::TaskDispatch(d) if d.leader_transfer.is_some())
+            // ADR-0169 Amendment A (t-6269): nor a flow's give, which only the hub fills as a shared project's flow runner (S3d).
+            && !matches!(c, C::TaskDispatch(d) if d.flow_give.is_some())
             && (!matches!(c, C::TaskDispatch(d) if d.replace_claim_revision != 0) || unscoped_owner)
             && (!matches!(c, C::TaskDispatch(_)) || unscoped_owner || (who.role == Role::Member && scope.is_some()))
             && (!matches!(c, C::TaskRead(_) | C::TaskReviewRead(_)) || unscoped_owner || scoped_reader)
@@ -1120,6 +1122,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ADR-0169 Amendment A (t-6269 schema step): a flow's give is the hub's own to fill, as a shared project's flow runner (S3d): a
+    /// client's dispatch carrying one is refused whatever its role, the unscoped owner's included, and the same dispatch without one goes
+    /// on as before.
+    #[test]
+    fn a_clients_flow_give_is_never_forwarded() {
+        let dispatch = |give: bool| CommandRequest {
+            target_node: "laptop".into(),
+            command: Some(C::TaskDispatch(v1::TaskDispatch {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                agent_id: "agent-2".into(),
+                flow_give: give.then(|| v1::FlowGive {
+                    flow_sha256: vec![3; 32],
+                    slot: "developer".into(),
+                    team_version: 4,
+                }),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        for role in [Role::Owner, Role::Member, Role::Viewer] {
+            assert!(
+                matches!(
+                    route(&who(role), None, &dispatch(true)),
+                    Route::Forbidden { .. }
+                ),
+                "{role:?}"
+            );
+        }
+        assert!(!matches!(
+            route(&who(Role::Owner), None, &dispatch(false)),
+            Route::Forbidden { .. }
+        ));
     }
 
     /// t-3205 S11 (schema step): a leader's hand-on is the hub's own to fill (S11b): a client's dispatch carrying one is refused
@@ -2466,6 +2503,7 @@ mod tests {
                 "n1",
                 C::TaskDispatch(v1::TaskDispatch {
                     leader_transfer: None,
+                    flow_give: None,
                     leader_give: None,
                     replace_claim_revision: 0,
                     local_board_node_id: String::new(),

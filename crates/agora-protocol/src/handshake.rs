@@ -162,6 +162,14 @@ pub const FLOW_GIVE_V1: &str = "flow.give.v1";
 /// ADR-0169 decision 4: the node runs an enabled flow's checks (`FlowCheckRun`, its policy `flow = give_and_check`), offered as that
 /// policy says when it dials (t-6003 S3b-3c).
 pub const FLOW_CHECK_V1: &str = "flow.check.v1";
+/// ADR-0169 Amendment A (t-6269): the node takes part in a shared project's flow, which the hub runs: it keeps the owner's flow
+/// statement the hub relays (`FlowEnable` and `FlowStop` for a shared project, vouched by its own trusted devices, never below the team
+/// version it keeps), checks a flow's give (`TaskDispatch.flow_give`) against it and its policy `flow`, and runs a shared project's
+/// `FlowCheckRun` only for the holder it recorded from the flow's give it delivered. Offered while that policy is `give` or
+/// `give_and_check`; the hub relays a shared project's flow, gives and checks only to a node that agreed on it, so a node of an older
+/// release (whose `flow.give.v1` would read an unknown `flow_give` as a plain dispatch) never gets one. Named in the schema step;
+/// offered by neither side until the build steps.
+pub const FLOW_SHARED_V1: &str = "flow.shared.v1";
 
 /// ADR-0089 decision 5: read the saved earlier structured session.
 pub const CHAT_EARLIER_HISTORY_V1: &str = "chat.history.earlier.v1";
@@ -288,6 +296,7 @@ pub const NAMED: &[&str] = &[
     FLOW_V1,
     FLOW_GIVE_V1,
     FLOW_CHECK_V1,
+    FLOW_SHARED_V1,
     CHAT_EARLIER_HISTORY_V1,
     TEAM_V1,
     QUOTA_SHARE_V1,

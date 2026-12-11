@@ -25,6 +25,7 @@ fn older_dispatches_and_board_calls_carry_no_reference_and_the_new_fields_round_
         .is_empty());
     let d = v1::TaskDispatch {
         leader_transfer: None,
+        flow_give: None,
         leader_give: None,
         replace_claim_revision: 0,
         local_board_node_id: String::new(),

@@ -169,6 +169,8 @@ const HISTORY_KINDS = [
   'staged', 'reopened',
   // ADR-0163 Amendment A: a person's own move to Done or Review.
   'marked-done', 'sent-to-review',
+  // ADR-0169 Amendment A (t-6269): a step the flow in force took on the task.
+  'flow-step',
 ] as const;
 /** The lines whose text may name a leader: a leader's hand-on (t-3205 S11b) and a leader's give (t-6239). */
 const LEADER_LINES: ReadonlySet<string> = new Set(['transferred', 'dispatched']);

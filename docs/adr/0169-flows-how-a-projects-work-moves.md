@@ -245,6 +245,10 @@ it, until the window has a place for it (the follow-up stays); when the project 
 - `TaskHistoryKind.TASK_HISTORY_KIND_FLOW_STEP = 20` (decision 5, approved).
 - The capability `flow.shared.v1` (decision 3) in `agora_protocol::handshake`.
 - Numbers checked against `main` at cdd53b406 and the proposals in flight (no other user of `TaskDispatch` 10 or history kind 20).
+- Built (t-6269 schema step, 2026-12-12): `FlowGive` sits in `flow.proto` beside the other flow messages, carried by
+  `TaskDispatch.flow_give` (10); `FLOW_STEP` (20); `flow.shared.v1`, named and offered by neither side; fixtures under
+  `schema/fixtures/flow/` and `v1/`. Inert until the build steps: the hub refuses a client's `flow_give` whatever its role, and a node
+  answers one `protocol.capability_missing` `flow.shared.v1`.
 
 ### Build order
 

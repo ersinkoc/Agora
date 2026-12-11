@@ -165,3 +165,15 @@ message TaskFlowRun {
   string last_note = 5; // The last edge's note, at most 1 KiB; the flow's text (and a check's tail when the edge asks), untrusted.
   TaskFlowRunState state = 6;
 }
+
+// ADR-0169 Amendment A decision 2 (t-6269, capability flow.shared.v1): the flow's give of a shared project's task (`TaskDispatch.flow_give`),
+// written by the hub, the board's writer. The receiving node checks it without trusting the carrier: the machine's policy `flow` is
+// `give` or `give_and_check` (`flow.policy_off`), the flow it keeps in force for the project has this hash (`flow.stale_version`) and has
+// not expired by its own clock, the agent is bound to `slot` in that statement and runs in the project, an agent that skips permissions
+// only with `include_skip_permissions`, and the routed-command gate (`approval.grant_required` where typing is gated). The node records
+// each flow give it delivered: that record is the holder a shared project's `FlowCheckRun` is checked against (decision 4).
+message FlowGive {
+  bytes flow_sha256 = 1; // Exactly 32 bytes: the flow in force.
+  string slot = 2; // The role slot of the give step, as the flow's TOML names it.
+  uint64 team_version = 3; // The team version the hub gave at; the node keeps it with its record.
+}

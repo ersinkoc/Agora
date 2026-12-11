@@ -1033,6 +1033,7 @@ tui-task-history-staged = Bekleyen ile Sıradaki arasında taşındı
 tui-task-history-reopened = Yeniden açıldı
 tui-task-history-marked-done = Bitti olarak işaretlendi
 tui-task-history-sent-to-review = İncelemeye gönderildi
+tui-task-history-flow-step = Akış adımı
 tui-task-history-assignee = Atanan { $name }
 tui-task-history-age = { $unit ->
         [s] { $n } sn

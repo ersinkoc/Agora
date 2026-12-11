@@ -400,6 +400,50 @@ mod idempotency_tests {
         );
     }
 
+    /// ADR-0169 Amendment A (t-6269 schema step): this node does not check a flow's give yet (S3d-3), so a dispatch carrying one is the
+    /// missing capability `flow.shared.v1`, answered before anything else is looked at: never carried out as a person's dispatch, with
+    /// or without a leader's give beside it.
+    #[test]
+    fn a_flows_give_is_a_missing_capability_until_this_node_checks_it() {
+        let dir = forget_dir("flow-give-off");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new("flow-give-off", bare_supervisor(), Vec::new(), ledger, dir);
+        let give = || {
+            Some(v1::FlowGive {
+                flow_sha256: vec![3; 32],
+                slot: "developer".into(),
+                team_version: 8,
+            })
+        };
+        for cmd in [
+            Cmd::TaskDispatch(v1::TaskDispatch {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                agent_id: "agent-1".into(),
+                by_user: "flow:lead-dev-review".into(),
+                flow_give: give(),
+                ..Default::default()
+            }),
+            Cmd::TaskDispatch(v1::TaskDispatch {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                agent_id: "agent-1".into(),
+                leader_give: Some(Box::new(v1::TeamLeaderGive::default())),
+                flow_give: give(),
+                ..Default::default()
+            }),
+        ] {
+            let e = execute(&n.ctx, &cmd).unwrap_err();
+            assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing, "{cmd:?}");
+            assert_eq!(
+                e.params.get("capability"),
+                Some(&agora_protocol::ParamValue::Str(
+                    agora_protocol::handshake::FLOW_SHARED_V1.into()
+                ))
+            );
+        }
+    }
+
     /// t-3205 S11 (schema step): this node does not check a leader's hand-on yet (S11a), so a dispatch or a probe carrying one is the
     /// missing capability `team.move_on_quota.target.v1`, answered before anything else is looked at: never carried out as the owner's.
     #[test]

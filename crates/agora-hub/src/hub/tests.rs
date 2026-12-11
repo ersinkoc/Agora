@@ -3912,6 +3912,7 @@ mod hub_tests {
                 command: Some(agora_protocol::v1::command_request::Command::TaskDispatch(
                     agora_protocol::v1::TaskDispatch {
                         leader_transfer: None,
+                        flow_give: None,
                         leader_give: None,
                         replace_claim_revision: 0,
                         local_board_node_id: String::new(),
@@ -5068,6 +5069,7 @@ mod hub_tests {
                 command: Some(v1::command_request::Command::TaskDispatch(
                     v1::TaskDispatch {
                         leader_transfer: None,
+                        flow_give: None,
                         leader_give: None,
                         replace_claim_revision: 0,
                         local_board_node_id: String::new(),

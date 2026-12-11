@@ -1,0 +1,16 @@
+{
+  "producerId": "hub",
+  "seq": "91",
+  "atMs": "1796900042000",
+  "taskHistoryRecorded": {
+    "projectId": "github.com/acme/shop",
+    "taskId": "t-12",
+    "entry": {
+      "kind": "TASK_HISTORY_KIND_FLOW_STEP",
+      "atMs": "1796900042000",
+      "actorUserId": "flow:lead-dev-review",
+      "assigneeAgentId": "laptop/agent-3",
+      "text": "tests · the check failed · went back 1"
+    }
+  }
+}

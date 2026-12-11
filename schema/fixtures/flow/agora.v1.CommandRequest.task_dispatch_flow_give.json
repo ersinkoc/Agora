@@ -1,0 +1,16 @@
+{
+  "requestId": "req-flow-give-1",
+  "targetNode": "laptop",
+  "taskDispatch": {
+    "projectId": "github.com/acme/shop",
+    "taskId": "t-12",
+    "agentId": "agent-3",
+    "byUser": "flow:lead-dev-review",
+    "dispatchRef": "c2hhcmVkLWZsb3ctZ2l2ZS1yZWYtMDAwMDAwMDA=",
+    "flowGive": {
+      "flowSha256": "RmUyFH12DJHkA21nkuG08oD3wcFMTs1f0L0IEQbVBhM=",
+      "slot": "developer",
+      "teamVersion": "8"
+    }
+  }
+}

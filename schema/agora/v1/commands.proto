@@ -995,6 +995,11 @@ message TaskDispatch {
   // only by the hub, beside `dispatch_ref` (the hub's transfer reference); absent otherwise. A dispatch that carries it with
   // `leader_give`, with a non-zero `replace_claim_revision`, without `dispatch_ref`, or with a `task_id` other than its own, is refused.
   TeamLeaderTransfer leader_transfer = 9;
+  // ADR-0169 Amendment A (t-6269, capability flow.shared.v1): a give from the flow in force on a shared project, set only by the hub,
+  // beside `by_user` `flow:<name>`; absent for every other dispatch. The receiving node checks it against the flow statement it keeps for
+  // the project (the owner's signed `FlowStatement` the hub relayed), never against the hub's text. A dispatch that carries it with
+  // `leader_give`, `leader_transfer` or a non-zero `replace_claim_revision` is refused.
+  FlowGive flow_give = 10;
 }
 
 // ADR-0095: what the node did with the prompt. `queued` and `queue_len` mean what they mean in `AgentPromptResult`.

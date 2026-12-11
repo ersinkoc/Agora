@@ -1,6 +1,7 @@
 //! ADR-0169's schema step (t-6001): golden fixtures for `FlowEnable` / `FlowStop` / `FlowCheckRun` (CommandRequest 214 / 215 / 216),
 //! the answers `FlowInfo` and `FlowCheckResult` (CommandOk 102 / 103), `FlowChanged` (Event 132) and `TaskSnapshot.flow_run` (18), and
-//! a node board's `LocalTaskBoardRow.flow_run` (12, t-6003 S3b-3c), in
+//! a node board's `LocalTaskBoardRow.flow_run` (12, t-6003 S3b-3c), a shared project's flow give `TaskDispatch.flow_give` (10) and its
+//! history kind `FLOW_STEP` (20, ADR-0169 Amendment A, t-6269), in
 //! `schema/fixtures/flow/` as `agora.v1.<Message>.<case>.json` plus `.bin`, and the statement's shape. A fixture is never edited, only
 //! added. To create the `.bin` of a new JSON fixture: `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test flow`.
 #![allow(clippy::expect_used)] // expect is allowed in tests
@@ -102,7 +103,9 @@ fn the_flow_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "agora.v1.CommandRequest.check_run.json",
             "agora.v1.CommandRequest.enable.json",
             "agora.v1.CommandRequest.stop.json",
+            "agora.v1.CommandRequest.task_dispatch_flow_give.json",
             "agora.v1.Event.flow_changed.json",
+            "agora.v1.Event.task_history_flow_step.json",
             "agora.v1.LocalTaskBoardRow.with_flow_run.json",
             "agora.v1.TaskSnapshot.with_flow_run.json",
         ]
@@ -249,6 +252,57 @@ fn the_commands_answers_and_events_read_as_the_flow_arms() {
             .flow_run
             .is_none()
     );
+}
+
+/// ADR-0169 Amendment A (t-6269 schema step): a shared project's flow give rides in `TaskDispatch.flow_give` (10) and a flow's step is a
+/// task history line of kind `FLOW_STEP` (20); an older dispatch carries no give, and an older history kind reads as before.
+#[test]
+fn a_shared_flows_give_and_its_history_step_read_as_their_fields() {
+    let req = v1::CommandRequest::decode(
+        fixture("agora.v1.CommandRequest.task_dispatch_flow_give.bin").as_slice(),
+    )
+    .expect("request");
+    let Some(command_request::Command::TaskDispatch(d)) = req.command else {
+        panic!("{req:?}");
+    };
+    let give = d.flow_give.expect("flow give");
+    assert_eq!(give.flow_sha256, statement().flow_sha256);
+    assert_eq!(
+        (give.slot.as_str(), give.team_version, d.by_user.as_str()),
+        ("developer", 8, "flow:lead-dev-review")
+    );
+    assert!(
+        d.leader_give.is_none() && d.leader_transfer.is_none() && d.replace_claim_revision == 0
+    );
+    let ev = v1::Event::decode(fixture("agora.v1.Event.task_history_flow_step.bin").as_slice())
+        .expect("event");
+    let Some(event::Body::TaskHistoryRecorded(h)) = ev.body else {
+        panic!("{ev:?}");
+    };
+    let entry = h.entry.expect("entry");
+    assert_eq!(entry.kind, v1::TaskHistoryKind::FlowStep as i32);
+    assert_eq!(v1::TaskHistoryKind::FlowStep as i32, 20);
+    assert_eq!(entry.actor_user_id, "flow:lead-dev-review");
+    let pool = DescriptorPool::decode(agora_protocol::FILE_DESCRIPTOR_SET).expect("descriptor set");
+    let field = pool
+        .get_message_by_name("agora.v1.TaskDispatch")
+        .and_then(|m| m.get_field_by_name("flow_give"))
+        .expect("flow_give");
+    assert_eq!(
+        (
+            field.number(),
+            field.kind().as_message().map(|m| m.full_name().to_string())
+        ),
+        (10, Some("agora.v1.FlowGive".to_string()))
+    );
+    let older = v1::TaskDispatch {
+        task_id: "t-1".into(),
+        ..Default::default()
+    };
+    assert!(v1::TaskDispatch::decode(older.encode_to_vec().as_slice())
+        .expect("older")
+        .flow_give
+        .is_none());
 }
 
 /// The shape the writer and a node hold a statement to before its signature, each rule on its own.

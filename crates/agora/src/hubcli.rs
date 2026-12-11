@@ -30,8 +30,9 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
-/// S3; it leaves with S6, the candidate) and
-/// ADR-0019 Amendment D's `hub.restart.plain.v1` (t-6172 schema step; it leaves with its hub step).
+/// S3; it leaves with S6, the candidate),
+/// ADR-0019 Amendment D's `hub.restart.plain.v1` (t-6172 schema step; it leaves with its hub step) and ADR-0169 Amendment A's
+/// `flow.shared.v1` (t-6269 schema step; a node offers it under its policy, and the hub agrees on it, with the S3d build steps).
 /// Earlier ones left: ADR-0019 Amendment D's `node.restart.v1` with its node step (t-6297, a node offers it under its supervisor and
 /// policy, with the hub's relay), ADR-0073 Amendment A's `node.rename.v1` with its hub step (t-6196), ADR-0172's `github.gh_read.v1` with its
 /// node step (t-6009, a node offers it under its policy; the hub's relay came with the schema step), ADR-0169's `flow.v1`,
@@ -55,6 +56,9 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
     // ADR-0019 Amendment D (t-6172 schema step): the hub offers `hub.restart.plain.v1` to its owner's window from its hub step.
     agora_protocol::handshake::HUB_RESTART_PLAIN_V1,
+    // ADR-0169 Amendment A (t-6269 schema step): a node offers `flow.shared.v1` under its policy `flow`, and the hub relays a shared
+    // project's flow, its gives and its checks only to a node that agreed on it, from the S3d build steps.
+    agora_protocol::handshake::FLOW_SHARED_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub

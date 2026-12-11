@@ -4626,6 +4626,7 @@ board-task-history-staged = Moved between Backlog and To do
 board-task-history-reopened = Reopened
 board-task-history-marked-done = Marked done
 board-task-history-sent-to-review = Sent to review
+board-task-history-flow-step = Flow step
 board-task-history-assignee = To { $agent }
 board-task-history-by-leader = By { $leader }, with your permission
 board-task-find = Find task

@@ -4479,6 +4479,7 @@ board-task-history-staged = Bekleyen ile Sıradaki arasında taşındı
 board-task-history-reopened = Yeniden açıldı
 board-task-history-marked-done = Bitti olarak işaretlendi
 board-task-history-sent-to-review = İncelemeye gönderildi
+board-task-history-flow-step = Akış adımı
 board-task-history-assignee = Atanan { $agent }
 board-task-history-by-leader = { $leader } tarafından, sizin izninizle
 board-task-find = Görev bul

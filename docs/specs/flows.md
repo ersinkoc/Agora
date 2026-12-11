@@ -188,7 +188,8 @@ A `message` reaches this machine's agents only: the project's leader, or the age
 (`[flow <name>] <text>`). A message to the person has no inbox on a machine's own board yet: the node's log keeps it. Each step is a
 line in the node's log (the task, the step and what was done); the board's audit is `FlowChanged`, and the card in hand (and its review
 task) shows its run as `LocalTaskBoardRow.flow_run` (S3b-3c): the flow, the step, its loops, the last note and whether it runs, waits or
-is paused. A task history of the flow's steps comes with S3d (t-6003 Q1).
+is paused. A task history of the flow's steps comes with S3d (t-6003 Q1; its kind `FLOW_STEP` is in the schema, ADR-0169 Amendment
+A).
 
 ## How a node runs a check
 

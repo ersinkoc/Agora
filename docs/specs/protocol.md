@@ -4099,6 +4099,20 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   change of the run sends the card again. `state` is `RUNNING` while a give or a check is out, `WAITING` at a step or a `wait`, and
   `PAUSED` for a run waiting for the owner or a flow stopped, spent or expired. `last_note` is the last edge's note, then, after a blank
   line, the check's output tail when that edge keeps it (redacted by the node), cut to 1 KiB. A row from an older node has none.
+- **A shared project's flow** (ADR-0169 Amendment A, t-6269 schema step; the hub runs it from the S3d build steps):
+  - **`flow.shared.v1`**: a node takes part in a shared project's flow, which the hub runs. It keeps the owner's statement the hub relays
+    (`FlowEnable` and `FlowStop` for that project, vouched by its own trusted devices, never below the team version it keeps), checks a
+    flow's give against it, and runs that project's `FlowCheckRun` only for the holder it recorded from the flow's give it delivered.
+    Offered under the policy `flow = give | give_and_check`; the hub sends a shared project's flow, gives and checks only to a node that
+    agreed on it. Named in the schema step and offered by neither side yet (both refuse what it covers, below).
+  - **`TaskDispatch.flow_give`** (10, `FlowGive`: `flow_sha256` 1, the flow in force; `slot` 2, the give step's role slot;
+    `team_version` 3): the flow's give, set only by the hub beside `by_user` `flow:<name>`. The node checks it against the statement it
+    keeps (its policy, the hash, the expiry by its own clock, the agent bound to the slot and running in the project, skip permissions,
+    the routed-command gate), never against the hub's text; one carried with `leader_give`, `leader_transfer` or a non-zero
+    `replace_claim_revision` is refused. Until the build steps the hub refuses a client's dispatch carrying one, whatever its role
+    (`auth.forbidden`), and a node answers one `protocol.capability_missing` `capability` `flow.shared.v1`.
+  - **`TaskHistoryKind.FLOW_STEP`** (20, t-6003 Q1): a step the flow in force took on the task, written by the board's writer: the
+    actor `flow:<name>`, for the person who enabled it; `text` the step, why (the check's outcome or the board fact) and the loop count.
 - **Error codes**: `flow.not_enabled`, `flow.budget_spent` (`limit`), `flow.policy_off` (`policy`), `flow.check_refused` (`reason`),
   `flow.check_timeout` (`limit_s`), `flow.stale_version`; `docs/specs/error-codes.md`.
 

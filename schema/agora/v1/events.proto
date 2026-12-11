@@ -1104,6 +1104,9 @@ enum TaskHistoryKind {
   TASK_HISTORY_KIND_REOPENED = 17; // ADR-0163: a person put a done task back to open, with no holder (`BoardTaskReopen`).
   TASK_HISTORY_KIND_MARKED_DONE = 18; // ADR-0163 Amendment A: a person moved the task to Done without a report (`BoardTaskFinish`).
   TASK_HISTORY_KIND_SENT_TO_REVIEW = 19; // ADR-0163 Amendment A: a person moved the task to Review without an agent's report.
+  // ADR-0169 decision 7 and Amendment A (t-6003 Q1, t-6269): a step the flow in force took on the task, written by the board's writer:
+  // the actor `flow:<name>`, for the person who enabled it; `text` the step, why (the check's outcome or the board fact) and the loop count.
+  TASK_HISTORY_KIND_FLOW_STEP = 20;
 }
 
 message TaskHistoryEntry {

@@ -110,6 +110,7 @@ pub(crate) fn hub_leader_transfer_dispatch(
             by_user: format!("leader:{leader}"),
             replace_claim_revision: t.replace_claim_revision,
             leader_transfer: None,
+            flow_give: None,
             ..d.clone()
         },
         Some(crate::task_dispatch::LeaderTag {

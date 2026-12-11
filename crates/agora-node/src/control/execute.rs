@@ -28,6 +28,11 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     .collect(),
             })),
         }),
+        // ADR-0169 Amendment A (t-6269 schema step): a flow's give is never carried out as a person's dispatch; this node does not check
+        // one yet (S3d-3), so it is refused, and the hub sends one only to a machine that agreed on `flow.shared.v1`, which none offers yet.
+        Cmd::TaskDispatch(d) if d.flow_give.is_some() => Err(capability_missing(
+            agora_protocol::handshake::FLOW_SHARED_V1,
+        )),
         // t-3205 S11a: a leader's hand-on on a shared project, as the hub carries it: this machine's policy, then its own checks of the
         // grant (`hub_transfer`). Never carried out as the owner's.
         Cmd::TaskDispatch(d) if d.leader_transfer.is_some() => ctx
