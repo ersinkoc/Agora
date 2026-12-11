@@ -64,8 +64,10 @@ steps follow, and neither touches the network:
   folder is synced. Nothing under `logs/` is opened, so a link planted there at any moment is never written through. The writes go
   one at a time, the `commit-<n>` names first and `branch` last, so a failure midway never leaves the branch without the refs
   before it; the fetch fails unless every write succeeded. A checkout whose refs are in reftable (`extensions.refStorage`) is
-  refused before the fetch. A lock left by a crashed writer blocks that ref, as it does for git: the write waits 2 s, then is
-  refused, and the person removes the lock. On Windows a rename over a ref another process holds open is retried for 2 s.
+  refused before the fetch. A lock left by a crashed writer blocks that ref, as it does for git: the write waits 2 s (never past
+  the fetch's deadline), then is refused, the transfer answers `task.checkpoint_ref_locked` with the lock's path, and the person
+  removes the lock; the node never removes a lock it did not make. On Windows a rename over a ref another process holds open is
+  retried for 2 s (never past the deadline).
 - No private ref is ever deleted by the node. A cleanup added later must not run `update-ref -d` alone: it unlinks the ref's log
   by path, so a folder link planted at the log's place would delete a file elsewhere. It removes the loose ref and the log name
   through held folders (a link anywhere on the way refuses the whole removal), and runs `update-ref -d` only for a `packed-refs`

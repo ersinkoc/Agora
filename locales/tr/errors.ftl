@@ -198,6 +198,7 @@ task-reviewer_is_author = Bu ajan { $reviews } görevi üzerinde çalıştı, bu
 task-blocked = { $task_id } görevi { $depends_on } görevini bekliyor.
 task-not_owner = { $task_id } görevi başka bir ajana ait.
 task-checkpoint_missing = { $task_id } görevinde onu yürüten ajanın bir ara kaydı yok, bu yüzden görev devredilmedi.
+task-checkpoint_ref_locked = { $task_id } görevi devredilmedi: durmuş bir git'in bıraktığı bir kilit dosyası, { $path }, diğer ajanın kopyasının onu almasını engelliyor. O makinede bu dosyayı kaldırın, sonra yeniden deneyin.
 task-checkpoint_unreachable = { $task_id } görevi devredilmedi: diğer ajanın proje kopyasında henüz { $missing } yok.
 task-leases_held = { $task_id } görevi devredilmedi: onu yürüten ajan hâlâ dosya tutuyor ({ $paths }).
 task-transfer_reused = { $task_id } görevi devredilmedi: bu istek daha önce başka bir devir için kullanıldı.

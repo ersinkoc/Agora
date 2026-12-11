@@ -94,6 +94,7 @@ export function handOnError(error: unknown): { key: string; args?: Record<string
   if (code === 'protocol.invalid_message' && (params?.field === 'target' || params?.field === 'target_run_id')) return { key: 'handon-target-gone' };
   if (code === 'task.checkpoint_missing') return { key: 'handon-no-checkpoint' };
   if (code === 'task.checkpoint_unreachable') return { key: 'handon-unreachable', args: { missing: params?.missing ?? '' } };
+  if (code === 'task.checkpoint_ref_locked') return { key: 'handon-ref-locked', args: { path: params?.path ?? '' } };
   if (code === 'task.leases_held') return { key: 'handon-leases-held', args: { paths: params?.paths ?? '' } };
   if (code === 'task.transfer_reused') return { key: 'handon-reused' };
   if (code === 'auth.forbidden') return { key: 'board-task-forbidden' };

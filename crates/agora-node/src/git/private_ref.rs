@@ -9,12 +9,15 @@
 //!   `logs/` is opened. The write is forced: the checkpoint's refspecs are `+`, and a loose ref wins over a `packed-refs` entry.
 //! - Only a checkout whose refs are files: a reftable one is refused ([`refs_are_files`], from the checked config).
 //! - A `<ref>.lock` left by a node (or a git) that crashed while writing blocks every later write of that ref, as it does for git:
-//!   the write waits [`LOCK_WAIT`], then is refused as [`PrivateRefRefusal::Locked`], and the person removes the lock file.
+//!   the write waits [`LOCK_WAIT`] (never past the caller's deadline), then is refused as [`GitError::PrivateRefLocked`] with the
+//!   lock's path, which the transfer names to the person (`task.checkpoint_ref_locked`); the person removes the lock file. The node
+//!   never removes a lock it did not make: it may be a git's that is still writing.
 //! - Windows: renaming over the ref fails instead of replacing it while another process (a git reading the ref) holds it open; the
-//!   rename is tried again for up to [`LOCK_WAIT`], then the write is refused and the lock removed.
+//!   rename is tried again for up to [`LOCK_WAIT`] (never past the deadline), then the write is refused and the lock removed.
 
 use std::ffi::OsStr;
 use std::io::Write;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use agora_platform::ConfinedDir;
@@ -91,8 +94,13 @@ fn walk(root: &ConfinedDir, dirs: &[&str]) -> std::io::Result<ConfinedDir> {
 
 /// Writes `oid` into the node's private ref `name` below `common`, the checkout's held common Git folder, as the module documentation
 /// describes. [`GitError::PrivateRef`] when a link stands on the way, the name is not the node's, the id is not a full one, or the
-/// lock stays taken.
-pub(crate) fn write_ref(common: &ConfinedDir, name: &str, oid: &str) -> Result<(), GitError> {
+/// lock stays taken ([`GitError::PrivateRefLocked`]). Neither wait goes past `deadline`.
+pub(crate) fn write_ref(
+    common: &ConfinedDir,
+    name: &str,
+    oid: &str,
+    deadline: Instant,
+) -> Result<(), GitError> {
     if !is_oid(oid) {
         return Err(refused(PrivateRefRefusal::Oid));
     }
@@ -100,17 +108,20 @@ pub(crate) fn write_ref(common: &ConfinedDir, name: &str, oid: &str) -> Result<(
     let dir = walk(common, &dirs).map_err(io)?;
     let lock_name = format!("{leaf}.lock");
     let lock = OsStr::new(&lock_name);
-    let began = Instant::now();
+    let until = (Instant::now() + LOCK_WAIT).min(deadline);
     let mut file = loop {
         match dir.create_new(lock, 0o644) {
             Ok(f) => break f,
-            Err(e)
-                if e.kind() == std::io::ErrorKind::AlreadyExists && began.elapsed() < LOCK_WAIT =>
-            {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && Instant::now() < until => {
                 std::thread::sleep(Duration::from_millis(20));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                return Err(refused(PrivateRefRefusal::Locked))
+                // Where the person finds it: the held folder's real place (the name below the common folder if that is unknown).
+                let at = dir
+                    .real_path()
+                    .map(|p| p.join(&lock_name))
+                    .unwrap_or_else(|_| PathBuf::from(format!("{name}.lock")));
+                return Err(GitError::PrivateRefLocked(at));
             }
             Err(e) => return Err(io(e)),
         }
@@ -119,7 +130,7 @@ pub(crate) fn write_ref(common: &ConfinedDir, name: &str, oid: &str) -> Result<(
         .write_all(format!("{oid}\n").as_bytes())
         .and_then(|()| file.sync_all())
         .map_err(|e| GitError::Io(e.to_string()))
-        .and_then(|()| rename_waiting(&dir, &file, lock, OsStr::new(leaf)))
+        .and_then(|()| rename_waiting(&dir, &file, lock, OsStr::new(leaf), deadline))
         .and_then(|()| dir.sync().map_err(io));
     if written.is_err() {
         // Only the lock this call made, and only while the name is still that file.
@@ -128,19 +139,21 @@ pub(crate) fn write_ref(common: &ConfinedDir, name: &str, oid: &str) -> Result<(
     written
 }
 
-/// `rename_over`, tried again for up to [`LOCK_WAIT`] on Windows, where a ref another process holds open cannot be replaced.
+/// `rename_over`, tried again for up to [`LOCK_WAIT`] (never past `deadline`) on Windows, where a ref another process holds open cannot
+/// be replaced.
 fn rename_waiting(
     dir: &ConfinedDir,
     file: &std::fs::File,
     from: &OsStr,
     to: &OsStr,
+    deadline: Instant,
 ) -> Result<(), GitError> {
-    let began = Instant::now();
+    let until = (Instant::now() + LOCK_WAIT).min(deadline);
     loop {
         match dir.rename_over(file, from, to) {
             Ok(()) => return Ok(()),
             Err(e) if agora_platform::not_confined(&e) => return Err(io(e)),
-            Err(_) if cfg!(windows) && began.elapsed() < LOCK_WAIT => {
+            Err(_) if cfg!(windows) && Instant::now() < until => {
                 std::thread::sleep(Duration::from_millis(20))
             }
             Err(e) => return Err(io(e)),
@@ -207,6 +220,11 @@ mod tests {
 
     const NAME: &str = "refs/agora/checkpoint/742d31/branch";
 
+    /// A deadline past every wait.
+    fn later() -> Instant {
+        Instant::now() + Duration::from_secs(60)
+    }
+
     fn refusal(e: &GitError) -> Option<PrivateRefRefusal> {
         match e {
             GitError::PrivateRef(r) => Some(*r),
@@ -218,13 +236,13 @@ mod tests {
     fn a_private_ref_is_written_with_no_reflog_and_git_reads_it() {
         let (dir, common, head) = repo("write");
         git(&dir, &["config", "core.logAllRefUpdates", "always"]);
-        write_ref(&held(&common), NAME, &head).unwrap();
+        write_ref(&held(&common), NAME, &head, later()).unwrap();
         assert_eq!(git(&dir, &["rev-parse", NAME]), head);
         assert!(!common.join("logs/refs/agora").exists(), "no reflog");
         assert!(!common.join(format!("{NAME}.lock")).exists());
         // Forced: a second write replaces the first.
         let other = git(&dir, &["commit-tree", "-m", "b", "HEAD^{tree}"]);
-        write_ref(&held(&common), NAME, &other).unwrap();
+        write_ref(&held(&common), NAME, &other, later()).unwrap();
         assert_eq!(git(&dir, &["rev-parse", NAME]), other);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -237,7 +255,7 @@ mod tests {
         std::fs::create_dir_all(common.join("refs/agora/checkpoint/742d31")).unwrap();
         std::fs::write(common.join(NAME), "ref: refs/heads/main\n").unwrap();
         let other = git(&dir, &["commit-tree", "-m", "b", "HEAD^{tree}"]);
-        write_ref(&held(&common), NAME, &other).unwrap();
+        write_ref(&held(&common), NAME, &other, later()).unwrap();
         assert_eq!(git(&dir, &["rev-parse", "refs/heads/main"]), head);
         assert_eq!(
             std::fs::read_to_string(common.join(NAME)).unwrap(),
@@ -249,22 +267,45 @@ mod tests {
     #[test]
     fn a_loose_write_wins_over_a_packed_entry() {
         let (dir, common, head) = repo("packed");
-        write_ref(&held(&common), NAME, &head).unwrap();
+        write_ref(&held(&common), NAME, &head, later()).unwrap();
         git(&dir, &["pack-refs", "--all"]);
         assert!(!common.join(NAME).exists(), "packed away");
         let other = git(&dir, &["commit-tree", "-m", "b", "HEAD^{tree}"]);
-        write_ref(&held(&common), NAME, &other).unwrap();
+        write_ref(&held(&common), NAME, &other, later()).unwrap();
         assert_eq!(git(&dir, &["rev-parse", NAME]), other);
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The refusal names the lock where the person finds it (t-5325 review), and the wait never goes past the caller's deadline.
     #[test]
     fn a_lock_someone_else_holds_is_waited_for_then_refused_and_left_alone() {
         let (dir, common, head) = repo("locked");
         std::fs::create_dir_all(common.join("refs/agora/checkpoint/742d31")).unwrap();
         std::fs::write(common.join(format!("{NAME}.lock")), "theirs").unwrap();
-        let e = write_ref(&held(&common), NAME, &head).unwrap_err();
-        assert_eq!(refusal(&e), Some(PrivateRefRefusal::Locked), "{e:?}");
+        let began = Instant::now();
+        let e = write_ref(&held(&common), NAME, &head, later()).unwrap_err();
+        assert!(began.elapsed() >= LOCK_WAIT, "waited for the lock");
+        let real = std::fs::canonicalize(&common)
+            .unwrap()
+            .join(format!("{NAME}.lock"));
+        assert!(
+            matches!(&e, GitError::PrivateRefLocked(at) if *at == real),
+            "{e:?}"
+        );
+        let began = Instant::now();
+        let e = write_ref(
+            &held(&common),
+            NAME,
+            &head,
+            began + Duration::from_millis(200),
+        )
+        .unwrap_err();
+        assert!(matches!(e, GitError::PrivateRefLocked(_)), "{e:?}");
+        assert!(
+            began.elapsed() < Duration::from_millis(1500),
+            "bounded by the deadline: {:?}",
+            began.elapsed()
+        );
         assert_eq!(
             std::fs::read_to_string(common.join(format!("{NAME}.lock"))).unwrap(),
             "theirs"
@@ -283,11 +324,11 @@ mod tests {
             "refs/agora/a b",
             "refs/agora/",
         ] {
-            let e = write_ref(&held(&common), bad, &head).unwrap_err();
+            let e = write_ref(&held(&common), bad, &head, later()).unwrap_err();
             assert_eq!(refusal(&e), Some(PrivateRefRefusal::Name), "{bad}");
         }
         for bad in ["abc".to_string(), head.to_uppercase()] {
-            let e = write_ref(&held(&common), NAME, &bad).unwrap_err();
+            let e = write_ref(&held(&common), NAME, &bad, later()).unwrap_err();
             assert_eq!(refusal(&e), Some(PrivateRefRefusal::Oid), "{bad}");
         }
         let _ = std::fs::remove_dir_all(dir);
@@ -316,7 +357,7 @@ mod tests {
         let ref_canary = dir.join("ref-canary");
         std::fs::write(&ref_canary, "keep\n").unwrap();
         std::fs::hard_link(&ref_canary, common.join(NAME)).unwrap();
-        write_ref(&held(&common), NAME, &head).unwrap();
+        write_ref(&held(&common), NAME, &head, later()).unwrap();
         assert_eq!(std::fs::read_to_string(&canary).unwrap(), "keep\n");
         assert_eq!(std::fs::read_to_string(&ref_canary).unwrap(), "keep\n");
         assert_eq!(git(&dir, &["rev-parse", NAME]), head);
@@ -332,7 +373,7 @@ mod tests {
         std::fs::create_dir_all(&elsewhere).unwrap();
         std::fs::create_dir_all(common.join("refs/agora")).unwrap();
         std::os::unix::fs::symlink(&elsewhere, common.join("refs/agora/checkpoint")).unwrap();
-        let e = write_ref(&held(&common), NAME, &head).unwrap_err();
+        let e = write_ref(&held(&common), NAME, &head, later()).unwrap_err();
         assert_eq!(refusal(&e), Some(PrivateRefRefusal::Link), "{e:?}");
         assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
         let _ = std::fs::remove_dir_all(dir);
@@ -355,7 +396,7 @@ mod tests {
             .status
             .success();
         assert!(ok, "mklink /J");
-        let e = write_ref(&held(&common), NAME, &head).unwrap_err();
+        let e = write_ref(&held(&common), NAME, &head, later()).unwrap_err();
         assert_eq!(refusal(&e), Some(PrivateRefRefusal::Link), "{e:?}");
         assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
         let _ = std::fs::remove_dir_all(dir);

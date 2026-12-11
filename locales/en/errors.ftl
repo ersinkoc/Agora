@@ -191,6 +191,7 @@ task-reviewer_is_author = That agent worked on task { $reviews }, so it cannot r
 task-blocked = Task { $task_id } waits for { $depends_on }.
 task-not_owner = Task { $task_id } belongs to another agent.
 task-checkpoint_missing = Task { $task_id } has no checkpoint from the agent working on it, so it was not handed on.
+task-checkpoint_ref_locked = Task { $task_id } was not handed on: a lock file left by a git that stopped, { $path }, blocks the other agent's copy from fetching it. Remove that file on its machine, then try again.
 task-checkpoint_unreachable = Task { $task_id } was not handed on: the other agent's copy of the project does not have { $missing } yet.
 task-leases_held = Task { $task_id } was not handed on: the agent working on it still holds files ({ $paths }).
 task-transfer_reused = Task { $task_id } was not handed on: that request was already used for a different hand-on.

@@ -172,6 +172,9 @@ pub enum ErrorCode {
     TaskCheckpointMissing,
     /// ADR-0156 slice 3: the target's checkout does not hold a commit or the branch the checkpoint names (`missing`).
     TaskCheckpointUnreachable,
+    /// t-5325: the target's fetch of the checkpoint was refused because a lock file left on the node's private ref (`path`, on the
+    /// target's machine) stayed taken; the person removes it.
+    TaskCheckpointRefLocked,
     /// ADR-0156 slice 3: the holder still holds leases in the project (`paths`), so the task is not handed on.
     TaskLeasesHeld,
     /// ADR-0156 slice 3: this transfer id was used for another transfer.
@@ -473,6 +476,7 @@ impl ErrorCode {
         ErrorCode::TaskNotOwner,
         ErrorCode::TaskCheckpointMissing,
         ErrorCode::TaskCheckpointUnreachable,
+        ErrorCode::TaskCheckpointRefLocked,
         ErrorCode::TaskLeasesHeld,
         ErrorCode::TaskTransferReused,
         ErrorCode::TeamJoining,
@@ -712,6 +716,7 @@ impl ErrorCode {
             ErrorCode::TaskNotOwner => "task.not_owner",
             ErrorCode::TaskCheckpointMissing => "task.checkpoint_missing",
             ErrorCode::TaskCheckpointUnreachable => "task.checkpoint_unreachable",
+            ErrorCode::TaskCheckpointRefLocked => "task.checkpoint_ref_locked",
             ErrorCode::TaskLeasesHeld => "task.leases_held",
             ErrorCode::TaskTransferReused => "task.transfer_reused",
             ErrorCode::TeamJoining => "team.joining",
@@ -963,6 +968,7 @@ impl ErrorCode {
             ErrorCode::TaskNotOwner => &["task_id"],
             ErrorCode::TaskCheckpointMissing | ErrorCode::TaskTransferReused => &["task_id"],
             ErrorCode::TaskCheckpointUnreachable => &["task_id", "missing"],
+            ErrorCode::TaskCheckpointRefLocked => &["task_id", "path"],
             ErrorCode::TaskLeasesHeld => &["task_id", "paths"],
             ErrorCode::TeamJoining => &["project_id"],
             ErrorCode::TeamNotLeader | ErrorCode::TeamGrantExpired => &["project_id"],

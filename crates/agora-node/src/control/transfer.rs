@@ -282,6 +282,29 @@ enum Moved {
     },
 }
 
+/// What the target's look at the checkpoint means for the move: `None` (it holds the checkpoint), the private ref its fetch wrote, or why
+/// the task is not handed on.
+fn reached(task_id: &str, look: Result<CheckpointReach, ()>) -> Result<Option<String>, Error> {
+    match look {
+        Ok(CheckpointReach::Reachable) => Ok(None),
+        // t-3933: the target's prompt names the private ref the look's fetch wrote.
+        Ok(CheckpointReach::Fetched(private)) => Ok(Some(private)),
+        Ok(CheckpointReach::Missing(missing)) => {
+            Err(Error::new(ErrorCode::TaskCheckpointUnreachable)
+                .with("task_id", task_id)
+                .with("missing", missing.as_str()))
+        }
+        // t-5325: the fetch was refused for a lock left on the node's private ref: the person removes that file.
+        Ok(CheckpointReach::Locked(at)) => Err(Error::new(ErrorCode::TaskCheckpointRefLocked)
+            .with("task_id", task_id)
+            .with("path", at.display().to_string().as_str())),
+        // The look itself failed (a git error, its deadline): nothing is known to be there.
+        Err(()) => Err(Error::new(ErrorCode::TaskCheckpointUnreachable)
+            .with("task_id", task_id)
+            .with("missing", "")),
+    }
+}
+
 /// The move itself, shared by the owner's and the leader's transfer. A transfer id this board answered with this same request replays
 /// its first result, even after the target's run ended (the receipt matched the whole request, vouched for when it ran); then `vouch`
 /// checks the target's own facts. The target's checkout must hold the checkpoint ([`crate::mesh_server::MeshServer::transfer_bound`]);
@@ -320,20 +343,7 @@ fn move_task(
     let mut done = None;
     let mut claim = |_: &str, _: &AgentId| -> Result<DispatchClaim, Error> {
         let moved = mesh.transfer_bound(&bound, |checkpoint| {
-            match reach(&checkout, checkpoint) {
-                Ok(CheckpointReach::Reachable) => Ok(None),
-                // t-3933: the target's prompt names the private ref the look's fetch wrote.
-                Ok(CheckpointReach::Fetched(private)) => Ok(Some(private)),
-                Ok(CheckpointReach::Missing(missing)) => {
-                    Err(Error::new(ErrorCode::TaskCheckpointUnreachable)
-                        .with("task_id", task_id.as_str())
-                        .with("missing", missing.as_str()))
-                }
-                // The look itself failed (a git error, its deadline): nothing is known to be there.
-                Err(()) => Err(Error::new(ErrorCode::TaskCheckpointUnreachable)
-                    .with("task_id", task_id.as_str())
-                    .with("missing", "")),
-            }
+            reached(&task_id, reach(&checkout, checkpoint))
         })?;
         // A transfer with this id went through meanwhile: nothing more moves, and the caller asks again (then it replays).
         if moved.replayed {
@@ -514,7 +524,9 @@ fn task_checkpoint_probe_with(
             (v1::TaskCheckpointReach::Reachable, String::new())
         }
         Ok(CheckpointReach::Missing(missing)) => (v1::TaskCheckpointReach::NotReachable, missing),
-        Err(()) => (v1::TaskCheckpointReach::NotReachable, String::new()),
+        Ok(CheckpointReach::Locked(_)) | Err(()) => {
+            (v1::TaskCheckpointReach::NotReachable, String::new())
+        }
     };
     Ok(v1::CommandOk {
         result: Some(Ok_::TaskCheckpointCheck(v1::TaskCheckpointCheck {
@@ -1018,6 +1030,34 @@ mod tests {
             "{notices:?}"
         );
         assert_eq!(code(take(&|_| {})), invalid("task_state"), "it is open now");
+    }
+
+    /// t-5325: a fetch refused for a lock left on the node's private ref is not "missing": the refusal names the lock file, and
+    /// a status look says only that the checkpoint is not reachable.
+    #[test]
+    fn a_lock_on_the_private_ref_is_named_to_the_person() {
+        use agora_protocol::ParamValue;
+        let at = std::path::PathBuf::from("/w/.git/refs/agora/checkpoint/742d31/branch.lock");
+        let e = reached("t-1", Ok(CheckpointReach::Locked(at.clone()))).unwrap_err();
+        assert_eq!(e.code, ErrorCode::TaskCheckpointRefLocked);
+        assert_eq!(
+            e.params.get("task_id"),
+            Some(&ParamValue::Str("t-1".into()))
+        );
+        assert_eq!(
+            e.params.get("path"),
+            Some(&ParamValue::Str(at.display().to_string()))
+        );
+        let e = reached("t-1", Ok(CheckpointReach::Missing("abc".into()))).unwrap_err();
+        assert_eq!(e.code, ErrorCode::TaskCheckpointUnreachable);
+        assert_eq!(
+            reached("t-1", Ok(CheckpointReach::Reachable)).unwrap(),
+            None
+        );
+        assert_eq!(
+            reached("t-1", Ok(CheckpointReach::Fetched("refs/agora/x".into()))).unwrap(),
+            Some("refs/agora/x".into())
+        );
     }
 
     /// t-3205 S5: a retried transfer replays its first result (with no checkpoint: it went with the claim) without looking again.

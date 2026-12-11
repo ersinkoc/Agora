@@ -206,9 +206,9 @@ impl Snapshot {
         // t-5325: the node writes the private refs itself, below the held shared Git folder, never through git's ref backend, which
         // appends to a reflog that already exists at the name (a link planted there after any check). One ref at a time: the
         // `commit-<n>` names first and `branch` last, so a failure midway never leaves the branch without the refs before it; the
-        // publish fails unless every write succeeded.
+        // publish fails unless every write succeeded. A lock someone else holds is waited for only until the fetch's own deadline.
         for (name, oid) in &tips {
-            crate::git::private_ref::write_ref(&self.common_dir, name, oid)?;
+            crate::git::private_ref::write_ref(&self.common_dir, name, oid, deadline)?;
         }
         Ok(())
     }

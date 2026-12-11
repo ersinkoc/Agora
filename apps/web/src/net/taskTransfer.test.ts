@@ -61,6 +61,8 @@ describe('handing a task on at its checkpoint', () => {
     expect(e('protocol.invalid_message', { field: 'claim_revision' }).key).toBe('board-task-claim-changed');
     expect(e('protocol.invalid_message', { field: 'target_run_id' }).key).toBe('handon-target-gone');
     expect(e('task.checkpoint_unreachable', { missing: 'abc' })).toEqual({ key: 'handon-unreachable', args: { missing: 'abc' } });
+    expect(e('task.checkpoint_ref_locked', { path: '/w/.git/refs/agora/checkpoint/74/branch.lock' }))
+      .toEqual({ key: 'handon-ref-locked', args: { path: '/w/.git/refs/agora/checkpoint/74/branch.lock' } });
     expect(e('task.leases_held', { paths: 'src/a.rs' })).toEqual({ key: 'handon-leases-held', args: { paths: 'src/a.rs' } });
     expect(e('task.checkpoint_missing').key).toBe('handon-no-checkpoint');
     expect(e('task.transfer_reused').key).toBe('handon-reused');

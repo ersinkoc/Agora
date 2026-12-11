@@ -141,6 +141,7 @@ would read cut short, is shown as its code. The code is the tooltip, and an unkn
 | `task.not_owner` | `task_id` | Only the claiming agent may do this to the task |
 | `task.checkpoint_missing` | `task_id` | ADR-0156 slice 3: a transfer needs the holder's checkpoint written at the current claim revision, and there is none |
 | `task.checkpoint_unreachable` | `task_id`, `missing` | ADR-0156 slice 3: the target's checkout does not hold `missing`, the first commit or branch the checkpoint names (a fetch only under the target node's `task.checkpoint_fetch`) |
+| `task.checkpoint_ref_locked` | `task_id`, `path` | t-5325: the target node's fetch of the checkpoint was refused because the lock file of its private ref (`path`, on the target's machine, `<ref>.lock` below the checkout's Git folder) stayed taken past the wait; a git that crashed while writing it left it, and the person removes it (the node never removes a lock it did not make) |
 | `task.leases_held` | `task_id`, `paths` | ADR-0156 slice 3: the holder agent still holds live leases in the project; `paths` lists them, comma-separated |
 | `task.transfer_reused` | `task_id` | ADR-0156 slice 3: the transfer id was used before with another request (task, claim revision, target or its run); nothing changed |
 | `team.joining` | `project_id` | ADR-0155: the project's board is being handed from its node to the hub, so its team cannot change until the hub writes it; try again once the hand-over ends |

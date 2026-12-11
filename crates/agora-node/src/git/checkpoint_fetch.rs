@@ -104,7 +104,7 @@ impl CheckpointFetch {
 
 /// What `checkout` holds of task `task`'s checkpoint (its `commits` and `branch`), as [`checkpoint_reach`] reads it; when something is
 /// missing and `fetch` is on (within its bound), after one fetch from the checkout's remote, looked at again. A fetch that fails or is
-/// refused leaves the first answer.
+/// refused leaves the first answer, except one refused for a lock on the node's private ref ([`CheckpointReach::Locked`]).
 pub(crate) fn checkpoint_look(
     checkout: &Path,
     project: &str,
@@ -124,6 +124,12 @@ pub(crate) fn checkpoint_look(
     }
     match fetch_checkpoint(checkout, task, commits, branch, fetch) {
         Ok(fetched) => checkpoint_reach_at(checkout, commits, branch, fetched.as_deref()),
+        // t-5325: a lock left on the node's private ref blocks every later fetch of this checkpoint until the person removes it, so
+        // the transfer names it (`task.checkpoint_ref_locked`) instead of what is missing.
+        Err(GitError::PrivateRefLocked(at)) => {
+            crate::log_line!("checkpoint fetch: not fetched, {} is taken", at.display());
+            Ok(CheckpointReach::Locked(at))
+        }
         Err(e) => {
             crate::log_line!("checkpoint fetch: not fetched ({})", e.to_protocol());
             Ok(first)

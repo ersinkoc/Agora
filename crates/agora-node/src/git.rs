@@ -40,6 +40,9 @@ pub enum GitError {
     Io(String),
     /// t-5325: the node refused to write one of its own private refs (`refs/agora/...`).
     PrivateRef(PrivateRefRefusal),
+    /// t-5325: `<ref>.lock`, at this path on this machine, stayed taken past the wait (by a git that is writing it, or left by one
+    /// that crashed: the person removes it; the node never removes a lock it did not make).
+    PrivateRefLocked(PathBuf),
 }
 
 /// t-5325: why the node refused to write one of its private refs ([`private_ref`]).
@@ -51,8 +54,6 @@ pub enum PrivateRefRefusal {
     Name,
     /// Not a full lower-case object id.
     Oid,
-    /// `<ref>.lock` stayed taken (by a git that is writing it, or left by one that crashed: the person removes it).
-    Locked,
     /// The checkout keeps its refs in reftable, not files.
     Reftable,
 }
@@ -73,7 +74,11 @@ impl GitError {
             Self::InvalidBranch(_) => {
                 Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "branch")
             }
-            Self::LinksMoved(_) | Self::Command { .. } | Self::Io(_) | Self::PrivateRef(_) => {
+            Self::LinksMoved(_)
+            | Self::Command { .. }
+            | Self::Io(_)
+            | Self::PrivateRef(_)
+            | Self::PrivateRefLocked(_) => {
                 Error::new(ErrorCode::Internal).with("incident_id", "unassigned")
             }
         }
@@ -1502,6 +1507,9 @@ pub(crate) enum CheckpointReach {
     Fetched(String),
     /// The first commit or branch the checkout does not hold, as the checkpoint names it.
     Missing(String),
+    /// t-5325: something is missing, and the fetch for it was refused because `<ref>.lock` of the node's private ref, at this path,
+    /// stayed taken (a git that crashed while writing it left it; the person removes it).
+    Locked(PathBuf),
 }
 
 /// The most remotes a branch is looked for under (`refs/remotes/<remote>/<branch>`); a checkout with more is looked at under the first.
