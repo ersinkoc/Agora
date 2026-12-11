@@ -300,7 +300,7 @@
   .office-tag, .office-row, .office-button, .office-nav select { min-height: var(--tap); }
   /* t-3145: the rest of what a finger presses in the Office: the legend's summary, the Labels choice and the "+N" tag. */
   .office-legend summary { display: flex; align-items: center; min-height: var(--tap); }
-  .office-actions .office-label-mode select { min-height: var(--tap); }
+  .office-actions .office-label-mode select, .office-actions .office-label-mode > span { min-height: var(--tap); }
   .office-label-more { min-width: var(--tap); justify-content: center; }
 }
 
@@ -633,7 +633,10 @@
 .office-label-lines path.office-label-anchors { fill: var(--surface-1); stroke: var(--accent); stroke-width: 2; }
 .office-label-mode { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--text-muted); font-size: var(--text-12); }
 /* t-6313 O8: the caption sits over the scene, so it gets the hint's backing; over a light floor in the dark theme it was nearly gone. */
-.office-label-mode > span { background: var(--surface-1); padding: var(--space-1) var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-s); }
+.office-label-mode > span {
+  display: inline-flex; align-items: center; box-sizing: border-box; min-height: 2rem; padding: 0 var(--space-2);
+  border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1);
+}
 .office-label-mode select {
   min-height: 2rem;
   padding: 0 var(--space-1);
