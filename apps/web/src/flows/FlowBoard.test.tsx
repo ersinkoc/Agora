@@ -79,4 +79,10 @@ describe('a flow on the board (t-6005)', () => {
     expect(host.querySelector('[data-flow-page]')!.getAttribute('data-flow-page')).toBe('none');
     expect(host.textContent).toContain('No flow yet');
   });
+  it('leaves setting up to a wider window on a phone, with Stop flow across the page', () => {
+    mount({ ...fixedFlowSource('p', AT), enable: async () => {} }, <FlowPage board={board} phone />);
+    expect(host.querySelector('[data-flow-setup-open]')).toBeNull();
+    expect(host.querySelector('[data-flow-wider]')?.textContent).toBe('To set a flow up or change it, use a wider window.');
+    expect(host.querySelectorAll('[data-flow-stop="flow"]')).toHaveLength(1);
+  });
 });

@@ -2,8 +2,8 @@
 
 Status: design for t-6005 (ADR-0169 build step 5), built on demo data first (`?demo-flow` on the vite dev server, and the gallery) and
 wired after the node driver (t-6003 S3b). Built on demo data: the steps as sentences (`apps/web/src/flows/`), the Flow row and page,
-the board's flow line, the cards' run lines and Flow section, Stop, and Set up a flow with the template, Paste and Edit as text; the
-phone's flow line is next. The
+the board's flow line, the cards' run lines and Flow section, Stop, Set up a flow with the template, Paste and Edit as text, and the
+phone's flow line and Flow page. The
 frames are [mockups/2026-12-flows/index.html](mockups/2026-12-flows/index.html), in both themes. The format of a flow is
 [`docs/specs/flows.md`](../specs/flows.md); the messages are `docs/specs/protocol.md` "Flows".
 

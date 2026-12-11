@@ -70,6 +70,7 @@ import { typingPlaces } from '../terminal/typingChoice';
 import { agentDoing } from '../office/model';
 import { activityText } from '../net/activityText';
 import { Explorer } from '../components/Explorer';
+import { FlowPage } from '../flows/FlowPage';
 import { BoardColumns } from '../components/BoardView';
 import { projectSpread } from '../net/fleet';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
@@ -724,9 +725,15 @@ export function PhoneDetails({ tab, item, message, agents, machines, boards, mes
 const PHONE_BOARD_KEY = 'agora.shell.board.last';
 function PhoneBoard({ boards }: { boards: readonly BoardModel[] }) {
   const [chosen, setChosen] = useState<string | undefined>(() => { try { return localStorage.getItem(PHONE_BOARD_KEY) ?? undefined; } catch { return undefined; } });
+  const [flowOpen, setFlowOpen] = useState(false);
   const board = boards.find((b) => b.projectId === chosen) ?? boards[0];
   if (!board) return null;
-  const choose = (id: string) => { setChosen(id); try { localStorage.setItem(PHONE_BOARD_KEY, id); } catch { /* holds for this visit */ } };
+  const choose = (id: string) => { setChosen(id); setFlowOpen(false); try { localStorage.setItem(PHONE_BOARD_KEY, id); } catch { /* holds for this visit */ } };
+  // t-6005: the board's flow line opens the project's Flow page in place, with a way back to the columns.
+  if (flowOpen) return <div className="phone-board phone-board--flow" data-phone-flow>
+    <Button variant="ghost" size="sm" className="self-start" onClick={() => setFlowOpen(false)}><Icon name="chevron" className="size-4 rotate-180 rtl:rotate-0" />{visible(board.project)}</Button>
+    <FlowPage board={board} phone />
+  </div>;
   return <div className="phone-board" data-phone-board>
     {boards.length > 1 && <label className="phone-board__pick"><span className="sr-only">{t('shell-board-project')}</span>
       <select value={board.projectId} onChange={(e) => choose(e.target.value)} data-phone-board-project>
@@ -734,7 +741,7 @@ function PhoneBoard({ boards }: { boards: readonly BoardModel[] }) {
       </select>
     </label>}
     {boards.length === 1 && <h2 className="phone-section__title">{visible(board.project)}</h2>}
-    <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} />
+    <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} onOpenFlow={() => setFlowOpen(true)} />
   </div>;
 }
 

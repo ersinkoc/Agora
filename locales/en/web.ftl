@@ -5149,3 +5149,4 @@ flow-refused-edge = “{ $key }” cannot go that way with its limit or output
 flow-refused-branch = a check must lead to its “If the check passed”, and only a check may
 flow-refused-unreachable = no step leads to it
 flow-setup-text-refused = The text is not a flow yet
+flow-setup-wider = To set a flow up or change it, use a wider window.

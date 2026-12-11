@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Icon, type IconName } from '../components/Icon';
 import { Button, ConfirmDialog, Pill, type Tone } from '../components/kit';
 import { t } from '../i18n';
-import { resetAtText } from '../net/quota';
+import { resetShortText } from '../net/quota';
 import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
@@ -39,13 +39,13 @@ export function flowFactParts(flow: ProjectFlow, now: number, taken?: number): s
     tasks !== undefined ? t('flow-facts-tasks-used', { used: tasks, limit: limits.tasks }) : t('flow-facts-tasks', { limit: limits.tasks }),
     used?.checksThisHour !== undefined ? t('flow-facts-checks-used', { used: used.checksThisHour, limit: limits.checksPerHour }) : t('flow-facts-checks', { limit: limits.checksPerHour }),
   ];
-  if (flow.state === 'enabled') parts.push(t('flow-facts-until', { time: resetAtText(flow.expiresAtMs, now) }));
+  if (flow.state === 'enabled') parts.push(t('flow-facts-until', { time: resetShortText(flow.expiresAtMs, now) }));
   return parts;
 }
 
 /** Why a flow that is not running stopped, in a sentence. */
 export function flowEndLine(flow: ProjectFlow, now: number): string {
-  const time = resetAtText(flow.changedAtMs, now);
+  const time = resetShortText(flow.changedAtMs, now);
   switch (flow.state) {
     case 'budget_spent': return t('flow-line-budget-spent', { tasks: flow.limits.tasks });
     case 'expired': return t('flow-line-expired', { time });

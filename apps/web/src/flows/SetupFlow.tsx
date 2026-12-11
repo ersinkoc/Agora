@@ -165,11 +165,11 @@ export function SetupFlowDialog({ source, projectId, current, onClose }: {
                     </select>
                     <span className="flow-part__who">
                       {p.who && <span className="truncate">{p.who}</span>}
-                      {!p.runs && <>
+                      {!p.runs && <span className="flow-part__idle">
                         <span className="font-medium text-needs-you">{t(p.binding ? (p.who ? 'flow-part-not-running' : 'flow-part-nobody') : 'flow-part-choose-one', { part: word })}</span>
-                        {p.role && source.startRole && <Button size="sm" variant="ghost" data-flow-part-start="" onClick={() => source.startRole?.(projectId, p.role as TeamRoleName)}>{t('flow-part-start')}</Button>}
-                        <Button size="sm" variant="ghost" data-flow-part-other="" onClick={() => selects.current.get(p.slot)?.focus()}>{t('flow-part-other')}</Button>
-                      </>}
+                        {p.role && source.startRole && <Button size="sm" data-flow-part-start="" onClick={() => source.startRole?.(projectId, p.role as TeamRoleName)}>{t('flow-part-start')}</Button>}
+                        <Button size="sm" data-flow-part-other="" onClick={() => selects.current.get(p.slot)?.focus()}>{t('flow-part-other')}</Button>
+                      </span>}
                     </span>
                   </div>;
                 })}

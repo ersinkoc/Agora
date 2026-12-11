@@ -41,7 +41,7 @@ export function FlowSteps({ flow, bindings, here, action }: {
               )}
               {s.then && i !== flow.steps.length - 1 && <span className="flow-step__sub">{s.then}</span>}
             </span>
-            {end ?? <span />}
+            {end ? <span className="flow-step__end">{end}</span> : <span />}
           </li>
         );
       })}

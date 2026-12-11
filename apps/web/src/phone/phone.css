@@ -101,6 +101,7 @@ body {
 .phone-board > * { flex: none; }
 .phone-board > [data-board-frame] { flex: 1; }
 .phone-board__pick select { width: 100%; }
+.phone-board--flow { overflow-y: auto; }
 .phone-preview { display: flex; flex: 1; min-height: 0; }
 /* The 3D Office fills the screen under its title bar; it lays itself out as in a narrow pane (stage over its list). */
 .phone-office { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
