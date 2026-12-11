@@ -20,6 +20,7 @@ import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from './A
 import { AgentAvatar, Button, Tag } from './kit';
 import { ReviewDialog, type ReviewResolve } from './ReviewRequest';
 import type { StartChoice } from './StartApproval';
+import { ApprovalTrustNotice } from './TrustHint';
 import { ShareHolds, useAnswerGuard, useAnswerHolds } from './useAnswerGuard';
 import { RequestWaiting } from './RequestWaiting';
 
@@ -365,6 +366,7 @@ function AttentionCard({ item, more, stale, onResolve, onReview, onLater }: {
             {kind === 'answer' && sentHere && <p role="status" className="attention-sent m-0 text-sm text-muted">{t('attention-sent')}</p>}
             {stale && kind === 'answer' && onResolve && <p id={why} className="m-0 text-sm text-muted">{t('fleet-stale-no-answer')}</p>}
             {kind === 'answer' && !onResolve && <p className="m-0 text-sm text-muted" data-watching>{t('approval-watching')}</p>}
+            {kind === 'answer' && x && onResolve && <ApprovalTrustNotice approvalId={x.id} />}
           </ApprovalRequest>
         </Dialog.Content>
       </Dialog.Portal>

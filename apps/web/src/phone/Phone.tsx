@@ -40,6 +40,7 @@ import { ThemeEditor } from '../themes/ThemeEditor';
 import { PreviewPane } from '../components/PreviewPane';
 import { kindOf } from '../components/AgentTile';
 import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from '../components/ApprovalRequest';
+import { ApprovalTrustNotice } from '../components/TrustHint';
 import { EditCounts, EditDiffView } from '../components/EditDiffView';
 import { editDiff } from '../net/editDiff';
 import { AgentAvatar, Button, Callout, Pill, RoleBadge, StatusPill, Tag } from '../components/kit';
@@ -228,6 +229,7 @@ function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: { ask: 
         </> : x.detail && <pre className="phone-card__detail">{visible(x.detail)}</pre>}
         {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}
         {!docked && <AlwaysOnly approval={x} className="mt-1" />}
+        {onResolve && <ApprovalTrustNotice approvalId={x.id} />}
       </ApprovalRequest>
     </div>
   );
@@ -318,6 +320,7 @@ function NeedsDock({ dock, count, machines, stale, onResolve, onOpen }: { dock: 
             {sent && <p className="phone-card__why m-0">{t('approval-sent')}</p>}
           </> : undefined}>
         <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{visible(line)}</span></p>
+        {onResolve && <ApprovalTrustNotice approvalId={dock.approval.id} />}
       </ApprovalRequest>}
       {dock.kind === 'review' && <Button className="phone-dock__btn" onClick={() => (dock.agent ? onOpen(dock.agent.id) : bring(`phone-ask-${dock.approval.id}`))}>{t('fleet-review')}</Button>}
       {dock.kind === 'agent' && <Button className="phone-dock__btn" onClick={() => onOpen(dock.agent.id)}>{t('action-open')}</Button>}

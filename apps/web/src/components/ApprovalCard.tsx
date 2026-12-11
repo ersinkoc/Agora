@@ -13,6 +13,7 @@ import { Icon } from './Icon';
 import { AgentAvatar, Button } from './kit';
 import { ReviewableRequest } from './ReviewRequest';
 import type { StartChoice } from './StartApproval';
+import { ApprovalTrustNotice } from './TrustHint';
 import { requestShown, useAnswerGuard, type AnswerGuard, type AnswerResult } from './useAnswerGuard';
 
 // The short form names the command or file; what the agent asked for, in full, stays one click (or key) away before Allow.
@@ -91,6 +92,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
           {inline && <CutNote approval={x} />}
           {inline && guard.stale && <p id={why} className="m-0 text-xs text-muted">{t('fleet-stale-no-answer')}</p>}
           {onAnswer && sent && <p role="status" className="m-0 text-xs text-muted">{t('approval-sent')}</p>}
+          {onAnswer && <ApprovalTrustNotice approvalId={x.id} />}
         </ApprovalRequest>
       </div>
     );
@@ -124,6 +126,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
         {!readFirst && <AlwaysOnly approval={x} className="mt-1" />}
         {onAnswer && guard.stale && <p id={why} className="m-0 text-xs text-muted">{t('fleet-stale-no-answer')}</p>}
         {onAnswer && sent && <p role="status" className="m-0 text-xs text-muted">{t('approval-sent')}</p>}
+        {onAnswer && <ApprovalTrustNotice approvalId={x.id} />}
       </ApprovalRequest>
     </div>
   );

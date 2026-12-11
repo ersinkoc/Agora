@@ -24,6 +24,7 @@ import { EditDiffView } from '../components/EditDiffView';
 import { Icon } from '../components/Icon';
 import { ReviewStart } from '../components/ReviewRequest';
 import { SkipApproval, SkipUnknown } from '../components/SkipApproval';
+import { ApprovalTrustNotice } from '../components/TrustHint';
 import { requestShown, useAnswerGuard, type AnswerResult } from '../components/useAnswerGuard';
 import type { StartChoice } from '../components/StartApproval';
 import { t } from '../i18n';
@@ -88,6 +89,7 @@ function NeedsPage({ approval: x, agent, project, stale, onResolve, onOpen }: Pa
           <AnswerButtons approval={x} size="sm" off={off} alwaysNote={alwaysNoteId(x, 'main')}
             onDeny={() => answer(false)} onAllow={() => answer(true)} onAlways={() => answer(true, true)} />
         </div>}
+        {answer && <ApprovalTrustNotice approvalId={x.id} />}
         {x.always && <AlwaysNote approval={x} surface="main" className="needs-page__note" />}
         {diff && x.detail && detailText(x.detail) !== x.detail && <div className="needs-page__foot" data-needs-foot=""><FullRequest detail={x.detail} open={false} /></div>}
       </div>

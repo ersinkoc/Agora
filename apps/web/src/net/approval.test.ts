@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ROLE_REFUSAL } from './startRefusal';
 import { t } from '../i18n';
-import { approvalFailureKey, signApproval, signedMessage, thisDevice, newDevice, toHex, type KeyStore } from './approval';
+import { approvalFailureKey, isUntrustedRefusal, signApproval, signedMessage, thisDevice, newDevice, toHex, type KeyStore } from './approval';
 
 function memoryStore(): KeyStore {
   let saved: Awaited<ReturnType<KeyStore['load']>>;
@@ -44,6 +44,9 @@ describe('why an answer did not go through', () => {
   it('says a refusal for another project is lasting and never asks to try again', () => {
     expect(approvalFailureKey('auth.forbidden')).toBe('approval-forbidden');
     expect(approvalFailureKey('approval.signature_invalid')).toBe('approval-not-trusted');
+    expect(isUntrustedRefusal('approval.signature_invalid')).toBe(true);
+    expect(isUntrustedRefusal('approval.signature_invalid', true)).toBe(false);
+    expect(isUntrustedRefusal('auth.forbidden')).toBe(false);
     expect(approvalFailureKey('hub.unreachable')).toBe('approval-failed');
     expect(approvalFailureKey(undefined)).toBe('approval-failed');
   });

@@ -50,12 +50,13 @@ import type { SelfUpdateActions } from './components/AgentSelfUpdate';
 import { planOf as selfUpdatePlanOf, signSelfUpdate } from './net/agentSelfUpdate';
 import type { WorkspaceActions } from './components/WorkspaceCleanup';
 import { StartAgent, readyName, type KindChoice } from './components/StartAgent';
+import { ApprovalTrustProvider, type TrustHintProps } from './components/TrustHint';
 import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/presets';
 import { leftTyped, notSent, readyStarted, settleInstruction, takeDue, type FirstMessage } from './readyAgent/instruction';
 import { quotaObs, approvalList, boards, costByProject, projectChoices, projectChannels, projectLocations, recentMessages, HELD_MESSAGES, machines, machinesOnline, shown, tiles, type ApprovalModel, type View } from './net/view';
 import { signUpdate, type UpdateActions } from './net/nodeUpdate';
 import { demoHubRelease, demoRelease, demoUpdate, demoUpdateActions, withDemoUpdates } from './demoUpdate';
-import { approvalFailureKey, indexedDbStore, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type RemoteGrantChoice } from './net/approval';
+import { approvalFailureKey, indexedDbStore, isUntrustedRefusal, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type RemoteGrantChoice } from './net/approval';
 import { answerFields, answerPlan } from './net/always';
 import type { StartChoice } from './components/StartApproval';
 import { forgetSkipAnswer, forgetSkipCapable, isSkipCapable, recordSkipAnswer, signSkip, SKIP_ACTION } from './net/skipApproval';
@@ -318,6 +319,15 @@ export function App() {
   const [signing, setSigning] = useState<PendingSignIn>();
   const [proven, setProven] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState<string | undefined>();
+  // t-6194: approvals whose answer was refused as untrusted (`approval.signature_invalid`), keyed by approval id -> node id.
+  const [untrustedApprovals, setUntrustedApprovals] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [deviceFingerprint, setDeviceFingerprint] = useState<string | undefined>();
+  useEffect(() => {
+    let stop = false;
+    if (!device?.publicKeyHex) { setDeviceFingerprint(undefined); return; }
+    void fingerprint(fromHex(device.publicKeyHex)).then((fp) => { if (!stop) setDeviceFingerprint(fp); }, () => { if (!stop) setDeviceFingerprint(undefined); });
+    return () => { stop = true; };
+  }, [device?.publicKeyHex]);
   // `ready`: a ready agent ("Helper", ADR-0096) is started: the same window and signed start, with its kinds, settings and folder rule chosen.
   // `again` (t-4126): the agent a pane's Restart… stopped is started again: its account, settings and conversation are chosen in the window.
   const [starting, setStarting] = useState<{ node?: string; path?: string; kind?: string; ready?: ReadyPreset; again?: { account?: string; settings: [string, string][]; session?: string } } | false>(false);
@@ -637,11 +647,13 @@ export function App() {
           ? { helperGrant: 0, helpersMayStart: false, ...(remoteGrant.maxRunning > 0 ? { remoteGrant: { ...remoteGrant } } : {}) }
           : { helperGrant, helpersMayStart }),
         ...(fields.scope ? { scope: fields.scope } : {}) } });
+      setUntrustedApprovals((m) => { if (!m.has(a.id)) return m; const n = new Map(m); n.delete(a.id); return n; });
       return true;
     } catch (e) {
       forgetSkipAnswer(a.id);
       const code = refusalCode(e, 'ApprovalResolve');
-      setNotice(remoteStartFailureKey(code, timed));
+      if (isUntrustedRefusal(code, timed)) setUntrustedApprovals((m) => new Map(m).set(a.id, a.node));
+      else setNotice(remoteStartFailureKey(code, timed));
       return false;
     }
   }, [api, device]);
@@ -1549,6 +1561,32 @@ export function App() {
 
   // ADR-0061: a machine that reported whom it trusts, and not this browser; one that has not reported is not called untrusted.
   const untrustedOn = hub && device && live?.trusted ? (node: string) => { const ids = live.trusted?.get(node); return !!ids && !ids.includes(device.id); } : undefined;
+  useEffect(() => {
+    if (!device || !live?.trusted || untrustedApprovals.size === 0) return;
+    setUntrustedApprovals((m) => {
+      let changed = false;
+      const next = new Map(m);
+      for (const [id, node] of m) {
+        if (live.trusted?.get(node)?.includes(device.id)) { next.delete(id); changed = true; }
+      }
+      return changed ? next : m;
+    });
+  }, [device, live?.trusted, untrustedApprovals.size]);
+  const approvalTrustMap = useMemo<ReadonlyMap<string, TrustHintProps> | undefined>(() => {
+    if (untrustedApprovals.size === 0) return undefined;
+    const map = new Map<string, TrustHintProps>();
+    for (const [id, node] of untrustedApprovals) {
+      const m = live?.nodes.get(node);
+      map.set(id, {
+        machine: m?.hostname || node,
+        os: m?.os,
+        binary: m?.binary || undefined,
+        fingerprint: deviceFingerprint,
+        askApproval: device && canBeApprovedOn(live?.trusted, node, mine, device.id) ? askApproval : undefined,
+      });
+    }
+    return map;
+  }, [untrustedApprovals, live?.nodes, live?.trusted, device, mine, deviceFingerprint, askApproval]);
   const addAgent = () => { setStarting(false); go('#/device/agents'); };
   // ADR-0154: "Go to it" for an earlier conversation an agent of the machine holds: that agent, as a start opens the one it started.
   const openStartedAgent = (node: string, agentId: string) => { setStarting(false); window.location.hash = `#/agent/${encodeURIComponent(`${node}/${agentId}`)}`; };
@@ -1662,6 +1700,7 @@ export function App() {
     <BoardRecoverContext.Provider value={boardRecover}>
     <ProjectGitHubContext.Provider value={api ? { command: api.command, live: link === 'live', device } : undefined}>
     <PublicNames.Provider value={publicNames}>
+    <ApprovalTrustProvider value={approvalTrustMap}>
     <ChannelNotices.Provider value={noticeRowList}>
     <GiveContext.Provider value={giveApi}>
     <TeamContext.Provider value={teamSource}><FlowContext.Provider value={flowSource}>
@@ -1746,6 +1785,7 @@ export function App() {
     </FlowContext.Provider></TeamContext.Provider>
     </GiveContext.Provider>
     </ChannelNotices.Provider>
+    </ApprovalTrustProvider>
     </PublicNames.Provider>
     </ProjectGitHubContext.Provider>
     </BoardRecoverContext.Provider>

@@ -1,4 +1,3 @@
-import { writeClipboardText } from '../net/clipboard';
 import { StartLimitHint } from './Quota';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
@@ -12,7 +11,8 @@ import { visible } from '../net/hidden';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, Button, Callout, SegmentedControl } from './kit';
 import { KindCards, NO_COLOUR } from './StartKinds';
-import { isBareName, machineFor, missingNote, shortBinary, trustCommand } from './startChoice';
+import { machineFor, missingNote } from './startChoice';
+import { TrustHint } from './TrustHint';
 import { LaunchSettings } from './LaunchSettings';
 import { CloneRepo, NewFolder } from './FolderMake';
 import { FOLDER_CREATE_CAPABILITY, GIT_CLONE_CAPABILITY, type FolderActions } from '../net/repoClone';
@@ -36,42 +36,6 @@ export function refusalWords(error: string, program: string | undefined): [strin
 export interface KindChoice { kind: string; name: string; installed: boolean; level?: number; options?: LaunchOptionChoice[]; program?: string; foundOutside?: string; settings?: LaunchSettingChoice[]; provider?: string; accounts?: boolean; lastReply?: boolean; transcript?: boolean;
   // ADR-0154: the machine lists the kind's earlier conversations in a folder and starts a picked one.
   sessions?: boolean }
-
-// The command a machine's owner runs once so the machine trusts this device (ADR-0020), with a Copy button: no hunting for it on another page.
-function TrustCommand({ command }: { command: string }) {
-  const [copied, setCopied] = useState(false);
-  const cmdGen = useRef(0);
-  useEffect(() => { cmdGen.current++; setCopied(false); }, [command]);
-  useEffect(() => () => { cmdGen.current++; }, []);
-  return <div className="flex items-center gap-2 rounded-s border border-line bg-surface-0 px-3 py-2">
-    <code className="min-w-0 flex-1 break-all font-mono text-caption">{command}</code>
-    <Button size="sm" onClick={() => { const gen = cmdGen.current; void writeClipboardText(command).then(() => { if (cmdGen.current === gen) setCopied(true); }, () => undefined); }}><Icon name="copy" className="size-3.5" />{copied ? t('trust-copied') : t('trust-copy')}</Button>
-  </div>;
-}
-
-// ADR-0061: another device of this person that the machine trusts can approve this one; asking puts a card on that device.
-function AskApproval({ ask }: { ask: () => Promise<boolean> }) {
-  const [state, setState] = useState<'idle' | 'busy' | 'asked' | 'failed'>('idle');
-  const askGen = useRef(0);
-  const busyRef = useRef(false);
-  useEffect(() => { askGen.current++; busyRef.current = false; setState('idle'); }, [ask]);
-  useEffect(() => () => { askGen.current++; busyRef.current = false; }, []);
-  return <div className="flex flex-wrap items-center gap-2">
-    <Button variant="primary" disabled={state === 'busy' || state === 'asked'}
-      onClick={() => {
-        if (busyRef.current) return;
-        busyRef.current = true;
-        const gen = askGen.current;
-        setState('busy');
-        void ask().then(
-          (ok) => { if (askGen.current === gen) setState(ok ? 'asked' : 'failed'); },
-          () => { if (askGen.current === gen) setState('failed'); },
-        ).finally(() => { if (askGen.current === gen) busyRef.current = false; });
-      }}>{t('trust-ask')}</Button>
-    {state === 'asked' && <span role="status" className="text-body text-muted">{t('trust-asked')}</span>}
-    {state === 'failed' && <span role="alert" className="text-body text-danger">{t('device-ask-failed')}</span>}
-  </div>;
-}
 
 // A section title: sentence case at the strong size (visual-language.md §2), not the uppercase micro-heading of a bare h2.
 const H = 'm-0 text-strong font-semibold normal-case tracking-normal text-ink';
@@ -167,8 +131,6 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   // ADR-0069: where the chosen machine's program runs from, when that folder is not on its PATH.
   const binary = online.find(m => m.id === node)?.binary || undefined;
   const machineOs = online.find(m => m.id === node)?.os;
-  // The whole path only when the person asks for it (it can hold the machine's user name); a member never gets more than two parts.
-  const [wholePath, setWholePath] = useState(false);
   const [path, setPath] = useState(preset && initialPath ? initialPath : initialProject && initialProject.node === (preset ?? initialProject.node) ? initialProject.path ?? '' : '');
   const [kinds, setKinds] = useState<KindChoice[] | 'loading' | 'failed'>('loading');
   const [kind, setKind] = useState('');
@@ -608,17 +570,9 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
           {sending.length > 0 && !error && <p role="status" className="m-0 text-caption text-muted">{t('start-settings-summary', { kind: kindName(kind), settings: sending.map(([id, value]) => `${settingName(takes.find((x) => x.id === id) as LaunchSettingChoice, t)}: ${value}`).join(', ') })}</p>}
           </div>
           </div>
-          {error && <p role="alert" className="m-0 text-danger">{error === 'approval-not-trusted' && trust ? (binary
-            // A member gets the file name only (#598): no folder to name, so the sentence asks for the folder where that file is.
-            ? isBareName(binary)
-              ? t('trust-hint-file', { machine: machineLabel, file: binary })
-              : t('trust-hint-binary', { machine: machineLabel, where: shortBinary(binary, machineOs) })
-            : t('trust-hint', { machine: machineLabel })) : t(...refusalWords(error, chosenKind?.program))}</p>}
-          {error === 'approval-not-trusted' && trust && binary && shortBinary(binary, machineOs) !== binary && (wholePath
-            ? <code className="break-all font-mono text-caption text-muted">{binary}</code>
-            : <button type="button" className="self-start text-caption text-muted underline" onClick={() => setWholePath(true)}>{t('trust-show-path')}</button>)}
-          {error === 'approval-not-trusted' && askApproval?.can(node) && <AskApproval ask={askApproval.ask} />}
-          {error === 'approval-not-trusted' && trust && <TrustCommand command={trustCommand(binary, machineOs)} />}
+          {error === 'approval-not-trusted' && trust
+            ? <TrustHint machine={machineLabel} os={machineOs} binary={binary} askApproval={askApproval?.can(node) ? askApproval.ask : undefined} />
+            : error && <p role="alert" className="m-0 text-danger">{t(...refusalWords(error, chosenKind?.program))}</p>}
         </div>}
         <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-2.5 border-t border-line px-5 py-3">
           {info && startable && <div className="me-auto min-w-0 flex-1 basis-full sm:basis-56"><AppearsAs kind={kind} /></div>}

@@ -152,6 +152,10 @@ export function remoteStartFailureKey(code: string | undefined, timed: boolean):
   return timed && code === 'approval.signature_invalid' ? 'start-approval-remote-clock' : approvalFailureKey(code);
 }
 
+/** True when an approval refusal means this browser is not trusted by the node yet (not a remote clock mismatch). */
+export const isUntrustedRefusal = (code: string | undefined, timed = false): boolean =>
+  !timed && code === 'approval.signature_invalid';
+
 export function approvalFailureKey(code: string | undefined): string {
   switch (code) {
     case 'approval.signature_invalid': return 'approval-not-trusted';

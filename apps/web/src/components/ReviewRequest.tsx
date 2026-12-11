@@ -11,6 +11,7 @@ import { Icon } from './Icon';
 import { AgentAvatar, Button } from './kit';
 import { SkipApproval, SkipSummary, SkipUnknown, skipTitle, useSkipAnswer } from './SkipApproval';
 import { StartApproval, StartSummary, startTitle, type StartChoice } from './StartApproval';
+import { ApprovalTrustNotice } from './TrustHint';
 import { requestShown, ShareHolds, useAnswerGuard, type AnswerGuard, type AnswerResult } from './useAnswerGuard';
 import { RequestWaiting } from './RequestWaiting';
 
@@ -75,6 +76,7 @@ function ReviewCard({ approval: x, agent, guard, busy, narrowable, alert, onOpen
         {!row && (x.start ? <StartSummary start={x.start} /> : <SkipSummary approval={x} />)}
         {stale && !row && <p id={why} className="m-0 text-xs text-muted">{t('fleet-stale-no-answer')}</p>}
         {onResolve && sent && <p role="status" className="m-0 text-xs text-muted">{t('approval-sent')}</p>}
+        {onResolve && <ApprovalTrustNotice approvalId={x.id} />}
       </ApprovalRequest>
       {open && <ReviewDialog approval={x} agent={agent} busy={busy} stale={guard.stale} onResolve={onResolve} onClose={() => setOpen(false)} />}
     </div>
@@ -142,6 +144,6 @@ export function ReviewStart({ approval: x, agent, busy, stale, onResolve, titleW
   return (
     <StartApproval key={`${x.id}:${x.detail}`} approval={x} start={start} density="full" titleWrap={titleWrap} lead={lead}
       busy={busy || !g.canAnswer(x.id)} onResolve={onResolve ? (ok, choice) => g.answer(x.id, () => onResolve(ok, choice)) : undefined}
-      foot={onResolve && (stale || sent) ? <p role={sent ? 'status' : undefined} className="m-0 text-xs text-muted">{t(sent ? 'approval-sent' : 'fleet-stale-no-answer')}</p> : undefined} />
+      foot={onResolve ? <>{(stale || sent) && <p role={sent ? 'status' : undefined} className="m-0 text-xs text-muted">{t(sent ? 'approval-sent' : 'fleet-stale-no-answer')}</p>}<ApprovalTrustNotice approvalId={x.id} /></> : undefined} />
   );
 }
