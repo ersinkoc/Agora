@@ -1637,3 +1637,120 @@ fn standby_off_drops_a_dormant_agent_for_good() {
     assert!(!is_dormant(&env, &id), "a restart does not bring it back");
     assert!(!env.audit().contains("mesh_resume "), "{}", env.audit());
 }
+
+/// The lines of the record that say `id` was resumed for mail, and those that say it was held for `word`.
+fn resume_lines(env: &Env, id: &str, word: &str) -> usize {
+    let key = format!("mesh_resume {id} ");
+    env.audit()
+        .lines()
+        .filter(|l| l.contains(&key) && l.contains(word))
+        .count()
+}
+
+/// Waits up to 90 s (a resume's grace is 20 s).
+fn wait_long(what: &str, f: &dyn Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(90);
+    while !f() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// t-6413 (F2650, ADR-0167 Amendment B point 5): at most three resumes for mail per agent an hour, a node's restart or not. After three,
+/// a fourth item is held (`resume_budget`); the node restarts (an update) within the hour, and the next item is held too.
+#[test]
+fn the_resume_bound_holds_across_a_restart() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let mut env = Env::new("bound-restart", "mesh.wake_resume = any\n");
+    let id = dormant_once(&env);
+    for n in 1..=3usize {
+        let a = send_answer(&env, &format!("r{n}"), &id);
+        assert_eq!(a["result"]["isError"], false, "{a}");
+        wait_long("the resume", &|| resume_lines(&env, &id, " resumed ") >= n);
+        env.wait("the box again", || {
+            env.screen(&id).ends_with("BOOT-FOOTER>")
+        });
+        env.prompt(&id, "again");
+        wait_long("its own end", &|| is_dormant(&env, &id));
+    }
+    let a = send_answer(&env, "r4", &id);
+    assert_eq!(a["result"]["isError"], false, "{a}");
+    wait_long("the bound", &|| {
+        resume_lines(&env, &id, "skipped reason=resume_budget") >= 1
+    });
+    restart(&mut env);
+    wait_long("dormant again after the restart", &|| is_dormant(&env, &id));
+    let a = send_answer(&env, "r5", &id);
+    assert_eq!(a["result"]["isError"], false, "{a}");
+    wait_long("the bound after the restart", &|| {
+        resume_lines(&env, &id, "skipped reason=resume_budget") >= 2
+            || resume_lines(&env, &id, " resumed ") > 3
+    });
+    assert_eq!(resume_lines(&env, &id, " resumed "), 3, "{}", env.audit());
+    let _ = env.client().call(Cmd::AgentStop(v1::AgentStop {
+        agent_id: id.clone(),
+        ..Default::default()
+    }));
+}
+
+/// t-6413 (ADR-0167 Amendment B point 5): never while its kind's plan says `exhausted`, a node's restart or not. The plan's reading is
+/// kept by the node, so after a restart (before any new reading) mail to a dormant agent of that kind is held, not resumed.
+#[test]
+fn a_kept_plan_limit_holds_the_resume_across_a_restart() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let mut env = Env::new("plan-restart", "mesh.wake_resume = any\n");
+    let id = dormant_once(&env);
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    // A reading of the kind's plan, as the node's quota tick sends it.
+    env.node()
+        .mesh
+        .notices()
+        .set_plan_windows(vec![("once".into(), 100, now + 3_600_000)]);
+    restart(&mut env);
+    wait_long("dormant again after the restart", &|| is_dormant(&env, &id));
+    let a = send_answer(&env, "p1", &id);
+    assert_eq!(a["result"]["isError"], false, "{a}");
+    wait_long("the plan's hold", &|| {
+        resume_lines(&env, &id, "skipped reason=plan_limit") >= 1
+            || resume_lines(&env, &id, " resumed ") >= 1
+    });
+    assert_eq!(resume_lines(&env, &id, " resumed "), 0, "{}", env.audit());
+    let _ = env.client().call(Cmd::AgentStop(v1::AgentStop {
+        agent_id: id.clone(),
+        ..Default::default()
+    }));
+}
+
+/// t-6413 (F2651, docs/specs/mesh-tools.md "A failed start takes the agent off the mesh (its kept inbox goes), and mail to it is
+/// refused from then on"): a dormant agent whose folder is gone cannot be resumed; after the failed try it is off the mesh, its mail is
+/// refused, and a node's restart does not make it dormant again.
+#[test]
+fn a_failed_resume_takes_the_agent_off_the_mesh() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let mut env = Env::new("failed-resume", "mesh.wake_resume = any\n");
+    let id = dormant_once(&env);
+    std::fs::remove_dir_all(&env.folder).unwrap();
+    let a = send_answer(&env, "f1", &id);
+    assert_eq!(a["result"]["isError"], false, "{a}");
+    wait_long("the failed try", &|| {
+        resume_lines(&env, &id, "skipped reason=not_resumable") >= 1
+    });
+    env.wait("off the mesh", || !is_dormant(&env, &id));
+    let a = send_answer(&env, "f2", &id);
+    assert_eq!(a["result"]["isError"], true, "mail to it is refused: {a}");
+    restart(&mut env);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!is_dormant(&env, &id), "a restart does not bring it back");
+}

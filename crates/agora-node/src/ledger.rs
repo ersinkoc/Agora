@@ -31,6 +31,9 @@ pub const STOPPED_ON_REQUEST: i32 = i32::MIN;
 pub const END_SELF: &str = "self";
 /// t-6322: [`Entry::end`] of a run stopped on request.
 pub const END_REQUEST: &str = "request";
+/// t-6413 (F2651): a resume for mail of this ended run was tried and failed (its folder gone, its kind not resumable): it is off the mesh
+/// for good, as after a stop, but no one asked for that. Never resumed for mail, never restored dormant.
+pub const END_RESUME_FAILED: &str = "resume_failed";
 /// The ledger's folder in the node's data folder.
 pub const LEDGER_DIR: &str = "sessions";
 /// The ledger file in [`LEDGER_DIR`].
@@ -129,6 +132,9 @@ pub struct Entry {
     /// ADR-0062 item 4: when the node last brought it back by itself (0: never), so an agent interrupted again soon after (a crash
     /// loop) is not brought back again by itself.
     pub auto_resumed_at_ms: u64,
+    /// t-6413 (F2650, ADR-0167 Amendment B point 5): when the node resumed it for mail within the last hour (wall clock, oldest first,
+    /// at most [`crate::mail_resume::PER_AGENT`]), so the resume bounds hold across a node's restart.
+    pub mail_resumes_ms: Vec<u64>,
     /// ADR-0060 Amendment A: when the node last gave this agent its one "carry on" message after bringing it back by itself (0: never).
     /// One for each interruption: it is sent only while this is older than `interrupted_at_ms`.
     pub continue_sent_ms: u64,
@@ -568,6 +574,10 @@ impl Entry {
         if let (Some(r), Some(o)) = (self.parent_run, v.as_object_mut()) {
             o.insert("parent_run".into(), json!(run_hex(&r)));
         }
+        // t-6413: only while it was resumed for mail within the hour, for the same reason.
+        if let (false, Some(o)) = (self.mail_resumes_ms.is_empty(), v.as_object_mut()) {
+            o.insert("mail_resumes_ms".into(), json!(self.mail_resumes_ms));
+        }
         v
     }
 
@@ -709,7 +719,7 @@ impl Entry {
             ended: flag(v, "ended"),
             // Only the two words this node writes; anything else (or a file from before) is not known.
             end: Some(field(v, "end"))
-                .filter(|w| w == END_SELF || w == END_REQUEST)
+                .filter(|w| w == END_SELF || w == END_REQUEST || w == END_RESUME_FAILED)
                 .unwrap_or_default(),
             interrupted_at_ms: number(v, "interrupted_at_ms"),
             pid: u32::try_from(number(v, "pid")).unwrap_or(0),
@@ -719,6 +729,16 @@ impl Entry {
             process_name: field(v, "process_name"),
             process_since_ms: number(v, "process_since_ms"),
             auto_resumed_at_ms: number(v, "auto_resumed_at_ms"),
+            mail_resumes_ms: v
+                .get("mail_resumes_ms")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_u64)
+                        .take(crate::mail_resume::PER_AGENT)
+                        .collect()
+                })
+                .unwrap_or_default(),
             continue_sent_ms: number(v, "continue_sent_ms"),
             holder_pid: u32::try_from(number(v, "holder_pid")).unwrap_or(0),
             holder_started: number(v, "holder_started"),
@@ -1226,10 +1246,25 @@ impl Ledger {
     /// `agora agent standby ID off`): its end is recorded as asked for ([`END_REQUEST`]), so it is never kept dormant again, never
     /// restored at a node's start and never resumed for mail. Only an ended entry changes; `true` when one did.
     pub fn end_by_request(&self, agent_id: &str, now_ms: u64) -> bool {
+        self.set_end(agent_id, END_REQUEST, now_ms)
+    }
+
+    /// t-6413 (F2651): a resume for mail of this ended agent failed: its end is recorded as [`END_RESUME_FAILED`], so it is never kept
+    /// dormant again nor resumed. Only an ended entry changes, and a person's no ([`END_REQUEST`]) is kept as it is; `true` when one
+    /// changed.
+    pub fn end_by_failed_resume(&self, agent_id: &str, now_ms: u64) -> bool {
+        if self.get(agent_id).is_some_and(|e| e.end == END_REQUEST) {
+            return false;
+        }
+        self.set_end(agent_id, END_RESUME_FAILED, now_ms)
+    }
+
+    /// An ended entry's end word set to `word` (when it is not already); `true` when one changed, then flushed.
+    fn set_end(&self, agent_id: &str, word: &str, now_ms: u64) -> bool {
         let mut st = self.st();
         let changed = match st.entries.get_mut(agent_id) {
-            Some(e) if e.ended && e.end != END_REQUEST => {
-                e.end = END_REQUEST.to_string();
+            Some(e) if e.ended && e.end != word => {
+                e.end = word.to_string();
                 e.updated_at_ms = now_ms;
                 true
             }
@@ -1243,6 +1278,44 @@ impl Ledger {
             let _ = self.flush();
         }
         changed
+    }
+
+    /// t-6413 (F2650): the node resumed this agent for mail now. Its times within the bounds' window are kept (at most
+    /// [`crate::mail_resume::PER_AGENT`]), so a node's restart does not forget them.
+    pub fn note_mail_resume(&self, agent_id: &str, now_ms: u64) {
+        let window = u64::try_from(crate::mail_resume::WINDOW.as_millis()).unwrap_or(u64::MAX);
+        let mut st = self.st();
+        if let Some(e) = st.entries.get_mut(agent_id) {
+            e.mail_resumes_ms
+                .retain(|t| now_ms.saturating_sub(*t) < window);
+            e.mail_resumes_ms.push(now_ms);
+            let over = e
+                .mail_resumes_ms
+                .len()
+                .saturating_sub(crate::mail_resume::PER_AGENT);
+            e.mail_resumes_ms.drain(..over);
+            st.dirty = true;
+        }
+        drop(st);
+        let _ = self.flush();
+    }
+
+    /// t-6413 (F2650): each agent's resumes for mail at or after `since_ms`, for the bounds at a node's start
+    /// ([`crate::mail_resume::MailResume::seed`]).
+    pub fn mail_resumes_since(&self, since_ms: u64) -> Vec<(String, Vec<u64>)> {
+        self.st()
+            .entries
+            .values()
+            .filter_map(|e| {
+                let times: Vec<u64> = e
+                    .mail_resumes_ms
+                    .iter()
+                    .copied()
+                    .filter(|t| *t >= since_ms)
+                    .collect();
+                (!times.is_empty()).then(|| (e.agent_id.clone(), times))
+            })
+            .collect()
     }
 
     /// ADR-0062 item 4: the node brought this agent back by itself now.
@@ -1888,6 +1961,38 @@ mod tests {
         })
     }
 
+    /// t-6413 (F2650): the resumes for mail of the last hour are kept, at most three per agent, through a restart of the node, and
+    /// read back from a given time.
+    #[test]
+    fn resumes_for_mail_are_kept_within_the_hour_through_a_restart() {
+        let dir = temp("mail-resumes");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        let hour = 3_600_000;
+        for t in [10, 20, 30, 40] {
+            l.note_mail_resume("agent-1", t);
+        }
+        assert_eq!(
+            l.get("agent-1").unwrap().mail_resumes_ms,
+            vec![20, 30, 40],
+            "at most three"
+        );
+        l.note_mail_resume("agent-1", 40 + hour);
+        assert_eq!(
+            l.get("agent-1").unwrap().mail_resumes_ms,
+            vec![40 + hour],
+            "the hour's only"
+        );
+        l.note_mail_resume("agent-9", 5);
+        drop(l);
+        let again = Ledger::open(&dir, 2).unwrap();
+        assert_eq!(
+            again.mail_resumes_since(41),
+            vec![("agent-1".to_string(), vec![40 + hour])]
+        );
+        assert!(again.mail_resumes_since(41 + hour).is_empty());
+    }
+
     /// t-6413: the owner's no after a run's own end (a person's stop of an ended agent, standby off) is written as a stop asked for,
     /// kept through a restart of the node, and only for an ended entry: a running one, an unknown one and one already so are left.
     #[test]
@@ -1910,6 +2015,15 @@ mod tests {
         assert!(!l.end_by_request("agent-2", 4), "still running");
         assert_eq!(l.get("agent-2").unwrap().end, "");
         assert!(!l.end_by_request("agent-9", 4), "unknown");
+        // F2651: a failed resume is its own word, and never turns a person's no into it.
+        assert!(
+            !l.end_by_failed_resume("agent-1", 4),
+            "a person's no is kept"
+        );
+        l.observe(&started("agent-3", "/wt/c", ""), 4);
+        l.observe(&exited("agent-3", 0), 5);
+        assert!(l.end_by_failed_resume("agent-3", 6));
+        assert_eq!(l.get("agent-3").unwrap().end, END_RESUME_FAILED);
         drop(l);
         let again = Ledger::open(&dir, 5).unwrap();
         assert_eq!(
@@ -1917,6 +2031,7 @@ mod tests {
             END_REQUEST,
             "kept through a restart"
         );
+        assert_eq!(again.get("agent-3").unwrap().end, END_RESUME_FAILED);
     }
 
     /// t-6322 (ADR-0167 Amendment B): why a run ended is kept: `self` for its own exit, `request` for a stop someone asked for; an exit

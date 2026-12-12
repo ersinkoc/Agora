@@ -69,6 +69,32 @@ impl MailResume {
         }
     }
 
+    /// t-6413 (F2650): the resumes the node made within the bounds' window before it started, from the session ledger (wall-clock
+    /// times, `now_ms` being now), so a restart does not reset the bounds. A time older than the window, or in the future, is left out.
+    pub fn seed(&mut self, resumes: &[(AgentId, Vec<u64>)], now: Instant, now_ms: u64) {
+        let window = u64::try_from(WINDOW.as_millis()).unwrap_or(u64::MAX);
+        let mut machine: Vec<Instant> = Vec::new();
+        for (agent, times) in resumes {
+            let mut at: Vec<Instant> = times
+                .iter()
+                .filter(|t| **t <= now_ms && now_ms - **t < window)
+                .filter_map(|t| now.checked_sub(Duration::from_millis(now_ms - *t)))
+                .collect();
+            at.sort_unstable();
+            let over = at.len().saturating_sub(PER_AGENT);
+            at.drain(..over);
+            machine.extend(at.iter().copied());
+            if !at.is_empty() {
+                self.per_agent
+                    .insert(agent.clone(), at.into_iter().collect());
+            }
+        }
+        machine.sort_unstable();
+        let over = machine.len().saturating_sub(PER_MACHINE);
+        machine.drain(..over);
+        self.machine = machine.into_iter().collect();
+    }
+
     /// Items the broker filed for `agent` while it was dormant. The grace runs from the first of them.
     pub fn note(&mut self, agent: AgentId, arrivals: DormantArrivals, now: Instant) {
         let p = self
@@ -254,6 +280,47 @@ mod tests {
         let later = t0 + WINDOW;
         assert_eq!(r.bounds(&AgentId::new("a"), later), Ok(()));
         assert_eq!(r.bounds(&AgentId::new("c"), later), Ok(()));
+    }
+
+    /// t-6413 (F2650): the bounds hold across a node's restart: the hour's resumes the ledger kept are counted again.
+    #[test]
+    fn seeded_resumes_count_against_the_bounds() {
+        let now = Instant::now();
+        let now_ms = 10_000_000;
+        let mut r = MailResume::with_grace(Duration::ZERO);
+        let hour = u64::try_from(WINDOW.as_millis()).unwrap();
+        let resumes = vec![
+            (
+                AgentId::new("a"),
+                vec![now_ms - 3_000, now_ms - 2_000, now_ms - 1_000],
+            ),
+            (AgentId::new("b"), vec![now_ms - hour - 1, now_ms - 500]),
+            (AgentId::new("c"), vec![now_ms + 60_000]),
+        ];
+        r.seed(&resumes, now, now_ms);
+        assert_eq!(r.bounds(&AgentId::new("a"), now), Err("resume_budget"));
+        assert_eq!(r.bounds(&AgentId::new("b"), now), Ok(()), "one in the hour");
+        assert_eq!(
+            r.bounds(&AgentId::new("c"), now),
+            Ok(()),
+            "a future time is not taken"
+        );
+        // Four in the hour so far; six more fill the machine's ten.
+        let due = |id: &str| Due {
+            agent: AgentId::new(id),
+            count: 1,
+            newest: 1,
+            senders: Vec::new(),
+        };
+        for i in 0..6 {
+            r.tried(&due(&format!("d{i}")), true, now);
+        }
+        assert_eq!(r.bounds(&AgentId::new("e"), now), Err("machine_budget"));
+        assert_eq!(
+            r.bounds(&AgentId::new("a"), now + WINDOW),
+            Ok(()),
+            "the hour rolls"
+        );
     }
 
     #[test]

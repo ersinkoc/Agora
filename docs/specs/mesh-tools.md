@@ -266,7 +266,10 @@ line above reads it, `skipped reason=no_leader` with none known), never while a 
 `critical` or `exhausted` (`skipped reason=plan_limit`; per kind, so a machine with several accounts of a kind holds back for any of
 them), at most 3 times per agent and 10 per machine an hour
 (`skipped reason=resume_budget` / `machine_budget`), never again for the same items after a try failed (`not_resumable` for a folder
-gone or changed, a parent not running or a picked conversation with no session; `failed` otherwise). The resume is ADR-0060's, with
+gone or changed, a parent not running or a picked conversation with no session; `failed` otherwise). The bounds and the plan windows'
+last numbers are kept by the node (the session ledger, `<data>/plan-windows`), so a node's restart within the hour resets neither:
+a window counts until its reset time, one with none for an hour (t-6413). A failed try takes the agent off the mesh at once (see
+below), and its ledger entry says so (`end` `resume_failed`), so a restart does not make it dormant again. The resume is ADR-0060's, with
 every one of its checks: the same id, in the same folder and project, with its confinement and settings, its kind's own session
 where it has one, else a new process in that folder. Back on the mesh, the agent finds its items in its inbox; a terminal agent the
 machine's `mesh.wake_terminal` covers gets the fixed notice as above, without waiting for a first turn (no person opened that

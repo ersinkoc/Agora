@@ -64,9 +64,9 @@ Finding numbers F2633 and F2634 are this audit's; its next round uses F2650 and 
 - **Regression test:** `standby_off_drops_a_dormant_agent_for_good`: the off drops it, its mail is refused, and a restart does not
   bring it back. Red on the unfixed tip ("it is dropped" never came), then green 3/3.
 
-## Candidates not proved this round
+## Candidates not proved in round 1
 
-These are the next round's, in the lead's order:
+These were round 2's, in the lead's order:
 1. **A node's restart resets the resume bounds and opens the plan gate.** The 3 per agent and 10 per machine counts, and the plan
    readings, live in memory only, so after a restart three more resumes per agent are allowed in the same hour, and an exhausted kind
    passes until a new reading. This one spends the user's plan.
@@ -76,6 +76,49 @@ These are the next round's, in the lead's order:
    before the release of unadopted claims; re-check after it lands.
 4. **More than 16 senders crowd the leader's item out of the dormant inbox's sender list,** so a covered item does not resume it and
    the leader is told it is gone.
+
+## Round 2
+
+Baseline: `73cc14643`. The candidates are in the lead's order. Finding numbers start at F2650 (agent-227's t-6181 uses F2640–F2649).
+
+### F2650: a node's restart resets the resume bounds and opens the plan gate (Medium, it spends the user's plan)
+
+- **Contract:** ADR-0167 Amendment B point 5: "at most 3 per agent and 10 per machine an hour", and "never while its kind's plan says
+  `critical` or `exhausted`".
+- **Reachability:** the bounds (`MailResume`) and the plan readings (`Notices::plan_windows`) lived in memory only, made afresh at each
+  node start. Any restart within the hour (an update) gave every agent three more resumes. Until a new reading arrived, an exhausted
+  kind passed the plan gate.
+- **Proof:** three resumes, then a fourth item held (`skipped reason=resume_budget`), then a node restart within the hour: the next
+  item resumed the agent, "resumes in the hour: 4", twice.
+- **Fix:**
+  - The session ledger keeps each agent's resumes for mail of the last hour (`mail_resumes_ms`, at most three); `MailResume::seed`
+    counts them again at the node's start.
+  - The plan windows' last numbers are kept in `<data>/plan-windows` (owner-only; kind, percent, reset time, when kept). They are read
+    back at start and count until their reset time, or for an hour when they have none.
+- **Regression tests:**
+  - `the_resume_bound_holds_across_a_restart` (red on 73cc14643, then green 3/3);
+  - `a_kept_plan_limit_holds_the_resume_across_a_restart` (an exhausted reading, a restart, then an item held as `plan_limit`; red,
+    then green 3/3);
+  - unit tests `resumes_for_mail_are_kept_within_the_hour_through_a_restart`, `seeded_resumes_count_against_the_bounds` and
+    `kept_plan_windows_hold_the_gate_across_a_restart`.
+
+### F2651: a failed resume leaves the agent dormant and accepting mail (Low-Medium)
+
+- **Contract:** `docs/specs/mesh-tools.md`: "A failed start takes the agent off the mesh (its kept inbox goes), and mail to it is
+  refused from then on."
+- **Reachability:** a dormant agent whose folder is gone (or whose kind cannot be resumed). The try failed (`skipped
+  reason=not_resumable`), but the agent stayed dormant. Its mail was still taken for up to 7 days, each newer item tried again and
+  told its senders again, and failed tries do not count against the bounds.
+- **Proof:** "dormant: true; second message refused: false", twice.
+- **Fix:** after the failed try is audited and its senders told, the agent is taken off the mesh (`forget_dormant`), and the ledger
+  records `end` `resume_failed` (a word of its own, not a person's no), so a restart does not make it dormant again.
+- **Regression test:** `a_failed_resume_takes_the_agent_off_the_mesh` (red, then green 3/3).
+
+### Not taken up in round 2
+
+- **Tasks held for a dormant agent given back at a restart:** agent-225's 2b-2b hub part (`3f1d8e0cb`) moves `restore_dormants` before
+  the release of unadopted claims, and the broker's `release_orphans` spares dormant owners. Left for a check on that code.
+- **The 16-sender crowding of the leader's item:** left for a later round (Low: it denies a resume and gives no access).
 
 ## Checked and sound
 

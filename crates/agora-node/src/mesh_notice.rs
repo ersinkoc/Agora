@@ -34,6 +34,11 @@ pub const STANDBY_WINDOW: Duration = Duration::from_secs(60 * 60);
 pub const QUIET: Duration = Duration::from_secs(120);
 /// The audit file in the node's data folder, and the size past which it is moved aside (`.1`, replacing an older one).
 pub const AUDIT_FILE: &str = "mesh-notices.log";
+/// t-6413: the plan windows' numbers last sent, in the node's data folder, so a node's restart keeps the resume for mail's plan gate
+/// closed until a reading says otherwise (one line per window: kind, percent, reset time, when it was kept; owner-only).
+pub const PLAN_FILE: &str = "plan-windows";
+/// t-6413: how long a kept window with no reset time still counts after a restart.
+const PLAN_KEPT_WITHOUT_RESET_MS: u64 = 60 * 60 * 1000;
 const AUDIT_MAX_BYTES: u64 = 1024 * 1024;
 
 /// Node policy `mesh.tell_idle`. ADR-0147 Amendment C: off unless the owner turns it on; the window's unread count is the signal for
@@ -411,6 +416,38 @@ pub struct Notices {
     standby_told: Mutex<std::collections::BTreeSet<AgentId>>,
     /// ADR-0167 Amendment A: the running agents and runs at the last look ([`Self::runs_changed`]).
     runs_seen: Mutex<Vec<(AgentId, Option<[u8; 16]>)>>,
+    /// t-6413: where the plan windows are kept ([`PLAN_FILE`]; `None`: in memory only).
+    plan_file: Mutex<Option<PathBuf>>,
+}
+
+/// t-6413: a kept plan window's kind as the node writes them: 1 to 64 of `A-Za-z0-9._-`.
+fn plan_kind_ok(kind: &str) -> bool {
+    !kind.is_empty()
+        && kind.len() <= 64
+        && kind
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// t-6413: the kept plan windows of `text` still in force at `now_ms`: before their reset time, or, with none, kept within
+/// [`PLAN_KEPT_WITHOUT_RESET_MS`]. A line that does not read is left out.
+fn read_plan_windows(text: &str, now_ms: u64) -> Vec<(String, u32, u64)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut w = line.split('\t');
+            let kind = w.next().filter(|k| plan_kind_ok(k))?;
+            let percent = w.next()?.parse::<u32>().ok().filter(|p| *p <= 1000)?;
+            let resets = w.next()?.parse::<u64>().ok()?;
+            let kept = w.next()?.parse::<u64>().ok()?;
+            let live = if resets == 0 {
+                now_ms.saturating_sub(kept) < PLAN_KEPT_WITHOUT_RESET_MS
+            } else {
+                resets > now_ms
+            };
+            (w.next().is_none() && live).then(|| (kind.to_string(), percent, resets))
+        })
+        .take(64)
+        .collect()
 }
 
 impl Notices {
@@ -449,9 +486,37 @@ impl Notices {
         self.s().wake = wake;
     }
 
-    /// t-6322: the plan windows' numbers as last sent.
+    /// t-6322: the plan windows' numbers as last sent. t-6413: kept in [`PLAN_FILE`] too, when the node named its data folder.
     pub fn set_plan_windows(&self, windows: Vec<(String, u32, u64)>) {
+        let path = self
+            .plan_file
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(path) = path {
+            let now = crate::daemon::now_ms();
+            let text: String = windows
+                .iter()
+                .filter(|(k, _, _)| plan_kind_ok(k))
+                .map(|(k, p, r)| format!("{k}\t{p}\t{r}\t{now}\n"))
+                .collect();
+            let _ = agora_platform::write_private(&path, text.as_bytes());
+        }
         self.s().plan_windows = windows;
+    }
+
+    /// t-6413: where the plan windows are kept, `<data_dir>/`[`PLAN_FILE`]. Those kept by the node before it started, still in force,
+    /// hold the resume for mail's plan gate until a reading replaces them: a node's restart does not open the user's plan.
+    pub fn set_plan_file(&self, data_dir: &Path) {
+        let path = data_dir.join(PLAN_FILE);
+        let kept = std::fs::read_to_string(&path)
+            .map(|t| read_plan_windows(&t, crate::daemon::now_ms()))
+            .unwrap_or_default();
+        *self.plan_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+        let mut s = self.s();
+        if s.plan_windows.is_empty() {
+            s.plan_windows = kept;
+        }
     }
 
     /// t-6322 (ADR-0167 Amendment B point 5): `critical` or `exhausted` when a window of `kind` not reset by `now_ms` says so (the
@@ -1426,6 +1491,48 @@ mod tests {
     }
 
     /// t-6322 (ADR-0167 Amendment B point 5): a kind's plan holds a resume back at `critical` or `exhausted` in a window not reset yet.
+    /// t-6413: the plan windows are kept in the data folder and hold the plan gate after a node's restart until their reset time; one
+    /// with no reset time counts for an hour, and a line that does not read is left out.
+    #[test]
+    fn kept_plan_windows_hold_the_gate_across_a_restart() {
+        let dir = std::env::temp_dir().join(format!("agora-plan-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = crate::daemon::now_ms();
+        let before = Notices::default();
+        before.set_plan_file(&dir);
+        before.set_plan_windows(vec![
+            ("once".into(), 100, now + 3_600_000),
+            ("calm".into(), 10, now + 3_600_000),
+            ("bad kind!".into(), 100, now + 3_600_000),
+        ]);
+        let after = Notices::default();
+        after.set_plan_file(&dir);
+        assert_eq!(after.plan_limit("once", now), Some("exhausted"));
+        assert_eq!(after.plan_limit("calm", now), None);
+        assert_eq!(
+            after.plan_limit("once", now + 3_600_001),
+            None,
+            "its reset time passed"
+        );
+        let text = |t: &str| super::read_plan_windows(t, 10_000_000);
+        assert_eq!(
+            text("k\t95\t0\t9999000\n"),
+            vec![("k".to_string(), 95, 0)],
+            "no reset time: within the hour"
+        );
+        assert!(
+            text("k\t95\t0\t1\n").is_empty(),
+            "no reset time: past the hour"
+        );
+        assert!(
+            text("k\t95\t20000000\n").is_empty(),
+            "a line that does not read"
+        );
+        assert!(text("k\t95\t20000000\t1\textra\n").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_plan_limit_is_the_worst_window_not_reset_yet() {
         let n = Notices::default();

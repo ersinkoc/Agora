@@ -379,6 +379,10 @@ pub(super) fn mail_resume_round(
         match crate::control::resume_agent_as(ctx, due.agent.as_str(), false, false, true) {
             Ok((_, fresh)) => {
                 state.tried(&due, true, now);
+                // t-6413 (F2650): the ledger keeps it, so a node's restart does not reset the bounds.
+                if let Some(ledger) = ctx.ledger() {
+                    ledger.note_mail_resume(due.agent.as_str(), crate::daemon::now_ms());
+                }
                 notices.resumed_for_mail(&due.agent);
                 // Why it came back: how many senders' items, and whether it began a new session (its kind had none to continue).
                 notices.audit_resume(
@@ -403,6 +407,13 @@ pub(super) fn mail_resume_round(
                 };
                 notices.audit_resume(&due.agent, due.count, &format!("skipped reason={word}"));
                 mesh.tell_gone(&due.agent, word);
+                // t-6413 (F2651, mesh-tools.md "A failed start takes the agent off the mesh"): its kept inbox goes, its mail is
+                // refused from now on, and the ledger keeps it off (a resume that failed, not a person's no) through a restart.
+                if let Some(ledger) = ctx.ledger() {
+                    ledger.end_by_failed_resume(due.agent.as_str(), crate::daemon::now_ms());
+                }
+                mesh.forget_dormant(&due.agent);
+                state.forget(&due.agent);
                 // Operational log: the code only, never a folder or a session id.
                 crate::log_line!(
                     "resume: {}: for mail refused {}",

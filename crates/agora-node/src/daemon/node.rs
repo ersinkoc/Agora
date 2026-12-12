@@ -122,6 +122,8 @@ impl Node {
         mesh.notices().set_wake_terminal(policy.wake_terminal);
         mesh.notices().set_wake_resume(policy.wake_resume);
         mesh.notices().set_audit_dir(&cfg.data_dir);
+        // t-6413: the plan windows kept before this start hold the resume for mail's plan gate until a new reading.
+        mesh.notices().set_plan_file(&cfg.data_dir);
         // ADR-0167: whether the owner may enroll agents here in standby, and where the requests and bound runs are kept.
         mesh.notices()
             .set_standby(policy.mesh_standby, Some(&cfg.data_dir));
@@ -1919,6 +1921,21 @@ impl Node {
                     .name("agora-mail-resume".into())
                     .spawn(move || {
                         let mut state = crate::mail_resume::MailResume::default();
+                        // t-6413 (F2650): the resumes of the last hour, as the ledger kept them, count against the bounds again.
+                        if let Some(ledger) = mail_ctx.ledger() {
+                            let now = now_ms();
+                            let window = u64::try_from(crate::mail_resume::WINDOW.as_millis())
+                                .unwrap_or(u64::MAX);
+                            state.seed(
+                                &ledger
+                                    .mail_resumes_since(now.saturating_sub(window))
+                                    .into_iter()
+                                    .map(|(id, times)| (AgentId::new(id), times))
+                                    .collect::<Vec<_>>(),
+                                Instant::now(),
+                                now,
+                            );
+                        }
                         while !stop.load(Ordering::Acquire) {
                             mail_resume_round(&mail_ctx, &mesh, &mut state);
                             let until = Instant::now() + MAIL_RESUME_EVERY;
