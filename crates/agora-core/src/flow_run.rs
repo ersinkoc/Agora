@@ -255,9 +255,20 @@ pub struct RunState {
 impl RunState {
     /// [`Runner::lost`], for a writer that reads its runs back before it has the flow at hand.
     pub fn lose_check(&mut self) {
+        self.end_check(Pause::CheckLost);
+    }
+
+    /// [`Runner::refused`], for a writer that met the refusal without the flow at hand.
+    pub fn refuse_check(&mut self) {
+        self.end_check(Pause::Refused);
+    }
+
+    /// A check sent that no result will settle: the run stands at the check's step again, paused `why`, so only the owner's resume
+    /// sends it, once more.
+    fn end_check(&mut self, why: Pause) {
         if matches!(self.phase, Phase::CheckSent { .. }) {
             self.phase = Phase::At;
-            self.paused = Some(Pause::CheckLost);
+            self.paused = Some(why);
         }
     }
 
@@ -681,6 +692,12 @@ impl Runner<'_> {
     /// The writer restarted while the run's check was out: its result is lost and the check is not sent again by itself.
     pub fn lost(&self, run: &mut RunState) {
         run.lose_check();
+    }
+
+    /// The machine that was to run the run's check refused it (t-6269): the run pauses refused at the check's step, and the owner's
+    /// resume sends the check again (before, it went on waiting for a result nobody would send).
+    pub fn refused(&self, run: &mut RunState) {
+        run.refuse_check();
     }
 
     /// Pause the run (the owner's Stop, or a refusal the writer met): its step and phase stay, so nothing committed is done again.
@@ -1303,6 +1320,21 @@ next = "take"
         assert_eq!(
             r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
             Action::Paused(Pause::CheckLost)
+        );
+        assert!(!r.check_result(&mut run, ID, true, None, &mut used));
+        r.resume(&mut run);
+        assert_eq!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
+            Action::Check {
+                step_id: "tests".into()
+            }
+        );
+        // A check its machine refused: the run pauses refused, takes no result, and the owner's resume sends the check again.
+        let mut run = at_the_check(&r, &mut used);
+        r.refused(&mut run);
+        assert_eq!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
+            Action::Paused(Pause::Refused)
         );
         assert!(!r.check_result(&mut run, ID, true, None, &mut used));
         r.resume(&mut run);

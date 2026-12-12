@@ -1445,8 +1445,9 @@ next = "take"
     }
 
     /// t-6003 Q5: a check this machine will not run (its policy is `give` only) pauses the run (refused); the run never waits forever.
+    /// t-6269: the run stands at the check's step again, so the owner's enabling the same flow again sends the check once more.
     #[test]
-    fn a_check_the_machine_refuses_pauses_the_run() {
+    fn a_check_the_machine_refuses_pauses_the_run_and_is_sent_again_when_enabled_again() {
         let (n, _, checks, on) = checking("flow-check-off", "exit 0");
         on.store(false, std::sync::atomic::Ordering::SeqCst);
         let task = agent_task(&n, "work");
@@ -1454,8 +1455,24 @@ next = "take"
         drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
         report(&n, &task);
         let flow = drive_until(&n, &mut cache, |f| f["run"]["paused"] == "refused");
-        assert_eq!(flow["run"]["phase"]["kind"], "check_sent", "{flow}");
+        assert_eq!(flow["run"]["phase"]["kind"], "at", "{flow}");
         assert_eq!(checks.running(), 0);
+        // The machine runs checks again, and the owner enables the same flow again: the check runs and passes.
+        on.store(true, std::sync::atomic::Ordering::SeqCst);
+        let again = signed(
+            &n.owner,
+            "dev-1",
+            checked("exit 0"),
+            vec![role("developer", v1::TeamRole::Developer)],
+            3,
+            |s| s.name = "checked".into(),
+        );
+        info(&n, again).unwrap();
+        drive_until(&n, &mut cache, |f| f["task"].is_null());
+        assert_eq!(
+            flow_notices(&n, "a"),
+            vec!["[flow checked] Passed.".to_string()]
+        );
     }
 
     /// ADR-0169 decision 7: Stop ends the flow's check running here; its answer is dropped.

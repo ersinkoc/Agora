@@ -193,8 +193,9 @@ pub fn check_answered(
                 .check_result(run, run_id, outcome, tail, &mut rt.used)
                 .then(|| vec![entry])
         }
+        // Back at the check's step, so the owner's resume sends it again (t-6269).
         Checked::Refused => {
-            run.paused = Some(Pause::Refused);
+            run.refuse_check();
             Some(Vec::new())
         }
         Checked::Lost => {

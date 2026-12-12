@@ -1,0 +1,1 @@
+- A flow paused because a machine refused to run its check now runs that check again when the owner turns the same flow on again, instead of waiting for it forever (ADR-0169).

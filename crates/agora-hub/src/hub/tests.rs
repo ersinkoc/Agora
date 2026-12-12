@@ -2088,7 +2088,8 @@ mod hub_tests {
         let sha = ring::digest::digest(&ring::digest::SHA256, &flow)
             .as_ref()
             .to_vec();
-        let enable = || {
+        // The owner enables the flow at team version `version` (the same flow again resumes its run).
+        let enable = |version: u64| {
             let mut s = v::FlowStatement {
                 project_id: "p".into(),
                 name: "triage".into(),
@@ -2100,17 +2101,17 @@ mod hub_tests {
                         v::TeamRole::Developer as i32,
                     )),
                 }],
-                team_version: 3,
+                team_version: version + 1,
                 issued_at_ms: real,
                 expires_at_ms: real + 30 * 60 * 1000,
-                nonce: "0123456789abcdef0123456789abcdef".into(),
+                nonce: format!("{version:032x}"),
                 signer_device_id: "d1".into(),
                 ..Default::default()
             };
             s.signature = key.sign(&agora_protocol::flow::message_of(&s));
             v::CommandRequest {
                 command: Some(Cmd::FlowEnable(v::FlowEnable {
-                    expected_team_version: 2,
+                    expected_team_version: version,
                     statement: Some(s),
                 })),
                 ..Default::default()
@@ -2187,7 +2188,7 @@ mod hub_tests {
                 &call("lead", "task_create", r#"{"title":"First"}"#),
                 now,
             );
-            hub.shared_flow_command(&enable(), "owner", now)
+            hub.shared_flow_command(&enable(2), "owner", now)
                 .unwrap()
                 .unwrap();
             (hub, link, rx, dir)
@@ -2579,7 +2580,7 @@ mod hub_tests {
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);
 
-        let (hub, _link, _rx, dir, c) = reported("check-refused");
+        let (hub, _link, mut rx, dir, c) = reported("check-refused");
         let run_id: [u8; 16] = c.run_id.clone().try_into().unwrap();
         let refusal = v::CommandResponse {
             result: Some(v::command_response::Result::Err(
@@ -2594,6 +2595,21 @@ mod hub_tests {
             now + 4_000,
         );
         assert_eq!(paused(&hub), Some(agora_core::flow_run::Pause::Refused));
+        assert!(!sent_phase(&hub), "back at the check's step");
+        // The owner enables the same flow again: the check is sent again, once.
+        hub.shared_flow_command(&enable(3), "owner", now + 4_500)
+            .unwrap()
+            .unwrap();
+        assert_eq!(paused(&hub), None);
+        assert_eq!(hub.drive_shared_flows(now + 5_000), 1);
+        let again = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|item| {
+                matches!(item, crate::router::ToNode::Command { request, .. }
+                    if matches!(request.command, Some(Cmd::FlowCheckRun(_))))
+            })
+            .count();
+        assert_eq!(again, 1, "the check sent again");
+        assert!(sent_phase(&hub));
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);
 
