@@ -8,11 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **A helper permission cannot be revoked from the window** (t-6178, Windows real-machine run at 0.3.67, 2026-12-11). After "More like
-  this" the agent may start up to N helpers without asking, but the line "Can still start N … without asking in …" with Revoke
-  (`HelperGrants`) renders only in the layout's agent pane (`apps/web/src/layout/builtinPanels.tsx`), which Home's agent cards no
-  longer show, and not in the agent's full view. Show it in the full view (or wherever the agent is opened) so the owner can end the
-  grant before it is used up (`docs/reviews/2026-12-11-real-machine-windows.md`, RM-21).
 - **The TUI's "needs to join again" may follow an old certificate end** (t-6183, 2026-12-11). The window takes a fresh snapshot before
   it says so (`net/certLapse.ts`); the TUI reads only its snapshot's end. A TUI open without a break since before a machine renewed,
   whose machine went offline before the old end, says "needs to join again" after that old end until it reconnects.

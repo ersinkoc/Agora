@@ -2,6 +2,7 @@ import { type StartChoice } from '../components/StartApproval';
 import { ApprovalBanners } from '../components/ApprovalBanner';
 import { requestShown, useAnswerGuard, type AnswerResult } from '../components/useAnswerGuard';
 import { AgentAddress } from '../components/AgentAddress';
+import { HelperGrants, type HelperGrant } from '../components/HelperGrants';
 import { ThemePicker } from '../components/ThemePicker';
 import { WindowFrameStrip, WindowHeader } from '../shell/WindowButtons';
 import { PublicReach } from '../components/SignedIn';
@@ -32,7 +33,7 @@ import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip
 const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 // Focus: one agent, full size. The terminal arrives with the hub connection; until then a placeholder.
-export function Focus({ agent, approvals = [], onResolve, notice, stale = false, source: live, chatSource, sendPrompt, chooseOption, onBack }: {
+export function Focus({ agent, approvals = [], onResolve, notice, stale = false, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack }: {
   agent: AgentTileModel | undefined;
   // What this agent waits on, answered here as in the window (an agent shown full size must not be left waiting).
   approvals?: readonly ApprovalModel[];
@@ -46,6 +47,11 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   chatSource?: ChatSource;
   sendPrompt?: PromptSend;
   chooseOption?: (agentKey: string, kind: 'mode' | 'model', id: string) => Promise<ActionResult>;
+  /** ADR-0057 (t-6434, RM-21): what the agent may still start without asking, as its machine lists it, and ending it (the owner's). */
+  helperGrants?: (agent: AgentTileModel) => Promise<HelperGrant[]>;
+  revokeGrant?: (agent: AgentTileModel, grant: HelperGrant) => Promise<void>;
+  /** How many of its helpers run now: a change reads the permissions again (the remaining count). */
+  helpers?: number;
   onBack: () => void;
 }) {
   const preview = agent?.preview ?? '';
@@ -97,6 +103,9 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         {notice && <div className="border-b border-line px-3 py-2"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
         {agent.terminal === false ? null : <ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} />}
         <AgentAddress key={agent.id} agent={agent} />
+        {/* t-6434 (RM-21): a live "more like this" permission, with Revoke, wherever the agent is opened, as in its pane. */}
+        {helperGrants && revokeGrant && !agent.closed &&
+          <HelperGrants view={agent.id} list={() => helperGrants(agent)} revoke={(g) => revokeGrant(agent, g)} refresh={helpers} live={!stale} />}
         <div className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
           {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} approvals={mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} pinned /></div> : undefined} />
             : asChat ? <PromptBox key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
