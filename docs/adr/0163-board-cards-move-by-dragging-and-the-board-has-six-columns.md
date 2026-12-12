@@ -340,3 +340,30 @@ paths are to dispatch the task to an agent and wait, or to archive it, which hid
 2. Mark done from Review (skipping the report's decision): keep it as Accept only (recommended), or allow it?
 3. A parent with unfinished subtasks: refuse (recommended), or mark the children done with it?
 4. Should Mark done on a claimed task ask the holder to stop first, or end the claim at once as Take back does (recommended)?
+
+## Amendment B. A person's Mark done on a machine's Review board is signed
+
+Status: Accepted 2026-12-12, with its schema as proposed (the maintainer's word: "11 öneriyi de kabul ediyorum", relayed by the lead
+agent-224 and recorded in 6721880e1). Proposed by agent-235 from the t-6485 audit (F2701). Not built yet.
+
+**Context.** On a machine's own board the node verifies a person's Accept (`LocalTaskReviewDecide.authorization`, signed by an owner
+device under `agora-local-task-review-v1`, ADR-0125 Amendment A), but `BoardTaskFinish` has no field for a signature, so the node
+takes a Mark done from the hub alone. Decision 6 above calls Mark done "Take back and Accept in one recorded step", so on a Review
+board the hub can reach what Accept guards. AGENTS.md: the hub cannot widen node policy; sensitive actions need user-signed approvals
+verified on the node. The threat model records it as a residual until this is built.
+
+**Decision.**
+
+1. **Schema (append-only; needs the maintainer's OK):** `BoardTaskFinish.authorization` (5, `DirectoryAuthorization`, the shape
+   `LocalTaskReviewDecide` uses: `device_id`, `nonce`, `expires_at_ms`, `signature`), signed over a new domain
+   `agora-board-finish-v1` that binds the machine, project, task, target, `claim_revision` and a hash of `reason`.
+2. **The window** signs a Mark done or Send to review it sends to a machine's own board with the owner's device, as it signs a local
+   Review decision. The hub's own board needs none: there the hub keeps the board.
+3. **The node** verifies it (owner key, nonce, expiry within 5 minutes) before `edit_own_board_with_release` for a Mark done on a
+   project with Review on, and refuses an unsigned one with `approval.signature_invalid`. One rule: every `finish` to a node is signed,
+   Send to review and a board without Review included.
+4. **Capability:** `board.finish.signed.v1` on the node's link; the hub forwards a `finish` to a node offering it only with the
+   signature, and keeps forwarding unsigned ones to a node that offers only `board.finish.v1`, until those nodes are updated.
+
+**Alternative (not taken).** Keep it unsigned and leave the residual in the threat model: a node owner who wants the guard lists
+`task.board_edit` in `signed_commands`.

@@ -13,6 +13,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   way; with restarts left, the status is read again when the restart comes due and a 0 finishes the agent (t-6430), but an adapter
   already at `max_restarts` is given up on at once (`GaveUp`, exit 1) and the late 0 is never read. It needs earlier crashes in the
   same run and a process that ends 50 ms after its output. Read the status once more (no wait) before giving up.
+- **One damaged review on a machine's board below version 6 sets the whole store aside** (t-6485, 2026-12-12; not proved). The
+  version-6 check (`local_board.rs`, before `sort_rows`) refuses the whole store when any row looks person-finished, and a review whose
+  metadata decodes to its default (empty bytes) counts as one; t-6454 sets a damaged card aside alone. Making it a per-row reason
+  ("version") would change t-6360's deliberate whole-store assertion in `person_finish_open_card_done_and_review_and_version_6_round_trip`;
+  only a damaged row reaches it.
+- **A machine-board card read is not checked again against a grant revoked while it was in flight** (t-6485, 2026-12-12; not proved).
+  `scope.rs` `confine_answer` passes every `TaskRead` answer, where the folder answers re-check access when they arrive, so a member
+  whose project grant is revoked within the command deadline still gets the answer of a read sent before. Its history rows also keep
+  their `text`; latent while a node sends no history.
 - **A transient error writing a machine board's rows-aside sidecar sets the whole board aside for the run** (t-6472, 2026-12-12; not
   proved). `rows_aside::keep` errors, a full disk or EIO included, become `InvalidData`, which the mesh server takes as a store that
   cannot be read: the board is renamed `.corrupt` and comes back at the next start. A sidecar near its 16 MiB cap repeats this at every
