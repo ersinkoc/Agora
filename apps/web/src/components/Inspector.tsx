@@ -206,12 +206,12 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
     {tab === 'changes' && (changed.length === 0 ? <EmptyState icon="check" title={t('empty-changes-title')} hint={t('empty-changes-hint')} /> : <ul className="m-0 grid grid-cols-1 list-none gap-1 p-0">
         {changed.map(a => <li key={a.id} className="min-w-0">
           <div className="flex items-center gap-1">
-            <button type="button" className="ide-row min-w-0 flex-1 justify-between gap-3 py-1.5" onClick={() => (onReview ? onReview(a.id) : onOpen(a.id))} title={`${visible(a.workspace)} · ${visible(a.machine)}`}>
-              <ChangesRowText a={a} />
-              <span className="flex flex-none items-center gap-1">
-                <HeldTooLong agent={a} />
-                <span className="kit-tag flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>
-              </span>
+            <button type="button" className="ide-row min-w-0 flex-1 flex-wrap justify-between gap-x-3 gap-y-1 py-1.5" onClick={() => (onReview ? onReview(a.id) : onOpen(a.id))} title={`${visible(a.workspace)} · ${visible(a.machine)}`}>
+              <span className="flex min-w-0 flex-1 basis-0"><ChangesRowText a={a} /></span>
+              <span className="kit-tag flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>
+              {/* t-6579: what the folder kept too long gets a line of its own under the row, where it may wrap: beside the count it pushed the
+                  name out of a narrow sidebar and ran under the open-beside button. */}
+              {a.heldTooLong && <span className="flex min-w-0 basis-full"><HeldTooLong agent={a} className="kit-tag h-auto max-w-full whitespace-normal py-0.5 text-start" /></span>}
             </button>
             {onPane && <button type="button" className="ide-iconbtn flex-none" onClick={() => onPane(a.id)} aria-label={t('pane-open-beside-named', { name: visible(a.shared ? a.workspace : a.name) })} title={t('pane-open-changes')}><Icon name="splitRight" /></button>}
           </div>

@@ -1,0 +1,1 @@
+- The sidebar's Changes list keeps a folder's name and its count of changed files in view when the folder has kept work too long: that note gets a line of its own under the row instead of pushing the name out (t-6579).
