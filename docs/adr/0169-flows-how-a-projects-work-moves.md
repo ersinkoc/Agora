@@ -302,3 +302,71 @@ wait, ask, branch, history); S3d-3 the give (decision 2); S3d-4 the check (decis
 test with fake agents on two machines, the docs and the threat-model rows (T136 for a shared project, T143 for a hub-carried give)
 before it goes live; S3d-5 the hub offers `flow.v1` to windows.
 The used counts on `FlowChanged` (tasks taken, checks this hour) stay a follow-up.
+
+## Amendment B (Proposed, 2026-12-12): a flow's message to the person reaches them (t-6497)
+
+Status: Proposed (agent-227 at agent-224's request, for the follow-up "A flow's message to the person on a machine's own board is only
+in the node's log"). It is a schema change, so nothing is built until the maintainer's OK.
+
+A `message` step with `to = "person"` (decision 1's table, `docs/specs/flows.md`) is meant for the person who enabled the flow. Today
+it reaches nobody: a machine's own board writes it to the node's log, and the hub's runner of a shared project writes it to the hub's
+log (`agora_mesh::flow_drive`, `MessageTo::Person` has no recipients).
+
+### Why an existing message cannot carry it
+
+- `PersonalNotice` (ADR-0130 Amendment B) and `ProjectNotice` carry no text, and both mean that a task was accepted
+  (`report_revision`, `accepted_ms`). A window that predates this would show a flow's message as "A task you gave · task accepted":
+  reusing either changes the meaning of a published message.
+- `TaskFlowRun.last_note` is one card's last edge note (`Runner` sets it from the edge it took). The next step replaces it, it is
+  read by everyone who reads the board, and nothing tells the person it changed.
+- A mesh post to the project's channel reaches the project's agents as well, and an agent must not take the owner's words for the
+  owner as its own instructions.
+
+### Decisions
+
+1. **The writer says that a message step was taken, without its text or its recipient: `Event.flow_person_message = 140`.**
+   `FlowPersonMessage { string project_id = 1; bytes flow_sha256 = 2; string task_id = 3; string step_id = 4; uint64 at_ms = 5; }`,
+   sent by a node after its driver took a `message` step with `to = "person"` on its own board, only to a hub that agreed on
+   `flow.person_message.v1` (both sides offer it; an older hub gets the node's log line only, as today). The hub takes it only when:
+   - the flow it holds in force for that writer and project (`Snapshot.flows`, the writer's last `FlowChanged`) has that
+     `flow_sha256`;
+   - `step_id` names a `message` step with `to = "person"` in that statement's TOML, as `agora_core::flow::parse` reads it. The text
+     is that step's `text`, from the signed bytes;
+   - the recipient is the person whose device signed that statement (`FlowStatement.signer_device_id`, from the hub's own records of
+     devices), never a person the node names.
+
+   Anything else is dropped and logged. A machine can neither write its own words to the owner nor choose who reads them. The worst
+   it can do is say again what the owner's own statement says, bounded by decision 3.
+2. **The person reads it with their notices: `PersonalNoticesPageResult.flow_messages = 3`.**
+   `repeated FlowPersonNotice flow_messages = 3`, where `FlowPersonNotice { string notice_id = 1; string project_id = 2; string task_id = 3;
+   string flow_name = 4; string text = 5; uint64 created_ms = 6; }`.
+   - The page's cursor (`after_created_ms`, `after_notice_id`) runs over both lists in one order, and `limit` counts both. A notice of a
+     project the person can no longer read is left out of every page, as for `notices`.
+   - The existing hint `PersonalNoticesChanged` tells the person's windows to read their page. A window that predates this ignores
+     field 3, so it never shows a flow's message as an accepted task.
+   - The text is the owner's own, from the statement they signed, shown as plain text.
+3. **Bounds.** `notice_id` is stable over the writer, the project, the hash, the task, the step and `at_ms`, so an event replayed after a
+   reconnect adds nothing. The hub keeps at most 50 flow messages per person, apart from the 50 accepted-task notices so neither pushes
+   out the other, the oldest going first. They count in the 10,000 rows kept with the channel notices, for 30 days.
+4. **The hub's own runner** (Amendment A, a shared project) writes the same row for the person who signed the statement in force when
+   it takes such a step, instead of its log line. No event is needed, since the hub is the writer.
+5. **The window** shows a flow's message in Team chat beside "A task you gave", as "‹flow›: ‹text›" with the task's link. That is one
+   en/tr string. The terminal client lists it with the personal notices.
+
+### Schema (for the maintainer's OK)
+
+| Item | Where | Checked free on `main` |
+|---|---|---|
+| `FlowPersonMessage` (5 fields), `Event.flow_person_message = 140` | `flow.proto`, `events.proto` | 137 is the last arm; ADR-0176 proposes 138 and ADR-0125 Amendment C 139 |
+| `FlowPersonNotice` (6 fields), `PersonalNoticesPageResult.flow_messages = 3` | `commands.proto` | the result ends at `more = 2` |
+| capability `flow.person_message.v1` | `agora-protocol` handshake | not used |
+
+Append-only, with golden fixtures for both messages. The threat model's T136 row gains: "a machine names a flow's message to the person
+by its step; the hub takes the text and the recipient from the owner's signed statement".
+
+### Alternatives considered
+
+- **A text field on `PersonalNotice`.** Rejected: an older window would show the row as an accepted task.
+- **The node sends the text and the person.** Rejected: a machine could then write any words to any person of the hub. The step id
+  is enough, because the hub holds the signed statement.
+- **A mesh post to the project's channel.** Rejected: the owner's words would reach the agents as a channel message.

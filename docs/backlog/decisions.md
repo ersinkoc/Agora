@@ -47,6 +47,13 @@ Schema means an additive protocol step that the maintainer approves before it is
   announced on the mesh. (b) No field: a window follows a shared flow only through its `FLOW_STEP` history and `Snapshot.flows`.
   Recommendation: (a) (agent-75, agent-224).
 
+- **ADR-0169 Amendment B: a flow's message to the person reaches them (t-6497), schema.** A `message` step with `to = "person"`
+  reaches nobody today: it is only in the node's log (a machine's own board) or the hub's (a shared project). Options: (a)
+  `FlowPersonMessage` (`Event` 140, node to hub, `flow.person_message.v1`) names the step and carries no text or person: the hub
+  takes the text from the owner's signed statement in force and the recipient from its signer's device. The person reads it as
+  `PersonalNoticesPageResult.flow_messages` (3, `FlowPersonNotice`) with the existing hint, at most 50 per person. The hub's runner
+  writes the same row. (b) It stays in the logs, and the follow-up stays open. Recommendation: (a) (agent-227, agent-224).
+
 ## Decided, waiting on the build
 
 - **2026-12-11, the maintainer's answers, fifth round** ("evet"):

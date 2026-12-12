@@ -94,7 +94,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   node's driver gets the same steps from `agora_mesh::flow_drive::decide` (`Write.taken`) and drops them for now.
 - **A flow's message to the person on a machine's own board is only in the node's log** (t-6003 Q9, t-6005 S5, 2026-12-11). That board
   has no inbox for the person (`docs/specs/flows.md` "Running a flow on a node's board"); the window shows nothing of it. (A card the flow
-  set aside there now says "Blocked by the flow" in Backlog.)
+  set aside there now says "Blocked by the flow" in Backlog.) The way it would reach the person is ADR-0169 Amendment B (Proposed,
+  t-6497).
 - **A flow's give does not yet look at the plan's routes** (t-6003 S3b-3b, ADR-0169 decision 7, 2026-12-11). On a machine's own
   board a flow gives as a leader does; when the project shares its plan limits (ADR-0156) and the holder's route is `critical` or
   `exhausted`, the flow should message the leader instead of giving a new task on that route. A machine's own board shares no plan
