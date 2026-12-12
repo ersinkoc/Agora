@@ -406,8 +406,9 @@ pub(super) fn schedule_adapter_restart(
     }
 }
 
-/// #902: the end reported for an adapter the node gave up on, and the exit code it may say (`None`: not known). An adapter does not end
-/// on its own, so this end is always a failure and must read as one wherever an end is shown, whatever ended the last process:
+/// #902: the end reported for an adapter the node gave up on, and the exit code it may say (`None`: not known). An adapter that ended by
+/// itself with status 0 is finished and never given up on (t-6430), so this end is always a failure and must read as one wherever an end
+/// is shown, whatever ended the last process:
 /// - its own non-zero exit code is kept;
 /// - a signal is reported as an exit code the way a shell reports it, 128 + the signal (SIGKILL 137), because a window reads only some
 ///   signals (a crash) as a failure and the others (a stop) as a plain end; this mapping is only for an agent the node gave up on, so an

@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **An adapter's clean end whose status comes late is reported as given up once its restart budget is spent** (t-6490, 2026-12-12; not
+  proved). When an adapter's output ends and its process status is not known within 50 ms (`poll_adapters`), the end goes the crash
+  way; with restarts left, the status is read again when the restart comes due and a 0 finishes the agent (t-6430), but an adapter
+  already at `max_restarts` is given up on at once (`GaveUp`, exit 1) and the late 0 is never read. It needs earlier crashes in the
+  same run and a process that ends 50 ms after its output. Read the status once more (no wait) before giving up.
 - **A transient error writing a machine board's rows-aside sidecar sets the whole board aside for the run** (t-6472, 2026-12-12; not
   proved). `rows_aside::keep` errors, a full disk or EIO included, become `InvalidData`, which the mesh server takes as a store that
   cannot be read: the board is renamed `.corrupt` and comes back at the next start. A sidecar near its 16 MiB cap repeats this at every
