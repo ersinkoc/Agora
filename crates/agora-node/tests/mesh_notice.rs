@@ -1485,3 +1485,155 @@ fn a_handoff_resumes_an_ended_agent_that_then_holds_the_task() {
         ..Default::default()
     }));
 }
+
+/// t-6413: restarts `env`'s node on the same folders, as an update does.
+fn restart(env: &mut Env) {
+    drop(env.node.take());
+    let root = env.root.clone();
+    let node = Node::start(&NodeConfig {
+        resume_all: false,
+        node_id: "node-notice".into(),
+        socket: root.join("n.sock"),
+        data_dir: root.join("data"),
+        worktree_root: root.join("worktrees"),
+        manifests_dir: root.join("manifests"),
+        projects: vec![],
+        limits: NodeLimits::default(),
+    })
+    .unwrap();
+    env.node = Some(node);
+}
+
+/// t-6413: an agent of kind `once`, its first prompt read, whose run ended by itself: dormant for mail.
+fn dormant_once(env: &Env) -> String {
+    let id = env.launch_by_person("once");
+    env.wait("the ready box", || {
+        env.screen(&id).ends_with("BOOT-FOOTER>")
+    });
+    env.prompt(&id, "first");
+    env.wait("its own end", || {
+        env.node().mesh.is_dormant(&AgentId::new(id.as_str()))
+    });
+    id
+}
+
+fn is_dormant(env: &Env, id: &str) -> bool {
+    env.node().mesh.is_dormant(&AgentId::new(id))
+}
+
+/// The `send_message` answer to `to` from a sender this test registers (`isError` true: refused).
+fn send_answer(env: &Env, from: &str, to: &str) -> Value {
+    let sock = env
+        .node()
+        .mesh
+        .register(AgentInfo {
+            id: AgentId::new(from),
+            kind: "fixture".into(),
+            node: "node-notice".into(),
+            project: "p".into(),
+            label: from.into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        })
+        .unwrap();
+    let mut w = agora_platform::local_connect(&sock).unwrap();
+    let r = w.try_clone().unwrap();
+    r.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut r = BufReader::new(r);
+    for v in [
+        json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}),
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"send_message","arguments":{"to": to, "body": "come back"}}}),
+    ] {
+        w.write_all(format!("{v}\n").as_bytes()).unwrap();
+    }
+    let mut line = String::new();
+    r.read_line(&mut line).unwrap();
+    line.clear();
+    r.read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+/// t-6413 (F2633, ADR-0167 Amendment B decisions 2 and 3): a person's stop of an agent kept dormant for mail holds across a node's
+/// restart (an update): before it (the stop drops it, and the ledger keeps the no) and after it (the supervisor no longer holds it:
+/// the stop still drops it, and says done). Neither comes back at the next restart, and mail to them is refused, never a resume.
+#[test]
+fn a_persons_stop_of_a_dormant_agent_holds_across_restarts() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let mut env = Env::new("stop-dormant", "mesh.wake_resume = any\n");
+    let before = dormant_once(&env);
+    let after = dormant_once(&env);
+    let stop = |env: &Env, id: &str| {
+        env.client()
+            .call(Cmd::AgentStop(v1::AgentStop {
+                agent_id: id.into(),
+                ..Default::default()
+            }))
+            .unwrap()
+    };
+    assert!(stop(&env, &before).is_ok());
+    assert!(!is_dormant(&env, &before));
+    restart(&mut env);
+    assert!(
+        !is_dormant(&env, &before),
+        "the stop held across the restart"
+    );
+    env.wait("the other is dormant again", || is_dormant(&env, &after));
+    let answer = stop(&env, &after);
+    assert!(
+        answer.is_ok(),
+        "a stop after the restart is taken: {answer:?}"
+    );
+    assert!(!is_dormant(&env, &after));
+    restart(&mut env);
+    assert!(!is_dormant(&env, &before) && !is_dormant(&env, &after));
+    for (from, id) in [("sender-7", &before), ("sender-8", &after)] {
+        let a = send_answer(&env, from, id);
+        assert_eq!(
+            a["result"]["isError"], true,
+            "mail to a stopped agent is refused: {a}"
+        );
+    }
+    assert!(!env.audit().contains("mesh_resume "), "{}", env.audit());
+}
+
+/// t-6413 (F2634, ADR-0167 Amendment B decision 1): the owner's `agora agent standby ID off` for an agent kept dormant for mail drops
+/// it (the node answers off and means it): its mail is refused, never a resume, and a node's restart does not bring it back.
+#[test]
+fn standby_off_drops_a_dormant_agent_for_good() {
+    use agora_node::mesh_standby::{prepare, request_path, result_path, Outcome, Request};
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let mut env = Env::new("off-dormant", "mesh.wake_resume = any\n");
+    let id = dormant_once(&env);
+    let data = env.root.join("data");
+    prepare(&data).unwrap();
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    agora_platform::write_private(
+        &request_path(&data, &id),
+        Request::Off(now).line().as_bytes(),
+    )
+    .unwrap();
+    env.wait("the node's off", || {
+        std::fs::read_to_string(result_path(&data, &id))
+            .ok()
+            .and_then(|t| Outcome::parse(&t))
+            .is_some_and(|(o, _)| o == Outcome::Off)
+    });
+    env.wait("it is dropped", || !is_dormant(&env, &id));
+    let a = send_answer(&env, "sender-9", &id);
+    assert_eq!(a["result"]["isError"], true, "mail to it is refused: {a}");
+    restart(&mut env);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!is_dormant(&env, &id), "a restart does not bring it back");
+    assert!(!env.audit().contains("mesh_resume "), "{}", env.audit());
+}

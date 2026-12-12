@@ -3001,12 +3001,17 @@ impl MeshServer {
         ledger: &crate::ledger::Ledger,
     ) {
         let notices = self.notices();
-        let keep = (notices.wake_resume() != crate::mesh_notice::WakeTerminal::Off)
+        let ended_by_itself = (notices.wake_resume() != crate::mesh_notice::WakeTerminal::Off)
             .then(|| ledger.get(agent.as_str()))
             .flatten()
             .filter(|e| e.ended && e.end == crate::ledger::END_SELF)
-            .and_then(|e| e.run)
-            .filter(|run| !notices.standby_declined(agent, Some(*run)));
+            .and_then(|e| e.run);
+        let keep = ended_by_itself.filter(|run| !notices.standby_declined(agent, Some(*run)));
+        // t-6413 (F2b): the owner turned standby off for this run, and the decline goes once the run is no longer live: the ledger
+        // keeps the no, so a node's restart does not make it dormant after all.
+        if ended_by_itself.is_some() && keep.is_none() {
+            ledger.end_by_request(agent.as_str(), now_ms());
+        }
         match keep {
             Some(run) => {
                 self.go_dormant(agent, reason, run, now_ms().saturating_add(DORMANT_KEEP_MS))

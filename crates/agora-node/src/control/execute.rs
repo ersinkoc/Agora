@@ -932,6 +932,17 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     return Ok(ok_empty());
                 }
             }
+            // t-6413 (ADR-0167 Amendment B decisions 2 and 3): an agent the supervisor no longer holds (after a node's restart) but
+            // the mesh keeps dormant for mail: a person's stop drops it, and the ledger keeps the no, so it is never resumed.
+            if let (Err(SupervisorError::NotFound(_)), Some(mesh)) = (&stopped_now, &ctx.mesh) {
+                if mesh.is_dormant(&id) {
+                    if let Some(ledger) = &ctx.ledger {
+                        ledger.end_by_request(id.as_str(), crate::daemon::now_ms());
+                    }
+                    mesh.forget_dormant(&id);
+                    return Ok(ok_empty());
+                }
+            }
             let (events, ending) = stopped_now.map_err(sup_err)?;
             ending.finish();
             let mut stopped = vec![(id, events)];
@@ -946,7 +957,15 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 }
             }
             for (id, events) in stopped {
+                // t-6413: a person's stop of an agent whose run had already ended by itself is a no to its resume for mail: the
+                // ledger keeps it (a node's restart restores no dormant agent from it), and its dormant inbox goes now.
+                if let Some(ledger) = &ctx.ledger {
+                    ledger.end_by_request(id.as_str(), crate::daemon::now_ms());
+                }
                 if let Some(mesh) = &ctx.mesh {
+                    if mesh.is_dormant(&id) {
+                        mesh.forget_dormant(&id);
+                    }
                     mesh.unregister_because(&id, "stopped");
                 }
                 if let Some(s) = &ctx.spawn {

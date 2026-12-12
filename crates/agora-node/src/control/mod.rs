@@ -388,6 +388,11 @@ impl ControlContext {
         self
     }
 
+    /// t-6413: the node's session ledger, for the mail resume's second guard (`daemon::workers::mail_resume_round`).
+    pub(crate) fn ledger(&self) -> Option<&Arc<crate::ledger::Ledger>> {
+        self.ledger.as_ref()
+    }
+
     /// ADR-0060: the session ledger `agent.resume` reads.
     #[must_use]
     pub fn with_ledger(mut self, ledger: Arc<crate::ledger::Ledger>) -> Self {

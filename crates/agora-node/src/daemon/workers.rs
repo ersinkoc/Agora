@@ -325,6 +325,21 @@ pub(super) fn mail_resume_round(
             state.forget(&due.agent);
             continue;
         }
+        // t-6413, a second guard before any resume: the owner's no is kept by the ledger (a person's stop, standby off), and a
+        // decline of the run may be held now; either drops it, its senders told it is gone.
+        if let Some(ledger) = ctx.ledger() {
+            let entry = ledger.get(due.agent.as_str());
+            let run = entry.as_ref().and_then(|e| e.run);
+            let declined = notices.standby_declined(&due.agent, run);
+            if declined {
+                ledger.end_by_request(due.agent.as_str(), crate::daemon::now_ms());
+            }
+            if declined || !entry.is_some_and(|e| e.ended && e.end == crate::ledger::END_SELF) {
+                mesh.forget_dormant(&due.agent);
+                state.forget(&due.agent);
+                continue;
+            }
+        }
         let line = notices.wake_resume();
         let leader = (line == WakeTerminal::Leader)
             .then(|| mesh.leader_of_dormant(&due.agent))
@@ -840,6 +855,7 @@ pub(super) fn look_for_notices(
     mesh: &Arc<crate::mesh_server::MeshServer>,
     chat: &Arc<crate::chat::ChatBoard>,
     views: &[crate::supervisor::AgentView],
+    ledger: &crate::ledger::Ledger,
 ) {
     // t-6321: the running agents no mail can reach (no mesh tools, nothing connected), said by the broker as `reach = none`.
     // From the views the loop already has, so the supervisor (whose lock the input path shares) is not asked.
@@ -900,6 +916,12 @@ pub(super) fn look_for_notices(
         .collect();
     for (id, outcome) in notices.standby_look(&live, now_ms()) {
         crate::log_line!("mesh standby: {} {}", id.as_str(), outcome.words());
+        // t-6413 (ADR-0167 Amendment B decision 1): the owner's off for an agent kept dormant for mail drops it, and the ledger keeps
+        // the no, so neither its mail nor a node's restart brings it back.
+        if outcome == crate::mesh_standby::Outcome::Off && mesh.is_dormant(&id) {
+            ledger.end_by_request(id.as_str(), now_ms());
+            mesh.forget_dormant(&id);
+        }
     }
     // Amendment A: the terminal runs the machine's line covers now (not declined by the owner).
     let covered: std::collections::BTreeSet<AgentId> =

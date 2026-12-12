@@ -270,7 +270,9 @@ session); the quiet time, the empty box and the typed check still hold. Each try
 brought it back, and whether it began a new session) or `… skipped reason=<word>`. `agora doctor` names the line's value
 (`mesh-wake-resume-off`, `-leader` or `-any`), the latest resume within a day (`mesh-resume-last`) and, as a warning, the agents a
 bound held back within the hour (`mesh-resume-held`). A person's stop, the owner's
-per-run `agora agent standby ID off`, forgetting the agent, or the line `off` keep an agent from going dormant or drop it.
+per-run `agora agent standby ID off`, forgetting the agent, or the line `off` keep an agent from going dormant or drop it. A
+person's stop and the owner's off are kept in the session ledger as a stop asked for, so a node's restart does not bring the agent
+back. A stop after a restart, of an agent the node keeps dormant but no longer runs, is taken too (t-6413).
 When the node does not resume a dormant agent for what came (the line does not cover the items, or a skip above), each sender of
 those items, an agent here or one on another machine (through its machine, as below), gets one `delivery_waiting` notice from the
 agent at once: `notice=gone count=<n> route=resume reason=<word>` (`ended` when the line does not cover them, else the skip's word),

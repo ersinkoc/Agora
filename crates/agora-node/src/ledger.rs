@@ -1222,6 +1222,29 @@ impl Ledger {
         true
     }
 
+    /// t-6413 (ADR-0167 Amendment B decisions 2 and 3): the owner said no to this ended agent after its end (a person's stop, or
+    /// `agora agent standby ID off`): its end is recorded as asked for ([`END_REQUEST`]), so it is never kept dormant again, never
+    /// restored at a node's start and never resumed for mail. Only an ended entry changes; `true` when one did.
+    pub fn end_by_request(&self, agent_id: &str, now_ms: u64) -> bool {
+        let mut st = self.st();
+        let changed = match st.entries.get_mut(agent_id) {
+            Some(e) if e.ended && e.end != END_REQUEST => {
+                e.end = END_REQUEST.to_string();
+                e.updated_at_ms = now_ms;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            st.dirty = true;
+        }
+        drop(st);
+        if changed {
+            let _ = self.flush();
+        }
+        changed
+    }
+
     /// ADR-0062 item 4: the node brought this agent back by itself now.
     pub fn mark_auto_resumed(&self, agent_id: &str, now_ms: u64) {
         let mut st = self.st();
@@ -1863,6 +1886,37 @@ mod tests {
             state: state as i32,
             reported: false,
         })
+    }
+
+    /// t-6413: the owner's no after a run's own end (a person's stop of an ended agent, standby off) is written as a stop asked for,
+    /// kept through a restart of the node, and only for an ended entry: a running one, an unknown one and one already so are left.
+    #[test]
+    fn a_no_after_its_own_end_is_kept_as_a_stop_asked_for() {
+        let exited = |id: &str, code: i32| {
+            Body::AgentExited(v1::AgentExited {
+                agent_id: id.into(),
+                exit_code: code,
+            })
+        };
+        let dir = temp("end-by-request");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        l.observe(&started("agent-2", "/wt/b", ""), 1);
+        l.observe(&exited("agent-1", 0), 2);
+        assert_eq!(l.get("agent-1").unwrap().end, END_SELF);
+        assert!(l.end_by_request("agent-1", 3));
+        assert_eq!(l.get("agent-1").unwrap().end, END_REQUEST);
+        assert!(!l.end_by_request("agent-1", 4), "already so");
+        assert!(!l.end_by_request("agent-2", 4), "still running");
+        assert_eq!(l.get("agent-2").unwrap().end, "");
+        assert!(!l.end_by_request("agent-9", 4), "unknown");
+        drop(l);
+        let again = Ledger::open(&dir, 5).unwrap();
+        assert_eq!(
+            again.get("agent-1").unwrap().end,
+            END_REQUEST,
+            "kept through a restart"
+        );
     }
 
     /// t-6322 (ADR-0167 Amendment B): why a run ended is kept: `self` for its own exit, `request` for a stop someone asked for; an exit

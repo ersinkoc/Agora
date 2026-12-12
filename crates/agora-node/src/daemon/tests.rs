@@ -2589,7 +2589,13 @@ mod standby_look_tests {
             let (tx, rx) = mpsc::channel();
             let (sup, mesh, chat) = (Arc::clone(&sup), Arc::clone(&mesh), Arc::clone(&chat));
             std::thread::spawn(move || {
-                super::super::workers::look_for_notices(&sup, &mesh, &chat, &[]);
+                super::super::workers::look_for_notices(
+                    &sup,
+                    &mesh,
+                    &chat,
+                    &[],
+                    &crate::ledger::Ledger::in_memory(),
+                );
                 let _ = tx.send(());
             });
             (rx.recv_timeout(wait).is_ok(), rx)

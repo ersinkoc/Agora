@@ -1425,7 +1425,7 @@ impl Node {
                         // delivered on a thread of its own.
                         if notices_looked.elapsed() >= NOTICE_LOOK_EVERY {
                             notices_looked = Instant::now();
-                            look_for_notices(&sup, &mesh, &chat, &views);
+                            look_for_notices(&sup, &mesh, &chat, &views, &ledger_tick);
                             look_for_unread(&mut unread_feed, &mesh, &ev, &views, notices_looked);
                             look_for_reach(&mut reach_feed, &mesh, &ev, &views, notices_looked);
                         }
