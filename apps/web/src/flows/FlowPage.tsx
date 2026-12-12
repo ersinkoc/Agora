@@ -10,7 +10,7 @@ import { hubNow } from '../net/hubClock';
 import { visible } from '../net/hidden';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { slotWord, type FlowBinding } from './flow';
-import { FlowRunLine, FlowStatePill, StopFlowButton, flowEndLine, tasksTaken } from './FlowBoard';
+import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, tasksTaken } from './FlowBoard';
 import { FlowSteps } from './FlowSteps';
 import { SetupFlowButton } from './SetupFlow';
 import { flowKey, useProjectFlow, type MachineFlowChoice, type ProjectFlow } from './flowSource';
@@ -23,12 +23,14 @@ export function tasksInFlow(board: BoardModel, flow: ProjectFlow): BoardTaskMode
   return board.tasks.filter((task) => task.flowRun?.sha === flow.sha && task.flowRun.state !== 'ended');
 }
 
-function Use({ label, used, limit, note }: { label: string; used?: number; limit: number; note?: string }) {
+/** One limit and how much of it is used; `full` (a running flow at this limit, t-6579) takes the warning tone and says so. */
+function Use({ label, used, limit, note, full }: { label: string; used?: number; limit: number; note?: string; full?: boolean }) {
   return (
-    <div className="flow-use" data-flow-use="">
+    <div className="flow-use" data-flow-use="" data-flow-use-full={full ? '' : undefined}>
       <div className="flex items-baseline gap-2 text-caption"><span className="flex-1 text-muted">{label}</span>
         <b className="tabular-nums">{used !== undefined ? t('flow-use-of', { used, limit }) : t('flow-use-up-to', { limit })}</b></div>
-      {used !== undefined ? <progress className="flow-use__bar" value={used} max={limit} aria-label={`${label}: ${t('flow-use-of', { used, limit })}`} /> : note && <span className="text-caption text-muted">{note}</span>}
+      {used !== undefined ? <progress className={`flow-use__bar${full ? ' flow-use__bar--full' : ''}`} value={used} max={limit} aria-label={`${label}: ${t('flow-use-of', { used, limit })}`} /> : note && <span className="text-caption text-muted">{note}</span>}
+      {full && <span className="flow-use__full text-caption">{t('flow-use-limit-reached')}</span>}
     </div>
   );
 }
@@ -60,6 +62,7 @@ export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean 
   const here = new Map<string, number>();
   for (const task of tasks) if (task.flowRun) here.set(task.flowRun.stepId, (here.get(task.flowRun.stepId) ?? 0) + 1);
   const machines = source.machines(key);
+  const full = flowAtLimit(flow, tasksTaken(board.tasks, flow));
   return (
     <div className="flow-page grid gap-3" data-flow-page={flow.state}>
       <section className="kit-card grid gap-3" aria-label={flow.name}>
@@ -77,8 +80,8 @@ export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean 
           {flow.state !== 'enabled' && `${flow.known ? ' ' : ''}${flowEndLine(flow, now)}`}
         </p>
         {!flow.known && <div className="flow-uses">
-          <Use label={t('flow-use-tasks')} used={flow.used?.tasks ?? tasksTaken(board.tasks, flow)} limit={flow.limits.tasks} />
-          <Use label={t('flow-use-checks')} used={flow.used?.checksThisHour} limit={flow.limits.checksPerHour} />
+          <Use label={t('flow-use-tasks')} used={flow.used?.tasks ?? tasksTaken(board.tasks, flow)} limit={flow.limits.tasks} full={full.tasks} />
+          <Use label={t('flow-use-checks')} used={flow.used?.checksThisHour} limit={flow.limits.checksPerHour} full={full.checks} />
           <Use label={t('flow-use-steps')} limit={flow.limits.stepsPerTask} note={flow.used?.mostSteps !== undefined ? t('flow-use-most-steps', { count: flow.used.mostSteps }) : undefined} />
         </div>}
         {phone && <StopFlowButton source={source} flow={flow} size="md" wide />}

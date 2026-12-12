@@ -5339,6 +5339,9 @@ flow-facts-tasks-used = { $used } of { $limit } tasks taken
 flow-facts-tasks = up to { $limit } tasks
 flow-facts-checks-used = { $used } of { $limit } checks this hour
 flow-facts-checks = up to { $limit } checks an hour
+# t-6579: a running flow at a limit: all it may take, or all the checks this hour allows.
+flow-facts-tasks-full = all { $limit } tasks taken
+flow-facts-checks-full = all { $limit } checks of this hour used
 flow-facts-until = until { $time }
 flow-line-name = Flow { $name }
 flow-line-budget-spent = It took its { $tasks } tasks. Work already given stays with its agents.
@@ -5396,6 +5399,7 @@ flow-use-tasks = Tasks taken
 flow-use-checks = Checks this hour
 flow-use-steps = Steps a task
 flow-use-most-steps = the most a task has used: { $count }
+flow-use-limit-reached = Limit reached
 flow-parts-title = Who does each part
 flow-part-role = { $role } role
 flow-part-agent = { $agent } only

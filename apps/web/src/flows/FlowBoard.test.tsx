@@ -187,3 +187,29 @@ describe('a flow on the board (t-6005)', () => {
     expect(host.querySelectorAll('[data-flow-stop="flow"]')).toHaveLength(1);
   });
 });
+
+describe('a flow at its limits (t-6579)', () => {
+  it('says a running flow reached a limit in words and in the warning tone, on the line and on the page', () => {
+    mount(fixedFlowSource('p', AT, { used: { tasks: 10, checksThisHour: 20 } }), <><BoardFlowLine flowKey="p" tasks={board.tasks} onOpen={() => {}} /><FlowPage board={board} /></>);
+    const facts = host.querySelector('.flow-line__facts')!;
+    expect(facts.classList.contains('flow-line__facts--full')).toBe(true);
+    expect(facts.textContent).toContain('all 10 tasks taken · all 20 checks of this hour used');
+    const full = host.querySelectorAll('[data-flow-use-full]');
+    expect(full).toHaveLength(2);
+    for (const use of full) {
+      expect(use.querySelector('.flow-use__bar--full')).not.toBeNull();
+      expect(use.textContent).toContain('Limit reached');
+    }
+  });
+
+  it('keeps the plain tone one short of a limit, and while paused (the paused line says it)', () => {
+    mount(fixedFlowSource('p', AT, { used: { tasks: 9, checksThisHour: 19 } }), <><BoardFlowLine flowKey="p" tasks={board.tasks} onOpen={() => {}} /><FlowPage board={board} /></>);
+    expect(host.querySelector('.flow-line__facts--full')).toBeNull();
+    expect(host.querySelector('[data-flow-use-full]')).toBeNull();
+    host.remove();
+    mount(fixedFlowSource('p', AT, { state: 'budget_spent', used: { tasks: 10, checksThisHour: 20 } }), <FlowPage board={board} />);
+    expect(host.querySelector('[data-flow-use-full]')).toBeNull();
+    // Paused, its checks of this hour still count: the row stays.
+    expect(host.querySelectorAll('[data-flow-use]')).toHaveLength(3);
+  });
+});

@@ -37,12 +37,24 @@ export function flowFactParts(flow: ProjectFlow, now: number, taken?: number): s
   if (flow.known) return [t('flow-facts-earlier')];
   const { limits, used } = flow;
   const tasks = used?.tasks ?? taken;
+  const checks = used?.checksThisHour;
+  const full = flowAtLimit(flow, taken);
   const parts = [
-    tasks !== undefined ? t('flow-facts-tasks-used', { used: tasks, limit: limits.tasks }) : t('flow-facts-tasks', { limit: limits.tasks }),
-    used?.checksThisHour !== undefined ? t('flow-facts-checks-used', { used: used.checksThisHour, limit: limits.checksPerHour }) : t('flow-facts-checks', { limit: limits.checksPerHour }),
+    full.tasks ? t('flow-facts-tasks-full', { limit: limits.tasks })
+      : tasks !== undefined ? t('flow-facts-tasks-used', { used: tasks, limit: limits.tasks }) : t('flow-facts-tasks', { limit: limits.tasks }),
+    full.checks ? t('flow-facts-checks-full', { limit: limits.checksPerHour })
+      : checks !== undefined ? t('flow-facts-checks-used', { used: checks, limit: limits.checksPerHour }) : t('flow-facts-checks', { limit: limits.checksPerHour }),
   ];
   if (flow.state === 'enabled') parts.push(t('flow-facts-until', { time: resetShortText(flow.expiresAtMs, now) }));
   return parts;
+}
+
+/** t-6579: which limits a running flow has reached: all its tasks taken, or all of this hour's checks used. */
+export function flowAtLimit(flow: ProjectFlow, taken?: number): { tasks: boolean; checks: boolean } {
+  if (flow.state !== 'enabled' || flow.known) return { tasks: false, checks: false };
+  const tasks = flow.used?.tasks ?? taken;
+  const checks = flow.used?.checksThisHour;
+  return { tasks: tasks !== undefined && tasks >= flow.limits.tasks, checks: checks !== undefined && checks >= flow.limits.checksPerHour };
 }
 
 /** Why a flow that is not running stopped, in a sentence. */
@@ -93,15 +105,17 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   if (!source || !flow || flow.state === 'replaced') return null;
   const now = source.now ?? hubNow();
   const running = flow.state === 'enabled';
-  const parts = running ? flowFactParts(flow, now, tasksTaken(tasks, flow)) : [flowEndLine(flow, now)];
+  const taken = tasksTaken(tasks, flow);
+  const parts = running ? flowFactParts(flow, now, taken) : [flowEndLine(flow, now)];
   const facts = parts.join(' · ');
+  const full = flowAtLimit(flow, taken);
   return (
     <div className={`flow-line ${flow.state === 'budget_spent' ? 'flow-line--paused' : ''}`} data-flow-line={flow.state}>
       <Icon name={flow.state === 'budget_spent' ? 'warn' : 'flow'} className={`size-4 flex-none ${flow.state === 'budget_spent' ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main">
         <b className="flow-line__name">{t('flow-line-name', { name: flow.name })}</b>
         <FlowStatePill state={flow.state} />
-        <span className="flow-line__facts" title={facts}>{parts.map((p, i) => <span key={i} className="flow-line__fact" data-flow-fact={i}>{i > 0 && <span className="flow-line__dot"> · </span>}{p}</span>)}</span>
+        <span className={`flow-line__facts${full.tasks || full.checks ? ' flow-line__facts--full' : ''}`} title={facts}>{parts.map((p, i) => <span key={i} className="flow-line__fact" data-flow-fact={i}>{i > 0 && <span className="flow-line__dot"> · </span>}{p}</span>)}</span>
       </span>
       <Button size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
       <StopFlowButton source={source} flow={flow} />

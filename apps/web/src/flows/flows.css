@@ -29,6 +29,8 @@
 .flow-line__fact { flex: none; white-space: nowrap; }
 .flow-line__fact:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .flow-line__dot { white-space: pre; }
+/* t-6579: a running flow at a limit: the facts, its bar and its words take the warning tone, as a plan near its limit does. */
+.flow-line__facts--full { color: var(--state-needs-you); }
 @container (max-width: 40rem) {
   .flow-line { flex-wrap: wrap; }
   .flow-line__main { flex-wrap: wrap; row-gap: 0.25rem; }
@@ -62,6 +64,9 @@
 .flow-use__bar::-webkit-progress-bar { background: var(--surface-2); }
 .flow-use__bar::-webkit-progress-value { background: var(--state-working); border-radius: var(--radius-full); }
 .flow-use__bar::-moz-progress-bar { background: var(--state-working); border-radius: var(--radius-full); }
+.flow-use__bar--full::-webkit-progress-value { background: var(--state-needs-you); }
+.flow-use__bar--full::-moz-progress-bar { background: var(--state-needs-you); }
+.flow-use__full { color: var(--state-needs-you); }
 /* Its own container, so its columns follow the page wherever it sits (the Board place, the phone). */
 .flow-page { container-type: inline-size; }
 .flow-page-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 0.75rem; align-items: start; }

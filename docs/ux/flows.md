@@ -26,7 +26,9 @@ Over the columns, under the filters, while a flow is in force or just ended: **F
 **Ended**, **Stopped**), what of its limits is used ("3 of 10 tasks taken · 6 of 20 checks this hour", as the board's writer counts them
 (`FlowInForce.use`, `FlowUseChanged`, ADR-0176); from an older writer, the tasks counted from the cards and "up to 20 checks an hour")
 and until when, with **Open**
-(the Flow page) and **Stop** (the owner). Paused (its limits are spent) is in the needs-you tint with **Set up again…**; Ended and
+(the Flow page) and **Stop** (the owner). A running flow at a limit says so ("all 10 tasks taken", "all 20 checks of this hour used")
+in the needs-you colour, as a plan near its limit does, and its meter on the Flow page says **Limit reached** (t-6579). Paused (its
+limits are spent) is in the needs-you tint with **Set up again…**; Ended and
 Stopped can be closed with ×, and come back with the next change. With no flow there is no line.
 
 ## A card's run line (frame 1)
