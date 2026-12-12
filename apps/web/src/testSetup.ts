@@ -16,3 +16,10 @@ if (!new Intl.NumberFormat().resolvedOptions().locale.startsWith('en')) {
   Object.defineProperty(English, 'supportedLocalesOf', { value: Base.supportedLocalesOf.bind(Base) });
   Object.defineProperty(Intl, 'NumberFormat', { value: English, configurable: true, writable: true });
 }
+// Turkish is its own chunk in the window, loaded before the first paint (t-6517). Tests switch to it synchronously with
+// `setLanguage('tr')`, so it is loaded here, before any test runs. A dynamic import, after the navigator override above: a static
+// one would be hoisted above it and i18n would start in the machine's language.
+const { loadLanguage } = await import('./i18n');
+await loadLanguage('tr');
+
+export {};

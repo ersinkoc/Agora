@@ -33,7 +33,7 @@ recalibrated at the Phase 2 and Phase 3 exits, never relaxed silently.
 | Hub on 2 vCPU / 2 GB | 100 nodes, 50 clients, 5,000 events/s sustained; ≤ 300 MB RSS |
 | Cold start | node ≤ 200 ms; hub ≤ 500 ms; client first useful paint ≤ 1.5 s (≤ 500 ms cached) |
 | Single binary incl. web assets | ≤ 48 MB on Windows, ≤ 40 MB on Linux and macOS (ADR-0022 Amendment A) |
-| Web bundle | entry chunk ≤ 1.10 MB gzip, the Office's chunk ≤ 213 kB gzip, the whole app ≤ 1.66 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
+| Web bundle | entry chunk ≤ 935 kB gzip, the Office's chunk ≤ 213 kB gzip, the whole app ≤ 1.58 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
 
 ### Measured at the Phase 2 exit (node, Linux, development machine)
 
@@ -640,19 +640,20 @@ same commit.
 
 | Size | Budget | 7d1b1984b (2026-12-08) | v0.3.68 | ac3c62e3a (2026-12-12) |
 | --- | ---: | ---: | ---: | ---: |
-| Entry chunk (`index-*.js`), gzip: every window loads and parses it before its first paint | 1,100,000 | 868,735 | 1,036,271 | 1,058,413 |
+| Entry chunk (`index-*.js`), gzip: every window loads and parses it before its first paint | 935,000 (1,100,000 until t-6517) | 868,735 | 1,036,271 | 1,058,413 |
 | The 3D Office's chunk (`Office-*.js`), gzip: loaded when the Office opens | 213,000 | 192,644 | 196,320 | 203,704 |
-| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,660,000 | 1,377,090 | 1,556,635 | 1,586,500 |
+| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,580,000 (1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
 
 Bytes, decimal. Each build is a clean export with the same `node_modules`. The budgets were set about 4% (entry) and 5% over the last
-column.
+column; t-6517 lowered the entry's below it (next section).
 
 **Where the bytes are** (entry and Office chunks, minified, by source map, on 6721880e1, whose web differs from ac3c62e3a's only by
 t-6510): the generated protobuf code `src/gen/agora.js` 1.19 MB (29% of the JS; `scripts/gen-ts.sh` already drops verify, convert,
 delimited and type URLs), three.js 432 kB (Office chunk only), react-dom 207 kB, then the window's own modules, none over 55 kB. The
-entry chunk also carries both `web.ftl` files raw (en 302 kB, tr 320 kB). From 7d1b1984b to v0.3.68 the entry chunk grew 696 kB raw
-(166 kB gzip): the protobuf code 161 kB, the flows UI about 45 kB, smol-toml 11 kB and many features' few kB each. From v0.3.68 to
-6721880e1, 83 kB raw, spread thin (the Office's t-6313 and t-6314 steps 15 kB, the rest 1 to 6 kB a feature).
+entry chunk carried both `web.ftl` files raw (en 302 kB, tr 320 kB) until t-6517, which left English in it and made every other
+language a chunk of its own. From 7d1b1984b to v0.3.68 the entry chunk grew 696 kB raw (166 kB gzip): the protobuf code 161 kB, the
+flows UI about 45 kB, smol-toml 11 kB and many features' few kB each. From v0.3.68 to 6721880e1, 83 kB raw, spread thin (the Office's
+t-6313 and t-6314 steps 15 kB, the rest 1 to 6 kB a feature).
 
 **First load against the 1.5 s budget** (`vite preview` of each build, headless Chromium on blackview's GPU, 1440 × 900, ms from
 navigation to the first element drawn, medians of 3 to 7 rounds; load average 11 to 13 from cargo gates, so runs of one build differed
@@ -665,6 +666,24 @@ chunk's gzip bytes. Splitting it so the first paint loads only what the snapshot
 demo window's ready time and 93 to 140 ms off the sign-in page's at 4×, with the decode unchanged. Its first cut: `scripts/gen-ts.sh`
 no longer generates the hub-to-hub standby's `replica.proto`, which the window never uses: 19.7 kB of the entry chunk raw and 1.7 kB
 gzip.
+
+### Only the chosen language is loaded (t-6517, 2026-12-12)
+
+English is the source and the fallback, so its messages stay in the entry chunk; Turkish (and any later language) is its own chunk
+(`web-*.js`, 320 kB raw, 89 kB gzip), loaded when it is chosen. `main.tsx` draws nothing until `languageReady()`, so a window in
+Turkish never shows English first: in every measured round the page's `lang` was already `tr` when the window first drew into
+`#root`. A language chosen later is drawn once its chunk is in; one that cannot be loaded leaves the window in English.
+
+The entry chunk went from 1,059,558 to 888,290 bytes gzip (−171 kB, −16 %; raw 4.52 to 3.90 MB): Turkish left it, and so did a second
+copy of English. `SOURCES[lang] ?? webEn` was the string's second use, and the minifier writes a string constant out at every use, so
+the chunk had carried English's 302 kB twice (found by agent-42, t-6569); `check-web-size.mjs` now fails when a language's `web.ftl`
+is in the built app other than exactly once. The entry budget went from 1,100,000 to 935,000 and the whole app's as embedded from
+1,660,000 to 1,580,000 (it is now 1,504,588), each about 5 % over, so the room the change made is not spent unseen. An English window
+transfers that much less (1106 to 1018 kB at first load before the duplicate went, served as the hub does since t-6524); a Turkish one
+transfers less too, in one more request after the entry chunk runs (the Turkish chunk is 89 kB gzip). The first-load times (headless
+Chromium, CPU throttled 4×, loopback and 20 Mbit/s, en and tr) did not separate from the noise on blackview: load average 7 to 17 from
+other agents' builds, and two runs of one build differed by up to 80 %. Same pixels: the Docker visual regression 26/26 at 0 px, and
+sign-in, Home and Settings in Turkish and English, dark and light, identical between the builds before and after.
 
 ### The hub sends the window's files cached and gzip (t-6524, 2026-12-12)
 

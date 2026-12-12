@@ -13,8 +13,10 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync, gzipSync } from 'node:zlib';
 
-/** Bytes (decimal units). Set 2026-12-12 (t-6516) from 0.3.69 + a day: entry 1.06 MB, Office 203 kB, dist 1.58 MB. */
-const BUDGETS = { entryGzip: 1_100_000, officeGzip: 213_000, distDeflate: 1_660_000 };
+/** Bytes (decimal units). Set 2026-12-12 (t-6516) from 0.3.69 + a day: entry 1.06 MB, Office 203 kB, dist 1.58 MB; the entry's lowered
+ *  to about 5 % over its 888 kB once only the chosen language was loaded, once, and the dist's to about 5 % over its 1.50 MB
+ *  (t-6517). */
+const BUDGETS = { entryGzip: 935_000, officeGzip: 213_000, distDeflate: 1_580_000 };
 
 function files(dir) {
   return readdirSync(dir).flatMap((name) => {
@@ -52,7 +54,22 @@ for (const [key, label] of [['entryGzip', `entry ${sizes.entry}, gzip`], ['offic
   if (!ok) over++;
   console.log(`${ok ? 'ok  ' : 'OVER'} ${label}: ${size.toLocaleString('en')} of ${budget.toLocaleString('en')} bytes (${((size / budget) * 100).toFixed(1)}%)`);
 }
+// Each language's messages are in the built app exactly once (t-6517): the minifier writes a string constant out at every use, so a
+// second use of an imported .ftl put its 302 kB in a chunk twice; none would be a language the window cannot load (or text this search
+// no longer finds, which must not pass unseen).
+const locales = join(root, 'locales');
+const scripts = files(join(dist, 'assets')).filter((path) => path.endsWith('.js')).map((path) => readFileSync(path, 'utf8'));
+for (const lang of readdirSync(locales)) {
+  const ftl = join(locales, lang, 'web.ftl');
+  let head;
+  // The first line, without a Windows checkout's CR: the built string writes line ends as escapes.
+  try { head = readFileSync(ftl, 'utf8').split(/\r?\n/)[0]; } catch { continue; }
+  if (!head || head.length < 20) continue;
+  const copies = scripts.reduce((n, text) => n + text.split(head).length - 1, 0);
+  if (copies !== 1) over++;
+  console.log(`${copies === 1 ? 'ok  ' : 'OVER'} locales/${lang}/web.ftl: in the built app ${copies} time(s), once expected`);
+}
 if (over) {
-  console.error(`check-web-size: ${over} size(s) over budget in ${relative(process.cwd(), dist) || '.'}; see docs/design/performance.md, "The web bundle's size"`);
+  console.error(`check-web-size: ${over} check(s) failed in ${relative(process.cwd(), dist) || '.'}; see docs/design/performance.md, "The web bundle's size"`);
   process.exit(1);
 }
