@@ -3635,6 +3635,15 @@ edit`), and an edit whose card its own store could not read back. The hub publis
 so the owner's window offers To do, Reopen, Add inside To do and Move up or down on that machine's board, and sends those edits to
 it. That board has no Mark done, Send to review, Archive or history yet.
 
+Such a node also offers `task.read.local.v1` (t-6381): it answers a `TaskRead` for a card on that board, sent by the hub to the node
+named as `target_node`, under the grant's project. The answer is the card's detail as plain text (at most 16 KiB, the node's secrets
+taken out), its dependencies, no history, and while the card is claimed its claim revision (else 0); an unknown card is
+`task.not_found`, a project the board does not hold `board.unavailable`. The hub forwards it for the unscoped owner or a reader whose
+grant holds the project on that node, only to a node that writes that project's board (else `protocol.invalid_message`, `field:
+target_node`) and offers the word (else `protocol.capability_missing`); a scoped window's answer carries claim revision 0 and no actor
+in its history. The hub publishes the word, and the window opens such a card's details, read-only, only then. A `TaskRead` naming no
+node is the hub's shared board's, as before.
+
 - **To do.** `TaskFields.stage` (9, `TaskStage`) is the column a person put an open task in: `TASK_STAGE_UNSPECIFIED` (0) is the
   Backlog, so every task stored before stays there; `TASK_STAGE_TODO` (1) is To do. A person sets it with `BoardTaskCreate.stage`
   (6) and `BoardTaskChange.stage` (7, `optional`: the Backlog is the unspecified value sent explicitly). The change, like every

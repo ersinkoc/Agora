@@ -2428,6 +2428,22 @@ impl MeshServer {
         })
     }
 
+    /// ADR-0163 (t-6381, #1279): card `task` of `project` on this node's own board, as a window's `TaskRead` reads it
+    /// ([`super::local_board::LocalBoards::own_task_read`]). `board.unavailable` for a project this board does not hold.
+    pub(crate) fn read_own_board(
+        &self,
+        project: &str,
+        task: &str,
+    ) -> Result<agora_protocol::v1::TaskReadResult, agora_protocol::Error> {
+        let project = agora_core::fold_project_id(project);
+        let project = project.as_ref();
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        boards
+            .as_ref()
+            .ok_or_else(|| board_unavailable(project))?
+            .own_task_read(project, task)
+    }
+
     /// ADR-0156 slice 3 (t-3205 S6): the fixed notice to the agent the owner took a task back from.
     pub(crate) fn notify_task_taken_back(&self, to: &AgentId, task: &str, now_ms: u64) {
         self.mesh

@@ -1,0 +1,1 @@
+- A card on a machine's own board now opens its details: the task's description and what it waits on, read from that machine, for the owner and for members who have the project there. They are read-only; that board's moves stay on the card (#1279).

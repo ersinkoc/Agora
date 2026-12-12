@@ -649,6 +649,8 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         Cmd::TaskTransfer(t) => super::transfer::task_transfer(ctx, t),
         // ADR-0163 (t-6186): the owner's edit of a card on this node's own board (the shared board's is the hub's).
         Cmd::BoardEdit(e) => super::transfer::board_edit(ctx, e),
+        // ADR-0163 (t-6381, #1279): a window's read of a card on this node's own board (the shared board's is the hub's).
+        Cmd::TaskRead(r) => super::transfer::task_read(ctx, r),
         // ADR-0156 slice 3 (t-3205 S6): the owner's Take back of a card on this node's own board (the shared board's is the hub's).
         Cmd::TaskTakeBack(t) => super::transfer::task_take_back(ctx, t),
         // t-3205 S11a: a probe for a leader's hand-on is checked as its dispatch is, before it looks or fetches.

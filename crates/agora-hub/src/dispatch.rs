@@ -336,7 +336,11 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         // ADR-0163 (t-6186): the owner's edit of a card on a machine's own board goes to that machine (the unscoped owner's, checked
         // above); the router sends it only to a node that offers `board.stage.v1`, and the node refuses what its board does not take.
         Some(C::BoardEdit(_)) if names_a_node => Route::Forward,
-        Some(C::TaskRead(_) | C::TaskTakeBack(_)) if names_a_node => Route::TargetNotAllowed,
+        // ADR-0163 (t-6381, #1279): a read of a card on a machine's own board goes to that machine (the unscoped owner's or a reader's
+        // whose grant holds the project there, checked above), only one that writes that board and offers `task.read.local.v1`
+        // ([`local_read_target`]).
+        Some(C::TaskRead(_)) if names_a_node => Route::Forward,
+        Some(C::TaskTakeBack(_)) if names_a_node => Route::TargetNotAllowed,
         Some(C::TaskRead(read)) => Route::TaskRead(read.clone()),
         Some(C::TaskTakeBack(take)) => Route::TaskTakeBack(take.clone()),
         Some(C::BoardEdit(edit)) => Route::BoardEdit(edit.clone()),
@@ -602,6 +606,33 @@ pub fn transfer_target(
         );
     }
     req.target_node = node;
+    None
+}
+
+/// ADR-0163 (t-6381, #1279): for a `TaskRead` that names a machine (`target_node`), why the hub refuses it, or `None` to let it on (any
+/// other command too). The machine must write that project's board (`writers`: the machines whose own board the hub folds for it), so a
+/// grant on another machine never reads this one's, and must have agreed on `task.read.local.v1` (`offers`).
+pub fn local_read_target(
+    req: &CommandRequest,
+    offers: impl Fn(&str, &str) -> bool,
+    writers: impl Fn(&str) -> Vec<String>,
+) -> Option<Error> {
+    let Some(C::TaskRead(read)) = req.command.as_ref() else {
+        return None;
+    };
+    let node = req.target_node.as_str();
+    if node.is_empty() {
+        return None;
+    }
+    if !writers(&read.project_id).iter().any(|w| w == node) {
+        return Some(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"));
+    }
+    if !offers(node, agora_protocol::handshake::TASK_READ_LOCAL_V1) {
+        return Some(
+            Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::TASK_READ_LOCAL_V1),
+        );
+    }
     None
 }
 
@@ -1456,6 +1487,103 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ADR-0163 (t-6381, #1279): a `TaskRead` naming a machine goes to that machine's own board, for the unscoped owner and a reader whose
+    /// grant holds the project on that machine; never for a grant on another machine, nor a person with no scope. [`local_read_target`]
+    /// lets it on only to that board's writer offering `task.read.local.v1`; a read naming no machine is the hub's and left alone.
+    #[test]
+    fn a_task_read_naming_a_machine_goes_to_its_own_board_for_who_holds_the_project_there() {
+        let read = |target: &str, project: &str| {
+            req(
+                target,
+                C::TaskRead(v1::TaskRead {
+                    project_id: project.into(),
+                    task_id: "t-1".into(),
+                }),
+            )
+        };
+        assert_eq!(
+            route(&who(Role::Owner), None, &read("n", "p")),
+            Route::Forward
+        );
+        let view = crate::projection::View::default();
+        let here = Scope::from_view(["n/p".to_owned()].into(), &view);
+        let elsewhere = Scope::from_view(["m/p".to_owned()].into(), &view);
+        for role in [Role::Member, Role::Viewer] {
+            let access = Access {
+                projects: Some(["n/p".to_owned()].into()),
+                ..who(role)
+            };
+            assert_eq!(
+                route(&access, Some(&here), &read("n", "p")),
+                Route::Forward,
+                "{role:?}"
+            );
+            for (scope, request) in [
+                (Some(&elsewhere), read("n", "p")),
+                (Some(&here), read("n", "q")),
+                (Some(&here), read("m", "p")),
+                (None, read("n", "p")),
+            ] {
+                assert!(
+                    matches!(route(&access, scope, &request), Route::Forbidden { .. }),
+                    "{role:?} {request:?}"
+                );
+            }
+        }
+        // The owner's Take back of a card there still names it in the command, never as the target.
+        assert_eq!(
+            route(
+                &who(Role::Owner),
+                None,
+                &req("n", C::TaskTakeBack(v1::TaskTakeBack::default()))
+            ),
+            Route::TargetNotAllowed
+        );
+
+        let offers =
+            |node: &str, c: &str| node == "n" && c == agora_protocol::handshake::TASK_READ_LOCAL_V1;
+        let code = |e: Option<Error>| e.map(|e| (e.code, e.params.get("field").cloned()));
+        let writers = |p: &str| {
+            if p == "p" {
+                vec!["n".to_owned(), "m".to_owned()]
+            } else {
+                vec![]
+            }
+        };
+        assert_eq!(
+            code(local_read_target(&read("n", "p"), offers, writers)),
+            None
+        );
+        assert_eq!(
+            code(local_read_target(&read("", "p"), offers, writers)),
+            None
+        );
+        let not_a_writer = Some((
+            ErrorCode::ProtocolInvalidMessage,
+            Some(agora_protocol::ParamValue::Str("target_node".into())),
+        ));
+        assert_eq!(
+            code(local_read_target(&read("n", "q"), offers, writers)),
+            not_a_writer
+        );
+        assert_eq!(
+            code(local_read_target(&read("x", "p"), offers, writers)),
+            not_a_writer
+        );
+        assert_eq!(
+            code(local_read_target(&read("m", "p"), offers, writers)),
+            Some((ErrorCode::ProtocolCapabilityMissing, None))
+        );
+        assert_eq!(
+            code(local_read_target(
+                &req("n", C::BoardEdit(v1::BoardEdit::default())),
+                offers,
+                writers
+            )),
+            None
+        );
     }
 
     #[test]

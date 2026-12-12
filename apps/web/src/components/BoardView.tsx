@@ -452,8 +452,11 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
     return () => clearInterval(clock);
   }, [anyClaims]);
   const dialogTask = dialog?.task ? board.tasks.find(task => task.id === dialog.task) : undefined;
-  const activeDialog = dialog && api && (!dialog.task || dialogTask) &&
-    <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : dialog.todo ? 'create-todo' : 'create')} board={board} task={dialogTask} api={api}
+  // t-6381 (#1279): a card on a machine's own board opens its details read from that machine, read-only: the hub board's edits
+  // (Edit task, Archive, the backlog moves) are not offered there, since that board keeps no Archive and its moves are on the card.
+  const detailsApi = useMemo(() => writerId && api ? (api.read ? { read: api.read } : {}) : api, [writerId, api]);
+  const activeDialog = dialog && api && detailsApi && (!dialog.task || dialogTask) &&
+    <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : dialog.todo ? 'create-todo' : 'create')} board={board} task={dialogTask} api={dialog.task ? detailsApi : api}
       lookup={dialog.lookup} intent={dialog.intent} todo={dialog.todo} returnFocus={dialog.trigger} fallbackFocus={() => root.current} onNavigate={onNavigate}
       onClose={() => setDialog(current => current === dialog ? undefined : current)} />;
   const projectMachines = useMemo(() => {

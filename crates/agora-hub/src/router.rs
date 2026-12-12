@@ -1086,6 +1086,10 @@ impl Router {
                 }
                 _ => agora_protocol::handshake::BOARD_STAGE_V1,
             }),
+            // ADR-0163 (t-6381): and a read of a card there, only to a node that reads its own board for a window.
+            Some(command_request::Command::TaskRead(_)) => {
+                Some(agora_protocol::handshake::TASK_READ_LOCAL_V1)
+            }
             // t-606: a sign-in goes only to a node that keeps pending sign-ins.
             Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
             Some(command_request::Command::AgentDefaultLogin(_)) => {

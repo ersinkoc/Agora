@@ -7,6 +7,8 @@ export const BOARD_EDIT_CAPABILITY = 'board.edit.v1';
 export const BOARD_HISTORY_CAPABILITY = 'board.history.v1';
 /** ADR-0163: the hub keeps To do (`TaskFields.stage`), says which tasks wait (`waits`), and reopens a done task. */
 export const BOARD_STAGE_CAPABILITY = 'board.stage.v1';
+/** ADR-0163 (t-6381, #1279): a machine reads a card on its own board for a window (`TaskRead` sent to it), so the card opens its details. */
+export const TASK_READ_LOCAL_CAPABILITY = 'task.read.local.v1';
 /** ADR-0163 Amendment A: the hub takes the owner's own Mark done and Send to review (`BoardTaskFinish`). */
 export const BOARD_FINISH_CAPABILITY = 'board.finish.v1';
 export type FinishTarget = 'done' | 'review';
@@ -37,8 +39,9 @@ export interface BoardEditApi {
   /** ADR-0163 Amendment A: the owner's Mark done or Send to review, naming the claim revision read (0 for a task no agent holds) and an
    *  optional reason. */
   finish?: (projectId: string, taskId: string, target: FinishTarget, claimRevision: ClaimRevision, reason: string) => Promise<void>;
-  /** ADR-0163 (t-6186): the owner's edits of a card on machine `nodeId`'s own board, sent to that machine where it offers `board.stage.v1`
-   *  ([`machineBoardEditApi`]); `undefined` for a machine that does not. */
+  /** ADR-0163 (t-6186, t-6381): what the window does with a card on machine `nodeId`'s own board, sent to that machine: the owner's
+   *  edits where it offers `board.stage.v1`, and reading a card's details where it offers `task.read.local.v1`
+   *  ([`machineBoardEditApi`]); `undefined` for a machine that offers neither. */
   machine?: (nodeId: string) => BoardEditApi | undefined;
 }
 
@@ -52,24 +55,35 @@ function finishCaller(command: Live['command'], nodeId: string): NonNullable<Boa
 /**
  * ADR-0163 (t-6186, t-6360): the owner's edits of a card on a machine's own board, for the machines in `stageNodes` (those offering
  * `board.stage.v1`: a new card in a stage, a change, its place among the open cards and a reopen) and `finishNodes` (those offering
- * `board.finish.v1`: Mark done and Send to review), each sent to that machine. Nothing else: no Archive (a machine's board keeps none)
- * and no history there yet.
+ * `board.finish.v1`: Mark done and Send to review), each sent to that machine; the window passes both for its owner only. Nothing
+ * else: no Archive (a machine's board keeps none) and no history there yet. t-6381 (#1279): and reading a card's details, for the
+ * machines in `readNodes` (those offering `task.read.local.v1`), sent to that machine; the hub lets the owner read, and a member whose
+ * grant holds the project there.
  */
 export function machineBoardEditApi(
   command: Live['command'],
   stageNodes: ReadonlySet<string>,
   finishNodes: ReadonlySet<string> = new Set(),
+  readNodes: ReadonlySet<string> = new Set(),
 ): (nodeId: string) => BoardEditApi | undefined {
   const apis = new Map<string, BoardEditApi>();
   return (nodeId) => {
     const canStage = stageNodes.has(nodeId);
     const canFinish = finishNodes.has(nodeId);
-    if (!canStage && !canFinish) return undefined;
+    const canRead = readNodes.has(nodeId);
+    if (!canStage && !canFinish && !canRead) return undefined;
     let api = apis.get(nodeId);
     if (!api) {
       api = {
-        ...(canStage ? { stage: true, edit: async (projectId, edit) => { await command(nodeId, { boardEdit: { ...edit, projectId } }); } } : {}),
+        ...(canStage ? { stage: true, edit: async (projectId: string, edit: Edit) => { await command(nodeId, { boardEdit: { ...edit, projectId } }); } } : {}),
         ...(canFinish ? { finish: finishCaller(command, nodeId) } : {}),
+        ...(canRead ? {
+          read: async (projectId: string, taskId: string) => {
+            const { taskRead } = await command(nodeId, { taskRead: { projectId, taskId } });
+            if (!taskRead) throw new Error();
+            return taskRead;
+          },
+        } : {}),
       };
       apis.set(nodeId, api);
     }

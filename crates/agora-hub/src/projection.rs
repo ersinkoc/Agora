@@ -159,6 +159,9 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::BOARD_STAGE_V1,
     // ADR-0163 Amendment A (t-6360): and Mark done / Send to review there.
     agora_protocol::handshake::BOARD_FINISH_V1,
+    // ADR-0163 (t-6381, #1279): the window opens a card on a machine's own board (its details, read-only) only where that machine reads
+    // its board for a window.
+    agora_protocol::handshake::TASK_READ_LOCAL_V1,
 ];
 // ADR-0132: a node's published list is kept to 32 words (protocol.md). Raised from 16 with its 17th word (t-4606): nothing reads the
 // number, the list is a `repeated string`, and dropping a word would hide a feature an older window still offers by it.
@@ -4345,6 +4348,26 @@ mod tests {
         assert_eq!(
             published_capabilities(&names),
             [agora_protocol::handshake::BOARD_STAGE_V1]
+        );
+    }
+
+    /// ADR-0163 (t-6381): the window learns which machines read a card on their own board for it, so it opens such a card's details.
+    #[test]
+    fn the_window_learns_which_machines_read_a_card_on_their_own_board() {
+        let names: Vec<String> = [
+            agora_protocol::handshake::BOARD_STAGE_V1,
+            agora_protocol::handshake::TASK_READ_LOCAL_V1,
+            agora_protocol::handshake::TASK_TRANSFER_V1,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            published_capabilities(&names),
+            [
+                agora_protocol::handshake::BOARD_STAGE_V1,
+                agora_protocol::handshake::TASK_READ_LOCAL_V1
+            ]
         );
     }
 

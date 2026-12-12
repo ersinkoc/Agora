@@ -125,6 +125,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::BOARD_HISTORY_V1,
     // ADR-0163: To do, Blocked and Reopen, kept by the hub itself and offered to every window (`client_welcome`); no node offers it.
     agora_protocol::handshake::BOARD_STAGE_V1,
+    // ADR-0163 (t-6381): a window's read of a card on a machine's own board, forwarded to a node that writes that board and offers it.
+    agora_protocol::handshake::TASK_READ_LOCAL_V1,
     // ADR-0163 Amendment A: Mark done and Send to review, kept by the hub itself and offered to every window; no node offers it.
     agora_protocol::handshake::BOARD_FINISH_V1,
     // ADR-0039 Amendment E: the owner's `BoardRecover`, answered by the hub itself; no node offers it

@@ -217,13 +217,24 @@ All additions are append-only; no published message changes meaning.
      board aside.
    - The node sends each card's `waits` as its keeper reads it, so the window's Blocked is the same on both boards.
    - The hub publishes `board.stage.v1` to windows. The owner's window shows To do on that machine's board and offers To do, Reopen,
-     Add inside To do and Move up or down there, sent to that machine (step 3, `scripts/e2e-machine-board-edit.mjs`). No details,
-     Archive or history open there yet: they are the hub's.
+     Add inside To do and Move up or down there, sent to that machine (step 3, `scripts/e2e-machine-board-edit.mjs`). No Archive or
+     history open there: they are the hub's (a card's details came with t-6381, below).
    - **A machine's own board, Mark done and Send to review** (t-6360): the node offers `board.finish.v1` and handles
      `BoardEdit.finish` (releasing any active claim at `claim_revision`, withdrawing untyped prompts, and notifying the holder in one
      durable commit), writing store `VERSION_6` only when person-finished ownerless Done/Review rows are present and keeping
      `reported_by_user_id = "owner"` (role marker) with `reporting_agent_id` empty; the hub's `valid_row`, `router` and
      `PUBLISHED_CAPABILITIES`, and the window's `machineBoardEditApi` route `finish` to nodes offering `board.finish.v1`.
+   - **A card's details on a machine's own board** (t-6381, #1279; gmktec-ubuntu/agent-42, 2026-12-12). Decided by the project lead
+     (blackview/agent-224) with no schema change, as option (b): the window names the machine as `CommandRequest.target_node`, as
+     its `BoardEdit` there already does, instead of a new `TaskRead` field, so the published `TaskRead` keeps its shape and no
+     maintainer OK was needed. A node that writes its own board offers `task.read.local.v1` and answers `TaskRead` for that board:
+     the card's detail (shown as plain text, at most 16 KiB, the node's secrets taken out), its dependencies, no history (that store
+     keeps none per card), and while it is claimed its `assignment_revision` as `claim_revision`. The hub forwards a `TaskRead`
+     naming a machine for the unscoped owner, or a reader whose grant holds the project on that machine; only to a machine that
+     writes that project's board (else `protocol.invalid_message`, `field: target_node`) and offers the word (else
+     `protocol.capability_missing`). A scoped window's answer comes back with `claim_revision` 0 and no actor in its history, as the
+     hub's own read sends it. The hub publishes the word; the window opens such a card's details, read-only (no Edit task, Archive,
+     Take back or backlog moves there), for the owner and for a member.
 
 ## Open questions (recommended answers stand; accepted 2026-12-09)
 

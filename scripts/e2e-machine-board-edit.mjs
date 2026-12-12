@@ -99,7 +99,7 @@ try {
 
   // ---- The agent's two cards: the second waits on the first.
   const first = (await ma.tool('task_create', { title: 'Write the parser' }))?.task_id;
-  const second = (await ma.tool('task_create', { title: 'Ship the parser', depends_on: [first] }))?.task_id;
+  const second = (await ma.tool('task_create', { title: 'Ship the parser', detail: 'Tag the release once the parser is in.', depends_on: [first] }))?.task_id;
   check(!!first && !!second, `the agent adds two cards on desk's own board (${first}, ${second})`);
 
   // ---- The window: desk's own board, as its own card in All projects (the side lists the hub's copy).
@@ -182,6 +182,22 @@ try {
   const moved = await until(async () => { const o = await todoOrder(); return o[0] === third && o.includes(first) ? o : false; });
   check(!!moved, `the owner moves it above the first from its menu, by keys (${before.join(' ')} → ${(await todoOrder()).join(' ')})`);
   await shoot('todo');
+
+  // ---- t-6381 (#1279): a card there opens its details, read from desk: its description and what it waits on, and nothing to edit.
+  const details = page.getByRole('button', { name: 'Details for Ship the parser' });
+  await details.first().click();
+  const dialog = page.locator('[data-board-task-dialog]');
+  const shown = await until(async () => {
+    const text = await dialog.textContent().catch(() => '');
+    return text.includes('Tag the release once the parser is in.') && text.includes('Write the parser') ? text : false;
+  });
+  check(!!shown, `the owner opens the second card's details: its description and the card it waits on, read from desk (${(await dialog.textContent().catch(() => '')).slice(0, 160)})`);
+  const actions = await dialog.locator('button').evaluateAll((l) => l.map((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim()));
+  check(!actions.some((a) => /^(Edit task|Archive|Take back|Move up|Move down|Mark done|Send to review)$/.test(a)), `the details offer nothing to change there (${actions.join(' | ')})`);
+  check(!/not found|couldn.t|could not/i.test(await dialog.textContent()), 'the details say no task.not_found');
+  await shoot('details');
+  await page.keyboard.press('Escape');
+  check(await until(async () => (await dialog.count()) === 0), 'Escape closes the details');
 
   // ---- The agent takes the first card and reports it: it waits for review.
   const claimed = await ma.tool('task_claim', { task_id: first });

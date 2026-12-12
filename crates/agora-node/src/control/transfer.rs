@@ -437,6 +437,29 @@ pub(super) fn board_edit(ctx: &ControlContext, e: &v1::BoardEdit) -> Result<v1::
     })
 }
 
+/// ADR-0163 (t-6381, #1279): a window's read of a card on this node's own board ([`crate::mesh_server::MeshServer::read_own_board`]),
+/// forwarded by the hub for the owner or a window whose grant holds the project here. The detail is the agent's text: shown as plain
+/// text, with this node's secrets taken out, as its other answers are. A node with no board of its own offers no
+/// `task.read.local.v1`; a project this node does not hold is refused. The node's grant policy gates it as that project's.
+pub(super) fn task_read(ctx: &ControlContext, r: &v1::TaskRead) -> Result<v1::CommandOk, Error> {
+    let mesh = match &ctx.mesh {
+        Some(mesh) if mesh.has_local_boards() => mesh,
+        _ => {
+            return Err(capability_missing(
+                agora_protocol::handshake::TASK_READ_LOCAL_V1,
+            ))
+        }
+    };
+    if r.project_id.is_empty() || !ctx.has_project(&r.project_id) {
+        return Err(invalid("project_id"));
+    }
+    let mut read = mesh.read_own_board(&r.project_id, &r.task_id)?;
+    read.detail = ctx.chat.redact_text(&read.detail);
+    Ok(v1::CommandOk {
+        result: Some(Ok_::TaskRead(read)),
+    })
+}
+
 /// agora-ac F1 (t-3205 S6): a dispatch prompt for `task` that has not reached `holder` yet (held while it is busy, or queued behind a
 /// structured agent's turn) is dropped, so nothing tells an agent to start a task it no longer holds after its notice said to stop.
 /// The board already moved on, so nothing is given back. A queued prompt the queue is sending meanwhile reached the agent and stays

@@ -366,6 +366,27 @@ mod idempotency_tests {
         }
     }
 
+    /// ADR-0163 (t-6381): a node with no board of its own answers no `TaskRead` (the shared board's is the hub's): the missing capability
+    /// `task.read.local.v1`, which only a node with its own board offers.
+    #[test]
+    fn a_node_without_its_own_board_answers_no_task_read() {
+        let dir = forget_dir("task-read-off");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new("task-read-off", bare_supervisor(), Vec::new(), ledger, dir);
+        let cmd = Cmd::TaskRead(v1::TaskRead {
+            project_id: "p".into(),
+            task_id: "t-1".into(),
+        });
+        let e = execute(&n.ctx, &cmd).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
+        assert_eq!(
+            e.params.get("capability"),
+            Some(&agora_protocol::ParamValue::Str(
+                agora_protocol::handshake::TASK_READ_LOCAL_V1.into()
+            ))
+        );
+    }
+
     /// ADR-0156 slice 3 (t-3205 schema step; S5, S6, S8b): a node with no board of its own takes no transfer and no Take back: each is
     /// the missing capability `task.transfer.v1`. The hub's checkpoint probe is taken by every node (S8b): here it names a project this
     /// node does not hold.

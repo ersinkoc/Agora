@@ -981,6 +981,20 @@ impl Scope {
                 self.confine_grants(node, l, signers);
                 true
             }),
+            // ADR-0163 (t-6381): a card read from a machine's own board: no claim revision, as the hub's own read sends a scoped
+            // window none (`Hub::task_read`; Take back is the owner's), and no person or agent behind a history line (a machine's
+            // board sends none today).
+            Some(R::Ok(v1::CommandOk {
+                result: Some(Ok_::TaskRead(r)),
+            })) => {
+                r.claim_revision = 0;
+                for entry in &mut r.history {
+                    entry.actor_user_id.clear();
+                    entry.actor_agent_id.clear();
+                    entry.assignee_agent_id.clear();
+                }
+                true
+            }
             Some(R::Err(_)) => true,
             _ => false,
         }
@@ -990,7 +1004,7 @@ impl Scope {
     pub fn answers_confined(command: &C) -> bool {
         matches!(
             command,
-            C::DirectoryList(_) | C::DirectoryInspect(_) | C::GrantList(_)
+            C::DirectoryList(_) | C::DirectoryInspect(_) | C::GrantList(_) | C::TaskRead(_)
         )
     }
 
@@ -1133,6 +1147,8 @@ impl Scope {
             // ADR-0150: whoever may watch the agent may read its last reply.
             C::AgentLastReply(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::TaskAnchorConversationRead(c) => self.granted(self.agents.get(&q(&c.agent_id))),
+            // ADR-0163 (t-6381): a card on a machine's own board, for a person who holds the project on that machine.
+            C::TaskRead(c) if !node.is_empty() => self.projects.contains(&pq(node, &c.project_id)),
             C::TaskRead(c) => self.has_shared_project(&c.project_id),
             C::TaskReviewRead(c) => self.has_shared_project(&c.project_id),
             C::ProjectNoticesPage(c) => self.has_shared_project(&c.project_id),
@@ -2505,6 +2521,61 @@ mod tests {
             })
         ));
         assert!(Scope::answers_confined(&C::GrantList(v1::GrantList {})));
+    }
+
+    /// ADR-0163 (t-6381): a read of a card on a machine's own board is allowed only where the grant holds the project on that machine,
+    /// and its answer comes back with no claim revision and no one behind its history.
+    #[test]
+    fn a_card_on_a_machines_own_board_is_read_only_with_the_project_there_and_answered_confined() {
+        let s = Scope::from_view(["n1/p".to_owned()].into(), &View::default());
+        let read = |project: &str| {
+            C::TaskRead(v1::TaskRead {
+                project_id: project.into(),
+                task_id: "t-1".into(),
+            })
+        };
+        assert!(s.command_allowed("n1", &read("p")));
+        assert!(!s.command_allowed("n2", &read("p")));
+        assert!(!s.command_allowed("n1", &read("q")));
+        assert!(
+            s.command_allowed("", &read("p")),
+            "the shared board's, the hub's own"
+        );
+        assert!(Scope::answers_confined(&read("p")));
+        let mut resp = v1::CommandResponse {
+            request_id: "c".into(),
+            result: Some(v1::command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::TaskRead(v1::TaskReadResult {
+                    detail: "Fix it".into(),
+                    depends_on: vec!["t-0".into()],
+                    history: vec![v1::TaskHistoryEntry {
+                        actor_user_id: "u".into(),
+                        actor_agent_id: "n1/a".into(),
+                        assignee_agent_id: "n1/b".into(),
+                        text: "done".into(),
+                        ..Default::default()
+                    }],
+                    claim_revision: 4,
+                })),
+            })),
+        };
+        assert!(s.confine_answer("n1", &mut resp, None));
+        let Some(v1::command_response::Result::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::TaskRead(r)),
+        })) = &resp.result
+        else {
+            panic!("not a task read: {resp:?}");
+        };
+        assert_eq!(
+            (r.detail.as_str(), r.depends_on.len(), r.claim_revision),
+            ("Fix it", 1, 0)
+        );
+        let entry = &r.history[0];
+        assert!(
+            entry.actor_user_id.is_empty()
+                && entry.actor_agent_id.is_empty()
+                && entry.assignee_agent_id.is_empty()
+        );
     }
 
     #[test]

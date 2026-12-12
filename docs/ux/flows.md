@@ -34,7 +34,7 @@ A card in a run has a line under its chips: the step as a short phrase with its 
 after it went back, a small "↶ n" tag. Phrases: **Next for the flow** (in To do, the one its Take picks next), **With the developer** (a Give and the Wait after it;
 the slot's name), **Checking: cargo test** (a check running, in the working colour), **Waiting for your review** / **Waiting for you**
 (an Ask, in the needs-you colour), and **Went back 3 times; the flow stopped for it** (a loop's limit spent). A paused run says
-**Paused**. The whole sentence is in its tooltip and the card's details. A card with no details (a machine's own board) folds its
+**Paused**. The whole sentence is in its tooltip and the card's details. A card with no details (a machine's own board whose machine does not read its cards for the window) folds its
 **Last note**, and the check's output under it in the same box as the Flow section's, under the run line instead.
 
 ## A card's Flow section (frame 2)

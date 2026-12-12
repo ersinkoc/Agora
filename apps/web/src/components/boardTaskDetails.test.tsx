@@ -270,6 +270,34 @@ it('moves and adds cards on a machine\'s own board that takes the owner\'s edits
   expect(edit).toHaveBeenLastCalledWith('p', { create: { title: 'Next up', detail: '', labels: [], priority: 0, dependsOn: [], stage: 1 } });
 });
 
+it('reads a card of a machine\'s own board from that machine, for whoever the hub lets read it there (ADR-0163, t-6381)', async () => {
+  const command = vi.fn(async () => ({ taskRead: { detail: 'Read it on the machine' } }));
+  const machine = machineBoardEditApi(command, new Set(['n1']), new Set(), new Set(['n1', 'n2']));
+  expect(machine('n3')).toBeUndefined();
+  expect(Object.keys(machine('n1') ?? {}).sort()).toEqual(['edit', 'read', 'stage']);
+  // A machine that reads but whose edits are not the window's (a member's, or one not offering `board.stage.v1`): reading only.
+  expect(Object.keys(machine('n2') ?? {}).sort()).toEqual(['read']);
+  await expect(machine('n2')?.read?.('p', 't-4')).resolves.toEqual({ detail: 'Read it on the machine' });
+  expect(command).toHaveBeenLastCalledWith('n2', { taskRead: { projectId: 'p', taskId: 't-4' } });
+});
+
+it('opens a card of a machine\'s own board read-only: its detail from that machine, and none of the hub board\'s actions (ADR-0163, t-6381)', async () => {
+  const read = vi.fn(async () => ({ detail: 'Fix the parser', dependsOn: ['t-2'], claimRevision: 4 }));
+  const edit = vi.fn(async () => {});
+  const takeBack = vi.fn(async () => {});
+  const finish = vi.fn(async () => {});
+  const machine = vi.fn((nodeId: string): BoardEditApi | undefined => (nodeId === 'n1' ? { read, edit, stage: true, finish } : undefined));
+  const own = board([task('t-1', { status: 'claimed', owner: 'n1/agent-2', ownerId: 'n1/agent-2' }), task('t-2')], { shared: false, writer: { id: 'n1', name: 'n1' } });
+  render(own, { read: vi.fn(), edit, takeBack, finish, stage: true, machine });
+  await click('Details for Task t-1');
+  expect(read).toHaveBeenCalledWith('p', 't-1');
+  expect(document.querySelector('[data-board-task-dialog]')?.textContent).toContain('Fix the parser');
+  for (const name of ['Edit task', 'Archive', 'Take back', 'Move up', 'Move down', 'Mark done']) expect(button(name), name).toBeUndefined();
+  expect(edit).not.toHaveBeenCalled();
+  expect(takeBack).not.toHaveBeenCalled();
+  expect(finish).not.toHaveBeenCalled();
+});
+
 it('moves against the whole backlog and archives only after confirmation', async () => {
   const edit = vi.fn(async () => {});
   const read = vi.fn(async () => ({ detail: 'Keep this description' }));

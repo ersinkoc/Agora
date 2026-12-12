@@ -52,6 +52,11 @@ pub const BOARD_HISTORY_V1: &str = "board.history.v1";
 /// ADR-0163: the hub keeps `TaskFields.stage` (To do), sends `TaskFields.waits` (Blocked) and answers `BoardTaskReopen`; a window offers
 /// To do and Reopen only when its hub sent it. Offered to windows only.
 pub const BOARD_STAGE_V1: &str = "board.stage.v1";
+/// ADR-0163 (t-6381, #1279): a node answers `TaskRead` for a card on its own board (detail and dependencies from that board, its claim
+/// revision the card's `assignment_revision`). The hub forwards a `TaskRead` that names a node (`target_node`) only to one that offers
+/// it and writes that project's board, for the unscoped owner or a window whose grant holds the project there. Offered by a node that
+/// writes a board of its own, and published to windows, which open such a card's details only then.
+pub const TASK_READ_LOCAL_V1: &str = "task.read.local.v1";
 /// ADR-0163 Amendment A (t-5961): the hub answers the owner's `BoardTaskFinish` (Mark done, Send to review); a window offers the two
 /// moves only when its hub sent it. Offered to windows only.
 pub const BOARD_FINISH_V1: &str = "board.finish.v1";
@@ -278,6 +283,7 @@ pub const NAMED: &[&str] = &[
     BOARD_EDIT_V1,
     BOARD_HISTORY_V1,
     BOARD_STAGE_V1,
+    TASK_READ_LOCAL_V1,
     BOARD_FINISH_V1,
     BOARD_TASK_ANCHORS_V1,
     BOARD_TAKE_NEXT_V1,

@@ -287,6 +287,8 @@ fn subject(c: &Cmd) -> Subject {
         Cmd::LocalTaskReviewDecide(c) => s.project = Some(c.project_id.clone()),
         // ADR-0163 (t-6186): the owner's edit of a card on this node's own board is that project's.
         Cmd::BoardEdit(c) => s.project = Some(c.project_id.clone()),
+        // ADR-0163 (t-6381): so is a read of a card there.
+        Cmd::TaskRead(c) => s.project = Some(c.project_id.clone()),
         Cmd::BoardJoinV2(c) => s.project = Some(c.project_id.clone()),
         Cmd::BoardJoinCommit(c) => s.project = Some(c.project_id.clone()),
         // Commands about a worktree or a new terminal name no agent: only a `node` grant covers them.

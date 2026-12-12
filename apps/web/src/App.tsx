@@ -116,7 +116,7 @@ import { noticeRows, personalRows, readNoticeSettings, saveNoticeChannel, usePro
 import { BoardNoticesContext, type BoardNoticesApi } from './components/BoardNotices';
 import { BoardPickupContext, type BoardPickupApi } from './components/BoardPickup';
 import { BoardEditContext } from './components/BoardTaskDetails';
-import { BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILITY, BOARD_STAGE_CAPABILITY, boardEditApi, machineBoardEditApi } from './net/boardEdit';
+import { BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILITY, BOARD_STAGE_CAPABILITY, TASK_READ_LOCAL_CAPABILITY, boardEditApi, machineBoardEditApi } from './net/boardEdit';
 import { BoardRecoverContext } from './components/BoardRecover';
 import { boardRecoverApi } from './net/boardRecover';
 import { markPickup, readPickup, savePickup } from './net/pickup';
@@ -1169,12 +1169,16 @@ export function App() {
   // ADR-0163 (t-6186, t-6360): the machines whose own board takes the owner's edits, as keys, so the edit API changes only when those sets do.
   const stageNodesKey = useMemo(() => live ? machines(live).filter((m) => m.capabilities?.includes(BOARD_STAGE_CAPABILITY)).map((m) => m.id).sort().join('\n') : '', [live]);
   const finishNodesKey = useMemo(() => live ? machines(live).filter((m) => m.capabilities?.includes(BOARD_FINISH_CAPABILITY)).map((m) => m.id).sort().join('\n') : '', [live]);
-  const boardEditing = useMemo(() => api && link === 'live' && (role === 'owner' || role === 'member')
-    ? { ...boardEditApi(api.command, hubCapabilities, role),
-      ...(role === 'owner' && (stageNodesKey || finishNodesKey)
-        ? { machine: machineBoardEditApi(api.command, new Set(stageNodesKey ? stageNodesKey.split('\n') : []), new Set(finishNodesKey ? finishNodesKey.split('\n') : [])) }
-        : {}) }
-    : undefined, [api, link, role, hubCapabilities, stageNodesKey, finishNodesKey]);
+  // t-6381 (#1279): and the machines that read a card on their own board for a window, so its details open there (the owner's and a member's).
+  const readNodesKey = useMemo(() => live ? machines(live).filter((m) => m.capabilities?.includes(TASK_READ_LOCAL_CAPABILITY)).map((m) => m.id).sort().join('\n') : '', [live]);
+  const boardEditing = useMemo(() => {
+    if (!api || link !== 'live' || (role !== 'owner' && role !== 'member')) return undefined;
+    const nodes = (key: string) => new Set(key ? key.split('\n') : []);
+    const stage = role === 'owner' ? stageNodesKey : '';
+    const finish = role === 'owner' ? finishNodesKey : '';
+    return { ...boardEditApi(api.command, hubCapabilities, role),
+      ...(stage || finish || readNodesKey ? { machine: machineBoardEditApi(api.command, nodes(stage), nodes(finish), nodes(readNodesKey)) } : {}) };
+  }, [api, link, role, hubCapabilities, stageNodesKey, finishNodesKey, readNodesKey]);
   // ADR-0039 Amendment E: the hub offers `board.recover.v1` to the owner of the whole hub alone.
   const boardRecover = useMemo(() => api && link === 'live' && role === 'owner'
     ? boardRecoverApi(api.command, hubCapabilities) : undefined, [api, link, role, hubCapabilities]);

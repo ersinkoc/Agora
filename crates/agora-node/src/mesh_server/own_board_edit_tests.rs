@@ -489,3 +489,84 @@ fn person_finish_claimed_card_checks_claim_revision_and_releases_atomically() {
         ErrorCode::TaskFinishStale
     );
 }
+
+/// t-6381 (#1279): a window's read of a card on this node's own board answers its detail (as plain text) and its dependencies, and
+/// while it is claimed the claim's revision, the one Take back names; a done card's is 0. A card the board does not hold is
+/// `task.not_found`, a project it does not hold `board.unavailable`.
+#[test]
+fn a_card_on_the_own_board_is_read_with_its_detail_dependencies_and_claim() {
+    let d = dir("read");
+    let s = server(&d.0);
+    let first = s
+        .edit_own_board("q", create("first", TaskStage::Todo), 1)
+        .unwrap();
+    let second = s
+        .edit_own_board(
+            "q",
+            Edit::Create(BoardTaskCreate {
+                title: "second".into(),
+                detail: "Read the parser.\nThen \u{202e}fix it.".into(),
+                stage: TaskStage::Todo as i32,
+                depends_on: vec![first.clone()],
+                ..Default::default()
+            }),
+            2,
+        )
+        .unwrap();
+    let read = s.read_own_board("q", &second).unwrap();
+    assert_eq!(read.detail, "Read the parser.\nThen \\u{202e}fix it.");
+    assert_eq!(read.depends_on, vec![first.clone()]);
+    assert!(read.history.is_empty());
+    assert_eq!(read.claim_revision, 0, "open: nothing to take back");
+
+    let a = AgentId::new("a");
+    {
+        let mut boards = s.local_boards.lock().unwrap();
+        boards
+            .as_mut()
+            .unwrap()
+            .mutate_with_anchor(
+                &s.mesh,
+                "q",
+                Some(&super::local_board::AnchorEdit::Assign {
+                    task: first.clone(),
+                    owner: a.clone(),
+                    anchor: None,
+                }),
+                |m| {
+                    m.task_claim(&a, &first)
+                        .map_err(|e| e.to_error(&m.limits()))?;
+                    Ok(())
+                },
+            )
+            .unwrap();
+    }
+    let claim_rev = s.transfer_preview_for_test("q", &first).1;
+    assert_ne!(claim_rev, 0);
+    assert_eq!(
+        s.read_own_board("q", &first).unwrap().claim_revision,
+        claim_rev,
+        "the claim's revision, as Take back and Mark done name it"
+    );
+    {
+        let mut boards = s.local_boards.lock().unwrap();
+        boards
+            .as_mut()
+            .unwrap()
+            .mutate(&s.mesh, "q", |m| {
+                m.task_complete(&a, &first, "done")
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+    }
+    assert_eq!(s.read_own_board("q", &first).unwrap().claim_revision, 0);
+
+    assert_eq!(
+        s.read_own_board("q", "t-404").unwrap_err().code,
+        ErrorCode::TaskNotFound
+    );
+    assert_eq!(
+        s.read_own_board("elsewhere", &first).unwrap_err().code,
+        ErrorCode::BoardUnavailable
+    );
+}
