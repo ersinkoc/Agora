@@ -300,6 +300,8 @@ message CommandRequest {
     NodeRename node_rename = 222;
     // ADR-0157 Amendment B (t-6195): the owner forgets a known folder of a machine. Answered by the hub (no node is asked), owner only.
     KnownFolderForget known_folder_forget = 223;
+    // ADR-0125 Amendment C: the unscoped owner turns a shared board's Review on or off. Answered by the hub, naming no node.
+    TaskReviewSet task_review_set = 224;
   }
 }
 
@@ -1923,6 +1925,16 @@ message DeliverTaskAcceptanceNotice {
 message TaskAcceptanceNoticeReceipt {
   bytes delivery_id = 1;
   bytes receiver_run_id = 2;
+}
+
+// ADR-0125 Amendment C: the unscoped owner turns Review on (`enabled`) or off for a shared project's board, answered by the hub (no
+// `target_node`). On records `TaskReviewEnabled` (at once when the project is shared, else when it becomes shared), off records
+// `TaskReviewDisabled`; turning on a board that has Review, or off one that has none, answers ok and records nothing. Off is refused
+// `task.review_pending` while a task of the board waits in Review. A `folder:` id (one machine's board, whose Review is that node's
+// policy) is `protocol.invalid_message` `field` `project_id`. Each answer is one audit row.
+message TaskReviewSet {
+  string project_id = 1;
+  bool enabled = 2;
 }
 
 // ADR-0130: the owner's notice settings for a Review-enabled shared project. `channel` is `#` plus 1 to 32 of `[a-z0-9_-]`, a channel

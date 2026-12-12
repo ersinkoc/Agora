@@ -133,6 +133,7 @@ would read cut short, is shown as its code. The code is the tooltip, and an unkn
 | `task.not_found` | `task_id` | No such task in the caller's project |
 | `task.not_open` | `task_id` | The task is already claimed or done |
 | `task.review_stale` | `task_id` | The completion report revision or decision no longer matches the shared board |
+| `task.review_pending` | `task_id` | ADR-0125 Amendment C: the owner's turning a shared board's Review off while a task of it (the first, `task_id`) waits in Review; decide those first |
 | `task.finish_stale` | `task_id` | ADR-0163 Amendment A: the owner's Mark done or Send to review read a task state or claim revision that changed before it went through |
 | `task.finish_has_open_subtasks` | `task_id` | ADR-0163 Amendment A: a parent with an unfinished subtask cannot be marked done; finish or archive its subtasks first |
 | `task.reviewer_is_author` | `task_id`, `reviews` | ADR-0155: the agent held task `reviews` (claimed it, was given it or had it handed over), so it cannot take the task that reviews it |

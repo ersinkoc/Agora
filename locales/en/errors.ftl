@@ -189,6 +189,7 @@ task-not_open = Task { $task_id } is already taken or done.
 board-subtasks_unavailable = Subtasks are unavailable on the board for { $project_id }.
 task-subtask_limit = The subtask limit is { $limit }.
 task-review_stale = This review of task { $task_id } has changed. Open the current report and try again.
+task-review_pending = Task { $task_id } is still waiting in Review. Accept or return the tasks waiting there before you turn Review off.
 task-finish_stale = Task { $task_id } changed while you moved it. Look at it again and try again.
 task-finish_has_open_subtasks = Task { $task_id } has subtasks that are not done. Finish or archive them first.
 task-reviewer_is_author = That agent worked on task { $reviews }, so it cannot review it. Give task { $task_id } to another agent.

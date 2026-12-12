@@ -910,6 +910,7 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskHandoffDeliveryChanged(_) => return Err("task_handoff_delivery_changed"),
         Body::TaskReviewChanged(_) => return Err("task_review_changed"),
         Body::TaskReviewEnabled(_) => return Err("task_review_enabled"),
+        Body::TaskReviewDisabled(_) => return Err("task_review_disabled"),
         Body::ProjectNoticesChanged(_) => return Err("project_notices_changed"),
         Body::PersonalNoticesChanged(_) => return Err("personal_notices_changed"),
         Body::TaskPickupEligible(_) => return Err("task_pickup_eligible"),
@@ -2493,13 +2494,17 @@ impl View {
             Body::TaskReviewEnabled(e) if producer == RESERVED_HUB_ID => {
                 self.review_projects.insert(e.project_id.clone());
             }
+            // ADR-0125 Amendment C: the owner turned the shared board's Review off.
+            Body::TaskReviewDisabled(e) if producer == RESERVED_HUB_ID => {
+                self.review_projects.remove(&e.project_id);
+            }
             Body::TaskReviewChanged(e) if producer == RESERVED_HUB_ID => {
                 let key = format!("{}/{}", e.project_id, e.task_id);
                 if let Some(review) = &e.review {
                     self.task_reviews.insert(key, review.clone());
                 }
             }
-            Body::TaskReviewEnabled(_) | Body::TaskReviewChanged(_) => {}
+            Body::TaskReviewEnabled(_) | Body::TaskReviewDisabled(_) | Body::TaskReviewChanged(_) => {}
             // ADR-0130: a hint for windows to read the notices again; the view keeps nothing of it.
             Body::ProjectNoticesChanged(_) | Body::PersonalNoticesChanged(_) => {}
             Body::GithubStateReported(report) if producer != RESERVED_HUB_ID => {

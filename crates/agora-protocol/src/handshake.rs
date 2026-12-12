@@ -67,6 +67,9 @@ pub const BOARD_FINISH_V1: &str = "board.finish.v1";
 /// offers `board.finish.v1` alone. Not published to windows.
 pub const BOARD_FINISH_SIGNED_V1: &str = "board.finish.signed.v1";
 
+/// ADR-0125 Amendment C (t-6479): the hub answers the unscoped owner's `TaskReviewSet` (a shared board's Review on or off); a window
+/// offers the switch only when its hub sent it. Offered to windows only.
+pub const TASK_REVIEW_SET_V1: &str = "task.review.set.v1";
 /// ADR-0155: advertised once the project team writer is available.
 pub const TEAM_V1: &str = "team.v1";
 pub const BOARD_SUBTASKS_V1: &str = "board.subtasks.v1";
@@ -296,6 +299,7 @@ pub const NAMED: &[&str] = &[
     TASK_READ_LOCAL_V1,
     BOARD_FINISH_V1,
     BOARD_FINISH_SIGNED_V1,
+    TASK_REVIEW_SET_V1,
     BOARD_TASK_ANCHORS_V1,
     BOARD_TAKE_NEXT_V1,
     TASK_DISPATCH_REF_V1,

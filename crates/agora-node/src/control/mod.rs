@@ -695,6 +695,7 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::Clipboard(_) => "clipboard",
         // ADR-0130: a project's notice settings and pages are the hub's; a node never receives them (refused as unsupported).
         Cmd::ProjectNoticesSettingsSet(_) => "project_notices.settings_set",
+        Cmd::TaskReviewSet(_) => "task_review.set",
         Cmd::ProjectNoticesSettingsGet(_) => "project_notices.settings_get",
         Cmd::ProjectNoticesPage(_) => "project_notices.page",
         Cmd::PersonalNoticesPage(_) => "personal_notices.page",

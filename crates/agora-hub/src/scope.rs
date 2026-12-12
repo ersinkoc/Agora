@@ -184,6 +184,7 @@ fn board_project(body: &Body) -> Option<&str> {
         Body::TaskChanged(e) => Some(&e.project_id),
         Body::TaskReviewChanged(e) => Some(&e.project_id),
         Body::TaskReviewEnabled(e) => Some(&e.project_id),
+        Body::TaskReviewDisabled(e) => Some(&e.project_id),
         Body::TaskParentLinked(e) => Some(&e.project_id),
         Body::TaskAnchorChanged(e) => Some(&e.project_id),
         Body::TaskFieldsChanged(e) => Some(&e.project_id),
@@ -426,7 +427,9 @@ impl Scope {
                     self.redact_review(review, &project);
                 }
             }
-            Body::TaskReviewEnabled(_) | Body::TaskParentLinked(_) => {}
+            Body::TaskReviewEnabled(_)
+            | Body::TaskReviewDisabled(_)
+            | Body::TaskParentLinked(_) => {}
             _ => return None,
         }
         Some(ev)
@@ -902,6 +905,7 @@ impl Scope {
             Body::TaskChanged(_)
             | Body::TaskReviewChanged(_)
             | Body::TaskReviewEnabled(_)
+            | Body::TaskReviewDisabled(_)
             | Body::TaskParentLinked(_)
             | Body::TaskAnchorChanged(_)
             | Body::TaskFieldsChanged(_) => self.board_admitted(node, body),

@@ -3226,6 +3226,15 @@ the board and events together. A repeated identical decision by the same reviewe
 A stale revision or conflicting decision returns `task.review_stale`. Hub database version 21 prevents an older hub
 from loading the board as ordinary claims.
 
+ADR-0125 Amendment C: the unscoped owner turns a shared board's Review on or off from a window with `TaskReviewSet`
+(`CommandRequest` 224: `project_id`, `enabled`), handled on the hub without a target node and audited. On does what
+`agora hub task-review enable` does (`TaskReviewEnabled` once the project is shared). Off records `TaskReviewDisabled` (`Event` 139,
+hub only: `project_id`), and the project leaves the snapshot's Review projects; it is refused `task.review_pending` (`task_id` of
+the first) while a task of the board waits in Review. Turning on a board with Review, or off one without, answers ok and records
+nothing. A `folder:` id is `protocol.invalid_message` `field` `project_id` (that board's Review is its node's `board.local_review`).
+The hub offers `task.review.set.v1` to the unscoped owner's window only, and the window offers the switch by it. (Schema step
+t-6479: the messages, the code and the capability are named; the hub answers the command in the next step.)
+
 
 ### A member's view of the shared board (ADR-0049 Amendment B addendum, t-945)
 

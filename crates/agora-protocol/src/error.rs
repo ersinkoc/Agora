@@ -159,6 +159,8 @@ pub enum ErrorCode {
     TaskNotFound,
     TaskNotOpen,
     TaskReviewStale,
+    /// ADR-0125 Amendment C: a shared board's Review cannot be turned off while a task of it waits in Review.
+    TaskReviewPending,
     /// ADR-0163 Amendment A: the task's state or the claim the person's move read changed before it went through.
     TaskFinishStale,
     /// ADR-0163 Amendment A: a parent with an unfinished subtask cannot be marked done.
@@ -474,6 +476,7 @@ impl ErrorCode {
         ErrorCode::TaskNotFound,
         ErrorCode::TaskNotOpen,
         ErrorCode::TaskReviewStale,
+        ErrorCode::TaskReviewPending,
         ErrorCode::TaskFinishStale,
         ErrorCode::TaskFinishHasOpenSubtasks,
         ErrorCode::TaskReviewerIsAuthor,
@@ -715,6 +718,7 @@ impl ErrorCode {
             ErrorCode::TaskNotFound => "task.not_found",
             ErrorCode::TaskNotOpen => "task.not_open",
             ErrorCode::TaskReviewStale => "task.review_stale",
+            ErrorCode::TaskReviewPending => "task.review_pending",
             ErrorCode::TaskFinishStale => "task.finish_stale",
             ErrorCode::TaskFinishHasOpenSubtasks => "task.finish_has_open_subtasks",
             ErrorCode::TaskReviewerIsAuthor => "task.reviewer_is_author",
@@ -970,6 +974,7 @@ impl ErrorCode {
             ErrorCode::TaskNotFound => &["task_id"],
             ErrorCode::TaskNotOpen
             | ErrorCode::TaskReviewStale
+            | ErrorCode::TaskReviewPending
             | ErrorCode::TaskFinishStale
             | ErrorCode::TaskFinishHasOpenSubtasks => &["task_id"],
             ErrorCode::TaskReviewerIsAuthor => &["task_id", "reviews"],
