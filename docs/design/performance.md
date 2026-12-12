@@ -659,7 +659,10 @@ navigation to the first element drawn, medians of 3 to 7 rounds; load average 11
 by up to 2×). At full CPU every case was within budget: sign-in 444 to 505 ms cold (one run of 6721880e1 read 980), the demo window 438 to 641 cold, 108 to 245
 cached. With the CPU throttled 4× (a slow laptop's proxy) the sign-in screen stayed under 1.5 s (1155, 1265, 1346 cold) but the full
 window did not: 1788, 1899 and 1986 ms cold and 837, 968 and 1122 ms cached for 7d1b1984b, v0.3.68 and 6721880e1, over 1.5 s and 500
-ms and growing with the entry chunk. Loading only the chosen locale (t-6517) is the first cut; the protobuf code is measured next.
+ms and growing with the entry chunk. Loading only the chosen locale (t-6517) is the first cut. The protobuf code, measured next
+([t-6563](../reviews/2026-12-12-protobuf-first-load.md)), costs about 100 ms at 4× and 43 ms at 1× to load, and is 99 kB of the entry
+chunk's gzip bytes. Splitting it so the first paint loads only what the snapshot and the event stream reach takes 37 to 85 ms off the
+demo window's ready time and 93 to 140 ms off the sign-in page's at 4×, with the decode unchanged.
 
 ### The hub sends the window's files cached and gzip (t-6524, 2026-12-12)
 
