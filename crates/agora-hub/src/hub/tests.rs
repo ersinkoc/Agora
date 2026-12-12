@@ -2238,6 +2238,101 @@ mod hub_tests {
                 .and_then(|(_, f)| f.run.run.and_then(|r| r.paused))
         };
 
+        // S3d-3b-2: the developer's route has its plan limit nearly used. The task is taken and not given, and the leader is told
+        // once; a newer reading with room gives it.
+        let (hub, _link, mut rx, dir) = open(
+            "spent",
+            vec![
+                "task.dispatch".to_string(),
+                agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+                agora_protocol::handshake::QUOTA_ROUTES_V1.to_string(),
+            ],
+        );
+        crate::project_quota::save(
+            hub.store(),
+            &v::ProjectQuotaSettings {
+                project_id: "p".into(),
+                share: true,
+                routes: vec!["n2/shell".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let routes = agora_protocol::handshake::QUOTA_ROUTES_V1;
+        let quota_support = Support {
+            generations: vec![1],
+            capabilities: vec![routes.into()],
+            required: vec![],
+        };
+        let mut session = NodeSession::new(hub.store(), "n2", &quota_support);
+        session
+            .hello(
+                &Hello {
+                    capabilities: vec![routes.into()],
+                    ..hello()
+                },
+                0,
+            )
+            .unwrap();
+        session.resume(&Resume::default()).unwrap();
+        let reading = |seq: u64, level: &str, at: u64| {
+            Event {
+                producer_id: "n2".into(),
+                seq,
+                at_ms: at,
+                body: Some(Body::QuotaRouteObserved(v::QuotaRouteObserved {
+                    kind: "shell".into(),
+                    window: "five_hour".into(),
+                    level: level.into(),
+                    resets_at_ms: now + 3_600_000,
+                    observed_at_ms: at,
+                    attribution: "default_login".into(),
+                    source: "statusline".into(),
+                    ..Default::default()
+                })),
+            }
+            .encode_to_vec()
+        };
+        // What the machine was sent since the last look: the gives, and the flow's posts.
+        let sent = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
+            let (mut given, mut posts) = (0, Vec::new());
+            while let Ok(item) = rx.try_recv() {
+                if let crate::router::ToNode::Command { request, .. } = item {
+                    match request.command {
+                        Some(Cmd::TaskDispatch(_)) => given += 1,
+                        Some(Cmd::MeshPost(p)) => posts.push(p),
+                        _ => {}
+                    }
+                }
+            }
+            (given, posts)
+        };
+        let _ = sent(&mut rx);
+        hub.ingest(&mut session, &reading(5, "critical", real))
+            .unwrap();
+        assert_eq!(hub.drive_shared_flows(now), 1, "the take");
+        let (given, posts) = sent(&mut rx);
+        assert_eq!(given, 0, "not given on a spent route");
+        assert_eq!(
+            posts
+                .iter()
+                .map(|p| (
+                    p.to.as_str(),
+                    p.body.contains("plan limit") && p.body.contains("t-1")
+                ))
+                .collect::<Vec<_>>(),
+            [("lead", true)],
+            "the leader is told"
+        );
+        assert_eq!(hub.drive_shared_flows(now + 1_000), 0);
+        assert_eq!(sent(&mut rx), (0, Vec::new()), "told once");
+        hub.ingest(&mut session, &reading(6, "ok", real + 500))
+            .unwrap();
+        assert_eq!(hub.drive_shared_flows(now + 2_000), 0);
+        assert_eq!(sent(&mut rx).0, 1, "given once the route has room");
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
         // No machine agreed on `flow.shared.v1`: the task is taken, and its give waits.
         let (hub, _link, mut rx, dir) = open("none", vec!["task.dispatch".to_string()]);
         assert_eq!(hub.drive_shared_flows(now), 1, "the take");

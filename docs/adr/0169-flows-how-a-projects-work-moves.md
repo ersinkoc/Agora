@@ -266,8 +266,10 @@ it, until the window has a place for it (the follow-up stays); when the project 
   `flow.shared.v1` (the router carries a `flow_give` to no other), with a reference bound to the run (`dispatch_ref::FlowBound`); the
   machine's claim with it goes on only while the run is the one given from and stores the run with the give in its own transaction.
   One give in flight per flow; a refusal pauses the run, refused; a give that may go later is tried again. A hub restart forgets a
-  give in flight, so a card its machine claimed meanwhile is refused at the next give (the threat-model row comes with S3d-5). The
-  plan-limit route (critical or exhausted: the leader is told instead) is S3d-3b-2.
+  give in flight, so a card its machine claimed meanwhile is refused at the next give (the threat-model row comes with S3d-5).
+- Built (S3d-3b-2): the plan-limit route. A candidate whose route's deciding reading, in the project's plan-limit view (ADR-0156), is
+  exhausted, or fresh and critical, is passed over; with no other, the give waits and the project's leader is told once, by the
+  flow's post. Nothing known about a route is not a reason to wait.
 
 ### Build order
 

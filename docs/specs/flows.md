@@ -213,6 +213,8 @@ team version) and a reference bound to the run as stored and to the run with the
 owner's statement it keeps (S3d-3a, `docs/specs/protocol.md` "A shared project's flow"), never against the hub's word, and claims the
 card with that reference: the claim goes on only while the flow is the one enabled and its run the one given from
 (`flow.not_enabled` otherwise, and nothing moves), and it stores the run with the give in it (`give · given`) in its own transaction.
+An agent whose route's plan limit is spent in the project's plan-limit view (its deciding reading exhausted, or fresh and critical) is
+passed over; when every agent the give could go to is, the give waits and the project's leader is told once in the flow's post.
 Until the machine answers, or the reference ends after two minutes, the flow gives nothing more. A refusal pauses the run, refused,
 written once; a machine that cannot take it yet (the agent busy or gone, the machine behind on the team or the flow, no answer) is
 given it again after 5 s. A hub restart forgets a give in flight: the runner gives again, and a card its machine claimed meanwhile is

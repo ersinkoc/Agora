@@ -22,6 +22,14 @@ use crate::broker::{Mesh, TaskStatus};
 pub const BLOCKED_REASON: &str = "blocked";
 /// The leader's notice when the flow blocks a card (a loop used up, or a card given back with nowhere set to go).
 const BLOCKED_NOTICE: &str = "The flow moved this task to Blocked and stopped working on it: ";
+/// S3d-3b-2: what a shared project's flow tells its leader when every agent it could give `task` to has its plan limit nearly used.
+const SPENT_NOTICE: &str =
+    "The flow is waiting to give a task, because every agent it could give it to has its plan limit nearly used: ";
+
+/// The flow's post to the leader about `task` whose give waits on plan limits (S3d-3b-2), with the flow's other posts' words.
+pub fn spent_notice(task: &str) -> String {
+    format!("{SPENT_NOTICE}{task}")
+}
 
 /// What a project's flow has done since it was enabled, as its board keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -632,16 +632,51 @@ impl Hub {
         }
     }
 
-    /// Says once in the log why `project`'s give waits (`why`), until it waits for another reason.
-    fn give_waits(&self, project: &str, name: &str, task: &str, why: &'static str) {
+    /// Says once in the log why `project`'s give waits (`why`), until it waits for another reason; `true` when it said it now.
+    fn give_waits(&self, project: &str, name: &str, task: &str, why: &'static str) -> bool {
         let mut said = self
             .flow_gives
             .said
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if said.insert(project.to_string(), why) != Some(why) {
+        let new = said.insert(project.to_string(), why) != Some(why);
+        if new {
             crate::log_line!("flow: {project} {name}: task {task}: the give waits ({why})");
         }
+        new
+    }
+
+    /// S3d-3b-2 (ADR-0169 Amendment A, decision 7's plan limits): whether `agent` (of `node`) runs on a route whose plan limit is
+    /// spent, as the project's plan-limit view decides it: the project shares its plan limits, the machine shares its readings, and the
+    /// route's deciding reading is exhausted, or fresh and critical. Nothing known is not spent.
+    fn route_spent(
+        &self,
+        g: &Inner,
+        project: &str,
+        node: &str,
+        agent: &crate::projection::AgentView,
+        now_ms: u64,
+    ) -> bool {
+        use crate::quota_view::State;
+        let Ok(settings) = crate::project_quota::settings(self.store(), project) else {
+            return false;
+        };
+        // The rows hold nothing of a project that does not share its plan limits, nor of a machine whose key is off.
+        let share = |n: &str| self.quota_share_of(n);
+        let words = |n: &str| self.quota_words_of(n);
+        let rows =
+            crate::quota_view::project_rows(&g.view, project, &settings, &words, &share, now_ms);
+        let route = words(node)
+            .group_of(&agent.kind, &agent.account_id)
+            .map_or_else(|| format!("{node}/{}", agent.kind), str::to_string);
+        crate::quota_view::combine(&rows.rows)
+            .into_iter()
+            .find(|s| s.route == route && s.kind == agent.kind)
+            .is_some_and(|s| match s.from.state {
+                State::Exhausted => true,
+                State::Fresh => matches!(s.from.level.as_str(), "critical" | "exhausted"),
+                _ => false,
+            })
     }
 
     /// S3d-3b: the give the step decided, under the hub's lock: to the first agent bound to its slot that runs now, under that very
@@ -659,25 +694,50 @@ impl Hub {
         now_ms: u64,
     ) {
         let name = statement.name.as_str();
-        let target = give.candidates.iter().find(|i| {
-            self.router
-                .has_capability(i.node.as_str(), agora_protocol::handshake::FLOW_SHARED_V1)
-                && g.view
-                    .agents
-                    .get(&crate::projection::qualified(
-                        i.node.as_str(),
-                        i.agent.as_str(),
-                    ))
-                    .is_some_and(|a| {
-                        a.running
-                            && !a.forgotten
-                            && a.node_id == i.node.as_str()
-                            && agora_core::same_project(&a.project_id, project)
-                            && a.first_run == Some(*i.first_run.as_bytes())
-                    })
-        });
+        let reachable: Vec<(&AgentIdentity, &crate::projection::AgentView)> = give
+            .candidates
+            .iter()
+            .filter(|i| {
+                self.router
+                    .has_capability(i.node.as_str(), agora_protocol::handshake::FLOW_SHARED_V1)
+            })
+            .filter_map(|i| {
+                let a = g.view.agents.get(&crate::projection::qualified(
+                    i.node.as_str(),
+                    i.agent.as_str(),
+                ))?;
+                (a.running
+                    && !a.forgotten
+                    && a.node_id == i.node.as_str()
+                    && agora_core::same_project(&a.project_id, project)
+                    && a.first_run == Some(*i.first_run.as_bytes()))
+                .then_some((i, a))
+            })
+            .collect();
+        // S3d-3b-2: an agent whose route's plan limit is spent is not given the task; with none other, the leader is told once.
+        let target = reachable
+            .iter()
+            .find(|(i, a)| !self.route_spent(g, project, i.node.as_str(), a, now_ms))
+            .map(|(i, _)| *i);
         let Some(target) = target else {
-            self.give_waits(project, name, &give.task, "agent");
+            if reachable.is_empty() {
+                self.give_waits(project, name, &give.task, "agent");
+            } else if self.give_waits(project, name, &give.task, "plan_limit") {
+                let team = self.boards.team(project);
+                for leader in agora_mesh::flow_drive::recipients(
+                    &team,
+                    statement,
+                    &agora_core::flow::MessageTo::Leader,
+                    Reach::Anywhere,
+                ) {
+                    self.flow_notice(&Notice {
+                        to: leader.agent,
+                        node: leader.node,
+                        flow: name.to_string(),
+                        text: agora_mesh::flow_drive::spent_notice(&give.task),
+                    });
+                }
+            }
             return;
         };
         let (node, agent) = (target.node.as_str(), target.agent.as_str());

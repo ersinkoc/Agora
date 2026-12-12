@@ -76,7 +76,7 @@ impl Hub {
     }
 
     /// The words the hub recorded for `node`; none when its row does not read.
-    fn quota_words_of(&self, node: &str) -> Machine {
+    pub(super) fn quota_words_of(&self, node: &str) -> Machine {
         crate::quota_words::machine(self.store(), node).unwrap_or_default()
     }
 
