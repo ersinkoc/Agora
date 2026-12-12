@@ -55,13 +55,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   board's store (`Row::into_entry`, `validated_tasks`) quarantines the whole store and runs with no board of its own: every card, team
   and flow is gone until a release that reads it. Seen with a flow's review task (`created_by` `flow`), fixed in t-6186 step 1. A
   store read should drop or set aside only the bad row and say so.
-- **Two browser e2es look for the node id where the window shows the host name** (t-6385, gmktec-ubuntu/agent-42, 2026-12-12). The
-  harness enrolls its node as `laptop` (`scripts/browser-harness.mjs`), and the window names a machine by its host name. On gmktec
-  (host name `gmktec-ubuntu`) both fail, the same with and without t-6385 and with a binary built from 10e3d5d3a:
-  - `scripts/e2e-clipboard-tab.mjs:116`: "the copy says where it was made" expects `/laptop · /` and reads
-    `gmktec-ubuntu · fake-adapter · mint`.
-  - `scripts/e2e-multiple-machines.mjs:85`: no button "Copy agent address laptop/agent-1" within 12 s.
-  Make the scripts read the name the window shows (or give the test node a host name), then check that both pass.
 - **A machine's card names its creator on that machine's word alone** (t-6186 step 1, agent-224, 2026-12-11). A machine's own board's
   row may carry `TaskFields.created_by` (a person's id, or `flow`), which the hub takes from the node unverified. When the window shows
   a creator on a machine's card, it must say it as that machine's claim, never as a verified person.
@@ -71,8 +64,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The review task a flow makes waits in Review after its reviewer reports it** (t-6003 Q7(a), 2026-12-11). On a board with Review it
   waits for the owner like any task, while the flow's `ask` waits on the reviewed task's own Review, so the owner has a second card to
   accept. Whether a flow's review task should go to Done when reported is a **decision**.
-- **Two browser fixtures use controls and dimensions from an earlier window** ([macOS 0.3.67](../reviews/2026-12-11-real-machine-macos.md)).
-  In `e2e-multiple-machines.mjs`, open the agent menu before choosing Copy agent address and checking the clipboard. In
+- **A browser fixture uses dimensions from an earlier window** ([macOS 0.3.67](../reviews/2026-12-11-real-machine-macos.md)). In
   `e2e-board-view.mjs`, check scrolling within the board at 760 px as specified by ADR-0163.
 - **A start grant's hour is counted again from zero after a restart** (t-6180 F2611, [the round's record](../reviews/2026-12-11-evidence-audit-agents-start-agents.md)).
   `starts_per_hour` lives in memory only (`start_grants::Kept::starts`), so an update or a crash within the hour lets a full hour's

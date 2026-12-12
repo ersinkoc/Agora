@@ -40,7 +40,9 @@ writeFileSync(logger, `
 
 let stack;
 try {
-  stack = await startStack({ shellLaunch: [process.execPath, logger, trace] });
+  // The machine is named `laptop`, as the copy's origin is checked below: without HOSTNAME a node names itself from the system's host
+  // name (#1274, d1e8a78fc), which differs on every machine this runs on.
+  stack = await startStack({ hostname: 'laptop', shellLaunch: [process.execPath, logger, trace] });
   const { page: sender, run, origin, hubDir, proj, errors } = stack;
   const second = await sender.context().browser().newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
   const receiver = await second.newPage();
