@@ -24,10 +24,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **F2691's Windows variant needs a Windows run** (t-6472, 2026-12-12): std's `Instant` on Windows cannot go back past the machine's
   start, so a resume older than the uptime could not be placed. The fix counts it as now; prove on WHITE that a reboot within the hour
   after resumes keeps the bounds.
-- **A shared flow's "tell the leader once" is one in-memory slot per project** (t-6451, 2026-12-12; `Hub::give_waits`). A bound
-  agent that stops and starts again makes the reason alternate between `agent` and `plan_limit`, so the leader is told again each
-  time. A new task that waits on plan limits after the first one left the run is never told. A send that fails still uses up the
-  "once". Key it by task and reason, and use it up only when the post went.
 - **A confined agent ends at a node's restart or update on Linux and macOS** (t-6439 F2662, 2026-12-12). The holder keeps only
   unconfined agents: a confined one is always the node's own ([ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md)),
   so it ends with the node's process. The proof is in [the review](../reviews/2026-12-12-evidence-audit-restart-from-window.md): a real

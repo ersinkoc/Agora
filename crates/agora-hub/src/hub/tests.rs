@@ -2352,7 +2352,22 @@ mod hub_tests {
         let _ = sent(&mut rx);
         hub.ingest(&mut session, &reading(5, "critical", real))
             .unwrap();
+        // t-6571: a notice no post took is not used up. The machine's link is down at the first look (its receiver is gone), so the
+        // leader is told at the look a minute later, on the link it has again.
+        drop(rx);
         assert_eq!(hub.drive_shared_flows(now), 1, "the take");
+        let (_back, mut rx) = hub.router().register_with_capabilities(
+            "n2",
+            vec![
+                "task.dispatch".to_string(),
+                agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+                agora_protocol::handshake::QUOTA_ROUTES_V1.to_string(),
+            ],
+        );
+        assert_eq!(hub.drive_shared_flows(now + 1_000), 0);
+        assert_eq!(sent(&mut rx), (0, Vec::new()), "tried again a minute later");
+        let later = now + 61_000;
+        assert_eq!(hub.drive_shared_flows(later), 0);
         let (given, posts) = sent(&mut rx);
         assert_eq!(given, 0, "not given on a spent route");
         assert_eq!(
@@ -2366,11 +2381,36 @@ mod hub_tests {
             [("lead", true)],
             "the leader is told"
         );
-        assert_eq!(hub.drive_shared_flows(now + 1_000), 0);
+        assert_eq!(hub.drive_shared_flows(later + 1_000), 0);
         assert_eq!(sent(&mut rx), (0, Vec::new()), "told once");
-        hub.ingest(&mut session, &reading(6, "ok", real + 500))
+        // t-6571 (t-6451's follow-up): the developer stops, so the give waits for an agent, and starts again on its spent route. The
+        // leader was told of this task already, so it is not told again.
+        let exited = Event {
+            producer_id: "n2".into(),
+            seq: 6,
+            at_ms: 6,
+            body: Some(Body::AgentExited(v::AgentExited {
+                agent_id: "dev".into(),
+                exit_code: 0,
+            })),
+        };
+        hub.ingest(&mut session, &exited.encode_to_vec()).unwrap();
+        assert_eq!(hub.drive_shared_flows(later + 1_200), 0);
+        let mut again = Event::decode(agent("n2", 7, "dev").as_slice()).unwrap();
+        if let Some(Body::AgentStarted(a)) = &mut again.body {
+            a.first_run_id = vec![3; 16];
+            a.run_id = vec![5; 16];
+        }
+        hub.ingest(&mut session, &again.encode_to_vec()).unwrap();
+        assert_eq!(hub.drive_shared_flows(later + 1_400), 0);
+        assert_eq!(
+            sent(&mut rx),
+            (0, Vec::new()),
+            "not told again when the developer came back"
+        );
+        hub.ingest(&mut session, &reading(8, "ok", real + 500))
             .unwrap();
-        assert_eq!(hub.drive_shared_flows(now + 2_000), 0);
+        assert_eq!(hub.drive_shared_flows(later + 2_000), 0);
         assert_eq!(sent(&mut rx).0, 1, "given once the route has room");
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);

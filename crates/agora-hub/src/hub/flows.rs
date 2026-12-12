@@ -53,6 +53,9 @@ const STEPS_PER_PASS: usize = 16;
 /// How long the runner waits before it gives again after a machine could not take a give yet.
 const GIVE_RETRY_MS: u64 = 5_000;
 
+/// t-6571: how long after a leader's notice of a give waiting on plan limits that no post took it is tried again.
+const SPENT_RETRY_MS: u64 = 60_000;
+
 /// A give the runner sent: the run it gave from, its reference (`None`: none in flight, a retry waits) and until when it waits.
 pub(crate) struct PendingGive {
     before: FlowRuntime,
@@ -159,6 +162,9 @@ pub(crate) struct FlowGives {
     checks: Mutex<Vec<CheckSend>>,
     /// The last reason a project's give waited, said once in the log.
     said: Mutex<HashMap<String, &'static str>>,
+    /// t-6571: the task whose give waits on plan limits each project's leader was told of, and when it may be told again (`u64::MAX`
+    /// once a post went). One a project, as its run gives one task at a time.
+    spent_told: Mutex<HashMap<String, (String, u64)>>,
     /// ADR-0176: what the runner last told of each shared flow's use.
     use_told: Mutex<agora_mesh::flow_drive::UseTold>,
 }
@@ -981,7 +987,7 @@ impl Hub {
 
     /// A flow's message to an agent of its team, as the hub's other notices go: on its machine's link, from `flow`, best effort (a
     /// machine that is gone does not get it).
-    fn flow_notice(&self, n: &Notice) {
+    fn flow_notice(&self, n: &Notice) -> bool {
         let post = CommandRequest {
             command: Some(C::MeshPost(v1::MeshPost {
                 to: n.to.as_str().to_string(),
@@ -992,13 +998,62 @@ impl Hub {
             })),
             ..Default::default()
         };
-        if let Err(e) = self.router().send(n.node.as_str(), post) {
-            crate::log_line!(
-                "flow: notice to {} not sent ({:?})",
-                n.node.as_str(),
-                e.code
-            );
+        match self.router().send(n.node.as_str(), post) {
+            Ok(_) => true,
+            Err(e) => {
+                crate::log_line!(
+                    "flow: notice to {} not sent ({:?})",
+                    n.node.as_str(),
+                    e.code
+                );
+                false
+            }
         }
+    }
+
+    /// S3d-3b-2: tells `project`'s leader that `task`'s give waits on plan limits, once for the task (t-6571): an agent that stops and
+    /// starts again, so the give waits for an agent in between, does not tell it twice, and a later task that waits is told too. It is
+    /// used up only when a post went; with none, it is tried again [`SPENT_RETRY_MS`] later. Its look and its mark take `spent_told`
+    /// apart: only [`flow_give`](Self::flow_give) calls it, under the hub's lock, so no other call runs between them.
+    fn tell_spent(&self, project: &str, statement: &v1::FlowStatement, task: &str, now_ms: u64) {
+        let told = |told: &HashMap<String, (String, u64)>| {
+            told.get(project)
+                .is_some_and(|(t, again)| t == task && now_ms < *again)
+        };
+        if told(
+            &self
+                .flow_gives
+                .spent_told
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        ) {
+            return;
+        }
+        let team = self.boards.team(project);
+        let mut went = false;
+        for leader in agora_mesh::flow_drive::recipients(
+            &team,
+            statement,
+            &agora_core::flow::MessageTo::Leader,
+            Reach::Anywhere,
+        ) {
+            went |= self.flow_notice(&Notice {
+                to: leader.agent,
+                node: leader.node,
+                flow: statement.name.clone(),
+                text: agora_mesh::flow_drive::spent_notice(task),
+            });
+        }
+        let again = if went {
+            u64::MAX
+        } else {
+            now_ms.saturating_add(SPENT_RETRY_MS)
+        };
+        self.flow_gives
+            .spent_told
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(project.to_string(), (task.to_string(), again));
     }
 
     /// Says once in the log why `project`'s give waits (`why`), until it waits for another reason; `true` when it said it now.
@@ -1104,21 +1159,9 @@ impl Hub {
         let Some(target) = target else {
             if reachable.is_empty() {
                 self.give_waits(project, name, &give.task, "agent");
-            } else if self.give_waits(project, name, &give.task, "plan_limit") {
-                let team = self.boards.team(project);
-                for leader in agora_mesh::flow_drive::recipients(
-                    &team,
-                    statement,
-                    &agora_core::flow::MessageTo::Leader,
-                    Reach::Anywhere,
-                ) {
-                    self.flow_notice(&Notice {
-                        to: leader.agent,
-                        node: leader.node,
-                        flow: name.to_string(),
-                        text: agora_mesh::flow_drive::spent_notice(&give.task),
-                    });
-                }
+            } else {
+                self.give_waits(project, name, &give.task, "plan_limit");
+                self.tell_spent(project, statement, &give.task, now_ms);
             }
             return;
         };
@@ -1186,6 +1229,11 @@ impl Hub {
         };
         self.flow_gives
             .said
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(project);
+        self.flow_gives
+            .spent_told
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(project);
