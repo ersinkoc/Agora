@@ -171,7 +171,9 @@ data on existing messages. If the build finds otherwise, it stops and asks.
    agent that is not dormant; the window's line for `resume` is t-6332's; doctor's `mesh-wake-resume-*`, `mesh-resume-last`,
    `mesh-resume-held`);
 6. an end-to-end check with `agora-fake-agent`: a run that ended by itself is resumed by its leader's message and reads it; a run a
-   person stopped is not, and the sender is told.
+   person stopped is not, and the sender is told (built: `--test mesh_notice` for the resume, the stopped agent and the gone notice;
+   `a_bound_leaders_message_resumes_an_ended_agent_and_a_developers_does_not` for `leader` on a real node; hub_dial for another
+   machine).
 
 **Other options.** (b) Default `off`: the owner turns it on per machine. Rejected by the maintainer's answer. (c) Keep the agent
 running instead of resuming it (never let a session end): not within the node's reach for agents that end themselves.

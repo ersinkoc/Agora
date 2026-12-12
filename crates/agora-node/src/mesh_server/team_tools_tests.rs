@@ -1214,3 +1214,193 @@ fn a_run_no_mail_can_reach_is_said_to_have_none() {
     drop(server);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// t-6322 (ADR-0167 Amendment B, step 6): on a real node under `mesh.wake_resume = leader`, with the project's leader bound to a run,
+/// an agent whose run ended by itself is resumed by its leader's message (the node's own resume, audited `resumed`), while another
+/// agent of the project that ended the same way is not resumed by a developer's message: its sender is told it is gone (`ended`).
+#[test]
+fn a_bound_leaders_message_resumes_an_ended_agent_and_a_developers_does_not() {
+    use crate::control::Client;
+    use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agora-leader-resume-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (manifests, folder) = (dir.join("manifests"), dir.join("repo"));
+    for d in [&manifests, &folder, &dir.join("data")] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(dir.join("data/policy"), "mesh.wake_resume = leader\n").unwrap();
+    std::fs::write(
+        folder.join(crate::directory::METADATA),
+        r#"{"project_id":"06ab78a2-d589-4494-8a79-4d505677ef3d"}"#,
+    )
+    .unwrap();
+    // `once`: a terminal agent that ends by itself (status 0) 1.5 s after it starts; `stay`: one that runs on (the leader).
+    for (kind, delay) in [("once", 1500), ("stay", 120_000)] {
+        let script = dir.join(format!("{kind}-script.toml"));
+        std::fs::write(
+            &script,
+            format!("[[frame]]\ntext = \"{kind}\"\ndelay_ms = {delay}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            manifests.join(format!("{kind}.toml")),
+            format!(
+                "kind = \"{kind}\"\ndisplay_name = \"O\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [{:?}, \"--script\", {:?}]\n[mcp]\nmethod = \"env\"\n[mcp.env]\nAGORA_MCP_SOCKET = \"{{socket}}\"\n",
+                crate::supervisor::fake_agent_bin::path(),
+                script.to_string_lossy(),
+            ),
+        )
+        .unwrap();
+    }
+    let cfg = crate::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "leader-node".into(),
+        socket: dir.join("c.sock"),
+        data_dir: dir.join("data"),
+        worktree_root: dir.join("wt"),
+        manifests_dir: manifests,
+        projects: vec![],
+        limits: Default::default(),
+    };
+    let node = crate::daemon::Node::start(&cfg).unwrap();
+    node.mesh.set_team_writer(true);
+    let launch = |kind: &str| {
+        let mut c = Client::connect(&cfg.socket).unwrap();
+        let Some(Ok_::DirectoryInfo(info)) = c
+            .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+                path: folder.to_string_lossy().into_owned(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap()
+            .result
+        else {
+            panic!("the folder must be usable");
+        };
+        let Some(Ok_::AgentLaunch(r)) = c
+            .call(Cmd::AgentLaunch(v1::AgentLaunch {
+                path: info.path,
+                project_id: info.project_id,
+                kind: kind.into(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap()
+            .result
+        else {
+            panic!("the agent must start");
+        };
+        AgentId::new(r.agent_id)
+    };
+    let lead = launch("stay");
+    let (resumed, kept) = (launch("once"), launch("once"));
+    let wait = |what: &str, f: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !f() {
+            assert!(
+                Instant::now() < end,
+                "timed out waiting for {what}: {}",
+                std::fs::read_to_string(cfg.data_dir.join(crate::mesh_notice::AUDIT_FILE))
+                    .unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    wait("both dormant", &|| {
+        node.mesh.is_dormant(&resumed) && node.mesh.is_dormant(&kept)
+    });
+    let project = node
+        .mesh
+        .mesh()
+        .lock()
+        .unwrap()
+        .dormant_project(&resumed)
+        .unwrap();
+    // The project's leader: an agent of this machine that runs, bound to its own run; and a developer.
+    let dev = AgentId::new("dev-1");
+    node.mesh
+        .register(AgentInfo {
+            id: dev.clone(),
+            kind: "fixture".into(),
+            node: "leader-node".into(),
+            project: project.clone(),
+            label: dev.as_str().into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        })
+        .unwrap();
+    let lead_run = node
+        .supervisor
+        .lock()
+        .unwrap()
+        .list()
+        .into_iter()
+        .find(|v| v.id == lead)
+        .and_then(|v| v.run_id)
+        .unwrap();
+    let who = agora_core::team::AgentIdentity {
+        node: agora_core::NodeId::new("leader-node"),
+        agent: lead.clone(),
+        first_run: agora_core::RunId::new(node.ledger.first_run(lead.as_str()).unwrap()),
+    };
+    node.mesh
+        .change_team(
+            &TeamRequest {
+                project: project.clone(),
+                expected: 0,
+                identity: who.clone(),
+                command: TeamCommand::SetRole {
+                    role: Some(agora_core::team::Role::Leader),
+                    run: Some(agora_mesh::broker::team::ProvenRun {
+                        identity: who,
+                        run: agora_core::RunId::new(lead_run),
+                    }),
+                },
+            },
+            |_| true,
+        )
+        .unwrap();
+    assert_eq!(
+        node.mesh.leader_of_dormant(&resumed),
+        Some(("leader-node".to_string(), lead.as_str().to_string()))
+    );
+    {
+        let broker = node.mesh.mesh();
+        let mut m = broker.lock().unwrap();
+        m.send_message(&lead, resumed.as_str(), "come back", &[], None, now_ms())
+            .unwrap();
+        m.send_message(&dev, kept.as_str(), "are you there", &[], None, now_ms())
+            .unwrap();
+    }
+    let audit = || {
+        std::fs::read_to_string(cfg.data_dir.join(crate::mesh_notice::AUDIT_FILE))
+            .unwrap_or_default()
+    };
+    wait("the leader's message resumes it", &|| {
+        audit().contains(&format!("mesh_resume {} count=1 resumed", resumed.as_str()))
+    });
+    wait("the developer is told it is gone", &|| {
+        node.mesh
+            .mesh()
+            .lock()
+            .unwrap()
+            .inbox(&dev, None, 50)
+            .unwrap()
+            .iter()
+            .any(|m| {
+                m.kind == "delivery_waiting"
+                    && m.body == "notice=gone count=1 route=resume reason=ended"
+            })
+    });
+    assert!(
+        !audit().contains(&format!("mesh_resume {} count=1 resumed", kept.as_str())),
+        "{}",
+        audit()
+    );
+    assert!(node.mesh.is_dormant(&kept), "still dormant, not resumed");
+    drop(node);
+    let _ = std::fs::remove_dir_all(dir);
+}
