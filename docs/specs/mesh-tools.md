@@ -268,7 +268,10 @@ them), at most 3 times per agent and 10 per machine an hour
 (`skipped reason=resume_budget` / `machine_budget`), never again for the same items after a try failed (`not_resumable` for a folder
 gone or changed, a parent not running or a picked conversation with no session; `failed` otherwise). The bounds and the plan windows'
 last numbers are kept by the node (the session ledger, `<data>/plan-windows`), so a node's restart within the hour resets neither:
-a window counts until its reset time, one with none for an hour (t-6413). A failed try takes the agent off the mesh at once (see
+a window counts until its reset time, one with none for an hour (t-6413), whatever is read meanwhile of another kind or window, until
+its own window is read again (t-6472). A resume is written to the ledger before it starts, and one whose time cannot be written is
+not made (`skipped reason=failed`, its senders told `gone`); a time the clock now reads as future (set back) counts as now (t-6472).
+A failed try takes the agent off the mesh at once (see
 below), and its ledger entry says so (`end` `resume_failed`), so a restart does not make it dormant again. The resume is ADR-0060's, with
 every one of its checks: the same id, in the same folder and project, with its confinement and settings, its kind's own session
 where it has one, else a new process in that folder. Back on the mesh, the agent finds its items in its inbox; a terminal agent the

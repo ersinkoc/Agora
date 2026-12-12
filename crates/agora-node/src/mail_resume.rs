@@ -70,15 +70,20 @@ impl MailResume {
     }
 
     /// t-6413 (F2650): the resumes the node made within the bounds' window before it started, from the session ledger (wall-clock
-    /// times, `now_ms` being now), so a restart does not reset the bounds. A time older than the window, or in the future, is left out.
+    /// times, `now_ms` being now), so a restart does not reset the bounds. A time older than the window is left out. t-6472 (F2691):
+    /// a time in the future (the clock was set back) or one this clock cannot place (older than the machine's uptime, on Windows)
+    /// counts as now, as a start grant's kept starts do: it holds its place for the window at most, and never opens the bounds.
     pub fn seed(&mut self, resumes: &[(AgentId, Vec<u64>)], now: Instant, now_ms: u64) {
         let window = u64::try_from(WINDOW.as_millis()).unwrap_or(u64::MAX);
         let mut machine: Vec<Instant> = Vec::new();
         for (agent, times) in resumes {
             let mut at: Vec<Instant> = times
                 .iter()
-                .filter(|t| **t <= now_ms && now_ms - **t < window)
-                .filter_map(|t| now.checked_sub(Duration::from_millis(now_ms - *t)))
+                .filter(|t| now_ms.saturating_sub(**t) < window)
+                .map(|t| {
+                    now.checked_sub(Duration::from_millis(now_ms.saturating_sub(*t)))
+                        .unwrap_or(now)
+                })
                 .collect();
             at.sort_unstable();
             let over = at.len().saturating_sub(PER_AGENT);
@@ -283,6 +288,32 @@ mod tests {
     }
 
     /// t-6413 (F2650): the bounds hold across a node's restart: the hour's resumes the ledger kept are counted again.
+    /// t-6472 (F2691): resumes kept before a restart still count when the wall clock was set back meanwhile (their times read as
+    /// future): each counts as now.
+    #[test]
+    fn a_clock_set_back_keeps_the_resume_bounds_through_a_restart() {
+        let t = 10_000_000u64;
+        for now_ms in [t, t - 600_000, t - 3_599_000] {
+            let now = Instant::now();
+            let mut r = MailResume::with_grace(Duration::ZERO);
+            r.seed(
+                &[(AgentId::new("a"), vec![t - 3_000, t - 2_000, t - 1_000])],
+                now,
+                now_ms,
+            );
+            assert_eq!(
+                r.bounds(&AgentId::new("a"), now),
+                Err("resume_budget"),
+                "clock at {now_ms}"
+            );
+            assert_eq!(
+                r.bounds(&AgentId::new("a"), now + WINDOW),
+                Ok(()),
+                "an hour at most"
+            );
+        }
+    }
+
     #[test]
     fn seeded_resumes_count_against_the_bounds() {
         let now = Instant::now();
@@ -303,18 +334,20 @@ mod tests {
         assert_eq!(
             r.bounds(&AgentId::new("c"), now),
             Ok(()),
-            "a future time is not taken"
+            "one in the hour: a future time counts as now (t-6472)"
         );
-        // Four in the hour so far; six more fill the machine's ten.
+        // Five in the hour so far (c's among them); five more fill the machine's ten.
         let due = |id: &str| Due {
             agent: AgentId::new(id),
             count: 1,
             newest: 1,
             senders: Vec::new(),
         };
-        for i in 0..6 {
+        for i in 0..4 {
             r.tried(&due(&format!("d{i}")), true, now);
         }
+        assert_eq!(r.bounds(&AgentId::new("e"), now), Ok(()), "nine");
+        r.tried(&due("d4"), true, now);
         assert_eq!(r.bounds(&AgentId::new("e"), now), Err("machine_budget"));
         assert_eq!(
             r.bounds(&AgentId::new("a"), now + WINDOW),

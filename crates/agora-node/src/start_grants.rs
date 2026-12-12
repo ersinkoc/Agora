@@ -515,7 +515,8 @@ impl StartGrants {
                 out.push('\n');
             }
         }
-        agora_platform::write_private(
+        // t-6472: durable, as it is written before the start it counts (a lost rename would let a start go uncounted).
+        agora_platform::write_private_durable(
             &file.with_file_name(START_GRANT_STARTS_FILE),
             out.as_bytes(),
         )

@@ -8,6 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A transient error writing a machine board's rows-aside sidecar sets the whole board aside for the run** (t-6472, 2026-12-12; not
+  proved). `rows_aside::keep` errors, a full disk or EIO included, become `InvalidData`, which the mesh server takes as a store that
+  cannot be read: the board is renamed `.corrupt` and comes back at the next start. A sidecar near its 16 MiB cap repeats this at every
+  start until the owner clears it. Keep an I/O error an I/O error (no quarantine), and say in doctor when the sidecar is near full.
+- **F2691's Windows variant needs a Windows run** (t-6472, 2026-12-12): std's `Instant` on Windows cannot go back past the machine's
+  start, so a resume older than the uptime could not be placed. The fix counts it as now; prove on WHITE that a reboot within the hour
+  after resumes keeps the bounds.
 - **A "gone" notice kept for a sender on another machine is sent after the agent came back** (t-6459, 2026-12-12; not proved). t-6452
   keeps the notice until the hub link carries notices again, but nothing drops it when the recipient registers again or reads the
   items. A sender can then hear "gone" about an agent that runs and has read its mail. Drop the kept notices of an agent at its

@@ -1,0 +1,1 @@
+- A node's restart no longer lets a dormant agent be resumed against a plan limit it kept, once any other plan reading arrives, nor after the clock was set back; a resume for mail is recorded before it starts (t-6472).

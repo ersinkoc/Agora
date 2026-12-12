@@ -378,13 +378,22 @@ pub(super) fn mail_resume_round(
         let Some(_running) = ctx.admit() else {
             return;
         };
+        // t-6413 (F2650): the ledger keeps it, so a node's restart does not reset the bounds. t-6472: kept before the resume starts,
+        // as a start grant's start is, so a crash right after it still counts it; one that cannot be kept is not made (it stays
+        // dormant, its senders told, as for a bound).
+        if let Some(ledger) = ctx.ledger() {
+            if ledger
+                .note_mail_resume(due.agent.as_str(), crate::daemon::now_ms())
+                .is_err()
+            {
+                notices.audit_resume(&due.agent, due.count, "skipped reason=failed");
+                mesh.tell_gone(&due.agent, "failed");
+                continue;
+            }
+        }
         match crate::control::resume_agent_as(ctx, due.agent.as_str(), false, false, true) {
             Ok((_, fresh)) => {
                 state.tried(&due, true, now);
-                // t-6413 (F2650): the ledger keeps it, so a node's restart does not reset the bounds.
-                if let Some(ledger) = ctx.ledger() {
-                    ledger.note_mail_resume(due.agent.as_str(), crate::daemon::now_ms());
-                }
                 notices.resumed_for_mail(&due.agent);
                 // Why it came back: how many senders' items, and whether it began a new session (its kind had none to continue).
                 notices.audit_resume(

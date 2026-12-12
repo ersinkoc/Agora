@@ -1280,9 +1280,10 @@ impl Ledger {
         changed
     }
 
-    /// t-6413 (F2650): the node resumed this agent for mail now. Its times within the bounds' window are kept (at most
-    /// [`crate::mail_resume::PER_AGENT`]), so a node's restart does not forget them.
-    pub fn note_mail_resume(&self, agent_id: &str, now_ms: u64) {
+    /// t-6413 (F2650): the node resumes this agent for mail now. Its times within the bounds' window are kept (at most
+    /// [`crate::mail_resume::PER_AGENT`]), so a node's restart does not forget them. t-6472: written before the resume starts, and
+    /// the write's result returned: a resume whose time could not be written is not made (a crash after it would not count it).
+    pub fn note_mail_resume(&self, agent_id: &str, now_ms: u64) -> io::Result<()> {
         let window = u64::try_from(crate::mail_resume::WINDOW.as_millis()).unwrap_or(u64::MAX);
         let mut st = self.st();
         if let Some(e) = st.entries.get_mut(agent_id) {
@@ -1297,7 +1298,7 @@ impl Ledger {
             st.dirty = true;
         }
         drop(st);
-        let _ = self.flush();
+        self.flush()
     }
 
     /// t-6413 (F2650): each agent's resumes for mail at or after `since_ms`, for the bounds at a node's start
@@ -1970,20 +1971,20 @@ mod tests {
         l.observe(&started("agent-1", "/wt/a", ""), 1);
         let hour = 3_600_000;
         for t in [10, 20, 30, 40] {
-            l.note_mail_resume("agent-1", t);
+            l.note_mail_resume("agent-1", t).unwrap();
         }
         assert_eq!(
             l.get("agent-1").unwrap().mail_resumes_ms,
             vec![20, 30, 40],
             "at most three"
         );
-        l.note_mail_resume("agent-1", 40 + hour);
+        l.note_mail_resume("agent-1", 40 + hour).unwrap();
         assert_eq!(
             l.get("agent-1").unwrap().mail_resumes_ms,
             vec![40 + hour],
             "the hour's only"
         );
-        l.note_mail_resume("agent-9", 5);
+        l.note_mail_resume("agent-9", 5).unwrap();
         drop(l);
         let again = Ledger::open(&dir, 2).unwrap();
         assert_eq!(
@@ -1991,6 +1992,26 @@ mod tests {
             vec![("agent-1".to_string(), vec![40 + hour])]
         );
         assert!(again.mail_resumes_since(41 + hour).is_empty());
+    }
+
+    /// t-6472: a resume for mail whose time cannot be written says so, so the node does not make it.
+    #[cfg(unix)]
+    #[test]
+    fn a_mail_resume_that_cannot_be_written_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("mail-resume-unwritten");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        assert!(l.note_mail_resume("agent-1", 10).is_ok());
+        let ledger_dir = dir.join(LEDGER_DIR);
+        std::fs::set_permissions(&ledger_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        // Root writes through the mode: nothing to show there.
+        let probe = std::fs::write(ledger_dir.join("probe"), b"x").is_err();
+        let refused = l.note_mail_resume("agent-1", 20);
+        std::fs::set_permissions(&ledger_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if probe {
+            assert!(refused.is_err());
+        }
     }
 
     /// t-6413: the owner's no after a run's own end (a person's stop of an ended agent, standby off) is written as a stop asked for,
