@@ -37,3 +37,24 @@ never meet: the node's comes first.
 - A run through Agora's own node, its `agora agent report` and the written hooks. That path is covered without an account by
   `crates/agora/tests/self_report.rs`.
 - Codex with a hook that blocks every time.
+
+## Standing by in `Stop` (t-6331), through Agora's own node
+
+On 2026-12-12, on gmktec-ubuntu (Linux), Agora's own node ran the same two programs with the owner's logins. It used a scratch home
+(`AGORA_HOME`, no hub), a scratch project, `mesh.wake_terminal = any`, and the export's build of t-6331 S1–S2. The hooks were the
+ones the node writes from the shipped manifests, `stand_max_s = 1800`. Each tool asked once to trust the folder; Codex also asked
+"Hooks need review" (6 new or changed hooks, as its hook path was the scratch build's), answered "Trust all" for this run. A second
+agent of the project, the fake agent, sent the direct messages.
+
+| | Claude Code 2.1.346 (`async`, `asyncRewake`) | codex-cli 0.175.0 (blocking `Stop`) |
+|---|---|---|
+| The turn ends, the stand waits | yes: "done", the input box free, the agent idle; `stand parked` | the turn stays "Working · Running hook" while the stand waits (as built); `stand parked` |
+| A direct message ends the stand | yes, 2 s after it was sent (`ended=item`); the command's exit 2 woke the session, which read its inbox | yes, 3 s after it was sent: a block, and the turn went on (Codex called the inbox tool) |
+| The hook's own `timeout` | not waited out | honoured past Codex's 600 s default: the stand had waited 670 s (`ended=item secs=670`) |
+| A person's prompt ends the stand | yes, at once (`ended=person`); the stand of the turn it woke had parked again | not tried |
+
+- **No stand within 120 s of a person's prompt.** The node's rule refuses it. A one-second turn the person asked for gets none, and a
+  turn that ends after that time does. A refused stand wrote no audit line then; it now writes `stand refused=<word>`.
+- The woken Claude Code read the message with the inbox tool and took it as another agent's request, not the person's. Codex asked
+  the person before its first `agora-mesh` tool call (its own MCP approval); the run was stopped there.
+- Not checked: Windows and macOS, a stand waited out to its 1800 s, Esc during Codex's held stop.
