@@ -2,6 +2,7 @@ import { SidebarNeeds } from '../office/sidebarNeeds';
 import { LinkChip } from './LinkChip';
 import type { ActionResult } from '../net/refusal';
 import { copyOrSay } from '../net/copyRefused';
+import { useToastRoom } from '../shell/toastRoom';
 import { BoardTaskNavigation, currentTaskTarget, type TaskContextAction, type TaskContextActions, type TaskContextTarget } from './boardTaskNavigation';
 import { canCleanWorkspaces } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
@@ -253,6 +254,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const setRailTab = useCallback((x: RailTab, remember = true) => { setRailTabState(x); if (remember) saveRailTab(x); }, []);
   const [leftWidth, setLeftWidth] = useState(saved?.leftWidth ?? 272);
   const [rightWidth, setRightWidth] = useState(saved?.rightWidth ?? (shell ? 320 : 336));
+  // t-6494: the window's toasts keep clear of the right column (its rail or the open panel), whatever width it has.
+  const shellEnd = useRef<HTMLDivElement>(null);
+  useToastRoom(shellEnd, shellOn);
   // t-4132 (agent-191, after white/agent-85's WebView2 check): in the shell the panes keep MAIN_MIN beside the icon bar, the second area
   // and the right sidebar. While they would not, the right sidebar folds to its rail by itself (the person's choice stays open, and the
   // rail says why); it opens again by itself once there is room. Opened from its rail while folded for room, it shows as the person asked.
@@ -626,7 +630,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       <AgentMenuContext.Provider value={agentMenu}>
       <SidebarNeeds.Provider value={sidebarNeeds}>
         <Shell places={PLACES} props={shellProps} side={showAgents} onSide={setShowAgents} sideRoom={sideCap(windowWidth, frameBar, detailsShown ? rightWidth : RAIL_PX)}
-          aside={<div className="shell-end" data-open={detailsShown} style={{ ['--shell-end-w' as string]: `${rightWidth}px` }}>
+          aside={<div ref={shellEnd} className="shell-end" data-open={detailsShown} style={{ ['--shell-end-w' as string]: `${rightWidth}px` }}>
             {detailsShown && <div className="shell-end__resize"><Resizer side="end" value={rightWidth} min={260} max={560} reset={320} onChange={setRightWidth} /></div>}
             {inspector(true)}
           </div>}

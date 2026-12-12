@@ -114,7 +114,9 @@
   .plugin-notice-strip { @apply fixed bottom-8 start-4 z-20 grid max-w-[min(27rem,calc(50vw-1.5rem))] gap-2 rounded-m border border-line bg-surface-1 px-3 py-2 text-sm text-ink shadow-card; }
   /* t-5444: the window's hub was updated under it. The toast says it once, under the top bar at the end; the part that could not load
      says it in its own place (components/UpdatedNotice.tsx). */
-  .updated-notice { @apply fixed top-14 end-4 z-30 flex max-w-[min(26rem,calc(100vw-2rem))] items-center gap-3 rounded-l border border-line bg-surface-1 px-3 py-2 text-sm text-ink shadow-card; }
+  /* t-6494: clear of the shell's right column (its rail or the open details panel, `--toast-end`, shell/toastRoom.ts), never over its
+     buttons; 1 rem from the edge where there is none. */
+  .updated-notice { @apply fixed top-14 z-30 flex max-w-[min(26rem,calc(100vw-2rem-var(--toast-end,0px)))] items-center gap-3 rounded-l border border-line bg-surface-1 px-3 py-2 text-sm text-ink shadow-card; inset-inline-end: calc(var(--toast-end, 0px) + 1rem); }
   .updated-notice--inline { @apply static; }
   .updated-notice__icon { @apply size-4 text-accent; }
   .updated-notice__text { @apply min-w-0 flex-1; }
