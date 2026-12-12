@@ -14,7 +14,8 @@
 //! An agent the node stops with itself does not end: that is exactly what makes it interrupted at the next start. Nor does one whose
 //! end the node sees once its own stop began: an OS shutdown or reboot signals the node, its terminal holder and its agents
 //! at once, and those ends are the shutdown's, so the agents are interrupted at the next start and offered to Resume. A stop someone
-//! asked for ([`STOPPED_ON_REQUEST`]) is an end whenever it is recorded.
+//! asked for ([`STOPPED_ON_REQUEST`]) is an end whenever it is recorded. t-6322: each end keeps why ([`Entry::end`]): the run's own end
+//! (`self`) or a stop someone asked for (`request`); only the first may ever be resumed for mail (ADR-0167 Amendment B).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
@@ -26,6 +27,10 @@ use serde_json::{json, Value};
 
 /// The exit code an `AgentExited` carries for an agent stopped on request (`SupervisorEvent::Stopped`; its own code is not known).
 pub const STOPPED_ON_REQUEST: i32 = i32::MIN;
+/// t-6322: [`Entry::end`] of a run whose process ended by itself.
+pub const END_SELF: &str = "self";
+/// t-6322: [`Entry::end`] of a run stopped on request.
+pub const END_REQUEST: &str = "request";
 /// The ledger's folder in the node's data folder.
 pub const LEDGER_DIR: &str = "sessions";
 /// The ledger file in [`LEDGER_DIR`].
@@ -102,6 +107,11 @@ pub struct Entry {
     pub last_state: String,
     /// It ended while the node ran (exited, stopped, given up). One that did not was interrupted by the node stopping.
     pub ended: bool,
+    /// t-6322 (ADR-0167 Amendment B): why it ended, once it did: [`END_SELF`] (its process ended by itself, or the node gave up
+    /// restarting it: its own exit, a crash), [`END_REQUEST`] (a stop someone asked for: a person, an agent stopping its helper, a
+    /// grant's end, the node's own policy), or empty (not ended, or an entry from before this was kept). Only `self` may ever be
+    /// resumed for mail.
+    pub end: String,
     /// When the node found it interrupted; 0 while it runs or after it ended.
     pub interrupted_at_ms: u64,
     /// The agent's top process (its terminal's program, or its adapter) while it runs: pid, process group and start time
@@ -147,6 +157,9 @@ pub struct Entry {
     /// entry is made by a first start (never by a restatement of a process the node takes up, never from a later run), and kept through
     /// restarts and resumes. `None` in an entry from before: such an agent can hold no role until it is started anew.
     pub first_run: Option<[u8; 16]>,
+    /// t-6322 (ADR-0167 Amendment B): the run of its latest start (a restatement of the same process included), kept after it ended:
+    /// the durable inbox of a dormant agent is that run's. `None` when no start said one, and in an entry from before.
+    pub run: Option<[u8; 16]>,
 }
 
 #[derive(Debug, Clone)]
@@ -173,7 +186,7 @@ struct State {
     /// records an agent that ended, not one that runs, which the next open would offer as interrupted. Oldest first: at
     /// [`MAX_EARLY`] the oldest goes (exits of agents whose start never comes would otherwise keep a new one out for good; review of
     /// #1221), as the newest is the one whose start is due.
-    early_exits: VecDeque<String>,
+    early_exits: VecDeque<(String, &'static str)>,
     /// ADR-0154: agents whose start is on a conversation the person picked, said before their `AgentStarted` is recorded, so the
     /// entry that start makes is marked in the same write (never on disk unmarked). At most [`MAX_EARLY`].
     early_picked: BTreeSet<String>,
@@ -534,6 +547,13 @@ impl Entry {
 
     fn to_json(&self) -> Value {
         let mut v = self.to_json_base();
+        // t-6322: only for an ended run, and only for a start that said its run, for the same reason (the file's budget).
+        if let (false, Some(o)) = (self.end.is_empty(), v.as_object_mut()) {
+            o.insert("end".into(), json!(self.end));
+        }
+        if let (Some(run), Some(o)) = (self.run, v.as_object_mut()) {
+            o.insert("run".into(), json!(run_hex(&run)));
+        }
         // ADR-0170: only for an agent a start grant started, so every other entry stays as long as before (the file's budget).
         if let (false, Some(o)) = (self.start_grant_id.is_empty(), v.as_object_mut()) {
             o.insert("start_grant_id".into(), json!(self.start_grant_id));
@@ -687,6 +707,10 @@ impl Entry {
             updated_at_ms: number(v, "updated_at_ms"),
             last_state: field(v, "last_state"),
             ended: flag(v, "ended"),
+            // Only the two words this node writes; anything else (or a file from before) is not known.
+            end: Some(field(v, "end"))
+                .filter(|w| w == END_SELF || w == END_REQUEST)
+                .unwrap_or_default(),
             interrupted_at_ms: number(v, "interrupted_at_ms"),
             pid: u32::try_from(number(v, "pid")).unwrap_or(0),
             process_group: u32::try_from(number(v, "process_group")).unwrap_or(0),
@@ -723,6 +747,7 @@ impl Entry {
             confinement_next: level_word(v, "confinement_next"),
             picked: flag(v, "picked"),
             first_run: v.get("first_run").and_then(Value::as_str).and_then(hex_run),
+            run: v.get("run").and_then(Value::as_str).and_then(hex_run),
         };
         (!e.agent_id.is_empty() && !e.kind.is_empty()).then_some(e)
     }
@@ -1519,6 +1544,10 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                     e.first_run = <[u8; 16]>::try_from(a.run_id.as_slice()).ok();
                 }
             }
+            // t-6322: a start that says no run keeps the one it had (its process is the same).
+            if let Ok(run) = <[u8; 16]>::try_from(a.run_id.as_slice()) {
+                e.run = Some(run);
+            }
             e.kind = bounded(&a.kind);
             e.project_id = bounded(&a.project_id);
             e.parent_agent_id = bounded(&a.parent_agent_id);
@@ -1600,7 +1629,9 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                 e.picked = true;
             }
             // Running again (a restart after a crash, a resume): neither ended nor interrupted. Unless its exit was recorded first.
-            e.ended = take_early_exit(&mut st.early_exits, &a.agent_id);
+            let early = take_early_exit(&mut st.early_exits, &a.agent_id);
+            e.ended = early.is_some();
+            e.end = early.unwrap_or_default().to_string();
             e.interrupted_at_ms = 0;
             let changed = *e != before;
             if changed {
@@ -1659,6 +1690,7 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
         Body::AgentExited(x) => match st.entries.get_mut(&x.agent_id) {
             Some(e) if !e.ended => {
                 e.ended = true;
+                e.end = end_of(x.exit_code).to_string();
                 e.interrupted_at_ms = 0;
                 (e.pid, e.process_group, e.process_started) = (0, 0, 0);
                 e.process_since_ms = 0;
@@ -1670,11 +1702,12 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             }
             // Before the agent's start is recorded: held for it (F1620), as a state is.
             None if !x.agent_id.is_empty() && x.agent_id.len() <= MAX_FIELD => {
-                if !st.early_exits.contains(&x.agent_id) {
+                if !st.early_exits.iter().any(|(id, _)| id == &x.agent_id) {
                     if st.early_exits.len() >= MAX_EARLY {
                         st.early_exits.pop_front();
                     }
-                    st.early_exits.push_back(x.agent_id.clone());
+                    st.early_exits
+                        .push_back((x.agent_id.clone(), end_of(x.exit_code)));
                 }
                 false
             }
@@ -1684,14 +1717,21 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
     }
 }
 
-/// Removes `agent_id`'s held exit (F1620); whether there was one.
-fn take_early_exit(exits: &mut VecDeque<String>, agent_id: &str) -> bool {
-    match exits.iter().position(|x| x == agent_id) {
-        Some(i) => {
-            exits.remove(i);
-            true
-        }
-        None => false,
+/// Removes `agent_id`'s held exit (F1620), with its [`Entry::end`] word; `None` when there was none.
+fn take_early_exit(
+    exits: &mut VecDeque<(String, &'static str)>,
+    agent_id: &str,
+) -> Option<&'static str> {
+    let i = exits.iter().position(|(x, _)| x == agent_id)?;
+    exits.remove(i).map(|(_, end)| end)
+}
+
+/// t-6322: the [`Entry::end`] word of an `AgentExited`'s code: a stop someone asked for, or the run's own end.
+fn end_of(exit_code: i32) -> &'static str {
+    if exit_code == STOPPED_ON_REQUEST {
+        END_REQUEST
+    } else {
+        END_SELF
     }
 }
 
@@ -1812,6 +1852,65 @@ mod tests {
         })
     }
 
+    /// t-6322 (ADR-0167 Amendment B): why a run ended is kept: `self` for its own exit, `request` for a stop someone asked for; an exit
+    /// held before the start keeps its word; a restart clears it; it is kept through a restart of the node, and an entry from before
+    /// (no word, or one this node does not write) is not known.
+    #[test]
+    fn why_a_run_ended_is_kept_and_a_new_run_clears_it() {
+        let exited = |id: &str, code: i32| {
+            Body::AgentExited(v1::AgentExited {
+                agent_id: id.into(),
+                exit_code: code,
+            })
+        };
+        let dir = temp("end-cause");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        l.observe(&started("agent-2", "/wt/b", ""), 1);
+        assert_eq!(l.get("agent-1").unwrap().end, "", "running");
+        l.observe(&exited("agent-1", 0), 2);
+        l.observe(&exited("agent-2", STOPPED_ON_REQUEST), 2);
+        assert_eq!(l.get("agent-1").unwrap().end, END_SELF);
+        assert_eq!(l.get("agent-2").unwrap().end, END_REQUEST);
+        // An exit recorded before its start keeps its word.
+        l.observe(&exited("agent-3", STOPPED_ON_REQUEST), 3);
+        l.observe(&started("agent-3", "/wt/c", ""), 4);
+        assert_eq!(
+            (
+                l.get("agent-3").unwrap().ended,
+                l.get("agent-3").unwrap().end.as_str()
+            ),
+            (true, END_REQUEST)
+        );
+        l.flush().unwrap();
+        drop(l);
+        let l = Ledger::open(&dir, 10).unwrap();
+        assert_eq!(
+            l.get("agent-1").unwrap().end,
+            END_SELF,
+            "kept through a restart of the node"
+        );
+        // Running again (a resume): not ended, no word.
+        l.observe(&started("agent-1", "/wt/a", ""), 11);
+        assert_eq!(
+            (
+                l.get("agent-1").unwrap().ended,
+                l.get("agent-1").unwrap().end.as_str()
+            ),
+            (false, "")
+        );
+        l.flush().unwrap();
+        drop(l);
+        // A word this node does not write, or none (a file from before), is not known.
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let text = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("\"request\"", "\"later\"");
+        std::fs::write(&file, text).unwrap();
+        let l = Ledger::open(&dir, 20).unwrap();
+        assert_eq!(l.get("agent-2").unwrap().end, "");
+    }
+
     /// t-577: the level a run was launched with and the one a launch would get now are kept through a restart of the node; a take-up
     /// (no level of its own) keeps what was written, and a word the node does not write is not known.
     #[test]
@@ -1902,10 +2001,12 @@ mod tests {
         let l = Ledger::open(&dir, 1).unwrap();
         l.observe(&run(0xab, false, "agent-1"), 1);
         assert_eq!(l.get("agent-1").unwrap().first_run, Some([0xab; 16]));
-        // A restart (a new run) and a restatement keep it.
+        assert_eq!(l.get("agent-1").unwrap().run, Some([0xab; 16]));
+        // A restart (a new run) and a restatement keep it; t-6322: the latest run is the new one.
         l.observe(&run(2, false, "agent-1"), 2);
         l.observe(&run(2, true, "agent-1"), 3);
         assert_eq!(l.get("agent-1").unwrap().first_run, Some([0xab; 16]));
+        assert_eq!(l.get("agent-1").unwrap().run, Some([2; 16]));
         // A process taken up with no entry is not a first start.
         l.observe(&run(5, true, "agent-2"), 4);
         assert_eq!(l.get("agent-2").unwrap().first_run, None);
@@ -1919,6 +2020,8 @@ mod tests {
         drop(l);
         let l = Ledger::open(&dir, 20).unwrap();
         assert_eq!(l.get("agent-1").unwrap().first_run, Some([0xab; 16]));
+        assert_eq!(l.get("agent-1").unwrap().run, Some([2; 16]), "t-6322: kept");
+        assert_eq!(l.get("agent-3").unwrap().run, None);
         drop(l);
         let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
         let text = std::fs::read_to_string(&file).unwrap();

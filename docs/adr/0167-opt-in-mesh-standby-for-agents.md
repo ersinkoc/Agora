@@ -157,7 +157,7 @@ with its own confinement and settings, never a command or text from the mail. A 
 data on existing messages. If the build finds otherwise, it stops and asks.
 
 **Build order** (each step to agent-224):
-1. the session ledger's end cause;
+1. the session ledger's end cause (built: `ledger::Entry::end`, `self` or `request`, only `self` resumable);
 2. the broker's dormant inbox, and what drops it;
 3. the resume on mail, with its gates, bounds and audit;
 4. the sender's notice, shared with t-6321's;

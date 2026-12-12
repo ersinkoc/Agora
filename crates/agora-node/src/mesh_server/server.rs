@@ -2760,6 +2760,68 @@ impl MeshServer {
     /// [`Self::unregister`] saying why, for the `presence` notice the other agents of its project get: a fixed word (`finished`,
     /// `stopped`, `crashed`, `left`).
     pub fn unregister_because(&self, agent: &AgentId, reason: &'static str) {
+        self.leave_as(agent, reason, None);
+    }
+
+    /// t-6322 (ADR-0167 Amendment B): [`Self::unregister_because`] for a run that ended by itself and may be resumed for mail: its
+    /// inbox and read mark are kept until `until_ms` (`agora_mesh::broker::Mesh::leave_dormant`), and its durable copy is that of
+    /// `run`, the run that ended, so it is still there after a restart of the node ([`Self::restore_dormant`]).
+    pub fn go_dormant(&self, agent: &AgentId, reason: &'static str, run: [u8; 16], until_ms: u64) {
+        self.leave_as(agent, reason, Some(until_ms));
+        let dormant = self
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_dormant(agent, now_ms());
+        if !dormant {
+            return;
+        }
+        // The run's end unbound its durable inbox (its files went, `publish_run` before the exit reaches here); bound again, the
+        // writer's next pass writes the whole kept ring and its read mark.
+        if let Some(store) = self
+            .inbox_store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            let _ = store.bind(agent, run);
+        }
+    }
+
+    /// t-6322: at the node's start, before [`Self::sweep_inboxes`]: `info`'s agent, whose last run `run` ended by itself, is dormant
+    /// again until `until_ms` with what that run's durable inbox and read mark hold.
+    pub fn restore_dormant(&self, mut info: AgentInfo, run: [u8; 16], until_ms: u64) {
+        // Past its time it is not put back: unbound, its files go at the sweep.
+        if until_ms <= now_ms() {
+            return;
+        }
+        info.project = agora_core::fold_project_id(&info.project).into_owned();
+        let restored = self
+            .inbox_store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+            .and_then(|s| s.bind(&info.id, run));
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let agent = info.id.clone();
+        mesh.keep_dormant(info, until_ms);
+        if let Some(restored) = restored {
+            // As for a run taken up (ADR-0147): an inbox kept with no mark is taken as read.
+            let mark = restored.mark.or_else(|| {
+                restored
+                    .messages
+                    .iter()
+                    .filter_map(|m| m.id.strip_prefix("m-")?.parse::<u64>().ok())
+                    .max()
+            });
+            mesh.restore_inbox(&agent, restored.messages);
+            if let Some(n) = mark {
+                mesh.restore_read_mark(&agent, n);
+            }
+        }
+    }
+
+    fn leave_as(&self, agent: &AgentId, reason: &'static str, dormant_until: Option<u64>) {
         // ADR-0039: closing the endpoint can take a while (its connections are joined); nothing of the agent is renewed meanwhile.
         self.renewals.lock().agent_leaving(agent);
         // #1093: marked as closing in the same step that takes it out of `agents`, so a registration that no longer finds it waits
@@ -2811,7 +2873,10 @@ impl MeshServer {
                 }
             }
             let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-            mesh.leave(agent, reason, now_ms());
+            match dormant_until {
+                Some(until) => mesh.leave_dormant(agent, reason, now_ms(), until),
+                None => mesh.leave(agent, reason, now_ms()),
+            }
             drop(boards);
             if let Some(handoffs) = self
                 .handoffs

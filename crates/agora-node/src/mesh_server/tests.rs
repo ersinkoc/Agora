@@ -5372,6 +5372,92 @@ mod server_tests {
             .map_or(0, |u| u.count)
     }
 
+    /// t-6322 (ADR-0167 Amendment B): a run that ended by itself and went dormant keeps its inbox and read mark through a restart of
+    /// the node: what came while it was dormant is written with the run that ended, put back at the next start before the sweep, and
+    /// the agent that comes back (a resume keeps its id) finds it all, read as far as it had read.
+    #[test]
+    fn a_dormant_inbox_survives_a_node_restart() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-dormant-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = dir.join("data");
+        let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
+        let run = [9u8; 16];
+        let until = now_ms() + 7 * 24 * 3600 * 1000;
+        let hex: String = run.iter().map(|x| format!("{x:02x}")).collect();
+        {
+            let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+            server.open_inboxes(&data).unwrap();
+            server.register(notice_info("a1")).unwrap();
+            server.register(notice_info("b1")).unwrap();
+            server.bind_handoff_run(&a, "p", Some(run));
+            {
+                let mut m = server.mesh.lock().unwrap();
+                m.send_message(&b, "a1", "one", &[], None, now_ms())
+                    .unwrap();
+                let one = m.inbox(&a, None, 50).unwrap().pop().unwrap();
+                m.mark_read_upto(&a, one.id[2..].parse().unwrap());
+            }
+            // Its run ends by itself: the run is unbound first (its files go), then it goes dormant.
+            server.bind_handoff_run(&a, "p", None);
+            server.go_dormant(&a, "finished", run, until);
+            server
+                .mesh
+                .lock()
+                .unwrap()
+                .send_message(&b, "a1", "two", &[], None, now_ms())
+                .unwrap();
+            server.flush_inboxes();
+            assert!(data.join("inboxes").join(&hex).exists(), "written again");
+        }
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        server.open_inboxes(&data).unwrap();
+        server.mesh.lock().unwrap().reserve_ids(10_000, 20_000);
+        server.restore_dormant(notice_info("a1"), run, until);
+        server.sweep_inboxes();
+        assert!(
+            data.join("inboxes").join(&hex).exists(),
+            "kept by the sweep"
+        );
+        server.register(notice_info("b1")).unwrap();
+        assert!(server.mesh.lock().unwrap().is_dormant(&a, now_ms()));
+        server
+            .mesh
+            .lock()
+            .unwrap()
+            .send_message(&b, "a1", "three", &[], None, now_ms())
+            .unwrap();
+        // It comes back with the same id.
+        server.register(notice_info("a1")).unwrap();
+        let bodies: Vec<String> = {
+            let m = server.mesh.lock().unwrap();
+            m.inbox(&a, None, 50)
+                .unwrap()
+                .into_iter()
+                .map(|x| x.body)
+                .collect()
+        };
+        for want in ["one", "two", "three"] {
+            assert!(bodies.iter().any(|x| x == want), "{want} in {bodies:?}");
+        }
+        assert_eq!(unread_count(&server, &a), 2, "read as far as it had read");
+        // A dormancy past its time is not put back.
+        server.unregister(&a);
+        server.restore_dormant(notice_info("a1"), run, now_ms() - 1);
+        assert!(!server.mesh.lock().unwrap().is_dormant(&a, now_ms()));
+        assert!(server
+            .mesh
+            .lock()
+            .unwrap()
+            .send_message(&b, "a1", "late", &[], None, now_ms())
+            .is_err());
+        server.unregister(&b);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn a_sender_whose_mail_waits_ten_minutes_is_told_how_it_was_tried() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {

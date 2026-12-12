@@ -740,6 +740,11 @@ pub struct Mesh {
     sent_remote: VecDeque<(String, String)>,
     /// ADR-0147: what each registered agent was handed of its inbox.
     read_marks: BTreeMap<AgentId, ReadMark>,
+    /// t-6322 (ADR-0167 Amendment B): agents whose run ended by itself and that may be resumed for mail: who they were, and until when
+    /// their inbox is kept. Their inbox and read mark stay in `inboxes` and `read_marks`; they are in no list and in no `#channel`.
+    dormant: BTreeMap<AgentId, (AgentInfo, u64)>,
+    /// t-6322: direct items filed into a dormant inbox since the node last asked: how many, and the newest one's number.
+    dormant_arrivals: BTreeMap<AgentId, (usize, u64)>,
     /// ADR-0175 decision 6 (t-6332): the newest inbox item a hook's fixed mail line covered for each registered agent ([`Mesh::told`]).
     told: BTreeMap<AgentId, u64>,
     /// ADR-0175 decision 6 (t-6332): what each registered agent's senders were told of its unread items ([`Mesh::overdue`]).
@@ -788,6 +793,8 @@ impl Mesh {
             id_ceiling: None,
             sent_remote: VecDeque::new(),
             read_marks: BTreeMap::new(),
+            dormant: BTreeMap::new(),
+            dormant_arrivals: BTreeMap::new(),
             told: BTreeMap::new(),
             noticed: BTreeMap::new(),
             inbox_waits: BTreeMap::new(),
@@ -901,7 +908,14 @@ impl Mesh {
             return Err(MeshError::RecipientUnknown(to.as_str().to_string()));
         }
         self.check_content(body, refs)?;
-        let Some(recipient) = self.agents.get(to).cloned() else {
+        // t-6322: a dormant agent takes another machine's post as it takes a local one; never the hub's fixed notices (its team and
+        // board words), which a sweep sends to every agent at once and would wake them all.
+        let dormant = || {
+            (origin != "hub")
+                .then(|| self.dormant_info(to, now_ms))
+                .flatten()
+        };
+        let Some(recipient) = self.agents.get(to).cloned().or_else(dormant) else {
             return Err(MeshError::RecipientUnknown(to.as_str().to_string()));
         };
         if !self.message_ids_open() {
@@ -1030,7 +1044,13 @@ impl Mesh {
             return Err(MeshError::RecipientUnknown(to.as_str().to_string()));
         }
         self.check_content(body, &[])?;
-        let Some(recipient) = self.agents.get(to).cloned() else {
+        // t-6322: a dormant agent takes a person's message as it takes another agent's.
+        let Some(recipient) = self
+            .agents
+            .get(to)
+            .cloned()
+            .or_else(|| self.dormant_info(to, now_ms))
+        else {
             return Err(MeshError::RecipientUnknown(to.as_str().to_string()));
         };
         if !self.message_ids_open() {
@@ -1142,6 +1162,9 @@ impl Mesh {
     // ---- registry ----
 
     pub fn register(&mut self, info: AgentInfo) {
+        // t-6322: a dormant agent coming back (a resume keeps its id) finds its kept inbox and read mark where they were.
+        self.dormant.remove(&info.id);
+        self.dormant_arrivals.remove(&info.id);
         self.inboxes.entry(info.id.clone()).or_default();
         self.agents.insert(info.id.clone(), info);
     }
@@ -1152,6 +1175,8 @@ impl Mesh {
         if self.agents.contains_key(&info.id) {
             return;
         }
+        // t-6322: an inbox kept past its time is not handed back.
+        self.sweep_dormant(now_ms);
         self.activity.insert(
             info.id.clone(),
             Activity {
@@ -1177,6 +1202,84 @@ impl Mesh {
         if let Some(info) = info {
             self.presence(&info, "left", Some(reason), now_ms);
         }
+    }
+
+    /// t-6322 (ADR-0167 Amendment B): [`leave`](Self::leave) for a run that ended by itself and may be resumed for mail: everything
+    /// `leave` does (its tasks, leases and asks given back, the `presence` notice), but its inbox and read mark are kept until
+    /// `until_ms`, and direct messages and replies to it are still filed there ([`Self::take_dormant_arrivals`]). A register of the
+    /// same id takes them up; [`Self::forget_dormant`] or the time drops them.
+    pub fn leave_dormant(&mut self, agent: &AgentId, reason: &str, now_ms: u64, until_ms: u64) {
+        let Some(info) = self.agents.get(agent).cloned() else {
+            self.leave(agent, reason, now_ms);
+            return;
+        };
+        let inbox = self.inboxes.remove(agent).unwrap_or_default();
+        let mark = self.read_marks.remove(agent);
+        self.leave(agent, reason, now_ms);
+        self.inboxes.insert(agent.clone(), inbox);
+        if let Some(mark) = mark {
+            self.read_marks.insert(agent.clone(), mark);
+        }
+        self.dormant.insert(agent.clone(), (info, until_ms));
+        self.sweep_dormant(now_ms);
+    }
+
+    /// t-6322: `info`'s agent is dormant until `until_ms` without having left here: a node that starts again puts back a dormant agent
+    /// of its last run (its inbox and read mark restored first, as for a run taken up). One registered now is left as it is.
+    pub fn keep_dormant(&mut self, info: AgentInfo, until_ms: u64) {
+        if self.agents.contains_key(&info.id) {
+            return;
+        }
+        self.inboxes.entry(info.id.clone()).or_default();
+        self.dormant.insert(info.id.clone(), (info, until_ms));
+    }
+
+    /// t-6322: drops `agent`'s dormant inbox (forgotten, closed, or stopped by someone; [`Self::unregister`] does it too); whether it
+    /// had one.
+    pub fn forget_dormant(&mut self, agent: &AgentId) -> bool {
+        if self.dormant.remove(agent).is_none() {
+            return false;
+        }
+        self.inboxes.remove(agent);
+        self.read_marks.remove(agent);
+        self.dormant_arrivals.remove(agent);
+        true
+    }
+
+    /// t-6322: drops the dormant inboxes kept past their time.
+    pub fn sweep_dormant(&mut self, now_ms: u64) {
+        let gone: Vec<AgentId> = self
+            .dormant
+            .iter()
+            .filter(|(_, (_, until))| *until <= now_ms)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in gone {
+            self.forget_dormant(&id);
+        }
+    }
+
+    /// t-6322: whether `agent` is dormant now (its inbox kept until a time not reached at `now_ms`).
+    pub fn is_dormant(&self, agent: &AgentId, now_ms: u64) -> bool {
+        self.dormant
+            .get(agent)
+            .is_some_and(|(_, until)| *until > now_ms)
+    }
+
+    /// t-6322: who a dormant agent was, while it is dormant at `now_ms`.
+    fn dormant_info(&self, agent: &AgentId, now_ms: u64) -> Option<AgentInfo> {
+        self.dormant
+            .get(agent)
+            .filter(|(_, until)| *until > now_ms)
+            .map(|(info, _)| info.clone())
+    }
+
+    /// t-6322: the dormant agents that got direct items since the last call: `(agent, how many, newest item's number)`.
+    pub fn take_dormant_arrivals(&mut self) -> Vec<(AgentId, usize, u64)> {
+        std::mem::take(&mut self.dormant_arrivals)
+            .into_iter()
+            .map(|(id, (n, newest))| (id, n, newest))
+            .collect()
     }
 
     /// One notice per change to every other running agent of the subject's project: it lands in the inbox (data, never typed
@@ -1486,6 +1589,9 @@ impl Mesh {
             }
         }
         self.inboxes.remove(agent);
+        // t-6322: a stop, forget or close of a dormant id drops what was kept for it ([`Self::leave_dormant`] keeps it again after).
+        self.dormant.remove(agent);
+        self.dormant_arrivals.remove(agent);
         self.handoff_inboxes.remove(agent);
         self.connected.remove(agent);
         self.no_route.remove(agent);
@@ -1685,8 +1791,14 @@ impl Mesh {
             .push_back(now_ms);
     }
 
-    /// Recipients for `to`: one agent, or every other agent in the sender's project for `#channel`.
-    fn recipients(&self, from: &AgentInfo, to: &str) -> Result<Vec<AgentId>, MeshError> {
+    /// Recipients for `to`: one agent, or every other agent in the sender's project for `#channel`. t-6322: a dormant agent takes a
+    /// direct message or reply (`dormant_ok`), never an `ask` (no answer could come) nor a `#channel` post.
+    fn recipients(
+        &self,
+        from: &AgentInfo,
+        to: &str,
+        dormant_ok: Option<u64>,
+    ) -> Result<Vec<AgentId>, MeshError> {
         if to.starts_with('#') {
             let r: Vec<AgentId> = self
                 .agents
@@ -1697,7 +1809,8 @@ impl Mesh {
             return Ok(r);
         }
         let id = AgentId::new(to);
-        if id == from.id || !self.agents.contains_key(&id) {
+        let dormant = dormant_ok.is_some_and(|now| self.is_dormant(&id, now));
+        if id == from.id || !(self.agents.contains_key(&id) || dormant) {
             return Err(MeshError::RecipientUnknown(to.to_string()));
         }
         Ok(vec![id])
@@ -1716,6 +1829,13 @@ impl Mesh {
     /// Puts `m` in each recipient's inbox, the oldest item dropped past the inbox's capacity. Writes no event.
     fn file(&mut self, to: &[AgentId], m: &Message) {
         for r in to {
+            // t-6322: a dormant agent's mail is noted for the node, which may resume it.
+            if self.dormant.contains_key(r) {
+                let n = inbox_message_number(&m.id).unwrap_or(0);
+                let e = self.dormant_arrivals.entry(r.clone()).or_insert((0, 0));
+                e.0 += 1;
+                e.1 = e.1.max(n);
+            }
             let inbox = self.inboxes.entry(r.clone()).or_default();
             inbox.push_back(m.clone());
             while inbox.len() > self.limits.inbox_capacity {
@@ -1814,7 +1934,9 @@ impl Mesh {
                 return Ok((m, Vec::new()));
             }
         }
-        let recipients = self.recipients(&info, to)?;
+        // t-6322: a dormant agent takes a message or a reply, never an `ask`.
+        let dormant_ok = matches!(kind, "message" | "reply").then_some(now_ms);
+        let recipients = self.recipients(&info, to, dormant_ok)?;
         self.check_rate(from, now_ms)?;
         let m = Message {
             id: self.id("m"),
@@ -3778,7 +3900,7 @@ impl Mesh {
         if to.starts_with('#') {
             return None;
         }
-        let recipient = self.recipients(info, to).ok()?.into_iter().next()?;
+        let recipient = self.recipients(info, to, None).ok()?.into_iter().next()?;
         (recipient != *from
             && self
                 .agents
@@ -3804,7 +3926,8 @@ impl Mesh {
             return Err(MeshError::IdsUnreserved);
         }
         let to = self.local_address(&info, to);
-        let target = self.recipients(&info, to)?;
+        // t-6322: never to a dormant agent: the task would be held by a run that is not there.
+        let target = self.recipients(&info, to, None)?;
         let (Some(target), true) = (target.first().cloned(), !to.starts_with('#')) else {
             return Err(MeshError::RecipientUnknown(to.to_string()));
         };
@@ -3965,6 +4088,85 @@ mod tests {
 
     fn id(s: &str) -> AgentId {
         AgentId::new(s)
+    }
+
+    /// t-6322 (ADR-0167 Amendment B): a run that ended by itself keeps its inbox and read mark: a direct message, a reply, another
+    /// machine's post and a person's message are filed there and noted for the node; an ask, a `#channel` post, a handoff and the hub's
+    /// fixed notices are not. A register of the same id takes it all up; a stop (unregister) or the time drops it.
+    #[test]
+    fn a_dormant_agent_keeps_its_inbox_for_direct_mail_until_it_comes_back() {
+        let mut m = mesh();
+        m.post(&id("a"), "b", "before", &[], None, "message", 1)
+            .unwrap();
+        let before = m.ordinary_after(&id("b"), 0).pop().unwrap();
+        m.mark_read_upto(&id("b"), inbox_message_number(&before.id).unwrap());
+        m.leave_dormant(&id("b"), "finished", 2, 100);
+        assert!(m.is_dormant(&id("b"), 2));
+        assert!(
+            m.agents_list(None).iter().all(|a| a.id != id("b")),
+            "never listed"
+        );
+        assert!(
+            m.inbox(&id("b"), None, 10).is_err(),
+            "not a caller while dormant"
+        );
+        // Accepted: a direct message, another machine's post, a person's message.
+        m.send_message(&id("a"), "b", "while away", &[], None, 3)
+            .unwrap();
+        m.deliver_remote("server", "x", &id("b"), "from afar", &[], 3)
+            .unwrap();
+        m.deliver_person("person:p1", "Ann", &id("b"), "hello", 3)
+            .unwrap();
+        // Refused: an ask, a handoff; a channel post reaches nobody dormant; the hub's fixed team notice is not filed.
+        assert!(matches!(
+            m.ask(&id("a"), "b", "q?", None, 3),
+            Err(MeshError::RecipientUnknown(_))
+        ));
+        assert!(matches!(
+            m.handoff(&id("a"), "b", None, "take it", &[], 3),
+            Err(MeshError::RecipientUnknown(_))
+        ));
+        m.send_message(&id("a"), "#p", "all", &[], None, 3).unwrap();
+        assert!(m
+            .deliver_remote("hub", "team", &id("b"), "team", &[], 3)
+            .is_err());
+        let arrivals = m.take_dormant_arrivals();
+        assert_eq!(arrivals.len(), 1);
+        assert_eq!((arrivals[0].0.as_str(), arrivals[0].1), ("b", 3));
+        assert!(m.take_dormant_arrivals().is_empty(), "taken once");
+        // The same id comes back: its inbox and read mark are where they were.
+        m.join(agent("b", "p", "server"), 4);
+        assert!(!m.is_dormant(&id("b"), 4));
+        let bodies: Vec<String> = m
+            .inbox(&id("b"), None, 10)
+            .unwrap()
+            .into_iter()
+            .map(|x| x.body)
+            .collect();
+        for want in ["before", "while away", "from afar", "hello"] {
+            assert!(bodies.iter().any(|b| b == want), "{want} in {bodies:?}");
+        }
+        assert!(bodies.iter().all(|b| b != "all"));
+        assert_eq!(m.read_mark(&id("b")), inbox_message_number(&before.id));
+        // A stop of a dormant id drops it.
+        m.leave_dormant(&id("b"), "finished", 5, 100);
+        m.unregister(&id("b"), 6);
+        assert!(!m.is_dormant(&id("b"), 6));
+        assert!(matches!(
+            m.send_message(&id("a"), "b", "late", &[], None, 7),
+            Err(MeshError::RecipientUnknown(_))
+        ));
+        // Past its time it takes nothing, and a later start does not get the old inbox back.
+        m.join(agent("b", "p", "server"), 8);
+        m.leave_dormant(&id("b"), "finished", 9, 20);
+        assert!(m
+            .send_message(&id("a"), "b", "too late", &[], None, 20)
+            .is_err());
+        m.join(agent("b", "p", "server"), 21);
+        assert!(m.inbox(&id("b"), None, 10).unwrap().is_empty());
+        // One that was never registered just leaves.
+        m.leave_dormant(&id("nobody"), "finished", 22, 100);
+        assert!(!m.is_dormant(&id("nobody"), 22));
     }
 
     #[test]
