@@ -213,7 +213,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
           <div className="flow-setup__foot">
             <span className="flow-setup__note"><Icon name="lock" className="size-3.5 flex-none" />{t('flow-setup-only-these')}</span>
             {reason && <span className={`flow-setup__reason ${reviewOff ? 'text-muted' : 'text-needs-you'}`} data-flow-setup-reason="">{reason}</span>}
-            {turnOn && <Button size="sm" data-flow-review-on="" onClick={() => setAskingReview(true)}>{t('board-review-turn-on')}</Button>}
+            {turnOn && <Button data-flow-review-on="" onClick={() => setAskingReview(true)}>{t('board-review-turn-on')}</Button>}
             {reviewError && <span role="alert" className="text-caption text-danger">{reviewError}</span>}
             <ReviewConfirm enabled open={askingReview} onCancel={() => setAskingReview(false)} onConfirm={() => {
               setAskingReview(false); setReviewError(undefined);
