@@ -48,6 +48,7 @@ impl Fixture {
         }
     }
 
+    #[cfg(unix)]
     fn ctx(&self, sup: Arc<Mutex<Supervisor>>) -> Arc<ControlContext> {
         self.ctx_with_policy(sup, SignedCommands(Vec::new()))
     }
@@ -60,6 +61,7 @@ impl Fixture {
         ctx.shared()
     }
 
+    #[cfg(unix)]
     fn ctx_with_policy(
         &self,
         sup: Arc<Mutex<Supervisor>>,
@@ -194,10 +196,12 @@ all = [{{ contains = "TYPED-FIXTURE" }}]
         }
     }
 
+    #[cfg(unix)]
     fn submit(&self, id: &AgentId, run: [u8; 16], number: u8) -> v1::AgentPromptBound {
         self.signed_input(id, run, number, TEXT)
     }
 
+    #[cfg(unix)]
     fn signed_input(
         &self,
         id: &AgentId,
