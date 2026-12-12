@@ -67,8 +67,11 @@ fn valid_row(row: &LocalTaskBoardRow, writer: &str) -> bool {
             .as_ref()
             .is_none_or(|id| bounded_id(id, 128) && id != &row.task_id)
         && row.review.as_ref().is_none_or(|review| {
+            // A person's report names no agent; an agent may claim the card once the report is decided (t-6485, F2700).
             let reporter_ok = if review.reporting_agent_id.is_empty() {
-                row.claimed_by_agent_id.is_empty() && !review.reported_by_user_id.is_empty()
+                !review.reported_by_user_id.is_empty()
+                    && (row.claimed_by_agent_id.is_empty()
+                        || review.state != TaskReviewState::Pending as i32)
             } else {
                 owned_agent(&review.reporting_agent_id, writer)
             };
@@ -485,6 +488,16 @@ mod tests {
             ..ownerless.clone()
         };
         assert!(!valid_row(&claimed_with_empty_reporter, "a"));
+        // t-6485 (F2700): once the person's report is returned, an agent may claim the card again.
+        let returned_and_claimed = LocalTaskBoardRow {
+            review: Some(TaskReview {
+                state: TaskReviewState::Returned as i32,
+                reviewer_id: "owner".into(),
+                ..base_review.clone()
+            }),
+            ..claimed_with_empty_reporter.clone()
+        };
+        assert!(valid_row(&returned_and_claimed, "a"));
 
         let missing_user = LocalTaskBoardRow {
             review: Some(TaskReview {

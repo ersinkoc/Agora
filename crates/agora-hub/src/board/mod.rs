@@ -1398,14 +1398,16 @@ impl Boards {
                     Some(a) => a.as_str() == r.reporting_agent_id,
                     None => by_person,
                 };
+                // t-6485 (F2703): a decided report stays with its task as the person moves it on (Reopen and Mark done keep it,
+                // protocol.md), so a board holding one is read back, not refused whole.
                 let state_ok = match r.state() {
                     TaskReviewState::Pending => {
                         !done && r.reviewer_id.is_empty() && reporter(&owner)
                     }
                     TaskReviewState::Accepted => {
-                        done && !r.reviewer_id.is_empty() && reporter(&owner)
+                        !r.reviewer_id.is_empty() && (!done || reporter(&owner))
                     }
-                    TaskReviewState::Returned => !done && !r.reviewer_id.is_empty(),
+                    TaskReviewState::Returned => !r.reviewer_id.is_empty(),
                     TaskReviewState::Unspecified => false,
                 };
                 if !state_ok
@@ -2259,6 +2261,11 @@ impl Boards {
         let mesh = boards
             .entry(project.to_owned())
             .or_insert_with(|| Mesh::new(Limits::default()));
+        // t-6485 (F2704): a board restored after a hub start knows the project's Review from the view, as an agent's call does, so a
+        // person's Send to review is not refused before an agent has touched the board.
+        if view.review_projects.contains(project) && !mesh.review_enabled(project) {
+            mesh.enable_review(project);
+        }
         use agora_protocol::v1::board_edit::Edit;
         let growing = match &edit {
             Edit::Create(_) => mesh.check_shared_task_capacity(project, 1).is_ok(),

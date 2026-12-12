@@ -7936,6 +7936,151 @@ mod hub_tests {
         remove_db(&path);
     }
 
+    /// t-6485 (F2703): every edit a person makes of a Review board, and each decision of a report, is read back after a hub restart:
+    /// a decided report stays with its task as the person reopens it or marks it done (protocol.md), and a board holding one is
+    /// never refused whole.
+    #[test]
+    fn every_edit_of_a_review_board_is_read_back_after_a_hub_restart() {
+        use agora_protocol::v1::{
+            board_edit::Edit, BoardEdit, BoardTaskArchive, BoardTaskChange, BoardTaskCreate,
+            BoardTaskFinish, BoardTaskPlace, BoardTaskReopen, TaskFinishTarget, TaskRead,
+            TaskReviewDecide, TaskReviewDecision, TaskStage,
+        };
+        let (hub, path) = hub_on_file("board-every-edit");
+        let (claimed, _links) = stage_handoff(&hub, Vec::new());
+        hub.store().enable_task_review("p").unwrap();
+        hub.refresh_task_review_projects(15).unwrap();
+        let edit = |hub: &Hub, edit| {
+            hub.board_edit(
+                "owner",
+                BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(edit),
+                },
+                30,
+            )
+            .unwrap()
+        };
+        let read = |hub: &Hub, id: &str| {
+            hub.task_read(
+                &TaskRead {
+                    project_id: "p".into(),
+                    task_id: id.into(),
+                },
+                None,
+                31,
+            )
+        };
+        let decide = |hub: &Hub, id: &str, report_revision, decision: TaskReviewDecision| {
+            hub.task_review_decide(
+                "owner",
+                &TaskReviewDecide {
+                    project_id: "p".into(),
+                    task_id: id.into(),
+                    report_revision,
+                    decision: decision as i32,
+                },
+                32,
+            )
+            .unwrap();
+        };
+        let finish = |id: &str, target: TaskFinishTarget, claim_revision| {
+            Edit::Finish(BoardTaskFinish {
+                task_id: id.into(),
+                target: target as i32,
+                claim_revision,
+                reason: "by hand".into(),
+            })
+        };
+        let reopen = |id: &str| {
+            Edit::Reopen(BoardTaskReopen {
+                task_id: id.into(),
+                stage: TaskStage::Todo as i32,
+            })
+        };
+        let mut at = 40;
+        let mut restart = |hub: Hub, ids: &[&str], step: &str| {
+            drop(hub);
+            at += 1;
+            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+            hub.refresh_task_review_projects(at).unwrap();
+            for node in ["giver", "receiver"] {
+                hub.board_join_settled(node, "p");
+                hub.node_link_opened(node, Vec::new(), at).unwrap();
+            }
+            for id in ids {
+                assert!(read(&hub, id).is_ok(), "{step}: {id} is read back");
+            }
+            hub
+        };
+        let a = edit(
+            &hub,
+            Edit::Create(BoardTaskCreate {
+                title: "first".into(),
+                stage: TaskStage::Todo as i32,
+                ..Default::default()
+            }),
+        );
+        let b = edit(
+            &hub,
+            Edit::Create(BoardTaskCreate {
+                title: "second".into(),
+                ..Default::default()
+            }),
+        );
+        edit(
+            &hub,
+            Edit::Change(BoardTaskChange {
+                task_id: a.clone(),
+                title: Some("first, renamed".into()),
+                stage: Some(TaskStage::Unspecified as i32),
+                ..Default::default()
+            }),
+        );
+        edit(
+            &hub,
+            Edit::Place(BoardTaskPlace {
+                task_id: b.clone(),
+                before_task_id: a.clone(),
+            }),
+        );
+        for archived in [true, false] {
+            edit(
+                &hub,
+                Edit::Archive(BoardTaskArchive {
+                    task_id: b.clone(),
+                    archived,
+                }),
+            );
+        }
+        let ids = [claimed.as_str(), a.as_str(), b.as_str()];
+        let hub = restart(hub, &ids, "create, change, place, archive");
+        // Sent to review by the person, accepted, reopened (F2703).
+        edit(&hub, finish(&a, TaskFinishTarget::Review, 0));
+        decide(&hub, &a, 1, TaskReviewDecision::Accept);
+        let hub = restart(hub, &ids, "accepted");
+        edit(&hub, reopen(&a));
+        let hub = restart(hub, &ids, "an accepted task reopened");
+        // Sent again, returned, marked done, reopened.
+        edit(&hub, finish(&a, TaskFinishTarget::Review, 0));
+        decide(&hub, &a, 2, TaskReviewDecision::Return);
+        let hub = restart(hub, &ids, "returned");
+        edit(&hub, finish(&a, TaskFinishTarget::Done, 0));
+        let hub = restart(hub, &ids, "a returned task marked done");
+        edit(&hub, reopen(&a));
+        let hub = restart(hub, &ids, "reopened again");
+        // The agent's claimed task, marked done and reopened.
+        let revision = read(&hub, &claimed).unwrap().claim_revision;
+        edit(&hub, finish(&claimed, TaskFinishTarget::Done, revision));
+        edit(&hub, reopen(&claimed));
+        let hub = restart(hub, &ids, "a claimed task marked done and reopened");
+        let (view, _) = hub.view();
+        assert!(!view.tasks[&format!("p/{a}")].done);
+        assert!(!view.tasks[&format!("p/{claimed}")].done);
+        drop(hub);
+        remove_db(&path);
+    }
+
     fn restart_receiver(hub: &Hub, evidence: &[u8]) {
         use agora_protocol::v1::{CheckoutDiscovered, RetainedAgentRun};
         for node in ["giver", "receiver"] {

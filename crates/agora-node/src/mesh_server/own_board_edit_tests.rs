@@ -570,3 +570,157 @@ fn a_card_on_the_own_board_is_read_with_its_detail_dependencies_and_claim() {
         ErrorCode::BoardUnavailable
     );
 }
+
+/// t-6485 (F2700, F2702): every edit the owner makes of a machine's Review board, each decision of a report, and an agent's claim
+/// and report between them, is read back after a restart with no card set aside: a decided report stays with its card as the owner
+/// reopens it or marks it done (protocol.md), a returned report the owner sent may be claimed, and a decision the store could not
+/// read back is never written.
+#[test]
+fn every_edit_of_a_review_board_is_read_back_after_a_restart() {
+    use agora_protocol::v1::{LocalTaskReviewDecide, TaskReviewDecision};
+    let d = dir("every-edit");
+    let s = server(&d.0);
+    let finish = |s: &MeshServer, id: &str, target: TaskFinishTarget, claim_revision, at| {
+        s.edit_own_board(
+            "p",
+            Edit::Finish(BoardTaskFinish {
+                task_id: id.into(),
+                target: target as i32,
+                reason: "by hand".into(),
+                claim_revision,
+            }),
+            at,
+        )
+        .unwrap();
+    };
+    let reopen = |s: &MeshServer, id: &str, at| {
+        s.edit_own_board(
+            "p",
+            Edit::Reopen(BoardTaskReopen {
+                task_id: id.into(),
+                stage: TaskStage::Todo as i32,
+            }),
+            at,
+        )
+        .unwrap();
+    };
+    let decide = |s: &MeshServer, id: &str, decision: TaskReviewDecision, at| {
+        let report_revision = task(s, id).review.unwrap().metadata.report_revision;
+        s.local_review_decide(
+            &LocalTaskReviewDecide {
+                project_id: "p".into(),
+                task_id: id.into(),
+                report_revision,
+                decision: decision as i32,
+                authorization: None,
+            },
+            "owner-device",
+            at,
+        )
+        .unwrap();
+    };
+    let b = AgentId::new("b");
+    let claim = |s: &MeshServer, id: &str| {
+        let mut boards = s.local_boards.lock().unwrap();
+        boards
+            .as_mut()
+            .unwrap()
+            .mutate_with_anchor(
+                &s.mesh,
+                "p",
+                Some(&super::local_board::AnchorEdit::Assign {
+                    task: id.into(),
+                    owner: b.clone(),
+                    anchor: None,
+                }),
+                |m| m.task_claim(&b, id).map_err(|e| e.to_error(&m.limits())),
+            )
+            .unwrap();
+    };
+    let report = |s: &MeshServer, id: &str| {
+        let mut boards = s.local_boards.lock().unwrap();
+        boards
+            .as_mut()
+            .unwrap()
+            .mutate(&s.mesh, "p", |m| {
+                m.task_complete(&b, id, "done")
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+    };
+    let restart = |s: MeshServer, ids: &[&str], step: &str| {
+        drop(s);
+        let s = server(&d.0);
+        s.mesh.lock().unwrap().register(agent("b", "p"));
+        assert!(
+            s.local_boards.lock().unwrap().is_some(),
+            "{step}: the board opens"
+        );
+        assert!(
+            !d.0.join(super::local_board::rows_aside::FILE).exists(),
+            "{step}: no card is set aside"
+        );
+        for id in ids {
+            task(&s, id);
+        }
+        s
+    };
+    s.mesh.lock().unwrap().register(agent("b", "p"));
+    let first = s
+        .edit_own_board("p", create("first", TaskStage::Todo), 1)
+        .unwrap();
+    let second = s
+        .edit_own_board("p", create("second", TaskStage::Unspecified), 2)
+        .unwrap();
+    s.edit_own_board(
+        "p",
+        Edit::Change(BoardTaskChange {
+            task_id: first.clone(),
+            title: Some("first, renamed".into()),
+            ..Default::default()
+        }),
+        3,
+    )
+    .unwrap();
+    s.edit_own_board(
+        "p",
+        Edit::Place(BoardTaskPlace {
+            task_id: second.clone(),
+            before_task_id: first.clone(),
+        }),
+        4,
+    )
+    .unwrap();
+    let ids = [first.as_str(), second.as_str()];
+    let s = restart(s, &ids, "create, change, place");
+    // The owner sends it to review and accepts, then reopens it (F2702).
+    finish(&s, &first, TaskFinishTarget::Review, 0, 5);
+    decide(&s, &first, TaskReviewDecision::Accept, 6);
+    let s = restart(s, &ids, "accepted");
+    reopen(&s, &first, 7);
+    let s = restart(s, &ids, "an accepted card reopened");
+    // Sent again and returned (F2700); an agent claims it, reports, and its report is returned; the owner marks it done (F2702).
+    finish(&s, &first, TaskFinishTarget::Review, 0, 8);
+    decide(&s, &first, TaskReviewDecision::Return, 9);
+    let s = restart(s, &ids, "the owner's report returned");
+    claim(&s, &first);
+    let s = restart(s, &ids, "a returned card claimed");
+    report(&s, &first);
+    decide(&s, &first, TaskReviewDecision::Return, 10);
+    let s = restart(s, &ids, "the agent's report returned");
+    finish(&s, &first, TaskFinishTarget::Done, 0, 11);
+    let s = restart(s, &ids, "a returned card marked done");
+    reopen(&s, &first, 12);
+    // The second card: marked done, reopened.
+    finish(&s, &second, TaskFinishTarget::Done, 0, 13);
+    reopen(&s, &second, 14);
+    let s = restart(s, &ids, "reopened again");
+    assert_eq!(
+        task(&s, &first).status,
+        agora_mesh::broker::TaskStatus::Open
+    );
+    assert_eq!(
+        task(&s, &second).status,
+        agora_mesh::broker::TaskStatus::Open
+    );
+}

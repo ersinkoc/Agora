@@ -3671,7 +3671,10 @@ node is the hub's shared board's, as before.
 - **Reopen.** `BoardEdit.reopen` (6, `BoardTaskReopen`: `task_id` 1, `stage` 2) puts a Done card that is not archived back to
   Open, with no holder, in `stage`. Its report, summary and history stay; the history gains `TASK_HISTORY_KIND_REOPENED` (17) with
   the person. An agent must claim it again. A task that depends on it and is still open waits again; one already claimed keeps its
-  claim. Reopening a subtask leaves its parent as it is: one fewer of its children is accepted.
+  claim. Reopening a subtask leaves its parent as it is: one fewer of its children is accepted. A decided report (accepted or
+  returned) stays with its task through a Reopen or a Mark done, and an agent may claim a task whose report a person sent once it is
+  returned: the hub's board and a machine's own board both read such a task back after a restart (t-6485; before, a hub refused the
+  whole saved board as damaged after an accepted task was reopened, and kept it untouched, so this version reads it again).
 
 An agent never sets either field: its task tools carry no stage (`valid_agent_task_fields`). A machine's own board keeps the person
 edits made on it (t-6186): its row (`LocalTaskBoardRow.fields`) may carry a stage, a `rank`, `created_by` (a person's id, never an
@@ -3686,7 +3689,7 @@ laptop says"; a `flow` creator as "Created by the flow, as laptop says", no pers
 
 A person's own move of a task to Done or Review, without an agent's report. `BoardEdit.finish` (7, `BoardTaskFinish`: `task_id` 1,
 `target` 2, `claim_revision` 3, `reason` 4) with `TaskFinishTarget` `DONE` (1) or `REVIEW` (2). Only an unscoped owner sends it,
-from a window; a node takes no `finish` (on its own board, t-6186) and no agent tool reaches it. `claim_revision` is the claim the window read (0 for a task
+from a window, to the hub's board or to a machine's own board that offers `board.finish.v1` (below); no agent tool reaches it. `claim_revision` is the claim the window read (0 for a task
 no agent holds); a changed state or claim is refused with `task.finish_stale`. Mark done takes an open or claimed task; a task in
 Review is decided by Accept (`TaskReviewDecide`), and Mark done is refused there with `task.finish_stale`. A parent with an
 unfinished subtask is refused with `task.finish_has_open_subtasks`. Send to review takes an open or claimed task and records a

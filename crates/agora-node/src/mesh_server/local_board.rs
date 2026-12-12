@@ -389,28 +389,30 @@ impl Row {
             .map(|report| {
                 let metadata =
                     TaskReview::decode(report.metadata.as_slice()).map_err(|_| invalid())?;
+                // A report names its agent, or (ADR-0163 Amendment A) the person who sent the card to Review and no agent.
                 if metadata.report_revision == 0
                     || (metadata.reporting_agent_id.is_empty()
-                        && (self.owner.is_some() || metadata.reported_by_user_id.is_empty()))
+                        && metadata.reported_by_user_id.is_empty())
                 {
                     return Err(invalid());
                 }
                 let expected_reporter = (!metadata.reporting_agent_id.is_empty())
                     .then_some(metadata.reporting_agent_id.as_str());
+                let reporter_holds = self.owner.as_deref() == expected_reporter;
+                let decided = !metadata.reviewer_id.is_empty();
+                // t-6485 (F2700, F2702): a decided report stays with its card as the person moves it on (Reopen and Mark done keep
+                // it, protocol.md), so the store reads back what those edits and an agent's claim after them write.
                 let valid = match metadata.state() {
-                    TaskReviewState::Pending => {
-                        status == TaskStatus::Review && self.owner.as_deref() == expected_reporter
-                    }
+                    TaskReviewState::Pending => status == TaskStatus::Review && reporter_holds,
                     TaskReviewState::Accepted => {
-                        status == TaskStatus::Done
-                            && self.owner.as_deref() == expected_reporter
-                            && !metadata.reviewer_id.is_empty()
+                        decided
+                            && match status {
+                                TaskStatus::Done => reporter_holds,
+                                TaskStatus::Open | TaskStatus::Claimed => true,
+                                TaskStatus::Review => false,
+                            }
                     }
-                    TaskReviewState::Returned => {
-                        matches!(status, TaskStatus::Open | TaskStatus::Claimed)
-                            && !metadata.reporting_agent_id.is_empty()
-                            && !metadata.reviewer_id.is_empty()
-                    }
+                    TaskReviewState::Returned => decided && status != TaskStatus::Review,
                     TaskReviewState::Unspecified => false,
                 };
                 if !valid || self.summary.is_none() {

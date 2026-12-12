@@ -404,7 +404,8 @@ impl MeshServer {
         };
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let boards = boards.as_mut().ok_or_else(|| board_unavailable(&project))?;
-        boards.mutate(&self.mesh, &project, |candidate| {
+        // t-6485 (F2700): a decision the store could not read back is refused, never written.
+        boards.mutate_readable(&self.mesh, &project, |candidate| {
             candidate
                 .review_decide(
                     &project,
