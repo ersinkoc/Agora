@@ -697,7 +697,7 @@ fn cert_names(hub: &Path) -> Vec<String> {
 fn the_tailnet_names_reach_the_running_hubs_certificate_and_doctor_sees_them() {
     let e = Env::new("leaf");
     e.set_password();
-    let _hub = Proc::hub(&e);
+    let hub = Proc::hub(&e);
     wait_until("the hub wrote its certificate", || {
         !cert_names(&e.hub).is_empty() && hub_listening(&e.hub).is_some()
     });
@@ -743,7 +743,9 @@ fn the_tailnet_names_reach_the_running_hubs_certificate_and_doctor_sees_them() {
         "{out}"
     );
 
-    // A names file the hub's certificate does not have yet.
+    // A names file the hub's certificate does not have yet. The hub stops first (t-6507): a running one reads the file every 3 s and
+    // gives its certificate the name, so a `doctor` started later than that (a loaded machine) found nothing missing.
+    drop(hub);
     std::fs::write(e.hub.join("remote-names"), "other.tail1234.ts.net\n").unwrap();
     let (_, out) = e.run(&["doctor"]);
     assert!(out.contains("does not name other.tail1234.ts.net"), "{out}");

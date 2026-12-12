@@ -207,15 +207,71 @@ fn log_under_a_steady_writer(name: &str, log_frames: i64) -> u64 {
     len
 }
 
+/// How many times the log has started over, as its header says (the checkpoint sequence, bytes 12..16, big-endian: a writer raises it
+/// each time it starts the log over). Read without SQLite, so asking changes nothing; `None` before the log has a header.
+fn log_restarts(db: &Path) -> Option<u32> {
+    use std::io::Read;
+    let mut header = [0u8; 16];
+    std::fs::File::open(db.with_extension("db-wal"))
+        .ok()?
+        .read_exact(&mut header)
+        .ok()?;
+    Some(u32::from_be_bytes([
+        header[12], header[13], header[14], header[15],
+    ]))
+}
+
 #[test]
-fn under_a_writer_that_never_pauses_the_log_starts_over_and_its_file_stays_bounded() {
-    // 256 frames (1 MiB). The file keeps its peak, which a starved thread or runner can push a few MiB past the bound; never started
-    // over it would pass 100 MiB. The mechanism itself is checked without timing (`after_the_held_pass_…`).
-    let len = log_under_a_steady_writer("steady", 256);
-    assert!(
-        len < 40 << 20,
-        "the log grew to {len} bytes: it was never started over"
-    );
+fn under_a_writer_that_never_pauses_the_log_starts_over_again_and_again() {
+    // t-6507: counted, not sized. The log starts over only while no pass of the thread runs (SQLite's rule), so the file's peak is what
+    // the writer commits during the longest pass, and that is the machine's: under 8 copies on 2 CPUs on blackview one pass lasted up to
+    // 7,963 of 8,000 commits, and the file reached the never-started-over size (the control's) with the thread working all along.
+    // The writer never pauses and goes on until the log has started over twice, at least 8,000 commits. At 40,000 it judges by the
+    // thread: passes that ended since the last start-over without one following are the defect (a reader holding the log, say); fewer
+    // than two means the machine kept one pass running all along (seen once in 40 under that load), which proves nothing either way.
+    // The held pass itself is checked without timing (`after_the_held_pass_…`), and the log never started over by `…_grows_without_bound`.
+    let dir = temp("steady");
+    let db = dir.join("hub.db");
+    let store = SqliteStore::open(&db).unwrap();
+    let checkpoint = store
+        .checkpoint_every(&db, Duration::from_millis(5), 256)
+        .unwrap();
+    let stats = store.wal_stats();
+    let passes = || stats.passes.load(Ordering::Relaxed);
+    let (mut first, mut seq, mut restarts) = (None::<u32>, 0u64, 0u32);
+    // The thread's passes when the log last started over (or the writer began).
+    let mut passes_then = passes();
+    loop {
+        seq += 1;
+        assert!(matches!(
+            store.append("n", seq, seq, &[7u8; 100]).unwrap(),
+            crate::store::Append::Applied { .. }
+        ));
+        let now = log_restarts(&db);
+        if first.is_none() {
+            first = now;
+        }
+        let counted = now.zip(first).map_or(0, |(n, f)| n.wrapping_sub(f));
+        if counted != restarts {
+            (restarts, passes_then) = (counted, passes());
+        }
+        if seq >= 8_000 && restarts >= 2 {
+            break;
+        }
+        if seq >= 40_000 {
+            let ended = passes() - passes_then;
+            assert!(
+                ended < 2,
+                "{ended} passes ended since the log last started over, {seq} commits started it over {restarts} times"
+            );
+            eprintln!("t-6507: one pass ran through {seq} commits ({restarts} start-overs): the machine's, not judged");
+            break;
+        }
+    }
+    drop(checkpoint);
+    assert_eq!(events_in(&db), i64::try_from(seq).unwrap());
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

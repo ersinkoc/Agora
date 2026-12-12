@@ -1602,8 +1602,9 @@ async fn longest_quiet_from_standby(busy: bool, timing: Timing) -> Duration {
 /// t-6179 F2620 (ADR-0086 Amendment E): the hub's lease counts a member only while its replication connection sent a frame within the
 /// lease window (`LEASE_WINDOW_MS`, twice the standby's 30 s ping). A standby that receives a slow snapshot (here two seconds of chunks,
 /// at a tenth of the real timing: a ping every 300 ms against a 600 ms window) is connected and alive, so it must still be heard
-/// within every window, as it is when the hub is idle (its ping).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// within every window, as it is when the hub is idle (its ping). On tokio's paused clock (t-6507): the times are the standby's and the
+/// hand-driven hub's own, never a loaded machine's, which went past the window on blackview with the standby's ping on time.
+#[tokio::test(start_paused = true)]
 async fn a_standby_taking_a_long_snapshot_is_still_heard_within_the_lease_window() {
     let real = Timing::default();
     assert_eq!(

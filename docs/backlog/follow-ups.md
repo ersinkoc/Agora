@@ -658,27 +658,20 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   stream test, waited a fixed 200 ms for its fake curl and now waits for it): `agora-node`'s
   `github::webhook::tests::webhook_slow_connection_does_not_delay_a_delivery` (webhook.rs:869) and
   `webhook_queues_a_fifth_delivery_when_four_workers_are_busy` (webhook.rs:946), and `agora`'s
-  `tests/remote_cli.rs` `remote_off_leaves_a_rule_the_person_changed` (430) and
-  `the_tailnet_names_reach_the_running_hubs_certificate_and_doctor_sees_them` (749). Each waits on a clock (a worker, a stream, a
+  `tests/remote_cli.rs` `remote_off_leaves_a_rule_the_person_changed` (430). Each waits on a clock (a worker, a stream, a
   child process). Unproven which waits are too short; a fix needs a run that fails under the same load (8 copies on 2 CPUs) first.
 - `crates/agora/tests/update.rs`'s `update_on_the_hubs_machine_keeps_the_release_for_its_nodes` failed once with ETXTBSY ("Text
   file busy") at `Command::new(&program).output()`, right after `fresh_copy` wrote the program (agent-227, 2026-12-10, blackview with
   a second cargo run beside it, `913faf830` + t-5509 2a/2b, which do not touch the test or `agora update`'s start). It passed 3/3
   alone. Likely the known race: another test thread forks while the copy's write handle is open, so the child holds it. A fix proves
   the race, then copies in a child process or retries the spawn on ETXTBSY for a short time (as the `linux.rs` entry above suggests).
-- `agora-hub`'s `checkpoint::tests::under_a_writer_that_never_pauses_the_log_starts_over_and_its_file_stays_bounded` failed once
-  under load (agent-226, 2026-12-10, the whole `cargo test -p agora-hub --lib` on blackview beside another gate, `1169f3db8` + t-3558
-  S6, which changes no checkpoint code): "the log grew to 135832312 bytes", the never-started-over size. It passed alone 3 of 3 and in
-  the next whole run. A starved checkpoint thread seems never to reach its pass in the writer's 8,000 commits; a fix makes the test
-  wait for one pass (or count them) instead of hoping one runs. Again 2026-12-12 under three cargo runs on blackview (agent-227, t-6332
-  B3's gate, which changes no checkpoint code): "the log grew to 109946352 bytes"; it passed alone 3 of 3.
-- `agora-hub`'s `standby_client::tests::a_standby_taking_a_long_snapshot_is_still_heard_within_the_lease_window` failed once
-  under two cargo runs plus e2e (agent-226, 2026-12-11, the whole `cargo test -p agora-hub --lib` on blackview, `f3b4d5e26` + the
-  ADR-0157 B hub step, which changes no standby code): "a standby busy with a snapshot went quiet for 635.357305ms, past the lease
-  window of 600ms". It passed alone 3 of 3. A fix proves whether the test's own threads are starved (not the standby's heartbeat), then
-  measures the quiet time from the standby's own clock or gives the window room for a loaded machine. Again 2026-12-12 under three
-  cargo runs on blackview (agent-227, t-6332 B3's gate, which changes no standby code), at its control step
-  (`standby_client/tests.rs:1620`): "an idle hub hears the standby's ping within the lease window (1.23847067s)"; it passed alone 3 of 3.
+- `agora-hub`'s `standby_copy` tests collect a round's frames with `quiet()`, which stops at the first 800 ms gap: under load, a
+  hub that pauses longer mid-round ends the collection early, as it did for
+  `a_copy_opened_where_there_is_none_makes_no_file_until_a_snapshot` (local-ci on blackview, 2026-12-12; that test now waits for
+  the snapshot's last chunk, t-6507). The other callers still lean on the gap, three calls each:
+  `a_copy_never_holds_a_producers_number_past_its_own_events`, `the_true_hubs_chain_follows_and_a_gap_does_not` and
+  `a_hub_restored_from_an_older_export_is_refused_once_its_chain_diverges`. None has failed yet; a fix waits for each round's own
+  last frame.
 - `apps/web`'s `src/net/skipApproval.test.ts` "importing the gallery does not make a machine called "demo" capable" timed out at
   vitest's 5 s twice in `npx vitest run src/i18n src/net` (134 files, default workers) on gmktec while a `cargo test -p agora-node`
   ran beside it (agent-42, 2026-12-10, `c28d51a8c` + t-5890 s1, which changes no web code). It passed alone (24/24) and with

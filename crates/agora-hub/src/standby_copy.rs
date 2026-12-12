@@ -1391,6 +1391,23 @@ mod tests {
         )
         .unwrap();
         let (mut conn, serving) = attach(&hub, &copy).await;
+        // t-6507: up to the snapshot's last chunk, waited for as such: a loaded hub can pause longer than `quiet`'s gap mid-snapshot.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            let f = tokio::time::timeout_at(deadline, conn.recv())
+                .await
+                .expect("the hub's snapshot within a minute")
+                .unwrap()
+                .unwrap();
+            let last = f.kind == kinds::REPLICA_SNAPSHOT_CHUNK
+                && v1::ReplicaSnapshotChunk::decode(f.payload.as_slice())
+                    .unwrap()
+                    .last;
+            assert_eq!(try_apply(&mut copy, &f), None);
+            if last {
+                break;
+            }
+        }
         for f in quiet(&mut conn).await {
             assert_eq!(try_apply(&mut copy, &f), None);
         }
