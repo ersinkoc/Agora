@@ -3320,6 +3320,20 @@ schema only; nobody offers `mesh.reach.v1` or `mesh.notice.v1` (hubcli `RESERVED
 Fixtures: `schema/fixtures/mesh-reach/` (`tests/mesh_reach.rs`). A sender on the recipient's own machine is told by its broker as
 `delivery_failed` is, with no schema.
 
+The broker's part (t-6332 B1; nothing calls it until the node's step B2):
+- **States.** An item the inbox tool handed is `read` (the read mark, ADR-0147); one up to the newest the agent's hook gave the fixed
+  mail line for is `delivered` (`Mesh::told`, a high mark: the line says "read your inbox", so it covers every older item, one
+  `mesh.wake_terminal = leader` did not wake for too); any other unread one is `waiting`. Delivered is not read.
+- **The notice.** `Mesh::overdue` finds each sender whose direct items (the unread kinds, never a channel post, a notice or the
+  agent's own) wait unread for an agent, one of them for 10 minutes or more, not told of yet: once per sender, coalesced, and again
+  only for an item after the last one told of that waits as long. Items the inbox held when the node took the run up again are never
+  told of, so a restart repeats no notice. A sender of the same broker gets a `delivery_waiting` notice from the recipient
+  (`Mesh::notice_overdue`), whose `reply_to` is the newest waiting item and whose body is words only,
+  `notice=<unread|gone> count=<n> route=<word> reason=<word>` (`WaitNotice`, which refuses any word that is not 1 to 32 bytes of
+  `[a-z_]`; the post's words parse back the same way). `route` is how the node tried (`hook` for a delivered item, with `reason`
+  `not_read`), `reason` why it did not reach. The kind is never counted unread, so it never wakes, blocks a Stop or is told of in turn,
+  and the node keeps it across a restart as any notice.
+
 ### How long an agent and a request have waited (Office state-time supplement)
 
 `AgentSnapshot.state_since_ms` (62) is `Event.at_ms` (the producer's clock) of the event that put the agent in its current `state`:

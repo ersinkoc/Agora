@@ -95,7 +95,8 @@ keeps it, and an agent that starts fresh begins at what its inbox holds then. A 
 mark: what it holds is taken as read.
 
 **Unread** is every inbox item above the mark of these kinds: `message` (direct and `#project` posts), `ask`, `reply`, `handoff` and
-`task_accepted`. A `presence` or `delivery_failed` notice does not count, nor does anything the agent sent itself.
+`task_accepted`. A `presence`, `delivery_failed` or `delivery_waiting` (ADR-0175 decision 6) notice does not count, nor does anything
+the agent sent itself.
 
 Once a second the node looks at its running agents, when the owner turned the notice on (`mesh.tell_idle`, below: off by default since
 ADR-0147 Amendment C). One gets a notice when all of these hold:

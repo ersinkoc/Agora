@@ -46,6 +46,8 @@ fn kind(word: &str) -> Option<&'static str> {
         "reply",
         "handoff",
         "delivery_failed",
+        // ADR-0175 decision 6 (t-6332): the notice that a sender's items wait unread.
+        "delivery_waiting",
         "presence",
         // ADR-0156 decision 8 (t-2155): the hub's plan-limit notice.
         "quota_changed",
@@ -499,6 +501,7 @@ mod tests {
             "reply",
             "handoff",
             "delivery_failed",
+            "delivery_waiting",
             "presence",
             "quota_changed",
             "flow",
