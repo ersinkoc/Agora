@@ -96,12 +96,19 @@ impl MeshServer {
 
     /// ADR-0169 (t-6003): the agent of this node's board that holds `task_id` of `project`, or reported it with no decision yet (S3b-3c:
     /// a check after a `wait` for the report runs in that agent's checkout), for a node's own checks (t-6004 S4b's `holder`). `None` for
-    /// a project this node's board does not write: a shared project's holders are the hub's (S3d).
+    /// a project this node's board does not write. A shared project's holder is the agent this node recorded giving the task to under
+    /// the flow it keeps (ADR-0169 Amendment A decision 4, t-6269 S3d-4a), never the hub's board.
     pub(crate) fn flow_task_holder(
         &self,
         project: &str,
         task_id: &str,
     ) -> Option<agora_core::AgentId> {
+        if self.hub_writes_team(project) {
+            return self
+                .hub_statements()?
+                .flow_given_to(project, task_id)
+                .map(agora_core::AgentId::new);
+        }
         self.flow_board_review(project)?;
         let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
         mesh.flow_check_holder(project, task_id).cloned()
@@ -109,11 +116,17 @@ impl MeshServer {
 
     /// The flow in force on this node's board for a project, as the team version it was enabled at and the owner's statement this
     /// node kept, for a node's own checks to vouch for and read its steps from ([`crate::flow_checks::InForce`], t-6004 S4b). `None`
-    /// when no flow is kept, or the one kept is stopped, paused at its budget or expired.
+    /// when no flow is kept, or the one kept is stopped, paused at its budget or expired. A shared project's is the owner's statement
+    /// this node keeps from the hub's relay (ADR-0169 Amendment A decisions 1 and 4, t-6269 S3d-4a); the check vouches for it again
+    /// and refuses it once expired.
     pub(crate) fn flows_in_force(self: &Arc<Self>) -> crate::flow_checks::InForce {
         let me = Arc::downgrade(self);
         Box::new(move |project: &str| {
             let me = me.upgrade()?;
+            if me.hub_writes_team(project) {
+                let kept = me.hub_statements()?.shared_flow(project)?;
+                return Some((kept.statement.team_version, kept.statement));
+            }
             if me.is_shared(project) {
                 return None;
             }

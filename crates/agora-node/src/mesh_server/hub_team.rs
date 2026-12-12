@@ -378,6 +378,17 @@ impl HubTeams {
         })
     }
 
+    /// ADR-0169 Amendment A decision 4 (t-6269 S3d-4a): the agent this node recorded giving card `task` of `project` to under the flow
+    /// it keeps now (decision 2's record), the holder a shared project's check runs for; never the hub's word.
+    pub(crate) fn flow_given_to(&self, project: &str, task: &str) -> Option<String> {
+        let kept = self.kept(project)?;
+        let flow = hex(&flow_statement_of(&kept)?.flow_sha256);
+        kept.flow_given
+            .into_iter()
+            .find(|g| g.task == task && g.flow == flow)
+            .map(|g| g.agent)
+    }
+
     /// ADR-0169 Amendment A decision 2: records the give of card `task` to `agent` under the flow `sha256`, on disk before it returns,
     /// while `project` still keeps that flow (`Ok(false)` otherwise: nothing recorded).
     pub(crate) fn record_flow_give(
@@ -679,14 +690,45 @@ impl super::MeshServer {
         let spelled = match req.command.as_ref()? {
             C::FlowEnable(e) => e.statement.as_ref()?.project_id.as_str(),
             C::FlowStop(s) => s.project_id.as_str(),
+            C::FlowCheckRun(c) => c.project_id.as_str(),
             _ => return None,
         };
-        let teams = self.hub_statements.get()?;
         let project = agora_core::fold_project_id(spelled).into_owned();
-        (!project.is_empty()
-            && teams.ours.contains(&project)
-            && !self.team_board_writable(&project))
-        .then_some(project)
+        self.hub_writes_team(&project).then_some(project)
+    }
+
+    /// Whether `project` is one of this node's projects whose team the hub's shared board writes, its statements kept here (not this
+    /// node's own writable board).
+    pub(crate) fn hub_writes_team(&self, project: &str) -> bool {
+        let project = agora_core::fold_project_id(project);
+        !project.is_empty()
+            && self
+                .hub_statements
+                .get()
+                .is_some_and(|teams| teams.ours.contains(project.as_ref()))
+            && !self.team_board_writable(&project)
+    }
+
+    /// ADR-0169 Amendment A decision 4 (t-6269 S3d-4a): the hub's `FlowCheckRun` for a shared project ([`Self::shared_flow_project`]),
+    /// taken by the uplink only (on a link that agreed `flow.shared.v1`). This machine's checks take it as a node's own board's: the flow
+    /// in force is the statement this node keeps (decision 1) and the holder the agent it recorded giving the task to (decision 2), never
+    /// the hub's word. `done` gets the check's answer; a refusal is the error returned, and `done` is then never called.
+    pub(crate) fn take_shared_flow_check(
+        &self,
+        req: &v1::CommandRequest,
+        done: crate::flow_checks::Done,
+    ) -> Result<(), Error> {
+        let Some(v1::command_request::Command::FlowCheckRun(run)) = req.command.as_ref() else {
+            return Err(invalid("command"));
+        };
+        if self.shared_flow_project(req).is_none() {
+            return Err(invalid("project_id"));
+        }
+        let checks = self.flow_checks().ok_or_else(|| {
+            Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::FLOW_CHECK_V1)
+        })?;
+        checks.start(run, done)
     }
 
     /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the owner's `FlowEnable` or `FlowStop` of a shared project, as the hub relays

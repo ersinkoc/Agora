@@ -4150,7 +4150,9 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   `replayed`), no more of the project's checks an hour than the statement's `checks_per_hour` by its own count (`flow.budget_spent`
   `limit` `checks`), and answers **`FlowCheckResult`** (`CommandOk` 103: `run_id`, `outcome`, `has_metric`, `metric`, `exit_status`, `output_tail` of at most
   4 KiB with the node's known secret values replaced, untrusted text), or `flow.check_timeout` `limit_s`. The writer takes one result
-  per `run_id`, from the machine it asked, once.
+  per `run_id`, from the machine it asked, once. For a shared project (ADR-0169 Amendment A decision 4) the hub's request is taken only
+  on a link that agreed `flow.shared.v1`: the flow in force is the owner's statement the node keeps from the hub's relay, and the holder
+  (`checkout`) is the agent this node recorded giving the task to under that flow (decision 2's record), never the hub's board.
 - **`FlowChanged`** (`Event` 132): the writer's audit of a flow `ENABLED`, `STOPPED`, `BUDGET_SPENT`, `EXPIRED` or `REPLACED`, with the
   person and device who did it (empty for the writer's own change) and, when enabled, the statement in force. It goes where its board
   goes (a machine's own board to the windows holding that project on it, the hub's shared board to the windows that opted in). As for

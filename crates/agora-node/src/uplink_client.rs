@@ -2301,6 +2301,25 @@ where
                         });
                         continue;
                     }
+                    // ADR-0169 Amendment A decision 4 (t-6269 S3d-4a): the hub's check of a shared project's flow is taken here only, on
+                    // a link that agreed `flow.shared.v1`, and answered when it ends; any other goes the control path, which refuses it.
+                    if matches!(
+                        &req.command,
+                        Some(command_request::Command::FlowCheckRun(_))
+                    ) && welcome
+                        .capabilities
+                        .iter()
+                        .any(|c| c == agora_protocol::handshake::FLOW_SHARED_V1)
+                        && mesh
+                            .as_deref()
+                            .is_some_and(|m| m.shared_flow_project(&req).is_some())
+                    {
+                        let (mesh, tx) = (mesh.clone(), answers_tx.clone());
+                        tokio::task::spawn_blocking(move || {
+                            shared_flow_check(mesh.as_deref(), req, tx)
+                        });
+                        continue;
+                    }
                     // ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the owner's flow on a shared project, relayed by the hub, is
                     // kept here only, on a link that agreed `flow.shared.v1`; any other link's goes the control path, which refuses a
                     // shared project's (`protocol.invalid_message` `project_id`).
@@ -3146,6 +3165,44 @@ fn shared_flow_answer(
             Ok(ok) => command_response::Result::Ok(ok),
             Err(e) => command_response::Result::Err(e.to_info()),
         }),
+    }
+}
+
+/// ADR-0169 Amendment A decision 4 (t-6269 S3d-4a): starts the hub's check of a shared project's flow; `tx` gets its answer once, at
+/// once when it is refused, else when the check ends (a check ended by a stop answers nothing).
+fn shared_flow_check(
+    mesh: Option<&crate::mesh_server::MeshServer>,
+    req: CommandRequest,
+    tx: tokio::sync::mpsc::UnboundedSender<CommandResponse>,
+) {
+    use agora_protocol::{Error, ErrorCode};
+    let request_id = req.request_id.clone();
+    let answer = |request_id: String, result: Result<agora_protocol::v1::CommandOk, Error>| {
+        CommandResponse {
+            request_id,
+            result: Some(match result {
+                Ok(ok) => command_response::Result::Ok(ok),
+                Err(e) => command_response::Result::Err(e.to_info()),
+            }),
+        }
+    };
+    let later = tx.clone();
+    let id = request_id.clone();
+    let done: crate::flow_checks::Done = Box::new(move |result| {
+        let _ = later.send(answer(
+            id,
+            result.map(|r| agora_protocol::v1::CommandOk {
+                result: Some(agora_protocol::v1::command_ok::Result::FlowCheckResult(r)),
+            }),
+        ));
+    });
+    let started = match mesh {
+        Some(mesh) => mesh.take_shared_flow_check(&req, done),
+        None => Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+            .with("capability", agora_protocol::handshake::FLOW_SHARED_V1)),
+    };
+    if let Err(e) = started {
+        let _ = tx.send(answer(request_id, Err(e)));
     }
 }
 
