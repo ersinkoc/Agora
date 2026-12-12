@@ -159,18 +159,31 @@ impl MeshServer {
             }
             Err(error) => {
                 crate::log_line!("local board: unavailable at startup: {error}");
-                if let Some(refused) = local_board::AsideNotKept::of(&error) {
-                    // t-6599: the store is not damaged; it stays where it is, and its board refuses until a start that can keep them.
+                // t-6599: a store that is not set aside is never answered by an empty board in memory, whose tasks the next start
+                // would not have: its board refuses for this run, and the store stays where it is for a start that can read it.
+                let refused = match local_board::AsideNotKept::of(&error) {
+                    // Its cards could not be kept beside it: the projects it holds, and those the policy names.
+                    Some(refused) => Some(refused.projects.clone()),
+                    // Damaged: set aside whole, and the next start opens an empty board (as before).
+                    None if error.kind() == io::ErrorKind::InvalidData => {
+                        match local_board::LocalBoards::quarantine(data) {
+                            Ok(()) => None,
+                            Err(error) => {
+                                crate::log_line!(
+                                    "local board: could not quarantine damaged store: {error}"
+                                );
+                                Some(projects.clone())
+                            }
+                        }
+                    }
+                    // Not read (an I/O error): the projects the policy names.
+                    None => Some(projects.clone()),
+                };
+                if let Some(refused) = refused {
                     *self
                         .local_board_refused
                         .lock()
-                        .unwrap_or_else(|e| e.into_inner()) = refused.projects.clone();
-                } else if error.kind() == io::ErrorKind::InvalidData {
-                    if let Err(error) = local_board::LocalBoards::quarantine(data) {
-                        crate::log_line!(
-                            "local board: could not quarantine damaged store: {error}"
-                        );
-                    }
+                        .unwrap_or_else(|e| e.into_inner()) = refused;
                 }
             }
         }

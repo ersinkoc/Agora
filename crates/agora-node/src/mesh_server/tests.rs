@@ -4950,6 +4950,114 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// t-6599 (agent-224's addition): a store that cannot be read at start for any reason but damage (an I/O error: here a file this
+    /// user may not read), or a damaged one that cannot be set aside (a folder that cannot be written), never opens an empty board in
+    /// memory whose tasks the next start would not have: the projects the policy names answer `board.unavailable` for that run, and
+    /// the store is left as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_store_that_cannot_be_read_or_set_aside_at_start_refuses_its_board_instead_of_opening_empty(
+    ) {
+        use std::os::unix::fs::PermissionsExt;
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        // Its modes are given back and it is removed even when an assertion fails: a folder left at 0500 could not be emptied.
+        struct Base(std::path::PathBuf);
+        impl Drop for Base {
+            fn drop(&mut self) {
+                let data = self.0.join("data");
+                let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
+                let _ = std::fs::set_permissions(
+                    data.join("local-task-boards.json"),
+                    std::fs::Permissions::from_mode(0o600),
+                );
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let base = Base(std::env::temp_dir().join(format!(
+            "agora-store-unread-{}-{}",
+            std::process::id(),
+            RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        )));
+        drop(Base(base.0.clone()));
+        let (data, socks) = (base.0.join("data"), base.0.join("socks"));
+        for d in [&data, &socks] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let info = || AgentInfo {
+            id: AgentId::new("a"),
+            kind: "fixture".into(),
+            node: "n".into(),
+            project: "p".into(),
+            label: "a".into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        };
+        let projects: std::collections::BTreeSet<String> = ["p".to_owned()].into();
+        {
+            let server = MeshServer::new(&socks, Limits::default()).unwrap();
+            server.open_local_boards(&data, "n", &projects);
+            let mut client = Client::new(&server.register(info()).unwrap());
+            client.tool("task_create", json!({"title": "kept"}));
+        }
+        let path = data.join("local-task-boards.json");
+        let store = std::fs::read(&path).unwrap();
+        let mode = |p: &std::path::Path, m: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        let refused_here = |why: &str, expect: &[u8]| {
+            let server = MeshServer::new(&socks, Limits::default()).unwrap();
+            server.open_local_boards(&data, "n", &projects);
+            assert!(!server.mesh.lock().unwrap().durable_board("p"), "{why}");
+            let mut client = Client::new(&server.register(info()).unwrap());
+            for (tool, args) in [
+                ("task_create", json!({"title": "lost at the next start"})),
+                ("task_list", json!({})),
+            ] {
+                assert_eq!(
+                    client.tool(tool, args)["error"],
+                    json!({"code": "board.unavailable", "params": {"project_id": "p"}}),
+                    "{why}: {tool}"
+                );
+            }
+            drop(client);
+            drop(server);
+            mode(&path, 0o600);
+            mode(&data, 0o700);
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                expect,
+                "{why}: the store is left as it was"
+            );
+            assert!(!path.with_extension("json.corrupt").exists(), "{why}");
+        };
+        mode(&path, 0o000);
+        // Root reads through the mode: nothing to prove there.
+        if std::fs::read(&path).is_err() {
+            refused_here("a store this user may not read", &store);
+            let damaged = b"not a store".to_vec();
+            std::fs::write(&path, &damaged).unwrap();
+            mode(&data, 0o500);
+            refused_here(
+                "a damaged store in a folder that cannot be written",
+                &damaged,
+            );
+            std::fs::write(&path, &store).unwrap();
+        }
+        mode(&path, 0o600);
+        // Readable again, the next start opens the board with its task.
+        let server = MeshServer::new(&socks, Limits::default()).unwrap();
+        server.open_local_boards(&data, "n", &projects);
+        assert!(server.mesh.lock().unwrap().durable_board("p"));
+        let mut client = Client::new(&server.register(info()).unwrap());
+        assert_eq!(client.tool("task_list", json!({}))[0]["title"], "kept");
+        drop(client);
+        drop(server);
+        drop(base);
+    }
+
     /// t-6454: a claimed card the board set aside at start ends its holder's claim: the agent is told so when it registers, with the
     /// fixed notice a take-back sends, and no other agent is.
     #[test]
