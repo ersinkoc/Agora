@@ -1238,6 +1238,7 @@ mod tests {
                 minutes: "q.m".into(),
                 resets: "q.r".into(),
             }],
+            command: None,
         });
         t
     }

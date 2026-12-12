@@ -63,7 +63,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 34 with `[hooks] stand` (ADR-0175, t-6331), 33 with `[[hooks.event]] mail` (ADR-0175, t-6330), 32 with `[hooks] settings` (t-6321), 30 with `[reply] person_result_type` (t-5520 S4b), 29 with `[transcript] format = "wrongstack.jsonl.v1"` (ADR-0168, t-5520), 28 with `[transcript] format = "codex.rollout.v1"` (ADR-0168, t-5520), 27 with `[transcript]` (ADR-0168, t-5520), 26 with `[hooks] windows_shell = "git_bash"` (t-5183), 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 35 with `[quota.command]` (ADR-0091 Amendment A, t-6515), 34 with `[hooks] stand` (ADR-0175, t-6331), 33 with `[[hooks.event]] mail` (ADR-0175, t-6330), 32 with `[hooks] settings` (t-6321), 30 with `[reply] person_result_type` (t-5520 S4b), 29 with `[transcript] format = "wrongstack.jsonl.v1"` (ADR-0168, t-5520), 28 with `[transcript] format = "codex.rollout.v1"` (ADR-0168, t-5520), 27 with `[transcript]` (ADR-0168, t-5520), 26 with `[hooks] windows_shell = "git_bash"` (t-5183), 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
@@ -551,6 +551,19 @@ the observation is dropped) and sends `AgentQuotaObserved` when the numbers chan
 else on the line is read for this: credits, balances, plan names and account ids stay in the file. Only the agent's own file counts (the
 rule for tokens). A copy of the `codex` manifest in the node's manifests folder replaces the built-in one (see "Where agent kinds come from"), so a copy
 made before `[quota]` existed gives no plan limits; the node prints one line at start for each folder file that replaces a built-in kind. Shipped for `codex` (`rate_limits.primary` and `.secondary`; the secondary may be missing).
+
+### A command the tool offers (`[quota.command]`, ADR-0091 Amendment A)
+`[quota.command]` (`min_engine = 35`, instead of `[[quota.window]]` and `at`, and without needing `[usage.file]`) reads the windows from a
+command's JSON output. `argv` is the kind's own program (it must be `[process] launch`'s first word) and its arguments, at most 16, none
+empty. `select` is the dotted path of the windows' array; a key written `name[]` takes every element of the array there
+(`command.data.groups[].buckets[]`). Each window gives exactly one of `percent` (0 to 100) and `remaining_fraction` (0 to 1, read as
+`(1 − fraction) × 100` used; outside 0..1 the window is skipped), exactly one of `minutes` (as for `[quota]`) and `window` (a word of the
+tool's: `5h` is 300 minutes, `weekly` 10 080; any other word skips the window), and `resets` (an RFC 3339 time, or a Unix time as for
+`[quota]`). At most 32 windows of one output are read. The node runs the command only while an agent of the kind runs, at most once every
+5 minutes for the kind (not per agent) and off its supervision loop: without a shell, no standard input, its error output dropped, in the
+person's home, with the node's environment as an agent of the kind gets it (no run's report socket or token), killed after 10 seconds; a failed exit, a timeout or more than 64 KiB of output is no reading,
+and it is not tried sooner. Only the three numbers per window are kept, and the output itself is never stored, logged or sent; the
+observations go through the same bounds as a file's with `source = "command"`. Shipped for `antigravity` (`agy usage --json`).
 
 ## Plan limits from a status line (`[status_line]`, ADR-0091 step 4)
 `[status_line]` (`min_engine = 10`) is for a tool that gives its status line command the plan windows on standard input (Claude Code's

@@ -18,6 +18,8 @@ const MAX_OTHER_WINDOWS: usize = 30;
 /// Where the numbers came from: the tool's own file (`[quota]`), or its status line reporter (ADR-0091 step 4, `[status_line]`).
 pub const SOURCE_FILE: &str = "file";
 pub const SOURCE_STATUS_LINE: &str = "statusline";
+/// ADR-0091 Amendment A: a command the tool offers (`[quota.command]`).
+pub const SOURCE_COMMAND: &str = "command";
 
 struct Entry {
     /// What was sent last: `(used_percent, resets_at_ms)`, and when.

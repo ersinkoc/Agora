@@ -32,7 +32,8 @@ use serde::Deserialize;
 /// 33: `[[hooks.event]] mail`, the event's part in telling the agent of its unread mesh mail (ADR-0175 decision 1, t-6330).
 /// 34: `[hooks] stand` and `stand_max_s`, how the agent stands by in its `Stop` hook for its next direct item (ADR-0175 decision 1,
 /// t-6331).
-pub const ENGINE_VERSION: u32 = 34;
+/// 35: `[quota.command]`, a tool's plan windows read from a command it offers (ADR-0091 Amendment A, t-6515).
+pub const ENGINE_VERSION: u32 = 35;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -594,7 +595,8 @@ pub struct QuotaWindow {
 }
 
 /// `[quota]` (ADR-0091): which values of a selected `[usage.file]` line say how much of a plan window is used. Only for a kind that has
-/// `[usage.file]`; the line's own `select` decides which lines count. Nothing else of the line is read for this.
+/// `[usage.file]`; the line's own `select` decides which lines count. Nothing else of the line is read for this. Or, instead of the
+/// file mapping, `[quota.command]` (Amendment A): a command the tool offers that prints its windows.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuotaSpec {
@@ -603,6 +605,32 @@ pub struct QuotaSpec {
     pub at: Option<String>,
     #[serde(default)]
     pub window: Vec<QuotaWindow>,
+    /// ADR-0091 Amendment A: the windows are read from this command's output instead (then there is no file mapping).
+    #[serde(default)]
+    pub command: Option<QuotaCommand>,
+}
+
+/// Most arguments of a `[quota.command]` (its program included).
+pub const MAX_QUOTA_COMMAND_ARGS: usize = 16;
+
+/// `[quota.command]` (ADR-0091 Amendment A): the kind's own program with its arguments, run by the node without a shell while an agent
+/// of the kind runs (bounded: `agora-node`'s `quota_command`), and where its JSON output gives each window. Every window of the array
+/// `select` names is read the same way: its share used (`percent`, 0 to 100, or `remaining_fraction`, 0 to 1), its length (`minutes`,
+/// or `window`, a word of the tool's from a fixed list) and its reset time (`resets`: an RFC 3339 time, or a Unix time as in a file).
+/// Exactly one of `percent` and `remaining_fraction`, and one of `minutes` and `window`. Nothing else of the output is read.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuotaCommand {
+    /// The program, which must be the kind's own (`[process] launch`'s first word), and its arguments.
+    pub argv: Vec<String>,
+    /// The dotted path of the windows' array; a key written `name[]` takes every element of the array there
+    /// (`command.data.groups[].buckets[]`).
+    pub select: String,
+    pub percent: Option<String>,
+    pub remaining_fraction: Option<String>,
+    pub minutes: Option<String>,
+    pub window: Option<String>,
+    pub resets: String,
 }
 
 /// ADR-0084: most names `[accounts] credential_env` may list, and the longest one.
@@ -1885,14 +1913,41 @@ impl Manifest {
                     && !p.contains('\0')
                     && p.split('.').all(|k| !k.is_empty())
             };
-            let ok = self.min_engine >= 5
-                && self.usage.as_ref().is_some_and(|u| u.file.is_some())
-                && !q.window.is_empty()
-                && q.window.len() <= MAX_QUOTA_WINDOWS
-                && q.at.as_ref().is_none_or(path_ok)
-                && q.window
-                    .iter()
-                    .all(|w| [&w.percent, &w.minutes, &w.resets].into_iter().all(path_ok));
+            let ok = match &q.command {
+                None => {
+                    self.min_engine >= 5
+                        && self.usage.as_ref().is_some_and(|u| u.file.is_some())
+                        && !q.window.is_empty()
+                        && q.window.len() <= MAX_QUOTA_WINDOWS
+                        && q.at.as_ref().is_none_or(path_ok)
+                        && q.window
+                            .iter()
+                            .all(|w| [&w.percent, &w.minutes, &w.resets].into_iter().all(path_ok))
+                }
+                // ADR-0091 Amendment A: a command instead of the file mapping, run as the kind's own program only.
+                Some(c) => {
+                    let select_ok = path_ok(&c.select)
+                        && c.select.split('.').all(|k| {
+                            let key = k.strip_suffix("[]").unwrap_or(k);
+                            !key.is_empty() && !key.contains(['[', ']'])
+                        });
+                    let one_of = |a: &Option<String>, b: &Option<String>| match (a, b) {
+                        (Some(p), None) | (None, Some(p)) => path_ok(p),
+                        _ => false,
+                    };
+                    self.min_engine >= 35
+                        && q.window.is_empty()
+                        && q.at.is_none()
+                        && !c.argv.is_empty()
+                        && c.argv.len() <= MAX_QUOTA_COMMAND_ARGS
+                        && c.argv.iter().all(|a| !a.is_empty() && !a.contains('\0'))
+                        && self.process.launch.first() == c.argv.first()
+                        && select_ok
+                        && one_of(&c.percent, &c.remaining_fraction)
+                        && one_of(&c.minutes, &c.window)
+                        && path_ok(&c.resets)
+                }
+            };
             if !ok {
                 return Err(invalid("quota"));
             }
@@ -4478,6 +4533,67 @@ mod usage_tests {
         let with_at =
             Manifest::parse(&quota(5, true, &format!("at = \"timestamp\"\n{QUOTA}"))).unwrap();
         assert_eq!(with_at.quota.unwrap().at.as_deref(), Some("timestamp"));
+    }
+
+    /// ADR-0091 Amendment A: `[quota.command]` needs `min_engine` 35, the kind's own program, a select path whose `[]` marks only end a
+    /// key, exactly one of each pair of paths and no file mapping beside it; no usage file is needed.
+    #[test]
+    fn a_quota_command_is_validated() {
+        const CMD: &str = "[quota.command]\nargv = [\"k\", \"usage\", \"--json\"]\nselect = \"command.data.groups[].buckets[]\"\n\
+                           remaining_fraction = \"remaining_fraction\"\nwindow = \"window\"\nresets = \"reset_time\"\n";
+        let m = Manifest::parse(&quota(35, false, CMD)).unwrap();
+        let c = m.quota.unwrap().command.unwrap();
+        assert_eq!(c.argv, ["k", "usage", "--json"]);
+        assert_eq!(c.select, "command.data.groups[].buckets[]");
+        for (bad, why) in [
+            (quota(34, false, CMD), "min_engine below 35"),
+            (
+                quota(35, false, &CMD.replace("[\"k\",", "[\"sh\",")),
+                "another program",
+            ),
+            (
+                quota(
+                    35,
+                    false,
+                    &CMD.replace("argv = [\"k\", \"usage\", \"--json\"]", "argv = []"),
+                ),
+                "no program",
+            ),
+            (
+                quota(35, false, &CMD.replace("\"--json\"", "\"\"")),
+                "an empty argument",
+            ),
+            (
+                quota(35, false, &CMD.replace("groups[]", "gr[o]ups")),
+                "a bracket inside a key",
+            ),
+            (
+                quota(35, false, &CMD.replace("groups[]", "[]")),
+                "an empty key",
+            ),
+            (
+                quota(35, false, &format!("{CMD}percent = \"p\"\n")),
+                "both percent and remaining_fraction",
+            ),
+            (
+                quota(35, false, &CMD.replace("window = \"window\"\n", "")),
+                "neither minutes nor window",
+            ),
+            (
+                quota(35, false, &format!("{QUOTA}{CMD}")),
+                "a file mapping beside it",
+            ),
+            (
+                quota(35, false, &format!("at = \"t\"\n{CMD}")),
+                "a line time",
+            ),
+            (
+                quota(35, false, &format!("{CMD}shell = true\n")),
+                "an unknown key",
+            ),
+        ] {
+            assert!(Manifest::parse(&bad).is_err(), "{why}");
+        }
     }
 
     /// ADR-0154: `[sessions]` reads a folder under the home (or the tool's own, which an account's replaces), names plain paths, needs

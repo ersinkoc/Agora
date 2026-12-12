@@ -1,0 +1,33 @@
+{
+  "command": {
+    "name": "usage",
+    "data": {
+      "groups": [
+        {
+          "name": "Gemini Models",
+          "description": "Invented for the fixture",
+          "buckets": [
+            {
+              "id": "gemini-weekly",
+              "name": "Weekly limit",
+              "window": "weekly",
+              "remaining_fraction": 0.62,
+              "reset_time": "2026-12-15T08:00:00Z"
+            },
+            {
+              "id": "gemini-5h",
+              "name": "5 hour limit",
+              "window": "5h",
+              "remaining_fraction": 0.05,
+              "reset_time": "2026-12-12T21:15:30.250Z"
+            }
+          ]
+        }
+      ],
+      "account": {
+        "email": "someone@example.invalid",
+        "plan": "PLAN-NAME"
+      }
+    }
+  }
+}

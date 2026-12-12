@@ -681,6 +681,24 @@ impl Supervisor {
         })
     }
 
+    /// ADR-0091 Amendment A: the `[quota.command]` of each kind that has a terminal agent running now, once per kind.
+    pub fn quota_commands(&self) -> Vec<(String, agora_adapters::manifest::QuotaCommand)> {
+        let mut out: Vec<(String, agora_adapters::manifest::QuotaCommand)> = Vec::new();
+        for e in self.agents.values().filter(|e| e.terminal.is_some()) {
+            if out.iter().any(|(k, _)| *k == e.agent.kind) {
+                continue;
+            }
+            if let Some(c) = self
+                .kinds
+                .get(&e.agent.kind)
+                .and_then(|k| k.manifest.quota.as_ref()?.command.clone())
+            {
+                out.push((e.agent.kind.clone(), c));
+            }
+        }
+        out
+    }
+
     /// Running terminal agents whose kind names a usage file (ADR-0042), for the node's usage watcher.
     pub fn usage_targets(&self) -> Vec<crate::usage_files::Target> {
         self.agents

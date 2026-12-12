@@ -153,3 +153,14 @@ it would at the agent's start); the tool's service learns of the polls, as of th
 
 - Accept the command source and the Antigravity mapping (recommended), or keep plan limits to files and the status line (then
   Antigravity shows none).
+
+### Built (t-6515, 2026-12-12)
+
+`[quota.command]` at engine 35 (`agora-adapters` `manifest::QuotaCommand`, `usage::quota_from_command`), run by the node's
+`quota_command` (through `doctor::output_within`); the shipped `antigravity` manifest names `agy usage --json`. Readings feed the
+`QuotaGate` and a granted start's plan check, not the owner routes of ADR-0156 (a kind-level command names no account). Tests:
+`agora-adapters` `a_commands_windows_are_read_by_the_paths_only`, `a_commands_windows_are_bounded`, `a_quota_command_is_validated`,
+`shipped_manifests` `the_quota_command_fixtures_give_the_windows_the_output_says` (`fixtures/antigravity/quota-command.json`);
+`agora-node` `quota_command` unit tests and `tests/quota_command.rs`
+`a_kinds_usage_command_reaches_the_event_log_as_numbers_only_once_for_the_kind`. Not run against a real agy here: the key paths are the
+amendment's reading on blackview.

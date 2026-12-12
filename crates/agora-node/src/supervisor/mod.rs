@@ -50,6 +50,7 @@ mod start;
 pub(crate) use start::{start_checkout, DirectoryStep};
 
 pub(crate) use bound_input::{BoundAdapter, BoundAdapterError, BoundTerminalState};
+pub(crate) use helpers::inherited_session_markers;
 pub(crate) use helpers::log_call_failure;
 use helpers::*;
 pub use helpers::{

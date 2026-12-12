@@ -5,7 +5,7 @@ use std::collections::{HashSet, VecDeque};
 
 use serde_json::Value;
 
-use crate::manifest::{QuotaSpec, UsageFile, UsageMode};
+use crate::manifest::{QuotaCommand, QuotaSpec, UsageFile, UsageMode};
 
 /// Lines longer than this are skipped (ADR-0042).
 pub const MAX_LINE: usize = 256 * 1024;
@@ -265,6 +265,100 @@ fn quota_windows(v: &Value, spec: &QuotaSpec) -> Vec<QuotaRaw> {
         });
     }
     out
+}
+
+/// ADR-0091 Amendment A: most windows one command's output gives that are read (the rest are left).
+pub const MAX_COMMAND_WINDOWS: usize = 32;
+
+/// ADR-0091 Amendment A: the length in minutes of a window a tool's command names by a word of its own; any other word is not read.
+fn window_word_minutes(word: &str) -> Option<u64> {
+    match word {
+        "5h" => Some(300),
+        "weekly" => Some(10_080),
+        _ => None,
+    }
+}
+
+/// ADR-0091 Amendment A: the plan windows in a tool's command output, by `[quota.command]`'s paths. Only the three numbers of each
+/// window of the array `select` names are read (at most [`MAX_COMMAND_WINDOWS`]); a window with any of them missing or impossible (a
+/// fraction outside 0..1, a word not known, a length or reset time as a file's would be refused) is left out. Output that is not JSON
+/// gives none.
+pub fn quota_from_command(output: &[u8], spec: &QuotaCommand) -> Vec<QuotaRaw> {
+    let Ok(root) = serde_json::from_slice::<Value>(output) else {
+        return Vec::new();
+    };
+    let mut found = vec![&root];
+    for key in spec.select.split('.') {
+        let (key, each) = match key.strip_suffix("[]") {
+            Some(k) => (k, true),
+            None => (key, false),
+        };
+        found = found
+            .into_iter()
+            .filter_map(|v| v.get(key))
+            .flat_map(|v| -> Vec<&Value> {
+                if each {
+                    v.as_array().map(|a| a.iter().collect()).unwrap_or_default()
+                } else {
+                    vec![v]
+                }
+            })
+            // Bounded at every step, so a huge array costs no more than this many looks.
+            .take(MAX_COMMAND_WINDOWS * 4)
+            .collect();
+    }
+    // The path names the array itself when it does not end with `[]`.
+    let windows: Vec<&Value> = found
+        .into_iter()
+        .flat_map(|v| match v {
+            Value::Array(a) => a.iter().collect(),
+            other => vec![other],
+        })
+        .take(MAX_COMMAND_WINDOWS)
+        .collect();
+    windows
+        .into_iter()
+        .filter_map(|w| command_window(w, spec))
+        .collect()
+}
+
+fn command_window(w: &Value, spec: &QuotaCommand) -> Option<QuotaRaw> {
+    let percent = match (&spec.percent, &spec.remaining_fraction) {
+        (Some(p), _) => float(w, p)?,
+        (None, Some(p)) => {
+            let f = float(w, p)?;
+            if !(0.0..=1.0).contains(&f) {
+                return None;
+            }
+            (1.0 - f) * 100.0
+        }
+        (None, None) => return None,
+    };
+    let minutes = match (&spec.minutes, &spec.window) {
+        (Some(p), _) => {
+            let m = float(w, p)?;
+            if m < 1.0 || m > QUOTA_MAX_MINUTES as f64 || m.fract() != 0.0 {
+                return None;
+            }
+            m as u64
+        }
+        (None, Some(p)) => window_word_minutes(at(w, p)?.as_str()?)?,
+        (None, None) => return None,
+    };
+    let resets_ms = match at(w, &spec.resets)? {
+        Value::String(t) => parse_rfc3339_ms(t)?,
+        v => {
+            let r = v.as_f64().filter(|f| f.is_finite() && *f > 0.0)?;
+            // `as` saturates, and the value is positive and finite.
+            (if r >= MILLIS_FROM { r } else { r * 1000.0 }) as u64
+        }
+    };
+    Some(QuotaRaw {
+        percent,
+        minutes,
+        resets_ms,
+        line_ms: None,
+    })
 }
 
 /// One window a status line reporter looks for (ADR-0091 step 4): its length in minutes and the dotted paths of its share used and its
@@ -547,7 +641,93 @@ mod tests {
         QuotaSpec {
             at: Some("timestamp".into()),
             window: vec![window("primary"), window("secondary")],
+            command: None,
         }
+    }
+
+    /// ADR-0091 Amendment A: Antigravity's `agy usage --json` shape (the amendment's key paths, made-up values and names).
+    fn agy_command() -> QuotaCommand {
+        QuotaCommand {
+            argv: vec!["agy".into(), "usage".into(), "--json".into()],
+            select: "command.data.groups[].buckets[]".into(),
+            percent: None,
+            remaining_fraction: Some("remaining_fraction".into()),
+            minutes: None,
+            window: Some("window".into()),
+            resets: "reset_time".into(),
+        }
+    }
+
+    const AGY_USAGE: &str = r#"{"command":{"data":{"groups":[
+        {"name":"Gemini Models","buckets":[
+            {"id":"gemini-weekly","name":"Weekly","window":"weekly","remaining_fraction":0.75,"reset_time":"2026-12-15T00:00:00Z"},
+            {"id":"gemini-5h","name":"5 hours","window":"5h","remaining_fraction":0.2,"reset_time":"2026-12-12T17:30:00.5+01:00"}]},
+        {"name":"Other","buckets":[
+            {"id":"x","window":"daily","remaining_fraction":0.5,"reset_time":"2026-12-13T00:00:00Z"},
+            {"id":"y","window":"5h","remaining_fraction":1.5,"reset_time":"2026-12-13T00:00:00Z"},
+            {"id":"z","window":"weekly","remaining_fraction":0.5,"reset_time":"soon"},
+            {"id":"w","window":"weekly","reset_time":"2026-12-13T00:00:00Z"}]}]}}}"#;
+
+    /// ADR-0091 Amendment A: every window of the selected arrays is read by the three paths only: the remaining fraction as a share
+    /// used, the tool's word as a length, the RFC 3339 reset time; an unknown word, a fraction outside 0..1, an unreadable time or a
+    /// missing value leaves the window out, and nothing else of the output (ids, names) is kept.
+    #[test]
+    fn a_commands_windows_are_read_by_the_paths_only() {
+        let q = quota_from_command(AGY_USAGE.as_bytes(), &agy_command());
+        let got: Vec<(u64, u64, u64)> = q
+            .iter()
+            .map(|r| (r.percent.round() as u64, r.minutes, r.resets_ms))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    25,
+                    10_080,
+                    parse_rfc3339_ms("2026-12-15T00:00:00Z").unwrap()
+                ),
+                (80, 300, parse_rfc3339_ms("2026-12-12T16:30:00.5Z").unwrap()),
+            ]
+        );
+        assert!(q.iter().all(|r| r.line_ms.is_none()));
+        assert_eq!(window_label(q[0].minutes), "seven_day");
+        assert_eq!(window_label(q[1].minutes), "five_hour");
+        // A share used and a length in minutes, with a Unix reset time in seconds, are read too.
+        let plain = QuotaCommand {
+            select: "w".into(),
+            percent: Some("used".into()),
+            remaining_fraction: None,
+            minutes: Some("len".into()),
+            window: None,
+            resets: "at".into(),
+            ..agy_command()
+        };
+        let q = quota_from_command(br#"{"w":[{"used":12.5,"len":60,"at":1797000000}]}"#, &plain);
+        assert_eq!(q.len(), 1);
+        assert_eq!((q[0].minutes, q[0].resets_ms), (60, 1_797_000_000_000));
+        assert_eq!(window_label(q[0].minutes), "minutes:60");
+        // Not JSON, not the path, or a path that is no array: nothing.
+        for out in [
+            &b"not json"[..],
+            br#"{"command":{}}"#,
+            br#"{"command":{"data":{"groups":7}}}"#,
+        ] {
+            assert!(quota_from_command(out, &agy_command()).is_empty());
+        }
+    }
+
+    /// ADR-0091 Amendment A: a hostile output cannot make the reader keep more than [`MAX_COMMAND_WINDOWS`] windows.
+    #[test]
+    fn a_commands_windows_are_bounded() {
+        let one = r#"{"window":"5h","remaining_fraction":0.5,"reset_time":"2026-12-13T00:00:00Z"}"#;
+        let many = format!(
+            r#"{{"command":{{"data":{{"groups":[{{"buckets":[{}]}}]}}}}}}"#,
+            vec![one; 500].join(",")
+        );
+        assert_eq!(
+            quota_from_command(many.as_bytes(), &agy_command()).len(),
+            MAX_COMMAND_WINDOWS
+        );
     }
 
     fn quota_reader() -> FileReader {

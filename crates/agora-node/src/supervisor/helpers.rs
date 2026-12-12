@@ -7,7 +7,7 @@ use super::*;
 /// child session and Claude Code then saves no transcript, so its session can never be resumed (seen on Claude Code 2.1.319: "Transcript
 /// saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker"). Only then are they left out of every terminal agent's environment; a
 /// node started normally passes `CLAUDE_CODE_*` settings the user made (`CLAUDE_CODE_USE_BEDROCK`, ...) on as before.
-pub(super) fn inherited_session_markers(
+pub(crate) fn inherited_session_markers(
     names: impl Iterator<Item = std::ffi::OsString>,
 ) -> Vec<String> {
     let inside = names

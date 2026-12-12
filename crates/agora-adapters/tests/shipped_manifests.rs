@@ -757,7 +757,8 @@ fn the_quota_fixtures_give_the_windows_the_files_say() {
             continue;
         }
         let manifest = Manifest::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let Some(quota) = manifest.quota.clone() else {
+        // A command source (ADR-0091 Amendment A) has its own fixture test below.
+        let Some(quota) = manifest.quota.clone().filter(|q| q.command.is_none()) else {
             continue;
         };
         let spec = manifest.usage.and_then(|u| u.file).unwrap();
@@ -786,6 +787,44 @@ fn the_quota_fixtures_give_the_windows_the_files_say() {
         checked += 1;
     }
     assert_eq!(checked, 1, "codex maps its rate limits");
+}
+
+/// ADR-0091 Amendment A: the plan windows a shipped manifest reads from a command (`[quota.command]`), from a sanitized output of the
+/// real shape (the key paths as read on a real agy, invented values, names and ids). Names, ids and other fields never come out.
+#[test]
+fn the_quota_command_fixtures_give_the_windows_the_output_says() {
+    let mut checked = 0;
+    for entry in std::fs::read_dir(root()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "toml") {
+            continue;
+        }
+        let manifest = Manifest::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let Some(command) = manifest.quota.and_then(|q| q.command) else {
+            continue;
+        };
+        assert_eq!(
+            command.argv.first(),
+            manifest.process.launch.first(),
+            "{}",
+            manifest.kind
+        );
+        let dir = root().join("fixtures").join(&manifest.kind);
+        let output = std::fs::read(dir.join("quota-command.json")).unwrap();
+        let got: String = agora_adapters::usage::quota_from_command(&output, &command)
+            .iter()
+            .map(|q| format!("{} {} {}\n", q.minutes, q.percent.round(), q.resets_ms))
+            .collect();
+        let want = std::fs::read_to_string(dir.join("quota-command.expect")).unwrap();
+        assert_eq!(
+            got.trim_end(),
+            want.replace("\r\n", "\n").trim_end(),
+            "{}",
+            manifest.kind
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 1, "antigravity reads `agy usage --json`");
 }
 
 /// ADR-0059: every shipped `[[launch.option]]` label (and ADR-0066 `[[launch.setting]]` label) is a message the windows can show: it is

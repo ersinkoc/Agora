@@ -2088,7 +2088,7 @@ forwards either to a node that did not offer it.
 ### Plan limits of subscription agents (ADR-0091)
 - **`AgentQuotaObserved`** (`Event` arm 67, capability `usage.quota`): `node_id` (1, the producer's own id, checked like `NodeResources`; a
   node naming another machine is refused as forged), `tool` (2, the agent kind, `codex`), `window` (3), `used_percent` (4, 0 to 100),
-  `resets_at_ms` (5), `source` (6, `file`, or `statusline` for a tool's status line reporter, ADR-0091 step 4), `observed_at_ms` (7, the node's clock when it read a live line; for what it replays from the start of a file, the line's own time or the file's, never later than the node's clock). One observation of one plan window of a tool on a
+  `resets_at_ms` (5), `source` (6, `file`, `statusline` for a tool's status line reporter, ADR-0091 step 4, or `command` for a command the tool offers, ADR-0091 Amendment A), `observed_at_ms` (7, the node's clock when it read a live line; for what it replays from the start of a file, the line's own time or the file's, never later than the node's clock). One observation of one plan window of a tool on a
   machine; the hub keeps the newest one per `(node_id, tool, window)`.
 - **Hub table (ADR-0091 step 3):** at most 64 windows per machine (the oldest `observed_at_ms` goes, found among that machine's own windows);
   labels of 1 to 64 bytes; only for the machine that sent it. A reading replaces the stored one only when its `observed_at_ms` is not older.

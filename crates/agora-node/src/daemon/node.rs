@@ -1154,6 +1154,9 @@ impl Node {
                     let mut reply_known = std::collections::HashMap::new();
                     // ADR-0091: the plan windows a tool reports in the same files, sent when they change.
                     let mut quota = crate::usage_quota::QuotaGate::new(node_id.as_str());
+                    // ADR-0091 Amendment A: the tools' own commands that print their plan windows, run off this loop.
+                    let quota_commands =
+                        crate::quota_command::QuotaCommands::new(crate::usage_files::home_dir());
                     // ADR-0156 slice 1 (notes 8, 9): the same readings resolved to owner routes when observed, and which agreeing
                     // Welcome was last told the rows.
                     let mut routes = crate::quota_routes::RouteGate::new();
@@ -1191,6 +1194,7 @@ impl Node {
                             status_quota,
                             restarts,
                             grant_projects,
+                            command_kinds,
                         )) = ({
                             let mut s = sup.lock().unwrap_or_else(|e| e.into_inner());
                             // ADR-0104 O2: once the node is stopping, what the adapters said is the stop's to take (`Node::drop`), all
@@ -1211,6 +1215,7 @@ impl Node {
                                     s.take_quota_reports(),
                                     s.take_restarts(),
                                     s.start_grant_projects(),
+                                    s.quota_commands(),
                                 ))
                             }
                         })
@@ -1346,6 +1351,10 @@ impl Node {
                         }
                         let (at, at_ms) = (Instant::now(), now_ms());
                         let file_quota = usage.take_quota();
+                        // ADR-0091 Amendment A: a kind's command runs at most every 5 minutes while one of its agents runs; what an
+                        // earlier run read is taken now.
+                        quota_commands.look(at, &command_kinds);
+                        let command_quota = quota_commands.take();
                         // ADR-0170 decision 5 (D1): what a granted start's plan check reads, from the same readings.
                         {
                             let mut plans = plans_tick.lock().unwrap_or_else(|e| e.into_inner());
@@ -1354,6 +1363,9 @@ impl Node {
                             }
                             for r in &status_quota {
                                 plans.offer_raw(&r.kind, &r.raw, at_ms);
+                            }
+                            for (kind, raw) in &command_quota {
+                                plans.offer_raw(kind, raw, at_ms);
                             }
                             // agent-224: only working time makes a reading stale (an idle agent writes none).
                             plans.working_now(
@@ -1378,6 +1390,15 @@ impl Node {
                                 &r.kind,
                                 &r.raw,
                                 crate::usage_quota::SOURCE_STATUS_LINE,
+                            )
+                        }));
+                        limits.extend(command_quota.iter().filter_map(|(tool, raw)| {
+                            quota.offer_from(
+                                at,
+                                at_ms,
+                                tool,
+                                raw,
+                                crate::usage_quota::SOURCE_COMMAND,
                             )
                         }));
                         limits.extend(quota.due(at));
