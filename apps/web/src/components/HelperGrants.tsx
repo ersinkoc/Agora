@@ -82,7 +82,7 @@ export function HelperGrants({ view, list, revoke, refresh, live = true }: {
           ? t('helper-grant-held-line', { from: g.from, count: g.max ?? 0, kind, n: g.remaining })
           : g.machine
             ? t('helper-grant-remote-line', { count: g.max ?? 0, kind, machine: g.machineName || g.machine, n: g.remaining })
-            : t('helper-grant-line', { count: g.remaining, kind })} <code dir="ltr" className="break-all text-muted">{g.folder}</code></span>
+            : t('helper-grant-line', { count: g.remaining, kind })} <code dir="ltr" className="wrap-anywhere text-muted">{g.folder}</code></span>
         <button type="button" className="button px-2 py-1 text-xs" disabled={!live || revoking.has(k)} title={live ? undefined : t('link-offline')} onClick={() => {
           if (!liveNow.current || revokingRef.current.has(k)) return;
           revokingRef.current.add(k);
