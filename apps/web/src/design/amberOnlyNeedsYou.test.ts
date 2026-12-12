@@ -54,7 +54,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'shell/place.ts': { uses: 2, why: "a place badge's needs-you tone, in its type and its comment (t-3703)" },
   'shell/places.tsx': { uses: 2, why: "Needs you's place: its badge tone and the bell of each waiting request (t-3703)" },
   'shell/Shell.tsx': { uses: 3, why: "the icon bar draws a needs-you place's badge amber (t-3703); the status bar's \"N need you\" fact (t-3977)" },
-  'shell/shell.css': { uses: 10, why: "the Needs you badge and its one pulse for a new request, Usage's plan-near-its-limit mark and the status line's plan warning (the quota sign), a project's needs-you count and a waiting agent's dot (t-3703), the status line's \"N need you\" fact (t-3977)" },
+  'shell/shell.css': { uses: 11, why: "the Needs you badge and its one pulse for a new request, Usage's plan-near-its-limit mark and the status line's plan warning (the quota sign), a project's needs-you count and a waiting agent's dot (t-3703), the status line's \"N need you\" fact (t-3977), and a disk running low in the machine health view (ADR-0136, #1280)" },
 };
 
 // Not amber: the rail's Needs you tab, whose id is the word `'needs'` too. Each file's count is exact, so a tone added beside a tab id fails
