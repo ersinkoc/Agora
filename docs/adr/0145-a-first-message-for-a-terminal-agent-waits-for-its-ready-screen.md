@@ -95,3 +95,9 @@ are exactly the last rows of the node's own wrap of it and its count exactly the
 Only for such a box may Enter follow an unknown state, since its prompt row, which the state rules read, is gone. The rows above are never
 read: the residual is text typed into the box by whoever has the keys between the ready look and the node's write, and whoever has the
 keys can press Enter anyway (threat-model T95).
+
+t-6447 (2026-12-12): a prompt in the startup window that is refused because the box already holds text gets its own reason,
+`box_not_empty`, not `not_ready`. That is an idle screen whose box is not the empty one (`[[ready]]` does not match) while the kind's
+`[[typed]]` rules see text in it: a paste placeholder, keys a person typed, an earlier try's text. Nothing is typed, and the person is
+told to finish or clear what is there instead of waiting. An agent still starting keeps `not_ready`. A notice of waiting messages
+keeps `not_ready` and its own handling of a box it filled itself.

@@ -33,9 +33,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`npm install -g @openai/codex`, 0.175.0 → 0.177.1, reverted at once). Captures now turn the update check off in their throwaway
   config and send a key only on a settled screen with no menu. The node waits 1.5 s of an empty box for Codex (`[waits]`); whether it
   should also start Codex with `-c check_for_update_on_startup=false`, leaving updates to ADR-0166's updater, is open.
-- **`agora agent prompt` says "still starting" when the box holds someone else's text** (t-6193, 2026-12-11). In the startup window a
-  box that is not empty is `reason = not_ready`, also when it holds a paste placeholder or text a person typed; a reason of its own
-  would tell the person to finish or clear it.
 - **A window opened later shows a folder's held work only from its next event** (t-5974 step 3, ADR-0173, 2026-12-11). The window
   reads `WorkspaceHeldChanged` as it arrives; the hub's snapshot carries no held count, so a window that connects after the event
   shows nothing waiting until the folder's machine says it again (at most one threshold, 2 hours by default). Fix: a held count in

@@ -97,6 +97,7 @@ agent-blocked = { $reason ->
         [typed] The message was typed into agent { $agent_id } but could not be confirmed in its input box, so it was not sent. It is still there: finish it there.
         [first_run] Agent { $agent_id } waits for you on its first-run screen, so the message was not sent. Answer that screen in the agent's terminal, then send it again.
         [update] Agent { $agent_id } waits for you on its update screen, so the message was not sent. Choose there whether to update, then send it again.
+        [box_not_empty] Agent { $agent_id }'s input box already holds text, so the message was not sent. Finish or clear what is there in the agent's terminal, then send it again.
        *[other] Agent { $agent_id } is waiting for input, so the message was not sent.
     }
 agent-mode_unsupported = { $kind } does not support { $mode } mode.

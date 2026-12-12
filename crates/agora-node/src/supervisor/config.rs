@@ -927,6 +927,9 @@ impl Supervisor {
         let captured = input
             .as_deref()
             .and_then(|input| Detector::input_box_in(pattern?, input));
+        let holds = typed
+            .as_ref()
+            .is_some_and(|typed| kind.typed.decide(typed).is_some());
         let shows = typed.is_some_and(|typed| {
             kind.typed.decide(&typed).is_some()
                 && captured.as_deref().is_some_and(|got| {
@@ -964,6 +967,7 @@ impl Supervisor {
                         .is_some_and(|text| text.trim().is_empty())),
             shows: shows || deep_shows,
             scrolled,
+            holds,
         })
     }
 

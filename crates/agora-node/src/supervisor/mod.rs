@@ -1165,6 +1165,9 @@ pub struct ScreenCheck {
     pub waits: Option<agora_adapters::manifest::WaitScreen>,
     /// t-6193: how long the empty box must keep showing before a prompt is typed into it (`[waits] ready_after_ms`); zero for most kinds.
     pub ready_after: Duration,
+    /// t-6447: the `[[typed]]` rules match: the input box holds typed text (any, not only the text asked about; a kind's rules leave out
+    /// its placeholder and dialogs). Read only when the look was asked about a text, as `shows` is.
+    pub holds: bool,
 }
 
 /// An agent driven through an L3 adapter process instead of a terminal.

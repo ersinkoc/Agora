@@ -289,6 +289,10 @@ pub enum StartupRefusal {
     /// t-6193: nothing was typed because a screen waits for the person (a first-run screen, the tool's own update offer: the kind's
     /// `[waits]`); it may be sent again once they have answered it.
     Waits(WaitScreen),
+    /// t-6447: nothing was typed because the agent's input box already holds text (a paste placeholder, keys a person typed, an earlier
+    /// try's text) on an idle screen: the person finishes or clears it there, then it may be sent again. Only [`deliver_at_startup`]
+    /// says so ([`box_refusal`]); a notice of waiting messages keeps `NotReady` and its own handling of a box it filled.
+    BoxNotEmpty,
 }
 
 impl StartupRefusal {
@@ -296,7 +300,7 @@ impl StartupRefusal {
     pub fn error(self, agent: &AgentId) -> Error {
         match self {
             Self::Gone => Error::new(ErrorCode::AgentNotFound).with("agent_id", agent.as_str()),
-            Self::NotReady | Self::Typed | Self::Narrow | Self::Waits(_) => {
+            Self::NotReady | Self::Typed | Self::Narrow | Self::Waits(_) | Self::BoxNotEmpty => {
                 Error::new(ErrorCode::AgentBlocked)
                     .with("agent_id", agent.as_str())
                     .with(
@@ -304,6 +308,7 @@ impl StartupRefusal {
                         match self {
                             Self::Typed => "typed",
                             Self::Waits(w) => w.reason(),
+                            Self::BoxNotEmpty => "box_not_empty",
                             _ => "not_ready",
                         },
                     )
@@ -327,12 +332,27 @@ pub fn deliver_at_startup(
     text: &str,
     typing: impl FnOnce(),
 ) -> Result<(), StartupRefusal> {
-    let outcome = deliver_by_rule(supervisor, agent, text, false, typing);
+    let (outcome, last) = deliver_by_rule_seen(supervisor, agent, text, false, typing);
+    let outcome = outcome.map_err(|refusal| box_refusal(refusal, last));
     supervisor
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .startup_done(agent, outcome.is_ok());
     outcome
+}
+
+/// t-6447: a prompt refused as not ready whose rule's last look saw an idle screen with no empty box (`[[ready]]` does not match) and a
+/// box holding typed text (`[[typed]]` matches) was refused because the box is not empty, not because the agent is still starting: the
+/// person finishes or clears what is there. Any other refusal, and a look that saw anything else, stays as it is. Pure.
+fn box_refusal(refusal: StartupRefusal, last: Option<ScreenCheck>) -> StartupRefusal {
+    match (refusal, last) {
+        (StartupRefusal::NotReady, Some(c))
+            if c.state == Some(AgentState::Idle) && !c.ready && c.holds =>
+        {
+            StartupRefusal::BoxNotEmpty
+        }
+        (refusal, _) => refusal,
+    }
 }
 
 /// The startup rule of [`deliver_at_startup`] on its own, for any moment (ADR-0147: a notice of waiting mesh messages is typed by it
@@ -2842,6 +2862,7 @@ mod tests {
                 scrolled,
                 waits: None,
                 ready_after: Duration::ZERO,
+                holds: false,
             })
         };
         let late = Some(ENTER_AFTER.max(TYPE_SETTLE));
@@ -2885,6 +2906,7 @@ mod tests {
                 scrolled: false,
                 waits,
                 ready_after: Duration::from_millis(1500),
+                holds: false,
             })
         };
         let box_ = screen(Some(AgentState::Idle), true, None);
@@ -2933,6 +2955,72 @@ mod tests {
         );
     }
 
+    /// t-6447: a person's prompt refused in the startup window says the box holds text (`box_not_empty`) when the rule's last look saw
+    /// an idle screen whose box is not the empty one and holds typed text; an agent still starting, a screen that is not idle, an empty
+    /// box and the other refusals keep their own words.
+    #[test]
+    fn a_box_that_holds_text_is_said_as_such_and_a_starting_agent_as_not_ready() {
+        let look = |state, ready, holds| ScreenCheck {
+            state,
+            ready,
+            shows: false,
+            scrolled: false,
+            waits: None,
+            ready_after: Duration::ZERO,
+            holds,
+        };
+        let reason =
+            |r: StartupRefusal| match r.error(&AgentId::new("agent-2")).params.get("reason") {
+                Some(agora_protocol::ParamValue::Str(s)) => s.clone(),
+                other => panic!("{other:?}"),
+            };
+        let occupied = look(Some(AgentState::Idle), false, true);
+        assert_eq!(
+            box_refusal(StartupRefusal::NotReady, Some(occupied)),
+            StartupRefusal::BoxNotEmpty
+        );
+        assert_eq!(
+            reason(box_refusal(StartupRefusal::NotReady, Some(occupied))),
+            "box_not_empty"
+        );
+        // Still starting: a sign-in screen no rule reads, or no look at all.
+        assert_eq!(
+            box_refusal(StartupRefusal::NotReady, Some(look(None, false, false))),
+            StartupRefusal::NotReady
+        );
+        assert_eq!(
+            box_refusal(StartupRefusal::NotReady, None),
+            StartupRefusal::NotReady
+        );
+        assert_eq!(
+            reason(box_refusal(StartupRefusal::NotReady, None)),
+            "not_ready"
+        );
+        // Text in the box while it works or shows a dialog, an empty box, or a box whose text the typed rules do not see (a dialog over
+        // it): not said as a full box.
+        for other in [
+            look(Some(AgentState::Working), false, true),
+            look(Some(AgentState::Blocked), false, true),
+            look(Some(AgentState::Idle), true, true),
+            look(Some(AgentState::Idle), false, false),
+        ] {
+            assert_eq!(
+                box_refusal(StartupRefusal::NotReady, Some(other)),
+                StartupRefusal::NotReady,
+                "{other:?}"
+            );
+        }
+        // The other refusals are kept whatever the look saw.
+        for r in [
+            StartupRefusal::Typed,
+            StartupRefusal::Gone,
+            StartupRefusal::Narrow,
+            StartupRefusal::Waits(WaitScreen::Update),
+        ] {
+            assert_eq!(box_refusal(r, Some(occupied)), r);
+        }
+    }
+
     /// t-6193: after its Enter, a box that still holds exactly the text (Codex's `[Pasted Content N chars]` left unsubmitted) gets Enter
     /// again when two looks at least half a second apart, the later one a second or more after the Enter, both show it; at most twice. A
     /// box seen empty once (sent, or a slow render), a screen that is not idle, or a helper that ended gets nothing more.
@@ -2946,6 +3034,7 @@ mod tests {
                 scrolled: false,
                 waits: None,
                 ready_after: Duration::ZERO,
+                holds: false,
             })
         };
         let held = screen(Some(AgentState::Idle), true);
@@ -2997,6 +3086,7 @@ mod tests {
                 scrolled: false,
                 waits: None,
                 ready_after: Duration::ZERO,
+                holds: false,
             })
         };
         let idle = Some(AgentState::Idle);

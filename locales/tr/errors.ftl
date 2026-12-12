@@ -98,6 +98,7 @@ agent-blocked = { $reason ->
         [typed] Mesaj { $agent_id } ajanına yazıldı ama giriş kutusunda doğrulanamadı, bu yüzden gönderilmedi. Hâlâ orada: oradan tamamlayın.
         [first_run] { $agent_id } ajanı ilk açılış ekranında sizi bekliyor, bu yüzden mesaj gönderilmedi. O ekranı ajanın terminalinde yanıtlayın, sonra yeniden gönderin.
         [update] { $agent_id } ajanı güncelleme ekranında sizi bekliyor, bu yüzden mesaj gönderilmedi. Güncelleyip güncellemeyeceğinizi orada seçin, sonra yeniden gönderin.
+        [box_not_empty] { $agent_id } ajanının giriş kutusunda zaten yazı var, bu yüzden mesaj gönderilmedi. Oradakini ajanın terminalinde tamamlayın ya da silin, sonra yeniden gönderin.
        *[other] { $agent_id } ajanı girdi bekliyor, bu yüzden mesaj gönderilmedi.
     }
 agent-mode_unsupported = { $kind }, { $mode } modunu desteklemiyor.

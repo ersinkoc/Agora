@@ -206,8 +206,11 @@ impl Skip {
 
     fn from_refusal(refusal: StartupRefusal, seen: Option<ScreenCheck>) -> Self {
         match refusal {
-            // t-6193: a screen that waits for the person is not ready for a notice either; the look says what it showed.
-            StartupRefusal::NotReady | StartupRefusal::Waits(_) => Self::NotReady(seen),
+            // t-6193: a screen that waits for the person is not ready for a notice either; the look says what it showed. t-6447: a
+            // notice is never refused as `BoxNotEmpty` (only a person's prompt in the startup window is); were it, it is not ready.
+            StartupRefusal::NotReady | StartupRefusal::Waits(_) | StartupRefusal::BoxNotEmpty => {
+                Self::NotReady(seen)
+            }
             StartupRefusal::Typed => Self::Typed(seen),
             StartupRefusal::Gone => Self::Gone,
             StartupRefusal::Narrow => Self::Narrow,
@@ -2118,6 +2121,7 @@ mod tests {
                 scrolled: false,
                 waits: None,
                 ready_after: Duration::ZERO,
+                holds: false,
             })
         };
         let cases = [
@@ -2186,6 +2190,7 @@ mod tests {
                             scrolled: false,
                             waits: None,
                             ready_after: Duration::ZERO,
+                            holds: false,
                         })));
                         audit(path, 1_796_000_000_000 + i, &agent, 1, outcome);
                     }

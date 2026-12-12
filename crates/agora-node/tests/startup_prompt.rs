@@ -223,6 +223,41 @@ fn a_prompt_not_confirmed_in_the_box_gets_no_enter() {
     assert!(!s.contains("SUBMITTED:"), "Enter was sent: {s:?}");
 }
 
+/// t-6447: a box that already holds text a person typed (no Enter) refuses a prompt with `box_not_empty`, not "still starting": nothing
+/// is typed or entered, and the person's text stays as it was. During the sign-in screen it is still `not_ready`.
+#[test]
+fn a_prompt_into_a_box_someone_is_typing_in_says_so() {
+    let env = Env::new("occupied");
+    let id = env.launch("boot");
+    env.wait_screen(&id, "the sign-in screen", |s| s.contains("SIGN IN"));
+    let early = env.prompt(&id, "too early");
+    assert!(not_ready(&early), "{early:?}");
+    env.wait_screen(&id, "the ready box", ready_box);
+    env.node()
+        .supervisor
+        .lock()
+        .unwrap()
+        .terminal(&AgentId::new(&id))
+        .unwrap()
+        .input_handle()
+        .unwrap()
+        .write_input(b"half a thought")
+        .unwrap();
+    env.wait_screen(&id, "the person's text in the box", |s| {
+        s.lines().any(|l| l.trim_end() == "> half a thought")
+    });
+    let refused = env.prompt(&id, "from the cli");
+    assert!(
+        matches!(&refused, Err((code, reason)) if code == "agent.blocked" && reason.contains("box_not_empty")),
+        "{refused:?} {:?}",
+        env.screen(&id)
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    let s = env.screen(&id);
+    assert!(!s.contains("SUBMITTED:"), "Enter was sent: {s:?}");
+    assert!(!s.contains("from the cli"), "{s:?}");
+}
+
 /// A kind without `[[ready]]` and `[[typed]]` rules: typed at once, as before, even during its sign-in screen.
 #[test]
 fn a_kind_without_ready_rules_is_typed_at_once() {
