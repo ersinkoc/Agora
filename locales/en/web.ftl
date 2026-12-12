@@ -4677,6 +4677,8 @@ handon-machine-old = That agent's machine needs an Agora update before it can ta
 handon-machine-silent = { $machine } did not answer in time. Hand on again: the same request goes again, so the task moves at most once.
 board-task-stale = Assignment needs attention
 board-task-created-by = Created by { $name }
+board-task-created-by-on-machine = Created by { $name }, as { $machine } says
+board-task-created-by-flow-on-machine = Created by the flow, as { $machine } says
 # t-945: a task held by an agent on a machine where this person does not hold the project.
 board-owner-elsewhere = An agent on another machine
 board-task-release-reason = Returned · { $text }

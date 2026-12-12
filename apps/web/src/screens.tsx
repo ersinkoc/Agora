@@ -57,6 +57,7 @@ import { PageFrame } from './pages/PageFrame';
 import { DevicePage } from './pages/DevicePage';
 import { SignInCard } from './pages/SignIn';
 import { BoardRecoverContext, BoardRecoverNotice } from './components/BoardRecover';
+import { BoardColumns } from './components/BoardView';
 import type { BoardRecoverApi } from './net/boardRecover';
 import { ProjectQuotaDialog } from './components/ProjectQuota';
 import type { ProjectQuota, ProjectQuotaAccess } from './net/projectQuota';
@@ -250,6 +251,21 @@ function RouteAdviceDemo() {
   </div>;
 }
 
+// t-6462: who created a card on a machine's own board is that machine's word: one a person made and one its flow made, said as the
+// machine says it (the shared board's own creator is in the polish gallery's board).
+function CreatorOnMachineDemo() {
+  const board: BoardModel = {
+    projectId: 'github.com/acme/shop', project: 'shop', writer: { id: 'laptop', name: 'laptop' }, folders: [], leases: [],
+    tasks: [
+      { id: 'creator/t-21', taskId: 't-21', title: 'Port the parser', status: 'open', owner: '', fields: { createdBy: 'Ada' } },
+      { id: 'creator/t-22', taskId: 't-22', title: 'Review: Port the lexer', status: 'open', owner: '', fields: { createdBy: 'flow' } },
+    ],
+  };
+  return <div data-creator-on-machine-gallery className="flex h-[21rem] max-w-3xl flex-col overflow-hidden rounded-l border border-line">
+    <BoardColumns board={board} />
+  </div>;
+}
+
 // ADR-0156 slice 3 (t-3205 S9): a held task's checkpoint in its details, with the owner's "Hand on at checkpoint…", on a machine's own
 // board (offered; the confirmation hands on to nothing: a fixed answer), on the shared board of a hub that takes it (S8b, t-3571: to an
 // agent on another machine) and on the shared board of a hub that does not (not available yet).
@@ -373,6 +389,7 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       <QuotaViewDemo />
       <RouteAdviceDemo />
       <TaskCheckpointDemo />
+      <CreatorOnMachineDemo />
       {/* t-606: an ACP agent waiting to be signed in on its machine, as the owner's window shows it. */}
       <SignInRequest inline machine="laptop" agentName="Claude Agent" onSignIn={async () => ({})} onLater={() => {}}
         request={{ node: 'laptop', agentId: 'agent-7', kind: 'claude-acp', projectId: 'demo-login', expiresAtMs: 0, methods: [

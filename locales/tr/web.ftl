@@ -4529,6 +4529,8 @@ handon-machine-old = O ajanın makinesinin devredilen bir görevi alabilmesi iç
 handon-machine-silent = { $machine } zamanında yanıt vermedi. Yeniden devredin: aynı istek tekrar gider, görev en fazla bir kez taşınır.
 board-task-stale = Atama ilgi bekliyor
 board-task-created-by = Oluşturan { $name }
+board-task-created-by-on-machine = Oluşturan { $name }, { $machine } makinesinin söylediğine göre
+board-task-created-by-flow-on-machine = Oluşturan akış, { $machine } makinesinin söylediğine göre
 # t-945: needs a native read.
 board-owner-elsewhere = Başka bir makinedeki bir ajan
 board-task-release-reason = Geri bırakıldı · { $text }

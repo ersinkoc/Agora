@@ -1,0 +1,1 @@
+- A card on a machine's own board now says who created it as that machine's word ("Created by Ada, as laptop says"), and a card its flow made as "Created by the flow", never as a verified person (t-6462).

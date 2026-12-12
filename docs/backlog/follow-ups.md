@@ -49,9 +49,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   drawn after the panes, and a terminal keeps Tab for its shell, so from the keyboard its Reload and Close are out of reach while a
   terminal is in the order before it. The Copy refused notice moves the focus to itself because a copy the person just chose caused it;
   an update is not their act, so it needs another way in (a key, or a place earlier in the order).
-- **A machine's card names its creator on that machine's word alone** (t-6186 step 1, agent-224, 2026-12-11). A machine's own board's
-  row may carry `TaskFields.created_by` (a person's id, or `flow`), which the hub takes from the node unverified. When the window shows
-  a creator on a machine's card, it must say it as that machine's claim, never as a verified person.
 - **A shared flow signed with a project id in the older, unfolded form may have every check refused** (t-6181,
   [the audit](../reviews/2026-12-12-evidence-audit-flow-checks.md), unproven). The hub keeps such a statement under its folded key and
   sends `FlowCheckRun.project_id` folded (`flow_drive`), while the node's `FlowChecks::start` requires the statement's own spelling

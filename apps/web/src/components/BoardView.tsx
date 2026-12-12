@@ -146,12 +146,24 @@ const MENU_DESTINATIONS = ['backlog', 'todo', 'doing', 'review', 'done'] as cons
 /** The column a person put the task in (Backlog or To do), which a Blocked task keeps. */
 const stageOf = (task: BoardTaskModel): 'backlog' | 'todo' => task.fields?.stage === STAGE_TODO ? 'todo' : 'backlog';
 
-function Card({ task, at, projectId, writer, flowKey, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale }: {
+/** t-6462: who created a card. On a machine's own board the hub has only that machine's word for it (`TaskFields.created_by`, taken
+ *  unverified), so it is said as the machine's claim, and `flow` (a card the flow made there) as the flow, no person. The shared board's
+ *  creator is said as before. */
+export function createdByText(createdBy: string, machine?: string): string {
+  if (machine === undefined) return t('board-task-created-by', { name: visible(createdBy) });
+  // `Mesh::FLOW_RELEASER`: the word a machine's flow writes as the creator of the cards it makes.
+  if (createdBy === 'flow') return t('board-task-created-by-flow-on-machine', { machine: visible(machine) });
+  return t('board-task-created-by-on-machine', { name: visible(createdBy), machine: visible(machine) });
+}
+
+function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale }: {
   task: BoardCard;
   /** The column it shows in. */
   at: ColumnId;
   projectId: string;
   writer?: string;
+  /** t-6462: the name of the machine whose own board this is, which alone says who created a card there. */
+  writerName?: string;
   /** t-6005: the key the board's flow is found by (`flowKey`). */
   flowKey?: string;
   frozen?: boolean;
@@ -227,7 +239,7 @@ function Card({ task, at, projectId, writer, flowKey, frozen, give, review, colu
         {(task.fields?.labels ?? []).map(label => <Tag key={label}><bdi>{visible(label)}</bdi></Tag>)}
         {stale && <Tag><span className="text-risk">{t('board-task-stale')}</span></Tag>}
       </div>
-      {task.fields?.createdBy && <span className="text-caption text-muted wrap-anywhere">{t('board-task-created-by', { name: visible(task.fields.createdBy) })}</span>}
+      {task.fields?.createdBy && <span className="text-caption text-muted wrap-anywhere" data-created-by="">{createdByText(task.fields.createdBy, writer ? writerName ?? writer : undefined)}</span>}
       {/* ADR-0163 Amendment A: a person's own move is never shown as an agent's reviewed work. */}
       {task.status === 'review' && task.review?.byPerson && <span className="text-caption text-muted">{t('board-card-sent-to-review-by-person')}</span>}
       {task.status === 'done' && !task.owner && !task.ownerId && !task.ownerHidden && !!task.taskId && !task.taskId.startsWith('local:') && task.review?.state !== 'accepted'
@@ -637,7 +649,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
                   const found = queue.findIndex(item => item.id === task.id);
                   const position = found < 0 ? undefined : found;
                   const target = drag.view?.allowed === 'place' ? drag.view.target : undefined;
-                  return <Card key={task.id} task={task} at={columnOf(task, todo)} projectId={board.projectId} writer={board.writer?.id} flowKey={flowKeyOf(board)} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
+                  return <Card key={task.id} task={task} at={columnOf(task, todo)} projectId={board.projectId} writer={board.writer?.id} writerName={board.writer?.name} flowKey={flowKeyOf(board)} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
                   stale={taskIsStale(task, now)}
                   onDetails={task.taskId && !task.taskId.startsWith('local:') && api && (api.read || (board.shared && api.edit))
                     ? trigger => setDialog({ task: task.id, trigger }) : undefined}

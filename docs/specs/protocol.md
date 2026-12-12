@@ -3668,6 +3668,9 @@ edits made on it (t-6186): its row (`LocalTaskBoardRow.fields`) may carry a stag
 agent's `node/agent`; `flow` for a flow's review task) and the node's `waits`, and nothing archived (`valid_local_board_fields`, on
 the node reading its store and on the hub taking the row). A card that leaves a machine's own board for the shared one (a promotion
 or a join) leaves those four behind rather than being refused (`transferred_task_fields`); the shared board's keeper reads its own.
+The hub takes a machine's `created_by` on that machine's word, so the window says it as the machine's claim ("Created by Ada, as
+laptop says"; a `flow` creator as "Created by the flow, as laptop says", no person) and the shared board's creator as before (t-6462,
+`docs/ux/screens/board-creator-on-machine-{dark,light}.png`).
 
 ### Mark done and Send to review (ADR-0163 Amendment A)
 
