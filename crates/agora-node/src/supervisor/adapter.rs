@@ -26,13 +26,18 @@ impl Supervisor {
             // t-6430: a process whose status was not known when its output ended is asked again (no wait) before its restart: one
             // that ended by itself with status 0 is finished instead.
             if let Some(e) = self.adapters.get_mut(&id) {
-                let clean = e
+                let status = e
                     .adapter
                     .as_mut()
-                    .and_then(|a| a.exit_status(Duration::ZERO))
-                    .filter(clean_end);
-                if let Some(clean) = clean {
+                    .and_then(|a| a.exit_status(Duration::ZERO));
+                if let Some(clean) = status.filter(clean_end) {
                     finish_adapter(&id, e, clean, events);
+                    continue;
+                }
+                // t-6571: its restart budget was spent when its output ended, and this was the one more look at its status: given up.
+                if e.restarts >= policy.max_restarts {
+                    e.restart_at = None;
+                    schedule_adapter_restart(&id, e, now, &policy, status, events);
                     continue;
                 }
             }
@@ -293,7 +298,13 @@ impl Supervisor {
                             events,
                         );
                         events.push(SupervisorEvent::AdapterCrashed { agent: id.clone() });
-                        schedule_adapter_restart(id, e, now, &policy, status, events);
+                        // t-6571: with its restart budget spent and its status not known yet, it is looked at once more (no wait) a moment
+                        // later, so a process that ends with 0 a little after its output is finished, not given up on.
+                        if status.is_none() && e.restarts >= policy.max_restarts {
+                            e.restart_at = Some(now + LATE_STATUS_LOOK);
+                        } else {
+                            schedule_adapter_restart(id, e, now, &policy, status, events);
+                        }
                     }
                     AdapterEvent::Chat {
                         session_id,
@@ -1349,6 +1360,10 @@ impl Supervisor {
             .spawn(folder)
     }
 }
+
+/// t-6571: how long after an adapter's output ended, its restart budget spent and its status not known, its status is looked at once more
+/// before the node gives up on it.
+const LATE_STATUS_LOOK: Duration = Duration::from_secs(1);
 
 /// t-6430: an adapter's process status that is its session's own end: status 0, no signal (the adapter protocol: Agora does not
 /// restart it).

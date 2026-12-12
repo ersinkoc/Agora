@@ -3703,6 +3703,71 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-6571 (t-6490's follow-up): an adapter whose output ends a while before its process ends with status 0, its restart budget
+    /// spent, is finished, not given up on: the late status is read once more before giving up. Here a shell keeps the adapter's
+    /// output until the fake adapter ended (`exit`, status 0), closes it, and ends with 0 300 ms later. Load margin: the extra look comes
+    /// 1 s after the output ended (`LATE_STATUS_LOOK`), so a machine stalled for more than about 700 ms between the two could see it red.
+    #[test]
+    fn a_clean_end_whose_status_comes_late_is_finished_at_the_restart_budget() {
+        if !cfg!(unix) {
+            return;
+        }
+        let (root, repo, mut sup) = rig("late-clean-end");
+        sup.cfg.restart.max_restarts = 0;
+        let script = format!(
+            "{:?} --adapter; exec 1>&-; sleep 0.3",
+            crate::supervisor::fake_agent_bin::path()
+        );
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"late\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {}\n",
+                serde_json::to_string(&["sh".to_string(), "-c".to_string(), script]).unwrap()
+            ))
+            .unwrap(),
+        );
+        let id = sup
+            .start(&req(&repo, &root, "late", "late"), Instant::now())
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(15);
+        while sup
+            .list()
+            .iter()
+            .any(|v| v.id == id && v.state != AgentState::Idle)
+        {
+            assert!(Instant::now() < until, "never idle");
+            sup.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = sup.adapter_prompt(&id, "exit", false);
+        let until = Instant::now() + Duration::from_secs(15);
+        let mut ends = Vec::new();
+        while !ends
+            .iter()
+            .any(|e| matches!(e, SupervisorEvent::Exited { .. }))
+        {
+            assert!(Instant::now() < until, "never ended");
+            ends.extend(sup.tick(Instant::now()).into_iter().filter(|e| {
+                matches!(
+                    e,
+                    SupervisorEvent::Exited { .. } | SupervisorEvent::GaveUp { .. }
+                )
+            }));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !ends
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::GaveUp { .. })),
+            "given up on: {ends:?}"
+        );
+        assert!(
+            ends.iter().any(|e| matches!(e, SupervisorEvent::Exited { agent, status } if *agent == id && status.success())),
+            "{ends:?}"
+        );
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-6430 (agent-224's check): an adapter agent that ended by itself with status 0 leaves nothing behind: no restart pending, no
     /// launch Git file, no process handle, not running (the restart's re-read finishes through the same `finish_adapter`).
     #[test]

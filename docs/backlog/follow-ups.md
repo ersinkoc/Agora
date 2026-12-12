@@ -8,11 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **An adapter's clean end whose status comes late is reported as given up once its restart budget is spent** (t-6490, 2026-12-12; not
-  proved). When an adapter's output ends and its process status is not known within 50 ms (`poll_adapters`), the end goes the crash
-  way; with restarts left, the status is read again when the restart comes due and a 0 finishes the agent (t-6430), but an adapter
-  already at `max_restarts` is given up on at once (`GaveUp`, exit 1) and the late 0 is never read. It needs earlier crashes in the
-  same run and a process that ends 50 ms after its output. Read the status once more (no wait) before giving up.
 - **One damaged review on a machine's board below version 6 sets the whole store aside** (t-6485, 2026-12-12; not proved). The
   version-6 check (`local_board.rs`, before `sort_rows`) refuses the whole store when any row looks person-finished, and a review whose
   metadata decodes to its default (empty bytes) counts as one; t-6454 sets a damaged card aside alone. Making it a per-row reason
