@@ -2,6 +2,7 @@
 // against a real hub and node with fake agents (agora-fake-agent). No real coding agent or account is used.
 // - An agent asks to start a helper; the owner answers in the window with More like this (up to 3 without asking) and Allow.
 // - The agent's view, opened from its address and from the side list, shows "Can still start 2 … without asking in" with Revoke.
+// - On a phone (390 × 844, t-6496) the agent's screen shows the line too, inside the screen, its Revoke a finger (44 px) tall.
 // - Revoke ends it: the line goes, and the agent's next start asks again.
 // - Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist).
@@ -101,6 +102,24 @@ try {
   await row.first().dblclick();
   check(await grants.waitFor({ timeout: 20000 }).then(() => true, () => false), 'opened from the side list, its pane shows it too');
   await shoot('pane');
+
+  // t-6496: the phone's agent screen shows it too, Revoke a finger tall, nothing past the screen.
+  const desk = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${parent}`)}`);
+  const onPhone = await grants.waitFor({ timeout: 20000 }).then(() => true, () => false);
+  const fit = onPhone ? await grants.evaluate((el) => {
+    const b = el.querySelector('button')?.getBoundingClientRect();
+    return { phone: !!document.querySelector('.phone'), right: el.getBoundingClientRect().right, screen: innerWidth, h: b?.height ?? 0, w: b?.width ?? 0, wide: document.documentElement.scrollWidth > innerWidth };
+  }) : undefined;
+  check(!!fit?.phone && fit.right <= fit.screen + 0.5 && !fit.wide && fit.h >= 43.5 && fit.w >= 43.5,
+    `on a phone the agent's screen shows it, inside the screen, Revoke a finger tall (${JSON.stringify(fit)})`);
+  await shoot('phone');
+  if (desk) await page.setViewportSize(desk);
+  await page.goto(`${origin}/#/`);
+  await sleep(800);
+  await row.first().dblclick();
+  await grants.waitFor({ timeout: 20000 });
 
   // Revoke ends it, and the next start asks again.
   await grants.getByRole('button', { name: 'Revoke' }).first().click();

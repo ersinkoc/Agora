@@ -1,0 +1,1 @@
+- On a phone, an agent's screen now says when it can't receive mail or wakes on mail, with the reason in words, and lists what it may start without asking, with Revoke (t-6496).

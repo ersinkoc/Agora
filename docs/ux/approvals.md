@@ -106,8 +106,10 @@ composer) they are a **card in short** with **Review**, and the whole request is
   this" allows ("Up to 3 codex agents in this folder while claude · amber runs, without asking again") is written whole under it
   whatever is chosen, so nothing under the control appears, goes or moves while the person chooses. What is signed is unchanged.
   While such a grant lasts, the agent shows "Can still start 2 codex without asking in <folder>" with **Revoke**, wherever it is
-  opened: its full view and its pane (t-6434, RM-21; `scripts/e2e-helper-grant-revoke.mjs`). Revoke ends it, and the next start asks
-  again. Screens: `docs/ux/screens/helper-grant-{view,pane}-{dark,light}.png`.
+  opened: its full view, its pane and the phone's agent screen, below its request cards with **Revoke** a finger tall (t-6434, RM-21;
+  t-6496; `scripts/e2e-helper-grant-revoke.mjs`). The kind is named as its machine names it ("Claude Code"), its id until the name
+  comes (t-6495). Revoke ends it, and the next start asks again. Screens:
+  `docs/ux/screens/helper-grant-{view,pane,phone}-{dark,light}.png`.
 - **Guards:** a start's Deny on the card goes through the surface's dwell (T44, `useAnswerGuard`); a switch's Deny keeps its own rules
   (no dwell, one click one decision, off while busy, held or answered). Review's dialog has guards of its own from the moment it opens,
   so a second click on Review never lands on Allow: a start's answers wait out a fresh dwell (restarted when the request changes, the

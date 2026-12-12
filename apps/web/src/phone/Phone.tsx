@@ -20,6 +20,8 @@ import { Icon, type IconName } from '../components/Icon';
 import { CloseAgentMenu, CloseConfirm } from '../components/CloseAgent';
 import { useCloseAsk } from '../net/closeAgent';
 import { NoAskBadge } from '../components/NoAskBadge';
+import { noMailWhy, showsNoMail, showsWakesOnMail } from '../components/NoMailChip';
+import { HelperGrants, type HelperGrant } from '../components/HelperGrants';
 import { FinishedMark } from '../components/FinishedMark';
 import { AlwaysNote, AlwaysOnly, AsksLessChip, alwaysNoteId } from '../components/AllowAlways';
 import { RunsInsideChip } from '../components/RunsInside';
@@ -559,7 +561,7 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
 }
 
 // One agent: Back, its name and state, what it asks, then its terminal (with the key bar) or its conversation.
-export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untrusted, notice, boards, link = 'live', source, chatSource, sendPrompt, chooseOption, loadDiff, filesOf, onOpen, onBack }: PhoneCommon & {
+export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untrusted, notice, boards, link = 'live', source, chatSource, sendPrompt, chooseOption, loadDiff, filesOf, helperGrants, revokeGrant, onOpen, onBack }: PhoneCommon & {
   agent: AgentTileModel | undefined;
   agents: readonly AgentTileModel[];
   source?: TerminalSource;
@@ -569,11 +571,16 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   /** What the agent changed (the review screen) and its files (the file browser), as on the desktop; absent without a hub. */
   loadDiff?: (agent: AgentTileModel, path?: string) => Promise<DiffSource>;
   filesOf?: (agent: AgentTileModel) => WorkspaceFiles | undefined;
+  /** ADR-0057 (t-6496): the agent's helper permissions and taking one back, as the full-size view has them; absent without a hub, and
+   *  Revoke absent for a viewer. */
+  helperGrants?: (agent: AgentTileModel) => Promise<HelperGrant[]>;
+  revokeGrant?: (agent: AgentTileModel, grant: HelperGrant) => Promise<void>;
   link?: 'connecting' | 'live' | 'offline';
   onOpen: (id: string) => void;
   onBack: () => void;
 }) {
   const [now] = useState(() => Date.now());
+  const helpers = agent ? agents.filter((c) => c.parentId === agent.id && !c.closed).length : 0;
   const doing = useMemo(() => (agent ? doingOf(boards)(agent) : undefined), [agent, boards]);
   const [shown, setShown] = useState<'changes' | 'files' | undefined>();
   // ADR-0168: a terminal agent the window offers a conversation for (the caller passes its source only then) switches between the two.
@@ -648,6 +655,10 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
           </div>
         )}
         {mine.length > 0 && <div className="phone-asks"><TrustCallout machines={distrusted} />{asks.map((a) => <PhoneRequest key={a.approval.id} ask={a} guard={guard} onResolve={onResolve} onFold={folds ? (folded) => unfold(a.approval.id, !folded) : undefined} />)}</div>}
+        {/* t-6496: how mail reaches it and what it may start without asking, as the full-size view shows them. Below the request cards, so a
+            line that comes in later never moves an answer under a finger. */}
+        <PhoneMail agent={agent} />
+        {helperGrants && revokeGrant && !agent.closed && <div className="phone-helpers"><HelperGrants view={agent.id} list={() => helperGrants(agent)} revoke={(g) => revokeGrant(agent, g)} refresh={helpers} live={!stale} /></div>}
         {agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary agent={agent} now={now} source={agent.terminal === false ? chatSource : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
           : <div className="phone-pane" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
             {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />
@@ -661,6 +672,19 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {shown === 'files' && files && <FilesDialog agent={agent} files={files} load={loadDiff} held={heldFiles(boards ?? [], agent)} onClose={() => setShown(undefined)} />}
       </>}
     </PhoneShell>
+  );
+}
+
+// t-6496: "Can't receive mail" or "Wakes on mail" on a phone: the chip with its reason in words beside it, since a touch screen shows no
+// tooltip. Nothing for any other reach.
+function PhoneMail({ agent }: { agent: AgentTileModel }) {
+  const none = showsNoMail(agent);
+  if (!none && !showsWakesOnMail(agent)) return null;
+  return (
+    <p className="phone-mail" data-phone-mail={none ? 'none' : 'resume'}>
+      <span className="ide-chip flex-none">{t(none ? 'agent-no-mail' : 'agent-wakes-on-mail')}</span>
+      <span className="min-w-0 text-caption text-muted">{none ? noMailWhy(agent) : t('agent-wakes-on-mail-explain')}</span>
+    </p>
   );
 }
 

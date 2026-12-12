@@ -268,6 +268,10 @@ body {
 }
 .phone-fold__chip { display: inline-grid; place-items: center; flex: none; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-s); color: var(--state-needs-you); background: var(--surface-1); }
 .phone-fold__back { display: flex; justify-content: flex-end; }
+.phone-mail { display: flex; flex: none; align-items: baseline; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-2) 0; }
+.phone-helpers { flex: none; margin-top: var(--space-2); }
+.phone-helpers > * { border-top: 1px solid var(--border); }
+.phone-helpers button { min-height: 2.75rem; min-width: 2.75rem; } /* Revoke takes a finger on a touch screen */
 .phone-asks { display: grid; gap: var(--space-2); padding: var(--space-2); max-height: 50%; overflow-y: auto; flex: none; }
 .phone-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: var(--space-1); padding-bottom: calc(env(safe-area-inset-bottom) + var(--space-1)); }
 .phone-pane .terminal-host { border: 0; }

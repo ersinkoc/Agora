@@ -602,12 +602,14 @@ words in the head's tooltip; under the Fleet console's group a line). Folders th
   header, when its machine says nothing can bring it messages from other agents (no Agora mail tool, no hook and no rule for when it is
   ready), so a person sees why messages to it wait unread. Its tooltip says why ("It has no Agora mail tool, …"); the card's label names
   it (Home's short cards show no chips). Hidden for any other answer, for a word the window does not know, and once the agent stops. Live:
-  the hub keeps what the machine last said while the run lasts (`mesh.reach.v1`). Screens: `screens/no-mail-pane-{dark,light}.png`
+  the hub keeps what the machine last said while the run lasts (`mesh.reach.v1`). The phone's agent screen shows the chip with its reason
+  in words beside it (a touch screen has no tooltip), below any request cards (t-6496). Screens: `screens/no-mail-pane-{dark,light}.png`
   (`scripts/screenshots-no-mail.mjs`, demo `?demo-no-mail`).
 - **Wakes on mail** (t-6402): a neutral chip on a closed agent's card and pane header when its run ended by itself and its machine keeps
   it for mail (ADR-0167 Amendment B, up to a week), so a message from another agent starts it again. Its tooltip says so; Home's short
   card names it in its label. It goes when the agent starts again, when its machine no longer keeps it (the time passed, or it was
-  forgotten, closed or stopped), and when its machine restarts until that machine says it again. Screens:
+  forgotten, closed or stopped), and when its machine restarts until that machine says it again. On the phone's agent screen it shows
+  as "Can't receive mail" does there, with its reason in words (t-6496). Screens:
   `screens/wakes-on-mail-pane-{dark,light}.png` (`scripts/screenshots-no-mail.mjs`).
 - **Shell on Windows** (t-6250): the built-in Shell opens PowerShell 7 when available, then Windows PowerShell 5.1, then Command
   Prompt. With confinement on it opens Command Prompt. A custom `shell.toml` keeps its own launch program.
