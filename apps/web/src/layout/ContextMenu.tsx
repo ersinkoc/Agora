@@ -10,7 +10,7 @@ import { type MenuItem, MenuList } from './Menu';
 import { inDesktopApp } from '../net/desktopNotify';
 import { copyItem, fieldItems, linkItems, textFieldOf } from './editMenus';
 
-interface Open { id: number; label: string; items: MenuItem[]; x: number; y: number; opener: HTMLElement | null; at: number }
+interface Open { id: number; label: string; items: MenuItem[]; x: number; y: number; opener: HTMLElement | null; back: HTMLElement | null; at: number }
 
 let current: Open | undefined;
 let serial = 0;
@@ -19,10 +19,13 @@ const emit = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 
 /** Opens the menu `label` with `items` at (`x`, `y`), the viewport point it was asked at; focus goes back to `opener` when it closes by key
- *  or by a choice. An empty list opens nothing. */
+ *  or by a choice (to what had the focus inside `opener` when it opened, if anything did). An empty list opens nothing. */
 export function openContextMenu(label: string, items: MenuItem[], x: number, y: number, opener: HTMLElement | null = null): void {
   if (items.length === 0) return;
-  current = { id: ++serial, label, items, x, y, opener, at: Date.now() };
+  // t-6385: focus goes back to what had it inside the opener (a card's button, where the card itself takes no focus), else the opener.
+  const focused = typeof document !== 'undefined' ? document.activeElement : null;
+  const back = focused instanceof HTMLElement && focused !== opener && opener?.contains(focused) ? focused : opener;
+  current = { id: ++serial, label, items, x, y, opener, back, at: Date.now() };
   emit();
 }
 export function closeContextMenu(): void {
@@ -68,7 +71,7 @@ export function ContextMenuHost() {
   if (!open) return null;
   return (
     <MenuList key={open.id} label={open.label} root={open.items} anchor={anchor} align="start"
-      onClose={(refocus) => { if (current?.id === open.id) closeContextMenu(); if (refocus) open.opener?.focus({ preventScroll: true }); }} />
+      onClose={(refocus) => { if (current?.id === open.id) closeContextMenu(); if (refocus) open.back?.focus({ preventScroll: true }); }} />
   );
 }
 

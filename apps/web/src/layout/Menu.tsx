@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { DismissableLayer, DismissableLayerBranch } from '@radix-ui/react-dismissable-layer';
+import { FocusScope } from '@radix-ui/react-focus-scope';
 import { t } from '../i18n';
 import { visible } from '../net/view';
 import { placeMenu } from './placement';
@@ -88,6 +90,20 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     document.addEventListener('pointerdown', away);
     return () => document.removeEventListener('pointerdown', away);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const depth = useRef(0);
+  depth.current = trail.length;
+  // t-6385: Escape closes the menu and nothing under it. Taken on the window before any document listener (a dialog's own Escape is one),
+  // and from the first paint: a dialog sees the menu's layer only a render after it mounts. Its default prevented, the dialog stays.
+  useLayoutEffect(() => {
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (depth.current) setTrail((cur) => cur.slice(0, -1)); else close(); // in a submenu, back one level
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { place(); }, [trail, hint, place, page.length]);
   // Resizing, scrolling (outside the list) and the keyboard coming or going move the list with its anchor.
   useEffect(() => {
@@ -135,7 +151,6 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     else if (e.key === 'ArrowUp') { e.preventDefault(); all[(at - 1 + all.length) % all.length]?.focus(); }
     else if (e.key === 'Home') { e.preventDefault(); all[0]?.focus(); }
     else if (e.key === 'End') { e.preventDefault(); all[all.length - 1]?.focus(); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (trail.length) setTrail((cur) => cur.slice(0, -1)); else close(); }
     else if (e.key === back && trail.length) { e.preventDefault(); setTrail((cur) => cur.slice(0, -1)); }
     else if (e.key === (rtl ? 'ArrowLeft' : 'ArrowRight')) { const item = page[Number((document.activeElement as HTMLElement)?.dataset.index)]; if (item?.items) { e.preventDefault(); choose(item); } }
     else if (e.key === 'Tab') close(false);
@@ -146,7 +161,17 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
   };
 
   const title = visible((trail.length ? trail[trail.length - 1]?.label : label) ?? '');
-  return createPortal(<>
+  // t-6385: inside a modal dialog (Radix) the rest of the page takes no pointer and no focus, and a press outside the dialog closes it.
+  // The menu is drawn outside the dialog (in a portal, often from the window's one host), so it is a layer of its own above the dialog:
+  // its own layer takes the pointer, its branch makes a press or focus in it count as
+  // inside the dialog, and its focus scope pauses the dialog's focus trap while it is open. Outside a dialog none of this changes
+  // anything: the menu's own press-away and keys (below) still close it.
+  const keep = (e: Event) => e.preventDefault();
+  // The first row takes the focus once the scope is in place (a render after the list mounts, when a dialog's trap has paused).
+  const focusFirst = (e: Event) => { e.preventDefault(); list.current?.querySelector<HTMLElement>('[role^=menuitem]:not([disabled])')?.focus({ preventScroll: true }); };
+  return createPortal(<FocusScope asChild onMountAutoFocus={focusFirst} onUnmountAutoFocus={keep}>
+    <DismissableLayerBranch style={{ display: 'contents' }}>
+    <DismissableLayer style={{ display: 'contents' }} onPointerDownOutside={keep} onFocusOutside={keep}>
     {/* A sheet's dimmed screen: a press on it is outside the list, so it closes the menu as any press outside does. */}
     {sheet && <div data-menu-scrim aria-hidden className="menu-scrim" />}
     <div ref={list} role="menu" aria-label={title} onKeyDown={onKey} data-menu-sheet={sheet || undefined}
@@ -199,7 +224,9 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
         </div>
       ))}
     </div>
-  </>,
+    </DismissableLayer>
+    </DismissableLayerBranch>
+  </FocusScope>,
     document.body,
   );
 }

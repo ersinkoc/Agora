@@ -148,6 +148,10 @@ interface MenuItem {
 ```
 
 - A row is 28 px: icon column, label, then at the right a count or `hint`, the shortcut, or the submenu chevron.
+- Inside a dialog (a project's board, for one) a menu works as it does elsewhere (t-6385): it takes the pointer and the focus, a choice in
+  it leaves the dialog open, a press outside it closes only the menu, and Escape closes only the menu (in a submenu, back one level).
+  Focus goes back to what had it, inside what opened the menu (a card's button). It is a layer of its own above the dialog
+  (`DismissableLayer`, `DismissableLayerBranch` and `FocusScope`, the dialog's own Radix parts).
 - Hover `surface-2`; keyboard focus `tint-accent` with the icon in the accent colour; pressed a stronger accent tint; checked rows show
   a check in the icon column.
 - Keys: as today, plus typing a letter moves to the next row starting with it. A disabled row is skipped by the arrows; its reason is

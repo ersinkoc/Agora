@@ -55,12 +55,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   board's store (`Row::into_entry`, `validated_tasks`) quarantines the whole store and runs with no board of its own: every card, team
   and flow is gone until a release that reads it. Seen with a flow's review task (`created_by` `flow`), fixed in t-6186 step 1. A
   store read should drop or set aside only the bad row and say so.
-- **A board card's menu cannot be used inside the project dialog** (t-6186 step 3, gmktec-ubuntu/agent-42, 2026-12-12, seen in
-  `scripts/e2e-machine-board-edit.mjs`). The dialog (Radix, modal) sets `pointer-events: none` on the page and keeps the focus, and the
-  card's menu (`layout/Menu.tsx`, portaled from the app root's `ContextMenuHost`) is outside it. A click falls through to the lane and
-  Shift+F10's menu never gets the focus, so Move to, Move up or down, Open its agent and Copy task id do nothing there. Only a drag
-  moves a card. A plain `pointer-events: auto` is not enough: the press would count as outside and close the dialog. The menu must
-  open inside the dialog's layer. The e2e drags until then.
 - **A machine's card names its creator on that machine's word alone** (t-6186 step 1, agent-224, 2026-12-11). A machine's own board's
   row may carry `TaskFields.created_by` (a person's id, or `flow`), which the hub takes from the node unverified. When the window shows
   a creator on a machine's card, it must say it as that machine's claim, never as a verified person.

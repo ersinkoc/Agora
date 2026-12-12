@@ -3,7 +3,8 @@
 // - The project lives on machine `desk`, on its own board (`board.local_review`). An agent there adds two cards; the second depends on
 //   the first.
 // - The window shows desk's board with To do (desk offers `board.stage.v1`, and the hub publishes it). The owner moves the first card to
-//   To do by drag, adds a third card inside To do, and drags it above the first (its place). The second card shows as Blocked,
+//   To do from its menu with the mouse, adds a third card inside To do,
+//   and moves it above the first from its menu by keys (its place). Escape closes only the menu (t-6385: the menu works in the dialog). The second card shows as Blocked,
 //   as desk reads it (it waits on the first).
 // - The agent claims the first card and reports it: it waits for the owner's review. The second still waits (Review is not done), and
 //   task_claim refuses it as the window says.
@@ -130,29 +131,24 @@ try {
   const card = (taskId) => page.locator(`[data-task-id="${JSON.stringify([pid, 'desk', taskId]).replace(/"/g, '\\"')}"]`);
   const columnOf = async (taskId) => card(taskId).evaluate((el) => el.closest('[data-column]')?.getAttribute('data-column') ?? '').catch(() => '');
   const todoOrder = async () => page.locator('[data-column="todo"] [data-task-id]').evaluateAll((l) => l.map((x) => JSON.parse(x.dataset.taskId)[2]));
-  // Cards move by drag, as a person's mouse does (as e2e-board-drag.mjs). The card's menu cannot be used inside the board's dialog yet:
-  // the dialog makes the rest of the page ignore the pointer and keeps the focus, the menu included (docs/backlog/follow-ups.md).
-  const point = async (loc, offset = 0.5) => {
-    const box = await loc.boundingBox();
-    return { x: box.x + box.width - 12, y: box.y + box.height * offset };
-  };
-  const drag = async (taskId, to, before) => {
-    const lane = page.locator(`[data-column="${to}"]`);
-    await lane.scrollIntoViewIfNeeded();
-    await card(taskId).scrollIntoViewIfNeeded();
-    const start = await point(card(taskId));
-    const end = await point(before ? card(before) : lane, before ? 0.25 : 0.5);
-    await page.mouse.move(start.x, start.y);
-    await page.mouse.down();
-    await page.mouse.move(end.x, end.y, { steps: 10 });
-    await page.mouse.up();
-  };
+  // Cards move from their menu (t-6385: it works inside the board's dialog, with the mouse and from the keyboard).
+  const rows = () => page.locator('[role=menu] [role^=menuitem]');
   const menuLabels = async (taskId) => {
     await card(taskId).locator('[data-task-select]').press('Shift+F10');
     await page.locator('[role=menu]').first().waitFor();
-    const labels = await page.locator('[role=menu] [role^=menuitem]').allTextContents();
+    const labels = await rows().allTextContents();
     await page.keyboard.press('Escape');
     return labels;
+  };
+  // From the keyboard: Shift+F10 on the card, then Down to the row and Enter.
+  const pickByKeys = async (taskId, label) => {
+    await card(taskId).locator('[data-task-select]').press('Shift+F10');
+    await page.locator('[role=menu]').first().waitFor();
+    const labels = (await rows().allTextContents()).map((l) => l.trim());
+    const at = labels.findIndex((l) => l.startsWith(label));
+    if (at < 0) throw new Error(`no ${label} in ${labels.join(' | ')}`);
+    for (let i = 0; i < at; i++) await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
   };
 
   await openBoard();
@@ -160,14 +156,17 @@ try {
   await card(first).waitFor({ timeout: 30000 });
   check(await columnOf(second) === 'blocked', `the second card shows as Blocked: it waits on the first (${await columnOf(second)})`);
   const labels = await menuLabels(first);
-  // Escape closes the menu and, here, the board's dialog with it: open it again if it went.
-  await page.locator('[role=menu]').waitFor({ state: 'detached' }).catch(() => {});
-  if (!(await card(first).isVisible())) await openBoard();
+  await page.locator('[role=menu]').waitFor({ state: 'detached' });
+  const focused = await page.evaluate(() => document.activeElement?.getAttribute('data-task-select') ?? '');
+  check(await card(first).isVisible() && focused.includes(first), 'Escape closes only the card\'s menu: the board\'s dialog stays, and the card has the focus again');
   check(!labels.some((l) => /Mark done|Send to review|Archive/.test(l)), `the card menu has no Mark done, Send to review or Archive there (${labels.join(' | ')})`);
 
-  // ---- To do, from the card's menu.
-  await drag(first, 'todo');
-  check(await until(async () => (await columnOf(first)) === 'todo'), 'the owner drags the first card to To do');
+  // ---- To do, from the card's menu with the mouse.
+  await card(first).click({ button: 'right' });
+  await rows().filter({ hasText: 'Move to' }).first().click();
+  await shoot('menu');
+  await rows().filter({ hasText: 'To do' }).first().click();
+  check(await until(async () => (await columnOf(first)) === 'todo'), 'the owner moves the first card to To do from its menu, with the mouse');
 
   // ---- A third card, added inside To do.
   await page.locator('[data-column="todo"] [data-board-add-todo]').first().click();
@@ -179,9 +178,9 @@ try {
 
   // ---- Its place: above the first.
   const before = await todoOrder();
-  await drag(third, 'todo', first);
+  await pickByKeys(third, 'Move up');
   const moved = await until(async () => { const o = await todoOrder(); return o[0] === third && o.includes(first) ? o : false; });
-  check(!!moved, `the owner drags it above the first (${before.join(' ')} → ${(await todoOrder()).join(' ')})`);
+  check(!!moved, `the owner moves it above the first from its menu, by keys (${before.join(' ')} → ${(await todoOrder()).join(' ')})`);
   await shoot('todo');
 
   // ---- The agent takes the first card and reports it: it waits for review.
