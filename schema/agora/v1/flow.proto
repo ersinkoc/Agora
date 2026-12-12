@@ -118,6 +118,26 @@ message FlowInForce {
   // The board's writer: a machine's own board, or empty for the hub's shared board (as `ProjectTeam.local_board_node_id`).
   string local_board_node_id = 1;
   FlowChanged change = 2;
+  // ADR-0176: how much of its budget the flow has used, from that board's writer's latest `FlowUseChanged` for `change.flow_sha256`
+  // since the `FlowChanged` that enabled it (an enable, the same version again included, starts it at zero). Absent when the writer
+  // has said nothing yet, or does not say (an older node or hub): a window then shows no count it was not told.
+  FlowUse use = 3;
+}
+
+// ADR-0176: how much of its budget a flow in force has used, as its writer counts it (the numbers it pauses at). Bounded by the budget
+// the owner signed (`FlowBudget`); carries no content.
+message FlowUse {
+  uint32 tasks_taken = 1;      // tasks the flow took since it was enabled
+  uint32 checks_this_hour = 2; // checks the writer sent in the last hour, as it counted them at the event's time
+}
+
+// ADR-0176, capability `flow.use.v1` (`Event.flow_use_changed`): the flow's use changed, written by the board's writer (the hub for a
+// shared project, the machine for its own board) when either count changes, a check leaving the hour included; at most once a flow
+// every 5 s, the last count always sent. Scoped as `FlowChanged`, which it carries none of.
+message FlowUseChanged {
+  string project_id = 1;
+  bytes flow_sha256 = 2; // Exactly 32 bytes: the flow in force whose use this is.
+  FlowUse use = 3;
 }
 
 // ADR-0169 decision 4 (`CommandRequest.flow_check_run`): the writer asks the task holder's machine to run one of the flow's checks. The

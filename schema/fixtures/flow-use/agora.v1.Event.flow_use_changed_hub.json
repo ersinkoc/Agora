@@ -1,0 +1,13 @@
+{
+  "producerId": "hub",
+  "seq": "418",
+  "atMs": "1796960005000",
+  "flowUseChanged": {
+    "projectId": "github.com/acme/shop",
+    "flowSha256": "RmUyFH12DJHkA21nkuG08oD3wcFMTs1f0L0IEQbVBhM=",
+    "use": {
+      "tasksTaken": 2,
+      "checksThisHour": 6
+    }
+  }
+}

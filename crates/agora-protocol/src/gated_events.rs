@@ -40,6 +40,8 @@ pub const GATED: &[(u32, &str)] = &[
     (133, handshake::WORKSPACE_HELD_NOTICE_V1),
     // ADR-0175 decision 6 (t-6332): `AgentReachChanged`.
     (137, handshake::MESH_REACH_V1),
+    // ADR-0176: `FlowUseChanged`.
+    (138, handshake::FLOW_USE_V1),
 ];
 
 /// `Event.body`'s `AgentStarted` arm, whose items not given go only on a link that agreed on [`handshake::SHARE_ITEMS_NOT_GIVEN`].
@@ -210,6 +212,17 @@ mod tests {
                     reason: "no_mesh_tool".into(),
                 }),
                 handshake::MESH_REACH_V1,
+            ),
+            (
+                Body::FlowUseChanged(v1::FlowUseChanged {
+                    project_id: "p".into(),
+                    flow_sha256: vec![7; 32],
+                    r#use: Some(v1::FlowUse {
+                        tasks_taken: 2,
+                        checks_this_hour: 6,
+                    }),
+                }),
+                handshake::FLOW_USE_V1,
             ),
         ];
         assert_eq!(arms.len(), GATED.len());

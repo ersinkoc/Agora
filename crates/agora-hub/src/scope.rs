@@ -925,6 +925,8 @@ impl Scope {
                 self.shared_boards && self.has_shared_project(&e.project_id)
             }
             Body::FlowChanged(e) => self.projects.contains(&pq(node, &e.project_id)),
+            // ADR-0176: no window gets a flow's use yet (schema only; the hub step sends it where its flow goes).
+            Body::FlowUseChanged(_) => false,
             // ADR-0174 decision 3: a machine refusing the hub's team is the owner's to fix; a member's or scoped window never gets it.
             Body::TeamStatementRefused(_) => false,
             // ADR-0157 Amendment B: forgetting a machine's folder is the owner's; its path is not a member's to learn (a scoped window

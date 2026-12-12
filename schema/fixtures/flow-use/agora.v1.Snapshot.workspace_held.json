@@ -1,0 +1,21 @@
+{
+  "pos": "5120",
+  "workspaceHeld": [
+    {
+      "workspaceId": "laptop/directory:/home/a/src/shop",
+      "heldPaths": 12,
+      "firstPaths": [
+        "README.md",
+        "docs/plan.md",
+        "src/a.rs"
+      ],
+      "oldestHeldMs": "1796950400000",
+      "aheadCommits": 3,
+      "aheadSinceMs": "1796952000000",
+      "thresholdMs": "7200000",
+      "agentIds": [
+        "agent-4"
+      ]
+    }
+  ]
+}

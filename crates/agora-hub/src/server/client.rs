@@ -393,6 +393,8 @@ fn fitted_window_snapshot(
                 v1::FlowInForce {
                     local_board_node_id: writer.clone(),
                     change: Some(change),
+                    // ADR-0176: filled in the hub step.
+                    r#use: None,
                 }
             })
             .collect(),
@@ -689,6 +691,8 @@ fn fitted_window_snapshot(
         leases: Vec::new(),
         task_handoff_deliveries: Vec::new(),
         review_enabled_project_ids: Vec::new(),
+        // ADR-0176: filled in the hub step.
+        workspace_held: Vec::new(),
     };
     if owner {
         mark_hub_local(&mut snapshot, hub_local);
@@ -2807,6 +2811,7 @@ mod local_board_snapshot_tests {
             vec![v1::FlowInForce {
                 local_board_node_id: "a".into(),
                 change: Some(enabled.clone()),
+                r#use: None,
             }]
         );
         let member = snapshot_for_client(&view, 9, false);

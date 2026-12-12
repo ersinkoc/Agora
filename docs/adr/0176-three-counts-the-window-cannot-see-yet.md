@@ -138,3 +138,9 @@ Checked free on `main` at b99415865 and among the schema proposals in flight (AD
 2. The hub keeps and scopes `FlowUseChanged` and fills `FlowInForce.use` and `Snapshot.workspace_held`.
 3. The node's broker and the hub's runner send `FlowUseChanged` under `flow.use.v1`.
 4. The window reads both, with en and tr words, screenshots in both themes, and the three follow-ups lines removed.
+
+## Built
+
+- Step 1, the schema (t-6467): `FlowUse`, `FlowUseChanged` (`Event.flow_use_changed = 138`, gated on `flow.use.v1`, named and held back
+  on both sides until the hub and node steps), `FlowInForce.use = 3` and `Snapshot.workspace_held = 20`, with the golden fixtures in
+  `schema/fixtures/flow-use/` (`crates/agora-protocol/tests/flow_use.rs`).

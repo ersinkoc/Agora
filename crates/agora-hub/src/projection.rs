@@ -998,6 +998,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::RepoCloneFinished(_)
         // ADR-0169: a flow of the producer's own board; it names no other node.
         | Body::FlowChanged(_)
+        // ADR-0176: the use of a flow of the producer's own board; it names no other node.
+        | Body::FlowUseChanged(_)
         // ADR-0173: a folder on the producer's own machine; it names no other node.
         | Body::WorkspaceHeldChanged(_)
         // ADR-0175 decision 6: how mail reaches an agent of the producer's own machine; it names no other node.
@@ -2760,6 +2762,8 @@ impl View {
             // ADR-0088: the preview events change no view yet (schema only).
             | Body::PreviewSuggested(_)
             | Body::PreviewChanged(_)
+            // ADR-0176: a flow's use changes no view yet (schema only; the hub step keeps it in `FlowInForce.use`).
+            | Body::FlowUseChanged(_)
             | Body::AgentStartRefused(_) => {}
         }
     }

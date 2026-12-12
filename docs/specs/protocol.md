@@ -4227,6 +4227,15 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   left the flow `ENABLED`, or `BUDGET_SPENT` with the statement it was enabled with). A `STOPPED`, `EXPIRED` or `REPLACED` change of
   that version removes it; one of another version leaves it. Scoped and cut as the live `FlowChanged`. The hub keeps it in memory,
   rebuilt from the log.
+- **A flow's use** (ADR-0176, schema step; the hub, node and window steps follow): `FlowUse { tasks_taken = 1, checks_this_hour = 2 }`,
+  the numbers the writer pauses the flow at, bounded by the budget the owner signed. **`FlowUseChanged`** (`Event` 138, capability
+  `flow.use.v1`, gated: `gated_events::GATED`): `project_id`, `flow_sha256` (exactly 32 bytes, the flow in force) and `use`, written by
+  the board's writer (the hub for a shared project, producer `hub`; the node for its own board) whenever either count changes, a check
+  leaving the hour included, at most once a flow every 5 s with the last count always sent, and only on a link that agreed. Scoped as
+  `FlowChanged`, of which it carries nothing. **`FlowInForce.use`** (3): the writer's latest `FlowUseChanged` for that board and
+  `change.flow_sha256` since the `FlowChanged` that enabled it (any enable, the same version again included, starts it at zero); absent
+  when the writer has said nothing. A window that is not told shows no count: "up to 20 checks an hour", and the tasks counted from the
+  cards. Named in this step, offered by nobody until the hub and node steps. Golden fixtures: `schema/fixtures/flow-use/`.
 - **`TaskSnapshot.flow_run`** (18, `TaskFlowRun`): a card's place in a flow: the flow's `name` and `flow_sha256`, the current `step_id`,
   `loop_count` (how many times the task went back along a loop edge in this run), `last_note` (the last edge's note, at most 1 KiB,
   untrusted) and `state` (`RUNNING`, `WAITING`, `PAUSED`, `ENDED`). Absent when the task is in no flow.
@@ -4317,6 +4326,11 @@ which is small against a threshold of 30 minutes or more.
   ms since the epoch (the event's own `at_ms` minus one is its age); `ahead_commits`; `threshold_ms`; and `agent_ids`, the agents running
   in the folder now (never owners: nobody is said to have left the work). All zero (`held_paths`, `ahead_commits`) says the folder holds
   nothing any more. It is seen as the workspace's other events are, by the owner and the project's members.
+- **`Snapshot.workspace_held`** (20, ADR-0176; the hub step follows): the hub's latest `WorkspaceHeldChanged` of each folder that still
+  holds (an all-zero event, or a new process of its node, drops it), `workspace_id` in the snapshot's own form (`<node>/<local id>`, as
+  `Snapshot.workspaces`), its times on the folder's node's clock as the live event's, scoped as the live event: only the folders the
+  window sees. Empty from an older hub, whose windows show held work from the folder's next event. Golden fixture:
+  `schema/fixtures/flow-use/agora.v1.Snapshot.workspace_held.json`.
 - **The notice** (the node and hub steps): an ordinary hub `MeshPost` (origin `hub`, from `workspace`), or the node's own broker's post for
   a one-machine project, to the project's running leader, else to every agent running in that folder: one when a folder starts holding,
   then at most one every threshold while it holds, and one sooner only when the held path count grows by 10 or more or the ahead count

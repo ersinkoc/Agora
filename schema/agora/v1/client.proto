@@ -301,6 +301,10 @@ message Snapshot {
   repeated ProjectTeam team = 18; // ADR-0155 slice 1, scoped like project boards.
   // ADR-0169 (t-6005): each board's flow in force, scoped like its board's team; the statement and actor are the owner's full window's.
   repeated FlowInForce flows = 19;
+  // ADR-0176: the latest `WorkspaceHeldChanged` of each folder that still holds work, as the hub keeps it (`workspace_id` in this
+  // snapshot's form, as `workspaces`; times on the folder's node's clock, as the live event's), scoped as the live event: only the
+  // folders this window sees. Empty from an older hub.
+  repeated WorkspaceHeldChanged workspace_held = 20;
 }
 
 // A pending sign-in as the hub keeps it: the node's announcement, and the terminal a running TERMINAL method uses (empty: none).

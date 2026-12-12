@@ -90,6 +90,9 @@ pub const MESH_UNREAD_KEYS_V1: &str = "mesh.unread_keys.v1";
 /// this; the hub keeps the last in `AgentSnapshot.mesh_reach` and `mesh_reach_reason`. Named in the schema step; offered by nobody until
 /// the node and hub steps.
 pub const MESH_REACH_V1: &str = "mesh.reach.v1";
+/// ADR-0176: a board's writer sends `FlowUseChanged` (how much of its budget a flow in force has used) only on a link that negotiated
+/// this; the hub keeps the latest in `FlowInForce.use`. Named in the schema step; offered by nobody until the hub and node steps.
+pub const FLOW_USE_V1: &str = "flow.use.v1";
 /// ADR-0175 decision 6 (t-6332): a node sends and takes `MeshPost.node_notice` (its notice about its own agent to a sender on another
 /// machine), and the hub carries it only between two nodes that agreed on this. Named in the schema step; offered by nobody until the
 /// node and hub steps.
@@ -294,6 +297,7 @@ pub const NAMED: &[&str] = &[
     MESH_UNREAD_V1,
     MESH_UNREAD_KEYS_V1,
     MESH_REACH_V1,
+    FLOW_USE_V1,
     MESH_NOTICE_V1,
     AGENT_ACTIVITY_V1,
     TEAM_CHAT_POST_V1,

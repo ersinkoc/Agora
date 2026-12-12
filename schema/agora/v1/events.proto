@@ -143,6 +143,9 @@ message Event {
     KnownFolderForgotten known_folder_forgotten = 136;
     // ADR-0175 decision 6 (t-6332), capability `mesh.reach.v1`: how mail reaches an agent of the producer now, as its node decides it.
     AgentReachChanged agent_reach_changed = 137;
+    // ADR-0176, capability `flow.use.v1` (flow.proto): how much of its budget a flow in force has used, from the board's writer (the hub
+    // for a shared project, producer `hub`; the node for its own board). Scoped as `flow_changed`.
+    FlowUseChanged flow_use_changed = 138;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
