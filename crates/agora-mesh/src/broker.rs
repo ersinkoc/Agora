@@ -3573,6 +3573,17 @@ impl Mesh {
         })
     }
 
+    /// t-6454: tells `to`, the agent that held task `task_id`, that its machine's board could not read the card when the node started
+    /// again and set it aside, so it holds it no longer, with one fixed notice, as [`Self::task_taken_back_notice`]. Whether it was put
+    /// in the inbox.
+    pub fn task_set_aside_notice(&mut self, to: &AgentId, task_id: &str, now_ms: u64) -> bool {
+        self.claim_ended_notice(to, task_id, now_ms, |task_id| {
+            format!(
+                "Task {task_id} could not be read from this machine's board when the node started again, so it was set aside: you no longer hold it. Stop working on it."
+            )
+        })
+    }
+
     /// One fixed notice of kind `task` to `to` that its claim on `task_id` ended, its body `body` of the board's own task id.
     fn claim_ended_notice(
         &mut self,

@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 mod checkpoints;
 pub(super) mod flows;
 mod promotion;
+pub(crate) mod rows_aside;
 mod task_transfers;
 pub(super) mod teams;
 pub(super) use checkpoints::CheckpointWrite;
@@ -98,6 +99,21 @@ pub(super) struct LocalBoards {
     /// version each), at most [`teams::MAX_TEAM_EVENTS`]; past that they are dropped and `team_restate` says each team in full instead.
     team_events: Vec<Body>,
     team_restate: bool,
+    /// t-6454: the cards this open set aside ([`rows_aside`]), until the server takes them ([`Self::take_set_aside`]).
+    set_aside: Vec<Aside>,
+}
+
+/// t-6454: a card the store held that this node could not read, set aside with the reason why ([`rows_aside`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Aside {
+    pub(super) id: String,
+    pub(super) project: String,
+    /// The agent that held it claimed, if one did: its claim ended with the card.
+    pub(super) holder: Option<String>,
+    /// One word: `project` (not one of the board's), `limits` (over this node's limits), `claim` (a claim revision past the store's),
+    /// `anchor`, `number` (not a card number below the store's next), `duplicate` (another row has its id), `entry` (its state, owner or
+    /// review do not go together), `link` (its parent or a card it depends on is not on the board, or was set aside).
+    pub(super) reason: &'static str,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -514,7 +530,13 @@ impl LocalBoards {
             team_writer: TEAM_WRITER,
             team_events: Vec::new(),
             team_restate: false,
+            set_aside: Vec::new(),
         }
+    }
+
+    /// t-6454: the cards this board's open set aside, said once.
+    pub(super) fn take_set_aside(&mut self) -> Vec<Aside> {
+        std::mem::take(&mut self.set_aside)
     }
 
     /// ADR-0155: the first project adopted for its team on a node that has no board starts one, empty and unwritten until the
@@ -598,10 +620,11 @@ impl LocalBoards {
                     // replay, and a retry without it is refused at the claim revision that moved on.
                     task_transfers::keep_valid(row);
                 }
-                let mut tasks = Self::validated_tasks(
+                // t-6454: a row this node cannot read is set aside, not the whole board.
+                let (kept, mut tasks, aside) = Self::sort_rows(
                     stored.next,
                     &stored.projects,
-                    stored.tasks.clone(),
+                    std::mem::take(&mut stored.tasks),
                     node,
                     stored.revision,
                     mesh.limits(),
@@ -613,11 +636,7 @@ impl LocalBoards {
                         task.holders = agora_mesh::broker::Holders::new([], true);
                     }
                 }
-                boards.committed_rows = stored
-                    .tasks
-                    .into_iter()
-                    .map(|row| (row.id.clone(), row))
-                    .collect();
+                boards.committed_rows = kept.into_iter().map(|row| (row.id.clone(), row)).collect();
                 boards.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
                 boards.revision = stored.revision;
                 boards.projects.extend(stored.projects);
@@ -633,6 +652,30 @@ impl LocalBoards {
                 mesh.import_tasks(stored.next, &tasks);
                 for (project, team) in &boards.teams {
                     mesh.install_team(project, team.clone());
+                }
+                if !aside.is_empty() {
+                    // Kept before the commit below writes the store without them; a crash in between sets the same rows aside again.
+                    let rows = aside
+                        .iter()
+                        .map(|(row, reason)| {
+                            serde_json::to_value(row)
+                                .map(|row| (row, *reason))
+                                .map_err(|_| invalid())
+                        })
+                        .collect::<io::Result<Vec<_>>>()?;
+                    rows_aside::keep(dir, stored.revision, super::now_ms(), &rows, MAX_BYTES)
+                        .map_err(|_| invalid())?;
+                    for (row, reason) in aside {
+                        boards
+                            .removed_rows
+                            .insert(row.id.clone(), row.project.clone());
+                        boards.set_aside.push(Aside {
+                            holder: (row.state == State::Claimed).then_some(row.owner).flatten(),
+                            id: row.id,
+                            project: row.project,
+                            reason,
+                        });
+                    }
                 }
             }
             Err(e)
@@ -659,56 +702,107 @@ impl LocalBoards {
         Ok(Some(boards))
     }
 
-    fn validated_tasks(
+    /// The store's rows, sorted (t-6454): those that open (as rows and as tasks) and those set aside with a reason word ([`Aside`]),
+    /// each list in the store's order. Only what makes the whole store unreadable is an error: its next number or its count of rows.
+    /// A row that fails its own checks is set aside, and so is every row whose parent or dependency is not among those that open, until
+    /// none is left; no link is rewritten. Rows sharing an id are all set aside, as neither is known to be the right one.
+    #[allow(clippy::type_complexity)]
+    fn sort_rows(
         next: u64,
         projects: &BTreeSet<String>,
         rows: Vec<Row>,
         writer: &str,
         revision: u64,
         limits: Limits,
-    ) -> io::Result<Vec<TaskEntry>> {
+    ) -> io::Result<(Vec<Row>, Vec<TaskEntry>, Vec<(Row, &'static str)>)> {
         if next == 0 || next >= super::MAX_FIRST_ID || rows.len() > MAX_TASKS {
             return Err(invalid());
         }
-        let mut ids = BTreeMap::new();
+        let mut seen = BTreeMap::<&str, usize>::new();
         for row in &rows {
-            if !projects.contains(&row.project)
-                || row.title.len() > limits.max_title_bytes
-                || row.detail.len() > limits.max_body_bytes
-                || row
-                    .summary
-                    .as_ref()
-                    .is_some_and(|summary| summary.len() > limits.max_body_bytes)
-                || row.review.as_ref().is_some_and(|review| {
-                    limits
-                        .check_content(row.summary.as_deref().unwrap_or_default(), &review.refs)
-                        .is_err()
-                })
-                || row.dependencies.len() > limits.max_depends_on
-                || row
+            *seen.entry(row.id.as_str()).or_default() += 1;
+        }
+        let reasons: Vec<Option<&'static str>> = rows
+            .iter()
+            .map(|row| {
+                if !projects.contains(&row.project) {
+                    Some("project")
+                } else if row.title.len() > limits.max_title_bytes
+                    || row.detail.len() > limits.max_body_bytes
+                    || row
+                        .summary
+                        .as_ref()
+                        .is_some_and(|summary| summary.len() > limits.max_body_bytes)
+                    || row.review.as_ref().is_some_and(|review| {
+                        limits
+                            .check_content(row.summary.as_deref().unwrap_or_default(), &review.refs)
+                            .is_err()
+                    })
+                    || row.dependencies.len() > limits.max_depends_on
+                {
+                    Some("limits")
+                } else if row
                     .assignment_revision
                     .is_some_and(|assigned| assigned == 0 || assigned > revision)
-                || row
+                {
+                    Some("claim")
+                } else if row
                     .anchor
                     .as_ref()
                     .is_some_and(|anchor| !valid_anchor(writer, anchor))
-                || task_number(&row.id).is_none_or(|id| id >= next)
-                || ids.insert(row.id.as_str(), row.project.as_str()).is_some()
-            {
-                return Err(invalid());
+                {
+                    Some("anchor")
+                } else if task_number(&row.id).is_none_or(|id| id >= next) {
+                    Some("number")
+                } else if seen.get(row.id.as_str()).is_some_and(|n| *n > 1) {
+                    Some("duplicate")
+                } else if row.clone().into_entry().is_err() {
+                    Some("entry")
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let mut reasons = reasons;
+        // A link must name a card that opens, of the same project and made before it; setting one aside may take others with it.
+        loop {
+            let open: BTreeMap<&str, &str> = rows
+                .iter()
+                .zip(&reasons)
+                .filter(|(_, reason)| reason.is_none())
+                .map(|(row, _)| (row.id.as_str(), row.project.as_str()))
+                .collect();
+            let mut changed = false;
+            for (row, reason) in rows.iter().zip(reasons.iter_mut()) {
+                if reason.is_some() {
+                    continue;
+                }
+                let own = task_number(&row.id).ok_or_else(invalid)?;
+                if row.parents.iter().chain(&row.dependencies).any(|linked| {
+                    open.get(linked.as_str()) != Some(&row.project.as_str())
+                        || task_number(linked).is_none_or(|id| id >= own)
+                }) {
+                    *reason = Some("link");
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
             }
         }
-        for row in &rows {
-            let own = task_number(&row.id).ok_or_else(invalid)?;
-            for linked in row.parents.iter().chain(&row.dependencies) {
-                if ids.get(linked.as_str()) != Some(&row.project.as_str())
-                    || task_number(linked).is_none_or(|id| id >= own)
-                {
-                    return Err(invalid());
+        let mut kept = Vec::new();
+        let mut entries = Vec::new();
+        let mut aside = Vec::new();
+        for (row, reason) in rows.into_iter().zip(reasons) {
+            match reason {
+                Some(reason) => aside.push((row, reason)),
+                None => {
+                    entries.push(row.clone().into_entry()?);
+                    kept.push(row);
                 }
             }
         }
-        rows.into_iter().map(Row::into_entry).collect()
+        Ok((kept, entries, aside))
     }
 
     pub(super) fn mutate<T>(
@@ -1751,6 +1845,250 @@ mod tests {
             .1
             .iter()
             .any(|t| t.id == task && t.project == "q"));
+    }
+
+    /// t-6454: a board whose store holds `cards` (title, depends on the card at that index), the card at `claimed` claimed by agent `a`.
+    fn board_of(dir: &Path, cards: &[(&str, Option<usize>)], claimed: usize) -> Vec<TaskId> {
+        let mut active = Mesh::new(Limits::default());
+        active.register(agent_in("a", "p"));
+        let mut board = LocalBoards::open(dir, "n", &["p".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        let mut ids: Vec<TaskId> = Vec::new();
+        for (title, after) in cards {
+            let deps: Vec<String> = after.iter().map(|i| ids[*i].as_str().to_owned()).collect();
+            ids.push(
+                active
+                    .task_create(&AgentId::new("a"), title, "", &deps)
+                    .unwrap(),
+            );
+        }
+        active
+            .task_claim(&AgentId::new("a"), ids[claimed].as_str())
+            .unwrap();
+        board.commit(&active).unwrap();
+        ids
+    }
+
+    /// t-6454: `change` applied to the stored row of card `id`.
+    fn spoil(dir: &Path, id: &TaskId, change: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+        let file = dir.join(FILE);
+        let mut stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let row = stored["tasks"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == id.as_str())
+            .unwrap();
+        change(row);
+        let bytes = serde_json::to_vec(&stored).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        bytes
+    }
+
+    fn titles(mesh: &Mesh) -> Vec<String> {
+        mesh.export_tasks().1.into_iter().map(|t| t.title).collect()
+    }
+
+    /// t-6454: one row the node cannot read is set aside with the rows that link to it, kept beside the store (owner-only, never
+    /// doubled or dropped), and the rest of the board opens, through a restart and through a crash before the store was rewritten.
+    #[test]
+    fn one_unreadable_row_is_set_aside_and_the_rest_of_the_board_opens() {
+        let dir = fresh_dir("rows-aside");
+        let ids = board_of(
+            &dir,
+            &[
+                ("kept", None),
+                ("broken", None),
+                ("after it", Some(1)),
+                ("also kept", Some(0)),
+            ],
+            1,
+        );
+        // A claimed card that says it is open with an owner: its state and owner do not go together.
+        let spoiled = spoil(&dir, &ids[1], |row| row["state"] = json!("open"));
+        let mut m = Mesh::new(Limits::default());
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+            .unwrap()
+            .unwrap();
+        assert_eq!(titles(&m), ["kept", "also kept"]);
+        let aside = board.take_set_aside();
+        assert_eq!(
+            aside,
+            [
+                Aside {
+                    id: ids[1].as_str().into(),
+                    project: "p".into(),
+                    holder: None,
+                    reason: "entry"
+                },
+                Aside {
+                    id: ids[2].as_str().into(),
+                    project: "p".into(),
+                    holder: None,
+                    reason: "link"
+                },
+            ]
+        );
+        assert!(board.take_set_aside().is_empty(), "said once");
+        // The hub is told they are gone.
+        assert_eq!(
+            board.removed_rows.keys().cloned().collect::<Vec<_>>(),
+            [ids[1].as_str(), ids[2].as_str()]
+        );
+        let kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(rows_aside::FILE)).unwrap()).unwrap();
+        assert_eq!(kept["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(kept["rows"][0]["reason"], "entry");
+        assert_eq!(kept["rows"][0]["row"]["title"], "broken");
+        assert_eq!(kept["rows"][1]["row"]["title"], "after it");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join(rows_aside::FILE))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0, "owner-only: {mode:o}");
+        }
+        let store = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert!(
+            !store.contains("broken") && !store.contains("after it") && store.contains("also kept"),
+            "{store}"
+        );
+        // A new card never takes a number set aside.
+        m.register(agent_in("a", "p"));
+        let fresh = m.task_create(&AgentId::new("a"), "new", "", &[]);
+        drop(board);
+        assert!(
+            task_number(fresh.as_ref().map_or("", |t| t.as_str())).unwrap()
+                > task_number(ids[3].as_str()).unwrap()
+        );
+        // A restart reads the rewritten store: the same cards, nothing more set aside, the kept rows as they were.
+        let mut again = Mesh::new(Limits::default());
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut again)
+            .unwrap()
+            .unwrap();
+        assert_eq!(titles(&again), ["kept", "also kept"]);
+        assert!(board.take_set_aside().is_empty());
+        assert_eq!(rows_aside::count(&dir).unwrap(), 2);
+        drop(board);
+        // A crash after the rows were kept but before the store was rewritten: the same rows are set aside again, kept once.
+        std::fs::write(dir.join(FILE), &spoiled).unwrap();
+        let mut crashed = Mesh::new(Limits::default());
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut crashed)
+            .unwrap()
+            .unwrap();
+        assert_eq!(titles(&crashed), ["kept", "also kept"]);
+        assert_eq!(board.take_set_aside().len(), 2);
+        assert_eq!(rows_aside::count(&dir).unwrap(), 2);
+        // Another card set aside later is added; what was kept stays.
+        drop(board);
+        let mut later = Mesh::new(Limits::default());
+        let board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut later)
+            .unwrap()
+            .unwrap();
+        drop(board);
+        spoil(&dir, &ids[0], |row| row["project"] = json!("elsewhere"));
+        let mut m = Mesh::new(Limits::default());
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+            .unwrap()
+            .unwrap();
+        // "also kept" depended on "kept": it goes with it.
+        assert!(titles(&m).is_empty());
+        assert_eq!(
+            board
+                .take_set_aside()
+                .iter()
+                .map(|a| a.reason)
+                .collect::<Vec<_>>(),
+            ["project", "link"]
+        );
+        assert_eq!(rows_aside::count(&dir).unwrap(), 4);
+    }
+
+    /// t-6454: the card an agent held claimed is said with its holder, whose claim ends with it.
+    #[test]
+    fn a_claimed_card_set_aside_names_its_holder() {
+        let dir = fresh_dir("rows-aside-claimed");
+        let ids = board_of(&dir, &[("held", None), ("open", None)], 0);
+        spoil(&dir, &ids[0], |row| {
+            row["assignment_revision"] = json!(u64::MAX)
+        });
+        let mut m = Mesh::new(Limits::default());
+        m.register(agent_in("a", "p"));
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            board.take_set_aside(),
+            [Aside {
+                id: ids[0].as_str().into(),
+                project: "p".into(),
+                holder: Some("a".into()),
+                reason: "claim"
+            }]
+        );
+        assert_eq!(titles(&m), ["open"]);
+        assert!(m
+            .task_complete(&AgentId::new("a"), ids[0].as_str(), "done")
+            .is_err());
+        // A flow on the card finds it gone, as any card no longer on the board, and ends its run (`EndWhy::TaskGone`).
+        assert_eq!(
+            agora_mesh::flow_drive::fact_of(&m, "p", ids[0].as_str(), Some("a"), false, true),
+            agora_core::flow_run::TaskFact::Gone
+        );
+        assert_eq!(
+            agora_mesh::flow_drive::fact_of(&m, "p", ids[1].as_str(), None, false, true),
+            agora_core::flow_run::TaskFact::Open
+        );
+    }
+
+    /// t-6454: what makes the whole store unreadable still sets it aside whole, with nothing kept beside it; and a row is never dropped
+    /// without being kept: when the rows set aside cannot be written, the whole store is refused as before and left as it was.
+    #[test]
+    fn a_store_unreadable_as_a_whole_or_rows_that_cannot_be_kept_set_the_board_aside_whole() {
+        let dir = fresh_dir("rows-aside-whole");
+        let ids = board_of(&dir, &[("one", None), ("two", None)], 0);
+        let good = std::fs::read(dir.join(FILE)).unwrap();
+        let later = String::from_utf8(good.clone())
+            .unwrap()
+            .replace("\"version\":2", "\"version\":99");
+        assert_ne!(later.as_bytes(), good.as_slice());
+        for whole in [b"not a store".to_vec(), later.into_bytes()] {
+            std::fs::write(dir.join(FILE), &whole).unwrap();
+            let mut m = Mesh::new(Limits::default());
+            let refused = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+                .err()
+                .unwrap();
+            assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+            assert!(!dir.join(rows_aside::FILE).exists());
+            assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), whole);
+        }
+        std::fs::write(dir.join(FILE), &good).unwrap();
+        // A card said claimed by nobody.
+        let spoiled = spoil(&dir, &ids[1], |row| row["state"] = json!("claimed"));
+        // Something that is not the file this node writes stands where the rows would be kept.
+        for blocking in [true, false] {
+            if blocking {
+                std::fs::create_dir(dir.join(rows_aside::FILE)).unwrap();
+            } else {
+                std::fs::remove_dir(dir.join(rows_aside::FILE)).unwrap();
+                std::fs::write(dir.join(rows_aside::FILE), b"{\"version\":9,\"rows\":[]}").unwrap();
+            }
+            let mut m = Mesh::new(Limits::default());
+            let refused = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+                .err()
+                .unwrap();
+            assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(
+                std::fs::read(dir.join(FILE)).unwrap(),
+                spoiled,
+                "the store is left as it was"
+            );
+        }
+        assert!(rows_aside::count(&dir).is_err());
     }
 
     /// ADR-0155: a version and `review_off` that do not go together are not a store this node wrote.

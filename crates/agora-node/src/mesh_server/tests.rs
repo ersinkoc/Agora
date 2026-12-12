@@ -4843,6 +4843,96 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// t-6454: a claimed card the board set aside at start ends its holder's claim: the agent is told so when it registers, with the
+    /// fixed notice a take-back sends, and no other agent is.
+    #[test]
+    fn the_holder_of_a_card_set_aside_at_start_is_told_it_holds_it_no_longer() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("agora-rows-aside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (first, second) = (base.join("first"), base.join("second"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let info = |id: &str| AgentInfo {
+            id: AgentId::new(id),
+            kind: "fixture".into(),
+            node: "n".into(),
+            project: "p".into(),
+            label: id.into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        };
+        let projects: std::collections::BTreeSet<String> = ["p".to_owned()].into();
+        let held = {
+            let server = MeshServer::new(&first, Limits::default()).unwrap();
+            server.open_local_boards(&first, "n", &projects);
+            let sock = server.register(info("a")).unwrap();
+            let mut client = Client::new(&sock);
+            let task = client.tool("task_create", json!({"title": "held"}));
+            let task = task["task_id"].as_str().unwrap().to_owned();
+            assert_eq!(
+                client.tool("task_claim", json!({"task_id": task}))["ok"],
+                true
+            );
+            client.tool("task_create", json!({"title": "open"}));
+            task
+        };
+        let mut stored: Value =
+            serde_json::from_slice(&std::fs::read(first.join("local-task-boards.json")).unwrap())
+                .unwrap();
+        for row in stored["tasks"].as_array_mut().unwrap() {
+            // Still claimed by `a`, as a node stopped while its agents ran leaves it (the agent's own leaving here gave it back), with
+            // a claim revision past the store's own.
+            if row["id"] == held.as_str() {
+                row["state"] = json!("claimed");
+                row["owner"] = json!("a");
+                row["assignment_revision"] = json!(u64::MAX);
+            }
+        }
+        std::fs::write(
+            second.join("local-task-boards.json"),
+            serde_json::to_vec(&stored).unwrap(),
+        )
+        .unwrap();
+        let server = MeshServer::new(&second, Limits::default()).unwrap();
+        server.open_local_boards(&second, "n", &projects);
+        assert!(server.mesh.lock().unwrap().durable_board("p"));
+        let inbox = |id: &str| -> Vec<String> {
+            server
+                .mesh
+                .lock()
+                .unwrap()
+                .inbox(&AgentId::new(id), None, 10)
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.kind == "task")
+                .map(|m| m.body)
+                .collect()
+        };
+        assert_eq!(
+            crate::mesh_server::rows_aside::count(&second).unwrap(),
+            1,
+            "{held} {stored}"
+        );
+        server.register(info("b")).unwrap();
+        assert!(inbox("b").is_empty());
+        server.register(info("a")).unwrap();
+        let told = inbox("a");
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].contains(&held)
+                && told[0].contains("set aside")
+                && told[0].contains("you no longer hold it"),
+            "{told:?}"
+        );
+        assert!(server.aside_claims.lock().unwrap().is_empty());
+        assert_eq!(crate::mesh_server::rows_aside::count(&second).unwrap(), 1);
+        drop(server);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
     #[test]
     fn a_refused_subtask_never_changes_if_the_local_board_can_work_offline() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {

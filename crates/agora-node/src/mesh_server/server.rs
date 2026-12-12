@@ -101,6 +101,7 @@ impl MeshServer {
             failed_dispatches: Arc::default(),
             notices: Arc::new(crate::mesh_notice::Notices::default()),
             flow_checks: std::sync::OnceLock::new(),
+            aside_claims: Mutex::new(Vec::new()),
         })
     }
 
@@ -119,7 +120,26 @@ impl MeshServer {
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let mut candidate = self.mesh.lock().unwrap_or_else(|e| e.into_inner()).clone();
         match local_board::LocalBoards::open(data, node, projects, &mut candidate) {
-            Ok(opened) => {
+            Ok(mut opened) => {
+                // t-6454: one line for each card the store held that could not be read; it is kept beside the store.
+                let aside = opened
+                    .as_mut()
+                    .map(local_board::LocalBoards::take_set_aside)
+                    .unwrap_or_default();
+                let mut claims = self.aside_claims.lock().unwrap_or_else(|e| e.into_inner());
+                for card in aside {
+                    crate::log_line!(
+                        "local board: set aside card {} of project {} ({}), kept in {}",
+                        card.id,
+                        card.project,
+                        card.reason,
+                        local_board::rows_aside::FILE
+                    );
+                    if let Some(holder) = card.holder {
+                        claims.push((AgentId::new(holder), card.id));
+                    }
+                }
+                drop(claims);
                 let records = opened.is_some();
                 let available = opened.as_ref().is_some_and(|b| b.offers_review());
                 if let Some(board) = &opened {
@@ -2777,10 +2797,18 @@ impl MeshServer {
         };
         listener.set_nonblocking(true)?;
         let project = info.project.clone();
-        self.mesh
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .join(info, now_ms());
+        {
+            let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            mesh.join(info, now_ms());
+            // t-6454: a card it held that the board set aside at start is its no longer.
+            let mut claims = self.aside_claims.lock().unwrap_or_else(|e| e.into_inner());
+            claims.retain(|(holder, task)| {
+                *holder != id || {
+                    mesh.task_set_aside_notice(&id, task, now_ms());
+                    false
+                }
+            });
+        }
         // ADR-0039: an agent taken up again after a node restart gets back the shared-board leases the last run renewed for it.
         self.renewals.lock().adopt(&id, &project);
         self.renewals.changed();

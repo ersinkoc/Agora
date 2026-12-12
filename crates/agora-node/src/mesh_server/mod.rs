@@ -34,6 +34,7 @@ pub(crate) mod hub_team;
 pub use hub_team::{reset_kept, KeptNumbers, ResetKeptRefused};
 mod leases;
 mod local_board;
+pub(crate) use local_board::rows_aside;
 mod replies;
 mod server;
 pub(crate) mod team_writer;
@@ -1579,6 +1580,9 @@ pub struct MeshServer {
     /// ADR-0169 decision 4 (t-6004 S4b-2): this machine's flow checks, set once by the node; the broker's runner and the hub's
     /// requests start them, and a flow's Stop, replacement or expiry ends them.
     flow_checks: std::sync::OnceLock<Arc<crate::flow_checks::FlowChecks>>,
+    /// t-6454: the claimed cards this node's board set aside at start, by the agent that held each: it is told when it registers that
+    /// it holds the card no longer.
+    aside_claims: Mutex<Vec<(AgentId, String)>>,
 }
 
 /// ADR-0095: a task claimed for an agent and the prompt that gives it the task.

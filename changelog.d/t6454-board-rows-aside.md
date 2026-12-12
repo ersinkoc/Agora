@@ -1,0 +1,1 @@
+- A card on a machine's board that the local service cannot read no longer takes the whole board with it: that card (and the cards that depend on it) is set aside in `local-task-boards.rows-aside.json`, `agora doctor` counts them, an agent that held one is told it no longer holds it, and the rest of the board keeps working (t-6454).

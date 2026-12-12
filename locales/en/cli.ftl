@@ -373,6 +373,14 @@ doctor-runner-folders-left = { $detail ->
         [one] 1 folder
        *[other] { $detail } folders
     } that agents of the ACP registry started in could not be removed in full (deeper or larger than the local service removes, or with names it does not use); they stay in the data folder's `runner` folder, named `….left`, and can be deleted by hand.
+doctor-board-rows-aside = { $detail ->
+        [one] 1 card
+       *[other] { $detail } cards
+    } on this machine's board could not be read and { $detail ->
+        [one] was
+       *[other] were
+    } set aside in { $path }; the rest of the board runs. The local service keeps that file and never deletes it: look at what it holds, then delete it by hand.
+doctor-board-rows-aside-unreadable = The cards this machine's board set aside, in { $detail }, cannot be read. The local service keeps the file and never deletes it; until it can be read again, a card the board cannot read sets the whole board aside, as before.
 doctor-registry-off = The ACP registry's agents are switched off on this machine (policy line `agents.registry = off`): it neither offers nor starts them. Your own agent descriptions are not affected.
 doctor-registry-denied = { $detail ->
         [one] 1 agent of the ACP registry is

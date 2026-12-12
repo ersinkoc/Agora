@@ -363,6 +363,11 @@ doctor-runner-folders-left = ACP kayıt defteri ajanlarının başladığı { $d
         [one] 1 klasör
        *[other] { $detail } klasör
     } tamamen silinemedi (yerel hizmetin sildiğinden daha derin ya da büyük, ya da kullanmadığı adlar içeriyor); veri klasöründeki `runner` klasöründe `….left` adıyla duruyor ve elle silinebilir.
+doctor-board-rows-aside = Bu makinenin panosundaki { $detail ->
+        [one] 1 kart
+       *[other] { $detail } kart
+    } okunamadı ve { $path } dosyasına ayrıldı; panonun geri kalanı çalışıyor. Yerel hizmet bu dosyayı saklar ve asla silmez: içindekine bakın, sonra elle silin.
+doctor-board-rows-aside-unreadable = Bu makinenin panosunun ayırdığı kartlar, { $detail } içinde, okunamıyor. Yerel hizmet dosyayı saklar ve asla silmez; dosya yeniden okunabilene kadar panonun okuyamadığı bir kart, eskisi gibi bütün panoyu kenara ayırır.
 doctor-registry-off = ACP kayıt defterinin ajanları bu makinede kapalı (politika satırı `agents.registry = off`): makine onları ne sunar ne başlatır. Kendi ajan tanımlarınız etkilenmez.
 doctor-registry-denied = ACP kayıt defterinden { $detail ->
         [one] 1 ajan

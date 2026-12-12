@@ -233,7 +233,8 @@ layout-only restore with fresh shells in saved directories.
 **Shutdown and reboot.** Every file the node needs after a restart is replaced whole (written beside it, synced, renamed over it,
 the folder synced: `agora_platform::write_private`) or appended with a torn last record dropped on read (the event buffer, chat
 transcripts). One that cannot be read at start is set aside (`agora_platform::set_aside`, or the store's own `.unreadable-…` and
-`.rejected` names) and a fresh one starts, so the node always starts; the folder bindings and the directory-approval nonces are the
+`.rejected` names) and a fresh one starts, so the node always starts (the board's store sets aside only the cards it cannot read, kept
+in `local-task-boards.rows-aside.json`, t-6454); the folder bindings and the directory-approval nonces are the
 exception, kept and failing closed (no confirmation until the file is fixed), as losing them would let a folder change project
 unnoticed or an approval be replayed. An OS shutdown stops the node as `agora down` does (ADR-0104 O2):
 Unix `SIGTERM` (systemd, launchd) or `SIGHUP`, and on Windows the session's end, heard by a hidden window; the node writes the ledger,

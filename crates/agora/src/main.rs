@@ -1023,6 +1023,8 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("registry-off", _) => key!("doctor-registry-off"),
         ("registry-denied", _) => key!("doctor-registry-denied"),
         ("runner-folders-left", _) => key!("doctor-runner-folders-left"),
+        ("board-rows-aside", _) => key!("doctor-board-rows-aside"),
+        ("board-rows-aside-unreadable", _) => key!("doctor-board-rows-aside-unreadable"),
         ("manifest-older", _) => key!("doctor-manifest-older"),
         ("policy-path-dropped", _) => key!("doctor-policy-path-dropped"),
         ("policy-path-missing", _) => key!("doctor-policy-path-missing"),
@@ -1182,7 +1184,8 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
                 | "rules-list"
                 | "registry-kinds"
                 | "registry-denied"
-                | "runner-folders-left",
+                | "runner-folders-left"
+                | "board-rows-aside",
                 Ok(n),
             ) => Arg::Num(n),
             _ => c.detail.as_str().into(),

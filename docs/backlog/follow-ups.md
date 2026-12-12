@@ -45,10 +45,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **`agora usage` right after a hub start can't price a model id only its provider's prefix makes unambiguous** (t-6184, 2026-12-11).
   The hub learns a kind's provider from a machine's `AgentKinds` answer, which it only relays when a window asks (once per connection).
   Until then a bare id that several providers list at their own prices has no estimate; its tokens are still counted.
-- **One unreadable row sets a machine's whole board aside** (t-6186 step 1, agent-224, 2026-12-11). A node that cannot read one row of its
-  board's store (`Row::into_entry`, `validated_tasks`) quarantines the whole store and runs with no board of its own: every card, team
-  and flow is gone until a release that reads it. Seen with a flow's review task (`created_by` `flow`), fixed in t-6186 step 1. A
-  store read should drop or set aside only the bad row and say so.
 - **Tab cannot reach the "Agora was updated" notice past a terminal** (t-6414, gmktec-ubuntu/agent-42, 2026-12-12). `UpdatedToast` is
   drawn after the panes, and a terminal keeps Tab for its shell, so from the keyboard its Reload and Close are out of reach while a
   terminal is in the order before it. The Copy refused notice moves the focus to itself because a copy the person just chose caused it;

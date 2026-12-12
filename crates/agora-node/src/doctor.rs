@@ -25,6 +25,24 @@ pub struct Check {
     pub args: Vec<(&'static str, String)>,
 }
 
+/// t-6454: the cards of this machine's board that the node could not read and set aside beside its store: `board-rows-aside` (detail:
+/// how many, `path`: the file) when there are any, `board-rows-aside-unreadable` (detail: the file) when the file cannot be read, never
+/// a silent zero.
+pub(crate) fn board_rows_aside(data_dir: &std::path::Path) -> Option<Check> {
+    let path = data_dir
+        .join(crate::mesh_server::rows_aside::FILE)
+        .display()
+        .to_string();
+    match crate::mesh_server::rows_aside::count(data_dir) {
+        Ok(0) => None,
+        Ok(n) => Some(Check {
+            args: vec![("path", path)],
+            ..check("board-rows-aside", Status::Warn, n.to_string())
+        }),
+        Err(_) => Some(check("board-rows-aside-unreadable", Status::Warn, path)),
+    }
+}
+
 /// t-2858: `confined-folder-unlabelable` (detail: the folder) when a confined start in `folder` would be refused for its label
 /// (`label_failed`): this user may not change its owner and label (a data volume's default ACL, such as `D:`'s), and Agora never
 /// gives itself that right. Checked on the folder itself, not its whole tree; nothing off Windows.
@@ -374,6 +392,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     if left > 0 {
         out.push(check("runner-folders-left", Status::Warn, left.to_string()));
     }
+    out.extend(board_rows_aside(&inputs.data_dir));
 
     let running = agora_platform::LOCAL_SOCKETS_SUPPORTED
         && agora_platform::local_connect(&inputs.socket).is_ok();
@@ -1832,6 +1851,30 @@ mod tests {
             (left[0].status, left[0].detail.as_str()),
             (Status::Warn, "2")
         );
+        // t-6454: cards the board set aside, counted with where they are; a file that cannot be read is said too, never a silent zero.
+        assert!(find(&checks, "board-rows-aside").is_empty());
+        assert!(find(&checks, "board-rows-aside-unreadable").is_empty());
+        let kept = d.join("data").join(crate::mesh_server::rows_aside::FILE);
+        let row = r#"{"at_ms":1,"revision":2,"reason":"entry","row":{"id":"t-1"}}"#;
+        std::fs::write(&kept, format!(r#"{{"version":1,"rows":[{row},{row}]}}"#)).unwrap();
+        let aside = board_rows_aside(&d.join("data")).unwrap();
+        assert_eq!(
+            (aside.id, aside.status, aside.detail.as_str()),
+            ("board-rows-aside", Status::Warn, "2")
+        );
+        assert_eq!(aside.args, [("path", kept.display().to_string())]);
+        std::fs::write(&kept, "not the file").unwrap();
+        let unreadable = board_rows_aside(&d.join("data")).unwrap();
+        assert_eq!(
+            (unreadable.id, unreadable.status, unreadable.detail),
+            (
+                "board-rows-aside-unreadable",
+                Status::Warn,
+                kept.display().to_string()
+            )
+        );
+        std::fs::write(&kept, r#"{"version":1,"rows":[]}"#).unwrap();
+        assert!(board_rows_aside(&d.join("data")).is_none());
         // No manifests folder: the built-in kinds still load.
         assert_eq!(find(&checks, "manifests")[0].status, Status::Ok);
         assert_eq!(
