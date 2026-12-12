@@ -61,14 +61,12 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
-/// yet: ADR-0163 Amendment B's `board.finish.signed.v1`, offered by a node that writes a board of its own (`board.local_review`) from
-/// the node step; it leaves with the hub step (the hub then forwards a finish to such a node only signed). Earlier: ADR-0173's `workspace.held_notice.v1` is agreed on since t-5974 step 2b; ADR-0171's `files.folder_create.v1` and
+/// yet. None now: ADR-0163 Amendment B's `board.finish.signed.v1` is agreed on since its hub step (t-6605); ADR-0173's `workspace.held_notice.v1` is agreed on since t-5974 step 2b; ADR-0171's `files.folder_create.v1` and
 /// `git.clone.v1` since t-5890 step 2b; ADR-0166's `agent.self_update.v1` since t-5518 step 3a; ADR-0156 slice 1's
 /// `usage.quota_routes.v1` since t-2809; ADR-0155 slice 2's `team.leader_give.target.v1` since t-2128 S7c; ADR-0156 slice 3's
 /// `team.move_on_quota.target.v1` since t-3205 S11b.
 #[cfg(test)]
-const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] =
-    &[agora_protocol::handshake::BOARD_FINISH_SIGNED_V1];
+const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's
@@ -135,6 +133,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::TASK_READ_LOCAL_V1,
     // ADR-0163 Amendment A: Mark done and Send to review, kept by the hub itself and offered to every window; no node offers it.
     agora_protocol::handshake::BOARD_FINISH_V1,
+    // ADR-0163 Amendment B (step 4): a node that writes a board of its own takes a finish there only signed by the owner's device; the
+    // hub sends it one only with the window's signature (`Router::send`) and tells every window it passes the signature on.
+    agora_protocol::handshake::BOARD_FINISH_SIGNED_V1,
     // ADR-0125 Amendment C (t-6479): a shared board's Review on or off, answered by the hub itself and offered to the unscoped owner's
     // window (`client_welcome`); no node offers it.
     agora_protocol::handshake::TASK_REVIEW_SET_V1,

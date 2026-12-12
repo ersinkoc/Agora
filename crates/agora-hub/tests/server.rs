@@ -2516,6 +2516,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         agora_protocol::handshake::BOARD_STAGE_V1,
         // ADR-0163 Amendment A: Mark done and Send to review.
         agora_protocol::handshake::BOARD_FINISH_V1,
+        // ADR-0163 Amendment B (step 4): the hub passes a finish's signature on to a machine's own board.
+        agora_protocol::handshake::BOARD_FINISH_SIGNED_V1,
         // ADR-0155 (t-2125 slice 2b-3b): every window reads its boards' teams.
         agora_protocol::handshake::TEAM_V1,
         // ADR-0156 slice 2 (t-2155): every window may ask for a project's quota view and route advice.

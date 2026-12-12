@@ -3778,7 +3778,10 @@ takes a finish on its own board only with it; the hub's own board does not read 
 expiry within 5 minutes; the nonce spent once) and refuses an unsigned or otherwise bad one with `approval.signature_invalid`, an
 untrusted or limited device with `auth.forbidden`, and, without the grants to check it with, takes no finish
 (`protocol.capability_missing`). An agent's own `task_complete` reaches the board through the mesh and is not a finish. The hub
-agrees on the capability from its own step. A hub older than the schema step re-encodes the window's request without field 5, so its
+agrees on the capability from its own step (t-6605). From then on it sends a node that agreed on it a finish only with
+`authorization`, passed on unchanged (an unsigned one is refused with `approval.signature_invalid` `approval_id` `board.finish`, and
+nothing is sent), never falls back to an unsigned one, sends a node that offers only `board.finish.v1` the request as it came, and
+lists `board.finish.signed.v1` in every window's Welcome, so the window stops saying the hub must be updated. A hub older than the schema step re-encodes the window's request without field 5, so its
 node refuses every finish: the node never takes an unsigned one because its hub is older (a hub that would not agree could then
 finish cards alone), and the window, whose hub does not publish `board.finish.signed.v1`, says the hub must be updated.
 

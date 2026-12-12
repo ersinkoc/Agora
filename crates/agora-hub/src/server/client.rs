@@ -51,6 +51,11 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::BOARD_FINISH_V1.to_owned());
+    // ADR-0163 Amendment B (step 4): and the hub passes the signature of a finish sent to a machine's own board on, and sends a machine
+    // that takes a finish only signed none without it (`Router::send`), so the window no longer says the hub is too old.
+    welcome
+        .capabilities
+        .push(agora_protocol::handshake::BOARD_FINISH_SIGNED_V1.to_owned());
     // ADR-0155 (t-2125 slice 2b-3b): every window reads the teams of the boards it sees; only the unscoped owner changes one
     // (`dispatch::route`).
     welcome

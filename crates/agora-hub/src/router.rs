@@ -1144,6 +1144,24 @@ impl Router {
         if let Some(cap) = switch.filter(|cap| !link.capabilities.iter().any(|c| c == cap)) {
             return Err(Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", cap));
         }
+        // ADR-0163 Amendment B (step 4): a finish goes to a node that takes one only signed only with the window's signature, as the
+        // window sent it; the hub never sends one unsigned there and never drops a signature (a node offering only `board.finish.v1`
+        // gets the request as it came).
+        if let Some(command_request::Command::BoardEdit(v1::BoardEdit {
+            edit: Some(v1::board_edit::Edit::Finish(finish)),
+            ..
+        })) = &request.command
+        {
+            if finish.authorization.is_none()
+                && link
+                    .capabilities
+                    .iter()
+                    .any(|c| c == agora_protocol::handshake::BOARD_FINISH_SIGNED_V1)
+            {
+                return Err(Error::new(ErrorCode::ApprovalSignatureInvalid)
+                    .with("approval_id", "board.finish"));
+            }
+        }
         // ADR-0061: endorsements and revocations go only to a node that verifies them.
         if matches!(
             request.command,
@@ -1934,6 +1952,62 @@ mod tests {
         req_finish.command = Some(finish_edit);
         assert!(r.send("finish", req_finish).is_ok());
         assert!(matches!(finish_rx.try_recv(), Ok(ToNode::Command { .. })));
+    }
+
+    /// ADR-0163 Amendment B (step 4): a node that takes a finish only signed is sent one only with the window's signature, which reaches
+    /// it unchanged; an unsigned one is refused here and nothing is sent. A node offering only `board.finish.v1` is sent either as it came.
+    #[test]
+    fn a_finish_goes_to_a_node_that_takes_it_only_signed_only_with_its_signature() {
+        use agora_protocol::handshake::{BOARD_FINISH_SIGNED_V1, BOARD_FINISH_V1};
+        let r = Router::new();
+        let (_signed, mut signed_rx) = r.register_with_capabilities(
+            "signed",
+            vec![BOARD_FINISH_V1.into(), BOARD_FINISH_SIGNED_V1.into()],
+        );
+        let (_older, mut older_rx) =
+            r.register_with_capabilities("older", vec![BOARD_FINISH_V1.into()]);
+        let authorization = v1::DirectoryAuthorization {
+            device_id: "dev-1".into(),
+            nonce: "a".repeat(32),
+            expires_at_ms: 9,
+            signature: vec![7; 64],
+        };
+        let finish = |authorization: Option<v1::DirectoryAuthorization>| {
+            let mut request = req("x");
+            request.command = Some(command_request::Command::BoardEdit(v1::BoardEdit {
+                project_id: "p".into(),
+                edit: Some(v1::board_edit::Edit::Finish(v1::BoardTaskFinish {
+                    task_id: "t-1".into(),
+                    target: v1::TaskFinishTarget::Done as i32,
+                    authorization,
+                    ..Default::default()
+                })),
+            }));
+            request
+        };
+        let sent = |rx: &mut mpsc::UnboundedReceiver<ToNode>| match rx.try_recv() {
+            Ok(ToNode::Command { request, .. }) => match request.command {
+                Some(command_request::Command::BoardEdit(v1::BoardEdit {
+                    edit: Some(v1::board_edit::Edit::Finish(finish)),
+                    ..
+                })) => finish.authorization,
+                other => panic!("{other:?}"),
+            },
+            _ => panic!("no command was sent"),
+        };
+
+        let refused = r.send("signed", finish(None)).err().unwrap();
+        assert_eq!(refused.code, ErrorCode::ApprovalSignatureInvalid);
+        assert!(signed_rx.try_recv().is_err(), "nothing is sent unsigned");
+        assert!(r
+            .send("signed", finish(Some(authorization.clone())))
+            .is_ok());
+        assert_eq!(sent(&mut signed_rx), Some(authorization.clone()));
+
+        assert!(r.send("older", finish(None)).is_ok());
+        assert_eq!(sent(&mut older_rx), None);
+        assert!(r.send("older", finish(Some(authorization.clone()))).is_ok());
+        assert_eq!(sent(&mut older_rx), Some(authorization));
     }
 
     /// ADR-0172: a GitHub connect, its plan and its removal go only to a node that offers `github.gh_read.v1`.

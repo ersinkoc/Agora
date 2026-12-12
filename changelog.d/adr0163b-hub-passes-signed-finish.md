@@ -1,0 +1,1 @@
+- The hub now tells every window that it passes on a finish's signature. A machine that takes Mark done and Send to review only when they're signed never gets an unsigned one through the hub (ADR-0163 Amendment B).
