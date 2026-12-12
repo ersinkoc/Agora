@@ -6314,6 +6314,74 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-6571 (t-6459's follow-up): a notice the hub could not take because the link's posts were full (`node.resource_limit`, its 64
+    /// open posts per machine) is told again at the next look, as one it could not deliver (`node.offline`) is: an unread notice keeps
+    /// no told mark, and a "gone" notice is kept for later.
+    #[test]
+    fn a_notice_refused_for_a_full_link_is_told_again() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-notice-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        let link = Arc::new(NoticeLink::default());
+        server.set_remote(link.clone());
+        server.hub_welcomed(&[agora_protocol::handshake::MESH_NOTICE_V1.to_string()]);
+        let deliver = |agent: &AgentId, id: &str| {
+            server
+                .deliver_remote_linked(
+                    "mac",
+                    "lead",
+                    agent,
+                    "ping",
+                    &[],
+                    &agora_mesh::broker::PostLink {
+                        message_id: id,
+                        ..Default::default()
+                    },
+                    "n",
+                )
+                .unwrap();
+        };
+        // Unread: refused for a full link, then told at the next look.
+        let a = AgentId::new("a1");
+        server.register(notice_info("a1")).unwrap();
+        let now = now_ms();
+        deliver(&a, "m-41");
+        let later = now + 11 * 60_000;
+        link.answers
+            .lock()
+            .unwrap()
+            .push("node.resource_limit".into());
+        assert_eq!(server.tell_overdue(later), 1);
+        assert_eq!(
+            server.tell_overdue(later + 60_000),
+            1,
+            "told again: the link was full"
+        );
+        // Gone: refused for a full link, then posted again a minute later.
+        let b = AgentId::new("b1");
+        server.register(notice_info("b1")).unwrap();
+        server
+            .mesh
+            .lock()
+            .unwrap()
+            .leave_dormant(&b, "finished", now, now + 3_600_000);
+        deliver(&b, "m-42");
+        link.answers
+            .lock()
+            .unwrap()
+            .push("node.resource_limit".into());
+        assert_eq!(server.tell_gone(&b, "ended"), 1);
+        assert_eq!(
+            server.retell_gone_at(now_ms() + 120_000),
+            1,
+            "posted again: the link was full"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0175 decision 6 (t-6332 B3): a sender on another machine is told through its machine, only while the hub agreed on
     /// `mesh.notice.v1`, answering its message by the id it knows; one the hub could not take is told again at the next look, one it
     /// refused is not; and another machine's notice is taken here only on such a link, as a notice, never as a message.

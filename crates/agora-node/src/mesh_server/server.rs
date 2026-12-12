@@ -1734,7 +1734,8 @@ impl MeshServer {
     }
 
     /// B3: hands `o`'s notice to the hub for the sender's machine, from the recipient, answering the newest item by the sender's own
-    /// id for it. When the hub or that machine could not be reached the sender is left untold for a later look; any other refusal
+    /// id for it. When the hub or that machine could not be reached, or the link's open posts were full, the sender is left untold for a
+    /// later look; any other refusal
     /// (the machine does not take notices, the sender left) ends it. t-6452: a "gone" notice (`gone`: when it was first left untold) is
     /// kept untold instead, for [`Self::retell_gone`]: nothing looks at its dormant recipient again.
     fn post_notice(
@@ -1770,7 +1771,11 @@ impl MeshServer {
             },
             Box::new(move |r| {
                 if let Err(code) = r {
-                    if matches!(code.as_str(), "node.offline" | "node.timeout") {
+                    // t-6571: a link whose open posts were full (`node.resource_limit`, the hub's 64 per machine) is tried again too.
+                    if matches!(
+                        code.as_str(),
+                        "node.offline" | "node.timeout" | "node.resource_limit"
+                    ) {
                         match gone {
                             Some(at_ms) => super::keep_untold_gone(
                                 &untold,
