@@ -15,7 +15,7 @@
 //! 5. the project: [`v1::StartGrant::starts_per_hour`] granted starts in the last hour (`project_hour`);
 //! 6. the rate: one start every [`RATE_MS`] per asking agent (`rate`).
 //!
-//! Pure state and one file: no clock of its own, no supervisor, no socket. The caller passes the time, what runs, the plan as the node
+//! Pure state and two files (the grants, and their starts of the last hour): no clock of its own, no supervisor, no socket. The caller passes the time, what runs, the plan as the node
 //! last saw it and the signature check (`Grants::owner_signed`).
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -26,6 +26,11 @@ use agora_protocol::start_grant::{shape, GrantShape};
 use agora_protocol::v1;
 use agora_protocol::{Error, ErrorCode};
 use prost::Message;
+
+/// t-6456 (F2611): beside [`START_GRANTS_FILE`], the kept grants' starts of the last hour, one `<grant_id> <ms>` line each, so a node's
+/// restart does not count a grant's hour again from zero. Private as the grants are; at most [`v1::StartGrant::starts_per_hour`] lines
+/// for each kept grant.
+pub const START_GRANT_STARTS_FILE: &str = "start-grants-starts";
 
 /// The file the grants are kept in, under the node's data folder: each grant as a length-delimited `StartGrant`, nothing else.
 pub const START_GRANTS_FILE: &str = "start-grants.bin";
@@ -258,6 +263,40 @@ impl StartGrants {
             // What is kept is what the file says from now on; a failure to write leaves the dropped ones to be dropped again.
             let _ = me.save();
         }
+        // t-6456: each kept grant's starts of the last hour, by its own id (a grant set again under a new id counts from zero). A file that
+        // cannot be read as this user's own, or does not parse, counts each grant's hour as full from now (fail-closed, as the grants file).
+        let starts = match read_private(&file.with_file_name(START_GRANT_STARTS_FILE)) {
+            Ok(None) => Some(Vec::new()),
+            Ok(Some(b)) => decode_starts(&b),
+            Err(_) => None,
+        };
+        match starts {
+            Some(rows) => {
+                for k in me.by_project.values_mut() {
+                    let mut times: Vec<u64> = rows
+                        .iter()
+                        .filter(|(id, t)| {
+                            *id == k.grant.grant_id && t.saturating_add(HOUR_MS) > now_ms
+                        })
+                        // A time ahead of now (the clock went back) holds a place for an hour from now at most.
+                        .map(|(_, t)| (*t).min(now_ms))
+                        .collect();
+                    times.sort_unstable();
+                    let cap = k.grant.starts_per_hour as usize;
+                    k.starts = times.split_off(times.len().saturating_sub(cap)).into();
+                }
+            }
+            None => {
+                for k in me.by_project.values_mut() {
+                    k.starts =
+                        std::iter::repeat_n(now_ms, k.grant.starts_per_hour as usize).collect();
+                }
+                dropped.push(Dropped {
+                    project_id: String::new(),
+                    reason: "starts_file",
+                });
+            }
+        }
         (me, dropped)
     }
 
@@ -309,6 +348,8 @@ impl StartGrants {
             };
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "start-grant-save"));
         }
+        // The replaced grant's starts leave the file (a failure leaves them under an id no kept grant has: never read back).
+        let _ = self.save_starts();
         Ok(())
     }
 
@@ -321,6 +362,7 @@ impl StartGrants {
             self.by_project.insert(project_id.to_string(), before);
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "start-grant-save"));
         }
+        let _ = self.save_starts();
         Ok(true)
     }
 
@@ -405,9 +447,17 @@ impl StartGrants {
             ));
         }
         let grant_id = g.grant_id;
-        self.inflight = self.inflight.saturating_add(1);
         kept.starts.push_back(now_ms);
         kept.last.insert(ask.asker.to_string(), now_ms);
+        // t-6456: counted on disk before it is let through; not kept there, it is not let through (fail-closed, as `set`).
+        if self.save_starts().is_err() {
+            if let Some(kept) = self.by_project.get_mut(project_id) {
+                kept.starts.pop_back();
+                kept.last.remove(ask.asker);
+            }
+            return Err(Error::new(ErrorCode::Internal).with("incident_id", "start-grant-save"));
+        }
+        self.inflight = self.inflight.saturating_add(1);
         Ok(Granted {
             grant_id,
             skip_permissions: skip,
@@ -448,6 +498,27 @@ impl StartGrants {
         self.by_project
             .get(project_id)
             .map(|k| k.grant.grant_id.as_str())
+    }
+
+    /// t-6456: writes the kept grants' starts of the last hour to [`START_GRANT_STARTS_FILE`] (the ones older are let go at each
+    /// start, [`Kept::forget_old`]).
+    fn save_starts(&self) -> io::Result<()> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        let mut out = String::new();
+        for k in self.by_project.values() {
+            for t in &k.starts {
+                out.push_str(&k.grant.grant_id);
+                out.push(' ');
+                out.push_str(&t.to_string());
+                out.push('\n');
+            }
+        }
+        agora_platform::write_private(
+            &file.with_file_name(START_GRANT_STARTS_FILE),
+            out.as_bytes(),
+        )
     }
 
     fn save(&self) -> io::Result<()> {
@@ -586,6 +657,19 @@ fn read_private(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
     file.take(MAX_FILE).read_to_end(&mut bytes)?;
     Ok(Some(bytes))
+}
+
+/// t-6456: every `(grant_id, ms)` of [`START_GRANT_STARTS_FILE`], or `None` when any line is not one.
+fn decode_starts(bytes: &[u8]) -> Option<Vec<(String, u64)>> {
+    std::str::from_utf8(bytes)
+        .ok()?
+        .lines()
+        .map(|line| {
+            let (id, t) = line.split_once(' ')?;
+            (!id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+                .then(|| Some((id.to_string(), t.parse().ok()?)))?
+        })
+        .collect()
 }
 
 /// Every grant in the file, or `None` when any part of it is not one.
@@ -1055,6 +1139,136 @@ mod tests {
         let (s, dropped) = StartGrants::load(NODE, &d, NOW + 8 * 24 * HOUR_MS, &ok);
         assert_eq!(dropped[0].reason, "ended");
         assert!(!s.in_force("p-1", NOW + 8 * 24 * HOUR_MS));
+    }
+
+    /// t-6456 (F2611): a grant's starts of the last hour are kept beside it, so a node's restart within the hour does not count them
+    /// again from zero: the next start is refused at the bound, until an hour after the first.
+    #[test]
+    fn a_grants_hour_is_still_counted_after_a_restart() {
+        let d = dir("hour");
+        let work = dir("hour-work");
+        let (mut s, _) = StartGrants::load(NODE, &d, NOW, &ok);
+        let mut g = grant("p-1", &work);
+        g.starts_per_hour = 2;
+        s.set(g, NOW, &ok, &fresh).unwrap();
+        for (asker, at) in [("agent-2", NOW), ("agent-3", NOW + 60_000)] {
+            s.decide("p-1", &ask(asker, &work), Plan::Clear, machine(), at, &ok)
+                .unwrap();
+            s.launched();
+        }
+        // The node restarts ten minutes in.
+        let at = NOW + 10 * 60_000;
+        let (mut s, dropped) = StartGrants::load(NODE, &d, at, &ok);
+        assert!(dropped.is_empty());
+        let e = s
+            .decide(
+                "p-1",
+                &ask("agent-4", &work),
+                Plan::Clear,
+                machine(),
+                at,
+                &ok,
+            )
+            .unwrap_err();
+        assert_eq!(
+            code(&e),
+            (ErrorCode::AgentStartQuota, "project_hour".into())
+        );
+        assert_eq!(retry(&e), (50 * 60).to_string());
+        assert_eq!(s.infos(at, |_| 0)[0].starts_this_hour, 2);
+        // An hour after the first, one place is free again.
+        s.decide(
+            "p-1",
+            &ask("agent-4", &work),
+            Plan::Clear,
+            machine(),
+            NOW + HOUR_MS,
+            &ok,
+        )
+        .unwrap();
+        s.launched();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(d.join(START_GRANT_STARTS_FILE))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // The grant set again under a new id counts from zero.
+        let mut again = grant("p-1", &work);
+        again.grant_id = "fedcba9876543210fedcba9876543210".into();
+        again.starts_per_hour = 2;
+        again.issued_at_ms = NOW + HOUR_MS;
+        s.set(again, NOW + HOUR_MS, &ok, &fresh).unwrap();
+        let (s, _) = StartGrants::load(NODE, &d, NOW + HOUR_MS, &ok);
+        assert_eq!(s.infos(NOW + HOUR_MS, |_| 0)[0].starts_this_hour, 0);
+    }
+
+    /// t-6456: a starts file that cannot be read back counts each grant's hour as full from the load (fail-closed); one that cannot be
+    /// written refuses the start, which is then not counted.
+    #[test]
+    fn a_damaged_or_unwritable_starts_file_holds_starts_back() {
+        let d = dir("hour-bad");
+        let work = dir("hour-bad-work");
+        let (mut s, _) = StartGrants::load(NODE, &d, NOW, &ok);
+        let mut g = grant("p-1", &work);
+        g.starts_per_hour = 2;
+        s.set(g, NOW, &ok, &fresh).unwrap();
+        let file = d.join(START_GRANT_STARTS_FILE);
+        agora_platform::write_private(&file, b"not a start\n").unwrap();
+        let (mut s, dropped) = StartGrants::load(NODE, &d, NOW, &ok);
+        assert_eq!(
+            dropped,
+            vec![Dropped {
+                project_id: String::new(),
+                reason: "starts_file"
+            }]
+        );
+        assert!(s.in_force("p-1", NOW), "the grant itself is kept");
+        let e = s
+            .decide(
+                "p-1",
+                &ask("agent-2", &work),
+                Plan::Clear,
+                machine(),
+                NOW,
+                &ok,
+            )
+            .unwrap_err();
+        assert_eq!(
+            code(&e),
+            (ErrorCode::AgentStartQuota, "project_hour".into())
+        );
+        assert_eq!(retry(&e), (60 * 60).to_string());
+        // Not writable: refused, and not counted.
+        std::fs::remove_file(&file).unwrap();
+        let (mut s, _) = StartGrants::load(NODE, &d, NOW + HOUR_MS, &ok);
+        std::fs::create_dir(&file).unwrap();
+        let later = NOW + HOUR_MS;
+        let e = s
+            .decide(
+                "p-1",
+                &ask("agent-2", &work),
+                Plan::Clear,
+                machine(),
+                later,
+                &ok,
+            )
+            .unwrap_err();
+        assert_eq!(code(&e).0, ErrorCode::Internal);
+        assert_eq!(s.infos(later, |_| 0)[0].starts_this_hour, 0);
+        std::fs::remove_dir(&file).unwrap();
+        s.decide(
+            "p-1",
+            &ask("agent-2", &work),
+            Plan::Clear,
+            machine(),
+            later,
+            &ok,
+        )
+        .unwrap();
     }
 
     #[test]

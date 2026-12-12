@@ -4067,7 +4067,8 @@ carried `HelperStart` names its asker's project as the hub knows it (below). Win
   every folder below it by the machine's folder identity, ADR-0052; the project's folder there by default), `skip_permissions` (start
   the kind with its option that skips permissions, ADR-0059; on by default), `max_running` (agents running on the machine at once,
   every agent counted, not only the ones the grant started: 1 to 64, 6 by default), `starts_per_hour` (starts under the grant for the
-  project in the last hour: 1 to 360, 20 by default), `quota_percent` (a start waits while the kind's plan is at or past this share of its
+  project in the last hour: 1 to 360, 20 by default; the node keeps them on disk with the grant, so a restart of the node within the
+  hour still counts them, and a record of them it cannot read back counts the hour as full), `quota_percent` (a start waits while the kind's plan is at or past this share of its
   window: 1 to 100, 80 by default), `issued_at_ms`, `expires_at_ms` (at most 30 days later, 7 by default), `signer_device_id`,
   `signature` (64 bytes).
 - **Signed bytes** (`agora-start-grant-v1`, `agora_protocol::start_grant`): `agora-start-grant-v1`, one NUL byte, then `F(node_id)

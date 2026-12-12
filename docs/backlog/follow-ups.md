@@ -64,10 +64,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   accept. Whether a flow's review task should go to Done when reported is a **decision**.
 - **A browser fixture uses dimensions from an earlier window** ([macOS 0.3.67](../reviews/2026-12-11-real-machine-macos.md)). In
   `e2e-board-view.mjs`, check scrolling within the board at 760 px as specified by ADR-0163.
-- **A start grant's hour is counted again from zero after a restart** (t-6180 F2611, [the round's record](../reviews/2026-12-11-evidence-audit-agents-start-agents.md)).
-  `starts_per_hour` lives in memory only (`start_grants::Kept::starts`), so an update or a crash within the hour lets a full hour's
-  starts through again. Fix: count again at load from the ledger (agents with the grant's id started in the last hour), or keep the
-  times beside the grants; either changes what the node keeps.
 - **The held-work look is silent on a shared project with 20 or more live leases** (t-5974 step 2a, ADR-0173, 2026-12-11). The node
   asks the hub's board for a shared project's leases the way `workspace_status` does, and that view lists at most 20
   (`agora_mesh::awareness::MAX_LEASES`) and cuts a path to 512 bytes. With 20 listed, or one that may be cut, the node cannot prove a

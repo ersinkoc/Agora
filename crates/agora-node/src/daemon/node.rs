@@ -569,6 +569,13 @@ impl Node {
                 &verify,
             );
             for d in dropped {
+                // t-6456: the grants' starts of the last hour could not be read back: each grant's hour counts as full from now.
+                if d.reason == "starts_file" {
+                    crate::log_line!(
+                        "start grants: starts of the last hour unreadable: each hour counted full"
+                    );
+                    continue;
+                }
                 crate::log_line!(
                     "start grants: dropped {}: {}",
                     if d.project_id.is_empty() {

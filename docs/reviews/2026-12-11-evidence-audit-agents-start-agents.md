@@ -6,7 +6,8 @@ F2610 and F2611 were used. agent-225 built ADR-0170 (t-5861); this round is not 
 **Result: one fix (Medium), one recorded finding (Low), and one question, decided to stay as written.**
 - **F2610 (fixed):** after the node restarted, "Stop the agents started by agents" missed an agent a project's grant had started when
   its asker was no longer in the node's ledger and the agent ran in a folder that is a project of its own.
-- **F2611 (recorded, not fixed):** a grant's starts in the last hour are counted again from zero when the node restarts.
+- **F2611 (fixed later, t-6456):** a grant's starts in the last hour were counted again from zero when the node restarted. The node
+  now keeps them beside the grants.
 - **Question (decided):** `StartedAgentsStop` and `StartGrantEnd` pass no `signed_commands` gate (below). They stay as written:
   agent-224 decided on 2026-12-11.
 
