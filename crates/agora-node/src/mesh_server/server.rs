@@ -1795,6 +1795,23 @@ impl MeshServer {
             .collect()
     }
 
+    /// ADR-0175 decision 6 (t-6332 node step): how each of `agents` the broker knows is reached now and, for `none`, why, in the order
+    /// given; one look under the broker's lock. An agent the broker does not know (it never joined the mesh) is left out.
+    pub fn reach_words_of(&self, agents: &[AgentId]) -> Vec<(AgentId, crate::reach_feed::Reach)> {
+        let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        agents
+            .iter()
+            .filter(|a| m.agent_info(a).is_some())
+            .map(|a| {
+                let reach = crate::reach_feed::Reach {
+                    reach: m.reach(a),
+                    reason: m.reach_reason(a).unwrap_or(""),
+                };
+                (a.clone(), reach)
+            })
+            .collect()
+    }
+
     /// ADR-0147 Amendment B: the keys of what [`Self::unread_of`] gave for one agent, newest first.
     pub fn unread_keys(&self, unread: &agora_mesh::broker::Unread) -> Vec<u64> {
         crate::unread_keys::keys(self.unread_salt.get(), &unread.items)

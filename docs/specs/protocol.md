@@ -3301,7 +3301,8 @@ per-agent counts do not change.
 So that the window can say an agent cannot receive mail, and a sender on another machine can be told its message waits unread, the
 node states each agent's reach and may send a notice about its own agent (t-6332, the maintainer's OK 72190654a). Built so far: the
 schema, and the notices to a sender (B1 to B3): both sides offer `mesh.notice.v1`; and the hub's keeping of the reach (slice C): the hub offers
-`mesh.reach.v1`, which a node offers from its node step.
+`mesh.reach.v1`; and the node's sending of it (the node step): the node offers `mesh.reach.v1`, looks at its running agents' reach
+once a second (`agora_node::reach_feed`), and says it again after an announcement's `AgentStarted`s, as it does unread counts.
 - **`AgentReachChanged`** (`Event` 137, capability `mesh.reach.v1`, gated: `gated_events::GATED`): `agent_id`, `reach` and `reason`,
   words never text. `reach` is the mesh's own word for the agent (`agents_list` `reach`): `waiting`, `wake`, `unread` or `none`, more
   may come; `reason` says why for `none` (`no_mesh_tool` first, later words such as `no_hook` or `no_ready_rule`) and is empty

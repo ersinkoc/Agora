@@ -107,6 +107,7 @@ fn node_announcer(
         // is not 0 is said again right after them (only to a hub that agreed on them).
         if let Some(mesh) = mesh.as_ref().and_then(std::sync::Weak::upgrade) {
             restate_unread(ev, &mesh, &views);
+            restate_reach(ev, &mesh, &views);
         }
         approvals.announce_waiting(|p| ev.approval_requested(p));
         for (e, resumable) in &interrupted {
@@ -267,6 +268,9 @@ pub struct EventSink {
     /// ADR-0147 Amendment B: the last hub link agreed on `mesh.unread_keys.v1` too, so the counts carry their keys
     /// ([`EventSink::unread_keys_link`]). Set and kept as [`Self::unread_link`] is.
     unread_keys_link: AtomicBool,
+    /// ADR-0175 decision 6 (t-6332 node step): the last hub link agreed on `mesh.reach.v1`, so the node records how mail reaches its
+    /// agents ([`EventSink::reach_link`]). Set and kept as [`Self::unread_link`] is.
+    reach_link: AtomicBool,
     /// ADR-0161: the agents' activity lines the hub link sends (`None` until the node sets its chat board).
     activity: std::sync::OnceLock<Arc<crate::activity::Activity>>,
     /// ADR-0166 step 3: the running updaters' output lines the hub link sends where it agreed `agent.self_update.v1`.

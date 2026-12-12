@@ -150,6 +150,9 @@ impl Uplink {
         // ADR-0147 Amendment B: and their keys only for a hub that agreed on them too.
         self.sink
             .set_unread_keys_link(both(agora_protocol::handshake::MESH_UNREAD_KEYS_V1));
+        // ADR-0175 decision 6 (t-6332 node step): how mail reaches its agents only for a hub that agreed on it too.
+        self.sink
+            .set_reach_link(both(agora_protocol::handshake::MESH_REACH_V1));
         // ADR-0171 (t-5890 step 2b): the clones' progress lines only for a hub that agreed on clones too.
         self.sink
             .set_clone_link(both(agora_protocol::handshake::GIT_CLONE_V1));
@@ -346,6 +349,35 @@ mod tests {
             })
             .unwrap();
             assert_eq!(s.unread_link(), agreed, "node {node}, hub {hub}");
+        }
+    }
+
+    /// ADR-0175 decision 6 (t-6332 node step): the node records how mail reaches its agents only when both sides offered
+    /// `mesh.reach.v1`, decided anew at every welcome.
+    #[test]
+    fn reach_is_agreed_only_when_both_sides_offer_it() {
+        let s = bare("reach-link", 1 << 20);
+        let reach = agora_protocol::handshake::MESH_REACH_V1;
+        for (node, hub, agreed) in [
+            (true, true, true),
+            (true, false, false),
+            (false, true, false),
+            (true, true, true),
+        ] {
+            let offered: &[&str] = if node { &[reach] } else { &[] };
+            let mut up = Uplink::new(Arc::clone(&s), "test", offered);
+            up.hello().unwrap();
+            up.on_welcome(&Welcome {
+                chosen_generation: GENERATION,
+                capabilities: if hub {
+                    vec![reach.to_string()]
+                } else {
+                    Vec::new()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(s.reach_link(), agreed, "node {node}, hub {hub}");
         }
     }
 

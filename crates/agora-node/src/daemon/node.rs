@@ -1116,6 +1116,8 @@ impl Node {
                     let mut teams_swept = Instant::now();
                     // ADR-0147 Amendment A: what the hub was told of each running agent's unread count.
                     let mut unread_feed = crate::unread_feed::UnreadFeed::new();
+                    // ADR-0175 decision 6 (t-6332 node step): what the hub was told of how mail reaches each running agent.
+                    let mut reach_feed = crate::reach_feed::ReachFeed::new();
                     while !stop.load(Ordering::Acquire) {
                         // ADR-0095: when the list below is taken (under the lock, after the tick): a dispatch made after this is not
                         // dropped by a list that predates it.
@@ -1425,6 +1427,7 @@ impl Node {
                             notices_looked = Instant::now();
                             look_for_notices(&sup, &mesh, &chat, &views);
                             look_for_unread(&mut unread_feed, &mesh, &ev, &views, notices_looked);
+                            look_for_reach(&mut reach_feed, &mesh, &ev, &views, notices_looked);
                         }
                         // ADR-0175 decision 6 (t-6332): a sender whose direct items wait unread ten minutes is told once.
                         if overdue_looked.elapsed() >= OVERDUE_LOOK_EVERY {

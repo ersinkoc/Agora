@@ -1,0 +1,1 @@
+- A running agent that nothing on its machine can bring messages from other agents now shows "Can't receive mail" on its card and pane header, with why, and a project's Team tab says how mail reaches each live member ("Waiting for mail", "Woken by mail", "Reads mail when it looks"), once its machine and the hub are both on this version (ADR-0175, t-6332).

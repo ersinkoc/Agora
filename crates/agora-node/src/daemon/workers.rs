@@ -1065,6 +1065,65 @@ pub(super) fn look_for_unread(
     }
 }
 
+/// ADR-0175 decision 6 (t-6332 node step): an agent's reach as the event says it; words only (no message, sender or count).
+pub(super) fn reach_changed(id: &AgentId, now: crate::reach_feed::Reach) -> Body {
+    Body::AgentReachChanged(v1::AgentReachChanged {
+        agent_id: id.as_str().to_string(),
+        reach: now.reach.to_string(),
+        reason: now.reason.to_string(),
+    })
+}
+
+/// ADR-0175 decision 6 (t-6332 node step): one look at how mail reaches the running agents the broker knows; what changed is recorded
+/// for the hub, at most once per agent every 5 s ([`crate::reach_feed::ReachFeed`]). Only while the hub link agreed on
+/// `mesh.reach.v1`; otherwise nothing is recorded and the feed forgets what it told, so a hub that agrees later is told each.
+pub(super) fn look_for_reach(
+    feed: &mut crate::reach_feed::ReachFeed,
+    mesh: &crate::mesh_server::MeshServer,
+    ev: &EventSink,
+    views: &[crate::supervisor::AgentView],
+    now: Instant,
+) {
+    if !ev.reach_link() {
+        feed.relinked();
+        return;
+    }
+    let running: Vec<&crate::supervisor::AgentView> = views.iter().filter(|v| v.running).collect();
+    let ids: Vec<AgentId> = running.iter().map(|v| v.id.clone()).collect();
+    // Each with its run: a restart or a resume under the same id is told its reach again (its `AgentStarted` cleared the hub's).
+    let values: Vec<_> = mesh
+        .reach_words_of(&ids)
+        .into_iter()
+        .filter_map(|(id, reach)| {
+            let v = running.iter().find(|v| v.id == id)?;
+            Some((id, (v.run_id, v.restarts), reach))
+        })
+        .collect();
+    for (id, reach) in feed.look(now, &values) {
+        ev.record(reach_changed(&id, reach));
+    }
+}
+
+/// ADR-0175 decision 6: an announcement's `NodeOnline` and `AgentStarted`s clear the hub's reach of the agents they name, so each
+/// running agent's reach is said again right after them (only to a hub that agreed on it). The feed keeps what it told.
+pub(super) fn restate_reach(
+    ev: &EventSink,
+    mesh: &crate::mesh_server::MeshServer,
+    views: &[crate::supervisor::AgentView],
+) {
+    if !ev.reach_link() {
+        return;
+    }
+    let running: Vec<AgentId> = views
+        .iter()
+        .filter(|v| v.running)
+        .map(|v| v.id.clone())
+        .collect();
+    for (id, reach) in mesh.reach_words_of(&running) {
+        ev.restate(reach_changed(&id, reach));
+    }
+}
+
 /// ADR-0147 Amendment A: an announcement's `NodeOnline` and `AgentStarted`s clear the hub's counts of the agents they name, so each
 /// running agent's count that is not 0 is said again right after them (only to a hub that agreed on them). The feed keeps what it
 /// told: at worst it tells a held-back value once more.

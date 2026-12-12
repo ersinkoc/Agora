@@ -75,6 +75,9 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0175 decision 6 (t-6332 B3): sends its notice about its agent to a sender on another machine (`MeshPost.node_notice`) and
     // takes another machine's, each only over a hub that agreed on it.
     agora_protocol::handshake::MESH_NOTICE_V1,
+    // ADR-0175 decision 6 (t-6332 node step): says how mail reaches each running agent (`AgentReachChanged`), only to a hub that
+    // agreed on it.
+    agora_protocol::handshake::MESH_REACH_V1,
     // ADR-0060
     "agent.resume",
     // ADR-0108: the hub passes a person's forget of a closed agent on (`AgentForget` with the node's own id); the node removes the

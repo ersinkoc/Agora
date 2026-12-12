@@ -678,6 +678,103 @@ mod announce_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0175 decision 6 (t-6332 node step): the node records how mail reaches each running agent only for a hub that agreed on
+    /// `mesh.reach.v1`: each agent's word at once, a change at most once every 5 s with the newest word, and after a restart's
+    /// announcement every running agent's word again right after its `AgentStarted` (which clears the hub's). Words only.
+    #[test]
+    fn reach_is_told_to_an_agreed_hub_and_said_again_after_a_restart() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-reach-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = EventSink::open(&dir.join("events"), "n1").unwrap();
+        let mesh = crate::mesh_server::MeshServer::new(
+            &dir.join("m"),
+            agora_mesh::broker::Limits::default(),
+        )
+        .unwrap();
+        for id in ["a", "b"] {
+            mesh.register(agora_mesh::broker::AgentInfo {
+                id: AgentId::new(id),
+                kind: "fixture".into(),
+                node: "n1".into(),
+                project: "p".into(),
+                label: id.into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        }
+        // "c" runs but never joined the mesh: nothing is said of it.
+        let views = [
+            view("a", true, false),
+            view("b", true, false),
+            view("c", true, false),
+        ];
+        let told = |mark: u64| -> Vec<(String, String, String)> {
+            said(&s, mark)
+                .into_iter()
+                .filter_map(|b| match b {
+                    Body::AgentReachChanged(r) => Some((r.agent_id, r.reach, r.reason)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let w = |a: &str, r: &str| (a.to_string(), r.to_string(), String::new());
+        let sec = Duration::from_secs(1);
+        let t0 = Instant::now();
+        let mut feed = crate::reach_feed::ReachFeed::new();
+        // A hub that did not agree is told nothing.
+        let mark = s.next_seq() - 1;
+        look_for_reach(&mut feed, &mesh, &s, &views, t0);
+        assert_eq!(told(mark), []);
+        s.set_reach_link(true);
+        look_for_reach(&mut feed, &mesh, &s, &views, t0 + sec);
+        assert_eq!(told(mark), [w("a", "unread"), w("b", "unread")]);
+        // Enrolled in standby within 5 s: it waits for its turn, then the newest word, once.
+        mesh.set_standby([AgentId::new("a")].into_iter().collect());
+        let mark = s.next_seq() - 1;
+        look_for_reach(&mut feed, &mesh, &s, &views, t0 + 2 * sec);
+        assert_eq!(told(mark), []);
+        look_for_reach(&mut feed, &mesh, &s, &views, t0 + 6 * sec);
+        look_for_reach(&mut feed, &mesh, &s, &views, t0 + 7 * sec);
+        assert_eq!(told(mark), [w("a", "wake")]);
+        // A restart's announcement: each running agent's word again, after its start.
+        let mark = s.next_seq() - 1;
+        s.node_online_with_runs("n1", views.iter());
+        s.announce_present(&views, &[], Announce::Restart);
+        restate_reach(&s, &mesh, &views);
+        let order: Vec<String> = said(&s, mark)
+            .into_iter()
+            .filter_map(|b| match b {
+                Body::NodeOnline(_) => Some("online".to_string()),
+                Body::AgentStarted(e) => Some(format!("started {}", e.agent_id)),
+                Body::AgentReachChanged(r) => Some(format!("reach {} {}", r.agent_id, r.reach)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "online",
+                "started a",
+                "started b",
+                "started c",
+                "reach a wake",
+                "reach b unread"
+            ]
+        );
+        // A hub that does not agree (an older one on the next link) gets no restatement and no change.
+        s.set_reach_link(false);
+        let mark = s.next_seq() - 1;
+        restate_reach(&s, &mesh, &views);
+        mesh.set_standby(Default::default());
+        look_for_reach(&mut feed, &mesh, &s, &views, t0 + 20 * sec);
+        assert_eq!(told(mark), []);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0147 Amendment B: on a link that agreed `mesh.unread_keys.v1` too, a count carries the keys of the agent's newest unread
     /// items, newest first: a copy of a hub post the post's key, any other item a key salted by this node (the salt kept in its data
     /// folder); on a link that agreed only the count it carries none.
