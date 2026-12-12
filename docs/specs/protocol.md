@@ -4108,7 +4108,8 @@ team version, the flow read and runnable with To do and Blocked and the project'
 team, the signature of a device the owner registered on this hub: `approval.signature_invalid` `approval_id` `flow` otherwise), sets the
 flow on the team, stores it with the board and records `FlowChanged` (`REPLACED` for the flow it replaces, then `ENABLED`; `STOPPED` on
 the owner's Stop, `flow.not_enabled` for any other flow or one task's run); any other project's is `protocol.capability_missing`
-`capability` `flow.v1`. It does not run the flow yet (S3d-2) nor offer `flow.v1` for it (S3d-5). A node's own board's goes only to a node
+`capability` `flow.v1`. It runs the flow (S3d-2b, `docs/specs/flows.md`), each step stored with its card change and its `FLOW_STEP`
+history, and does not offer `flow.v1` for it yet (S3d-5). A node's own board's goes only to a node
 that agreed on `flow.v1`. A node told everything again (a new link, or team changes dropped) states each kept flow
 as it stands in a `FlowChanged` after the teams. A client's `FlowCheckRun` is never forwarded, whoever sends it: it is the writer's own
 request. The TOML format of a flow is `docs/specs/flows.md`.

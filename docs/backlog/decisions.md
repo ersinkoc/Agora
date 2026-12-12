@@ -19,7 +19,15 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-_Nothing waits for an answer._
+- **ADR-0169 Amendment A: where a shared card stands in its flow (t-6269, needed by S3d-5).** The hub runs a shared project's flow
+  (S3d-2b), but a window's shared card cannot show the flow's place on it (`TaskSnapshot.flow_run`, which the amendment promises): a
+  shared card is built from the hub's stored events (`TaskChanged`), which carry no run, while a machine's own card carries
+  `LocalTaskBoardRow.flow_run` (12). Options: (a) `TaskChanged.flow_run = 7` (`TaskFlowRun`), set only by the hub on its own
+  shared-board event when a flow step changes a card's place and absent when the card is in no flow; the projection keeps it on the
+  task row and the snapshot copies it; a scoped window's cut follows the task's redaction (its note may carry a check's output tail);
+  append-only, with a golden fixture. The number is checked against `main` at b415cec0a (`TaskChanged` ends at 6) and the work
+  announced on the mesh. (b) No field: a window follows a shared flow only through its `FLOW_STEP` history and `Snapshot.flows`.
+  Recommendation: (a) (agent-75, agent-224).
 
 ## Decided, waiting on the build
 

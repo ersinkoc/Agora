@@ -254,6 +254,11 @@ it, until the window has a place for it (the follow-up stays); when the project 
 - Built (S3d-1b): the relay after each team statement the node answered (`Router::send_shared_flow`, only over `flow.shared.v1`), the
   node keeping the statement in `hub-teams.json` (`HubTeams::take_flow`, `drop_flow`), and the hub refusing a client's shared-project
   flow that names a machine. Dormant until a node offers `flow.shared.v1` (S3d-4).
+- Built (S3d-2): the decision of a step shared by a machine's driver and the hub (`agora_mesh::flow_drive`, S3d-2a; the stored run
+  `agora_mesh::flow_store`, S3d-2b-1), and the hub's runner (S3d-2b-2): every second, each step stored with its card change, its
+  `FLOW_STEP` history and the run in one `store_board`, the owner's device checked before each step, messages as mesh posts from
+  `flow`, and a give or a check paused until S3d-3 and S3d-4. `TaskSnapshot.flow_run` on shared cards needs a field the events carry
+  (`TaskChanged.flow_run`, in `docs/backlog/decisions.md`), so it waits for the maintainer.
 
 ### Build order
 

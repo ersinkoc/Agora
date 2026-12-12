@@ -5,8 +5,8 @@ the node with no I/O, are built (step 2, t-6002: `agora_core::flow::parse`); the
 4 (the run itself is built, S4a). A node's own board takes and stops a flow (S3b-2) and drives its runs (S3b-3a, below) with their
 gives (S3b-3b) and checks (S3b-3c), and its cards show their run (`LocalTaskBoardRow.flow_run`, S3b-3c). It offers `flow.v1`, and
 `flow.give.v1` and `flow.check.v1` under its policy, so the owner's window sets up and stops a flow on it through the hub (S3b-3c). The hub
-takes and stops a shared project's flow (S3d-1a, no machine told yet and no window offered it yet); its runs wait for the hub's runner
-(S3d-2).
+takes and stops a shared project's flow (S3d-1a) and tells the machines that agreed on `flow.shared.v1` (S3d-1b); it runs it
+(S3d-2b, [The hub's runner](#the-hubs-runner-of-a-shared-project)), and no window is offered it yet (S3d-5).
 
 A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
 whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language
@@ -191,8 +191,23 @@ A `message` reaches this machine's agents only: the project's leader, or the age
 (`[flow <name>] <text>`). A message to the person has no inbox on a machine's own board yet: the node's log keeps it. Each step is a
 line in the node's log (the task, the step and what was done); the board's audit is `FlowChanged`, and the card in hand (and its review
 task) shows its run as `LocalTaskBoardRow.flow_run` (S3b-3c): the flow, the step, its loops, the last note and whether it runs, waits or
-is paused. A task history of the flow's steps comes with S3d (t-6003 Q1; its kind `FLOW_STEP` is in the schema, ADR-0169 Amendment
-A).
+is paused. A machine's own board records no history of the flow's steps yet (the hub does, below; a follow-up).
+
+## The hub's runner of a shared project
+
+ADR-0169 Amendment A, S3d-2b (`crates/agora-hub/src/hub/flows.rs`). Every second the serving hub takes the next steps of each shared
+project's enabled flow with the same decision as a machine's driver (`agora_mesh::flow_drive::decide`), its team's agents on any
+machine. Each step is stored with the card change it makes in one `store_board`: the flow's run (its state, budget use, the task in
+hand and its run) is kept with the stored board beside the owner's statement and who enabled it, so a restart goes on from the last
+stored step, and a store that fails puts the board and the run back together. Before each step the person who enabled the flow must
+still have the signing device on the hub (revoked: the run in hand waits for the owner, refused). Each step it took on a task is that
+task's history, kind `FLOW_STEP` (decision 5): the actor is the person who enabled it and the agent `flow:<name>`, the text
+`<step> · <why> · went back <n>`, why being the board fact it read (`open`, `reported`, `given_back`, `review_accepted`, …), the action
+(`taken`, `moved`, `messaged`, `blocked`) or how the run ended (`next`, `returned`, `task_gone`, …). A spent budget or the expiry is
+recorded as `FlowChanged` with no person, and the machines are told it as a stop. A `message` goes to the team's agent on its machine
+as a mesh post from `flow` (`[flow <name>] <text>`), best effort; one to the person is kept in the hub's log. A give or a check waits
+for the machines (S3d-3, S3d-4): the run pauses, refused. A shared card does not show its run yet: that needs a field the maintainer
+decides (`docs/backlog/decisions.md`).
 
 ## How a node runs a check
 

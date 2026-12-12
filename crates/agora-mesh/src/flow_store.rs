@@ -77,7 +77,7 @@ fn pause_of(word: &str) -> Option<Pause> {
     })
 }
 
-fn end_word(e: EndWhy) -> &'static str {
+pub(crate) fn end_word(e: EndWhy) -> &'static str {
     match e {
         EndWhy::Next => "next",
         EndWhy::Returned => "returned",
@@ -234,6 +234,91 @@ pub fn restore(s: StoredRun) -> Option<RunState> {
     })
 }
 
+/// The most checks of the last hour a store keeps (the most a statement may allow).
+const MAX_CHECKS: usize = agora_core::flow_run::MAX_CHECKS_PER_HOUR as usize;
+
+/// t-6269 S3d-2b: what a shared project's flow has done since it was enabled, as the hub's stored board keeps it beside the flow's
+/// statement and state (a node's own board keeps the same fields with each project's).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct StoredRuntime {
+    #[serde(default)]
+    tasks_taken: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    checks: Vec<u64>,
+    #[serde(default)]
+    next_take: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    run: Option<StoredRun>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    given_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review_task: Option<String>,
+}
+
+/// A board's task id (`t-<n>`, n > 0, as the board writes it).
+fn task_id_ok(id: &str) -> bool {
+    id.strip_prefix("t-")
+        .and_then(|n| n.parse::<u64>().ok())
+        .is_some_and(|n| n > 0 && id == format!("t-{n}"))
+}
+
+/// `rt`'s use, run and task in hand as a store keeps them (its hash and state are kept beside, with the statement).
+pub fn store_runtime(rt: &crate::flow_drive::FlowRuntime) -> StoredRuntime {
+    StoredRuntime {
+        tasks_taken: rt.used.tasks_taken,
+        checks: rt.used.checks.clone(),
+        next_take: rt.used.next_take,
+        task: rt.task.clone(),
+        run: rt.run.as_ref().map(store),
+        given_agent: rt.given_agent.clone(),
+        review_task: rt.review_task.clone(),
+    }
+}
+
+/// A stored runtime of the flow `sha256` in `state`, read back; `None` for one no flow could have done. A check out when the store was
+/// written is lost, never sent again by itself (t-6003 Q4).
+pub fn restore_runtime(
+    sha256: [u8; 32],
+    state: agora_protocol::v1::FlowState,
+    s: StoredRuntime,
+) -> Option<crate::flow_drive::FlowRuntime> {
+    if s.checks.len() > MAX_CHECKS
+        || s.next_take >= agora_core::flow::MAX_STEPS
+        || s.task.as_deref().is_some_and(|t| !task_id_ok(t))
+        || s.review_task.as_deref().is_some_and(|t| !task_id_ok(t))
+        || s.given_agent
+            .as_ref()
+            .is_some_and(|a| a.is_empty() || a.len() > 256)
+        || (s.run.is_some() && s.task.is_none())
+    {
+        return None;
+    }
+    let run = match s.run {
+        Some(run) => {
+            let mut run = restore(run)?;
+            run.lose_check();
+            Some(run)
+        }
+        None => None,
+    };
+    Some(crate::flow_drive::FlowRuntime {
+        sha256,
+        state,
+        used: agora_core::flow_run::FlowUse {
+            tasks_taken: s.tasks_taken,
+            checks: s.checks,
+            next_take: s.next_take,
+        },
+        task: s.task,
+        run,
+        given_agent: s.given_agent,
+        review_task: s.review_task,
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -314,5 +399,73 @@ mod tests {
         let mut twice = store(&run);
         twice.loops.push((4, "if_false".into(), 1));
         assert_eq!(restore(twice), None);
+    }
+
+    /// t-6269 S3d-2b: a flow's runtime reads back as itself (a check out is lost); one no flow could have done is refused.
+    #[test]
+    fn a_runtime_reads_back_as_it_was_stored() {
+        use crate::flow_drive::FlowRuntime;
+        use agora_protocol::v1::FlowState;
+        let mut rt = FlowRuntime::enabled([7; 32]);
+        rt.used.tasks_taken = 2;
+        rt.used.checks = vec![5, 6];
+        rt.used.next_take = 1;
+        rt.task = Some("t-4".into());
+        rt.given_agent = Some("n2/dev".into());
+        rt.review_task = Some("t-9".into());
+        rt.run = Some(RunState {
+            step: 2,
+            phase: Phase::Given { claim_revision: 3 },
+            paused: None,
+            loops: BTreeMap::new(),
+            loop_count: 1,
+            steps_used: 4,
+            last_note: None,
+            tail: None,
+            carried: None,
+            sent_back: false,
+            given_to: Holder::Task,
+        });
+        let json = serde_json::to_vec(&store_runtime(&rt)).unwrap();
+        let back = serde_json::from_slice(&json).unwrap();
+        assert_eq!(
+            restore_runtime([7; 32], FlowState::Enabled, back),
+            Some(rt.clone())
+        );
+        let mut sent = rt.clone();
+        if let Some(run) = sent.run.as_mut() {
+            run.phase = Phase::CheckSent {
+                run_id: [1; 16],
+                at_ms: 9,
+            };
+        }
+        let back = restore_runtime([7; 32], FlowState::Enabled, store_runtime(&sent)).unwrap();
+        let run = back.run.unwrap();
+        assert_eq!((run.phase, run.paused), (Phase::At, Some(Pause::CheckLost)));
+        assert_eq!(
+            restore_runtime([7; 32], FlowState::Stopped, StoredRuntime::default()),
+            Some(FlowRuntime {
+                state: FlowState::Stopped,
+                ..FlowRuntime::enabled([7; 32])
+            })
+        );
+        for broken in [
+            r#"{"task":"t-0"}"#,
+            r#"{"task":"4"}"#,
+            r#"{"review_task":"t-04"}"#,
+            r#"{"given_agent":""}"#,
+            r#"{"next_take":64}"#,
+        ] {
+            let s: StoredRuntime = serde_json::from_str(broken).unwrap();
+            assert_eq!(
+                restore_runtime([7; 32], FlowState::Enabled, s),
+                None,
+                "{broken}"
+            );
+        }
+        let mut orphan = store_runtime(&rt);
+        orphan.task = None;
+        assert_eq!(restore_runtime([7; 32], FlowState::Enabled, orphan), None);
+        assert!(serde_json::from_str::<StoredRuntime>(r#"{"asleep":1}"#).is_err());
     }
 }

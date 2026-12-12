@@ -223,7 +223,12 @@ struct Joins {
 }
 
 /// A project's board at one moment (see [`Boards::checkpoint`]).
-pub struct Checkpoint(Option<Mesh>, BTreeMap<String, u64>, Option<Loaded>);
+pub struct Checkpoint(
+    Option<Mesh>,
+    BTreeMap<String, u64>,
+    Option<Loaded>,
+    Option<teams::HubFlow>,
+);
 
 /// A board restored from the store and not synced since: the hub position it was stored through, and for a board merged from parts
 /// stored at different positions, each holder's own part's position (follow-ups, "Merged boards and the stored position"). A holder
@@ -320,10 +325,10 @@ pub struct Boards {
     /// back with it; a grant without one (set before this, or handed over with a machine's board) names nobody, and a leader's hand-on
     /// under it is refused. Taken after `by_project`, never before it.
     granted_by: Mutex<BTreeMap<String, (u64, String)>>,
-    /// ADR-0169 Amendment A (t-6269 S3d-1a): the state of the flow each shared project's team keeps, by project, with the flow's
-    /// SHA-256: a state names only that flow. Stored with the team and read back with it; a kept flow with no state here is stopped.
-    /// Taken after `by_project`, never before it.
-    flow_states: Mutex<BTreeMap<String, ([u8; 32], agora_protocol::v1::FlowState)>>,
+    /// ADR-0169 Amendment A (t-6269 S3d-1a, S3d-2b): what the flow each shared project's team keeps has done (its state, its budget use,
+    /// the task in hand and its run) and who enabled it, by project, for that flow only (its SHA-256). Stored with the team and read
+    /// back with it, and put back with a checkpoint; a kept flow with nothing here is stopped. Taken after `by_project`, never before it.
+    flows: Mutex<BTreeMap<String, teams::HubFlow>>,
 }
 
 /// ADR-0124 Amendment B: the runs whose leases the project's board keeps while their agents are off it (their node started again and
@@ -553,7 +558,14 @@ impl Boards {
             .unwrap_or_else(|e| e.into_inner())
             .get(project)
             .cloned();
-        Checkpoint(g.get(project).cloned(), runs, loaded)
+        // t-6269 S3d-2b: what its flow has done goes back with it, so a flow's step and its card change are undone together.
+        let flow = self
+            .flows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .cloned();
+        Checkpoint(g.get(project).cloned(), runs, loaded, flow)
     }
 
     /// Puts a project's board back as [`checkpoint`](Self::checkpoint) saw it (no board then: none now).
@@ -579,6 +591,11 @@ impl Boards {
         match saved.2 {
             Some(l) => loaded.insert(project.to_string(), l),
             None => loaded.remove(project),
+        };
+        let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+        match saved.3 {
+            Some(f) => flows.insert(project.to_string(), f),
+            None => flows.remove(project),
         };
     }
 
@@ -908,7 +925,7 @@ impl Boards {
             teams::team_json(&team, self.granted_by_locked(project, &team).as_deref())
         {
             // ADR-0169 Amendment A (t-6269 S3d-1a): its flow, which an older hub ignores.
-            if let Some(flow) = teams::flow_json(&team, self.flow_state_locked(project, &team)) {
+            if let Some(flow) = teams::flow_json(&team, self.flow_locked(project, &team).as_ref()) {
                 team_json["flow"] = flow;
             }
             stored["team"] = team_json;
@@ -1656,10 +1673,8 @@ impl Boards {
         let granted_by = team
             .as_ref()
             .and_then(|team| Some((team.grant()?.version, teams::granted_by_of(&v, team)?)));
-        // ADR-0169 Amendment A (t-6269 S3d-1a): the state of its flow, kept only for the flow restored with it.
-        let flow_state = team
-            .as_ref()
-            .and_then(|team| Some((team.flow()?.sha256, teams::flow_state_of(&v, team)?)));
+        // ADR-0169 Amendment A (t-6269 S3d-1a, S3d-2b): what its flow has done, kept only for the flow restored with it.
+        let flow = team.as_ref().and_then(|team| teams::flow_of(&v, team));
         let restarted = self
             .restarted
             .lock()
@@ -1679,7 +1694,7 @@ impl Boards {
             mesh.install_team(project, team);
         }
         self.set_granted_by(project, granted_by);
-        self.set_flow_state(project, flow_state);
+        self.set_flow(project, flow);
         if v["durable_writer"].as_bool() == Some(true) {
             mesh.pin_shared_board();
         }

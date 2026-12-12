@@ -526,6 +526,7 @@ pub(super) async fn run_with(
         () = send_held_notices(Arc::clone(&state.hub)) => {}
         () = end_expired_grants(Arc::clone(&state.hub)) => {}
         () = record_team_refusals(Arc::clone(&state.hub)) => {}
+        () = run_shared_flows(Arc::clone(&state.hub)) => {}
         () = accept_connections(listener, Arc::clone(&state), tls) => {}
     }
 }
@@ -591,6 +592,18 @@ pub(super) async fn record_team_refusals(hub: Arc<Hub>) {
         hub.team_refusals_owed().await;
         let hub = Arc::clone(&hub);
         let _ = tokio::task::spawn_blocking(move || hub.write_team_refusals(now_ms())).await;
+    }
+}
+
+/// ADR-0169 Amendment A (t-6269 S3d-2b): every second, the shared projects' enabled flows take their next steps
+/// (`Hub::drive_shared_flows`), off the runtime's threads (it writes the store). Only a serving hub runs this loop; a standby runs none.
+pub(super) async fn run_shared_flows(hub: Arc<Hub>) {
+    let mut tick = tokio::time::interval(crate::hub::FLOW_TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let hub = Arc::clone(&hub);
+        let _ = tokio::task::spawn_blocking(move || hub.drive_shared_flows(now_ms())).await;
     }
 }
 

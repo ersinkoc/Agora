@@ -8,11 +8,15 @@
 //! is left out without the team. An expired grant is kept: the hub's sweep states its end (`Hub::end_expired_grants`).
 //! ADR-0169 Amendment A (t-6269 S3d-1a): the flow the owner enabled is kept the same way (`flow`: its signed statement, hex, and its
 //! state), read back from the statement only; a damaged one is left out without the team, and a state the hub cannot read is a stop.
+//! S3d-2b: beside them, what the flow has done (`run`: its budget use and the task in hand, [`agora_mesh::flow_store::StoredRuntime`])
+//! and who enabled it (`by`), stored with the board in the same row as the cards a step changes; a run the hub cannot read stops the
+//! flow, so nothing runs that it cannot account for.
 
 use agora_core::team::{
     AgentIdentity, GrantAction, KeptFlow, LeaderGrant, Role, TeamMember, TeamState,
 };
 use agora_core::{AgentId, NodeId, RunId};
+use agora_mesh::flow_drive::FlowRuntime;
 use agora_protocol::v1::FlowState;
 use serde_json::{json, Value};
 
@@ -76,28 +80,77 @@ fn state_word(state: FlowState) -> &'static str {
     }
 }
 
-/// ADR-0169 Amendment A (t-6269 S3d-1a): `team`'s flow as the stored board keeps it beside the team (`team.flow`), with `state`; `None`
-/// when the team keeps none. A flow with no state known is stored stopped, so nothing the hub cannot account for runs.
-pub(crate) fn flow_json(team: &TeamState, state: Option<FlowState>) -> Option<Value> {
-    let flow = team.flow()?;
-    Some(json!({
-        "statement": flow.statement.iter().map(|b| format!("{b:02x}")).collect::<String>(),
-        "state": state_word(state.unwrap_or(FlowState::Stopped)),
-    }))
+/// What the hub keeps of a shared project's flow beside the statement the team keeps: what it has done, and the person who enabled it
+/// (the actor of its history, and whose devices must still vouch for it at each step).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HubFlow {
+    pub(crate) run: FlowRuntime,
+    pub(crate) by: String,
 }
 
-/// ADR-0169 Amendment A (t-6269 S3d-1a): the state a stored board keeps for `team`'s flow (`team` as [`team_of`] read it): `None` when
-/// the team keeps no flow; a word the hub does not know is a stop.
-pub(crate) fn flow_state_of(stored: &Value, team: &TeamState) -> Option<FlowState> {
-    team.flow()?;
-    Some(
-        match stored.get("team")?.get("flow")?.get("state")?.as_str() {
-            Some("enabled") => FlowState::Enabled,
-            Some("budget_spent") => FlowState::BudgetSpent,
-            Some("expired") => FlowState::Expired,
-            _ => FlowState::Stopped,
-        },
-    )
+/// What a step of a shared project's flow did on its board ([`super::Boards::flow_step`]), to be stored.
+pub(crate) struct FlowStepped {
+    /// The board's own events of the card change it made.
+    pub(crate) events: Vec<agora_protocol::v1::event::Body>,
+    /// What the flow has done now.
+    pub(crate) run: FlowRuntime,
+    /// To send once stored.
+    pub(crate) notices: Vec<agora_mesh::flow_drive::Notice>,
+    /// For the cards' history.
+    pub(crate) taken: Vec<agora_mesh::flow_drive::Taken>,
+}
+
+/// ADR-0169 Amendment A (t-6269 S3d-1a, S3d-2b): `team`'s flow as the stored board keeps it beside the team (`team.flow`), with what it
+/// has done (`flow`, for that very flow only); `None` when the team keeps none. A flow with nothing known of it is stored stopped, so
+/// nothing the hub cannot account for runs.
+pub(crate) fn flow_json(team: &TeamState, flow: Option<&HubFlow>) -> Option<Value> {
+    let kept = team.flow()?;
+    let flow = flow.filter(|f| f.run.sha256 == kept.sha256);
+    let mut stored = json!({
+        "statement": kept.statement.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+        "state": state_word(flow.map_or(FlowState::Stopped, |f| f.run.state)),
+    });
+    if let Some(f) = flow {
+        if let Ok(run) = serde_json::to_value(agora_mesh::flow_store::store_runtime(&f.run)) {
+            stored["run"] = run;
+        }
+        stored["by"] = json!(f.by);
+    }
+    Some(stored)
+}
+
+/// ADR-0169 Amendment A (t-6269 S3d-1a, S3d-2b): what a stored board keeps of `team`'s flow (`team` as [`team_of`] read it): `None`
+/// when the team keeps no flow. A state word the hub does not know is a stop; a run it cannot read stops the flow afresh (logged).
+pub(crate) fn flow_of(stored: &Value, team: &TeamState) -> Option<HubFlow> {
+    let sha256 = team.flow()?.sha256;
+    let flow = stored.get("team")?.get("flow")?;
+    let state = match flow.get("state").and_then(Value::as_str) {
+        Some("enabled") => FlowState::Enabled,
+        Some("budget_spent") => FlowState::BudgetSpent,
+        Some("expired") => FlowState::Expired,
+        _ => FlowState::Stopped,
+    };
+    let by = flow
+        .get("by")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let fresh = |state| FlowRuntime {
+        state,
+        ..FlowRuntime::enabled(sha256)
+    };
+    let run = match flow.get("run") {
+        // Stored before its runner (S3d-1a): nothing done yet.
+        None => fresh(state),
+        Some(run) => serde_json::from_value(run.clone())
+            .ok()
+            .and_then(|s| agora_mesh::flow_store::restore_runtime(sha256, state, s))
+            .unwrap_or_else(|| {
+                crate::log_line!("board.load: a flow's run could not be read; the flow is stopped");
+                fresh(FlowState::Stopped)
+            }),
+    };
+    Some(HubFlow { run, by })
 }
 
 /// The owner's signed grant as the protocol carries it, read from the statement the team keeps (`None` if it does not decode).
@@ -403,47 +456,161 @@ impl super::Boards {
         Some((team.grant()?.version, user))
     }
 
-    /// ADR-0169 Amendment A (t-6269 S3d-1a): the state of `project`'s flow, for the flow of that SHA-256 (`None`: none known).
-    pub(crate) fn set_flow_state(&self, project: &str, state: Option<([u8; 32], FlowState)>) {
-        let mut states = self.flow_states.lock().unwrap_or_else(|e| e.into_inner());
-        match state {
-            Some(state) => {
-                states.insert(project.to_owned(), state);
+    /// ADR-0169 Amendment A (t-6269 S3d-2b): what `project`'s flow has done and who enabled it (`None`: nothing known).
+    pub(crate) fn set_flow(&self, project: &str, flow: Option<HubFlow>) {
+        let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+        match flow {
+            Some(flow) => {
+                flows.insert(project.to_owned(), flow);
             }
             None => {
-                states.remove(project);
+                flows.remove(project);
             }
         }
     }
 
-    /// ADR-0169 Amendment A (t-6269 S3d-1a): the state of `team`'s flow on `project`'s board, for that very flow only (`None`: the team
-    /// keeps no flow, or no state is known for it). Takes only the `flow_states` lock, so a caller may hold `by_project`.
-    pub(crate) fn flow_state_locked(&self, project: &str, team: &TeamState) -> Option<FlowState> {
+    /// What `project`'s flow has done, for `team`'s flow only (`None`: the team keeps no flow, or nothing is known of it). Takes only
+    /// the `flows` lock, so a caller may hold `by_project`.
+    pub(crate) fn flow_locked(&self, project: &str, team: &TeamState) -> Option<HubFlow> {
         let sha256 = team.flow()?.sha256;
-        self.flow_states
+        self.flows
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(project)
-            .filter(|(of, _)| *of == sha256)
-            .map(|(_, state)| *state)
+            .filter(|f| f.run.sha256 == sha256)
+            .cloned()
     }
 
-    /// ADR-0169 Amendment A (t-6269 S3d-1a): the flow `project`'s team keeps and its state (a kept flow with no state known is stopped).
-    pub(crate) fn flow(&self, project: &str) -> Option<(KeptFlow, FlowState)> {
+    /// ADR-0169 Amendment A (t-6269 S3d-1a): the flow `project`'s team keeps and what it has done (a kept flow with nothing known of it
+    /// is stopped, and enabled by no one).
+    pub(crate) fn flow(&self, project: &str) -> Option<(KeptFlow, HubFlow)> {
         let team = self.team(project);
-        let state = self
-            .flow_state_locked(project, &team)
-            .unwrap_or(FlowState::Stopped);
-        Some((team.flow()?.clone(), state))
+        let kept = team.flow()?.clone();
+        let flow = self.flow_locked(project, &team).unwrap_or_else(|| HubFlow {
+            run: FlowRuntime {
+                state: FlowState::Stopped,
+                ..FlowRuntime::enabled(kept.sha256)
+            },
+            by: String::new(),
+        });
+        Some((kept, flow))
     }
 
-    /// The state of `project`'s flow as it is set now, to put back after a store that failed.
-    pub(crate) fn flow_state_saved(&self, project: &str) -> Option<([u8; 32], FlowState)> {
-        self.flow_states
+    /// t-6269 S3d-2b: the projects whose flow is enabled, for the runner to look at.
+    pub(crate) fn enabled_flows(&self) -> Vec<String> {
+        self.flows
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(project)
-            .copied()
+            .iter()
+            .filter(|(_, f)| f.run.state == FlowState::Enabled)
+            .map(|(p, _)| p.clone())
+            .collect()
+    }
+
+    /// t-6269 S3d-2b: one step of `project`'s flow on its shared board, from `before` (what it has done, as read under the hub's lock),
+    /// as [`agora_mesh::flow_drive::decide`] says: the card change it makes applied to the board, and what the flow has done set, both
+    /// not stored yet (the caller stores the board, or puts its checkpoint back). A give or a check pauses the run (refused) until the
+    /// machines take a shared project's flow (S3d-3, S3d-4); a card change the board refuses pauses it too, and one it cannot make now
+    /// waits. `None` when the flow waits.
+    pub(crate) fn flow_step(
+        &self,
+        project: &str,
+        step: &agora_mesh::flow_drive::StepIn<'_>,
+        before: &HubFlow,
+        log: &mut Vec<String>,
+    ) -> Option<FlowStepped> {
+        use agora_mesh::flow_drive::{decide, Decision};
+        use agora_protocol::ErrorCode;
+        let name = step.statement.name.as_str();
+        // The run in hand paused for the owner, refused: `None` when there is none, or it waits already.
+        let refused = |rt: &FlowRuntime| {
+            let mut paused = rt.clone();
+            let run = paused.run.as_mut().filter(|r| r.paused.is_none())?;
+            run.paused = Some(agora_core::flow_run::Pause::Refused);
+            Some(paused)
+        };
+        let waits = |code: ErrorCode| {
+            matches!(
+                code,
+                ErrorCode::BoardUnavailable | ErrorCode::BoardFull | ErrorCode::FlowNotEnabled
+            )
+        };
+        let mut g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let mesh = g.get_mut(project)?;
+        let mut run_id = || {
+            let mut id = [0u8; 16];
+            ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut id)
+                .ok()
+                .map(|()| id)
+        };
+        let (run, notices, taken) = match decide(step, &before.run, mesh, &mut run_id, log) {
+            Decision::Wait => return None,
+            Decision::Write(w) => {
+                let set = match &w.set_aside {
+                    Some((task, reason)) => mesh.flow_set_aside(project, task, *reason),
+                    None => Ok(()),
+                };
+                match set {
+                    Ok(()) => (w.runtime, w.notices, w.taken),
+                    Err(e) => {
+                        log.push(format!(
+                            "flow: {project} {name}: step not written ({:?})",
+                            e.code
+                        ));
+                        if waits(e.code) {
+                            return None;
+                        }
+                        (refused(&before.run)?, Vec::new(), Vec::new())
+                    }
+                }
+            }
+            Decision::MakeReview {
+                mut made,
+                task,
+                step_id,
+            } => match mesh.flow_create_review(project, &task, step.now_ms) {
+                Ok(review) => {
+                    log.push(format!(
+                        "flow: {project} {name}: task {task} step {step_id}: review task {} made",
+                        review.as_str()
+                    ));
+                    made.review_task = Some(review.as_str().to_string());
+                    (made, Vec::new(), Vec::new())
+                }
+                Err(e) => {
+                    log.push(format!(
+                        "flow: {project} {name}: task {task}: no review task made ({:?})",
+                        e.code
+                    ));
+                    if waits(e.code) {
+                        return None;
+                    }
+                    (refused(&before.run)?, Vec::new(), Vec::new())
+                }
+            },
+            // The machines take no shared project's give or check yet (`flow.shared.v1`, S3d-3 and S3d-4).
+            Decision::Give(_) | Decision::Check(_) => {
+                log.push(format!(
+                    "flow: {project} {name}: a give or a check waits for the machines (flow.shared.v1)"
+                ));
+                (refused(&before.run)?, Vec::new(), Vec::new())
+            }
+        };
+        let events = mesh.take_events();
+        drop(g);
+        self.set_flow(
+            project,
+            Some(HubFlow {
+                run: run.clone(),
+                by: before.by.clone(),
+            }),
+        );
+        Some(FlowStepped {
+            events,
+            run,
+            notices,
+            taken,
+        })
     }
 
     /// Puts `team` in place on `project`'s board, as a stored board's load does.
@@ -642,15 +809,26 @@ mod tests {
         })
     }
 
-    /// ADR-0169 Amendment A (t-6269 S3d-1a): the flow is stored with the team as the owner's statement and its state, and read back
-    /// from those bytes alone; a state the hub does not know is a stop, and a damaged flow, or one made after the team's version, is
-    /// left out with the team kept.
+    /// ADR-0169 Amendment A (t-6269 S3d-1a, S3d-2b): the flow is stored with the team as the owner's statement, its state, what it has
+    /// done and who enabled it, and read back from those alone; a state the hub does not know is a stop, a run it cannot read stops the
+    /// flow afresh, one stored before its runner has done nothing, and a damaged flow, or one made after the team's version, is left out
+    /// with the team kept.
     #[test]
-    fn a_flow_comes_back_from_the_stored_board_with_its_state() {
+    fn a_flow_comes_back_from_the_stored_board_with_its_state_and_run() {
         let kept = flow_from_statement(&flow_statement(3)).unwrap();
         let with_flow = team().with_flow(Some(kept.clone())).unwrap();
+        let mut done = FlowRuntime::enabled(kept.sha256);
+        done.used.tasks_taken = 1;
+        done.task = Some("t-2".into());
+        let flow = |state| HubFlow {
+            run: FlowRuntime {
+                state,
+                ..done.clone()
+            },
+            by: "owner".into(),
+        };
         assert!(
-            flow_json(&team(), Some(FlowState::Enabled)).is_none(),
+            flow_json(&team(), Some(&flow(FlowState::Enabled))).is_none(),
             "no flow"
         );
         for (state, word) in [
@@ -660,29 +838,66 @@ mod tests {
             (Some(FlowState::Expired), "expired"),
             (None, "stopped"),
         ] {
+            let kept_flow = state.map(flow);
             let mut stored = team_json(&with_flow, None).unwrap();
-            stored["flow"] = flow_json(&with_flow, state).unwrap();
+            stored["flow"] = flow_json(&with_flow, kept_flow.as_ref()).unwrap();
             assert_eq!(stored["flow"]["state"], word);
             let stored = json!({ "team": stored });
             let back = team_of(&stored).unwrap();
             assert_eq!(back, with_flow);
             assert_eq!(back.flow(), Some(&kept));
-            assert_eq!(
-                flow_state_of(&stored, &back),
-                Some(state.unwrap_or(FlowState::Stopped))
-            );
+            let read = flow_of(&stored, &back).unwrap();
+            match kept_flow {
+                Some(f) => assert_eq!(read, f),
+                None => assert_eq!(
+                    (read.run, read.by.as_str()),
+                    (
+                        FlowRuntime {
+                            state: FlowState::Stopped,
+                            ..FlowRuntime::enabled(kept.sha256)
+                        },
+                        ""
+                    )
+                ),
+            }
         }
+        // Another flow's run is not this one's: stored stopped, with nothing done.
+        let mut other = flow(FlowState::Enabled);
+        other.run.sha256 = [9; 32];
+        assert_eq!(
+            flow_json(&with_flow, Some(&other)).unwrap(),
+            flow_json(&with_flow, None).unwrap()
+        );
         let good = {
             let mut t = team_json(&with_flow, None).unwrap();
-            t["flow"] = flow_json(&with_flow, Some(FlowState::Enabled)).unwrap();
+            t["flow"] = flow_json(&with_flow, Some(&flow(FlowState::Enabled))).unwrap();
             t
         };
         let mut unknown = good.clone();
         unknown["flow"]["state"] = json!("running");
         let unknown = json!({ "team": unknown });
         assert_eq!(
-            flow_state_of(&unknown, &team_of(&unknown).unwrap()),
+            flow_of(&unknown, &team_of(&unknown).unwrap()).map(|f| f.run.state),
             Some(FlowState::Stopped)
+        );
+        // Stored before its runner (S3d-1a): its state, nothing done.
+        let mut older = good.clone();
+        older["flow"].as_object_mut().unwrap().remove("run");
+        older["flow"].as_object_mut().unwrap().remove("by");
+        let older = json!({ "team": older });
+        assert_eq!(
+            flow_of(&older, &team_of(&older).unwrap()).map(|f| (f.run, f.by)),
+            Some((FlowRuntime::enabled(kept.sha256), String::new()))
+        );
+        let mut damaged = good.clone();
+        damaged["flow"]["run"]["task"] = json!("t-0");
+        let damaged = json!({ "team": damaged });
+        assert_eq!(
+            flow_of(&damaged, &team_of(&damaged).unwrap()).map(|f| f.run),
+            Some(FlowRuntime {
+                state: FlowState::Stopped,
+                ..FlowRuntime::enabled(kept.sha256)
+            })
         );
         let later = hex_of(&flow_statement(4));
         let mut changed = flow_statement(3);
@@ -694,7 +909,7 @@ mod tests {
             let back = team_of(&json!({ "team": t })).unwrap();
             assert_eq!((back.flow(), back.version()), (None, 3), "{statement}");
         }
-        assert!(flow_state_of(
+        assert!(flow_of(
             &json!({ "team": team_json(&team(), None).unwrap() }),
             &team()
         )

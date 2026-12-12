@@ -77,6 +77,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   every device needs a new clipboard command (schema: the maintainer's OK). After a reload, a copy this window sent is listed back
   under "From your other devices" (the window remembers its own item ids in memory only); a source label naming the sending device
   would need the device's own name in the sealed preview. **decision**
+- **A machine's own board records no history of its flow's steps** (t-6269 S3d-2b, ADR-0169 Amendment A decision 5, 2026-12-12). The
+  hub writes `FLOW_STEP` for each step of a shared project's flow (`docs/specs/flows.md` "The hub's runner of a shared project"); the
+  node's driver gets the same steps from `agora_mesh::flow_drive::decide` (`Write.taken`) and drops them for now.
 - **A flow's message to the person on a machine's own board is only in the node's log** (t-6003 Q9, t-6005 S5, 2026-12-11). That board
   has no inbox for the person (`docs/specs/flows.md` "Running a flow on a node's board"); the window shows nothing of it. (A card the flow
   set aside there now says "Blocked by the flow" in Backlog.)

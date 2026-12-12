@@ -4,11 +4,17 @@
 //! takes the statement as a node's board takes one for its own project (`control/flow.rs`): the statement's shape, the flow read and
 //! runnable on a board with To do and Blocked, every slot bound, each named agent a member of the team, the next team version, and the
 //! signature. The flow is set on the team at that version and stored with the board (`board/teams.rs`), and `FlowChanged` is recorded
-//! as the hub's own event, so the window's `Snapshot.flows` shows it. Nothing runs it yet (S3d-2), and no machine is told of it yet
-//! (S3d-1b): no `flow.v1` is offered for a shared project before then.
+//! as the hub's own event, so the window's `Snapshot.flows` shows it. The machines are told of it after the team statement (S3d-1b).
+//!
+//! S3d-2b: the hub runs it ([`Hub::drive_shared_flows`], every [`FLOW_TICK`]) with the runner a node's board uses
+//! ([`agora_mesh::flow_drive::decide`], with the team's agents on any machine): each step is stored with the card change it makes and
+//! its `FLOW_STEP` history in one `store_board`, so a restart goes on from the last stored step; a failed store puts the board and the
+//! run back together. Before each step the owner who enabled it must still have the signing device on this hub. A give or a check
+//! pauses the run until the machines take a shared project's flow (S3d-3, S3d-4). No `flow.v1` is offered for a shared project yet.
 
 use agora_core::team::{AgentIdentity, KeptFlow, TeamChange, TeamError};
 use agora_core::{AgentId, NodeId, RunId};
+use agora_mesh::flow_drive::{FlowRuntime, Notice, Reach, StepIn};
 use agora_protocol::v1::{self, command_request::Command as C, CommandRequest, FlowState};
 use agora_protocol::{Error, ErrorCode};
 
@@ -28,6 +34,21 @@ fn signature_invalid() -> Error {
 
 fn not_enabled() -> Error {
     Error::new(ErrorCode::FlowNotEnabled)
+}
+
+/// How often the hub's runner looks at the shared flows with nothing to wake it: a wait's `seconds`, the expiry, a card that moved.
+pub(crate) const FLOW_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+/// The most steps one pass takes for one flow, each under the hub's lock for one store; the next tick goes on.
+const STEPS_PER_PASS: usize = 16;
+
+/// Whether `by`, who enabled the flow, still has the device that signed `s` on this hub, and its signature holds.
+fn still_vouched(store: &crate::store::SqliteStore, by: &str, s: &v1::FlowStatement) -> bool {
+    !by.is_empty()
+        && crate::devices::Devices::new(store)
+            .trusted_key_of(by, &s.signer_device_id)
+            .is_ok_and(|key| {
+                crate::devices::verifies(&key, &agora_protocol::flow::message_of(s), &s.signature)
+            })
 }
 
 /// What a flow's `FlowInfo` says of the flow `kept` for `project` in `state` (the node's `flow_info`).
@@ -123,8 +144,8 @@ impl Hub {
     /// statement: the owner's own `FlowEnable` (the signed statement, at the version it made) while the flow is enabled or paused with its
     /// budget spent, and the owner's `FlowStop` of it once stopped or expired. `None` when the team keeps no flow.
     pub(super) fn flow_relay(&self, project: &str) -> Option<CommandRequest> {
-        let (kept, state) = self.boards.flow(project)?;
-        let command = match state {
+        let (kept, flow) = self.boards.flow(project)?;
+        let command = match flow.run.state {
             FlowState::Enabled | FlowState::BudgetSpent => {
                 let statement: v1::FlowStatement =
                     prost::Message::decode(kept.statement.as_slice()).ok()?;
@@ -245,8 +266,7 @@ impl Hub {
                 }
             }
         }
-        let old = self.boards.flow(project).map(|(old, _)| old);
-        let state_before = self.boards.flow_state_saved(project);
+        let old = self.boards.flow(project);
         let checkpoint = self.boards.checkpoint(project);
         let (before, after, _) = self
             .boards
@@ -262,13 +282,23 @@ impl Hub {
                 }
                 _ => flow_invalid(),
             })?;
-        self.boards
-            .set_flow_state(project, Some((kept.sha256, FlowState::Enabled)));
+        // The same flow enabled again goes on with what it did (its paused run resumes); another one starts afresh.
+        let same = old
+            .as_ref()
+            .filter(|(o, _)| o.sha256 == kept.sha256)
+            .map(|(_, f)| &f.run);
+        self.boards.set_flow(
+            project,
+            Some(crate::board::teams::HubFlow {
+                run: FlowRuntime::enabled_again(kept.sha256, same),
+                by: user.to_string(),
+            }),
+        );
         // The team's new version is said as the hub's other team changes are; the flow's change beside it.
         let mut bodies = vec![Body::TeamChanged(crate::board::teams::delta(
             project, &before, &after,
         ))];
-        if let Some(old) = old.filter(|o| o.sha256 != kept.sha256) {
+        if let Some((old, _)) = old.filter(|(o, _)| o.sha256 != kept.sha256) {
             bodies.push(Body::FlowChanged(flow_changed(
                 project,
                 &old,
@@ -284,7 +314,6 @@ impl Hub {
         )));
         if let Err(e) = self.store_board(g, project, &key, bodies, (&[], None), now_ms) {
             self.boards.restore(project, checkpoint);
-            self.boards.set_flow_state(project, state_before);
             crate::log_line!("flow: shared board {project} not stored: {e:?}");
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
         }
@@ -315,23 +344,176 @@ impl Hub {
         for notice in &notices {
             crate::server::board_notice(self, notice);
         }
-        let Some((kept, FlowState::Enabled)) = self.boards.flow(project) else {
+        let Some((kept, mut flow)) = self.boards.flow(project) else {
             return Err(not_enabled());
         };
-        if kept.sha256.as_slice() != stop.flow_sha256.as_slice() {
+        if flow.run.state != FlowState::Enabled
+            || kept.sha256.as_slice() != stop.flow_sha256.as_slice()
+        {
             return Err(not_enabled());
         }
-        let state_before = self.boards.flow_state_saved(project);
-        self.boards
-            .set_flow_state(project, Some((kept.sha256, FlowState::Stopped)));
+        let checkpoint = self.boards.checkpoint(project);
+        // Its run waits where it stands; the same flow enabled again goes on with it (t-6003 Q4).
+        flow.run.move_to(FlowState::Stopped);
+        self.boards.set_flow(project, Some(flow));
         let body = Body::FlowChanged(flow_changed(project, &kept, FlowState::Stopped, user));
         if let Err(e) = self.store_board(g, project, &key, vec![body], (&[], None), now_ms) {
-            self.boards.set_flow_state(project, state_before);
+            self.boards.restore(project, checkpoint);
             crate::log_line!("flow: shared board {project} not stored: {e:?}");
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
         }
         // The machines keep the flow from the owner's statement: they are told it is stopped (S3d-1b), after the team statement.
         self.carry_team_statement(g, project, None);
         Ok(flow_info(project, &kept, FlowState::Stopped))
+    }
+
+    /// t-6269 S3d-2b: one pass of the hub's runner over the shared flows that are enabled, at `now_ms`. Returns how many steps it stored.
+    pub(crate) fn drive_shared_flows(&self, now_ms: u64) -> usize {
+        let mut stored = 0;
+        for project in self.boards.enabled_flows() {
+            for _ in 0..STEPS_PER_PASS {
+                if !self.shared_flow_step(&project, now_ms) {
+                    break;
+                }
+                stored += 1;
+            }
+        }
+        stored
+    }
+
+    /// One step of `project`'s flow, under the hub's lock: decided, made on the board, and stored with its history in one
+    /// `store_board` (the board and the run put back on a failed store). `false` when the flow waits.
+    fn shared_flow_step(&self, project: &str, now_ms: u64) -> bool {
+        let mut g = self.lock();
+        if self.superseded().is_some() {
+            return false;
+        }
+        let Some((kept, before)) = self.boards.flow(project) else {
+            return false;
+        };
+        if before.run.state != FlowState::Enabled {
+            return false;
+        }
+        let Ok(statement) =
+            <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
+        else {
+            return false;
+        };
+        let Ok(flow) = agora_core::flow::parse(&statement.flow) else {
+            return false;
+        };
+        let Ok((key, notices)) = self.restore_board(&mut g, project, now_ms) else {
+            return false;
+        };
+        for notice in &notices {
+            crate::server::board_notice(self, notice);
+        }
+        let name = statement.name.as_str();
+        let checkpoint = self.boards.checkpoint(project);
+        let mut log = Vec::new();
+        // Before each step (as a node's driver): the device that signed the owner's statement still theirs here. Past its end the
+        // runner itself expires the flow. A halt pauses the run in hand (refused); with none in hand the flow takes nothing.
+        let stepped =
+            if now_ms < kept.expires_at_ms && !still_vouched(&self.store, &before.by, &statement) {
+                let mut paused = before.clone();
+                match paused.run.run.as_mut().filter(|r| r.paused.is_none()) {
+                    Some(run) => {
+                        run.paused = Some(agora_core::flow_run::Pause::Refused);
+                        log.push(format!("flow: {project} {name}: halted here (signature)"));
+                        self.boards.set_flow(project, Some(paused.clone()));
+                        Some(crate::board::teams::FlowStepped {
+                            events: Vec::new(),
+                            run: paused.run,
+                            notices: Vec::new(),
+                            taken: Vec::new(),
+                        })
+                    }
+                    None => None,
+                }
+            } else {
+                let team = self.boards.team(project);
+                let step = StepIn {
+                    project,
+                    flow: &flow,
+                    statement: &statement,
+                    sha256: kept.sha256,
+                    expires_at_ms: kept.expires_at_ms,
+                    team: &team,
+                    review_on: g.view.review_projects.contains(project),
+                    reach: Reach::Anywhere,
+                    now_ms,
+                };
+                self.boards.flow_step(project, &step, &before, &mut log)
+            };
+        for line in &log {
+            crate::log_line!("{line}");
+        }
+        let Some(done) = stepped else {
+            return false;
+        };
+        let mut bodies = done.events;
+        // The cards' own entries first, so the flow's step does not hide them (`board_history` notes a task once).
+        let history = self.board_history(&g.view, project, &bodies, now_ms);
+        bodies.extend(history);
+        for t in &done.taken {
+            bodies.push(Body::TaskHistoryRecorded(v1::TaskHistoryRecorded {
+                project_id: project.to_string(),
+                task_id: t.task.clone(),
+                entry: Some(v1::TaskHistoryEntry {
+                    kind: v1::TaskHistoryKind::FlowStep as i32,
+                    at_ms: now_ms,
+                    actor_user_id: before.by.clone(),
+                    actor_agent_id: format!("flow:{name}"),
+                    assignee_agent_id: String::new(),
+                    text: format!("{} · {} · went back {}", t.step_id, t.why, t.went_back),
+                }),
+            }));
+        }
+        // A spent budget or the expiry is the flow's own change: recorded with no person.
+        let moved = done.run.state != before.run.state;
+        if moved {
+            bodies.push(Body::FlowChanged(flow_changed(
+                project,
+                &kept,
+                done.run.state,
+                "",
+            )));
+        }
+        if let Err(e) = self.store_board(&mut g, project, &key, bodies, (&[], None), now_ms) {
+            self.boards.restore(project, checkpoint);
+            crate::log_line!("flow: shared board {project} not stored: {e:?}");
+            return false;
+        }
+        // The machines keep the flow from the owner's statement: a flow that stopped running is told as stopped (S3d-1b).
+        if moved {
+            self.carry_team_statement(&g, project, None);
+        }
+        drop(g);
+        for n in &done.notices {
+            self.flow_notice(n);
+        }
+        true
+    }
+
+    /// A flow's message to an agent of its team, as the hub's other notices go: on its machine's link, from `flow`, best effort (a
+    /// machine that is gone does not get it).
+    fn flow_notice(&self, n: &Notice) {
+        let post = CommandRequest {
+            command: Some(C::MeshPost(v1::MeshPost {
+                to: n.to.as_str().to_string(),
+                body: format!("[flow {}] {}", n.flow, n.text),
+                origin: crate::ca::RESERVED_HUB_ID.to_string(),
+                from_agent: "flow".to_string(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        if let Err(e) = self.router().send(n.node.as_str(), post) {
+            crate::log_line!(
+                "flow: notice to {} not sent ({:?})",
+                n.node.as_str(),
+                e.code
+            );
+        }
     }
 }

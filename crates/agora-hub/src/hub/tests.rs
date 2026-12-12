@@ -1504,10 +1504,20 @@ mod hub_tests {
         // Opened again on the same store: the flow comes back with the board's team, stopped.
         let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
         let _ = hub.board_call("n2", &list, now);
-        let (kept, state) = hub.boards.flow("p").expect("restored with the board");
+        let (kept, flow) = hub.boards.flow("p").expect("restored with the board");
         assert_eq!(
-            (kept.sha256.as_slice(), kept.version, state),
-            (second.flow_sha256.as_slice(), 2, v::FlowState::Stopped)
+            (
+                kept.sha256.as_slice(),
+                kept.version,
+                flow.run.state,
+                flow.by.as_str()
+            ),
+            (
+                second.flow_sha256.as_slice(),
+                2,
+                v::FlowState::Stopped,
+                "owner"
+            )
         );
         assert_eq!(hub.boards.team("p").version(), 2);
         // The same flow enabled again at the next version runs; Stop takes it again.
@@ -1516,7 +1526,7 @@ mod hub_tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            hub.boards.flow("p").map(|(k, s)| (k.version, s)),
+            hub.boards.flow("p").map(|(k, f)| (k.version, f.run.state)),
             Some((3, v::FlowState::Enabled))
         );
         drop(hub);
@@ -1740,6 +1750,313 @@ mod hub_tests {
         assert_eq!(recorded(&hub).len(), 4, "nothing owed after the forget");
         drop(hub);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// ADR-0169 Amendment A (t-6269 S3d-2b): the hub runs a shared project's flow with the runner a node's board uses. Each step is
+    /// stored with the card change it makes and its `FLOW_STEP` history; a message goes to the team's agent on its machine, from `flow`;
+    /// the run goes on from the last stored step after a restart; a step whose store fails is put back with its card; the budget and the
+    /// expiry stop it (recorded with no person); and a run whose owner no longer has the signing device here waits, refused.
+    #[test]
+    fn the_hub_runs_a_shared_projects_flow_step_by_step_and_goes_on_after_a_restart() {
+        use agora_mesh::broker::TaskStatus;
+        use agora_protocol::v1 as v;
+        use v::command_request::Command as Cmd;
+        let dir = std::env::temp_dir().join(format!("hub-flow-runner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hub.db");
+        let support = support();
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = runtime.enter();
+        let key = crate::devices::tests::Key::new();
+        let flow = b"format = 1\nname = \"triage\"\nslots = []\n\n\
+            [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"tell\"\n\n\
+            [[steps]]\nid = \"tell\"\nkind = \"message\"\nto = \"leader\"\ntext = \"Look at it.\"\nnext = \"hold\"\n\n\
+            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nseconds = 5\nnext = \"take\"\n\
+            timeout = { to = \"park\", note = \"Nobody took it.\" }\n\n\
+            [[steps]]\nid = \"park\"\nkind = \"move\"\ncolumn = \"blocked\"\nnext = \"take\"\n"
+            .to_vec();
+        assert!(agora_core::flow::parse(&flow).is_ok());
+        let signed = |version: u64, expires: u64| {
+            let mut s = v::FlowStatement {
+                project_id: "p".into(),
+                name: "triage".into(),
+                flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                    .as_ref()
+                    .to_vec(),
+                flow: flow.clone(),
+                bindings: Vec::new(),
+                budget: Some(v::FlowBudget {
+                    tasks: 2,
+                    ..Default::default()
+                }),
+                team_version: version,
+                issued_at_ms: real,
+                expires_at_ms: expires,
+                nonce: "0123456789abcdef0123456789abcdef".into(),
+                signer_device_id: "d1".into(),
+                ..Default::default()
+            };
+            s.signature = key.sign(&agora_protocol::flow::message_of(&s));
+            v::CommandRequest {
+                command: Some(Cmd::FlowEnable(v::FlowEnable {
+                    expected_team_version: version - 1,
+                    statement: Some(s),
+                })),
+                ..Default::default()
+            }
+        };
+        let call = |tool: &str, args: &str| v::BoardCall {
+            from_agent: "lead".into(),
+            project_id: "p".into(),
+            tool: tool.into(),
+            arguments_json: args.into(),
+            ..Default::default()
+        };
+        // The flow's history of each task, in order.
+        let steps = |hub: &Hub, task: &str| -> Vec<(String, String, String)> {
+            hub.store()
+                .events_after(0, 10_000)
+                .unwrap()
+                .iter()
+                .filter_map(
+                    |row| match Event::decode(row.payload.as_slice()).unwrap().body {
+                        Some(Body::TaskHistoryRecorded(h)) if h.task_id == task => h.entry,
+                        _ => None,
+                    },
+                )
+                .filter(|e| e.kind() == v::TaskHistoryKind::FlowStep)
+                .map(|e| (e.text, e.actor_user_id, e.actor_agent_id))
+                .collect()
+        };
+        let flow_changes = |hub: &Hub| -> Vec<(i32, String)> {
+            hub.store()
+                .events_after(0, 10_000)
+                .unwrap()
+                .iter()
+                .filter_map(
+                    |row| match Event::decode(row.payload.as_slice()).unwrap().body {
+                        Some(Body::FlowChanged(c)) => Some((c.state, c.actor_person_id)),
+                        _ => None,
+                    },
+                )
+                .collect()
+        };
+        let at = |text: &str| {
+            (
+                text.to_string(),
+                "owner".to_string(),
+                "flow:triage".to_string(),
+            )
+        };
+        // Each opening has its machines say again they are online, with the project and the leader running (`seq` past the last).
+        let open_hub = |(s1, s2): (u64, u64)| {
+            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+            let (link, rx) = hub.router().register_with_capabilities("n2", Vec::new());
+            for (node, seq) in [("n1", s1), ("n2", s2)] {
+                let mut session = open_session(&hub, &support, node);
+                hub.ingest(&mut session, &online(node, seq)).unwrap();
+                let checkout = Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                    checkout_id: format!("c-{node}"),
+                    node_id: node.into(),
+                    project_id: "p".into(),
+                    path: "/project".into(),
+                });
+                let seen = Event {
+                    producer_id: node.into(),
+                    seq: seq + 1,
+                    at_ms: seq + 1,
+                    body: Some(checkout),
+                };
+                hub.ingest(&mut session, &seen.encode_to_vec()).unwrap();
+                if node == "n2" {
+                    let mut started =
+                        Event::decode(agent("n2", seq + 2, "lead").as_slice()).unwrap();
+                    if let Some(Body::AgentStarted(a)) = &mut started.body {
+                        a.first_run_id = vec![1; 16];
+                        a.run_id = vec![2; 16];
+                    }
+                    hub.ingest(&mut session, &started.encode_to_vec()).unwrap();
+                }
+            }
+            let _ = hub.board_call("n2", &call("task_list", "{}"), now);
+            assert!(hub.boards.has("p"), "the shared board");
+            (hub, link, rx)
+        };
+        // The flow's messages a machine was sent since the last look.
+        let posts = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
+            let mut got = Vec::new();
+            while let Ok(sent) = rx.try_recv() {
+                if let crate::router::ToNode::Command { request, .. } = sent {
+                    if let Some(Cmd::MeshPost(p)) = request.command {
+                        got.push((p.to, p.body, p.origin, p.from_agent));
+                    }
+                }
+            }
+            got
+        };
+        let card = |hub: &Hub, task: &str| {
+            let t = hub.boards.board_task("p", task).unwrap();
+            (
+                t.status,
+                t.fields.map(|f| f.release_reason).unwrap_or_default(),
+            )
+        };
+        {
+            let (hub, _link, mut rx) = open_hub((1, 1));
+            crate::devices::Devices::new(hub.store())
+                .register("owner", &key.register("d1", "phone", real), real)
+                .unwrap();
+            // The project's leader, then two cards.
+            let leader = v::CommandRequest {
+                command: Some(Cmd::TeamRoleSet(v::TeamRoleSet {
+                    project_id: "p".into(),
+                    expected_team_version: 0,
+                    agent: Some(v::TeamAgentIdentity {
+                        node_id: "n2".into(),
+                        agent_id: "lead".into(),
+                        first_run_id: vec![1; 16],
+                    }),
+                    expected_run_id: vec![2; 16],
+                    change: Some(v::team_role_set::Change::Role(v::TeamRole::Leader as i32)),
+                })),
+                ..Default::default()
+            };
+            hub.shared_team_command(&leader, "owner", now)
+                .unwrap()
+                .unwrap();
+            for title in ["First", "Second"] {
+                let _ = hub.board_call(
+                    "n2",
+                    &call("task_create", &format!(r#"{{"title":"{title}"}}"#)),
+                    now,
+                );
+            }
+            assert_eq!(hub.drive_shared_flows(now), 0, "no flow yet");
+            hub.shared_flow_command(&signed(2, real + 30 * 60 * 1000), "owner", now)
+                .unwrap()
+                .unwrap();
+            let _ = posts(&mut rx);
+            // Take, message, then wait: three stored steps, and the leader told on its machine, from the flow.
+            assert_eq!(hub.drive_shared_flows(now), 3);
+            assert_eq!(
+                steps(&hub, "t-1"),
+                [
+                    at("take · taken · went back 0"),
+                    at("tell · messaged · went back 0")
+                ]
+            );
+            assert_eq!(
+                posts(&mut rx),
+                [(
+                    "lead".to_string(),
+                    "[flow triage] Look at it.".to_string(),
+                    "hub".to_string(),
+                    "flow".to_string()
+                )]
+            );
+            assert_eq!(hub.drive_shared_flows(now + 1000), 0, "it waits");
+            let (_, f) = hub.boards.flow("p").unwrap();
+            assert_eq!(f.run.task.as_deref(), Some("t-1"));
+        }
+        // Opened again: the run goes on from the step it stood at. Its wait times out and the card goes to Blocked; the next card is
+        // taken, while a failed store puts the board and the run back.
+        let (hub, _link, mut rx) = open_hub((3, 4));
+        let (_, f) = hub.boards.flow("p").expect("restored with the board");
+        assert_eq!(
+            (f.run.state, f.run.task.as_deref(), f.by.as_str()),
+            (v::FlowState::Enabled, Some("t-1"), "owner")
+        );
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch("CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'full'); END;")
+            .unwrap();
+        assert_eq!(hub.drive_shared_flows(now + 6000), 0, "not stored");
+        assert_eq!(
+            card(&hub, "t-1"),
+            (TaskStatus::Open, String::new()),
+            "put back"
+        );
+        assert_eq!(
+            hub.boards.flow("p").unwrap().1,
+            f,
+            "the run put back with it"
+        );
+        other.execute_batch("DROP TRIGGER no_events;").unwrap();
+        assert!(hub.drive_shared_flows(now + 6000) >= 3);
+        assert_eq!(card(&hub, "t-1"), (TaskStatus::Open, "blocked".to_string()));
+        let parked = steps(&hub, "t-1");
+        assert_eq!(
+            parked[2..4],
+            [
+                at("hold · open · went back 0"),
+                at("park · moved · went back 0")
+            ]
+        );
+        assert_eq!(steps(&hub, "t-2")[0], at("take · taken · went back 0"));
+        assert_eq!(posts(&mut rx).len(), 1, "the second card's message");
+        // The second card parked too: two tasks taken, the budget is spent. The flow says so with no person.
+        hub.drive_shared_flows(now + 12_000);
+        assert_eq!(card(&hub, "t-2"), (TaskStatus::Open, "blocked".to_string()));
+        assert_eq!(
+            hub.boards.flow("p").map(|(_, f)| f.run.state),
+            Some(v::FlowState::BudgetSpent)
+        );
+        assert_eq!(
+            flow_changes(&hub).last(),
+            Some(&(v::FlowState::BudgetSpent as i32, String::new()))
+        );
+        assert_eq!(hub.drive_shared_flows(now + 13_000), 0, "spent");
+        // Enabled again (the same flow, at the next version, ending sooner): a fresh budget. A new card is taken; at its end the flow
+        // expires.
+        let _ = hub.board_call("n2", &call("task_create", r#"{"title":"Third"}"#), now);
+        let expires = now + 20_000;
+        hub.shared_flow_command(&signed(3, expires), "owner", now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hub.drive_shared_flows(now + 13_000), 3);
+        assert_eq!(steps(&hub, "t-3").len(), 2);
+        hub.drive_shared_flows(expires);
+        assert_eq!(
+            hub.boards.flow("p").map(|(_, f)| f.run.state),
+            Some(v::FlowState::Expired)
+        );
+        assert_eq!(
+            flow_changes(&hub).last(),
+            Some(&(v::FlowState::Expired as i32, String::new()))
+        );
+        // Enabled again, its run goes on; with the signing device gone from this hub, it waits for the owner, refused, and takes
+        // nothing more.
+        hub.shared_flow_command(&signed(4, real + 30 * 60 * 1000), "owner", now)
+            .unwrap()
+            .unwrap();
+        // Revoked (as `agora hub devices revoke` leaves it): no longer the owner's device here.
+        other
+            .execute_batch("UPDATE user_devices SET revoked_ms = 1 WHERE device_id = 'd1';")
+            .unwrap();
+        let before = steps(&hub, "t-3").len();
+        assert_eq!(
+            hub.drive_shared_flows(now + 14_000),
+            1,
+            "the halt is written once"
+        );
+        let (_, f) = hub.boards.flow("p").unwrap();
+        assert_eq!(
+            (f.run.state, f.run.run.and_then(|r| r.paused)),
+            (
+                v::FlowState::Enabled,
+                Some(agora_core::flow_run::Pause::Refused)
+            )
+        );
+        assert_eq!(hub.drive_shared_flows(now + 15_000), 0);
+        assert_eq!(steps(&hub, "t-3").len(), before);
+        drop(hub);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the hub relays the owner's own `FlowEnable` of a shared project's flow, and its

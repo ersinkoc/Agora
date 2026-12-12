@@ -165,6 +165,8 @@ impl Reach<'_> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub to: AgentId,
+    /// The machine the agent runs on (a node's own board tells its own agents only).
+    pub node: NodeId,
     /// The flow's name, which the notice names.
     pub flow: String,
     pub text: String,
@@ -186,6 +188,29 @@ pub struct StepIn<'a> {
     pub now_ms: u64,
 }
 
+/// A step the run took on its task, for the task's history (ADR-0169 Amendment A decision 5, `FLOW_STEP`): the step it left by a
+/// board fact, or acted at, and why (the fact read, the action, or how the run ended), with the back edges taken in the run so far.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Taken {
+    pub task: String,
+    pub step_id: String,
+    pub why: &'static str,
+    pub went_back: u32,
+}
+
+/// The word a history entry says for a fact the run read.
+fn fact_word(fact: TaskFact) -> &'static str {
+    match fact {
+        TaskFact::Open => "open",
+        TaskFact::Held => "held",
+        TaskFact::Reported => "reported",
+        TaskFact::GivenBack => "given_back",
+        TaskFact::ReviewAccepted => "review_accepted",
+        TaskFact::ReviewReturned => "review_returned",
+        TaskFact::Gone => "gone",
+    }
+}
+
 /// A run to write, with what goes in its commit.
 #[derive(Debug)]
 pub struct Write {
@@ -195,6 +220,8 @@ pub struct Write {
     pub set_aside: Option<(String, Option<&'static str>)>,
     /// Sent only after the commit.
     pub notices: Vec<Notice>,
+    /// The steps taken, for the task's history (a node's own board does not record them yet).
+    pub taken: Vec<Taken>,
 }
 
 /// A give the step asks for, made by the board's owner outside its locks.
@@ -207,6 +234,8 @@ pub struct Give {
     pub note: Option<Note>,
     /// The run as it is with the give recorded (its claim revision and agent filled in at the commit).
     pub after: FlowRuntime,
+    /// The steps the run passed on its way to the give.
+    pub taken: Vec<Taken>,
 }
 
 /// A check the step asks for: written as sent, then sent.
@@ -216,6 +245,8 @@ pub struct Check {
     pub request: v1::FlowCheckRun,
     /// The run with the check recorded as sent.
     pub after: FlowRuntime,
+    /// The steps the run passed on its way to the check.
+    pub taken: Vec<Taken>,
 }
 
 /// What a step of a flow comes to.
@@ -315,18 +346,15 @@ pub fn recipients(
     statement: &v1::FlowStatement,
     to: &MessageTo,
     reach: Reach<'_>,
-) -> Vec<AgentId> {
+) -> Vec<AgentIdentity> {
     match to {
         MessageTo::Person => Vec::new(),
         MessageTo::Leader => team
             .leader()
             .filter(|(i, _)| reach.has(i))
-            .map(|(i, _)| vec![i.agent.clone()])
+            .map(|(i, _)| vec![i.clone()])
             .unwrap_or_default(),
-        MessageTo::Slot(slot) => slot_agents(team, statement, slot, reach)
-            .into_iter()
-            .map(|i| i.agent)
-            .collect(),
+        MessageTo::Slot(slot) => slot_agents(team, statement, slot, reach),
     }
 }
 
@@ -410,7 +438,14 @@ fn decide_step(
     let mut rt = before.clone();
     let mut set_aside = None;
     let mut notices = Vec::new();
+    let mut taken = Vec::new();
     let name = statement.name.as_str();
+    let id_of = |step: usize| {
+        flow.steps
+            .get(step)
+            .map(|s| s.id.clone())
+            .unwrap_or_default()
+    };
     match rt.run.take() {
         None => match runner.idle(&rt.used, now_ms) {
             Idle::Paused(p) => {
@@ -424,6 +459,12 @@ fn decide_step(
                     "flow: {project} {name}: took task {}",
                     found.as_str()
                 ));
+                taken.push(Taken {
+                    task: found.as_str().to_string(),
+                    step_id: id_of(rt.used.next_take),
+                    why: "taken",
+                    went_back: 0,
+                });
                 rt.run = Some(runner.start(&mut rt.used));
                 rt.task = Some(found.as_str().to_string());
                 rt.given_agent = None;
@@ -443,12 +484,25 @@ fn decide_step(
                         .map(|r| fact_of(mesh, project, r, given, false, s.review_on)),
                 }
             };
-            let step_id = flow
-                .steps
-                .get(run.step)
-                .map(|s| s.id.clone())
-                .unwrap_or_default();
-            match runner.advance(&mut run, facts, &mut rt.used, now_ms) {
+            let step_id = id_of(run.step);
+            let at = run.step;
+            let action = runner.advance(&mut run, facts, &mut rt.used, now_ms);
+            // The step the run left by a board fact on its way (one record for the edges it followed in this pass).
+            if run.step != at && !matches!(action, Action::End(_)) {
+                taken.push(Taken {
+                    task: task.clone(),
+                    step_id: step_id.clone(),
+                    why: fact_word(facts.task),
+                    went_back: run.loop_count,
+                });
+            }
+            let acted = |why: &'static str, run: &RunState| Taken {
+                task: task.clone(),
+                step_id: id_of(run.step),
+                why,
+                went_back: run.loop_count,
+            };
+            match action {
                 // The task itself: given outside the lock, the run that records it with its claim.
                 Action::Give {
                     slot,
@@ -474,6 +528,7 @@ fn decide_step(
                         candidates,
                         note,
                         after,
+                        taken,
                     })));
                 }
                 // t-6003 Q7(a): the task was reported; a review task the flow made for it, open and given to no one, is given now;
@@ -521,6 +576,7 @@ fn decide_step(
                         candidates,
                         note,
                         after,
+                        taken,
                     })));
                 }
                 // t-6003 S3b-3c: in the checkout of the agent the run last gave its task (or its review task) to.
@@ -551,6 +607,7 @@ fn decide_step(
                             statement: Some(statement.clone()),
                         },
                         after,
+                        taken,
                     })));
                 }
                 // A reported task sent back is never given here (Q7(b) is off).
@@ -562,6 +619,7 @@ fn decide_step(
                         MoveColumn::Todo | MoveColumn::Doing => None,
                     };
                     set_aside = Some((task.clone(), reason));
+                    taken.push(acted("moved", &run));
                     log.push(format!(
                         "flow: {project} {name}: task {task} step {step_id}: moved to {column:?}"
                     ));
@@ -571,8 +629,9 @@ fn decide_step(
                 Action::Message { to, text } => {
                     notices = recipients(s.team, statement, &to, s.reach)
                         .into_iter()
-                        .map(|to| Notice {
-                            to,
+                        .map(|i| Notice {
+                            to: i.agent,
+                            node: i.node,
                             flow: name.to_string(),
                             text: text.clone(),
                         })
@@ -583,6 +642,7 @@ fn decide_step(
                             "flow: {project} {name}: task {task}: to the person: {text}"
                         ));
                     }
+                    taken.push(acted("messaged", &run));
                     runner.complete(&mut run, Done::Messaged, &mut rt.used, now_ms);
                     rt.run = Some(run);
                 }
@@ -590,12 +650,14 @@ fn decide_step(
                     set_aside = Some((task.clone(), Some(BLOCKED_REASON)));
                     notices = recipients(s.team, statement, &MessageTo::Leader, s.reach)
                         .into_iter()
-                        .map(|to| Notice {
-                            to,
+                        .map(|i| Notice {
+                            to: i.agent,
+                            node: i.node,
                             flow: name.to_string(),
                             text: format!("{BLOCKED_NOTICE}{task}"),
                         })
                         .collect();
+                    taken.push(acted("blocked", &run));
                     log.push(format!(
                         "flow: {project} {name}: task {task} step {step_id}: blocked"
                     ));
@@ -603,6 +665,7 @@ fn decide_step(
                     rt.run = Some(run);
                 }
                 Action::End(why) => {
+                    taken.push(acted(crate::flow_store::end_word(why), &run));
                     log.push(format!(
                         "flow: {project} {name}: task {task}: run ended ({why:?})"
                     ));
@@ -625,6 +688,9 @@ fn decide_step(
             // A run that just ended frees the flow for its next take.
             if let Some(Phase::Ended(why)) = rt.run.as_ref().map(|r| &r.phase) {
                 let why: EndWhy = *why;
+                if let Some(run) = rt.run.as_ref() {
+                    taken.push(acted(crate::flow_store::end_word(why), run));
+                }
                 log.push(format!(
                     "flow: {project} {name}: task {task}: run ended ({why:?})"
                 ));
@@ -642,5 +708,6 @@ fn decide_step(
         runtime: rt,
         set_aside,
         notices,
+        taken,
     }))
 }
