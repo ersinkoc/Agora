@@ -2120,6 +2120,11 @@ impl Supervisor {
         self.abort_hook = Some(hook);
     }
 
+    /// t-6465: installs the hook told of every terminal agent's process as it is spawned.
+    pub fn set_process_hook(&mut self, hook: ProcessHook) {
+        self.process_hook = Some(hook);
+    }
+
     /// Lets go of the launch and abort hooks, for a node that has stopped: they hold the node's mesh, which holds what holds this
     /// supervisor, so in a process that goes on (a test, an embedding) the mesh, and the agents' endpoints it locks, would never be
     /// let go otherwise.
@@ -2127,6 +2132,7 @@ impl Supervisor {
         self.hook = None;
         self.abort_hook = None;
         self.run_hook = None;
+        self.process_hook = None;
     }
 }
 

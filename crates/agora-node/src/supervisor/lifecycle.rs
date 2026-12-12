@@ -263,6 +263,7 @@ impl Supervisor {
             namespaced,
             program: self.program_of(kind),
             stamp: false,
+            spawned: self.process_hook.clone(),
         })
     }
 

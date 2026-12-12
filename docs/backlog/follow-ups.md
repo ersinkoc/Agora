@@ -206,15 +206,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   session cleanup to held terminal agents and pipe agents. macOS still ends only the process group. A macOS session walk needs a
   decision on sending signals by PID between process-identity checks, or an approach that can hold the target's identity through
   the signal. A job that calls `setsid` leaves the original session on either system and would need separate containment.
-- **A process a node killed mid-start may outlive it unrecorded** (t-6088, agent-224's review, 2026-12-11). The session ledger takes
-  an agent's process from the supervision tick after the agent is in its place (`record_new_processes`: a scope's helper becomes the
-  program a moment later, so it is read again until it has), so a node killed (`kill -9`) between a terminal agent's spawn and that
-  tick leaves the process running with no record; a terminal agent in its own session outlives the node (an adapter ends with its
-  input, and the holder's agents are ended at the next take-up unless the ledger holds them). This is every start's window (one tick);
-  t-6088 B adds the spawn without the lock and the put-back's wait for it. A second, narrower one since t-6088 B3a: a stop that waited
-  10 s for a resume's put-back goes ahead and records the agent ended, and the put-back ends the new process; a node killed in between
-  leaves it, ended in the ledger. Closing both needs the process written to the ledger before the start is answered, under its own
-  identity once the scope's helper has become the program.
+- **A process a node killed mid-start may outlive it unrecorded, in one instant** (t-6088, narrowed by t-6465, 2026-12-12). Every
+  terminal spawn is now written down before it returns (`spawn_record`), and the next start adopts or ends what it names. Only a kill
+  between `SpawnPlan::spawn` getting the process back and that write (the pid is not known before the spawn) leaves one unrecorded.
 - **A terminal agent started in a folder still spawns under the node's supervisor lock** (t-5903, t-6088, 2026-12-11). Every
   adapter agent's start, resume, restart and stop, and a terminal agent's AgentStart, resume and restart, run their process's start
   or end without the lock since t-6088 (A, B1–B3b, B1b, B1c). A terminal agent's AgentLaunch and a terminal helper an agent starts

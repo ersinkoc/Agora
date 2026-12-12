@@ -3740,6 +3740,110 @@ mod split_start_tests {
         drop(sup);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// t-6465 (the narrower case): a resume's new process whose stop went ahead of its put-back (the stop is recorded, the resume
+    /// cancelled), and the node killed before the put-back ended it: the spawn's record names it, so the next start ends it (its stop
+    /// was asked for). Before the record, it ran on with the agent recorded as ended.
+    #[test]
+    fn a_resumes_process_a_stop_went_ahead_of_is_ended_at_the_next_start() {
+        use agora_protocol::v1;
+        if !agora_platform::PTY_SUPPORTED
+            || agora_platform::process_identity(std::process::id()).is_err()
+        {
+            return;
+        }
+        let (root, repo, mut sup) = rig("spawn-record");
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let record = Arc::new(crate::spawn_record::SpawnRecord::in_memory());
+        let r = Arc::clone(&record);
+        sup.set_process_hook(Arc::new(move |id, pid, before_ms| {
+            if let Ok(p) = agora_platform::process_identity(pid) {
+                r.note(id, p, before_ms);
+            }
+        }));
+        let id = sup
+            .start(&req(&repo, &root, "shell", "s"), Instant::now())
+            .unwrap();
+        assert_eq!(
+            record.take_all().len(),
+            1,
+            "the start's process was written down"
+        );
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let ledger = crate::ledger::Ledger::open(&data, 1).unwrap();
+        ledger.observe(
+            &v1::event::Body::AgentStarted(v1::AgentStarted {
+                agent_id: id.as_str().into(),
+                project_id: "p".into(),
+                worktree_id: "/wt/s".into(),
+                kind: "shell".into(),
+                run_id: vec![1; 16],
+                ..Default::default()
+            }),
+            1,
+        );
+        sup.stop(&id).unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while sup.still_ending(&id) {
+            assert!(Instant::now() < until, "the stop never ended");
+            let _ = sup.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut step = sup.prepare_resume(&id, None).unwrap();
+        let spawned = step.spawn();
+        let rows = record.take_all();
+        assert_eq!(rows.len(), 1);
+        let process = rows[0].process.clone();
+        for r in rows {
+            record.note(&AgentId::new(r.agent), r.process, r.before_ms);
+        }
+        // The stop goes ahead of the put-back, and the node records it.
+        sup.stop(&id).unwrap();
+        ledger.observe(
+            &v1::event::Body::AgentExited(v1::AgentExited {
+                agent_id: id.as_str().into(),
+                exit_code: crate::ledger::STOPPED_ON_REQUEST,
+            }),
+            2,
+        );
+        // The node is killed before the put-back: the next start finds the new process running, its agent ended.
+        // Written down as it was spawned (still the scope's helper where agents run in one): the same process as long as its pid,
+        // start time and boot are.
+        let runs = || {
+            agora_platform::process_identity(process.pid)
+                .is_ok_and(|now| crate::spawn_record::same_process(&process, &now))
+        };
+        assert!(runs());
+        drop(ledger);
+        let ledger = crate::ledger::Ledger::open(&data, 3).unwrap();
+        let done = crate::spawn_record::reconcile(
+            record.take_all(),
+            &ledger,
+            &[],
+            agora_platform::process_identity,
+            agora_platform::kill_process_if_same,
+            agora_platform::process_still_running,
+            4,
+        );
+        assert_eq!(
+            done,
+            [(
+                id.as_str().to_string(),
+                crate::spawn_record::Reconciled::EndedStopped
+            )]
+        );
+        wait_for("the resume's process to end", || !runs());
+        // (In-process the put-back still comes: it finds the resume cancelled.)
+        let _ = sup.put_back_resume(*step, spawned, Instant::now());
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(test)]

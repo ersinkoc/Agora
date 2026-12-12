@@ -976,6 +976,11 @@ All additions; nothing published changed.
   `AgentInterrupted` again without `still_running`; a pid whose start time, boot (Linux `boot_id`) or program name differs is never
   signalled. `agent.stop` of any interrupted agent succeeds: when its old process has ended meanwhile nothing is signalled, and it is
   announced again without `still_running`, so clients offer Resume and Start again. Not on Windows, where a node's agents end with it.
+  A terminal agent's process is also written down as it is spawned, before the start is answered (t-6465, the node's
+  `spawned-processes.json`, private, until the ledger holds it): a node killed before its next tick recorded the process leaves it found
+  at the next start, as the interrupted agent's (`still_running`), or ended when the ledger says its agent was stopped or ended, holds
+  no such agent, or holds another of its processes that still runs (each matched by pid, start time and boot, and its name unless it was
+  still its scope's helper; a line in the node's log says so).
 - **Resume.** Command `agent.resume` (`AgentResume`, request field 87: `agent_id` (the node's own id), `new_session`,
   `authorization`) → `AgentLaunchResult` (Ok tag 19). Node capability `agent.resume`: the hub refuses the command with
   `protocol.capability_missing` for a node that did not offer it. Same agent id, same folder, same project, same kind. Without

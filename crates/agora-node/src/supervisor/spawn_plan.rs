@@ -25,6 +25,8 @@ pub(super) struct Planned {
     pub(super) program: Option<(String, Vec<PathBuf>)>,
     /// Whether the terminal records when its process started (#925, [`TerminalHandle::started_after`]).
     pub(super) stamp: bool,
+    /// t-6465: told of the process as it is spawned.
+    pub(super) spawned: Option<ProcessHook>,
 }
 
 /// t-6088 B: a terminal agent's launch judged and prepared under the supervisor's lock, to spawn without it. Dropped without being
@@ -77,9 +79,20 @@ impl SpawnPlan {
         };
         let before = SystemTime::now();
         let stamp = planned.stamp;
+        // t-6465: the process is written down before the spawn returns (so before any answer), whoever started it.
+        let told = planned
+            .spawned
+            .clone()
+            .map(|hook| (hook, planned.id.clone()));
         let started = spawn_planned(*planned, folder);
         if started.is_err() {
             self.temp.take_back();
+        }
+        if let (Ok(t), Some((hook, id))) = (&started, told) {
+            let before_ms = before
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+            hook(&id, t.pid(), before_ms);
         }
         started.map(|t| if stamp { t.started_after(before) } else { t })
     }
@@ -111,6 +124,7 @@ fn spawn_planned(
         namespaced,
         program,
         stamp: _,
+        spawned: _,
     } = p;
     if let Some(hub) = &holder {
         let terminal_agent = kind != crate::manifests::SHELL_KIND;

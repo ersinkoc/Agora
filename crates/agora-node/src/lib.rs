@@ -80,6 +80,7 @@ pub mod session_list;
 pub mod shared_items;
 pub mod sign_ins;
 pub mod spawn;
+pub mod spawn_record;
 pub mod start_grants;
 pub mod supervisor;
 pub mod task_dispatch;

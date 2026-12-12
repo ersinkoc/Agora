@@ -332,6 +332,41 @@ impl Node {
             taken_up = take_up_held(&hub, &mut sup, &ledger, cfg);
             sup.set_holder(hub);
         }
+        // t-6465: the processes an earlier node spawned but had not yet written to the ledger when it ended (killed between a spawn and
+        // its next tick): the interrupted agent's is adopted (listed as still running), one whose agent was ended, forgotten or runs as
+        // another process is ended. From here on every terminal spawn is written down before it returns.
+        let spawn_record = Arc::new(crate::spawn_record::SpawnRecord::open(&cfg.data_dir));
+        {
+            let keep: Vec<&str> = taken_up.iter().map(|(id, _)| id.as_str()).collect();
+            let done = crate::spawn_record::reconcile(
+                spawn_record.take_all(),
+                &ledger,
+                &keep,
+                agora_platform::process_identity,
+                agora_platform::kill_process_if_same,
+                agora_platform::process_still_running,
+                now_ms(),
+            );
+            for (agent, what) in done {
+                use crate::spawn_record::Reconciled;
+                // Operational log, not UI text.
+                let why = match what {
+                    Reconciled::Adopted => "outlived the node before it was recorded: recorded now",
+                    Reconciled::EndedStopped => {
+                        "ended: its agent's stop or end was already recorded"
+                    }
+                    Reconciled::EndedForgotten => "ended: its agent is forgotten",
+                    Reconciled::EndedDuplicate => "ended: its agent runs as another process",
+                };
+                crate::log_line!("start: a process Agora started for {agent} {why}");
+            }
+            let record = Arc::clone(&spawn_record);
+            sup.set_process_hook(Arc::new(move |id, pid, before_ms| {
+                if let Ok(p) = agora_platform::process_identity(pid) {
+                    record.note(id, p, before_ms);
+                }
+            }));
+        }
         // #932: only an agent just taken up has a session to show again; every other kept session is an earlier process's (also when
         // there is no holder to attach to).
         {
@@ -1088,6 +1123,7 @@ impl Node {
             );
             let shared_tick = Arc::clone(&shared);
             let ledger_tick = Arc::clone(&ledger);
+            let spawned_tick = Arc::clone(&spawn_record);
             // ADR-0136: what the machine's figures need: the node's data folder and worktree folder (to mark their disks), and the
             // workspaces' size.
             let workspaces_tick = Arc::clone(&workspaces);
@@ -1238,6 +1274,14 @@ impl Node {
                             agora_platform::process_identity,
                             now_ms(),
                         );
+                        // t-6465: a spawn's row goes once the ledger holds its process, or once the process is gone (nothing to do
+                        // but one look while none is recorded, which is nearly always).
+                        if !spawned_tick.is_empty() {
+                            spawned_tick.settle(&processes, &pids, |p| {
+                                agora_platform::process_identity(p.pid)
+                                    .is_ok_and(|now| crate::spawn_record::same_process(p, &now))
+                            });
+                        }
                         // ADR-0060: the session ids terminal agents write to their own files (`[session.file]`), read outside the lock.
                         // Polled with no targets too, so what was kept for a process that ended is let go at once (#925).
                         let known = if session_targets.is_empty() {

@@ -345,6 +345,55 @@ fn an_agent_that_outlived_a_crashed_node_is_listed_as_still_running_and_not_as_a
     assert!(l.interrupted.is_empty(), "{l:?}");
 }
 
+/// t-6465 (a t-6088 follow-up): a node killed (`kill -9`) right after it answered a terminal agent's start, before its supervision tick
+/// wrote the agent's process to the ledger, left that process running with no record (9 of 10 tries before the spawn's record). The
+/// spawn is written down before the answer, so the next node lists the agent as still running, and its stop ends that process.
+#[test]
+fn a_process_started_just_before_a_crash_is_listed_still_running_and_its_stop_ends_it() {
+    if !supported() || agora_platform::process_identity(std::process::id()).is_err() {
+        return;
+    }
+    let mut e = Env::new("crash-start");
+    let id = e.launch("plain");
+    e.node.take().unwrap().crash();
+    // The agent's own pid, from the file it writes as it starts.
+    let pid = {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let found = std::fs::read_dir(&e.root).unwrap().flatten().find_map(|f| {
+                let n = f.file_name().to_string_lossy().into_owned();
+                n.strip_prefix("plain-")?
+                    .strip_suffix(".json")?
+                    .parse::<u32>()
+                    .ok()
+            });
+            if let Some(pid) = found {
+                break pid;
+            }
+            assert!(Instant::now() < deadline, "the agent never wrote its file");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let process = agora_platform::process_identity(pid).unwrap();
+    e.survivors.push(process.clone());
+    e.start();
+    assert_eq!(
+        e.node()
+            .ledger
+            .get(&id)
+            .and_then(|x| x.process())
+            .map(|p| p.pid),
+        Some(pid)
+    );
+    let l = e.list();
+    assert_eq!(ids(&l.interrupted), [id.as_str()]);
+    assert!(l.interrupted[0].still_running, "{l:?}");
+    e.stop(&id);
+    e.wait("the process to end", |_| {
+        !agora_platform::process_still_running(&process)
+    });
+}
+
 /// #1138 review F1: between the supervisor taking an interrupted agent back (`agent.resume` restores it under the supervisor's lock)
 /// and the ledger recording its `AgentStarted` (which clears `interrupted`), the ledger still holds it as interrupted. It is listed in
 /// `agents` only, from the supervisor, never twice. Modelled by a `restore` without the start that follows it.

@@ -171,6 +171,11 @@ pub type AbortHook = Box<dyn Fn(&AgentId) + Send>;
 
 type RunHook = Box<dyn Fn(&AgentId, &str, Option<[u8; 16]>) + Send>;
 
+/// t-6465: told of every terminal agent's process as it is spawned (the agent, its pid and a time in ms just before the spawn), before
+/// the spawn returns, so a node killed before its supervision tick writes the process to the ledger still left a record of it
+/// ([`crate::spawn_record`]). Called without the supervisor's lock.
+pub type ProcessHook = Arc<dyn Fn(&AgentId, u32, u64) + Send + Sync>;
+
 /// What injection adds to every (re)launch of one agent.
 #[derive(Debug, Clone, Default)]
 struct Extras {
@@ -1649,6 +1654,7 @@ pub struct Supervisor {
     skills_probe: Option<SkillsProbe>,
     abort_hook: Option<AbortHook>,
     run_hook: Option<RunHook>,
+    process_hook: Option<ProcessHook>,
     /// ADR-0047: reached only per agent ([`crate::sandbox::Sandboxes::for_agent`]): an agent's level depends on its project and kind.
     sandbox: crate::sandbox::Sandboxes,
     /// ADR-0084: the secrets this node holds and which kind may receive which.
@@ -1763,6 +1769,7 @@ impl Supervisor {
             hook: None,
             abort_hook: None,
             run_hook: None,
+            process_hook: None,
             sandbox: Default::default(),
             credentials: Default::default(),
             accounts: None,
