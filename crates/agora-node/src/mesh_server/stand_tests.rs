@@ -296,6 +296,9 @@ fn a_persons_key_a_newer_stand_the_hook_going_away_and_the_endpoint_closing_end_
         );
         let notes = r.notes.lock().unwrap().clone();
         assert_eq!(notes.len(), 2, "{word}: parked, then ended");
+        // t-6520: however it ended, even with its connection gone without an answer, the stand began once and ended once (the
+        // agent's state and reach count it).
+        assert_eq!(*r.reach.lock().unwrap(), [true, false], "{word}");
     }
 }
 

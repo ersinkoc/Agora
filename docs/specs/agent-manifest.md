@@ -350,7 +350,8 @@ Rule semantics: highest-priority matching rule wins; `all` = AND, `any` = OR, `n
 reports always overrides rule results. A state a terminal agent's hooks report (ADR-0118) is applied at once and corrected by the
 rules: a rule reading `blocked` replaces it at once; a reported `blocked` holds until input is written and the rules then read
 another state, or they read the same other state for `[hooks] trust_ms`; a reported `working`, `idle` or `done` gives way only to
-`trust_ms` of a different reading (rules reading `idle` agree with a reported `done`).
+`trust_ms` of a different reading (rules reading `idle` agree with a reported `done`, and while the run's `Stop` report stands by,
+ADR-0175, rules reading `working` agree with a reported `idle` or `done`).
 
 `agora agent explain KIND --file SCREEN [--size COLSxROWS] [--manifests DIR]` shows how these rules read a captured screen,
 offline (no node, no socket): the kind is loaded as the node loads it (registry, built-in, then the manifests folder), the file is

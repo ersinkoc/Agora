@@ -426,3 +426,139 @@ fn a_standing_run_is_idle_and_its_reach_waiting_until_the_stand_ends() {
     assert_eq!(a["result"]["mail"]["say"], "block", "{a}");
     assert_eq!(after, before, "the word it had before");
 }
+
+/// t-6520: Codex 0.177 shows "esc to interrupt" while its `Stop` hook stands, which its screen rules read as `working`. While the
+/// stand is open that reading never replaces the hook's `idle`, however long it lasts; once the stand ended (here a person's keys:
+/// the stop is allowed and the hook's `idle` stays), it does after `trust_ms`.
+#[test]
+fn a_screen_working_while_the_run_stands_is_no_turn_until_the_stand_ends() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED
+        || !agora_platform::PTY_SUPPORTED
+        || !agora_platform::HOOK_COMMANDS_POSIX
+    {
+        eprintln!("skipped: no shell reporters on this system");
+        return;
+    }
+    let dir: PathBuf = std::env::temp_dir().join(format!(
+        "hmscreen-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let repo = dir.join("proj");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(dir.join("data/policy"), "mesh.wake_terminal = any\n").unwrap();
+    let gate = dir.join("go").display().to_string();
+    let out = dir.join("answer");
+    let standing = json!({"jsonrpc": "2.0", "id": 1, "method": "agora/report_state",
+        "params": {"token": "@TOKEN@", "state": "idle", "seq": 1, "event": "Stop", "stand_s": 1800}})
+    .to_string();
+    std::fs::write(
+        dir.join("agent.sh"),
+        format!(
+            "while [ ! -e {} ]; do sleep 0.02; done\nprintf 'Working (2s - esc to interrupt)\\n'\n{} --send-report {} {}\nsleep 600\n",
+            q(&gate),
+            q(&fake_agent_bin::path()),
+            q(&standing),
+            q(&out.display().to_string())
+        ),
+    )
+    .unwrap();
+    let manifests = dir.join("manifests");
+    std::fs::create_dir_all(&manifests).unwrap();
+    std::fs::write(
+        manifests.join("mailed.toml"),
+        format!(
+            "kind = \"mailed\"\ndisplay_name = \"M\"\nversion = \"1\"\nmin_engine = 33\n[process]\nlaunch = [\"sh\", {}]\n\
+             [mcp]\nmethod = \"env\"\n[mcp.env]\nAGORA_MCP_SOCKET = \"{{socket}}\"\n\
+             [[rules]]\nid = \"busy\"\nstate = \"working\"\npriority = 800\nregion = \"bottom_non_empty_lines(12)\"\n\
+             contains = \"esc to interrupt\"\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\ntrust_ms = 1000\n\
+             [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\nmail = \"stop\"\n",
+            serde_json::to_string(&dir.join("agent.sh").display().to_string()).unwrap()
+        ),
+    )
+    .unwrap();
+    let n = Node::start(&NodeConfig {
+        resume_all: false,
+        node_id: "node-t6520".into(),
+        socket: dir.join("c.sock"),
+        data_dir: dir.join("data"),
+        worktree_root: dir.join("worktrees"),
+        manifests_dir: manifests,
+        projects: vec![repo],
+        limits: NodeLimits::default(),
+    })
+    .unwrap();
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let r = c
+        .call(Cmd::AgentStart(v1::AgentStart {
+            kind: "mailed".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let Some(Ok_::AgentStart(s)) = r.result else {
+        panic!("not started");
+    };
+    let agent = AgentId::new(&s.agent_id);
+    n.supervisor
+        .lock()
+        .unwrap()
+        .set_parent(&agent, &AgentId::new("parent-1"));
+    let state = || {
+        n.supervisor
+            .lock()
+            .unwrap()
+            .list()
+            .into_iter()
+            .find(|v| v.id == agent)
+            .map(|v| v.state)
+    };
+    let audit = || {
+        std::fs::read_to_string(dir.join("data").join(agora_node::mesh_notice::AUDIT_FILE))
+            .unwrap_or_default()
+    };
+
+    std::fs::write(&gate, "").unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while !audit().contains(" stand parked") {
+        assert!(Instant::now() < end, "never parked: {}", audit());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Three times the kind's trust_ms, with the screen reading `working` all along.
+    let mut during = Vec::new();
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        during.push(state());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    n.mesh.person_input(&agent);
+    let _ = answer(&out);
+    let ended = audit();
+    let end = Instant::now() + Duration::from_secs(15);
+    while state() != Some(agora_core::AgentState::Working) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let after = state();
+    drop(n);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        during
+            .iter()
+            .all(|s| *s == Some(agora_core::AgentState::Idle)),
+        "the stand's screen made it busy: {during:?}"
+    );
+    assert!(ended.contains(" stand ended=person"), "{ended}");
+    assert_eq!(
+        after,
+        Some(agora_core::AgentState::Working),
+        "after the stand the screen speaks again"
+    );
+}

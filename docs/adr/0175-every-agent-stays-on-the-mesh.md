@@ -158,6 +158,13 @@ writers only.
   `broker` `a_stand_makes_the_reach_waiting_while_it_is_open_and_is_no_inbox_wait`, `stand_tests`
   `a_parked_stand_makes_the_reach_waiting_until_it_ends_and_a_refused_one_never_does`, and `agora-node` `tests/hook_mail_late.rs`
   `a_standing_run_is_idle_and_its_reach_waiting_until_the_stand_ends`.
+  - t-6520: Codex 0.177.3 on macOS shows "esc to interrupt" while it stands, which its `working` rule reads, so after `trust_ms` the
+    screen made a standing run `working`. While a stand is open, a screen `working` now agrees with the hook's `idle` or `done`; a
+    screen `blocked`, a reported state and a new process still win, and every end of a stand (an item, a person, its time, a newer
+    stand, the run's end) lets the screen speak again. Tests:
+    - `agora-core` `agent`: `while_a_stand_is_open_a_screen_working_never_replaces_a_hook_idle`;
+    - `agora-core` `agent`: `a_stand_that_ended_lets_a_screen_working_replace_a_hook_idle_after_trust_ms`;
+    - `agora-node` `tests/hook_mail_late.rs`: `a_screen_working_while_the_run_stands_is_no_turn_until_the_stand_ends`.
 
 ## Other options
 

@@ -62,6 +62,9 @@ pub struct Agent {
     pub session: Option<String>,
     hook: HookWord,
     hook_trust_ms: u64,
+    /// ADR-0175 (t-6520): how many of the run's stands are open now (its `Stop` hook waiting for mail). While one is, a screen
+    /// `working` does not replace a hook's `idle` or `done`: the tool's screen shows its hook running, not a turn.
+    stands: u32,
     /// The latest time an observation carried, so [`Agent::observe`] (no clock) never lets time pass for the screen.
     last_ms: u64,
 }
@@ -87,6 +90,7 @@ impl Agent {
             session: None,
             hook: HookWord::default(),
             hook_trust_ms: HOOK_TRUST_MS_DEFAULT,
+            stands: 0,
             last_ms: 0,
         }
     }
@@ -105,6 +109,21 @@ impl Agent {
         self.hook_trust_ms = ms.clamp(HOOK_TRUST_MS_MIN, HOOK_TRUST_MS_MAX);
     }
 
+    /// ADR-0175 (t-6520): a stand of the run's `Stop` hook began (`true`) or ended (`false`). Every stand that began ends once, whatever
+    /// ended it; a new process forgets them all ([`Agent::screen_starts_again`]).
+    pub fn stand_changed(&mut self, began: bool) {
+        self.stands = if began {
+            self.stands.saturating_add(1)
+        } else {
+            self.stands.saturating_sub(1)
+        };
+    }
+
+    /// Whether a stand of the run is open now.
+    pub fn standing(&self) -> bool {
+        self.stands > 0
+    }
+
     /// Apply an observed state with no clock: as [`Agent::observe_at`] at the latest time seen, so a screen reading never builds up
     /// the time that would let it replace a hook's state (only a screen `blocked`, or input then another reading, does).
     pub fn observe(&mut self, state: AgentState, source: StateSource) -> bool {
@@ -117,6 +136,7 @@ impl Agent {
     ///   a hook `blocked` holds until input was written and the screen reads another state, or the screen read the same other state
     ///   on every check for `trust_ms`; a hook `working`, `idle` or `done` gives way to a different screen reading only after
     ///   `trust_ms` of it. Screen `idle` agrees with a hook's `done`. A screen with no opinion (`Unknown`) keeps the hook's state.
+    ///   While a stand is open (ADR-0175), a screen `working` agrees with a hook's `idle` or `done` too.
     /// - Otherwise the screen speaks.
     pub fn observe_at(&mut self, state: AgentState, source: StateSource, now_ms: u64) -> bool {
         self.last_ms = self.last_ms.max(now_ms);
@@ -140,8 +160,10 @@ impl Agent {
     }
 
     fn screen_over_hook(&mut self, seen: AgentState, now_ms: u64) -> bool {
-        let agrees =
-            seen == self.state || (seen == AgentState::Idle && self.state == AgentState::Done);
+        let rests = matches!(self.state, AgentState::Idle | AgentState::Done);
+        let agrees = seen == self.state
+            || (seen == AgentState::Idle && self.state == AgentState::Done)
+            || (seen == AgentState::Working && rests && self.standing());
         if agrees || seen == AgentState::Unknown {
             self.hook.differ = None;
             return false;
@@ -190,6 +212,7 @@ impl Agent {
         self.state = AgentState::Unknown;
         self.state_source = StateSource::Screen;
         self.hook = HookWord::default();
+        self.stands = 0;
         changed
     }
 
@@ -389,6 +412,68 @@ mod tests {
         a.process_restarted();
         assert!(a.observe_at(I, SCREEN, 4));
         assert_eq!(a.state_source(), SCREEN);
+    }
+
+    /// ADR-0175 (t-6520): while the run's `Stop` hook stands, the tool's screen shows the hook running; that is no turn.
+    #[test]
+    fn while_a_stand_is_open_a_screen_working_never_replaces_a_hook_idle() {
+        let mut a = agent();
+        a.set_hook_trust_ms(5000);
+        a.observe_at(I, HOOK, 0);
+        a.stand_changed(true);
+        assert!(a.standing());
+        for t in (0..60_000).step_by(500) {
+            assert!(!a.observe_at(W, SCREEN, t));
+        }
+        assert_eq!((a.state(), a.state_source()), (I, HOOK));
+        // A hook done rests too; a screen blocked (a question) still replaces it at once.
+        a.observe_at(D, HOOK, 60_000);
+        assert!(!a.observe_at(W, SCREEN, 70_000));
+        assert!(a.observe_at(B, SCREEN, 70_500));
+        assert_eq!((a.state(), a.state_source()), (B, SCREEN));
+        // Only a resting hook state is kept: a hook working during a stand gives way as before.
+        a.observe_at(W, HOOK, 80_000);
+        assert!(!a.observe_at(I, SCREEN, 80_000));
+        assert!(a.observe_at(I, SCREEN, 85_000));
+        // A reported state (the process ended) outranks the hook and the stand.
+        a.observe_at(I, HOOK, 90_000);
+        assert!(a.observe_at(D, StateSource::Reported, 90_001));
+    }
+
+    /// Every way a stand ends lets the screen speak again: its end, a newer stand's end after its own, and a new process.
+    #[test]
+    fn a_stand_that_ended_lets_a_screen_working_replace_a_hook_idle_after_trust_ms() {
+        let mut a = agent();
+        a.set_hook_trust_ms(5000);
+        a.observe_at(I, HOOK, 0);
+        a.stand_changed(true);
+        assert!(!a.observe_at(W, SCREEN, 10_000));
+        a.stand_changed(false);
+        assert!(!a.standing());
+        assert!(!a.observe_at(W, SCREEN, 10_500));
+        assert!(a.observe_at(W, SCREEN, 15_500));
+        // Two stands open (a newer one began before the older's end was noted): the state rests until both ended.
+        a.observe_at(I, HOOK, 20_000);
+        a.stand_changed(true);
+        a.stand_changed(true);
+        a.stand_changed(false);
+        assert!(a.standing());
+        assert!(!a.observe_at(W, SCREEN, 20_500));
+        assert!(!a.observe_at(W, SCREEN, 30_000));
+        a.stand_changed(false);
+        assert!(!a.observe_at(W, SCREEN, 30_500));
+        assert!(a.observe_at(W, SCREEN, 35_500));
+        // More ends than beginnings never go below none.
+        a.stand_changed(false);
+        assert!(!a.standing());
+        // A new process forgets an open stand (its end may never be noted).
+        a.observe_at(I, HOOK, 40_000);
+        a.stand_changed(true);
+        a.process_restarted();
+        assert!(!a.standing());
+        a.observe_at(I, HOOK, 41_000);
+        assert!(!a.observe_at(W, SCREEN, 41_000));
+        assert!(a.observe_at(W, SCREEN, 46_000));
     }
 
     #[test]

@@ -543,6 +543,14 @@ impl Supervisor {
         Some((state, detects))
     }
 
+    /// ADR-0175 (t-6520): a stand of `id`'s `Stop` hook began or ended. While one is open, the screen's `working` (the tool showing
+    /// its hook running) does not replace the hook's `idle` ([`agora_core::Agent::stand_changed`]).
+    pub fn stand_changed(&mut self, id: &AgentId, began: bool) {
+        if let Some(e) = self.agents.get_mut(id) {
+            e.agent.stand_changed(began);
+        }
+    }
+
     /// ADR-0167 Amendment A: when input last reached `id`'s terminal (`None`: no terminal agent, or no input since the node took
     /// it up).
     pub(crate) fn terminal_last_input(&self, id: &AgentId) -> Option<std::time::Instant> {

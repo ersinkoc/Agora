@@ -934,6 +934,11 @@ impl crate::mesh_server::StateReports for HookReports {
     }
 
     fn stand_reach(&self, agent: &AgentId, began: bool) {
+        // t-6520: the agent's state rests while it stands, whatever its screen shows of the hook.
+        self.supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stand_changed(agent, began);
         if let Some(mesh) = self.mesh.upgrade() {
             mesh.stand_changed(agent, began);
         }

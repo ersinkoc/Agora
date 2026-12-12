@@ -957,8 +957,9 @@ statusline`, which reports the plan windows the tool gave its status line the sa
   `agora/report_state`.
 - A report is applied at once and the screen corrects it (ADR-0118 decision 4): a question on screen replaces it at once; a reported
   `blocked` holds until input is written and the screen reads another state, or the screen read the same other state for the kind's
-  `trust_ms`; a reported `working`, `idle` or `done` gives way only to `trust_ms` of a different reading. It never approves, types or
-  dispatches anything.
+  `trust_ms`; a reported `working`, `idle` or `done` gives way only to `trust_ms` of a different reading. While the run's `Stop`
+  report stands by (ADR-0175), a reading of `working` agrees with a reported `idle` or `done` (the tool shows its hook running, not a
+  turn); a question still replaces it. It never approves, types or dispatches anything.
 
 ## Plan limits (ADR-0156 slice 2)
 
