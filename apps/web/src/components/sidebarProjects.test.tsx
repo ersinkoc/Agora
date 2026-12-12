@@ -9,6 +9,7 @@ import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { MachineModel } from '../net/view';
 import { STORAGE_KEY, addProject, projectListSnapshot, resetProjectList } from '../net/projectList';
+import { unfoldAll } from '../net/foldedGroups';
 import { Explorer } from './Explorer';
 import { ProjectAddContext, type ProjectAdding } from './SidebarProjects';
 
@@ -17,8 +18,8 @@ import { ProjectAddContext, type ProjectAdding } from './SidebarProjects';
 
 let host: HTMLElement;
 let root: Root;
-beforeEach(() => { setLanguage('en'); localStorage.clear(); resetProjectList(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
-afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); localStorage.clear(); resetProjectList(); });
+beforeEach(() => { setLanguage('en'); localStorage.clear(); resetProjectList(); unfoldAll(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); localStorage.clear(); resetProjectList(); unfoldAll(); });
 
 const agent = (id: string, projectId: string, extra: Partial<AgentTileModel> = {}): AgentTileModel =>
   ({ id: `laptop/${id}`, name: id, kind: 'claude', accent: 'var(--agent-amber)', state: 'idle', machine: 'Laptop', machineId: 'laptop', workspace: `/w/${projectId}`, project: projectId, projectId, preview: '', ...extra });
@@ -52,6 +53,36 @@ describe('the left list by project', () => {
     expect(host.querySelector('[data-group="id:empty"] [data-project-empty]')?.textContent).toBe('No agents yet');
     expect(host.querySelector('[data-group="id:empty"]')?.getAttribute('data-project-kept')).toBe('true');
     expect(host.querySelector('[data-group="id:shop"] [data-project-empty]')).toBeNull();
+  });
+
+  it('keeps a folded project folded when the list is drawn anew, and opens a new one', () => {
+    const open = () => Object.fromEntries([...host.querySelectorAll('[data-project-row]')].map((e) => [e.getAttribute('data-project-row'), e.getAttribute('aria-expanded')]));
+    render([agent('a1', 'id:shop'), agent('b1', 'id:docs')]);
+    click(host.querySelector('[data-project-row="id:shop"]'));
+    expect(open()).toEqual({ 'id:shop': 'false', 'id:docs': 'true' });
+    // Another place and back, or a folded side area: the list goes and comes back.
+    act(() => root.unmount());
+    root = createRoot(host);
+    // An agent started in it, and a project that is new here.
+    render([agent('a1', 'id:shop'), agent('a2', 'id:shop', { startedMs: 5 }), agent('b1', 'id:docs'), agent('c1', 'id:new')]);
+    expect(open()).toEqual({ 'id:shop': 'false', 'id:docs': 'true', 'id:new': 'true' });
+    click(host.querySelector('[data-project-row="id:shop"]'));
+    expect(open()['id:shop']).toBe('true');
+  });
+
+  it('shows what a search finds in a folded project, and folds it again after', () => {
+    render([agent('a1', 'id:shop'), agent('b1', 'id:docs')]);
+    const row = () => host.querySelector('[data-project-row="id:shop"]');
+    const search = () => host.querySelector<HTMLInputElement>('input[type=search]')!;
+    click(row());
+    expect(host.querySelector('[data-agent-row="laptop/a1"]')).toBeNull();
+    typeInto(search(), 'a1');
+    expect(host.querySelector('[data-agent-row="laptop/a1"]')).not.toBeNull();
+    click(row()); // folded for this search only
+    expect(row()?.getAttribute('aria-expanded')).toBe('false');
+    click(row());
+    typeInto(search(), '');
+    expect(row()?.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('pins from the project\'s menu, and the search keeps a project by its name', () => {
