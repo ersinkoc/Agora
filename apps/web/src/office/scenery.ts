@@ -109,8 +109,13 @@ export class Blocks {
   // Parts whose colour follows an agent's state: where each landed once flushed, so it is painted again in place (no rebuild).
   private slots: { list: { transform: Matrix4; color: Color }[]; index: number; slot: Slot }[] = [];
 
-  constructor(oak?: Texture) {
+  // Tree crowns. A large campus (t-6313 step 8) draws them coarser: at that distance a crown is a few pixels, and they are most of its
+  // triangles.
+  private crownShape: SphereGeometry;
+
+  constructor(oak?: Texture, coarse = false) {
     this.timber = new MeshStandardMaterial({ map: oak ?? null, roughness: 0.76 });
+    this.crownShape = coarse ? new SphereGeometry(0.5, 6, 4) : this.sphere;
   }
 
   deck(x: number, y: number, z: number, w: number, d: number, color: Color) {
@@ -181,7 +186,7 @@ export class Blocks {
       [this.rounds, this.solid, this.round, true, true],
       [this.shadows, this.shadowMaterial, this.shadowGeometry, false, false],
       [this.pipes, this.glass, this.conduit, false, false],
-      [this.foliage, this.solid, this.sphere, true, true],
+      [this.foliage, this.solid, this.crownShape, true, true],
       [this.decks, this.timber, this.shadowGeometry, true, true],
     ] as const) {
       if (!parts.length) continue;
@@ -234,6 +239,7 @@ export class Blocks {
     this.cylinder.dispose();
     this.bevel.dispose();
     this.sphere.dispose();
+    if (this.crownShape !== this.sphere) this.crownShape.dispose();
     this.timber.dispose();
     this.wing.dispose();
     this.paper.dispose();

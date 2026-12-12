@@ -497,7 +497,7 @@ export class OfficeScene {
     this.rim.intensity = p.daylight ? 0.65 : 1.05;
     for (const figure of this.figures.values()) figure.dispose();
     this.blocks.dispose();
-    this.blocks = new Blocks(this.oak);
+    this.blocks = new Blocks(this.oak, !full);
     this.model.clear();
     this.walkRoom.clear();
     this.targets.length = 0;

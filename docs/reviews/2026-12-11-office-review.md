@@ -281,7 +281,7 @@ The loop goes on for **any figure**, not only the cat: an idle agent at its desk
 **Cost.** About 45 min each. Their before numbers are below. The after numbers are renders and shadow passes per second with the
 same fixture: the goal is 0 on a campus where nothing happens, and fewer shadow passes than renders where figures only type.
 
-### P2 — The 12-machine campus has no level of detail (new, medium; numbers pending)
+### P2 — The 12-machine campus has no level of detail (new, medium; done in step 8)
 
 Each campus building draws its floors' furniture, screens and figures at full detail at a distance where a desk is a few pixels.
 
@@ -289,6 +289,35 @@ Each campus building draws its floors' furniture, screens and figures at full de
 instanced dot per agent. Desks, screens and plants are skipped. A target: under 100 draw calls for 12 machines.
 
 **Cost.** About 1 h, plus the perf window and real-GPU numbers to set the threshold.
+
+**Done (step 8, 2026-12-12).** A breakdown on blackview showed where the calls were: of 174 at 12 machines (paused), about 150 were
+the figures, three each (head, body, state mark). The furniture, trees and slabs were already one batch per material, but they held
+the triangles: tree crowns alone were 163k. So:
+- **8a:** past four buildings with none chosen, every agent is three blocks (body, head, state mark) in one shared batch
+  (`crowdDots.ts`). The figures keep their logic (they walk, stand in the garden, can be picked); their own meshes are hidden but for
+  the needs-you mark and halo, which still read from afar.
+- **8b:** at the same scale, tree crowns use a coarser sphere.
+
+**Threshold and result** (WHITE, RTX 5080 through ANGLE D3D11, Edge 158, the same fixture, all agents working, 10 s; agent-127). On
+4a79daf96, the render's CPU time p50 / p95 / max, draw calls and triangles stepped up past four machines:
+
+| Machines | Before | After 8a + 8b |
+| --- | --- | --- |
+| 1 | 0.4 / 0.7 / 1.1 ms, 29 calls, 87k | (full figures) |
+| 4 | 0.6 / 0.9 / 1.3 ms, 93 calls, 240k | (full figures) |
+| 5 | 0.8 / 1.7 / 2.2 ms, 117 calls, 302k | 0.5 / 1.1 / 1.4 ms, 31 calls, 178k |
+| 8 | 1.0 / 1.7 / 2.2 ms, 201 calls, 447k | 0.6 / 1.2 / 1.8 ms, 37 calls, 264k |
+| 12 | 1.6 / **3.6** / 4.6 ms, 279 calls, 632k | 0.6 / **1.4** / 1.7 ms, **45** calls, 375k |
+
+Paused, after: 18, 21 and 25 calls at 5, 8 and 12 machines. No long tasks in any window. The target, under 100 calls at 12
+machines, is met.
+
+On blackview's own GPU (AMD Radeon through ANGLE gl-egl, all agents working, 10 s settle then 8 s, steps 5 to 7 underneath), the
+render's CPU p50 / p95 and calls without / with the shadow pass: 5 machines 1.3 / 2.2 ms, 73 / 117 → 0.8 / 1.2 ms, 18 / 31; 8
+machines 2.0 / 4.5 ms, 124 / 201 → 0.9 / 1.3 ms, 21 / 37; 12 machines 2.9 / 6.2 ms, 172 / 279 → 1.1 / 2.0 ms, 25 / 45. Close to a
+building the agents read as small blocks in their own colours, the needs-you agent keeps its halo and mark
+([dark](../ux/screens/office-audit/2026-12-12-t6313-campus-detail-dark.png),
+[light](../ux/screens/office-audit/2026-12-12-t6313-campus-detail-light.png)); choosing a building draws its figures in full.
 
 ### P3 — The phone and the hidden window
 
@@ -387,7 +416,7 @@ shadow pass and the zeros do not.
 | Measurement | Where | Status |
 | --- | --- | --- |
 | Renders, shadow passes and rAF per 10 s: animating, paused, reduced, Office off screen, tab hidden, Office left; at 1 machine with 1, 8 and 100 agents, and at 5 and 12 machines | blackview perf window, real GPU | **done**: table above |
-| Same counts before and after steps 5, 6 and 8 | blackview, the same fixture and script | **5 and 6 done**: table above; 8 with its step |
+| Same counts before and after steps 5, 6 and 8 | blackview, the same fixture and script | **done**: 5 and 6 above; 8 on WHITE (P2) |
 | Same on a real GPU elsewhere | mac (agent-75), WHITE (agent-127) | asked, pending |
 | Frame time on a phone at 5 and 12 machines | a real phone or mac Safari | pending |
 
@@ -403,7 +432,7 @@ shadow pass and the zeros do not.
 | 5b | The cat goes to the agent who needs you | M1 | `cat.ts`, `scene.ts` | no |
 | 6 | Shadows re-render only on real movement | P1 (2) | `shadowPass.ts`, `scene.ts` tick | **done**: counts above |
 | 7 | Camera eases between poses, damping on | N1 | `scene.ts` reset | **done**: the ease came with t-6314; damping and one frame loop |
-| 8 | Campus level of detail past four buildings | P2 | `scene.ts`, `campus.ts` | yes: sets the threshold |
+| 8 | Campus level of detail past four buildings | P2 | `crowdDots.ts`, `scene.ts`, `scenery.ts` | **done**: WHITE numbers in P2 |
 | 9 | A crowded floor looks crowded: hot-desk bench (and storeys by agent count) | O5 | `scene.ts`, `floorPlan.ts`, `campus.ts` | yes: 100 instanced figures |
 | 10 | Keyboard zoom, and the camera keys named in the legend | N2 | `scene.ts`, `Office.tsx`, `web.ftl` | no |
 | 11 | Finished and stalled poses | M2, M3 | `scene.ts`, `avatarMotion.ts` | no |
