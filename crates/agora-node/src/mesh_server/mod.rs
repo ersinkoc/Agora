@@ -1858,6 +1858,10 @@ pub struct MeshServer {
     hub_statements: Arc<std::sync::OnceLock<Arc<hub_team::HubTeams>>>,
     /// Where the local board lives and whose it is, from startup: a team adoption starts the board there if the node has none (ADR-0155).
     local_board_at: Mutex<Option<(PathBuf, String)>>,
+    /// t-6599: the projects whose durable board did not open at startup because cards it cannot read could not be kept beside it
+    /// ([`local_board::AsideNotKept`]): their board calls are refused (`board.unavailable`) for this run, never answered by an empty
+    /// board in memory whose tasks the next start would not have.
+    local_board_refused: Arc<Mutex<std::collections::BTreeSet<String>>>,
     /// Serializes live deltas and restatements. The timestamp is the next full retry after a log error.
     local_board_events: Mutex<Option<Instant>>,
     dir: PathBuf,

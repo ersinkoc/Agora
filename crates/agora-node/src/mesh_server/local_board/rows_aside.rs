@@ -64,11 +64,23 @@ pub(super) fn keep(
     let bytes = serde_json::to_vec(&kept).map_err(io::Error::other)?;
     if u64::try_from(bytes.len()).map_or(true, |n| n > max_bytes) {
         return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
+            io::ErrorKind::FileTooLarge,
             "rows set aside would grow past their limit",
         ));
     }
     agora_platform::write_private_durable(&path, &bytes)
+}
+
+/// The file's limit: one more card past it is not kept, and the board does not open (t-6599).
+pub(crate) const LIMIT: u64 = super::MAX_BYTES;
+
+/// How big the file in `dir` is, without reading it: `None` when there is none.
+pub(crate) fn size(dir: &Path) -> io::Result<Option<u64>> {
+    match dir.join(FILE).symlink_metadata() {
+        Ok(meta) => Ok(Some(meta.len())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// How many cards the file in `dir` holds: zero when there is none, an error when it cannot be read as this node writes it.

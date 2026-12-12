@@ -43,6 +43,27 @@ pub(crate) fn board_rows_aside(data_dir: &std::path::Path) -> Option<Check> {
     }
 }
 
+/// t-6599: `board-rows-aside-near-full` (detail: how full the file of cards set aside is, in percent; `path`: the file) from three
+/// quarters of its limit: once full, a card the board cannot read keeps the whole board from opening until the owner clears it.
+pub(crate) fn board_rows_aside_near_full(data_dir: &std::path::Path) -> Option<Check> {
+    let limit = crate::mesh_server::rows_aside::LIMIT;
+    let size = crate::mesh_server::rows_aside::size(data_dir).ok()??;
+    (size.saturating_mul(4) >= limit.saturating_mul(3)).then(|| Check {
+        args: vec![(
+            "path",
+            data_dir
+                .join(crate::mesh_server::rows_aside::FILE)
+                .display()
+                .to_string(),
+        )],
+        ..check(
+            "board-rows-aside-near-full",
+            Status::Warn,
+            (size.saturating_mul(100) / limit).min(100).to_string(),
+        )
+    })
+}
+
 /// t-2858: `confined-folder-unlabelable` (detail: the folder) when a confined start in `folder` would be refused for its label
 /// (`label_failed`): this user may not change its owner and label (a data volume's default ACL, such as `D:`'s), and Agora never
 /// gives itself that right. Checked on the folder itself, not its whole tree; nothing off Windows.
@@ -393,6 +414,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         out.push(check("runner-folders-left", Status::Warn, left.to_string()));
     }
     out.extend(board_rows_aside(&inputs.data_dir));
+    out.extend(board_rows_aside_near_full(&inputs.data_dir));
 
     let running = agora_platform::LOCAL_SOCKETS_SUPPORTED
         && agora_platform::local_connect(&inputs.socket).is_ok();
@@ -1881,6 +1903,35 @@ mod tests {
         );
         std::fs::write(&kept, r#"{"version":1,"rows":[]}"#).unwrap();
         assert!(board_rows_aside(&d.join("data")).is_none());
+        // t-6599: from three quarters of its limit, the file is said to be near full, with how full; below that, nothing.
+        let limit = crate::mesh_server::rows_aside::LIMIT;
+        assert!(board_rows_aside_near_full(&d.join("data")).is_none());
+        let at = |len: u64| {
+            std::fs::File::create(&kept).unwrap().set_len(len).unwrap();
+            board_rows_aside_near_full(&d.join("data")).map(|c| (c.id, c.status, c.detail, c.args))
+        };
+        assert_eq!(at(limit * 3 / 4 - 1), None);
+        let path = vec![("path", kept.display().to_string())];
+        assert_eq!(
+            at(limit * 3 / 4),
+            Some((
+                "board-rows-aside-near-full",
+                Status::Warn,
+                "75".to_owned(),
+                path.clone()
+            ))
+        );
+        assert_eq!(
+            at(limit),
+            Some((
+                "board-rows-aside-near-full",
+                Status::Warn,
+                "100".to_owned(),
+                path
+            ))
+        );
+        std::fs::remove_file(&kept).unwrap();
+        assert!(board_rows_aside_near_full(&d.join("data")).is_none());
         // No manifests folder: the built-in kinds still load.
         assert_eq!(find(&checks, "manifests")[0].status, Status::Ok);
         assert_eq!(

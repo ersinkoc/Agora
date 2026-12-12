@@ -79,6 +79,7 @@ impl MeshServer {
             hub_teams: Arc::new(AtomicBool::new(false)),
             hub_statements: Arc::new(std::sync::OnceLock::new()),
             local_board_at: Mutex::new(None),
+            local_board_refused: Arc::new(Mutex::new(Default::default())),
             local_board_events: Mutex::new(None),
             dir: dir.to_path_buf(),
             handoffs: Mutex::new(None),
@@ -158,7 +159,13 @@ impl MeshServer {
             }
             Err(error) => {
                 crate::log_line!("local board: unavailable at startup: {error}");
-                if error.kind() == io::ErrorKind::InvalidData {
+                if let Some(refused) = local_board::AsideNotKept::of(&error) {
+                    // t-6599: the store is not damaged; it stays where it is, and its board refuses until a start that can keep them.
+                    *self
+                        .local_board_refused
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = refused.projects.clone();
+                } else if error.kind() == io::ErrorKind::InvalidData {
                     if let Err(error) = local_board::LocalBoards::quarantine(data) {
                         crate::log_line!(
                             "local board: could not quarantine damaged store: {error}"
@@ -2027,6 +2034,14 @@ impl MeshServer {
         {
             return BoardRoute::Local;
         }
+        if self
+            .local_board_refused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(project)
+        {
+            return BoardRoute::Unavailable;
+        }
         let known = self.shares.get(project);
         let Some(link) = self
             .remote
@@ -2862,6 +2877,7 @@ impl MeshServer {
             let team_hub = Arc::clone(&self.team_hub);
             let take_next = Arc::clone(&self.take_next);
             let local_boards = Arc::clone(&self.local_boards);
+            let board_refused = Arc::clone(&self.local_board_refused);
             let launch_slot = Arc::clone(&self.shared_launch);
             let report_slot = Arc::clone(&self.state_reports);
             let suggest_slot = Arc::clone(&self.preview_suggest);
@@ -2919,6 +2935,7 @@ impl MeshServer {
                                 let team_hub = Arc::clone(&team_hub);
                                 let take_next = Arc::clone(&take_next);
                                 let local_boards = Arc::clone(&local_boards);
+                                let board_refused = Arc::clone(&board_refused);
                                 let (mesh, stop, agent, remote, allowed, shares, fleet, renewals) = (
                                     Arc::clone(&mesh),
                                     Arc::clone(&stop),
@@ -2971,6 +2988,7 @@ impl MeshServer {
                                                 team_hub: &team_hub,
                                                 take_next: &take_next,
                                                 local_boards: &local_boards,
+                                                board_refused: &board_refused,
                                                 helpers,
                                                 launch,
                                                 reports,

@@ -145,6 +145,50 @@ pub(super) fn shared_for_list(
     }
 }
 
+/// t-6599: a call to one of the board tools or the team tools of an agent whose project's durable board did not open at startup
+/// ([`local_board::AsideNotKept`]) is refused with `board.unavailable`: that board's store stays as it was until a start that can open
+/// it, and an empty board in memory would answer with tasks the next start does not have.
+pub(super) fn refused_board_reply(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Mutex<Mesh>,
+    refused: &Mutex<std::collections::BTreeSet<String>>,
+) -> Option<Message> {
+    if !conn.initialized() || refused.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    let name = params.get("name").and_then(Value::as_str)?;
+    let board_tool = BOARD_TOOLS.contains(&name)
+        || matches!(
+            name,
+            agora_mesh::mcp::TEAM_STATUS_TOOL | agora_mesh::mcp::TEAM_ROLE_TOOL
+        );
+    if method != "tools/call" || !board_tool {
+        return None;
+    }
+    let project = mesh
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .agent_info(conn.agent())?
+        .project
+        .clone();
+    if !refused
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&project)
+    {
+        return None;
+    }
+    Some(tool_reply(
+        &id,
+        agora_mesh::mcp::protocol_error_result(&board_unavailable(&project)),
+    ))
+}
+
 /// A call to one of the board tools: on a shared project the hub's board answers; `None` means "use the local broker". The team
 /// tools are never the hub's here: [`board_reply_with_team`] is.
 #[cfg(test)]

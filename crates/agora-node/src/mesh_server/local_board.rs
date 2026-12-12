@@ -239,6 +239,44 @@ fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid local board")
 }
 
+/// t-6599: the store holds cards this node cannot read, and they could not be kept beside it ([`rows_aside::keep`]): the file is at
+/// its limit or cannot be read as this node writes it, or writing failed (a full disk, a folder that cannot be written, EIO). The
+/// store is not damaged, so it is never set aside: it stays as it was, and this run's board for `projects` (those it holds and those
+/// the policy names) is refused until a start that can keep them. Carried in the [`io::Error`] `open` returns; its kind is the write's
+/// own, or [`io::ErrorKind::FileTooLarge`] or [`io::ErrorKind::Other`], never [`io::ErrorKind::InvalidData`] (a damaged store).
+#[derive(Debug)]
+pub(crate) struct AsideNotKept {
+    pub(crate) projects: BTreeSet<String>,
+    cause: io::Error,
+}
+
+impl std::fmt::Display for AsideNotKept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "cards that cannot be read were not kept aside: {}",
+            self.cause
+        )
+    }
+}
+
+impl std::error::Error for AsideNotKept {}
+
+impl AsideNotKept {
+    fn error(projects: BTreeSet<String>, cause: io::Error) -> io::Error {
+        let kind = match cause.kind() {
+            io::ErrorKind::InvalidData => io::ErrorKind::Other,
+            kind => kind,
+        };
+        io::Error::new(kind, Self { projects, cause })
+    }
+
+    /// The refusal `error` carries, if it is one.
+    pub(crate) fn of(error: &io::Error) -> Option<&Self> {
+        error.get_ref()?.downcast_ref::<Self>()
+    }
+}
+
 fn valid_anchor(writer: &str, bytes: &[u8]) -> bool {
     if bytes.len() > 1024 {
         return false;
@@ -672,7 +710,10 @@ impl LocalBoards {
                         })
                         .collect::<io::Result<Vec<_>>>()?;
                     rows_aside::keep(dir, stored.revision, super::now_ms(), &rows, MAX_BYTES)
-                        .map_err(|_| invalid())?;
+                        .map_err(|cause| {
+                            let projects = boards.projects.union(configured).cloned().collect();
+                            AsideNotKept::error(projects, cause)
+                        })?;
                     for (row, reason) in aside {
                         boards
                             .removed_rows
@@ -2063,7 +2104,9 @@ mod tests {
     }
 
     /// t-6454: what makes the whole store unreadable still sets it aside whole, with nothing kept beside it; and a row is never dropped
-    /// without being kept: when the rows set aside cannot be written, the whole store is refused as before and left as it was.
+    /// without being kept: when the rows set aside cannot be written, the whole store is refused and left as it was. t-6599: that
+    /// refusal is not a damaged store (never `InvalidData`, which sets it aside): it names the board's projects, and keeps the write's
+    /// own error, a folder that cannot be written included.
     #[test]
     fn a_store_unreadable_as_a_whole_or_rows_that_cannot_be_kept_set_the_board_aside_whole() {
         let dir = fresh_dir("rows-aside-whole");
@@ -2095,10 +2138,14 @@ mod tests {
                 std::fs::write(dir.join(rows_aside::FILE), b"{\"version\":9,\"rows\":[]}").unwrap();
             }
             let mut m = Mesh::new(Limits::default());
-            let refused = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+            let refused = LocalBoards::open(&dir, "n", &["p".into(), "q".into()].into(), &mut m)
                 .err()
                 .unwrap();
-            assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+            assert_ne!(refused.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(
+                AsideNotKept::of(&refused).map(|r| r.projects.clone()),
+                Some(["p".to_owned(), "q".to_owned()].into())
+            );
             assert_eq!(
                 std::fs::read(dir.join(FILE)).unwrap(),
                 spoiled,
@@ -2106,6 +2153,27 @@ mod tests {
             );
         }
         assert!(rows_aside::count(&dir).is_err());
+        std::fs::remove_file(dir.join(rows_aside::FILE)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |m: u32| {
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap()
+            };
+            mode(0o500);
+            // Root writes through the mode: nothing to prove there.
+            if std::fs::write(dir.join("probe"), b"").is_err() {
+                let mut m = Mesh::new(Limits::default());
+                let refused = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+                    .err()
+                    .unwrap();
+                assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied, "{refused}");
+                assert!(AsideNotKept::of(&refused).is_some());
+            }
+            mode(0o700);
+            let _ = std::fs::remove_file(dir.join("probe"));
+            assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), spoiled);
+        }
     }
 
     /// ADR-0155: a version and `review_off` that do not go together are not a store this node wrote.

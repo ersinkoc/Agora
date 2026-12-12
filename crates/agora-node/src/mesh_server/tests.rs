@@ -4843,6 +4843,113 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// t-6599: a store holding a card this node cannot read, whose card cannot be kept beside it (the file of cards set aside is at
+    /// its limit, or the data folder cannot be written), is not set aside as damaged: it stays where it is, as it was, and this run's
+    /// board for its projects refuses with `board.unavailable` instead of running as an empty board in memory. Once the cause is gone
+    /// the next start opens it, with the card set aside.
+    #[test]
+    fn a_store_whose_unreadable_card_cannot_be_kept_aside_stays_in_place_and_its_board_is_refused()
+    {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("agora-aside-fails-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (first, data, socks) = (base.join("first"), base.join("data"), base.join("socks"));
+        for d in [&first, &data, &socks] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let info = || AgentInfo {
+            id: AgentId::new("a"),
+            kind: "fixture".into(),
+            node: "n".into(),
+            project: "p".into(),
+            label: "a".into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        };
+        let projects: std::collections::BTreeSet<String> = ["p".to_owned()].into();
+        let broken = {
+            let server = MeshServer::new(&first, Limits::default()).unwrap();
+            server.open_local_boards(&first, "n", &projects);
+            let mut client = Client::new(&server.register(info()).unwrap());
+            client.tool("task_create", json!({"title": "kept"}));
+            let broken = client.tool("task_create", json!({"title": "broken"}));
+            broken["task_id"].as_str().unwrap().to_owned()
+        };
+        let mut stored: Value =
+            serde_json::from_slice(&std::fs::read(first.join("local-task-boards.json")).unwrap())
+                .unwrap();
+        for row in stored["tasks"].as_array_mut().unwrap() {
+            if row["id"] == broken.as_str() {
+                // Claimed by nobody: a card this node cannot read.
+                row["state"] = json!("claimed");
+            }
+        }
+        let store = serde_json::to_vec(&stored).unwrap();
+        let path = data.join("local-task-boards.json");
+        std::fs::write(&path, &store).unwrap();
+        let aside = data.join(crate::mesh_server::rows_aside::FILE);
+        // The file of cards set aside, a valid one, so full that one more card would take it past its limit.
+        let full = |pad: usize| {
+            serde_json::to_vec(&json!({"version": 1, "rows": [
+                {"at_ms": 0, "revision": 0, "reason": "entry", "row": {"pad": "x".repeat(pad)}}
+            ]}))
+            .unwrap()
+        };
+        let refused_here = |why: &str| {
+            let server = MeshServer::new(&socks, Limits::default()).unwrap();
+            server.open_local_boards(&data, "n", &projects);
+            assert!(path.exists(), "{why}: the store is still in place");
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                store,
+                "{why}: the store is left as it was"
+            );
+            assert!(
+                !path.with_extension("json.corrupt").exists(),
+                "{why}: the store is not set aside as damaged"
+            );
+            assert!(!server.mesh.lock().unwrap().durable_board("p"), "{why}");
+            let mut client = Client::new(&server.register(info()).unwrap());
+            for (tool, args) in [
+                ("task_create", json!({"title": "lost at the next start"})),
+                ("task_list", json!({})),
+            ] {
+                assert_eq!(
+                    client.tool(tool, args)["error"],
+                    json!({"code": "board.unavailable", "params": {"project_id": "p"}}),
+                    "{why}: {tool}"
+                );
+            }
+        };
+        std::fs::write(&aside, full(16 * 1024 * 1024 - 200)).unwrap();
+        refused_here("the file of cards set aside is full");
+        std::fs::remove_file(&aside).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |m: u32| {
+                std::fs::set_permissions(&data, std::fs::Permissions::from_mode(m)).unwrap()
+            };
+            mode(0o500);
+            // Root writes through the mode: nothing to prove there.
+            let writable = std::fs::write(data.join("probe"), b"").is_ok();
+            if !writable {
+                refused_here("the data folder cannot be written");
+            }
+            mode(0o700);
+            let _ = std::fs::remove_file(data.join("probe"));
+        }
+        // The cause gone, the next start opens the board, the card set aside beside it.
+        let server = MeshServer::new(&socks, Limits::default()).unwrap();
+        server.open_local_boards(&data, "n", &projects);
+        assert!(server.mesh.lock().unwrap().durable_board("p"));
+        assert_eq!(crate::mesh_server::rows_aside::count(&data).unwrap(), 1);
+        drop(server);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// t-6454: a claimed card the board set aside at start ends its holder's claim: the agent is told so when it registers, with the
     /// fixed notice a take-back sends, and no other agent is.
     #[test]

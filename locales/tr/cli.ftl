@@ -368,7 +368,8 @@ doctor-board-rows-aside = Bu makinenin panosundaki { $detail ->
         [one] 1 kart
        *[other] { $detail } kart
     } okunamadı ve { $path } dosyasına ayrıldı; panonun geri kalanı çalışıyor. Yerel hizmet bu dosyayı saklar ve asla silmez: içindekine bakın, sonra elle silin.
-doctor-board-rows-aside-unreadable = Bu makinenin panosunun ayırdığı kartlar, { $detail } içinde, okunamıyor. Yerel hizmet dosyayı saklar ve asla silmez; dosya yeniden okunabilene kadar panonun okuyamadığı bir kart, eskisi gibi bütün panoyu kenara ayırır.
+doctor-board-rows-aside-unreadable = Bu makinenin panosunun ayırdığı kartlar, { $detail } içinde, okunamıyor. Yerel hizmet dosyayı saklar ve asla silmez; dosya yeniden okunabilene kadar panonun okuyamadığı bir kart panonun açılmasını engeller: görevleri reddedilir, deposu olduğu gibi saklanır.
+doctor-board-rows-aside-near-full = Bu makinenin panosunun ayırdığı kartların dosyası, { $path }, %{ $detail } dolu. Dolduğunda panonun okuyamadığı bir kart, siz dosyayı temizleyene kadar panonun açılmasını engeller (görevleri reddedilir, deposu olduğu gibi saklanır): içindekine bakın, sonra elle silin.
 doctor-registry-off = ACP kayıt defterinin ajanları bu makinede kapalı (politika satırı `agents.registry = off`): makine onları ne sunar ne başlatır. Kendi ajan tanımlarınız etkilenmez.
 doctor-registry-denied = ACP kayıt defterinden { $detail ->
         [one] 1 ajan

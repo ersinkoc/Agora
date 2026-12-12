@@ -150,6 +150,8 @@ pub(super) struct Links<'a> {
     /// ADR-0131.
     pub(super) take_next: &'a TakeNext,
     pub(super) local_boards: &'a Mutex<Option<local_board::LocalBoards>>,
+    /// t-6599: the projects whose durable board did not open at startup; their board tools are refused.
+    pub(super) board_refused: &'a Mutex<std::collections::BTreeSet<String>>,
     pub(super) helpers: Option<Arc<dyn Helpers>>,
     /// ADR-0122 Amendment A: the shared servers' launcher.
     pub(super) launch: Option<Arc<dyn SharedLaunch>>,
@@ -948,6 +950,10 @@ pub(super) fn route(
     // (forgotten when asked: a call that then fails only makes the node tell it less).
     if let Some(task) = task_end_call(text) {
         links.dispatches.task_over(s.conn.agent(), &task);
+    }
+    // t-6599: a project whose durable board did not open at startup has no board this run, not an empty one in memory.
+    if let Some(msg) = refused_board_reply(&s.conn, text, mesh, links.board_refused) {
+        return Step::Reply(msg);
     }
     // A shared project's tasks, leases and handoffs are decided on the hub's board (ADR-0039).
     if let Some(msg) = board_reply_with_team(

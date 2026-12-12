@@ -17,10 +17,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `scope.rs` `confine_answer` passes every `TaskRead` answer, where the folder answers re-check access when they arrive, so a member
   whose project grant is revoked within the command deadline still gets the answer of a read sent before. Its history rows also keep
   their `text`; latent while a node sends no history.
-- **A transient error writing a machine board's rows-aside sidecar sets the whole board aside for the run** (t-6472, 2026-12-12; not
-  proved). `rows_aside::keep` errors, a full disk or EIO included, become `InvalidData`, which the mesh server takes as a store that
-  cannot be read: the board is renamed `.corrupt` and comes back at the next start. A sidecar near its 16 MiB cap repeats this at every
-  start until the owner clears it. Keep an I/O error an I/O error (no quarantine), and say in doctor when the sidecar is near full.
 - **F2691's Windows variant needs a Windows run** (t-6472, 2026-12-12): std's `Instant` on Windows cannot go back past the machine's
   start, so a resume older than the uptime could not be placed. The fix counts it as now; prove on WHITE that a reboot within the hour
   after resumes keeps the bounds.

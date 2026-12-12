@@ -381,7 +381,8 @@ doctor-board-rows-aside = { $detail ->
         [one] was
        *[other] were
     } set aside in { $path }; the rest of the board runs. The local service keeps that file and never deletes it: look at what it holds, then delete it by hand.
-doctor-board-rows-aside-unreadable = The cards this machine's board set aside, in { $detail }, cannot be read. The local service keeps the file and never deletes it; until it can be read again, a card the board cannot read sets the whole board aside, as before.
+doctor-board-rows-aside-unreadable = The cards this machine's board set aside, in { $detail }, cannot be read. The local service keeps the file and never deletes it; until it can be read again, a card the board cannot read keeps the board from opening: its tasks are refused, and its store is kept as it is.
+doctor-board-rows-aside-near-full = The file of cards this machine's board set aside, { $path }, is { $detail }% full. Once it is full, a card the board cannot read keeps the board from opening (its tasks are refused, and its store is kept as it is) until you clear the file: look at what it holds, then delete it by hand.
 doctor-registry-off = The ACP registry's agents are switched off on this machine (policy line `agents.registry = off`): it neither offers nor starts them. Your own agent descriptions are not affected.
 doctor-registry-denied = { $detail ->
         [one] 1 agent of the ACP registry is
