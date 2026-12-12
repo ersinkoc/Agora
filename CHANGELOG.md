@@ -6,6 +6,57 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.69
+
+- Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.68 keeps working with it.
+- The hub's store stays at version 28: going back to 0.3.68 needs no backup.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with
+  `install.sh --desktop` / `install.ps1 -Desktop`.
+- A Claude Code or Codex agent started by Agora now hears about its mesh mail inside its own turn. A direct message adds one line to its
+  context ("You have N unread Agora mesh messages…"), and its turn doesn't end until it has looked, at most 3 times in a row. It
+  follows the machine's `mesh.wake_terminal` setting and never shows a message's text (ADR-0175, t-6330).
+- The owner can restart a machine's Agora from its card (**Restart Agora on this machine** in its ⋯ menu), without an update and
+  without a shell on that machine: the device signs the decision and the machine checks it, its own `node.restart = on | off` policy
+  (on by default), and that it started at least 2 minutes ago. Agents keep running on Linux and macOS (ADR-0019 Amendment D, t-6297).
+- A post to a channel, or a Team chat post to everyone, no longer counts as a message addressed to each agent that receives it, so it
+  no longer holds an agent's turn or wakes it. A very long last reply no longer makes Agora hold a Codex agent's turn a second time
+  for messages it was already told about (t-6382).
+- The 3D Office no longer keeps extra frame loops running after it opens, which used up CPU for as long as it was on screen.
+- Make leader and other team changes work again for a project whose board a machine keeps as its own, when the hub also has a board of
+  that project. The hub stopped answering them from its own copy (which refused them as out of date every time) and sends them to that
+  machine, and `agora team lead/role` does the same (t-6375).
+- A wake line Agora typed into an agent's box but could not confirm no longer blocks that agent for good: the next try presses Enter on
+  it when the box holds exactly Agora's own notice, even where the screen rules do not recognise the box (seen on gmktec's Codex
+  agents, t-6321).
+- 3D Office: added Time of day lighting (`Follow my local time`, `Day`, `Evening`, `Night`) with warm-lit active building windows at night, and a `Tour` button that steps through waiting and working agents (t-6314).
+- An agent's own updates now run from its machine's page (Machines › a machine, its **Manage** button), and **Update all agents** sits beside **Add a machine**; Settings → Agents links there instead of listing them. (ADR-0166, t-5518)
+- About and updates shows the desktop app's version and links the owner to a newer compatible release when one is available (ADR-0048 Amendment H).
+- Every machine of a shared project now knows its leader: the hub sends the project's team to machines that write no board of their
+  own too, so `mesh.wake_terminal = leader` wakes idle agents for the leader's mail on every machine, not only where the board lives
+  (ADR-0175).
+- Agora's own agent list now offers Claude Code 2.1.332 to install on Linux, macOS and Windows. Each download is checked against the
+  hashes npm and Anthropic publish (t-6182).
+- A machine whose certificate ended while it was offline now says **Needs to join again** in Machines, with the two commands that join it again under its own name (`agora hub code`, then `agora node enroll`); it reconnects within a minute with no restart, and keeps its agents and waiting work. The TUI says so on the machine's line, and `agora hub machines` reads a renewed certificate's real end.
+- From a project's Team tab, let its leader start helpers in selected folders on the project's machines (ADR-0170).
+- The 3D Office's "Labels" caption has a backing, so it stays readable over a light floor in the dark theme.
+- The 3D Office draws an agent who needs you at any size: past twelve machines, four projects in a machine or nine agents on a floor,
+  its desk, floor and machine are still on the map, and an offline machine never takes an online one's place on the campus.
+- The 3D Office says how many machines, projects or agents its map leaves out, with Show in Places, instead of asking you to choose one.
+- A crowded floor's "+N" in the 3D Office counts every agent without a tag, those with no desk on the map too.
+- On a phone, a 3D Office campus of more than three machines tags only the two that matter most (someone waiting, then the busiest)
+  and says how many more there are, so tags no longer pile over a campus of many machines.
+- An idle Claude Code agent started by Agora is woken for its mail again: the suggested next prompt Claude Code drew in the empty box
+  read as a person's draft, so the box never looked empty; Agora now starts Claude Code without prompt suggestions. The box is also
+  recognised under a session title and beside a background task (t-6321).
+- Update all agents at once. Settings → Agents has "Update all agents" (for every machine that can) and each machine's list has
+  "Update all". One dialog first shows every agent's update plan; then the window updates them one at a time on each machine, the
+  machines at once, and says for each how it ended (ADR-0166, t-5518).
+- A project's empty GitHub tab offers the owner "Connect with <machine>'s GitHub login": each of the project's machines says which repository its folder names, and one click connects it, read only, through that machine's own `gh` login. A tab read this way says so, and says when that login stops working (ADR-0172, t-6009).
+- An idle Codex agent is woken for its mail again after its first turn: its empty box then says "Ask a follow-up question", which the
+  wake did not take for an empty box. A machine without a board of its own now learns a shared project's leader from the hub, so the
+  leader's mail wakes its terminal agents; when no leader is known, `mesh-notices.log` says `skipped reason=no_leader` instead of
+  nothing. `team_status` reaches the hub again for an agent whose client listed its tools before the machine's link was up (t-6321).
+
 ## 0.3.68
 
 - Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.67 keeps working with it.

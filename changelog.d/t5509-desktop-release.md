@@ -1,1 +1,0 @@
-- About and updates shows the desktop app's version and links the owner to a newer compatible release when one is available (ADR-0048 Amendment H).

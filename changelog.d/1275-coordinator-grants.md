@@ -1,1 +1,0 @@
-- From a project's Team tab, let its leader start helpers in selected folders on the project's machines (ADR-0170).

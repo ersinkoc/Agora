@@ -1,1 +1,0 @@
-- 3D Office: added Time of day lighting (`Follow my local time`, `Day`, `Evening`, `Night`) with warm-lit active building windows at night, and a `Tour` button that steps through waiting and working agents (t-6314).

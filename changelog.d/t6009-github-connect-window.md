@@ -1,1 +1,0 @@
-- A project's empty GitHub tab offers the owner "Connect with <machine>'s GitHub login": each of the project's machines says which repository its folder names, and one click connects it, read only, through that machine's own `gh` login. A tab read this way says so, and says when that login stops working (ADR-0172, t-6009).
