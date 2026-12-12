@@ -366,6 +366,9 @@ export function App() {
       transcript: !!k.transcript,
       // ADR-0154: the machine lists this kind's earlier conversations and starts a picked one.
       sessions: !!k.sessions,
+      // ADR-0166 Amendment A: the machine would plan this kind's own update, and a check of it (both false from an older machine).
+      selfUpdate: !!k.selfUpdate,
+      updateCheck: !!k.updateCheck,
     }));
   }, [api]);
   // ADR-0134 decision 4 (M3.10): a machine's accounts for a kind, signed by this device (the machine answers its owner only). The owner's

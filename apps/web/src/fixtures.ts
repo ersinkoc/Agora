@@ -301,11 +301,13 @@ export const demoSettingsDevices = [
 const skip = { id: 'skip-permissions', label: 'option-skip-permissions', skipsPermissions: true };
 const model = { id: 'model', label: 'setting-model', values: [], defaultValue: '' };
 const effort = (d = '') => ({ id: 'effort', label: 'setting-effort', values: ['low', 'medium', 'high', 'xhigh', 'max'], defaultValue: d });
+// ADR-0166 Amendment A: which kinds update themselves, and which check, as their built-in manifests say (Claude Code and Codex update
+// without a check; the chat kinds and the fake one have no updater).
 export const demoSettingsKinds = [
-  { kind: 'claude-code', name: 'Claude Code', installed: true, level: 2, program: 'claude', settings: [model, effort()], options: [skip] },
-  { kind: 'codex', name: 'Codex', installed: true, level: 2, program: 'codex', settings: [model, effort('medium')], options: [skip] },
+  { kind: 'claude-code', name: 'Claude Code', installed: true, level: 2, program: 'claude', settings: [model, effort()], options: [skip], selfUpdate: true },
+  { kind: 'codex', name: 'Codex', installed: true, level: 2, program: 'codex', settings: [model, effort('medium')], options: [skip], selfUpdate: true },
   { kind: 'antigravity-acp', name: 'Antigravity', installed: true, level: 3, program: 'antigravity', settings: [], options: [] },
-  { kind: 'wrongstack', name: 'WrongStack', installed: true, level: 2, program: 'wrongstack', settings: [], options: [skip] },
+  { kind: 'wrongstack', name: 'WrongStack', installed: true, level: 2, program: 'wrongstack', settings: [], options: [skip], selfUpdate: true, updateCheck: true },
   { kind: 'fake-adapter', name: 'Fake chat agent', installed: true, level: 4, program: 'agora-fake-agent', settings: [], options: [] },
   { kind: 'opencode-acp', name: 'opencode', installed: false, level: 3, program: 'opencode', settings: [], options: [] },
   // ADR-0092: ACP registry agents (untested in Agora): one the machine can start through npx, two it cannot find.

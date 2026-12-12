@@ -402,7 +402,10 @@ the palette, the link in Settings → Agents), when that machine is online and r
 machine** under the cards, headed with the machine's name: it asks the machine what it has when the view opens
 (never in the background) and lists each agent it has, not the public list's untested ones, with **Check for update** and **Update**.
 Agents that run one program are one row (t-6441): WrongStack's and Antigravity's terminal and chat versions, which one update replaces
-together, updated through the terminal version, whose program the machine's updater names.
+together, updated through the terminal version, whose program the machine's updater names. A machine that says which of its kinds
+update themselves (ADR-0166 Amendment A, `AgentKind.self_update` and `update_check`) decides instead: a row shows only for a program
+one of whose kinds it would update, through that kind, and **Check for update** only where that kind has a check (not for Claude Code
+or Codex, which update without one). An older machine that says nothing keeps both buttons on every row.
 Either opens the machine's own plan (the agent, the program it found, the words it runs, the version now) with **Not now** focused;
 where agents of that kind are running it says how many, and **Update even while they run** asks the machine for a new plan that names
 that choice. The window signs only a plan whose hash it computed itself, then shows the updater's own lines as they come and how it

@@ -1,0 +1,1 @@
+- A machine's agent updates offer "Check for update" only for agents that have a check, and list only agents the machine would update; Claude Code and Codex keep Update (t-6441, ADR-0166 Amendment A).

@@ -23,7 +23,9 @@ export interface SelfUpdates {
 }
 
 /** One agent kind the machine has, as the list shows it. */
-export interface SelfUpdateKind { kind: string; name: string }
+/** One row of a machine's agent updates: the kind whose update runs, its name, and (ADR-0166 Amendment A) whether the machine would
+ *  plan a check of it; `check` absent (a machine that does not say) offers Check as before. */
+export interface SelfUpdateKind { kind: string; name: string; check?: boolean }
 
 // ADR-0166: "Update agents" on a machine that runs agents' own updaters (it offers `agent.self_update.v1`). Each agent it has can be
 // checked or updated; either opens the machine's own plan for a person to read and sign. Nothing runs until then, and the machine checks
@@ -57,7 +59,7 @@ export function SelfUpdateList({ machine, kinds, actions, log, finished }: {
                 where there is one. */}
             <span className="min-w-[5.5rem] flex-1 break-words font-medium">{plainText(k.name || k.kind, 40)}</span>
             <span className="ms-auto flex gap-2">
-              <Button size="sm" variant="ghost" onClick={() => setOpen({ kind: k, check: true })}>{t('self-update-check')}</Button>
+              {k.check !== false && <Button size="sm" variant="ghost" onClick={() => setOpen({ kind: k, check: true })}>{t('self-update-check')}</Button>}
               <Button size="sm" variant={kinds.length > 1 ? 'secondary' : 'primary'} onClick={() => setOpen({ kind: k, check: false })}>{t('self-update-update')}</Button>
             </span>
           </li>

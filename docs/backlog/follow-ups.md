@@ -56,9 +56,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Claude Code's archive leaves little room under the 200 MiB download cap** (t-6182, 2026-12-11). The 2.1.332 platform archives are
   174 to 187 MB; a release past the cap would make the reviewed entry fail at download, so the next review checks the size first.
 - **Self-update window, from its Linux real run** (ADR-0166, t-5518, 2026-12-11; `docs/reviews/2026-12-11-agent-self-update-linux.md`).
-  - *Check where there is none:* "Check for update" is offered for Claude Code, Codex and Antigravity, which declare no
-    `[update].check`, and ends with "This agent cannot update itself on this machine", though Update works. The list would need to
-    know which kinds have a check.
   - *An internal word:* the "Agents of this kind are running" refusal shows its detail word `agents` as a tag.
   - *No version in the list* (t-5518 step 2): ADR-0166 item 6 has each agent's version now and its last from → to on the machine's
     page; the list there shows names only, and the version shows only in a plan and its result.

@@ -166,3 +166,6 @@ chat kind runs too). That row's choice of kind is inferred from the integration 
 - Step 1, the schema and the node (t-6441): `AgentKind.self_update` (14) and `update_check` (15), set by the node from each kind's
   manifest (`supervisor::report::update_flags`, the plan's own rule), with the golden fixture
   `schema/fixtures/agent-self-update/agora.v1.CommandOk.kinds_self_update.json`. The window's step follows.
+- Step 2, the window (t-6441): a machine that says `self_update` of any kind lists only the programs one of whose kinds says it, updated
+  through that kind, with **Check for update** only where it says `update_check`; an older machine keeps the level rule and both
+  buttons (`MachineAgentUpdates.updateKinds`). The demo kinds say what their built-in manifests say.

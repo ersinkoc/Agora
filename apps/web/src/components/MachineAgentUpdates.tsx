@@ -14,7 +14,9 @@ import { Button } from './kit';
 // the background.
 
 /** A kind as a machine lists it (`AgentKind`): `program` is what it runs (empty from an older machine), `level` its integration level. */
-export interface MachineKind { kind: string; name: string; installed?: boolean; program?: string; level?: number }
+export interface MachineKind { kind: string; name: string; installed?: boolean; program?: string; level?: number;
+  /** ADR-0166 Amendment A: the machine would plan the kind's own update, and a check of it (both false from an older machine). */
+  selfUpdate?: boolean; updateCheck?: boolean }
 
 /** What asks a machine for its agents, and runs their own updaters. */
 export interface AgentUpdates {
@@ -29,8 +31,12 @@ const L1_MANIFEST = 2;
  *  per kind, by name. t-6441: kinds that run one program (a terminal kind and its chat kind, such as WrongStack's `wrongstack` and
  *  `wrongstack-acp`) are one row, since one update replaces the program under both. That row's updater is the terminal kind: the
  *  machine takes the program its `[update]` runs from `[process] launch`, which a chat kind has not, so the chat kind's own plan is
- *  always refused. A machine that names no program keeps one row per kind. */
+ *  always refused. A machine that names no program keeps one row per kind.
+ *  ADR-0166 Amendment A: once a machine says which kinds it would update (`selfUpdate` on any of them), a row shows only where one of
+ *  its kinds says it, that kind is its updater, and Check shows only where that kind says `updateCheck`. A machine that says it of
+ *  none (an older one) keeps the rule above, with Check on every row. */
 export function updateKinds(list: readonly MachineKind[]): SelfUpdateKind[] {
+  const says = list.some((k) => k.selfUpdate);
   const seen = new Set<string>();
   const rows = new Map<string, { kind: MachineKind; names: string[] }>();
   for (const k of list) {
@@ -40,10 +46,11 @@ export function updateKinds(list: readonly MachineKind[]): SelfUpdateKind[] {
     const row = rows.get(key);
     if (!row) { rows.set(key, { kind: k, names: [k.name] }); continue; }
     if (!row.names.includes(k.name)) row.names.push(k.name);
-    if (k.level === L1_MANIFEST && row.kind.level !== L1_MANIFEST) row.kind = k;
+    if (says ? k.selfUpdate && !row.kind.selfUpdate : k.level === L1_MANIFEST && row.kind.level !== L1_MANIFEST) row.kind = k;
   }
   return [...rows.values()]
-    .map(({ kind, names }) => ({ kind: kind.kind, name: names.map((n) => plainText(n || kind.kind, 40)).join(' · ') }))
+    .filter(({ kind }) => !says || kind.selfUpdate)
+    .map(({ kind, names }) => ({ kind: kind.kind, name: names.map((n) => plainText(n || kind.kind, 40)).join(' · '), ...(says ? { check: !!kind.updateCheck } : {}) }))
     .sort((a, b) => plainText(a.name || a.kind).localeCompare(plainText(b.name || b.kind)) || a.kind.localeCompare(b.kind));
 }
 

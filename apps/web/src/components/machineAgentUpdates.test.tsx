@@ -47,7 +47,9 @@ function fake(kinds: (node: string) => Promise<readonly MachineKind[]> = async (
 
 describe('the agents a machine updates', () => {
   it('are its installed agents, not the plain terminal or the public list\'s untested ones, one per kind and by name', () => {
-    expect(updateKinds([...demoSettingsKinds, { kind: 'shell', name: 'Terminal', installed: true }, { kind: 'codex', name: 'Codex', installed: true }]).map((k) => k.kind))
+    // A machine that does not say which kinds update themselves (the demo's kinds without that word).
+    const older = demoSettingsKinds.map(({ selfUpdate: _s, updateCheck: _c, ...k }) => k);
+    expect(updateKinds([...older, { kind: 'shell', name: 'Terminal', installed: true }, { kind: 'codex', name: 'Codex', installed: true }]).map((k) => k.kind))
       .toEqual(['antigravity-acp', 'claude-code', 'codex', 'fake-adapter', 'wrongstack']);
   });
 
@@ -71,15 +73,39 @@ describe('the agents a machine updates', () => {
     expect(updateKinds([{ kind: 'wrongstack', name: 'WrongStack', installed: true }, { kind: 'wrongstack-acp', name: 'WrongStack', installed: true }]).map((k) => k.kind))
       .toEqual(['wrongstack', 'wrongstack-acp']);
   });
+
+  // ADR-0166 Amendment A: a machine that says which kinds it would update decides the rows, their updater and where Check shows.
+  it('are, once the machine says, only the programs one of whose kinds updates itself, through that kind, with Check only where it checks', () => {
+    const list: MachineKind[] = [
+      { kind: 'claude-acp', name: 'Claude Agent', installed: true, level: 3, program: 'claude' },
+      { kind: 'claude-code', name: 'Claude Code', installed: true, level: 2, program: 'claude', selfUpdate: true },
+      { kind: 'wrongstack', name: 'WrongStack', installed: true, level: 2, program: 'wstack', selfUpdate: true, updateCheck: true },
+      // A terminal kind with no `[update]`: no row, whatever its level says.
+      { kind: 'aider', name: 'Aider', installed: true, level: 2, program: 'aider' },
+      // An adapter kind that updates itself is its program's updater even beside a terminal kind that does not.
+      { kind: 'odd', name: 'Odd', installed: true, level: 2, program: 'odd' },
+      { kind: 'odd-acp', name: 'Odd chat', installed: true, level: 3, program: 'odd', selfUpdate: true, updateCheck: true },
+    ];
+    expect(updateKinds(list)).toEqual([
+      { kind: 'claude-code', name: 'Claude Agent · Claude Code', check: false },
+      { kind: 'odd-acp', name: 'Odd · Odd chat', check: true },
+      { kind: 'wrongstack', name: 'WrongStack', check: true },
+    ]);
+    // A machine that says it of none (an older one) keeps the level rule, with no word on Check.
+    expect(updateKinds(list.map(({ selfUpdate: _s, updateCheck: _c, ...k }) => k)).map((k) => [k.kind, k.check])).toEqual([
+      ['aider', undefined], ['claude-code', undefined], ['odd', undefined], ['wrongstack', undefined],
+    ]);
+  });
 });
 
 describe('Machines › a machine', () => {
-  it('asks the machine what it has once its view opens, and lists Check and Update for each, with "Update all"', async () => {
+  it('asks the machine what it has once its view opens, and lists Update for each agent that updates itself, with "Update all"', async () => {
     const { updates, asked } = fake();
     await act(async () => root.render(<MachineAgentUpdates machine={machine('laptop')} updates={updates} />));
     await until(() => text().includes('Update agents on this machine'));
     expect(asked).toEqual(['laptop']);
-    expect(document.querySelectorAll('.install-row')).toHaveLength(5);
+    // Claude Code, Codex and WrongStack: the demo's chat and fake kinds have no updater.
+    expect(document.querySelectorAll('.install-row')).toHaveLength(3);
     expect(button(/^Update all$/)).toBeTruthy();
     // One filled button per list: "Update all"; each row's Update is the plain one, Check the quiet one.
     expect([...document.querySelectorAll('[data-machine-agent-updates] [data-variant="primary"]')].map((b) => b.textContent)).toEqual(['Update all']);
@@ -104,6 +130,20 @@ describe('Machines › a machine', () => {
     await act(async () => { button(/^Update all$/)!.click(); });
     await until(() => button(/^Update \d+ agents?$/)?.disabled === false);
     expect(planned.sort()).toEqual(['laptop:codex', 'laptop:wrongstack']);
+  });
+
+  // ADR-0166 Amendment A (finding 2 of the Linux real run): no "Check for update" for a kind whose machine would refuse the check.
+  it('offers Check only for the agents the machine says can check, and Update for every one', async () => {
+    const said: MachineKind[] = [
+      { kind: 'claude-code', name: 'Claude Code', installed: true, level: 2, program: 'claude', selfUpdate: true },
+      { kind: 'wrongstack', name: 'WrongStack', installed: true, level: 2, program: 'wstack', selfUpdate: true, updateCheck: true },
+    ];
+    const { updates } = fake(async () => said);
+    await act(async () => root.render(<MachineAgentUpdates machine={machine('laptop')} updates={updates} />));
+    await until(() => text().includes('Update agents on this machine'));
+    const buttons = (name: string) => [...[...document.querySelectorAll('.install-row')].find((r) => r.textContent?.includes(name))!.querySelectorAll('button')].map((b) => b.textContent);
+    expect(buttons('Claude Code')).toEqual(['Update']);
+    expect(buttons('WrongStack')).toEqual(['Check for update', 'Update']);
   });
 
   it('says so when the machine does not answer, or has nothing that updates itself, and draws nothing on a machine that cannot', async () => {

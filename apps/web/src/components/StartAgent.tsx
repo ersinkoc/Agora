@@ -36,7 +36,9 @@ export function refusalWords(error: string, program: string | undefined): [strin
 // ADR-0134 decision 4 (M3.10): `accounts`, the kind can start in one of the machine's accounts (none from an older machine).
 export interface KindChoice { kind: string; name: string; installed: boolean; level?: number; options?: LaunchOptionChoice[]; program?: string; foundOutside?: string; settings?: LaunchSettingChoice[]; provider?: string; accounts?: boolean; lastReply?: boolean; transcript?: boolean;
   // ADR-0154: the machine lists the kind's earlier conversations in a folder and starts a picked one.
-  sessions?: boolean }
+  sessions?: boolean;
+  // ADR-0166 Amendment A: the machine would plan the kind's own update, and a check of it.
+  selfUpdate?: boolean; updateCheck?: boolean }
 
 // A section title: sentence case at the strong size (visual-language.md §2), not the uppercase micro-heading of a bare h2.
 const H = 'm-0 text-strong font-semibold normal-case tracking-normal text-ink';
