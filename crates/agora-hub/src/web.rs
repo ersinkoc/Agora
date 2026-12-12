@@ -158,6 +158,12 @@ pub struct Asset {
 pub trait Assets: Send + Sync {
     /// `path` is the request path without the query, starting with `/`.
     fn get(&self, path: &str) -> Option<Asset>;
+
+    /// The file at exactly `path`, gzip-encoded (RFC 1952), when this source holds it compressed and so needs no compressing at
+    /// request time (t-6524: the packed web app's deflated files). `None` serves [`Assets::get`]'s bytes as they are.
+    fn get_gzip(&self, _path: &str) -> Option<Asset> {
+        None
+    }
 }
 
 /// Assets read from a built web app on disk (`apps/web/dist`).
@@ -230,6 +236,13 @@ impl Assets for Installable {
         }
         self.inner.get(path)
     }
+
+    fn get_gzip(&self, path: &str) -> Option<Asset> {
+        if path == "/manifest.webmanifest" {
+            return None;
+        }
+        self.inner.get_gzip(path)
+    }
 }
 
 /// Assets compiled into the binary: `(path relative to the web root, bytes)`.
@@ -263,9 +276,12 @@ pub struct PackedFile {
 /// Assets compiled into the binary stored deflated where that saves room (t-4458: the web app is about 5.5 MB raw and 1.4 MB
 /// deflated, which keeps the binary under ADR-0022's 40 MB). Each deflated file is inflated once, on its first request, and kept;
 /// what is served is byte for byte the built file. A file that does not inflate to its recorded length is served as missing.
+/// A browser that accepts gzip gets a deflated file as it is stored, in a gzip frame (t-6524), from [`Assets::get_gzip`].
 pub struct PackedAssets {
     files: &'static [PackedFile],
     inflated: Box<[std::sync::OnceLock<Option<Vec<u8>>>]>,
+    /// The CRC-32 of each deflated file as served, for its gzip trailer: taken once, from the inflated bytes.
+    crc: Box<[std::sync::OnceLock<Option<u32>>]>,
 }
 
 impl PackedAssets {
@@ -273,9 +289,28 @@ impl PackedAssets {
         Self {
             files,
             inflated: files.iter().map(|_| std::sync::OnceLock::new()).collect(),
+            crc: files.iter().map(|_| std::sync::OnceLock::new()).collect(),
         }
     }
+
+    /// The index of the file named exactly `rel`.
+    fn at(&self, rel: &Path) -> Option<usize> {
+        let want = rel.to_str()?.replace('\\', "/");
+        self.files.iter().position(|f| f.name == want)
+    }
+
+    /// A deflated file's bytes as served, inflated once and kept; `None` when it does not inflate to its recorded length.
+    fn inflated(&self, at: usize) -> Option<&Vec<u8>> {
+        let file = self.files.get(at)?;
+        self.inflated
+            .get(at)?
+            .get_or_init(|| inflate(file.bytes, file.len))
+            .as_ref()
+    }
 }
+
+/// A gzip member's header (RFC 1952): deflate, no flags, no time, best compression, unknown system.
+const GZIP_HEADER: [u8; 10] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 0xff];
 
 fn inflate(bytes: &[u8], len: usize) -> Option<Vec<u8>> {
     use std::io::Read as _;
@@ -291,14 +326,10 @@ fn inflate(bytes: &[u8], len: usize) -> Option<Vec<u8>> {
 impl Assets for PackedAssets {
     fn get(&self, path: &str) -> Option<Asset> {
         resolve(path, |rel| {
-            let want = rel.to_str()?.replace('\\', "/");
-            let at = self.files.iter().position(|f| f.name == want)?;
+            let at = self.at(rel)?;
             let file = self.files.get(at)?;
             let body = if file.deflated {
-                self.inflated
-                    .get(at)?
-                    .get_or_init(|| inflate(file.bytes, file.len))
-                    .clone()?
+                self.inflated(at)?.clone()
             } else {
                 file.bytes.to_vec()
             };
@@ -306,6 +337,33 @@ impl Assets for PackedAssets {
                 content_type: content_type(rel),
                 body,
             })
+        })
+    }
+
+    /// The stored deflate stream between a gzip header and its trailer (CRC-32 and length of the bytes as served). Only a file
+    /// stored deflated, and only one that inflates to its recorded length: a torn one is missing here as in [`Assets::get`].
+    fn get_gzip(&self, path: &str) -> Option<Asset> {
+        let rel = safe_relative(path)?;
+        let at = self.at(&rel)?;
+        let file = self.files.get(at)?;
+        if !file.deflated {
+            return None;
+        }
+        let crc = (*self.crc.get(at)?.get_or_init(|| {
+            let raw = self.inflated(at)?;
+            let mut crc = flate2::Crc::new();
+            crc.update(raw);
+            Some(crc.sum())
+        }))?;
+        let len = u32::try_from(file.len).ok()?;
+        let mut body = Vec::with_capacity(GZIP_HEADER.len() + file.bytes.len() + 8);
+        body.extend_from_slice(&GZIP_HEADER);
+        body.extend_from_slice(file.bytes);
+        body.extend_from_slice(&crc.to_le_bytes());
+        body.extend_from_slice(&len.to_le_bytes());
+        Some(Asset {
+            content_type: content_type(&rel),
+            body,
         })
     }
 }
@@ -962,7 +1020,39 @@ where
                     )
                     .await?
                 }
-                _ => respond_as(&mut stream, 200, a.content_type, &a.body, head_only, page).await?,
+                // A file under `assets/` is named by its content's hash (vite), so a browser keeps it for good and asks again only
+                // for a new name, which a new index.html brings; anything else is asked for again each time (t-6524). A file stored
+                // deflated goes out in a gzip frame to a browser that accepts it, and any other file's answer names the header too,
+                // so a cache never hands one browser's form to another.
+                _ => {
+                    let page = if hashed_asset(path) {
+                        Page::Hashed
+                    } else {
+                        Page::App
+                    };
+                    let gzip = if accepts_gzip(header_values(&text, "accept-encoding")) {
+                        assets.and_then(|a| a.get_gzip(path))
+                    } else {
+                        None
+                    };
+                    let (body, extra) = match &gzip {
+                        Some(g) => (
+                            &g.body,
+                            "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n",
+                        ),
+                        None => (&a.body, "Vary: Accept-Encoding\r\n"),
+                    };
+                    respond_extra(
+                        &mut stream,
+                        200,
+                        a.content_type,
+                        body,
+                        head_only,
+                        page,
+                        extra,
+                    )
+                    .await?
+                }
             }
         }
         None => respond(&mut stream, 404, "text/plain", b"not found", head_only).await?,
@@ -1113,10 +1203,40 @@ const PLUGIN_FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; scrip
 #[derive(Clone, Copy)]
 enum Page {
     App,
+    /// A file of the window under `assets/`, named by its content's hash: as `App`, and kept by a browser for good (t-6524).
+    Hashed,
     PluginFrame,
     /// An answer that names the person's sessions or the audit trail, or carries a credential (a session token, a preview ticket, a
     /// passkey's or the password's answer): as `App`, and never stored by a browser or a proxy cache.
     Private,
+}
+
+/// A path under the web app's `assets/` folder, where vite writes every file under a name carrying its content's hash. Read through
+/// [`safe_relative`], as the file itself is: `//assets/x.js` is that file, and nothing outside the folder counts.
+fn hashed_asset(path: &str) -> bool {
+    safe_relative(path).is_some_and(|rel| {
+        let mut parts = rel.components();
+        parts.next() == Some(Component::Normal("assets".as_ref())) && parts.next().is_some()
+    })
+}
+
+/// Whether `Accept-Encoding` lists gzip (or `x-gzip`) with a weight above zero (RFC 9110 §12.5.3). `*` is not taken for it: a
+/// browser that wants gzip names it.
+fn accepts_gzip<'a>(values: impl Iterator<Item = &'a str>) -> bool {
+    values.flat_map(|v| v.split(',')).any(|item| {
+        let mut parts = item.split(';');
+        let coding = parts.next().unwrap_or_default().trim();
+        if !coding.eq_ignore_ascii_case("gzip") && !coding.eq_ignore_ascii_case("x-gzip") {
+            return false;
+        }
+        // A weight of zero (`q=0`, `q=0.000`) refuses it; any other weight, or none, accepts it.
+        !parts.any(|p| {
+            p.trim().split_once('=').is_some_and(|(k, v)| {
+                k.trim().eq_ignore_ascii_case("q")
+                    && v.trim().parse::<f32>().is_ok_and(|q| q <= 0.0)
+            })
+        })
+    })
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -1194,11 +1314,12 @@ async fn respond_extra<S: AsyncWrite + Unpin>(
     // The app talks only to its own origin; nothing is sniffed or loaded from elsewhere, and nothing is framed but the plugin frame
     // page, by this hub's own window (ADR-0114 Amendment A).
     let (frame_options, csp) = match page {
-        Page::App | Page::Private => ("DENY", APP_CSP),
+        Page::App | Page::Hashed | Page::Private => ("DENY", APP_CSP),
         Page::PluginFrame => ("SAMEORIGIN", PLUGIN_FRAME_CSP),
     };
     let cache = match page {
         Page::Private => "private, no-store",
+        Page::Hashed => "public, max-age=31536000, immutable",
         Page::App | Page::PluginFrame => "no-cache",
     };
     let head = format!(
@@ -1345,6 +1466,251 @@ mod tests {
         assert_eq!(a.get("/agents/7").unwrap().body, b"<!doctype html>shell");
         assert!(a.get("/assets/nope.js").is_none());
         assert!(a.get("/../index.html").is_none());
+    }
+
+    fn gunzip(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+        use std::io::Read as _;
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(bytes).read_to_end(&mut out)?;
+        Ok(out)
+    }
+
+    /// A packed app as the binary holds it: the shell, a hashed script and an icon stored deflated, a picture stored raw.
+    fn packed_app(js: &[u8]) -> PackedAssets {
+        let files: &'static [PackedFile] = Box::leak(Box::new([
+            packed("index.html", b"<!doctype html>shell", 20),
+            packed("assets/app-AbC123.js", js, js.len()),
+            packed("icon.svg", b"<svg><svg><svg><svg></svg>", 26),
+            PackedFile {
+                name: "assets/oak-Xy9.png",
+                deflated: false,
+                len: 3,
+                bytes: b"png",
+            },
+            PackedFile {
+                name: "assets/torn-1.js",
+                deflated: true,
+                len: 4,
+                bytes: b"\xff\x00",
+            },
+        ]));
+        PackedAssets::new(files)
+    }
+
+    fn script() -> Vec<u8> {
+        (0..200_000u32)
+            .flat_map(|i| (i % 251).to_le_bytes())
+            .collect()
+    }
+
+    #[test]
+    fn a_deflated_file_is_given_as_gzip_that_decodes_to_the_built_bytes() {
+        // t-6524: the stored deflate stream in a gzip frame; a browser checks the trailer's CRC-32 and length.
+        let js = script();
+        let a = packed_app(&js);
+        for _ in 0..2 {
+            let gz = a.get_gzip("/assets/app-AbC123.js").unwrap();
+            assert_eq!(gz.content_type, "text/javascript; charset=utf-8");
+            assert!(gz.body.len() < js.len() / 4, "{}", gz.body.len());
+            assert_eq!(gunzip(&gz.body).unwrap(), js);
+        }
+        assert_eq!(
+            gunzip(&a.get_gzip("//icon.svg").unwrap().body).unwrap(),
+            b"<svg><svg><svg><svg></svg>"
+        );
+        // Stored raw, torn, missing, the shell's fallback and a path that leaves the root: no gzip form.
+        for path in [
+            "/assets/oak-Xy9.png",
+            "/assets/torn-1.js",
+            "/assets/nope.js",
+            "/",
+            "/route",
+            "/assets/../index.html",
+        ] {
+            assert!(a.get_gzip(path).is_none(), "{path}");
+        }
+        assert!(a.get("/assets/torn-1.js").is_none());
+        // The manifest is the hub's own answer, never a folder's file.
+        let i = Installable {
+            inner: Arc::new(packed_app(&js)),
+            manifest: manifest("Name"),
+        };
+        assert!(i.get_gzip("/manifest.webmanifest").is_none());
+        assert_eq!(
+            gunzip(&i.get_gzip("/assets/app-AbC123.js").unwrap().body).unwrap(),
+            js
+        );
+    }
+
+    #[test]
+    fn gzip_is_taken_only_when_accept_encoding_names_it_with_a_weight() {
+        for yes in [
+            "gzip",
+            "gzip, deflate, br, zstd",
+            "br;q=1.0, GZIP;q=0.5",
+            "x-gzip",
+            "deflate,gzip",
+            "gzip;q=1",
+        ] {
+            assert!(accepts_gzip(std::iter::once(yes)), "{yes}");
+        }
+        assert!(accepts_gzip(["br", "gzip"].into_iter()));
+        for no in [
+            "",
+            "identity",
+            "br, deflate",
+            "*",
+            "gzip;q=0",
+            "gzip; q=0.000",
+            "gzipx",
+            "br;q=0.5,gzip;Q=0",
+        ] {
+            assert!(!accepts_gzip(std::iter::once(no)), "{no}");
+        }
+    }
+
+    async fn ask_bytes(req: &str, assets: &dyn Assets) -> (String, Vec<u8>) {
+        let (mut c, s) = tokio::io::duplex(1 << 20);
+        c.write_all(req.as_bytes()).await.unwrap();
+        route(s, None, Some(assets), None).await.unwrap();
+        let mut out = Vec::new();
+        c.read_to_end(&mut out).await.unwrap();
+        let at = find(&out, b"\r\n\r\n").unwrap();
+        (
+            String::from_utf8_lossy(&out[..at + 2]).into_owned(),
+            out[at + 4..].to_vec(),
+        )
+    }
+
+    const HASHED_CACHE: &str = "public, max-age=31536000, immutable";
+
+    #[tokio::test]
+    async fn hashed_files_are_kept_for_good_and_go_gzip_to_a_browser_that_asks() {
+        // t-6524: the window's 4.5 MB script was sent raw and no-cache on every load. A file under `assets/` is now kept for good, and
+        // a file stored deflated goes out gzip when the browser accepts it.
+        let js = script();
+        let a = packed_app(&js);
+        let get = |path: &str, accept: Option<&str>| {
+            let accept = accept
+                .map(|v| format!("Accept-Encoding: {v}\r\n"))
+                .unwrap_or_default();
+            format!("GET {path} HTTP/1.1\r\nHost: h\r\n{accept}\r\n")
+        };
+        let (head, body) =
+            ask_bytes(&get("/assets/app-AbC123.js", Some("gzip, deflate, br")), &a).await;
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+        assert!(
+            head.contains(&APP_HEADERS.replace("no-cache", HASHED_CACHE)),
+            "{head}"
+        );
+        assert!(
+            head.contains("Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n"),
+            "{head}"
+        );
+        assert!(
+            head.contains(&format!("Content-Length: {}\r\n", body.len())),
+            "{head}"
+        );
+        assert_eq!(gunzip(&body).unwrap(), js);
+        // HEAD: the same headers, no body.
+        let (head2, body2) = ask_bytes(
+            &get("/assets/app-AbC123.js", Some("gzip")).replacen("GET", "HEAD", 1),
+            &a,
+        )
+        .await;
+        assert_eq!(head2, head);
+        assert!(body2.is_empty());
+        // No gzip asked for, or refused: the bytes as built, still kept for good, still naming the header.
+        for accept in [None, Some("identity"), Some("gzip;q=0, br")] {
+            let (head, body) = ask_bytes(&get("/assets/app-AbC123.js", accept), &a).await;
+            assert!(!head.contains("Content-Encoding"), "{accept:?}: {head}");
+            assert!(
+                head.contains("Vary: Accept-Encoding\r\n"),
+                "{accept:?}: {head}"
+            );
+            assert!(head.contains(HASHED_CACHE), "{accept:?}: {head}");
+            assert_eq!(body, js, "{accept:?}");
+        }
+        // Stored raw (a picture deflate did not shrink): kept for good, never gzip.
+        let (head, body) = ask_bytes(&get("/assets/oak-Xy9.png", Some("gzip")), &a).await;
+        assert!(
+            head.contains(HASHED_CACHE) && !head.contains("Content-Encoding"),
+            "{head}"
+        );
+        assert_eq!(body, b"png");
+        // Not hashed: asked for again each time, whether gzip or not.
+        let (head, body) = ask_bytes(&get("/icon.svg", Some("gzip")), &a).await;
+        assert!(
+            head.contains("Cache-Control: no-cache\r\n") && head.contains("Content-Encoding: gzip"),
+            "{head}"
+        );
+        assert_eq!(gunzip(&body).unwrap(), b"<svg><svg><svg><svg></svg>");
+        // The shell, wherever it is answered (a route, a missing name under `assets/` without an extension), is never kept nor gzip,
+        // and a missing hashed name is a plain 404.
+        for path in [
+            "/",
+            "/index.html",
+            "/route",
+            "/assets/missing",
+            "/assets",
+            "//assets",
+        ] {
+            let (head, body) = ask_bytes(&get(path, Some("gzip")), &a).await;
+            assert!(
+                head.contains("Cache-Control: no-cache\r\n"),
+                "{path}: {head}"
+            );
+            assert!(
+                !head.contains("immutable") && !head.contains("Content-Encoding"),
+                "{path}: {head}"
+            );
+            assert_eq!(body, b"<!doctype html>shell", "{path}");
+        }
+        for path in ["/assets/nope.js", "/assets/torn-1.js"] {
+            let (head, _) = ask_bytes(&get(path, Some("gzip")), &a).await;
+            assert!(
+                head.starts_with("HTTP/1.1 404") && head.contains("Cache-Control: no-cache\r\n"),
+                "{path}: {head}"
+            );
+            assert!(!head.contains("immutable"), "{path}: {head}");
+        }
+        // A folder on disk (`--web DIR`) has no stored gzip: raw, still kept for good under `assets/`.
+        let dir = std::env::temp_dir().join(format!("agora-web-gz-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("index.html"), b"shell").unwrap();
+        std::fs::write(dir.join("assets/x-1.js"), b"js").unwrap();
+        let (head, body) =
+            ask_bytes(&get("/assets/x-1.js", Some("gzip")), &DirAssets::new(&dir)).await;
+        assert!(
+            head.contains(HASHED_CACHE) && !head.contains("Content-Encoding"),
+            "{head}"
+        );
+        assert_eq!(body, b"js");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hashed_means_a_file_inside_the_assets_folder() {
+        for yes in [
+            "/assets/a.js",
+            "//assets/a.js",
+            "/./assets/a-1.css",
+            "/assets/x/y.js",
+        ] {
+            assert!(hashed_asset(yes), "{yes}");
+        }
+        for no in [
+            "/",
+            "/assets",
+            "/assets/",
+            "/index.html",
+            "/icon.svg",
+            "/a/assets/x.js",
+            "/assets/../x.js",
+            "/Assets/x.js",
+        ] {
+            assert!(!hashed_asset(no), "{no}");
+        }
     }
 
     #[test]
@@ -1520,7 +1886,13 @@ mod tests {
             "/missing.js",
         ] {
             let out = get(path, &a).await;
-            assert!(out.contains(&app_headers_for_h(&out)), "{path}: {out}");
+            // A hashed file under `assets/` is kept for good (t-6524); its other headers are the window's.
+            let want = if path.starts_with("/assets/") {
+                APP_HEADERS.replace("no-cache", HASHED_CACHE)
+            } else {
+                app_headers_for_h(&out)
+            };
+            assert!(out.contains(&want), "{path}: {out}");
             assert!(!out.contains("SAMEORIGIN"), "{path}");
         }
         // Without a frame page among the files, the path is a 404 with the window's headers.

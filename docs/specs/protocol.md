@@ -435,7 +435,10 @@ session by. `origin` is how and from where the session signed in (`<code|passkey
 own sessions (200 `{}`); an id that names none of theirs, another person's included, is 404, a malformed one too; the ended session's
 WebSocket closes at its next check (10 s) and its previews at once; audit action `session_end` with the ended session's short id. Both answers, `GET /api/audit`'s,
 and every answer to a `POST` of these routes (`/api/session`'s token, `/api/password`, `/api/passkey/*`, `/api/preview/enter`'s ticket)
-carry `Cache-Control: private, no-store`; every other answer `no-cache`.
+carry `Cache-Control: private, no-store`; a file of the web app under `/assets/` (named by its content's hash)
+`public, max-age=31536000, immutable`; every other answer `no-cache`. A web app file the binary stores deflated goes out
+`Content-Encoding: gzip` to a request whose `Accept-Encoding` names gzip with a weight above zero, and every web app file but
+its HTML pages names `Vary: Accept-Encoding` (t-6524).
 
 Passkeys (`agora-hub::passkey`, WebAuthn, ES256 only, no attestation): a signed-in session adds one with
 `POST /api/passkey/register-begin` (`{}` → `{"challenge","rpId"}`, `Authorization: Bearer <session>`) and `register-finish`

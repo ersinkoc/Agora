@@ -626,7 +626,8 @@ parts were: 37.1 MB without the web app, which was embedded raw (5.5 MB); a fat 
 taken: it trades the hot paths' speed). Code by crate (unstripped, `nm`): agora-node 4.3 MB, the standard library's core and alloc
 6.2, agora-hub 3.5, prost 2.3, agora 1.7, agora-protocol 1.4, agora-tui 1.2, C and unnamed symbols 6.2; no single cheap cut.
 Since t-4458 the web app is stored raw deflate where that is smaller (1.4 MB for 5.5) and each file is inflated once, on its
-first request, so the hub serves the same bytes (checked file by file against `apps/web/dist` from a hub without `--web`). The
+first request, so the hub serves the same bytes (checked file by file against `apps/web/dist` from a hub without `--web`); since
+t-6524 a browser that accepts gzip gets the stored stream in a gzip frame instead, with nothing compressed at request time. The
 estimated sizes after this change were 38.5 MB on Linux, 32.7 MB on macOS, and 44 MB on Windows.
 In the earlier 48.13 MB Windows x64 build, WHITE measured 4.6 MB in `.xdata` and 1.2 MB in `.pdata`. These PE tables carry the
 unwind metadata that ELF stores more compactly in `.eh_frame`.
@@ -659,6 +660,30 @@ by up to 2×). At full CPU every case was within budget: sign-in 444 to 505 ms c
 cached. With the CPU throttled 4× (a slow laptop's proxy) the sign-in screen stayed under 1.5 s (1155, 1265, 1346 cold) but the full
 window did not: 1788, 1899 and 1986 ms cold and 837, 968 and 1122 ms cached for 7d1b1984b, v0.3.68 and 6721880e1, over 1.5 s and 500
 ms and growing with the entry chunk. Loading only the chosen locale (t-6517) is the first cut; the protobuf code is measured next.
+
+### The hub sends the window's files cached and gzip (t-6524, 2026-12-12)
+
+Up to t-6524 the hub sent every file of the window raw, `no-cache` and with no validator, so each load and reload of a window on
+another machine downloaded the whole app again: 4.5 MB of entry chunk before anything parsed. Now a file under `/assets/` (named by
+its content's hash) is `public, max-age=31536000, immutable`, and a file the binary stores deflated goes out gzip, framed from the
+stored stream (nothing is compressed at request time; the binary is unchanged). index.html, the plugin frame page and every other path
+stay `no-cache`, so the next load after an update gets the new index.html and with it the new names.
+
+Measured on blackview: the live hub (0.3.69) before, and a hub built from this change after, both on loopback; headless Chromium
+with the hub's key pinned (`--ignore-certificate-errors-spki-list`, so its cache works over the hub's own certificate), the network
+throttled in Chromium, medians of 3 rounds, ms from navigation to the first element drawn, and the bytes it transferred:
+
+| Window | Network | Before, first load | After, first load | Before, reload | After, reload |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Sign-in | 20 Mbit/s, 40 ms | 2970 ms, 4780 kB | 915 ms, 1103 kB | 2423 ms, 4780 kB | 196 ms, 1 kB |
+| Demo window | 20 Mbit/s, 40 ms | 2534 ms, 4780 kB | 1042 ms, 1103 kB | 2417 ms, 4780 kB | 279 ms, 1 kB |
+| Sign-in | loopback | 633 ms | 529 ms | 268 ms | 139 ms |
+| Demo window | loopback | 563 ms | 532 ms | 289 ms | 213 ms |
+
+At 20 Mbit/s a remote window's first load is now within the 1.5 s budget and its reload within 500 ms; the reload transfers only
+index.html. curl against the built hub: the entry chunk is 1,057,614 bytes gzip for 4,525,272, and gunzip gives the built file byte
+for byte. WebKit (Playwright's 2388 build, the stand-in for WebKitGTK in the Linux desktop app) loaded the window from the gzip files
+with no error.
 
 ### The desktop app on macOS (M2.5 performance gates, 2026-12-04)
 
