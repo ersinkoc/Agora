@@ -283,6 +283,8 @@ export class OfficeScene {
     this.oak.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
     this.blocks = new Blocks(this.oak);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    // The dev server's renderer for `scripts/perf-office-matrix.mjs` (t-6313), which counts renders and shadow passes.
+    if (import.meta.env.DEV) (window as unknown as { __officeRenderer?: WebGLRenderer }).__officeRenderer = this.renderer;
     const canvas = this.renderer.domElement;
     canvas.className = 'office-canvas';
     canvas.tabIndex = 0;

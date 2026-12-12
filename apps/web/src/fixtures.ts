@@ -400,3 +400,75 @@ if (demoFlowOn()) {
   const runs = demoFlowRuns();
   for (const task of demoBoards[0]!.tasks) { const n = Number(task.taskId?.slice(2)); const run = runs.get(n); if (run) task.flowRun = run; }
 }
+
+// The Office's scale fixture (t-6313; docs/reviews/2026-12-11-office-review.md §1, `scripts/perf-office-matrix.mjs`). In the dev
+// server only: `?office-fleet=NAME` replaces the demo's agents, machines, approvals, boards, messages and projects with a generated
+// fleet of `machines` × `projects` × `agents`. States cycle working, idle, working, finished, idle, and the last agent, renamed
+// "zed · violet", needs you with one approval; `&office-state=working|idle` gives every agent that state instead, with no approval.
+// `offline` machines are offline (never the last, which holds zed); `spread` puts one project on every machine.
+const OFFICE_FLEETS: Record<string, { machines: number; projects: number; agents: number; spread?: boolean; offline?: number }> = {
+  'one-1': { machines: 1, projects: 1, agents: 1 },
+  'one-8': { machines: 1, projects: 1, agents: 8 },
+  'one-9': { machines: 1, projects: 1, agents: 9 },
+  'one-10': { machines: 1, projects: 1, agents: 10 },
+  'one-30': { machines: 1, projects: 1, agents: 30 },
+  'one-100': { machines: 1, projects: 1, agents: 100 },
+  'one-100x10': { machines: 1, projects: 10, agents: 10 },
+  'floors-4': { machines: 1, projects: 4, agents: 3 },
+  'floors-5': { machines: 1, projects: 5, agents: 3 },
+  'm4': { machines: 4, projects: 2, agents: 3, offline: 1 },
+  'm5': { machines: 5, projects: 2, agents: 3, offline: 1 },
+  'm8': { machines: 8, projects: 2, agents: 3, offline: 1 },
+  'm12': { machines: 12, projects: 2, agents: 3, offline: 2 },
+  'm13': { machines: 13, projects: 2, agents: 3, offline: 2 },
+  'm20': { machines: 20, projects: 2, agents: 3, offline: 3 },
+  'spread': { machines: 6, projects: 2, agents: 3, spread: true },
+};
+
+function applyOfficeFleet(search: URLSearchParams): void {
+  const fleet = OFFICE_FLEETS[search.get('office-fleet') ?? ''];
+  if (!fleet) return;
+  const forced = search.get('office-state');
+  const fixedState = forced === 'working' || forced === 'idle' ? forced : undefined;
+  const colours = ['amber', 'mint', 'rose', 'sky', 'slate', 'teal', 'violet'];
+  const kinds = ['claude', 'codex', 'gemini', 'wstack'];
+  const hosts = ['atlas', 'birch', 'cedar', 'delta', 'ember', 'fjord', 'grove', 'harbor', 'iris', 'juniper', 'kestrel', 'linden', 'maple',
+    'nova', 'onyx', 'pine', 'quartz', 'raven', 'sage', 'tundra'];
+  const projectNames = ['api', 'web', 'docs', 'billing', 'search', 'mobile', 'infra', 'auth', 'reports', 'cli'];
+  const machines: MachineModel[] = [];
+  const agents: AgentTileModel[] = [];
+  const { machines: count, projects, agents: perProject, spread, offline = 0 } = fleet;
+  let n = 0;
+  for (let m = 0; m < count; m++) {
+    const host = hosts[m]!;
+    const online = m < count - offline - (count > 1 ? 1 : 0) || m === count - 1;
+    machines.push({ id: host, name: host[0]!.toUpperCase() + host.slice(1), os: 'linux', online, agentsRunning: projects * perProject,
+      lastSeenMs: Date.now() - (online ? 4000 : 3 * 3600_000) });
+    for (let p = 0; p < projects; p++) {
+      const project = spread && p === 0 ? 'shared-app' : projectNames[(p + m) % projectNames.length]!;
+      for (let a = 0; a < perProject; a++) {
+        const colour = colours[n % colours.length]!;
+        const kind = kinds[Math.floor(n / colours.length) % kinds.length]!;
+        const state = fixedState ?? (['working', 'idle', 'working', 'finished', 'idle'] as const)[n % 5]!;
+        agents.push({ id: `${host}/g${n}`, workspaceRef: { node: host, id: `${project}-${n}` },
+          name: `${kind} · ${colour}${n >= 28 ? ` ${Math.floor(n / 28) + 1}` : ''}`, accent: `var(--agent-${colour})`, machineId: host,
+          machine: machines[m]!.name, workspace: project, project, projectId: `gen-${project}`, state, since: Date.now() - (n % 9 + 1) * 60_000,
+          kind } as AgentTileModel);
+        n++;
+      }
+    }
+  }
+  demoApprovals.splice(0, demoApprovals.length);
+  if (!fixedState) {
+    const last = agents[agents.length - 1]!;
+    Object.assign(last, { name: 'zed · violet', state: 'needs-you', preview: '> Allow running npm test?' });
+    demoApprovals.push({ id: 'gen/1', node: last.machineId!, localId: '1', agentId: last.id, agentName: last.name, machineName: last.machine!,
+      action: 'run_command', detail: 'npm test', expiresAtMs: 0, requestedAtMs: Date.now() - 3 * 60_000 } as (typeof demoApprovals)[number]);
+  }
+  demoAgents.splice(0, demoAgents.length, ...agents);
+  demoMachines.splice(0, demoMachines.length, ...(machines as typeof demoMachines));
+  demoBoards.splice(0, demoBoards.length);
+  demoMessages.splice(0, demoMessages.length);
+  demoProjects.splice(0, demoProjects.length);
+}
+if (import.meta.env.DEV && typeof location !== 'undefined') applyOfficeFleet(new URLSearchParams(location.search));

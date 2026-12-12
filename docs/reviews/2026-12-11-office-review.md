@@ -1,7 +1,7 @@
 # The 3D Office at scale: a review end to end (t-6313)
 
 Reviewed: main at 5de71a637. `apps/web/src/office` is unchanged from there to cdd53b406 (`git diff --stat` is empty). This doc is
-review only: it changes no product code. Every scale picture comes from a throwaway fixture in an export.
+review only: it changes no product code. Every scale picture comes from the fleet fixture (§1), which is now in the dev server.
 
 Earlier rounds already cover the Office at the demo's size (three machines, at most eight agents):
 [the five audit rounds](2026-12-05-office-audit.md) (Gaps 1–20), [the phone audit](2026-12-06-office-phone-audit.md) and
@@ -11,7 +11,8 @@ finding says whether it is **new**, **still open** from an earlier round, or **p
 
 ## 1. What was run
 
-- **Fixture (throwaway, not pushed):** `?office-fleet=NAME` in the dev demo (`fixtures.ts`) replaces the demo's agents, machines,
+- **Fixture:** `?office-fleet=NAME` in the dev server's demo (`fixtures.ts`; an export's throwaway during the review, in the dev
+  server only since the harness landed, never in a build) replaces the demo's agents, machines,
   approvals, boards and projects with a generated fleet. Agents are named `<kind> · <colour>`, and their states cycle working, idle,
   working, finished, idle. One agent, renamed **zed · violet**, needs you and has one approval. Its name sorts last, so it lands on the
   last machine's last floor, past every limit.
@@ -361,7 +362,7 @@ building the agents read as small blocks in their own colours, the needs-you age
 
 ### Measured in the perf window (2026-12-12)
 
-**How.** On 6b5084ed0 with the throwaway fleet fixture, in the Vite dev window. Headless Chromium drew through ANGLE on blackview's
+**How.** On 6b5084ed0 with the fleet fixture, in the Vite dev window. Headless Chromium drew through ANGLE on blackview's
 own GPU (AMD Radeon, Renoir: `--use-angle=gl-egl --ignore-gpu-blocklist`). The default SwiftShader drew only 3 frames a second,
 which says nothing about the loop. The window was 1440 × 900, dark, and each window measured 10 s:
 - **renders:** `renderer.render` calls;
@@ -471,8 +472,13 @@ and then a 10 s window. Before 5b the cat walked its round while the agent waite
 | --- | --- | --- |
 | Renders, shadow passes and rAF per 10 s: animating, paused, reduced, Office off screen, tab hidden, Office left; at 1 machine with 1, 8 and 100 agents, and at 5 and 12 machines | blackview perf window, real GPU | **done**: table above |
 | Same counts before and after steps 5, 6 and 8 | blackview, the same fixture and script | **done**: 5 and 6 above; 8 on WHITE (P2) |
-| Same on a real GPU elsewhere | mac (agent-75), WHITE (agent-127) | asked, pending |
+| Same on a real GPU elsewhere | mac (agent-71), WHITE (agent-127) | asked, pending |
 | Frame time on a phone at 5 and 12 machines | a real phone or mac Safari | pending |
+
+**The harness.** `scripts/perf-office-matrix.mjs` repeats these counts on any machine: a scenario is `fleet[+state][+floor]`, run
+against `npx vite` in `apps/web`, with the theme, the viewport (or a phone), the ANGLE back end and the Chromium taken from the
+environment (its header). It prints renders, shadow passes and rAF per second, the render time and the GPU the page got. On
+96cad3d63 here it gave back step 5b's row: one-8 campus 22.3 / 1.0 dark and 22.4 / 1.0 light, its floor 22.0 / 0.9 and 22.2 / 0.9.
 
 ## 7. Plan, ranked (each step one push, under 1 h)
 
@@ -510,4 +516,5 @@ Steps 5, 6, 7 and 11 change `scene.ts`'s tick and pose code, which t-6314 may to
 ## 8. Files
 
 - Screens: `docs/ux/screens/office-audit/2026-12-11-t6313-*.png` (17).
-- The fixture, the renderer probe and the two shot scripts stay in the export. They are not product code, and are not pushed.
+- The fixture (`fixtures.ts`) and the renderer probe (`scene.ts`, `window.__officeRenderer`) are in the dev server only, for
+  `scripts/perf-office-matrix.mjs`. The shot scripts stay in the export.
