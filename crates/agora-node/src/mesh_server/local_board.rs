@@ -1253,7 +1253,12 @@ impl LocalBoards {
         // link's announcement, a failed write's retry) or deltas were dropped. A hub that did not agree `team.v1` gets them without
         // their body (`agora_protocol::gated_events`).
         if full || self.team_restate {
-            self.team_events.clear();
+            // ADR-0169 Amendment B: a flow's message to the person is no state the restate says again: it is kept through it.
+            let person: Vec<Body> = self
+                .team_events
+                .drain(..)
+                .filter(|e| matches!(e, Body::FlowPersonMessage(_)))
+                .collect();
             self.team_restate = false;
             events.extend(
                 self.teams
@@ -1266,6 +1271,7 @@ impl LocalBoards {
             // ADR-0176: and each flow in force's use now, zero included, right after it: the hub starts a flow's count again on each
             // enable it is told.
             events.extend(self.uses_restated(super::now_ms()));
+            events.extend(person);
         } else {
             events.append(&mut self.team_events);
         }

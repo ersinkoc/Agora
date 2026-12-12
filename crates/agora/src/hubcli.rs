@@ -212,7 +212,7 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::FLOW_USE_V1,
     // ADR-0169 Amendment B (t-6526, the hub step): a node's `FlowPersonMessage`, kept as the person's flow message only from the flow
     // the hub holds in force for that node, its text and person from the owner's signed statement (`agora_hub::hub::flow_person`). A
-    // node offers it from its node step on.
+    // node offers it from its node step on (`agora_node::uplink_client::CAPABILITIES`).
     agora_protocol::handshake::FLOW_PERSON_MESSAGE_V1,
     // ADR-0175 decision 6 (t-6332 B3): carries a node's notice about its agent (`MeshPost.node_notice`) to the sender's machine, only
     // between two nodes that agreed on it; refused, never passed on as a message, for any other (`agora_hub::server::node_calls`).
@@ -5208,14 +5208,14 @@ mod tests {
         }
     }
 
-    /// ADR-0169 Amendment B (t-6526, the hub step): the hub agrees on a flow's message to the person; no node offers it before its node
-    /// step.
+    /// ADR-0169 Amendment B (t-6526): the hub agrees on a flow's message to the person (its hub step), and a node offers it (its node
+    /// step).
     #[test]
-    fn the_hub_agrees_on_a_flows_message_to_the_person() {
+    fn the_hub_and_a_node_agree_on_a_flows_message_to_the_person() {
         let c = agora_protocol::handshake::FLOW_PERSON_MESSAGE_V1;
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
-        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
+        assert!(agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// ADR-0176 (t-6467): the hub agrees on a flow's use, and a node offers it from its node step on.

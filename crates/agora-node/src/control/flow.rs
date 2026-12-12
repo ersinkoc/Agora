@@ -715,6 +715,70 @@ next = "take"
         assert!(uses(&n.mesh.board_flow_events_for_test(true)).is_empty());
     }
 
+    /// ADR-0169 Amendment B (t-6526 step 3): a `message` step to the person is told to the hub after the step's commit, naming the
+    /// flow's version, the task and the step only (never its text or a recipient); a message to the leader is not.
+    #[test]
+    fn the_driver_tells_the_hub_a_message_step_to_the_person_by_its_step() {
+        use v1::event::Body;
+        let n = led("flow-person");
+        guarded(&n);
+        let first = agent_task(&n, "first");
+        let flow_toml = TRIAGE.replace(
+            "[[steps]]\nid = \"park\"",
+            "[[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"person\"\ntext = \"Look at it, please.\"\nnext = \"park\"\n\n[[steps]]\nid = \"park\"",
+        )
+        .replace("text = \"Look at this task.\"\nnext = \"park\"", "text = \"Look at this task.\"\nnext = \"say\"");
+        assert!(
+            flow_toml.contains("id = \"say\""),
+            "the person's step is in"
+        );
+        assert!(agora_core::flow::parse(flow_toml.as_bytes()).is_ok());
+        let enable = signed(&n.owner, "dev-1", flow_toml.into(), Vec::new(), 1, |s| {
+            s.name = "triage".into();
+            s.budget = Some(v1::FlowBudget {
+                tasks: 1,
+                ..Default::default()
+            });
+        });
+        let flow = info(&n, enable).unwrap();
+        let _ = n.mesh.board_flow_events_for_test(false);
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        // Told everything again (a new link, a failed write's retry): the message is kept, after the flows stated.
+        let events = n.mesh.board_flow_events_for_test(true);
+        let at = |want: fn(&Body) -> bool| events.iter().position(want).expect("told");
+        assert!(
+            at(|e| matches!(e, Body::FlowChanged(_)))
+                < at(|e| matches!(e, Body::FlowPersonMessage(_))),
+            "{events:?}"
+        );
+        let told: Vec<v1::FlowPersonMessage> = events
+            .into_iter()
+            .filter_map(|e| match e {
+                Body::FlowPersonMessage(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(
+            (
+                told[0].project_id.as_str(),
+                told[0].flow_sha256.clone(),
+                told[0].task_id.as_str(),
+                told[0].step_id.as_str()
+            ),
+            (P, flow.flow_sha256.clone(), first.as_str(), "say")
+        );
+        assert!(told[0].at_ms > 0);
+        assert_eq!(reason(&n, &first), "blocked", "the run went on past it");
+        // Told once.
+        assert!(!n
+            .mesh
+            .board_flow_events_for_test(false)
+            .iter()
+            .any(|e| matches!(e, Body::FlowPersonMessage(_))));
+    }
+
     /// t-6003 S3b-3a (Q4): a run that stands at a give (S3b-3b gives) waits there through a restart; Stop pauses it and enabling the
     /// same flow again goes on with the same task; past its end the flow is EXPIRED.
     #[test]

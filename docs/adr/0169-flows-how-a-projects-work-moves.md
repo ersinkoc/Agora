@@ -381,6 +381,9 @@ by its step; the hub takes the text and the recipient from the owner's signed st
   keeps for the person who enabled the flow in the step's commit (decision 4). The rows, their 50 per person apart from the accepted
   notices, and the page over both lists are `agora_hub::project_notice`. The node's log keeps its line until the node step sends the
   event.
+- **Step 3, the node** (t-6526): a node offers the capability, and its driver tells the hub each `message` step to the person after the
+  step's commit (`LocalBoards::tell_person`, with the team's and flows' events; kept through a restate, which does not say it again).
+  A hub that did not agree gets it without its body. The node's log keeps its line as before.
 
 ### Alternatives considered
 

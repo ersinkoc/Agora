@@ -182,14 +182,44 @@ fn in_force(rt: &FlowRuntime) -> bool {
 }
 
 impl LocalBoards {
+    /// ADR-0169 Amendment B (t-6526 step 3): tells the hub, after the step's commit, that `project`'s flow `sha256` took the `message`
+    /// step `step` to the person for `task` (`FlowPersonMessage`: the step only, never its text or a recipient; the hub reads both from
+    /// the owner's statement). A link whose hub did not agree on `flow.person_message.v1` carries it without its body. It goes with the
+    /// team's events and is kept through a restate, which does not say it again; past their bound a new one is dropped (the node's log
+    /// still has it).
+    pub(in crate::mesh_server) fn tell_person(
+        &mut self,
+        project: &str,
+        sha256: [u8; 32],
+        task: &str,
+        step: &str,
+        now_ms: u64,
+    ) {
+        self.tell_flow(Body::FlowPersonMessage(
+            agora_protocol::v1::FlowPersonMessage {
+                project_id: project.to_string(),
+                flow_sha256: sha256.to_vec(),
+                task_id: task.to_string(),
+                step_id: step.to_string(),
+                at_ms: now_ms,
+            },
+        ));
+    }
+
     /// Tell the hub a flow's change with the team's changes (as many as the board keeps; past that it states the teams and flows again).
     fn tell_flow(&mut self, body: Body) {
+        let person = |e: &Body| matches!(e, Body::FlowPersonMessage(_));
         if self.team_events.len() < teams::MAX_TEAM_EVENTS {
             self.team_events.push(body);
         } else {
-            // t-6003 S3b-3c: dropped, as a team's change is: the next take states every team and flow again.
-            self.team_events.clear();
+            // t-6003 S3b-3c: dropped, as a team's change is: the next take states every team and flow again. ADR-0169 Amendment B: a
+            // flow's message to the person is not stated again, so those are kept, and a new one past the bound is dropped (the node's
+            // log still has it).
+            self.team_events.retain(person);
             self.team_restate = true;
+            if person(&body) && self.team_events.len() < teams::MAX_TEAM_EVENTS {
+                self.team_events.push(body);
+            }
         }
     }
 }

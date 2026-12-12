@@ -372,6 +372,10 @@ impl MeshServer {
                 match written {
                     Ok(()) => {
                         self.end_left_check(project, &before, &rt);
+                        // ADR-0169 Amendment B: each message step to the person, told to the hub after the commit.
+                        for m in &w.to_person {
+                            board.tell_person(project, rt.sha256, &m.task, &m.step_id, now_ms);
+                        }
                         Some(Step::Wrote(w.notices))
                     }
                     Err(error) => {
@@ -757,7 +761,12 @@ impl MeshServer {
         board
             .take_public_events(full)
             .into_iter()
-            .filter(|body| matches!(body, Body::FlowChanged(_) | Body::FlowUseChanged(_)))
+            .filter(|body| {
+                matches!(
+                    body,
+                    Body::FlowChanged(_) | Body::FlowUseChanged(_) | Body::FlowPersonMessage(_)
+                )
+            })
             .collect()
     }
 
