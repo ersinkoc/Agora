@@ -1068,6 +1068,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("mesh-standby-none", _) => key!("doctor-mesh-standby-none"),
         ("mesh-standby-off", _) => key!("doctor-mesh-standby-off"),
         ("mesh-standby-budget", _) => key!("doctor-mesh-standby-budget"),
+        ("mesh-stand", _) => key!("doctor-mesh-stand"),
         ("mesh-wake-terminal-off", _) => key!("doctor-mesh-wake-terminal-off"),
         ("mesh-wake-terminal-leader", _) => key!("doctor-mesh-wake-terminal-leader"),
         ("mesh-wake-terminal-any", _) => key!("doctor-mesh-wake-terminal-any"),

@@ -934,7 +934,8 @@ its own to that socket, and the node answers it and closes the connection:
     holds 32 stands already, of all its agents: the stop happens).
 
   The node writes `stand parked` and `stand ended=<word> secs=N` lines to `<data>/mesh-notices.log` (a stand's block also writes
-  `hook_block`). The command waits up to N seconds for the answer instead of 2. With `--state` (Codex's `Stop` entry) it prints a
+  `hook_block`), and `stand refused=<word>` for a stand of the run's own hook refused before it parked (`consent`, `first_turn`, `row`,
+  `person`; one answered `short` or `busy`, before any check, leaves none); `agora doctor` names the agents standing by now from them (`mesh-stand`). The command waits up to N seconds for the answer instead of 2. With `--state` (Codex's `Stop` entry) it prints a
   block as above and nothing otherwise. Without it (Claude Code's background entry, which reports no state) a block makes it write
   the node's fixed line to standard error and exit 2, which wakes the agent with it; anything else exits 0 with nothing.
 - A kind whose node chose the session id (`[session] id_args`) takes reports naming only that id; a kind that learns it from a file

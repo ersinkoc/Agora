@@ -42,6 +42,7 @@ struct Scripted<F: Fn(usize, Option<u64>, bool) -> Result<StandLook, &'static st
     look: F,
     looks: Mutex<Vec<(Option<u64>, bool)>>,
     notes: Mutex<Vec<Option<(StandEnd, u64)>>>,
+    refused: Mutex<Vec<&'static str>>,
 }
 
 impl<F: Fn(usize, Option<u64>, bool) -> Result<StandLook, &'static str> + Send + Sync> StateReports
@@ -74,6 +75,9 @@ impl<F: Fn(usize, Option<u64>, bool) -> Result<StandLook, &'static str> + Send +
     fn stand_noted(&self, _: &AgentId, end: Option<(StandEnd, u64)>) {
         self.notes.lock().unwrap().push(end);
     }
+    fn stand_refused(&self, _: &AgentId, word: &'static str) {
+        self.refused.lock().unwrap().push(word);
+    }
 }
 
 fn scripted<F: Fn(usize, Option<u64>, bool) -> Result<StandLook, &'static str> + Send + Sync>(
@@ -83,6 +87,7 @@ fn scripted<F: Fn(usize, Option<u64>, bool) -> Result<StandLook, &'static str> +
         look,
         looks: Mutex::new(Vec::new()),
         notes: Mutex::new(Vec::new()),
+        refused: Mutex::new(Vec::new()),
     }
 }
 
@@ -359,7 +364,8 @@ fn a_run_id_first_unknown_is_taken_as_it_becomes_known() {
 }
 
 #[test]
-fn a_first_look_refused_is_refused_as_a_report_and_nothing_is_audited() {
+fn a_first_look_refused_is_refused_as_a_report_and_only_a_refusal_of_the_runs_own_stand_leaves_a_trace(
+) {
     let r = scripted(|_, _, _| Err("token"));
     let (sig, clock) = (Sig::new(), TestClock::new());
     let (out, took) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
@@ -369,10 +375,15 @@ fn a_first_look_refused_is_refused_as_a_report_and_nothing_is_audited() {
     );
     assert_eq!(took, Duration::ZERO, "at once");
     assert!(r.notes.lock().unwrap().is_empty());
+    assert!(
+        r.refused.lock().unwrap().is_empty(),
+        "not the run's own: no trace"
+    );
     let r = scripted(|_, _, _| Ok(StandLook::Refused("consent")));
     let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
     assert_eq!(out, json!({"accepted": true, "stood": "consent"}));
     assert!(r.notes.lock().unwrap().is_empty(), "never parked");
+    assert_eq!(*r.refused.lock().unwrap(), ["consent"], "a trace of why");
 }
 
 #[test]
@@ -444,6 +455,7 @@ fn no_stand_begins_within_the_quiet_time_after_a_persons_key_and_one_begins_afte
     assert_eq!(out, json!({"accepted": true, "stood": "person"}));
     assert_eq!(took, Duration::ZERO);
     assert!(r.notes.lock().unwrap().is_empty(), "never parked");
+    assert_eq!(*r.refused.lock().unwrap(), ["person"]);
     // A refused token is still refused first: nothing says when a person typed.
     let refused = scripted(|_, _, _| Err("token"));
     let (out, _) = stand(
@@ -500,6 +512,10 @@ fn a_node_holds_at_most_its_stands_and_one_more_is_answered_busy_at_once() {
     assert_eq!(out, json!({"accepted": true, "stood": "busy"}));
     assert_eq!(took, Duration::ZERO);
     assert!(r.looks.lock().unwrap().is_empty());
+    assert!(
+        r.refused.lock().unwrap().is_empty(),
+        "nothing was checked: no trace"
+    );
     assert_eq!(sig.open.load(Ordering::Acquire), MAX_STANDS);
     // A stand refused at its first look gives its place back too.
     sig.open.store(0, Ordering::Release);

@@ -155,6 +155,8 @@ pub enum Outcome {
     /// t-6331: the run stood by in its `Stop` hook: parked, or how it ended and after how many seconds (a stand that ended with an
     /// item logs its block as [`Self::Hook`] too).
     Stand(Option<(crate::hook_mail::StandEnd, u64)>),
+    /// t-6331: a stand the run's own hook asked for was refused before it parked, and why.
+    StandRefused(&'static str),
 }
 
 /// Why a notice was not delivered, as the audit records it (`skipped reason=<word>`, t-2311). The screen's part is the rule's last look
@@ -263,6 +265,7 @@ impl Outcome {
             Self::Stand(Some((end, secs))) => {
                 return format!("stand ended={} secs={secs}", end.word())
             }
+            Self::StandRefused(word) => return format!("stand refused={word}"),
             Self::Skipped(Skip::Busy) => ("busy", None),
             Self::Skipped(Skip::NotReady(c)) => (
                 "not_ready",
@@ -829,6 +832,11 @@ impl Notices {
         verdict
     }
 
+    /// t-6331: the audit line of a stand refused before it parked.
+    pub fn stand_refused_audit(&self, now_ms: u64, agent: &AgentId, word: &'static str) {
+        self.audit_line(now_ms, agent, 0, Outcome::StandRefused(word));
+    }
+
     /// t-6331: a stand's audit line (parked, or how it ended).
     pub fn stand_audit(
         &self,
@@ -1047,7 +1055,8 @@ impl Notices {
                         | Outcome::Confirmed
                         | Outcome::Sent
                         | Outcome::Hook(_)
-                        | Outcome::Stand(_) => "not_read",
+                        | Outcome::Stand(_)
+                        | Outcome::StandRefused(_) => "not_read",
                     },
                 ));
                 if matches!(outcome, Outcome::Typed | Outcome::Confirmed | Outcome::Sent) {
@@ -1133,6 +1142,34 @@ pub fn over_budget(data_dir: &Path, now_ms: u64) -> Vec<String> {
         }
     }
     held.into_iter().collect()
+}
+
+/// t-6331, for `agora doctor`: the agents standing by in their `Stop` hook now, read from the audit file in `data_dir`: those whose
+/// last stand line within [`crate::hook_mail::STAND_MAX`] before `now_ms` says `stand parked` (a node that ended with a stand open
+/// leaves its line, which drops out of the window), sorted.
+pub fn standing(data_dir: &Path, now_ms: u64) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(data_dir.join(AUDIT_FILE)) else {
+        return Vec::new();
+    };
+    let since = now_ms
+        .saturating_sub(u64::try_from(crate::hook_mail::STAND_MAX.as_millis()).unwrap_or(u64::MAX));
+    let mut open = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        let mut words = line.split(' ');
+        let (Some(at), Some("mesh_notice"), Some(id)) = (words.next(), words.next(), words.next())
+        else {
+            continue;
+        };
+        if at.parse::<u64>().map_or(true, |at| at < since) {
+            continue;
+        }
+        if line.ends_with(" stand parked") {
+            open.insert(id.to_string());
+        } else if line.contains(" stand ended=") {
+            open.remove(id);
+        }
+    }
+    open.into_iter().collect()
 }
 
 /// t-6322 (ADR-0167 Amendment B point 7), for `agora doctor`: the resumes for mail the record holds ([`audit_resume`]).
@@ -2297,6 +2334,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// t-6331: doctor names the agents whose last stand within thirty minutes is parked.
+    #[test]
+    fn doctor_names_the_agents_standing_by_now() {
+        let d = std::env::temp_dir().join(format!("agora-notice-stand-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(standing(&d, 0).is_empty(), "no audit file");
+        let half = 1_800_000;
+        std::fs::write(
+            d.join(AUDIT_FILE),
+            [
+                "1000 mesh_notice old-1 count=0 stand parked",
+                "5000000 mesh_notice agent-2 count=0 stand parked",
+                "5000001 mesh_notice agent-3 count=0 stand parked",
+                "5000002 mesh_notice agent-3 count=1 hook_block",
+                "5000002 mesh_notice agent-3 count=0 stand ended=item secs=0",
+                "5000003 mesh_notice agent-4 count=0 stand parked",
+                "5000004 mesh_notice agent-5 count=0 stand ended=busy secs=0",
+                "not a line",
+                "",
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        assert_eq!(standing(&d, 5_000_010), ["agent-2", "agent-4"]);
+        assert_eq!(
+            standing(&d, 5_000_001 + half),
+            ["agent-4"],
+            "a parked line older than a stand's time"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn the_audit_line_holds_the_agent_the_count_and_the_outcome_only() {
         let d = std::env::temp_dir().join(format!("agora-notice-audit-{}", std::process::id()));
@@ -2366,6 +2436,7 @@ mod tests {
                 Outcome::Stand(Some((crate::hook_mail::StandEnd::Refused("row"), 3))),
                 "stand ended=row secs=3",
             ),
+            (Outcome::StandRefused("person"), "stand refused=person"),
         ];
         for (outcome, words) in cases {
             assert_eq!(outcome.words(), words);

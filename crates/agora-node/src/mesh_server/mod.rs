@@ -703,6 +703,10 @@ pub trait StateReports: Send + Sync {
     /// t-6331: a stand of `agent` was parked (`end` `None`) or ended after `secs` seconds, for the audit.
     fn stand_noted(&self, _agent: &AgentId, _end: Option<(crate::hook_mail::StandEnd, u64)>) {}
 
+    /// t-6331: a stand that its first look found the run's own was refused before it parked, and why (a word of
+    /// [`crate::hook_mail::stand_refusal`], or `person`), for the audit.
+    fn stand_refused(&self, _agent: &AgentId, _word: &'static str) {}
+
     /// ADR-0091 step 4: the plan windows the agent's status line reporter said ([`REPORT_QUOTA_METHOD`]). `Err` is the stable reason
     /// of `agent.report_refused`. A taker that does not follow plan limits refuses them as `disabled`.
     fn quota(
@@ -943,10 +947,17 @@ pub fn stand_wait(
                 Ok(StandLook::Block(_) | StandLook::Working) if first => {}
                 Err(_) | Ok(StandLook::Gone) => break StandEnd::Gone,
                 Ok(StandLook::Working) => break StandEnd::Resumed,
-                Ok(StandLook::Refused(word)) => break StandEnd::Refused(word),
+                Ok(StandLook::Refused(word)) => {
+                    // Before it parked, a trace of why the run did not stand by (t-6331 S3); after it, its end is noted below.
+                    if first {
+                        reports.stand_refused(agent, word);
+                    }
+                    break StandEnd::Refused(word);
+                }
                 // A person typed into the agent or prompted it within the quiet time: it does not stand by now (ADR-0147
                 // Amendment C). Judged once the stand was checked, so nobody else learns when a person typed.
                 Ok(StandLook::Park(..)) if first && typed_lately(signals, clock) => {
+                    reports.stand_refused(agent, "person");
                     break StandEnd::Refused("person");
                 }
                 Ok(StandLook::Park(r, seq)) => match run {

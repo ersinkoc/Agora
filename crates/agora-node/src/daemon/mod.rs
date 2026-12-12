@@ -927,6 +927,12 @@ impl crate::mesh_server::StateReports for HookReports {
         }
     }
 
+    fn stand_refused(&self, agent: &AgentId, word: &'static str) {
+        if let Some(mesh) = self.mesh.upgrade() {
+            mesh.notices().stand_refused_audit(now_ms(), agent, word);
+        }
+    }
+
     fn stand_noted(&self, agent: &AgentId, end: Option<(crate::hook_mail::StandEnd, u64)>) {
         if let Some(mesh) = self.mesh.upgrade() {
             mesh.notices().stand_audit(now_ms(), agent, 0, end);
