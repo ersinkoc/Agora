@@ -2112,7 +2112,11 @@ message WorkspacesCleanResult {
 
 // ADR-0142: what the node's signed list offers here (capability `agents.install`). Read from the node's own list and what is installed,
 // with no network; no signature.
-message AgentPackageList {}
+message AgentPackageList {
+  // ADR-0142 Amendment C: this window can show a tree (`archive-tree`) entry's files before it signs, and offers
+  // `agent.install.tree.v1`. Without it, a node lists a tree entry as AGENT_PACKAGE_STATE_NOT_OFFERED_HERE, detail `window`.
+  bool tree = 1;
+}
 
 message AgentPackageListResult {
   uint64 list_version = 1;          // the signed list's version (ADR-0044 roll-back counter)
@@ -2146,6 +2150,9 @@ enum AgentPackageState {
 message AgentInstallPlan {
   string name = 1;
   string version = 2;               // empty: the list's version; another one only to go back
+  // ADR-0142 Amendment C: as `AgentPackageList.tree`. Without it, a node refuses the plan of a tree entry (`agent.install.not_offered`,
+  // detail `window`).
+  bool tree = 3;
 }
 
 message AgentInstallPlanResult {
@@ -2160,7 +2167,7 @@ message AgentInstallAction {
   string version = 4;
   string installed_version = 5;
   AgentInstallChange change = 6;
-  string installer = 7;             // "binary-download" (the only kind built)
+  string installer = 7;             // "binary-download", or "archive-tree" (ADR-0142 Amendment C)
   string platform = 8;              // agora_platform::platform_key()
   string url = 9;
   string sha256 = 10;               // of the download as fetched
@@ -2172,6 +2179,17 @@ message AgentInstallAction {
   string launcher = 16;             // the program name put in agents/bin
   uint64 list_version = 17;
   repeated string verify_args = 18;
+  // ADR-0142 Amendment C: an `archive-tree` plan's folder in the archive, and every file written from under it (relative to it), in the
+  // list's order. Empty for a `binary-download` plan. The action bytes of a tree plan are `agent-install-action-v2`.
+  string archive_root = 19;
+  repeated AgentInstallFile files = 20;
+}
+
+// ADR-0142 Amendment C: one file of an `archive-tree` plan: its path relative to the plan's `archive_root` (the rules of `cmd`: no
+// `..`, no absolute path, no drive), and whether it is written as a program.
+message AgentInstallFile {
+  string path = 1;
+  bool exec = 2;
 }
 
 enum AgentInstallChange {

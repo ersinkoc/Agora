@@ -1,0 +1,28 @@
+{
+  "agentInstallPlan": {
+    "action": {
+      "nodeId": "laptop",
+      "name": "codex",
+      "display": "Codex",
+      "version": "0.175.0",
+      "change": "AGENT_INSTALL_CHANGE_FRESH",
+      "installer": "archive-tree",
+      "platform": "linux-x86_64",
+      "url": "https://downloads.example.org/codex-0.175.0-linux-x64.tar.gz",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "publisher": "example",
+      "publisherKey": "2222222222222222222222222222222222222222222222222222222222222222",
+      "targetDir": "/home/a/.agora/agents/codex/0.175.0",
+      "launcher": "codex",
+      "listVersion": "9",
+      "verifyArgs": ["--version"],
+      "archiveRoot": "package/vendor/x86_64-unknown-linux-musl",
+      "files": [
+        { "path": "bin/codex", "exec": true },
+        { "path": "codex-path/rg", "exec": true },
+        { "path": "codex-package.json" }
+      ]
+    },
+    "actionHash": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+  }
+}

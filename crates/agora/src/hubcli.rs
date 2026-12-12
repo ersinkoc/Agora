@@ -61,6 +61,8 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::BOARD_FINISH_SIGNED_V1,
     // ADR-0169 Amendment B (t-6526): a node's flow message to the person, read by the hub; offered by both sides from the build steps.
     agora_protocol::handshake::FLOW_PERSON_MESSAGE_V1,
+    // ADR-0142 Amendment C (its schema step): a window's own word, offered from its window step; a node reads only the requests' `tree`.
+    agora_protocol::handshake::AGENT_INSTALL_TREE_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub

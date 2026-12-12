@@ -1,0 +1,7 @@
+{
+  "requestId": "r-2",
+  "agentInstallPlan": {
+    "name": "codex",
+    "tree": true
+  }
+}

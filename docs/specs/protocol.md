@@ -2816,7 +2816,19 @@ each wait lengthened by an offset of up to 10 min from its node id so a hub's no
 it too) and keeps the list only when it opens under its own pin and first-party record
 (`docs/specs/agent-packages.md`, "The first-party list"); a refusal is a line in the node's log (once for each release and reason) and
 never touches an update. The hub reads a kept release's files only as regular files of their own, never through a link.
-Fixture: `schema/fixtures/agent-list-hub/`. ADR-0117 Amendment A step S4 (t-3857): the same way, the newest entry that has a signed
+Fixture: `schema/fixtures/agent-list-hub/`. ADR-0142 Amendment C (an installer that writes a folder of files, for Codex; its
+schema step, the rest from its build steps): a window that can show a tree plan's files before it is signed says so with
+`AgentPackageList.tree` (1) and `AgentInstallPlan.tree` (3); a tree plan carries `installer = "archive-tree"`, `archive_root` (19, the
+folder in the archive) and `files` (20, `AgentInstallFile { path = 1; exec = 2 }`, each path relative to the root), and its
+`action_hash` is over `agent-install-action-v2` (v1's fields, then `F(archive_root)`, `F(count)` and per file `F(path)` `F(exec as 0 or
+1)`; vectors in `schema/fixtures/signing/agent-install-v2.json`), while every other plan keeps `agent-install-action-v1` byte for byte.
+Since `installer` chooses the domain, a v1 action's bytes do not cover `archive_root` or `files`: a node refuses any action whose
+`installer` is not `archive-tree` but carries a non-empty `archive_root` or `files`, and an `archive-tree` action with no files, so
+unsigned tree fields can never ride a signed plan.
+The release's second list, `agora-agent-list-2.json` (format 2) and its SSHSIG under `agora-agent-list-2`, rides in `ReleaseEntry.
+agent_list_2` (12) and `agent_list_2_sig` (13) under the rules of 8 and 9, after the first list and before the detection rules. The
+capability `agent.install.tree.v1` is a window's own word in its hello (the node reads only the requests' `tree`), named and offered
+by no window yet. Fixtures: `schema/fixtures/agent-install-tree/`. ADR-0117 Amendment A step S4 (t-3857): the same way, the newest entry that has a signed
 detection-rule list (kept by `agora hub releases add`, at most 256 KiB) carries it whole in `detection_rules` (10,
 `agora-detection-rules.json` as published) and `detection_rules_sig` (11, its SSHSIG under `agora-detection-rules`), only in a node's
 answer, never through a link, and only in the room the agent list leaves: the hub settles the agent list first, then leaves both

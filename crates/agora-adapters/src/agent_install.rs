@@ -582,6 +582,9 @@ pub fn action(
         launcher: plan.exe.clone(),
         list_version,
         verify_args: plan.verify_args.clone(),
+        // ADR-0142 Amendment C: a tree plan's folder and files, from its build step; none for a binary download.
+        archive_root: String::new(),
+        files: Vec::new(),
     }
 }
 

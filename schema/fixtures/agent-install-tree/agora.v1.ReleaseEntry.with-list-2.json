@@ -1,0 +1,10 @@
+{
+  "version": "0.3.70",
+  "channel": "stable",
+  "publishedMs": "1797000000000",
+  "addedMs": "1797000100000",
+  "agentList": "eyJmb3JtYXQiOjF9",
+  "agentListSig": "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n",
+  "agentList2": "eyJmb3JtYXQiOjJ9",
+  "agentList2Sig": "-----BEGIN SSH SIGNATURE-----\nBBBB\n-----END SSH SIGNATURE-----\n"
+}

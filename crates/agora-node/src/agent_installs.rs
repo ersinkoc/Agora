@@ -471,6 +471,7 @@ mod tests {
             .plan_result(&v1::AgentInstallPlan {
                 name: "fake-agent".into(),
                 version: version.into(),
+                tree: false,
             })
             .unwrap();
         v1::AgentInstall {
@@ -532,6 +533,7 @@ mod tests {
             .plan_result(&v1::AgentInstallPlan {
                 name: "fake-agent".into(),
                 version: String::new(),
+                tree: false,
             })
             .unwrap();
         assert_eq!(plan.action.unwrap().list_version, 3);
@@ -663,6 +665,7 @@ mod tests {
             .plan_result(&v1::AgentInstallPlan {
                 name: "fake-agent".into(),
                 version: String::new(),
+                tree: false,
             })
             .unwrap();
         let action = plan.action.unwrap();
@@ -680,6 +683,7 @@ mod tests {
                 .plan_result(&v1::AgentInstallPlan {
                     name: name.into(),
                     version: version.into(),
+                    tree: false,
                 })
                 .unwrap_err();
             assert_eq!(
@@ -809,6 +813,7 @@ mod tests {
             i.plan_result(&v1::AgentInstallPlan {
                 name: "fake-agent".into(),
                 version: "1.0.0".into(),
+                tree: false,
             })
             .unwrap()
             .action
@@ -876,6 +881,7 @@ mod tests {
             .plan_result(&v1::AgentInstallPlan {
                 name: "fake-agent".into(),
                 version: "1.0.0".into(),
+                tree: false,
             })
             .unwrap();
         let action = plan.action.unwrap();
@@ -927,6 +933,7 @@ mod tests {
             .plan_result(&v1::AgentInstallPlan {
                 name: "fake-agent".into(),
                 version: "1.0.5".into(),
+                tree: false,
             })
             .unwrap_err();
         assert_eq!(e.code, ErrorCode::AgentInstallNotOffered);

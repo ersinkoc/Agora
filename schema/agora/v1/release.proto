@@ -29,6 +29,12 @@ message ReleaseEntry {
   // and record.
   bytes detection_rules = 10;
   string detection_rules_sig = 11;
+  // ADR-0142 Amendment C: the release's second agent list, `agora-agent-list-2.json` as published (format 2, which may hold
+  // `archive-tree` entries), and its armoured SSHSIG by the release key under the namespace `agora-agent-list-2`. The same rules as 8
+  // and 9: sent only to a node (never to a window), on the newest entry that has one, and only when the answer stays well inside a
+  // frame, after the first list and before the detection rules; empty otherwise. An older node never reads it.
+  bytes agent_list_2 = 12;
+  string agent_list_2_sig = 13;
 }
 // client or node -> hub: the releases the hub keeps (a node asks only for its channel).
 message ReleaseList { string channel = 1; }
