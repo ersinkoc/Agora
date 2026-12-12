@@ -283,12 +283,12 @@ where
     // ADR-0019 Amendment C, C3 step 3 (t-5509): the owner restarts the hub into its machine's new release. Answered (and audited)
     // before the hub is asked to restart, so the window has the answer before the connection ends. Amendment D, D2 (t-6297): into the
     // program it runs, audited under its own name.
-    if let Some(resp) = hub_restart(hub, who, &req).await {
+    if let Some(super::settings::HubRestartAnswer { resp, go }) = hub_restart(hub, who, &req).await
+    {
         let action = match &req.command {
             Some(command_request::Command::HubRestartPlain(_)) => "HubRestartPlain",
             _ => "HubRestart",
         };
-        let restarts = matches!(resp.result, Some(command_response::Result::Ok(_)));
         let outcome = match &resp.result {
             Some(command_response::Result::Err(e)) => e.code.clone(),
             _ => "ok".to_string(),
@@ -301,11 +301,12 @@ where
             &outcome,
             &crate::audit::Target::default(),
         );
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
-        if restarts {
-            hub.request_restart();
-        }
+        // t-6439 F2660: a ready restart goes ahead whether or not its answer could be sent (`go` is let go either way).
+        let sent = conn
+            .send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await;
+        drop(go);
+        sent?;
         return Ok(());
     }
     // ADR-0019 Amendment A (t-601): the releases the hub keeps, for the owner's window.

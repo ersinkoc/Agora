@@ -398,14 +398,18 @@ pub(crate) fn release_keep(
 /// ADR-0019 Amendment C, C3 step 3 (t-5509): `HubRestart` from the unscoped owner of a hub that was told how to restart (under `agora
 /// supervise hub`); `None` for anything else, which [`release_command`] answers (a request naming a node, anyone else, a hub without the
 /// restarter). The check (the program on its machine is a kept, verified release newer than the hub) runs off this loop; one restart at
-/// a time (`update.busy`). Its answer says whether the hub restarts: the caller sends it, then asks the hub to restart
-/// ([`Hub::request_restart`]). Amendment D, D2 (t-6297): `HubRestartPlain` the same way with the hub's plain restarter (its own
-/// checks: not within 2 minutes of the hub's start), one at a time with `HubRestart`.
+/// a time (`update.busy`). Its answer says whether the hub restarts: the caller sends it, then lets [`HubRestartAnswer::go`] go, and the
+/// hub restarts. Amendment D, D2 (t-6297): `HubRestartPlain` the same way with the hub's plain restarter (its own checks: not within 2
+/// minutes of the hub's start), one at a time with `HubRestart`.
+///
+/// t-6439 F2660: the check and what follows it run in a task of their own, not in the connection's: a window that leaves while the check
+/// runs (its session ends, the hub steps down) or whose answer cannot be sent never leaves the busy flag set with no restart coming.
+/// A refused restart gives the flag back; a ready one restarts the hub once `go` is let go, however the caller ended.
 pub(crate) async fn hub_restart(
     hub: &Hub,
     who: &crate::users::Access,
     req: &v1::CommandRequest,
-) -> Option<v1::CommandResponse> {
+) -> Option<HubRestartAnswer> {
     let plain = match &req.command {
         Some(command_request::Command::HubRestart(_)) => false,
         Some(command_request::Command::HubRestartPlain(_)) => true,
@@ -423,7 +427,7 @@ pub(crate) async fn hub_restart(
         hub.restarter()?
     };
     let busy = Arc::clone(hub.hub_restarting());
-    let result = if busy
+    let (result, go) = if busy
         .compare_exchange(
             false,
             true,
@@ -432,22 +436,38 @@ pub(crate) async fn hub_restart(
         )
         .is_err()
     {
-        Err(Error::new(ErrorCode::UpdateBusy))
+        (Err(Error::new(ErrorCode::UpdateBusy)), None)
     } else {
-        let work = tokio::task::spawn_blocking(move || restarter());
-        let result = match tokio::time::timeout(crate::releases::RESTART_CHECK_WAIT, work).await {
-            Ok(Ok(r)) => r,
-            Ok(Err(_)) | Err(_) => {
-                Err(Error::new(ErrorCode::Internal).with("incident_id", "hub-restart"))
+        let (checked, result) = tokio::sync::oneshot::channel();
+        let (go, answered) = tokio::sync::oneshot::channel::<()>();
+        let wanted = hub.restart_wanted();
+        tokio::spawn(async move {
+            let work = tokio::task::spawn_blocking(move || restarter());
+            let result = match tokio::time::timeout(crate::releases::RESTART_CHECK_WAIT, work).await
+            {
+                Ok(Ok(r)) => r,
+                Ok(Err(_)) | Err(_) => {
+                    Err(Error::new(ErrorCode::Internal).with("incident_id", "hub-restart"))
+                }
+            };
+            // Refused: another may ask again. Ready: the flag stays, and the hub restarts once the answer went or could not.
+            let ready = result.is_ok();
+            if !ready {
+                busy.store(false, std::sync::atomic::Ordering::Release);
             }
-        };
-        // Refused: another may ask again. Ready: the flag stays, the hub restarts.
-        if result.is_err() {
-            busy.store(false, std::sync::atomic::Ordering::Release);
-        }
-        result
+            let _ = checked.send(result);
+            if ready {
+                let _ = answered.await;
+                wanted.notify_one();
+            }
+        });
+        let result = result.await.unwrap_or_else(|_| {
+            Err(Error::new(ErrorCode::Internal).with("incident_id", "hub-restart"))
+        });
+        (result, Some(go))
     };
-    Some(match result {
+    let go = go.filter(|_| result.is_ok());
+    let resp = match result {
         Ok(version) => v1::CommandResponse {
             request_id: req.request_id.clone(),
             result: Some(command_response::Result::Ok(v1::CommandOk {
@@ -457,7 +477,14 @@ pub(crate) async fn hub_restart(
             })),
         },
         Err(e) => error_response(&req.request_id, &e),
-    })
+    };
+    Some(HubRestartAnswer { resp, go })
+}
+
+/// [`hub_restart`]'s answer, and for a hub that restarts, what lets it: dropped once the answer was sent or could not be (t-6439 F2660).
+pub(crate) struct HubRestartAnswer {
+    pub(crate) resp: v1::CommandResponse,
+    pub(crate) go: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 /// ADR-0086 step 2 (M3.9): the hub record commands a window sends, answered here; `None` for any other command. Drafting and publishing

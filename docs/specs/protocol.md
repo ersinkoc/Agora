@@ -2920,7 +2920,8 @@ Schema step built, `NodeRestart`'s node step with the hub's relay, `HubRestartPl
   (`update.busy`), not within 2 minutes of the hub's start (`node.restart_too_soon`, `retry_after_s`). Capability `hub.restart.plain.v1`,
   in that owner's `Welcome` only from a hub under `agora supervise hub` of a release that restarts it (the same condition as
   `hub.restart.v1`); any other hub answers `protocol.capability_missing`. Answered, the hub writes `run/hub.restart` (its pid) and
-  stops cleanly with the update code 75; the version in the answer is its own.
+  stops cleanly with the update code 75; the version in the answer is its own. A ready restart (of either command) goes ahead though its
+  answer could not be sent or the window's connection ended while the hub checked, and a refused one frees the next (t-6439).
 - `agora supervise` reads a restart marker (`run/node.restart`, `run/hub.restart`, holding the pid that wrote it) only after an exit
   with the update code 75 from that pid, and starts the same program again at once, not counted as a crash.
 - Code: `node.restart_too_soon` (`retry_after_s`). Fixtures: `schema/fixtures/restart-rename/` and the new messages in

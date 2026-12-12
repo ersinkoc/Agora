@@ -4357,18 +4357,18 @@ mod release_list_tests {
         };
         // Refused: answered with the check's code, and the next ask runs the check again.
         assert_eq!(
-            answer(hub_restart(&hub, &owner, &req("")).await.unwrap()),
+            answer(hub_restart(&hub, &owner, &req("")).await.unwrap().resp),
             Err("update.hub_not_newer".to_string())
         );
         ready.store(true, Ordering::SeqCst);
         assert_eq!(
-            answer(hub_restart(&hub, &owner, &req("")).await.unwrap()),
+            answer(hub_restart(&hub, &owner, &req("")).await.unwrap().resp),
             Ok("0.3.99".to_string())
         );
         assert_eq!(asked.load(Ordering::SeqCst), 2);
         // Ready to restart: another ask is busy, and its check does not run.
         assert_eq!(
-            answer(hub_restart(&hub, &owner, &req("")).await.unwrap()),
+            answer(hub_restart(&hub, &owner, &req("")).await.unwrap().resp),
             Err("update.busy".to_string())
         );
         assert_eq!(asked.load(Ordering::SeqCst), 2);
@@ -4460,12 +4460,22 @@ mod release_list_tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(
-            answer(hub_restart(&hub, &owner, &req("", true)).await.unwrap()),
+            answer(
+                hub_restart(&hub, &owner, &req("", true))
+                    .await
+                    .unwrap()
+                    .resp
+            ),
             Err("node.restart_too_soon".to_string())
         );
         soon.store(false, Ordering::SeqCst);
         assert_eq!(
-            answer(hub_restart(&hub, &owner, &req("", true)).await.unwrap()),
+            answer(
+                hub_restart(&hub, &owner, &req("", true))
+                    .await
+                    .unwrap()
+                    .resp
+            ),
             Ok("0.3.69".to_string())
         );
         assert_eq!(asked.load(Ordering::SeqCst), 2);
@@ -4477,12 +4487,165 @@ mod release_list_tests {
         // Ready: neither restart runs its check again.
         for plain in [true, false] {
             assert_eq!(
-                answer(hub_restart(&hub, &owner, &req("", plain)).await.unwrap()),
+                answer(
+                    hub_restart(&hub, &owner, &req("", plain))
+                        .await
+                        .unwrap()
+                        .resp
+                ),
                 Err("update.busy".to_string())
             );
         }
         assert_eq!(asked.load(Ordering::SeqCst), 2);
         assert_eq!(updates.load(Ordering::SeqCst), 0);
+    }
+
+    /// t-6439 F2660 (ADR-0019 Amendment D, D2; Amendment C, C3): a ready `HubRestartPlain` or `HubRestart` restarts the hub however the
+    /// window that asked ended: its answer could not be sent, or its connection's task ended while the check ran (a session signed out, a
+    /// hub that stepped down). A refused one gives the busy flag back in that case too, so the next is not answered `update.busy`.
+    #[tokio::test]
+    async fn an_accepted_hub_restart_goes_ahead_though_its_window_is_gone() {
+        use crate::server::commands::{forward_command, Caller};
+        use std::sync::atomic::Ordering;
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let owner = Access {
+            role: Role::Owner,
+            user: "u".into(),
+            projects: None,
+            session: String::new(),
+        };
+        let req = |plain: bool| v1::CommandRequest {
+            request_id: "r".into(),
+            command: Some(if plain {
+                command_request::Command::HubRestartPlain(v1::HubRestartPlain {})
+            } else {
+                command_request::Command::HubRestart(v1::HubRestart {})
+            }),
+            ..Default::default()
+        };
+        let hub_with = |plain: bool, restarter: crate::releases::Restarter| {
+            let hub =
+                Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+            if plain {
+                hub.restart_plain_with(restarter);
+            } else {
+                hub.restart_with(restarter);
+            }
+            hub
+        };
+        let restarts = |hub: Arc<Hub>| async move {
+            tokio::time::timeout(Duration::from_secs(5), hub.restart_requested())
+                .await
+                .is_ok()
+        };
+        // A restarter that says when it runs and answers `answer` once let go.
+        let gated = |answer: Result<String, Error>| {
+            let (ran, running) = mpsc::channel::<()>();
+            let (let_go, wait) = mpsc::channel::<()>();
+            let wait = std::sync::Mutex::new(wait);
+            let restarter: crate::releases::Restarter = Arc::new(move || {
+                let _ = ran.send(());
+                let _ = wait.lock().unwrap().recv();
+                answer.clone()
+            });
+            (restarter, running, let_go)
+        };
+        for plain in [true, false] {
+            // The answer cannot be sent: the window's end is gone before the hub answers.
+            let hub = hub_with(plain, Arc::new(|| Ok("0.3.69".to_string())));
+            let (client, server) = tokio::io::duplex(64 * 1024);
+            let (accepted, connected) = tokio::join!(
+                agora_protocol::ws::accept_with_token(server),
+                agora_protocol::ws::connect(client, "ws://localhost/")
+            );
+            let (mut conn, _) = accepted.unwrap();
+            drop(connected.unwrap());
+            let (relays, _queue) = hub.router().client();
+            let sent = forward_command(
+                &mut conn,
+                &hub,
+                &relays,
+                &mut Vec::new(),
+                3,
+                &req(plain).encode_to_vec(),
+                Caller {
+                    who: &owner,
+                    scope: None,
+                    clone_session: 0,
+                },
+            )
+            .await;
+            assert!(sent.is_err(), "plain {plain}: the answer could not go");
+            assert!(
+                restarts(Arc::clone(&hub)).await,
+                "plain {plain}: restarted all the same"
+            );
+            // The window's task ends while the check runs, which then finds the restart ready.
+            let (restarter, running, let_go) = gated(Ok("0.3.69".to_string()));
+            let hub = hub_with(plain, restarter);
+            let (h, r) = (Arc::clone(&hub), req(plain));
+            let asking = tokio::spawn(async move {
+                let owner = Access {
+                    role: Role::Owner,
+                    user: "u".into(),
+                    projects: None,
+                    session: String::new(),
+                };
+                hub_restart(&h, &owner, &r).await.map(|a| a.resp)
+            });
+            tokio::task::spawn_blocking(move || running.recv().unwrap())
+                .await
+                .unwrap();
+            asking.abort();
+            assert!(
+                asking.await.is_err(),
+                "plain {plain}: the window's task ended first"
+            );
+            let_go.send(()).unwrap();
+            assert!(
+                restarts(Arc::clone(&hub)).await,
+                "plain {plain}: the ready restart went ahead"
+            );
+            // The same, and the check refuses: the flag is given back, so the next is answered on its own.
+            let (restarter, running, let_go) = gated(Err(Error::new(
+                ErrorCode::NodeRestartTooSoon,
+            )
+            .with("retry_after_s", 90_i64)));
+            let hub = hub_with(plain, restarter);
+            let (h, r) = (Arc::clone(&hub), req(plain));
+            let asking = tokio::spawn(async move {
+                let owner = Access {
+                    role: Role::Owner,
+                    user: "u".into(),
+                    projects: None,
+                    session: String::new(),
+                };
+                hub_restart(&h, &owner, &r).await.map(|a| a.resp)
+            });
+            tokio::task::spawn_blocking(move || running.recv().unwrap())
+                .await
+                .unwrap();
+            asking.abort();
+            assert!(asking.await.is_err());
+            let_go.send(()).unwrap();
+            let freed = tokio::time::timeout(Duration::from_secs(5), async {
+                while hub.hub_restarting().load(Ordering::SeqCst) {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(
+                freed.is_ok(),
+                "plain {plain}: the refused restart gave the flag back"
+            );
+            assert!(
+                tokio::time::timeout(Duration::from_millis(200), hub.restart_requested())
+                    .await
+                    .is_err(),
+                "plain {plain}: a refused restart restarts nothing"
+            );
+        }
     }
 
     /// ADR-0019 Amendment C, C3 step 2 (t-5509): an update newer than the hub goes ahead of it only to the node of its own home (by its

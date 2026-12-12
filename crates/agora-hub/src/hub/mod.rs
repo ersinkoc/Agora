@@ -405,7 +405,7 @@ pub struct Hub {
     /// One `HubRestart` at a time; cleared when its check refuses, kept once the hub restarts.
     hub_restarting: Arc<std::sync::atomic::AtomicBool>,
     /// Woken once the owner's `HubRestart` was answered: the hub's command then stops as on a stop request and ends with the update code.
-    restart_wanted: tokio::sync::Notify,
+    restart_wanted: Arc<tokio::sync::Notify>,
     inner: Mutex<Inner>,
 }
 
@@ -696,7 +696,7 @@ impl Hub {
             hub_restarter: std::sync::OnceLock::new(),
             hub_plain_restarter: std::sync::OnceLock::new(),
             hub_restarting: Arc::default(),
-            restart_wanted: tokio::sync::Notify::new(),
+            restart_wanted: Arc::default(),
             local_node: std::sync::OnceLock::new(),
             record_facts: std::sync::OnceLock::new(),
             superseded: Mutex::new(None),
@@ -1046,6 +1046,11 @@ impl Hub {
     /// Asks the hub's command to stop and restart (after the owner's `HubRestart` was answered).
     pub fn request_restart(&self) {
         self.restart_wanted.notify_one();
+    }
+
+    /// What [`Self::request_restart`] wakes, for work that may outlive the connection that asked for the restart (t-6439 F2660).
+    pub(crate) fn restart_wanted(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.restart_wanted)
     }
 
     /// Resolves once [`Self::request_restart`] was called (also when that was before this waits).
