@@ -282,6 +282,13 @@ fn fit_core(snapshot: &mut v1::Snapshot) {
         &mut remaining,
         "agent_workspaces",
     );
+    // ADR-0176: a held folder's counts, one per folder (its id bounded as the folder's).
+    s.workspace_held = keep_fitting(
+        std::mem::take(&mut s.workspace_held),
+        20,
+        &mut remaining,
+        "workspace_held",
+    );
     s.sign_ins = keep_fitting(
         std::mem::take(&mut s.sign_ins),
         15,
@@ -385,18 +392,25 @@ fn fitted_window_snapshot(
         flows: view
             .flows
             .iter()
-            .map(|((writer, _), change)| {
+            .map(|(key, change)| {
                 let mut change = change.clone();
                 if !owner {
                     crate::projection::cut_flow(&mut change);
                 }
                 v1::FlowInForce {
-                    local_board_node_id: writer.clone(),
+                    local_board_node_id: key.0.clone(),
                     change: Some(change),
-                    // ADR-0176: filled in the hub step.
-                    r#use: None,
+                    // ADR-0176: the writer's count for this flow, when it has said one (`View::flow_use` holds only the flow in force's).
+                    r#use: view.flow_use.get(key).copied(),
                 }
             })
+            .collect(),
+        // ADR-0176: each folder that still holds work, as the hub keeps it (a scoped window's view holds only the folders it sees:
+        // `Scope::filter_view`).
+        workspace_held: view
+            .workspace_held
+            .values()
+            .map(|(held, _)| held.clone())
             .collect(),
         // ADR-0086 step 2: the owner's only (a member's or scoped window's cut never holds it: `Scope::filter_view`).
         hub_record: if owner { view.hub_record.clone() } else { None },
@@ -691,8 +705,6 @@ fn fitted_window_snapshot(
         leases: Vec::new(),
         task_handoff_deliveries: Vec::new(),
         review_enabled_project_ids: Vec::new(),
-        // ADR-0176: filled in the hub step.
-        workspace_held: Vec::new(),
     };
     if owner {
         mark_hub_local(&mut snapshot, hub_local);
@@ -2814,6 +2826,28 @@ mod local_board_snapshot_tests {
                 r#use: None,
             }]
         );
+        // ADR-0176: with the writer's count for that flow, to every window that gets the flow.
+        let used = v1::FlowUse {
+            tasks_taken: 2,
+            checks_this_hour: 6,
+        };
+        view.apply(&v1::Event {
+            producer_id: "a".into(),
+            seq: 2,
+            body: Some(Body::FlowUseChanged(v1::FlowUseChanged {
+                project_id: "p".into(),
+                flow_sha256: vec![1; 32],
+                r#use: Some(used),
+            })),
+            ..Default::default()
+        });
+        for owner in [true, false] {
+            assert_eq!(
+                snapshot_for_client(&view, 9, owner).flows[0].r#use,
+                Some(used),
+                "{owner}"
+            );
+        }
         let member = snapshot_for_client(&view, 9, false);
         let cut = member.flows[0].change.clone().unwrap();
         assert_eq!(member.flows[0].local_board_node_id, "a");
@@ -2826,7 +2860,7 @@ mod local_board_snapshot_tests {
         // Ended, it is gone from the next snapshot.
         view.apply(&v1::Event {
             producer_id: "a".into(),
-            seq: 2,
+            seq: 3,
             body: Some(Body::FlowChanged(v1::FlowChanged {
                 state: v1::FlowState::Stopped as i32,
                 statement: None,
@@ -2835,6 +2869,39 @@ mod local_board_snapshot_tests {
             ..Default::default()
         });
         assert!(snapshot_for_client(&view, 10, true).flows.is_empty());
+    }
+
+    /// ADR-0176: the snapshot carries each folder that still holds work, under its hub-wide id, as the live event left it; a folder
+    /// that no longer holds anything is gone from the next one.
+    #[test]
+    fn the_snapshot_carries_each_folder_that_holds_work() {
+        let mut view = View::default();
+        let held = |seq, held_paths| v1::Event {
+            producer_id: "laptop".into(),
+            seq,
+            at_ms: 5,
+            body: Some(Body::WorkspaceHeldChanged(v1::WorkspaceHeldChanged {
+                workspace_id: "directory:/home/a/src/shop".into(),
+                held_paths,
+                ahead_commits: 0,
+                threshold_ms: 7_200_000,
+                ..Default::default()
+            })),
+        };
+        view.apply(&held(1, 12));
+        let snap = snapshot_for_client(&view, 9, true);
+        assert_eq!(snap.workspace_held.len(), 1);
+        assert_eq!(
+            (
+                snap.workspace_held[0].workspace_id.as_str(),
+                snap.workspace_held[0].held_paths
+            ),
+            ("laptop/directory:/home/a/src/shop", 12)
+        );
+        view.apply(&held(2, 0));
+        assert!(snapshot_for_client(&view, 10, true)
+            .workspace_held
+            .is_empty());
     }
 
     /// t-2887: a kept legacy refresh goes only to a window that has not read past it and is like the window it was built for.

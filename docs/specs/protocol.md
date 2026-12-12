@@ -4227,7 +4227,7 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   left the flow `ENABLED`, or `BUDGET_SPENT` with the statement it was enabled with). A `STOPPED`, `EXPIRED` or `REPLACED` change of
   that version removes it; one of another version leaves it. Scoped and cut as the live `FlowChanged`. The hub keeps it in memory,
   rebuilt from the log.
-- **A flow's use** (ADR-0176, schema step; the hub, node and window steps follow): `FlowUse { tasks_taken = 1, checks_this_hour = 2 }`,
+- **A flow's use** (ADR-0176; the hub keeps and scopes it, the node and window steps follow): `FlowUse { tasks_taken = 1, checks_this_hour = 2 }`,
   the numbers the writer pauses the flow at, bounded by the budget the owner signed. **`FlowUseChanged`** (`Event` 138, capability
   `flow.use.v1`, gated: `gated_events::GATED`): `project_id`, `flow_sha256` (exactly 32 bytes, the flow in force) and `use`, written by
   the board's writer (the hub for a shared project, producer `hub`; the node for its own board) whenever either count changes, a check
@@ -4235,7 +4235,10 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   `FlowChanged`, of which it carries nothing. **`FlowInForce.use`** (3): the writer's latest `FlowUseChanged` for that board and
   `change.flow_sha256` since the `FlowChanged` that enabled it (any enable, the same version again included, starts it at zero); absent
   when the writer has said nothing. A window that is not told shows no count: "up to 20 checks an hour", and the tasks counted from the
-  cards. Named in this step, offered by nobody until the hub and node steps. Golden fixtures: `schema/fixtures/flow-use/`.
+  cards. The hub keeps a `FlowUseChanged` only when its `flow_sha256` is exactly 32 bytes and names the flow in force on that writer's
+  board (`View::flow_use`, keyed as `View::flows`), and drops any other: a node's counts are for display, so one never makes a flow in
+  force. A pause keeps the count, the flow's end takes it. The hub agrees on `flow.use.v1`; no node offers it until the node step. Golden fixtures:
+  `schema/fixtures/flow-use/`.
 - **`TaskSnapshot.flow_run`** (18, `TaskFlowRun`): a card's place in a flow: the flow's `name` and `flow_sha256`, the current `step_id`,
   `loop_count` (how many times the task went back along a loop edge in this run), `last_note` (the last edge's note, at most 1 KiB,
   untrusted) and `state` (`RUNNING`, `WAITING`, `PAUSED`, `ENDED`). Absent when the task is in no flow.
@@ -4326,10 +4329,10 @@ which is small against a threshold of 30 minutes or more.
   ms since the epoch (the event's own `at_ms` minus one is its age); `ahead_commits`; `threshold_ms`; and `agent_ids`, the agents running
   in the folder now (never owners: nobody is said to have left the work). All zero (`held_paths`, `ahead_commits`) says the folder holds
   nothing any more. It is seen as the workspace's other events are, by the owner and the project's members.
-- **`Snapshot.workspace_held`** (20, ADR-0176; the hub step follows): the hub's latest `WorkspaceHeldChanged` of each folder that still
+- **`Snapshot.workspace_held`** (20, ADR-0176): the hub's latest `WorkspaceHeldChanged` of each folder that still
   holds (an all-zero event, or a new process of its node, drops it), `workspace_id` in the snapshot's own form (`<node>/<local id>`, as
   `Snapshot.workspaces`), its times on the folder's node's clock as the live event's, scoped as the live event: only the folders the
-  window sees. Empty from an older hub, whose windows show held work from the folder's next event. Golden fixture:
+  window sees (one rule, `Scope::held_seen`, for both), fitted to the frame as `Snapshot.workspaces` is. Empty from an older hub, whose windows show held work from the folder's next event. Golden fixture:
   `schema/fixtures/flow-use/agora.v1.Snapshot.workspace_held.json`.
 - **The notice** (the node and hub steps): an ordinary hub `MeshPost` (origin `hub`, from `workspace`), or the node's own broker's post for
   a one-machine project, to the project's running leader, else to every agent running in that folder: one when a folder starts holding,

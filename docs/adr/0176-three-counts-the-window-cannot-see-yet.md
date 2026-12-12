@@ -144,3 +144,8 @@ Checked free on `main` at b99415865 and among the schema proposals in flight (AD
 - Step 1, the schema (t-6467): `FlowUse`, `FlowUseChanged` (`Event.flow_use_changed = 138`, gated on `flow.use.v1`, named and held back
   on both sides until the hub and node steps), `FlowInForce.use = 3` and `Snapshot.workspace_held = 20`, with the golden fixtures in
   `schema/fixtures/flow-use/` (`crates/agora-protocol/tests/flow_use.rs`).
+- Step 2, the hub (t-6467): `View::flow_use` keeps the board's writer's latest count for the flow in force on that board, by its exact
+  32-byte hash, drops any other, starts again on an enable, keeps it through a pause and drops it with the flow; it never makes a flow
+  in force. `FlowUseChanged` is admitted exactly where its board's `FlowChanged` is; `FlowInForce.use` and `Snapshot.workspace_held` are
+  filled, the latter cut by the live `WorkspaceHeldChanged`'s own rule (`Scope::held_seen`) and fitted to the frame. The hub agrees on
+  `flow.use.v1` (`HUB_CAPABILITIES`); no node offers it before step 3.

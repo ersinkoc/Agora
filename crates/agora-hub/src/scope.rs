@@ -567,6 +567,13 @@ impl Scope {
         project.is_some_and(|p| self.projects.contains(p))
     }
 
+    /// ADR-0173 / ADR-0176: whether this window sees the held work of the folder with hub-wide id `workspace`: the one rule for the
+    /// live `WorkspaceHeldChanged` and the snapshot's `workspace_held`, as the workspace's other events (the owner and the project's
+    /// members; its paths are the folder's names).
+    fn held_seen(&self, workspace: &str) -> bool {
+        self.granted(self.workspaces.get(workspace))
+    }
+
     /// Does the machine host any granted project? Only then does the person see it.
     fn node_visible(&self, node: &str) -> bool {
         let prefix = format!("{node}/");
@@ -604,6 +611,12 @@ impl Scope {
         for (k, w) in &view.worktrees {
             if self.granted(self.worktrees.get(k)) {
                 out.worktrees.insert(k.clone(), w.clone());
+            }
+        }
+        // ADR-0176: a folder's held work, by the live `WorkspaceHeldChanged`'s own rule (both keyed by the hub-wide workspace id).
+        for (k, held) in &view.workspace_held {
+            if self.held_seen(k) {
+                out.workspace_held.insert(k.clone(), held.clone());
             }
         }
         for (k, w) in &view.workspaces {
@@ -692,21 +705,30 @@ impl Scope {
                 }),
         );
         // ADR-0169 (t-6005): so does its flow in force, without the statement and actor (the owner's full window's alone).
-        out.flows.extend(
-            view.flows
+        let board_seen = |(writer, project): &(String, String)| {
+            if writer.is_empty() {
+                self.shared_boards && self.has_shared_project(project)
+            } else {
+                self.projects.contains(&pq(writer, project))
+            }
+        };
+        out.flows
+            .extend(
+                view.flows
+                    .iter()
+                    .filter(|(key, _)| board_seen(key))
+                    .map(|(key, flow)| {
+                        let mut cut = flow.clone();
+                        crate::projection::cut_flow(&mut cut);
+                        (key.clone(), cut)
+                    }),
+            );
+        // ADR-0176: and its use, by the same rule.
+        out.flow_use.extend(
+            view.flow_use
                 .iter()
-                .filter(|((writer, project), _)| {
-                    if writer.is_empty() {
-                        self.shared_boards && self.has_shared_project(project)
-                    } else {
-                        self.projects.contains(&pq(writer, project))
-                    }
-                })
-                .map(|(key, flow)| {
-                    let mut cut = flow.clone();
-                    crate::projection::cut_flow(&mut cut);
-                    (key.clone(), cut)
-                }),
+                .filter(|(key, _)| board_seen(key))
+                .map(|(key, used)| (key.clone(), *used)),
         );
         // ADR-0103: the messages a member would have got live (`admit`): placed by their sender, in a granted project. A recipient's
         // copy and the messages placed in no project stay the owner's.
@@ -748,9 +770,7 @@ impl Scope {
                 self.granted(self.workspaces.get(&q(&e.workspace_id)))
             }
             // ADR-0173: as the workspace's other events, the owner's and the project's members' (its paths are the folder's names).
-            Body::WorkspaceHeldChanged(e) => {
-                self.granted(self.workspaces.get(&q(&e.workspace_id)))
-            }
+            Body::WorkspaceHeldChanged(e) => self.held_seen(&q(&e.workspace_id)),
             Body::WorkspaceRegistered(e) => {
                 let p = pq(node, &e.project_id);
                 self.workspaces.insert(q(&e.workspace_id), p.clone());
@@ -925,8 +945,11 @@ impl Scope {
                 self.shared_boards && self.has_shared_project(&e.project_id)
             }
             Body::FlowChanged(e) => self.projects.contains(&pq(node, &e.project_id)),
-            // ADR-0176: no window gets a flow's use yet (schema only; the hub step sends it where its flow goes).
-            Body::FlowUseChanged(_) => false,
+            // ADR-0176: a flow's use goes exactly where its flow's change goes; it carries no statement or actor to cut.
+            Body::FlowUseChanged(e) if node == crate::ca::RESERVED_HUB_ID => {
+                self.shared_boards && self.has_shared_project(&e.project_id)
+            }
+            Body::FlowUseChanged(e) => self.projects.contains(&pq(node, &e.project_id)),
             // ADR-0174 decision 3: a machine refusing the hub's team is the owner's to fix; a member's or scoped window never gets it.
             Body::TeamStatementRefused(_) => false,
             // ADR-0157 Amendment B: forgetting a machine's folder is the owner's; its path is not a member's to learn (a scoped window
@@ -1674,6 +1697,183 @@ mod tests {
         assert!(other.filter_view(&view).flows.is_empty());
         let mut elsewhere = Scope::from_view(["desktop/p".into()].into(), &view);
         assert!(!elsewhere.admit(&enabled));
+    }
+
+    fn flow_use(project: &str, sha: Vec<u8>, taken: u32, checks: u32) -> Body {
+        Body::FlowUseChanged(v1::FlowUseChanged {
+            project_id: project.into(),
+            flow_sha256: sha,
+            r#use: Some(v1::FlowUse {
+                tasks_taken: taken,
+                checks_this_hour: checks,
+            }),
+        })
+    }
+
+    // ADR-0176: a writer's count is kept only for the flow in force on its own board, named by its exact hash; an enable starts it
+    // again, a pause keeps it, the flow's end takes it; it never makes a flow in force. A rebuild from the same events holds the same.
+    #[test]
+    fn a_flows_use_is_kept_only_for_its_flow_in_force_and_starts_again_on_an_enable() {
+        use v1::FlowState::{BudgetSpent, Enabled, Stopped};
+        let key = ("laptop".to_string(), "p".to_string());
+        let used = |taken, checks| v1::FlowUse {
+            tasks_taken: taken,
+            checks_this_hour: checks,
+        };
+        let events = [
+            // No flow in force: dropped, and no flow is made of it.
+            ("laptop", flow_use("p", vec![1; 32], 1, 1)),
+            ("laptop", flow(Enabled, 1, true)),
+            ("laptop", flow_use("p", vec![1; 32], 2, 6)),
+            // Another version, a hash that is not 32 bytes, no count, no project, another machine's board: dropped.
+            ("laptop", flow_use("p", vec![2; 32], 9, 9)),
+            ("laptop", flow_use("p", vec![1; 31], 9, 9)),
+            (
+                "laptop",
+                Body::FlowUseChanged(v1::FlowUseChanged {
+                    project_id: "p".into(),
+                    flow_sha256: vec![1; 32],
+                    r#use: None,
+                }),
+            ),
+            ("laptop", flow_use("", vec![1; 32], 9, 9)),
+            ("desktop", flow_use("p", vec![1; 32], 9, 9)),
+        ];
+        let mut view = View::default();
+        for (node, body) in &events {
+            view.apply(&ev(node, body.clone()));
+        }
+        assert_eq!(view.flow_use.len(), 1);
+        assert_eq!(view.flow_use[&key], used(2, 6));
+        assert!(!view
+            .flows
+            .contains_key(&("desktop".to_string(), "p".to_string())));
+        let mut rebuilt = View::default();
+        for (node, body) in &events {
+            rebuilt.apply(&ev(node, body.clone()));
+        }
+        assert_eq!(rebuilt.flow_use, view.flow_use);
+        // Paused with its budget spent: kept.
+        view.apply(&ev("laptop", flow(BudgetSpent, 1, false)));
+        assert_eq!(view.flow_use[&key], used(2, 6));
+        // Enabled again, the same version included: a fresh budget.
+        view.apply(&ev("laptop", flow(Enabled, 1, true)));
+        assert!(!view.flow_use.contains_key(&key));
+        view.apply(&ev("laptop", flow_use("p", vec![1; 32], 1, 0)));
+        assert_eq!(view.flow_use[&key], used(1, 0));
+        // Paused under a version other than the one kept: its count goes.
+        view.apply(&ev("laptop", flow(BudgetSpent, 2, false)));
+        assert!(!view.flow_use.contains_key(&key));
+        view.apply(&ev("laptop", flow_use("p", vec![2; 32], 4, 0)));
+        // An older version's end leaves it; its own end takes it.
+        view.apply(&ev("laptop", flow(Stopped, 1, false)));
+        assert_eq!(view.flow_use[&key], used(4, 0));
+        view.apply(&ev("laptop", flow(Stopped, 2, false)));
+        assert!(view.flow_use.is_empty());
+        // The hub's shared board has no writer.
+        view.apply(&ev(crate::ca::RESERVED_HUB_ID, flow(Enabled, 3, true)));
+        view.apply(&ev(
+            crate::ca::RESERVED_HUB_ID,
+            flow_use("p", vec![3; 32], 2, 1),
+        ));
+        assert_eq!(view.flow_use[&(String::new(), "p".to_string())], used(2, 1));
+    }
+
+    // ADR-0176: a flow's use goes where its flow goes, live and in the snapshot's view.
+    #[test]
+    fn a_flows_use_goes_where_its_flow_goes() {
+        let mut view = View::default();
+        view.apply(&checkout("laptop", "c1", "p"));
+        view.apply(&checkout("laptop", "c2", "q"));
+        view.apply(&ev("laptop", flow(v1::FlowState::Enabled, 1, true)));
+        let used = ev("laptop", flow_use("p", vec![1; 32], 2, 6));
+        view.apply(&used);
+        let key = ("laptop".to_string(), "p".to_string());
+        let mut member = Scope::from_view(["laptop/p".into()].into(), &view);
+        assert!(member.admit(&used));
+        assert_eq!(member.filter_view(&view).flow_use[&key].tasks_taken, 2);
+        for granted in ["laptop/q", "desktop/p"] {
+            let mut other = Scope::from_view([granted.into()].into(), &view);
+            assert!(!other.admit(&used), "{granted}");
+            assert!(other.filter_view(&view).flow_use.is_empty(), "{granted}");
+        }
+    }
+
+    // ADR-0176: the snapshot's held folders are cut by the live `WorkspaceHeldChanged`'s own rule: for every folder, a scoped window
+    // holds it in the snapshot's view exactly when it would be sent the live event.
+    #[test]
+    fn a_folders_held_work_goes_to_the_snapshot_by_the_live_events_own_rule() {
+        let mut view = View::default();
+        view.apply(&workspace_at(
+            "laptop",
+            "w1",
+            "p",
+            "/home/a/src/shop",
+            "/home/a/src/shop",
+        ));
+        view.apply(&workspace_at(
+            "laptop",
+            "w2",
+            "q",
+            "/home/a/src/blog",
+            "/home/a/src/blog",
+        ));
+        view.apply(&workspace_at(
+            "desktop",
+            "w1",
+            "p",
+            "/home/b/shop",
+            "/home/b/shop",
+        ));
+        let held = |node: &str, id: &str| {
+            ev(
+                node,
+                Body::WorkspaceHeldChanged(v1::WorkspaceHeldChanged {
+                    workspace_id: id.into(),
+                    held_paths: 2,
+                    ahead_commits: 1,
+                    threshold_ms: 7_200_000,
+                    ..Default::default()
+                }),
+            )
+        };
+        // The last names a folder the hub never heard of.
+        let live = [
+            held("laptop", "w1"),
+            held("laptop", "w2"),
+            held("desktop", "w1"),
+            held("laptop", "w9"),
+        ];
+        for e in &live {
+            view.apply(e);
+        }
+        assert_eq!(view.workspace_held.len(), 4);
+        for granted in [
+            vec!["laptop/p"],
+            vec!["laptop/q"],
+            vec!["desktop/p", "laptop/q"],
+            vec![],
+        ] {
+            let mut scope =
+                Scope::from_view(granted.iter().map(ToString::to_string).collect(), &view);
+            let cut = scope.filter_view(&view);
+            for e in &live {
+                let Some(Body::WorkspaceHeldChanged(h)) = &e.body else {
+                    unreachable!()
+                };
+                let key = format!("{}/{}", e.producer_id, h.workspace_id);
+                assert_eq!(
+                    cut.workspace_held.contains_key(&key),
+                    scope.admit(e),
+                    "{granted:?} {key}"
+                );
+            }
+        }
+        let member = Scope::from_view(["laptop/p".into()].into(), &view).filter_view(&view);
+        assert_eq!(
+            member.workspace_held.keys().collect::<Vec<_>>(),
+            vec!["laptop/w1"]
+        );
     }
 
     #[test]

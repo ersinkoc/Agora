@@ -596,6 +596,10 @@ pub struct View {
     /// expiry or a replacement of that version removes it ([`Self::flow`]). The statement and the actor go to the owner's full window
     /// only (the snapshot and [`crate::scope::redact_account`] clear them for every other window).
     pub(crate) flows: BTreeMap<(String, String), agora_protocol::v1::FlowChanged>,
+    /// ADR-0176: how much of its budget each board's flow in force has used, keyed as [`Self::flows`], from its writer's latest
+    /// `FlowUseChanged` for exactly that flow ([`Self::flow_use`]). An enable starts it again, and it goes with its flow. Counts only;
+    /// it never makes a flow in force.
+    pub(crate) flow_use: BTreeMap<(String, String), agora_protocol::v1::FlowUse>,
     /// t-606: the pending sign-ins, keyed `<node>/<agent>`: the node's announcement, as it said it (at most
     /// [`SIGN_INS_PER_NODE`] per node). The owner's only ([`Self::sign_ins`] is read for an owner's snapshot alone).
     pub(crate) sign_ins: BTreeMap<String, agora_protocol::v1::AgentSignInRequired>,
@@ -1138,9 +1142,14 @@ impl View {
         let same = |kept: &agora_protocol::v1::FlowChanged| kept.flow_sha256 == change.flow_sha256;
         match FlowState::try_from(change.state) {
             Ok(FlowState::Enabled) => {
+                // ADR-0176: enabling gives a fresh budget, the same version enabled again included.
+                self.flow_use.remove(&key);
                 self.flows.insert(key, change.clone());
             }
             Ok(FlowState::BudgetSpent) => {
+                if !self.flows.get(&key).is_some_and(same) {
+                    self.flow_use.remove(&key);
+                }
                 let mut paused = change.clone();
                 if paused.statement.is_none() {
                     paused.statement = self
@@ -1154,9 +1163,39 @@ impl View {
             Ok(FlowState::Stopped | FlowState::Expired | FlowState::Replaced) => {
                 if self.flows.get(&key).is_some_and(same) {
                     self.flows.remove(&key);
+                    self.flow_use.remove(&key);
                 }
             }
             Ok(FlowState::Unspecified) | Err(_) => {}
+        }
+    }
+
+    /// ADR-0176: a board's writer's count of its flow's use, kept only for the flow in force on that board, named by its exact
+    /// 32-byte hash; any other (no flow in force, another version, a malformed hash, no count) is dropped. A node's counts are for
+    /// display only, so one never makes a flow in force.
+    fn flow_use(&mut self, producer: &str, e: &agora_protocol::v1::FlowUseChanged) {
+        let Some(used) = e.r#use.as_ref() else {
+            return;
+        };
+        if e.project_id.is_empty() || e.flow_sha256.len() != 32 {
+            return;
+        }
+        let writer = if producer == RESERVED_HUB_ID {
+            ""
+        } else {
+            producer
+        };
+        let project = agora_core::fold_project_id(&e.project_id).into_owned();
+        if !writer.is_empty() && teams::handed_over(self, writer, &project) {
+            return;
+        }
+        let key = (writer.to_owned(), project);
+        if self
+            .flows
+            .get(&key)
+            .is_some_and(|kept| kept.flow_sha256 == e.flow_sha256)
+        {
+            self.flow_use.insert(key, *used);
         }
     }
 
@@ -1355,6 +1394,8 @@ impl View {
         Arc::make_mut(&mut v.local_boards)
             .retain(|(writer, _), _| !hidden.contains(writer.as_str()));
         v.flows
+            .retain(|(writer, _), _| !hidden.contains(writer.as_str()));
+        v.flow_use
             .retain(|(writer, _), _| !hidden.contains(writer.as_str()));
         v.trusted_devices
             .retain(|id, _| !hidden.contains(id.as_str()));
@@ -2578,6 +2619,8 @@ impl View {
             Body::RepoCloneFinished(_) => {}
             // ADR-0169 (t-6005): the flow in force on the producer's own board (the hub's for its shared board).
             Body::FlowChanged(change) => self.flow(producer, change),
+            // ADR-0176: the flow in force's use, for `FlowInForce.use`.
+            Body::FlowUseChanged(e) => self.flow_use(producer, e),
             // ADR-0173 (t-5974 step 2b): the latest per folder, while it holds.
             Body::WorkspaceHeldChanged(e) => {
                 let key = q(&e.workspace_id);
@@ -2762,8 +2805,6 @@ impl View {
             // ADR-0088: the preview events change no view yet (schema only).
             | Body::PreviewSuggested(_)
             | Body::PreviewChanged(_)
-            // ADR-0176: a flow's use changes no view yet (schema only; the hub step keeps it in `FlowInForce.use`).
-            | Body::FlowUseChanged(_)
             | Body::AgentStartRefused(_) => {}
         }
     }
