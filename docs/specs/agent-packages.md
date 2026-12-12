@@ -85,6 +85,21 @@ Installers (a closed set; an entry never carries a script the node runs):
 - `package-manager`: `manager` in `brew`, `scoop`, `winget` (user-level modes only; others are not in the set) and `package` (letters,
   digits, `._-/@+`, no `..`, no leading `-`).
 - `vendor-script`: `url` (https), `sha256` and `interpreter` in `sh`, `powershell`. There is no form without the hash.
+- `archive-tree` (ADR-0142 Amendment C; a format-2 list only, see below): `platforms`, as for `binary-download`, to `{ url (https,
+  a `.tar.gz`), sha256, root, entrypoint, files: [{ path, exec? }], signature_url?, signature_key? }`. `root` is a folder in the
+  archive and each `path` is relative to it, both under the rules of `cmd` (no `..`, no drive, no absolute path; plain names of
+  letters, digits and `._-+`, not starting with `-`); 1 to 256 files, unique even with case folded (and never a file where another's
+  folder is), at most 16 folders deep. `entrypoint` is a listed file with `exec` whose name is the entry's single `provides` name
+  (`.exe` added on a `windows-` platform), never a shell or interpreter. The download's hash (and its signature) covers every file,
+  so a file carries no hash of its own.
+
+**The second format (ADR-0142 Amendment C).** A payload with `"format": 2` (the release's `agora-agent-list-2.json`, signed under its
+own namespace `agora-agent-list-2`; or an owner's list) holds every entry a first-format list may, plus `archive-tree` entries. Its
+reader **skips** an entry whose installer kind it does not know (`AgentList::skipped`: listed as not offered here, detail `format`)
+and still refuses a malformed entry of a kind it knows, and every other check of a list, so a later kind needs no third file. Any
+other `format` value refuses the list. The release's first list has no `format` and the second exactly `2`, so neither payload opens
+as the other; `scripts/build-agent-list.sh` writes both from the same reviewed entries (`assemble_list`, `assemble_list_2`). An
+`archive-tree` entry in a first-format list is `bad_installer`.
 
 Stable codes (`agent_list.*`): `not_object`, `unknown_field`, `missing_field`, `bad_name`, `bad_text`, `bad_url`, `bad_version`,
 `bad_policy`, `bad_installer`, `bad_hash`, `bad_token`, `bad_regex`, `too_many`, `bad_platform`, `bad_command`, `forbidden_executable`.
@@ -176,7 +191,13 @@ typing at. Code: `crates/agora-adapters/src/agent_install.rs` (the logic, with t
    any link leads out of it (`archive_unsafe_path`), when the program is a link, a folder or a special file (`archive_not_a_file`),
    appears twice (`archive_duplicate`), is missing (`archive_program_missing`) or larger than the reader's bound
    (`archive_too_large`), when more than 100 000 entries or 800 MiB of inflated bytes would be walked (`archive_too_much`), and when
-   it is not a gzip-compressed tar (`archive_unreadable`). A leading `./` in the archive's names is no name. `cmd` with a `.zip` is
+   it is not a gzip-compressed tar (`archive_unreadable`). A leading `./` in the archive's names is no name. For an `archive-tree` entry
+   (ADR-0142 Amendment C) the same pass writes every listed file under `root` (`archive::extract_tree`): every whole-archive check
+   above holds, a device, FIFO or other special entry anywhere refuses it (`archive_not_a_file`), every entry under `root` but a
+   folder must be listed (`archive_unlisted`: what a vendor adds after the review stops the install), and a listed file must be a
+   plain file (`archive_not_a_file`; so the entrypoint is never a link), appear once (`archive_duplicate`), be present
+   (`archive_program_missing`, with its index), stay within the bound (`archive_too_large`) and ask for no setuid or setgid
+   (`archive_unsafe_mode`; the mode written comes from the list's `exec` alone). An entry named only `./` is `archive_unsafe_path`. Writing a tree into its version folder is a later build step. `cmd` with a `.zip` is
    refused with the detail `zip` (its reader is a later step, for Windows), and with any other download with `archive`.
 7. **Layout.** `<AGORA_HOME>/agents/<name>/<version>/<exe>` (folders `0700`, program `0700` on Unix; a protected ACL on Windows),
    `<AGORA_HOME>/agents/<name>/current` (the installed version), and the launcher `<AGORA_HOME>/agents/bin/<exe>`: a relative symbolic

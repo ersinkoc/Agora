@@ -9,6 +9,17 @@ use crate::v1::AgentInstallAction;
 /// ADR-0142 Amendment C: the installer kind that writes a folder of files.
 pub const ARCHIVE_TREE: &str = "archive-tree";
 
+/// ADR-0142 Amendment C (agent-224): whether an action's tree fields agree with its installer. Since `installer` chooses the domain,
+/// v1's bytes do not cover `archive_root` or `files`: an action that is not `archive-tree` must carry neither, and an `archive-tree` one
+/// must list at least one file. A node refuses an action that fails this, so unsigned tree fields never ride a signed plan.
+pub fn tree_fields_agree(a: &AgentInstallAction) -> bool {
+    if a.installer == ARCHIVE_TREE {
+        !a.files.is_empty()
+    } else {
+        a.archive_root.is_empty() && a.files.is_empty()
+    }
+}
+
 /// The bytes the plan's hash is taken over: `agent-install-action-v1`, one NUL byte, then every field of [`AgentInstallAction`] up to
 /// `verify_args` (18) in field-number order as `F(x)`: an enum by its number, `list_version` as a canonical decimal, `verify_args` as
 /// `F(count)` then each `F(arg)`. ADR-0142 Amendment C: an `archive-tree` plan's bytes are `agent-install-action-v2`, one NUL byte, the

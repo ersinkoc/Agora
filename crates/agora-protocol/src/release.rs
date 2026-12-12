@@ -15,6 +15,11 @@ pub const AGENT_LIST_FILE: &str = "agora-agent-list.json";
 /// The namespace the release key signs the first-party agent list under (`ssh-keygen -Y sign -n agora-agent-list`), so a list
 /// signature never passes for a manifest's or a file's, nor theirs for it.
 pub const AGENT_LIST_NAMESPACE: &str = "agora-agent-list";
+/// ADR-0142 Amendment C: the release's second agent list (format 2, which may hold `archive-tree` entries). Its payload; `<file>.sig`
+/// beside it is its signature. An older node or hub never fetches it.
+pub const AGENT_LIST_2_FILE: &str = "agora-agent-list-2.json";
+/// The namespace the release key signs the second agent list under, so neither list's signature passes for the other's.
+pub const AGENT_LIST_2_NAMESPACE: &str = "agora-agent-list-2";
 /// ADR-0117 Amendment A: the detection-rule list's file name in a release (its payload; `<file>.sig` beside it is its signature).
 pub const RULES_LIST_FILE: &str = "agora-detection-rules.json";
 /// The namespace the release key signs the detection-rule list under (`ssh-keygen -Y sign -n agora-detection-rules`), so its

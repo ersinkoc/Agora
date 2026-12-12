@@ -33,6 +33,13 @@ pub enum ArchiveError {
     TooMuch,
     /// Writing the program failed.
     Write(io::ErrorKind),
+    /// ADR-0142 Amendment C: a regular file under a tree's root that the list does not name (what the vendor added after the review).
+    Unlisted,
+    /// ADR-0142 Amendment C: the tree's listed file at this index is not in the archive.
+    FileMissing(usize),
+    /// ADR-0142 Amendment C: a listed file whose mode in the archive asks for setuid or setgid. The written mode comes from the list
+    /// alone, so it never would be; such an archive is refused all the same.
+    UnsafeMode,
 }
 
 impl ArchiveError {
@@ -47,7 +54,161 @@ impl ArchiveError {
             Self::TooLarge => "archive_too_large",
             Self::TooMuch => "archive_too_much",
             Self::Write(_) => "archive_write",
+            Self::Unlisted => "archive_unlisted",
+            Self::FileMissing(_) => "archive_program_missing",
+            Self::UnsafeMode => "archive_unsafe_mode",
         }
+    }
+
+    /// ADR-0142 Amendment C: the listed file a tree misses, by its index in the list.
+    pub fn file_index(&self) -> Option<usize> {
+        match self {
+            Self::FileMissing(i) => Some(*i),
+            _ => None,
+        }
+    }
+}
+
+/// ADR-0142 Amendment C: where [`extract_tree`] writes a tree's files. Each call makes one new file (its folders made as needed), at
+/// `parts` below the tree's own folder, as a program when `exec`; nothing is ever overwritten or followed.
+pub trait TreeSink {
+    fn create(&mut self, parts: &[&str], exec: bool) -> io::Result<Box<dyn Write + '_>>;
+}
+
+/// ADR-0142 Amendment C: writes every file `files` names (paths relative to `root`, `/`-separated, in the list's plain form) of the
+/// gzip-compressed tar `archive` through `sink`, in one pass, each at most `max_file` bytes. Every whole-archive check of
+/// [`extract_program`] holds (no unsafe path, no link out, the entry and inflated bounds), and also: no device, FIFO or other special
+/// entry anywhere; under `root` every entry but a folder is listed ([`ArchiveError::Unlisted`]); a listed file is a plain file
+/// ([`ArchiveError::NotAFile`]) that appears once ([`ArchiveError::Duplicate`]) and is present ([`ArchiveError::FileMissing`]). On
+/// any refusal what `sink` wrote must be thrown away whole by the caller. Returns the bytes written.
+pub fn extract_tree(
+    archive: impl Read,
+    root: &str,
+    files: &[(&str, bool)],
+    sink: &mut impl TreeSink,
+    max_file: u64,
+) -> Result<u64, ArchiveError> {
+    let split = |p: &str| -> Option<Vec<String>> {
+        let parts: Vec<String> = p
+            .split('/')
+            .filter(|x| !x.is_empty() && *x != ".")
+            .map(str::to_string)
+            .collect();
+        (!parts.iter().any(|x| x == "..")).then_some(parts)
+    };
+    let root = split(root).ok_or(ArchiveError::UnsafePath)?;
+    let mut wanted = Vec::with_capacity(files.len());
+    for (path, exec) in files {
+        let parts = split(path)
+            .filter(|p| !p.is_empty())
+            .ok_or(ArchiveError::UnsafePath)?;
+        wanted.push((parts, *exec));
+    }
+    let over = std::rc::Rc::new(std::cell::Cell::new(false));
+    let inflated = Bounded {
+        inner: flate2::read::GzDecoder::new(archive),
+        left: MAX_INFLATED_BYTES,
+        over: std::rc::Rc::clone(&over),
+    };
+    let result = walk_tree(inflated, &root, &wanted, sink, max_file);
+    if over.get() {
+        return Err(ArchiveError::TooMuch);
+    }
+    result
+}
+
+fn walk_tree(
+    inflated: impl Read,
+    root: &[String],
+    wanted: &[(Vec<String>, bool)],
+    sink: &mut impl TreeSink,
+    max_file: u64,
+) -> Result<u64, ArchiveError> {
+    let mut tar = tar::Archive::new(inflated);
+    let mut done = vec![false; wanted.len()];
+    let mut total = 0u64;
+    let mut count = 0u64;
+    let entries = tar.entries().map_err(|_| ArchiveError::Unreadable)?;
+    for entry in entries {
+        count += 1;
+        if count > MAX_ENTRIES {
+            return Err(ArchiveError::TooMuch);
+        }
+        let mut entry = entry.map_err(|_| ArchiveError::Unreadable)?;
+        let path = entry
+            .path()
+            .map_err(|_| ArchiveError::UnsafePath)?
+            .into_owned();
+        let parts = plain_parts(&path).ok_or(ArchiveError::UnsafePath)?;
+        let kind = entry.header().entry_type();
+        if let Ok(Some(target)) = entry.link_name() {
+            let from = match kind {
+                tar::EntryType::Link => 0,
+                _ => parts.len() - 1,
+            };
+            if !inside(from, &target) {
+                return Err(ArchiveError::UnsafePath);
+            }
+        }
+        // A device, a FIFO or any other special entry is refused wherever it is: an agent's release has no use for one.
+        if matches!(
+            kind,
+            tar::EntryType::Char | tar::EntryType::Block | tar::EntryType::Fifo
+        ) {
+            return Err(ArchiveError::NotAFile);
+        }
+        let under =
+            parts.len() > root.len() && parts.iter().zip(root).all(|(a, b)| *a == b.as_str());
+        if !under {
+            continue;
+        }
+        let rel = &parts[root.len()..];
+        let Some(i) = wanted
+            .iter()
+            .position(|(w, _)| w.iter().map(String::as_str).eq(rel.iter().copied()))
+        else {
+            if kind == tar::EntryType::Directory {
+                continue;
+            }
+            return Err(ArchiveError::Unlisted);
+        };
+        if done[i] {
+            return Err(ArchiveError::Duplicate);
+        }
+        if kind != tar::EntryType::Regular && kind != tar::EntryType::Continuous {
+            return Err(ArchiveError::NotAFile);
+        }
+        if entry
+            .header()
+            .mode()
+            .map_err(|_| ArchiveError::Unreadable)?
+            & 0o6000
+            != 0
+        {
+            return Err(ArchiveError::UnsafeMode);
+        }
+        let size = entry
+            .header()
+            .size()
+            .map_err(|_| ArchiveError::Unreadable)?;
+        if size > max_file {
+            return Err(ArchiveError::TooLarge);
+        }
+        let mut out = sink
+            .create(rel, wanted[i].1)
+            .map_err(|e| ArchiveError::Write(e.kind()))?;
+        let mut limited = (&mut entry).take(max_file.saturating_add(1));
+        let n = copy(&mut limited, &mut out)?;
+        out.flush().map_err(|e| ArchiveError::Write(e.kind()))?;
+        if n > max_file {
+            return Err(ArchiveError::TooLarge);
+        }
+        done[i] = true;
+        total += n;
+    }
+    match done.iter().position(|d| !d) {
+        Some(i) => Err(ArchiveError::FileMissing(i)),
+        None => Ok(total),
     }
 }
 
@@ -408,6 +569,327 @@ mod tests {
             take(&a, "agent", 10),
             Err(ArchiveError::Unreadable | ArchiveError::Missing)
         ));
+    }
+
+    /// One file's bytes, shared between the sink and its writer.
+    type Bytes = std::rc::Rc<std::cell::RefCell<Vec<u8>>>;
+
+    /// A tree written in memory: each file's parts, exec flag and bytes, in the order written.
+    #[derive(Default)]
+    struct Mem(Vec<(String, bool, Bytes)>);
+
+    struct Into(Bytes);
+
+    impl Write for Into {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl TreeSink for Mem {
+        fn create(&mut self, parts: &[&str], exec: bool) -> io::Result<Box<dyn Write + '_>> {
+            let data = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            self.0
+                .push((parts.join("/"), exec, std::rc::Rc::clone(&data)));
+            Ok(Box::new(Into(data)))
+        }
+    }
+
+    fn tree(
+        archive: &[u8],
+        files: &[(&str, bool)],
+        max: u64,
+    ) -> Result<Vec<(String, bool, Vec<u8>)>, ArchiveError> {
+        let mut sink = Mem::default();
+        extract_tree(archive, "pkg/vendor", files, &mut sink, max)?;
+        Ok(sink
+            .0
+            .into_iter()
+            .map(|(p, x, d)| (p, x, d.borrow().clone()))
+            .collect())
+    }
+
+    fn dir(name: &str) -> E<'_> {
+        E {
+            name,
+            kind: tar::EntryType::Directory,
+            link: "",
+            data: b"",
+        }
+    }
+
+    const LISTED: &[(&str, bool)] = &[
+        ("bin/codex", true),
+        ("rg", true),
+        ("codex-package.json", false),
+    ];
+
+    fn codex_like<'a>(extra: Vec<E<'a>>) -> Vec<u8> {
+        let mut entries = vec![
+            file("pkg/README.md", b"outside the root: never written"),
+            dir("pkg/vendor/"),
+            dir("pkg/vendor/bin/"),
+            file("pkg/vendor/bin/codex", b"codex"),
+            file("pkg/vendor/rg", b"rg"),
+            file("pkg/vendor/codex-package.json", b"{}"),
+        ];
+        entries.extend(extra);
+        tar_gz(&entries)
+    }
+
+    /// ADR-0142 Amendment C: every listed file under the root is written, with its exec flag, and nothing outside the root.
+    #[test]
+    fn a_tree_writes_its_listed_files_and_nothing_else() {
+        let got = tree(&codex_like(vec![]), LISTED, 1024).unwrap();
+        assert_eq!(
+            got,
+            [
+                ("bin/codex".to_string(), true, b"codex".to_vec()),
+                ("rg".to_string(), true, b"rg".to_vec()),
+                ("codex-package.json".to_string(), false, b"{}".to_vec()),
+            ]
+        );
+        // `./` in front of every name is the same tree.
+        let dotted = tar_gz(&[
+            file("./pkg/vendor/bin/codex", b"codex"),
+            file("./pkg/vendor/rg", b"rg"),
+            file("./pkg/vendor/codex-package.json", b"{}"),
+        ]);
+        assert_eq!(tree(&dotted, LISTED, 1024).unwrap().len(), 3);
+    }
+
+    /// A file under the root the list does not name refuses the tree (what a vendor added after the review), as does a link or any
+    /// other entry there; a folder there is fine.
+    #[test]
+    fn an_unlisted_entry_under_the_root_refuses_the_tree() {
+        assert_eq!(
+            tree(
+                &codex_like(vec![file("pkg/vendor/extra.so", b"x")]),
+                LISTED,
+                1024
+            ),
+            Err(ArchiveError::Unlisted)
+        );
+        for kind in [tar::EntryType::Symlink, tar::EntryType::Link] {
+            let link = E {
+                name: "pkg/vendor/bin/alias",
+                kind,
+                link: "pkg/vendor/rg",
+                data: b"",
+            };
+            assert_eq!(
+                tree(&codex_like(vec![link]), LISTED, 1024),
+                Err(ArchiveError::Unlisted),
+                "{kind:?}"
+            );
+        }
+        assert!(tree(&codex_like(vec![dir("pkg/vendor/empty/")]), LISTED, 1024).is_ok());
+    }
+
+    #[test]
+    fn a_listed_file_missing_twice_or_not_a_file_refuses_the_tree() {
+        let mut more = LISTED.to_vec();
+        more.push(("lib/libvoice.so", false));
+        assert_eq!(
+            tree(&codex_like(vec![]), &more, 1024),
+            Err(ArchiveError::FileMissing(3))
+        );
+        assert_eq!(
+            ArchiveError::FileMissing(3).word(),
+            "archive_program_missing"
+        );
+        assert_eq!(ArchiveError::FileMissing(3).file_index(), Some(3));
+        assert_eq!(
+            tree(
+                &codex_like(vec![file("pkg/vendor/rg", b"evil")]),
+                LISTED,
+                1024
+            ),
+            Err(ArchiveError::Duplicate)
+        );
+        for kind in [
+            tar::EntryType::Symlink,
+            tar::EntryType::Link,
+            tar::EntryType::Directory,
+        ] {
+            let a = tar_gz(&[
+                file("pkg/vendor/bin/codex", b"codex"),
+                E {
+                    name: "pkg/vendor/rg",
+                    kind,
+                    link: if kind == tar::EntryType::Directory {
+                        ""
+                    } else {
+                        "pkg/vendor/bin/codex"
+                    },
+                    data: b"",
+                },
+                file("pkg/vendor/codex-package.json", b"{}"),
+            ]);
+            assert_eq!(
+                tree(&a, LISTED, 1024),
+                Err(ArchiveError::NotAFile),
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// A device or a FIFO anywhere refuses the tree, in the root or not; so does any path or link out of the archive.
+    #[test]
+    fn a_special_entry_or_a_path_out_anywhere_refuses_the_tree() {
+        for kind in [
+            tar::EntryType::Char,
+            tar::EntryType::Block,
+            tar::EntryType::Fifo,
+        ] {
+            for name in ["pkg/vendor/dev", "elsewhere/dev"] {
+                let special = E {
+                    name,
+                    kind,
+                    link: "",
+                    data: b"",
+                };
+                assert_eq!(
+                    tree(&codex_like(vec![special]), LISTED, 1024),
+                    Err(ArchiveError::NotAFile),
+                    "{kind:?} {name}"
+                );
+            }
+        }
+        for bad in ["../x", "pkg/../../x", "/etc/x"] {
+            assert_eq!(
+                tree(&codex_like(vec![file(bad, b"x")]), LISTED, 1024),
+                Err(ArchiveError::UnsafePath),
+                "{bad}"
+            );
+        }
+        let out = E {
+            name: "other/l",
+            kind: tar::EntryType::Symlink,
+            link: "../../etc/passwd",
+            data: b"",
+        };
+        assert_eq!(
+            tree(&codex_like(vec![out]), LISTED, 1024),
+            Err(ArchiveError::UnsafePath)
+        );
+        // A listed path or a root with `..` is refused before anything is read.
+        let mut sink = Mem::default();
+        assert_eq!(
+            extract_tree(
+                &codex_like(vec![])[..],
+                "pkg/../vendor",
+                LISTED,
+                &mut sink,
+                1024
+            ),
+            Err(ArchiveError::UnsafePath)
+        );
+        assert_eq!(
+            extract_tree(
+                &codex_like(vec![])[..],
+                "pkg/vendor",
+                &[("../rg", true)],
+                &mut sink,
+                1024
+            ),
+            Err(ArchiveError::UnsafePath)
+        );
+        assert!(sink.0.is_empty());
+    }
+
+    /// agent-224: an entry whose name is empty or only `./` is refused as an unsafe path before anything reads its parts, in both
+    /// readers.
+    #[test]
+    fn an_entry_with_no_name_is_an_unsafe_path() {
+        for name in ["./", ".", "./."] {
+            let a = tar_gz(&[file(name, b"x"), file("pkg/vendor/rg", b"rg")]);
+            assert_eq!(
+                take(&a, "agent", 1024),
+                Err(ArchiveError::UnsafePath),
+                "{name}"
+            );
+            assert_eq!(
+                tree(&a, LISTED, 1024),
+                Err(ArchiveError::UnsafePath),
+                "{name}"
+            );
+        }
+    }
+
+    /// agent-224: a listed file whose mode asks for setuid or setgid refuses the tree; the entrypoint is a plain listed file, never a
+    /// link (even to a listed one); an entry differing from a listed one only by case is not that file but an unlisted one.
+    #[test]
+    fn setuid_a_linked_entrypoint_and_a_case_twin_refuse_the_tree() {
+        for mode in [0o4755, 0o2755, 0o6755] {
+            let mut raw = Vec::new();
+            for (name, data, m) in [
+                ("pkg/vendor/bin/codex", &b"codex"[..], mode),
+                ("pkg/vendor/rg", b"rg", 0o755),
+                ("pkg/vendor/codex-package.json", b"{}", 0o644),
+            ] {
+                let mut h = tar::Header::new_gnu();
+                h.set_path(name).unwrap();
+                h.set_entry_type(tar::EntryType::Regular);
+                h.set_mode(m);
+                h.set_size(data.len() as u64);
+                h.set_cksum();
+                raw.extend_from_slice(h.as_bytes());
+                raw.extend_from_slice(data);
+                raw.resize(raw.len().div_ceil(512) * 512, 0);
+            }
+            raw.extend_from_slice(&[0u8; 1024]);
+            let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+            gz.write_all(&raw).unwrap();
+            let a = gz.finish().unwrap();
+            assert_eq!(
+                tree(&a, LISTED, 1024),
+                Err(ArchiveError::UnsafeMode),
+                "{mode:o}"
+            );
+        }
+        assert_eq!(ArchiveError::UnsafeMode.word(), "archive_unsafe_mode");
+        let linked = tar_gz(&[
+            file("pkg/vendor/rg", b"rg"),
+            E {
+                name: "pkg/vendor/bin/codex",
+                kind: tar::EntryType::Symlink,
+                link: "../rg",
+                data: b"",
+            },
+            file("pkg/vendor/codex-package.json", b"{}"),
+        ]);
+        assert_eq!(tree(&linked, LISTED, 1024), Err(ArchiveError::NotAFile));
+        assert_eq!(
+            tree(
+                &codex_like(vec![file("pkg/vendor/RG", b"evil")]),
+                LISTED,
+                1024
+            ),
+            Err(ArchiveError::Unlisted)
+        );
+        assert_eq!(
+            tree(
+                &codex_like(vec![file("pkg/vendor/Bin/codex", b"evil")]),
+                LISTED,
+                1024
+            ),
+            Err(ArchiveError::Unlisted)
+        );
+    }
+
+    #[test]
+    fn a_trees_files_are_bounded_one_by_one() {
+        assert_eq!(
+            tree(&codex_like(vec![]), LISTED, 4),
+            Err(ArchiveError::TooLarge),
+            "codex-package.json is 2 bytes, codex 5"
+        );
+        assert!(tree(&codex_like(vec![]), LISTED, 5).is_ok());
     }
 
     #[test]

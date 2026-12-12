@@ -8,7 +8,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use agora_adapters::agent_packages::{
-    assemble_list, verify_first_party_list, verify_list, Installer, ListError, VersionPolicy,
+    assemble_list, assemble_list_2, verify_first_party_list, verify_first_party_list_2,
+    verify_list, Installer, ListError, Reason, VersionPolicy,
 };
 use agora_adapters::registry::RegistryError;
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -498,4 +499,217 @@ fn a_signed_first_party_list_with_a_bad_entry_is_refused() {
         verify_first_party_list(&payload, &sig, &release, 1_000, 0),
         Err(ListError::Entry { .. })
     ));
+}
+
+/// ADR-0142 Amendment C: a tree entry for Codex, as a reviewed entry would be written (FAKE hashes and URLs).
+fn codex_tree() -> Value {
+    json!({
+        "name": "codex", "display": "Codex",
+        "changelog": "https://example.invalid/codex/changes", "homepage": "https://example.invalid/codex",
+        "publisher": "fake-official", "version_policy": "pin", "version": "0.175.0",
+        "provides": ["codex"], "verify": {"args": ["--version"], "regex": "^codex-cli [0-9]+"},
+        "installer": {"kind": "archive-tree", "platforms": {
+            "linux-x86_64-musl": {
+                "url": "https://example.invalid/codex-0.175.0-linux-x64.tar.gz", "sha256": "b".repeat(64),
+                "root": "package/vendor/x86_64-unknown-linux-musl", "entrypoint": "bin/codex",
+                "files": [{"path": "bin/codex", "exec": true}, {"path": "codex-path/rg", "exec": true},
+                          {"path": "codex-package.json"}]},
+            "windows-x86_64": {
+                "url": "https://example.invalid/codex-0.175.0-win-x64.tar.gz", "sha256": "c".repeat(64),
+                "root": "package/vendor/x86_64-pc-windows-msvc", "entrypoint": "bin/codex.exe",
+                "files": [{"path": "bin/codex.exe", "exec": true}]}}}
+    })
+}
+
+const NS2: &str = agora_protocol::release::AGENT_LIST_2_NAMESPACE;
+
+/// ADR-0142 Amendment C: the second list is the first's entries plus the trees, `"format": 2`, under its own namespace. Neither list's
+/// signature, nor its payload, passes for the other's.
+#[test]
+fn the_second_list_holds_trees_and_never_passes_for_the_first() {
+    let mut entries = fixture_entries();
+    entries.push(codex_tree());
+    let two = assemble_list_2(7, 2_000_000_000_000, &fixture_publishers(), &entries).unwrap();
+    assert!(two.contains("\"format\": 2"));
+    let (_, release) = release_key(21);
+    let sig2 = sshsign(&key(21), NS2, two.as_bytes());
+    let list = verify_first_party_list_2(&two, &sig2, &release, 1_000, 0).unwrap();
+    let codex = &list.offer("codex").unwrap()[0];
+    let Installer::ArchiveTree { platforms } = &codex.installer else {
+        panic!("not a tree");
+    };
+    let linux = &platforms["linux-x86_64-musl"];
+    assert_eq!(
+        (
+            linux.root.as_str(),
+            linux.entrypoint.as_str(),
+            linux.files.len()
+        ),
+        ("package/vendor/x86_64-unknown-linux-musl", "bin/codex", 3)
+    );
+    assert_eq!(list.names().len(), fixture_entries().len() + 1);
+    let malformed = |r: Result<_, ListError>| {
+        matches!(
+            r,
+            Err(ListError::Signed(
+                RegistryError::Malformed | RegistryError::BadSignature
+            ))
+        )
+    };
+    // The second list's payload signed under the first's namespace, and the first's read as the second: refused.
+    let sig_as_one = sshsign(&key(21), NS, two.as_bytes());
+    assert!(malformed(verify_first_party_list(
+        &two,
+        &sig_as_one,
+        &release,
+        1_000,
+        0
+    )));
+    assert!(malformed(verify_first_party_list(
+        &two, &sig2, &release, 1_000, 0
+    )));
+    let (one, sig1) = first_party_fixture();
+    let one_as_two = sshsign(&key(21), NS2, one.as_bytes());
+    assert!(malformed(verify_first_party_list_2(
+        &one,
+        &one_as_two,
+        &release,
+        1_000,
+        0
+    )));
+    assert!(malformed(verify_first_party_list_2(
+        &one, &sig1, &release, 1_000, 0
+    )));
+    // A tree in the first format is a kind that format does not have.
+    assert!(assemble_list(7, 2_000_000_000_000, &fixture_publishers(), &[codex_tree()]).is_err());
+}
+
+/// A format-2 reader skips an entry of a kind it does not know (listed as not offered here) and still refuses a malformed entry of a
+/// kind it knows, so a later kind needs no third file.
+#[test]
+fn a_format_2_reader_skips_an_unknown_kind_and_refuses_a_bad_known_one() {
+    let mut later = codex_tree();
+    later["name"] = json!("later-agent");
+    later["installer"] = json!({"kind": "flatpak", "ref": "org.example.Later"});
+    let mut entries = fixture_entries();
+    entries.push(codex_tree());
+    let raw = |agents: Vec<Value>| {
+        let mut p: Value = serde_json::from_str(
+            &assemble_list_2(7, 2_000_000_000_000, &fixture_publishers(), &entries).unwrap(),
+        )
+        .unwrap();
+        p["agents"] = Value::Array(agents);
+        p.to_string()
+    };
+    let (_, release) = release_key(21);
+    let mut with_later = entries.clone();
+    with_later.push(later);
+    let text = raw(with_later);
+    let list = verify_first_party_list_2(
+        &text,
+        &sshsign(&key(21), NS2, text.as_bytes()),
+        &release,
+        1_000,
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        list.skipped(),
+        [("later-agent".to_string(), "flatpak".to_string())]
+    );
+    assert_eq!(
+        list.offer("later-agent"),
+        Err(ListError::NotOffered("later-agent".into()))
+    );
+    let mut bad = codex_tree();
+    bad["installer"]["platforms"]["linux-x86_64-musl"]["root"] = json!("../escape");
+    let mut with_bad = fixture_entries();
+    with_bad.push(bad);
+    let text = raw(with_bad);
+    assert!(matches!(
+        verify_first_party_list_2(
+            &text,
+            &sshsign(&key(21), NS2, text.as_bytes()),
+            &release,
+            1_000,
+            0
+        ),
+        Err(ListError::Entry {
+            reason: Reason::BadCommand,
+            ..
+        })
+    ));
+}
+
+/// ADR-0142 Amendment C decision 1: each rule of a tree, refused alone.
+#[test]
+fn a_trees_rules_each_refuse_the_entry() {
+    let refused = |f: &dyn Fn(&mut Value)| -> Option<Reason> {
+        let mut e = codex_tree();
+        f(&mut e["installer"]["platforms"]["linux-x86_64-musl"]);
+        let mut entries = fixture_entries();
+        entries.push(e);
+        match assemble_list_2(7, 2_000_000_000_000, &fixture_publishers(), &entries) {
+            Err(ListError::Entry { reason, .. }) => Some(reason),
+            Ok(_) => None,
+            Err(other) => panic!("{other:?}"),
+        }
+    };
+    let files = |v: Value| move |p: &mut Value| p["files"] = v.clone();
+    assert_eq!(refused(&|_| {}), None, "the good tree");
+    assert_eq!(
+        refused(&files(json!([]))),
+        Some(Reason::MissingField),
+        "no file"
+    );
+    let many: Vec<Value> = (0..257).map(|i| json!({"path": format!("f{i}")})).collect();
+    assert!(refused(&files(Value::Array(many))).is_some(), "257 files");
+    for bad in ["../x", "/abs/x", "c:x", "a\\b", "-x", "a b"] {
+        let f = files(json!([{"path": "bin/codex", "exec": true}, {"path": bad}]));
+        assert_eq!(refused(&f), Some(Reason::BadCommand), "{bad}");
+    }
+    let deep = format!("{}codex", "d/".repeat(17));
+    assert_eq!(
+        refused(&|p| {
+            p["files"] = json!([{"path": "bin/codex", "exec": true}, {"path": deep.clone()}]);
+        }),
+        Some(Reason::BadCommand),
+        "17 folders deep"
+    );
+    // Unique even with case folded, and never a file where another's folder is.
+    for clash in [["bin/codex", "BIN/Codex"], ["bin/codex", "bin/codex/x"]] {
+        let f = files(json!([{"path": clash[0], "exec": true}, {"path": clash[1]}]));
+        assert_eq!(refused(&f), Some(Reason::BadCommand), "{clash:?}");
+    }
+    // The entrypoint: listed, exec, and named as the entry's one `provides`.
+    assert_eq!(
+        refused(&|p| p["entrypoint"] = json!("bin/other")),
+        Some(Reason::BadCommand)
+    );
+    assert_eq!(
+        refused(&files(json!([{"path": "bin/codex"}]))),
+        Some(Reason::BadCommand),
+        "not exec"
+    );
+    assert_eq!(
+        refused(&|p| {
+            p["files"] = json!([{"path": "bin/rg", "exec": true}]);
+            p["entrypoint"] = json!("bin/rg");
+        }),
+        Some(Reason::BadCommand),
+        "not the provides name"
+    );
+    assert_eq!(
+        refused(&|p| p["url"] = json!("https://example.invalid/codex.zip")),
+        Some(Reason::BadUrl),
+        ".tar.gz only"
+    );
+    assert_eq!(
+        refused(&|p| p["sha256"] = json!("nope")),
+        Some(Reason::BadHash)
+    );
+    assert_eq!(
+        refused(&|p| p["extra"] = json!(1)),
+        Some(Reason::UnknownField)
+    );
 }

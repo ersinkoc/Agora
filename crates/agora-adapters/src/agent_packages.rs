@@ -154,7 +154,47 @@ pub enum Installer {
         sha256: String,
         interpreter: String,
     },
+    /// ADR-0142 Amendment C: a folder of named files from one `.tar.gz` per platform (a format-2 list only).
+    ArchiveTree { platforms: BTreeMap<String, Tree> },
 }
+
+/// ADR-0142 Amendment C: one platform's tree. The download's hash (and its signature when there is one) covers every byte of every
+/// file, so a file carries no hash of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tree {
+    pub url: String,
+    /// Lower-case hex SHA-256 of the downloaded file.
+    pub sha256: String,
+    /// The folder in the archive the files are under (`/`-separated, relative).
+    pub root: String,
+    /// The listed file, marked `exec`, whose name is the entry's single `provides` name (`.exe` added on Windows): what is run.
+    pub entrypoint: String,
+    /// Every regular file under `root`, in the list's order: 1 to [`MAX_TREE_FILES`], unique even with case folded, at most
+    /// [`MAX_TREE_DEPTH`] folders deep.
+    pub files: Vec<TreeFile>,
+    /// A detached signature, as for a binary download.
+    pub signature: Option<(String, String)>,
+}
+
+/// One file of a [`Tree`]: its path relative to the tree's root, and whether it is written as a program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeFile {
+    pub path: String,
+    pub exec: bool,
+}
+
+/// ADR-0142 Amendment C: the most files a tree names, and the deepest folder one sits in (below the root).
+pub const MAX_TREE_FILES: usize = 256;
+pub const MAX_TREE_DEPTH: usize = 16;
+
+/// The installer kinds this reader knows. A format-2 list skips an entry of any other kind (listed as not offered here, `format`).
+pub const KNOWN_INSTALLERS: [&str; 5] = [
+    "npm-global",
+    "binary-download",
+    "package-manager",
+    "vendor-script",
+    "archive-tree",
+];
 
 impl Installer {
     /// The kind's name in the format.
@@ -164,6 +204,7 @@ impl Installer {
             Installer::BinaryDownload { .. } => "binary-download",
             Installer::PackageManager { .. } => "package-manager",
             Installer::VendorScript { .. } => "vendor-script",
+            Installer::ArchiveTree { .. } => "archive-tree",
         }
     }
 }
@@ -221,11 +262,16 @@ pub struct AgentList {
     /// Private on purpose: everything that acts goes through `offer`, which is the revoked-publisher gate; `names` and `entries` only
     /// show what the list holds.
     agents: Vec<AgentPackage>,
+    /// ADR-0142 Amendment C: a format-2 list's entries of an installer kind this reader does not know, skipped (name, kind).
+    skipped: Vec<(String, String)>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Raw {
+    /// ADR-0142 Amendment C: absent for the first format; 2 for the second list's.
+    #[serde(default)]
+    format: Option<u64>,
     version: u64,
     expires_ms: u64,
     publishers: Vec<Publisher>,
@@ -315,18 +361,56 @@ pub fn verify_first_party_list(
     now_ms: u64,
     last_seen_version: u64,
 ) -> Result<AgentList, ListError> {
+    verify_release_list(
+        payload,
+        sig,
+        key,
+        (now_ms, last_seen_version),
+        agora_protocol::release::AGENT_LIST_NAMESPACE,
+        None,
+    )
+}
+
+/// ADR-0142 Amendment C: opens the second first-party list (`agora-agent-list-2.json`) as [`verify_first_party_list`] opens the first,
+/// under its own namespace [`agora_protocol::release::AGENT_LIST_2_NAMESPACE`] and only with `"format": 2`. Its record of versions is
+/// its own (`first-party-list-2-state.json`).
+pub fn verify_first_party_list_2(
+    payload: &str,
+    sig: &str,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+    last_seen_version: u64,
+) -> Result<AgentList, ListError> {
+    verify_release_list(
+        payload,
+        sig,
+        key,
+        (now_ms, last_seen_version),
+        agora_protocol::release::AGENT_LIST_2_NAMESPACE,
+        Some(2),
+    )
+}
+
+/// A release's list under `namespace`, whose payload's `format` must be exactly `format` (the first list has none, so its signed bytes
+/// can never be read as the second's, and the other way round).
+fn verify_release_list(
+    payload: &str,
+    sig: &str,
+    key: &agora_protocol::sshsig::PublicKey,
+    (now_ms, last_seen_version): (u64, u64),
+    namespace: &str,
+    format: Option<u64>,
+) -> Result<AgentList, ListError> {
     if payload.len() > MAX_LIST_BYTES {
         return Err(ListError::TooLarge);
     }
-    agora_protocol::sshsig::verify(
-        key,
-        agora_protocol::release::AGENT_LIST_NAMESPACE,
-        payload.as_bytes(),
-        sig,
-    )
-    .map_err(|_| ListError::Signed(RegistryError::BadSignature))?;
+    agora_protocol::sshsig::verify(key, namespace, payload.as_bytes(), sig)
+        .map_err(|_| ListError::Signed(RegistryError::BadSignature))?;
     let raw: Raw =
         serde_json::from_str(payload).map_err(|_| ListError::Signed(RegistryError::Malformed))?;
+    if raw.format != format {
+        return Err(ListError::Signed(RegistryError::Malformed));
+    }
     if now_ms >= raw.expires_ms {
         return Err(ListError::Signed(RegistryError::Expired));
     }
@@ -350,6 +434,13 @@ fn checked(raw: Raw) -> Result<AgentList, ListError> {
     if raw.agents.len() > MAX_ENTRIES || raw.publishers.len() > MAX_ENTRIES {
         return Err(ListError::TooLarge);
     }
+    // ADR-0142 Amendment C: the second format only skips an entry of a kind it does not know; any other value is no format.
+    let format_2 = match raw.format {
+        None => false,
+        Some(2) => true,
+        Some(_) => return Err(ListError::Signed(RegistryError::Malformed)),
+    };
+    let mut skipped = Vec::new();
     for (i, p) in raw.publishers.iter().enumerate() {
         if raw.publishers[..i].iter().any(|q| q.id == p.id) {
             return Err(ListError::Signed(RegistryError::Malformed));
@@ -368,7 +459,16 @@ fn checked(raw: Raw) -> Result<AgentList, ListError> {
             .chars()
             .take(64)
             .collect::<String>();
-        let entry = parse_entry(v).map_err(|reason| ListError::Entry {
+        let kind = v
+            .get("installer")
+            .and_then(|i| i.get("kind"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if format_2 && !kind.is_empty() && !KNOWN_INSTALLERS.contains(&kind) {
+            skipped.push((name, kind.chars().take(64).collect()));
+            continue;
+        }
+        let entry = parse_entry(v, format_2).map_err(|reason| ListError::Entry {
             index,
             name: name.clone(),
             reason,
@@ -392,6 +492,7 @@ fn checked(raw: Raw) -> Result<AgentList, ListError> {
         expires_ms: raw.expires_ms,
         publishers: raw.publishers,
         agents,
+        skipped,
     })
 }
 
@@ -406,6 +507,27 @@ pub fn assemble_list(
     expires_ms: u64,
     publishers: &[Value],
     entries: &[Value],
+) -> Result<String, ListError> {
+    assemble(version, expires_ms, publishers, entries, None)
+}
+
+/// ADR-0142 Amendment C: the second list's payload (`"format": 2`) from the same reviewed entries as [`assemble_list`]'s plus the
+/// `archive-tree` ones, in the same canonical form; every entry passes a format-2 reader's checks or the list is refused.
+pub fn assemble_list_2(
+    version: u64,
+    expires_ms: u64,
+    publishers: &[Value],
+    entries: &[Value],
+) -> Result<String, ListError> {
+    assemble(version, expires_ms, publishers, entries, Some(2))
+}
+
+fn assemble(
+    version: u64,
+    expires_ms: u64,
+    publishers: &[Value],
+    entries: &[Value],
+    format: Option<u64>,
 ) -> Result<String, ListError> {
     let text = |v: &Value, k: &str| {
         v.get(k)
@@ -424,12 +546,15 @@ pub fn assemble_list(
         (text(e, "name"), kind)
     });
     // serde_json's maps keep their keys sorted (no `preserve_order`), so every object prints in one order.
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "version": version,
         "expires_ms": expires_ms,
         "publishers": publishers,
         "agents": agents,
     });
+    if let (Some(format), Some(o)) = (format, payload.as_object_mut()) {
+        o.insert("format".into(), format.into());
+    }
     let mut out = serde_json::to_string_pretty(&payload)
         .map_err(|_| ListError::Signed(RegistryError::Malformed))?;
     out.push('\n');
@@ -461,6 +586,12 @@ impl AgentList {
             }
         }
         Ok(all)
+    }
+
+    /// ADR-0142 Amendment C: a format-2 list's entries of a kind this reader does not know (name, kind), skipped: listed as not
+    /// offered here, detail `format`.
+    pub fn skipped(&self) -> &[(String, String)] {
+        &self.skipped
     }
 
     /// Every entry, in list order (ADR-0142: what the window's list shows; acting on one still goes through [`Self::offer`]).
@@ -680,7 +811,7 @@ fn compile(pattern: &str) -> R<Regex> {
     Ok(re)
 }
 
-fn parse_entry(v: &Value) -> R<AgentPackage> {
+fn parse_entry(v: &Value, format_2: bool) -> R<AgentPackage> {
     let m = object(
         v,
         &[
@@ -749,7 +880,23 @@ fn parse_entry(v: &Value) -> R<AgentPackage> {
         args,
         regex: compile(string(vm, "regex")?)?,
     };
-    let installer = parse_installer(m.get("installer").ok_or(Reason::MissingField)?)?;
+    let installer = parse_installer(m.get("installer").ok_or(Reason::MissingField)?, format_2)?;
+    // ADR-0142 Amendment C: a tree is run by its entrypoint, whose file name is the entry's one `provides` name (`.exe` on Windows).
+    if let Installer::ArchiveTree { platforms } = &installer {
+        let [program] = provides.as_slice() else {
+            return Err(Reason::BadCommand);
+        };
+        for (key, tree) in platforms {
+            let want = if key.starts_with("windows-") {
+                format!("{program}.exe")
+            } else {
+                program.clone()
+            };
+            if tree.entrypoint.rsplit('/').next() != Some(want.as_str()) {
+                return Err(Reason::BadCommand);
+            }
+        }
+    }
     Ok(AgentPackage {
         name: name.to_string(),
         display,
@@ -764,7 +911,7 @@ fn parse_entry(v: &Value) -> R<AgentPackage> {
     })
 }
 
-fn parse_installer(v: &Value) -> R<Installer> {
+fn parse_installer(v: &Value, format_2: bool) -> R<Installer> {
     let kind = v
         .get("kind")
         .and_then(Value::as_str)
@@ -820,8 +967,126 @@ fn parse_installer(v: &Value) -> R<Installer> {
                 interpreter: interpreter.to_string(),
             })
         }
+        "archive-tree" if format_2 => {
+            let m = object(v, &["kind", "platforms"])?;
+            let ps = m
+                .get("platforms")
+                .and_then(Value::as_object)
+                .ok_or(Reason::MissingField)?;
+            if ps.is_empty() || ps.len() > 16 {
+                return Err(Reason::BadPlatform);
+            }
+            let mut platforms = BTreeMap::new();
+            for (key, p) in ps {
+                platform_key(key)?;
+                platforms.insert(key.clone(), tree(p)?);
+            }
+            Ok(Installer::ArchiveTree { platforms })
+        }
         _ => Err(Reason::BadInstaller),
     }
+}
+
+/// ADR-0142 Amendment C: one platform's tree: a `.tar.gz`, its root folder and every file under it.
+fn tree(v: &Value) -> R<Tree> {
+    let m = object(
+        v,
+        &[
+            "url",
+            "sha256",
+            "root",
+            "entrypoint",
+            "files",
+            "signature_url",
+            "signature_key",
+        ],
+    )?;
+    let url = https_url(string(m, "url")?)?;
+    if !crate::archive::is_tar_gz(&url) {
+        return Err(Reason::BadUrl);
+    }
+    let root = relative_path(string(m, "root")?).ok_or(Reason::BadCommand)?;
+    let listed = list(m, "files", MAX_TREE_FILES)?;
+    if listed.is_empty() {
+        return Err(Reason::MissingField);
+    }
+    let mut files: Vec<TreeFile> = Vec::with_capacity(listed.len());
+    let mut folded: Vec<String> = Vec::with_capacity(listed.len());
+    for f in listed {
+        let fm = object(f, &["path", "exec"])?;
+        let path = relative_path(string(fm, "path")?).ok_or(Reason::BadCommand)?;
+        if path.split('/').count() > MAX_TREE_DEPTH + 1 {
+            return Err(Reason::BadCommand);
+        }
+        let exec = match fm.get("exec") {
+            None => false,
+            Some(e) => e.as_bool().ok_or(Reason::BadToken)?,
+        };
+        // Unique even where a file system folds case (macOS, Windows), and never a file where another's folder is.
+        let low = path.to_lowercase();
+        if folded.iter().any(|o| {
+            *o == low || o.starts_with(&format!("{low}/")) || low.starts_with(&format!("{o}/"))
+        }) {
+            return Err(Reason::BadCommand);
+        }
+        folded.push(low);
+        files.push(TreeFile { path, exec });
+    }
+    let entrypoint = relative_path(string(m, "entrypoint")?).ok_or(Reason::BadCommand)?;
+    match files.iter().find(|f| f.path == entrypoint) {
+        Some(f) if f.exec => {}
+        _ => return Err(Reason::BadCommand),
+    }
+    let program = entrypoint.rsplit('/').next().unwrap_or_default();
+    if forbidden_executable(program) {
+        return Err(Reason::ForbiddenExecutable);
+    }
+    let signature = match (m.get("signature_url"), m.get("signature_key")) {
+        (None, None) => None,
+        (Some(u), Some(k)) => {
+            let key = k.as_str().ok_or(Reason::BadToken)?;
+            if !valid_name(key) {
+                return Err(Reason::BadToken);
+            }
+            Some((
+                https_url(u.as_str().ok_or(Reason::BadUrl)?)?,
+                key.to_string(),
+            ))
+        }
+        _ => return Err(Reason::MissingField),
+    };
+    Ok(Tree {
+        url,
+        sha256: sha256(string(m, "sha256")?)?,
+        root,
+        entrypoint,
+        files,
+        signature,
+    })
+}
+
+/// ADR-0142 Amendment C: a tree's relative path as the rules of `cmd` read one (no `..`, no drive, no absolute path; plain names of
+/// letters, digits and `._-`), `/`-separated with empty and `.` parts dropped. `None` when it breaks a rule or names nothing.
+pub fn relative_path(p: &str) -> Option<String> {
+    if p.is_empty() || p.len() > 400 || p.starts_with('/') || p.contains(['\\', ':']) {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for part in p.split('/') {
+        match part {
+            "" | "." => continue,
+            ".." => return None,
+            _ if part.starts_with('-')
+                || !part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-+".contains(c)) =>
+            {
+                return None
+            }
+            _ => parts.push(part),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// `<os>-<arch>` with an optional `-musl`, the converter's names (`darwin-aarch64`, `linux-x86_64-musl`, `windows-x86_64`).

@@ -171,3 +171,42 @@ fn moving_text_between_fields_changes_the_bytes() {
         action_bytes(&args(&["a", "b"]))
     );
 }
+
+/// agent-224: tree fields only on a tree, and a tree only with files.
+#[test]
+fn an_actions_tree_fields_must_agree_with_its_installer() {
+    use agora_protocol::agent_install::{tree_fields_agree, ARCHIVE_TREE};
+    let file = || AgentInstallFile {
+        path: "bin/codex".into(),
+        exec: true,
+    };
+    let plain = |root: &str, files: Vec<AgentInstallFile>| AgentInstallAction {
+        installer: "binary-download".into(),
+        archive_root: root.into(),
+        files,
+        ..Default::default()
+    };
+    assert!(tree_fields_agree(&plain("", vec![])));
+    assert!(
+        !tree_fields_agree(&plain("r", vec![])),
+        "a root on a binary plan"
+    );
+    assert!(
+        !tree_fields_agree(&plain("", vec![file()])),
+        "files on a binary plan"
+    );
+    let tree = |files: Vec<AgentInstallFile>| AgentInstallAction {
+        installer: ARCHIVE_TREE.into(),
+        archive_root: "r".into(),
+        files,
+        ..Default::default()
+    };
+    assert!(tree_fields_agree(&tree(vec![file()])));
+    assert!(!tree_fields_agree(&tree(vec![])), "a tree with no files");
+    let kept = AgentInstallAction {
+        installer: "kept".into(),
+        files: vec![file()],
+        ..Default::default()
+    };
+    assert!(!tree_fields_agree(&kept), "files on a kept plan");
+}
