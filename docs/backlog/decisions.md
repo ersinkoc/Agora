@@ -19,7 +19,14 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-_Nothing waits: the eleven items listed here and in the agents' notes on 2026-12-12 were accepted the same day (below)._
+- **ADR-0160 Amendment A: a confined agent survives its node's restart or update** (t-6584, gmktec-ubuntu/agent-41, 2026-12-12; the
+  plan is `docs/reviews/2026-12-12-confined-agents-survive-a-node-restart-plan.md`). Today the holder keeps only unconfined agents, so
+  a confined one ends at every node restart or update. Linux: the holder becomes the agent's parent by starting the node's own step
+  (`StartStep`) and never reads or applies a confinement; the node checks the process (`NoNewPrivs`, namespace ids) before calling it
+  confined, failing closed. macOS: `StartConfined`. Windows is left for its own card. A kept agent runs under the confinement it started
+  with (a restart is not a policy event). No schema change; capability `node.holder.confined.v1` so the restart dialog stops listing
+  kept agents as stopping. Unproved risk: AppArmor attaching through `execveat`; if it fails, the node starts those agents itself, never
+  weaker. Recommendation: accept (agent-224).
 
 ## Decided, waiting on the build
 
