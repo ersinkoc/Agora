@@ -722,6 +722,16 @@ pub struct HookMailFacts {
     pub last_input: Option<Instant>,
 }
 
+/// t-6331: what [`Supervisor::stand_facts`] gives of an agent standing by in its `Stop` hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StandFacts {
+    pub mail: HookMailFacts,
+    /// The `seq` of the last hook report the run's process sent (0 before any).
+    pub seq: u64,
+    /// That report, or a later stand's block, said the agent works.
+    pub hook_working: bool,
+}
+
 /// ADR-0118: the order and rate of one process's reports (`launch` is the process's; another one starts afresh).
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct ReportRun {

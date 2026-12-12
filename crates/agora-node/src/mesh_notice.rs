@@ -152,6 +152,9 @@ pub enum Outcome {
     /// ADR-0175 decision 1 (t-6330): said by the agent's own hook: its fixed line added to the model's context, or a stop blocked with
     /// it.
     Hook(crate::hook_mail::Say),
+    /// t-6331: the run stood by in its `Stop` hook: parked, or how it ended and after how many seconds (a stand that ended with an
+    /// item logs its block as [`Self::Hook`] too).
+    Stand(Option<(crate::hook_mail::StandEnd, u64)>),
 }
 
 /// Why a notice was not delivered, as the audit records it (`skipped reason=<word>`, t-2311). The screen's part is the rule's last look
@@ -256,6 +259,10 @@ impl Outcome {
             Self::Confirmed => return "confirmed".into(),
             Self::Sent => return "sent".into(),
             Self::Hook(say) => return format!("hook_{}", say.word()),
+            Self::Stand(None) => return "stand parked".into(),
+            Self::Stand(Some((end, secs))) => {
+                return format!("stand ended={} secs={secs}", end.word())
+            }
             Self::Skipped(Skip::Busy) => ("busy", None),
             Self::Skipped(Skip::NotReady(c)) => (
                 "not_ready",
@@ -768,6 +775,78 @@ impl Notices {
         verdict
     }
 
+    /// t-6331: whether `agent`'s run may stand by in its `Stop` hook now ([`crate::hook_mail::stand_refusal`]'s word when not). A look:
+    /// nothing is kept.
+    pub fn stand_refusal(
+        &self,
+        agent: &AgentId,
+        run: Option<[u8; 16]>,
+        seen: &crate::hook_mail::Seen,
+    ) -> Option<&'static str> {
+        let s = self.s();
+        let hook = s
+            .runs
+            .get(agent)
+            .filter(|r| r.run == run)
+            .map(|r| r.hook)
+            .unwrap_or_default();
+        crate::hook_mail::stand_refusal(&hook, seen)
+    }
+
+    /// t-6331: the rule for `agent`'s run standing by ([`crate::hook_mail::judge_stand`]), kept with the run's hook state and its wake
+    /// budget as [`Self::hook_mail`] keeps them. Without `commit` a look only; a committed block is audited as a hook block.
+    pub fn hook_stand(
+        &self,
+        agent: &AgentId,
+        run: Option<[u8; 16]>,
+        seen: &crate::hook_mail::Seen,
+        now: Instant,
+        now_ms: u64,
+        commit: bool,
+    ) -> Option<crate::hook_mail::Verdict> {
+        let mut s = self.s();
+        let State { runs, budget, .. } = &mut *s;
+        let budget = budget.unwrap_or((STANDBY_BUDGET, STANDBY_WINDOW));
+        let r = runs.entry(agent.clone()).or_default();
+        if r.run != run {
+            *r = PerRun {
+                run,
+                ..PerRun::default()
+            };
+        }
+        if !commit {
+            let (mut hook, mut wakes) = (r.hook, r.wakes.clone());
+            return crate::hook_mail::judge_stand(&mut hook, &mut wakes, budget, seen, now);
+        }
+        let verdict = crate::hook_mail::judge_stand(&mut r.hook, &mut r.wakes, budget, seen, now);
+        if let Some(v) = verdict {
+            r.told = Some((now, v.newest));
+        }
+        drop(s);
+        if let Some(v) = verdict {
+            self.audit_line(now_ms, agent, v.count, Outcome::Hook(v.say));
+        }
+        verdict
+    }
+
+    /// t-6331: a stand's audit line (parked, or how it ended).
+    pub fn stand_audit(
+        &self,
+        now_ms: u64,
+        agent: &AgentId,
+        count: usize,
+        end: Option<(crate::hook_mail::StandEnd, u64)>,
+    ) {
+        self.audit_line(now_ms, agent, count, Outcome::Stand(end));
+    }
+
+    fn audit_line(&self, now_ms: u64, agent: &AgentId, count: usize, outcome: Outcome) {
+        let path = self.audit.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(path) = path {
+            audit(&path, now_ms, agent, count, outcome);
+        }
+    }
+
     /// One look at the running agents: who gets a notice now. Each [`Attempt`] returned is in flight until [`Self::finished`]; runs
     /// not seen are forgotten.
     pub fn tick(&self, seen: &[Seen], now: Instant, now_ms: u64) -> Vec<Attempt> {
@@ -962,10 +1041,13 @@ impl Notices {
                     route_word(Some(attempt.route)),
                     match outcome {
                         Outcome::Skipped(skip) => skip.word(),
-                        // Reached it: what still waits was not read. (`Hook` is only audited, never a finished try.)
-                        Outcome::Typed | Outcome::Confirmed | Outcome::Sent | Outcome::Hook(_) => {
-                            "not_read"
-                        }
+                        // Reached it: what still waits was not read. (`Hook` and a stand's lines are only audited, never a
+                        // finished try.)
+                        Outcome::Typed
+                        | Outcome::Confirmed
+                        | Outcome::Sent
+                        | Outcome::Hook(_)
+                        | Outcome::Stand(_) => "not_read",
                     },
                 ));
                 if matches!(outcome, Outcome::Typed | Outcome::Confirmed | Outcome::Sent) {
@@ -2275,6 +2357,15 @@ mod tests {
             (Outcome::Skipped(Skip::Fault), "skipped reason=fault"),
             (Outcome::Typed, "typed"),
             (Outcome::Sent, "sent"),
+            (Outcome::Stand(None), "stand parked"),
+            (
+                Outcome::Stand(Some((crate::hook_mail::StandEnd::Deadline, 1790))),
+                "stand ended=deadline secs=1790",
+            ),
+            (
+                Outcome::Stand(Some((crate::hook_mail::StandEnd::Refused("row"), 3))),
+                "stand ended=row secs=3",
+            ),
         ];
         for (outcome, words) in cases {
             assert_eq!(outcome.words(), words);

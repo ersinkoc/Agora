@@ -213,3 +213,98 @@ fn a_verdict_answered_after_the_hooks_budget_is_neither_kept_nor_given() {
     );
     assert_eq!(kept, 1, "nothing counted for the late answer");
 }
+
+/// t-6331 with t-6388: a `Stop` report that stands by (`stand_s`, Codex's blocking `Stop`) is waited for by its hook for the whole
+/// stand, so a verdict the node gives after the plain report's second still reaches it: it is given and kept. The same hold as above.
+#[test]
+fn a_standing_reports_verdict_given_past_a_second_is_kept_and_given() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED
+        || !agora_platform::PTY_SUPPORTED
+        || !agora_platform::HOOK_COMMANDS_POSIX
+    {
+        eprintln!("skipped: no shell reporters on this system");
+        return;
+    }
+    let dir: PathBuf = std::env::temp_dir().join(format!("hmstand-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let repo = dir.join("proj");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(dir.join("data/policy"), "mesh.wake_terminal = any\n").unwrap();
+    let gate = dir.join("go").display().to_string();
+    let out = dir.join("answer");
+    let standing = json!({"jsonrpc": "2.0", "id": 1, "method": "agora/report_state",
+        "params": {"token": "@TOKEN@", "state": "idle", "seq": 1, "event": "Stop", "stand_s": 1800}})
+    .to_string();
+    std::fs::write(
+        dir.join("agent.sh"),
+        format!(
+            "while [ ! -e {} ]; do sleep 0.02; done\n{} --send-report {} {}\nsleep 600\n",
+            q(&gate),
+            q(&fake_agent_bin::path()),
+            q(&standing),
+            q(&out.display().to_string())
+        ),
+    )
+    .unwrap();
+    let manifests = dir.join("manifests");
+    std::fs::create_dir_all(&manifests).unwrap();
+    std::fs::write(
+        manifests.join("mailed.toml"),
+        format!(
+            "kind = \"mailed\"\ndisplay_name = \"M\"\nversion = \"1\"\nmin_engine = 33\n[process]\nlaunch = [\"sh\", {}]\n\
+             [mcp]\nmethod = \"env\"\n[mcp.env]\nAGORA_MCP_SOCKET = \"{{socket}}\"\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\n\
+             [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\nmail = \"stop\"\n",
+            serde_json::to_string(&dir.join("agent.sh").display().to_string()).unwrap()
+        ),
+    )
+    .unwrap();
+    let n = Node::start(&NodeConfig {
+        resume_all: false,
+        node_id: "node-t6388".into(),
+        socket: dir.join("c.sock"),
+        data_dir: dir.join("data"),
+        worktree_root: dir.join("worktrees"),
+        manifests_dir: manifests,
+        projects: vec![repo],
+        limits: NodeLimits::default(),
+    })
+    .unwrap();
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let r = c
+        .call(Cmd::AgentStart(v1::AgentStart {
+            kind: "mailed".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let Some(Ok_::AgentStart(s)) = r.result else {
+        panic!("not started");
+    };
+    let agent = AgentId::new(&s.agent_id);
+    n.supervisor
+        .lock()
+        .unwrap()
+        .set_parent(&agent, &AgentId::new("parent-1"));
+
+    send(&n, "sender-1", agent.as_str(), "one");
+    let held = n.supervisor.lock().unwrap();
+    let sent = Instant::now();
+    std::fs::write(&gate, "").unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    drop(held);
+    let (a, at) = answer(&out);
+    let late = at.duration_since(sent);
+    let kept = blocks_in_audit(&dir);
+    drop(n);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        late > HOOK_BUDGET,
+        "the hold did not outlast a plain report's budget: {late:?}"
+    );
+    assert_eq!(a["result"]["mail"]["say"], "block", "{a}");
+    assert_eq!(kept, 1, "the block is counted");
+}

@@ -896,7 +896,8 @@ its own to that socket, and the node answers it and closes the connection:
   word of `A-Za-z0-9_`, from `--event`) and `"stop_hook_active": true` when the hook's input says so, or when it cannot be read whole
   (cut at 64 KiB, or not JSON), which is the safe side (t-6382). When the kind's manifest gives that event a `mail` part
   (`docs/specs/agent-manifest.md`), the report is accepted and the node answers within 1 s of its arrival (later, the hook may have given
-  up: the answer then carries no mail and the node keeps nothing of it, t-6388), the answer may carry
+  up: the answer then carries no mail and the node keeps nothing of it, t-6388; a line that stands by, below, is waited for its
+  stand's whole limit, so its time is that), the answer may carry
   `"mail": {"say": "context" | "block", "count": N}`: N direct items wait for the run (never a channel post, nor the hub's copy of
   one, which carries its post id; nor a presence notice), and
   the node's rule says what to do. Never a body, a sender, a subject or an item's number. The command then prints the tool's hook
@@ -915,6 +916,25 @@ its own to that socket, and the node answers it and closes the connection:
   blocked only after a turn of it ended and while its terminal had no input for 120 s; the line during a turn is not held. Only a kind
   given the mesh tools (`[mcp]`) is told. The node writes each line it gave to `<data>/mesh-notices.log` (`hook_context`,
   `hook_block`). A report without `event` (an older command) is answered as before.
+- t-6331, standing by in the `Stop` hook (ADR-0175 decision 1, third bullet; node side only so far, no command or manifest sends it
+  yet): a `Stop` line may also carry `"stand_s": N`. The node then holds the connection, on its own thread, for at most
+  min(N, 1800) − 10 seconds, counted from the connection's start (less than 20 s: answered at once, `stood` `short`). A line with
+  `state` is reported first, and its verdict counts for that whole time, not 1 s; a refusal or a `mail` answer ends it there,
+  otherwise it stands. A line without `state` only stands: it is checked as a report is (the process,
+  the run's token and session) and judges nothing for its first 2 s, so the turn's own `Stop` report is taken first. It ends:
+  - with `"mail": {"say": "block", "count": N}` once a direct item comes that is newer than every line the run was given (so a stop
+    the turn's own hook blocked is never blocked again for the same items), under the same consent, row of 3, 20-an-hour budget and
+    a person's quiet time as the turn's stop; the run is reported `working`;
+  - otherwise with `{"accepted": true, "stood": "<word>"}`: `deadline`, `person` (a person sent the agent a line, Enter included,
+    or prompted it),
+    `resumed` (a hook of the run reported it working), `gone` (the run ended or another took its place), `replaced` (a newer stand of
+    the agent), `closed` (the hook went away or the endpoint closed), or a refusal before it parked: `consent`, `first_turn` (a run a
+    person started, before a turn of it ended), `row` (its stops were blocked 3 times in a row), `person` (a person sent the agent a
+    line or prompted it within the last 120 s; the node's own typing and another agent's prompt do not count), `busy` (the node
+    holds 32 stands already, of all its agents: the stop happens).
+
+  The node writes `stand parked` and `stand ended=<word> secs=N` lines to `<data>/mesh-notices.log` (a stand's block also writes
+  `hook_block`).
 - A kind whose node chose the session id (`[session] id_args`) takes reports naming only that id; a kind that learns it from a file
   takes the first id no other agent holds and never another. A report naming another conversation is dropped whole (`session`).
 - Only a kind with `[hooks]` reports its state; the token a `[status_line]` kind is given (below) says no state.

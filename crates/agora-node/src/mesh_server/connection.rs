@@ -159,6 +159,11 @@ pub(super) struct Links<'a> {
     pub(super) preview: Option<Arc<dyn PreviewSuggest>>,
     /// [`AgentServer::typed`].
     pub(super) typed: &'a AtomicU64,
+    /// t-6331: the agent's stands so far ([`StandSignals::stands`]), and when a person last typed ([`StandSignals::typed_at`]).
+    pub(super) stands: &'a AtomicU64,
+    pub(super) typed_at: &'a AtomicU64,
+    /// t-6331: the node's stands open now ([`StandSignals::open`]).
+    pub(super) stands_open: &'a AtomicUsize,
     /// ADR-0155: whether this node writes teams, and who each agent is in its ledger.
     pub(super) team_writer: &'a AtomicBool,
     pub(super) identities: Option<Arc<dyn AgentIdentities>>,
@@ -1253,6 +1258,66 @@ pub(super) fn serve_line(
     finish_batch(w, &mut s.batches, last)
 }
 
+/// t-6331: the answer to a first line that asks to stand by ([`stand_of`]); `None` when it does not (or no taker follows reports), and
+/// [`report_reply`] answers it. A line with a `state` is reported first: a refusal or a mail verdict is its answer, and only a plain
+/// acceptance goes on to stand. The hook going away is seen as the end of its stream.
+fn stand_reply(
+    text: &str,
+    agent: &AgentId,
+    peer: Option<u32>,
+    links: &Links<'_>,
+    stop: &AtomicBool,
+    reader: &mut BufReader<LocalStream>,
+    arrived: Instant,
+) -> Option<Message> {
+    if text.len() > MAX_REPORT_LINE {
+        return None;
+    }
+    let reports = links.reports.as_deref()?;
+    let v: Value = serde_json::from_str(text).ok()?;
+    if v.get("method").and_then(Value::as_str) != Some(REPORT_STATE_METHOD) {
+        return None;
+    }
+    let mut ask = stand_of(&v)?;
+    ask.held = arrived.elapsed();
+    if ask.reported {
+        // Its client waits the stand's limit, not a plain report's second (t-6388): a verdict given late in it still reaches the hook.
+        let within =
+            crate::hook_mail::stand_for(ask.secs).unwrap_or(crate::hook_mail::ANSWER_WITHIN);
+        let answer = report_reply_within(text, agent, peer, Some(reports), arrived, within)?;
+        let plain =
+            matches!(&answer, Message::Response { result, .. } if result.get("mail").is_none());
+        if !plain {
+            return Some(answer);
+        }
+    }
+    let id = v.get("id").cloned().unwrap_or(Value::Null);
+    let signals = StandSignals {
+        stop,
+        typed: links.typed,
+        typed_at: links.typed_at,
+        stands: links.stands,
+        open: links.stands_open,
+    };
+    let mut hung_up = || match reader.fill_buf() {
+        Ok(b) => b.is_empty(),
+        Err(e) => !matches!(
+            e.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+        ),
+    };
+    Some(stand_wait(
+        id,
+        agent,
+        peer,
+        reports,
+        &ask,
+        &signals,
+        &mut hung_up,
+        &RealClock,
+    ))
+}
+
 /// One connection: newline-delimited JSON-RPC in, replies out. Questions that wait for an answer are polled each
 /// time the read times out, so a pending `ask` never blocks the agent's other calls.
 pub(super) fn serve(
@@ -1332,6 +1397,13 @@ pub(super) fn serve(
                 if std::mem::take(&mut first) {
                     // T80: the process that connected, which the node checks is inside the agent's own tree.
                     let peer = writer.peer().ok().map(|p| p.pid);
+                    // t-6331: a report that asks to stand by in the run's `Stop` hook holds this thread until the stand ends.
+                    if let Some(answer) =
+                        stand_reply(&text, agent, peer, links, stop, &mut reader, arrived)
+                    {
+                        let _ = send(&mut writer, &answer);
+                        break;
+                    }
                     if let Some(answer) =
                         report_reply(&text, agent, peer, links.reports.as_deref(), arrived)
                     {

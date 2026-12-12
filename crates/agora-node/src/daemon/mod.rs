@@ -807,7 +807,8 @@ impl crate::mesh_server::StateReports for HookReports {
         ask: &crate::mesh_server::MailAsk<'_>,
     ) -> Result<Option<crate::hook_mail::Verdict>, &'static str> {
         // t-6388: the hook waits only so long; a verdict is judged, kept and given only while it still does.
-        let in_time = || ask.arrived.elapsed() < crate::hook_mail::ANSWER_WITHIN;
+        // t-6331: as long as its client waits: 1 s for a plain report, the stand's limit for one that stands by.
+        let in_time = || ask.arrived.elapsed() < ask.within;
         self.check_inside(agent, peer)?;
         let facts = self
             .supervisor
@@ -854,6 +855,82 @@ impl crate::mesh_server::StateReports for HookReports {
             mesh.told(agent, v.newest);
         }
         Ok(verdict)
+    }
+
+    /// t-6331: the first look checks the process (T80) and the run's token and session, and parks; later looks follow the run and judge
+    /// its mail as its stop does ([`crate::mesh_notice::Notices::hook_stand`]). A kept block reports the agent working.
+    fn stand_look(
+        &self,
+        agent: &AgentId,
+        peer: Option<u32>,
+        ask: &crate::mesh_server::StandAsk<'_>,
+        after: Option<u64>,
+        commit: bool,
+    ) -> Result<crate::mesh_server::StandLook, &'static str> {
+        use crate::mesh_server::StandLook;
+        if after.is_none() {
+            self.check_inside(agent, peer)?;
+        }
+        let check = after.is_none().then_some((ask.token, ask.session));
+        let facts = match self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stand_facts(agent, check, ask.event)
+        {
+            Ok(f) => f,
+            Err(e) if after.is_none() => return Err(e),
+            Err(_) => return Ok(StandLook::Gone),
+        };
+        let Some(mesh) = self.mesh.upgrade() else {
+            return Ok(StandLook::Gone);
+        };
+        let now = Instant::now();
+        // Only `event` and `stop_hook_active` are read for what the run has seen; a stand's look is in time by its own deadline.
+        let mail_ask = crate::mesh_server::MailAsk {
+            event: ask.event,
+            stop_hook_active: false,
+            arrived: now,
+            within: crate::hook_mail::ANSWER_WITHIN,
+        };
+        let seen = mail_seen(&mesh, agent, &facts.mail, &mail_ask, now);
+        let notices = mesh.notices();
+        if let Some(word) = notices.stand_refusal(agent, facts.mail.run, &seen) {
+            return Ok(StandLook::Refused(word));
+        }
+        let Some(since) = after else {
+            return Ok(StandLook::Park(facts.mail.run, facts.seq));
+        };
+        if facts.hook_working && facts.seq > since {
+            return Ok(StandLook::Working);
+        }
+        match notices.hook_stand(agent, facts.mail.run, &seen, now, now_ms(), commit) {
+            None => Ok(StandLook::Park(facts.mail.run, facts.seq)),
+            Some(v) => {
+                if commit {
+                    let (events, views) = {
+                        let mut sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
+                        let events = sup.stand_blocked(agent);
+                        let views = if events.is_empty() {
+                            Vec::new()
+                        } else {
+                            sup.list()
+                        };
+                        (events, views)
+                    };
+                    if !events.is_empty() {
+                        self.events.supervisor_events(&events, &views);
+                    }
+                }
+                Ok(StandLook::Block(v))
+            }
+        }
+    }
+
+    fn stand_noted(&self, agent: &AgentId, end: Option<(crate::hook_mail::StandEnd, u64)>) {
+        if let Some(mesh) = self.mesh.upgrade() {
+            mesh.notices().stand_audit(now_ms(), agent, 0, end);
+        }
     }
 
     fn quota(

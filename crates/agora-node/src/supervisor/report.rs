@@ -198,6 +198,60 @@ impl Supervisor {
         })
     }
 
+    /// t-6331: what a stand of `id` in its `Stop` hook needs: [`Self::hook_mail_facts`] for its event, which must be a stop, and the
+    /// last hook report the run's process sent (its `seq`) with whether it said the agent works. `check`, a stand's first look, takes
+    /// it only with the run's own report token and, when it names one, the agent's own session, as a report is. The refusals are a
+    /// report's words (`not_terminal`, `disabled`, `token`, `session`), and `event` for an event that is not a stop.
+    pub fn stand_facts(
+        &self,
+        id: &AgentId,
+        check: Option<(&str, Option<&str>)>,
+        event: &str,
+    ) -> Result<StandFacts, &'static str> {
+        if self.adapters.contains_key(id) {
+            return Err("not_terminal");
+        }
+        if self.self_report_off {
+            return Err("disabled");
+        }
+        let entry = self.agents.get(id).ok_or("token")?;
+        let term = entry.terminal.as_ref().ok_or("token")?;
+        if let Some((token, session)) = check {
+            let expected = term.report_token().ok_or("disabled")?;
+            if !same_token(expected, token) {
+                return Err("token");
+            }
+            if session.is_some_and(|sid| entry.agent.session.as_deref() != Some(sid)) {
+                return Err("session");
+            }
+        }
+        let mail = match self.hook_mail_facts(id, event) {
+            Some(f) if f.role == crate::hook_mail::Role::Stop => f,
+            _ => return Err("event"),
+        };
+        let run = &entry.report_run;
+        let seq = if run.launch == Some(term.launch()) {
+            run.last_seq
+        } else {
+            0
+        };
+        Ok(StandFacts {
+            mail,
+            seq,
+            hook_working: entry.agent.state() == AgentState::Working
+                && entry.agent.state_source() == StateSource::Hook,
+        })
+    }
+
+    /// t-6331: a stand blocked `id`'s stop with its mail line: its turn goes on, so it works (as a stop its report blocks).
+    pub fn stand_blocked(&mut self, id: &AgentId) -> Vec<SupervisorEvent> {
+        let mut events = Vec::new();
+        if let Some(entry) = self.agents.get_mut(id) {
+            set_state(entry, AgentState::Working, Origin::Hook, &mut events);
+        }
+        events
+    }
+
     /// ADR-0091 step 4: the plan windows a terminal agent's status line reporter said (`agora/report_quota`), judged as a state report
     /// is: `not_terminal`, `disabled` (`agents.self_report = off`, a kind without `[status_line]`, or no token for this process), `token`, `rate` (more than
     /// [`QUOTA_REPORT_RATE`] a second, counted apart from state reports). Taken ones wait, with the agent's kind as the tool (never

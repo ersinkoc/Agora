@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -684,6 +684,25 @@ pub trait StateReports: Send + Sync {
         .map(|()| None)
     }
 
+    /// t-6331: one look for a run standing by in its `Stop` hook ([`stand_wait`]). `after` is `None` at the stand's first look, which
+    /// checks the process that connected (T80) and the run's token as a report does; later looks pass the report `seq` the first one
+    /// found, and only follow the run: a hook report after it that says the agent works is [`StandLook::Working`]. The first look judges
+    /// no block. Without `commit` a look only; with it a block is kept and counted. `Err` refuses the stand as a report is refused. A taker that does not follow mail
+    /// refuses it as `disabled`.
+    fn stand_look(
+        &self,
+        _agent: &AgentId,
+        _peer: Option<u32>,
+        _ask: &StandAsk<'_>,
+        _after: Option<u64>,
+        _commit: bool,
+    ) -> Result<StandLook, &'static str> {
+        Err("disabled")
+    }
+
+    /// t-6331: a stand of `agent` was parked (`end` `None`) or ended after `secs` seconds, for the audit.
+    fn stand_noted(&self, _agent: &AgentId, _end: Option<(crate::hook_mail::StandEnd, u64)>) {}
+
     /// ADR-0091 step 4: the plan windows the agent's status line reporter said ([`REPORT_QUOTA_METHOD`]). `Err` is the stable reason
     /// of `agent.report_refused`. A taker that does not follow plan limits refuses them as `disabled`.
     fn quota(
@@ -716,10 +735,13 @@ pub struct MailAsk<'a> {
     /// t-6388: when the report's connection began, so a verdict is given only while the hook still waits
     /// ([`crate::hook_mail::ANSWER_WITHIN`]); the node may hold the connection before it reads the line.
     pub arrived: Instant,
+    /// How long after `arrived` the report's client still waits for its answer: [`crate::hook_mail::ANSWER_WITHIN`] for a plain report,
+    /// the stand's own limit for one that stands by (t-6331). A verdict counts only within it.
+    pub within: Duration,
 }
 
 /// The [`MailAsk`] of a report's params; `None` without an `event` that is a plain word (a hook event's name, as the manifest allows).
-fn mail_ask(p: Option<&Value>, arrived: Instant) -> Option<MailAsk<'_>> {
+fn mail_ask(p: Option<&Value>, arrived: Instant, within: Duration) -> Option<MailAsk<'_>> {
     let p = p?;
     let event = p.get("event")?.as_str()?;
     let word = !event.is_empty()
@@ -731,7 +753,241 @@ fn mail_ask(p: Option<&Value>, arrived: Instant) -> Option<MailAsk<'_>> {
         event,
         stop_hook_active: p.get("stop_hook_active").and_then(Value::as_bool) == Some(true),
         arrived,
+        within,
     })
+}
+
+/// t-6331: a [`REPORT_STATE_METHOD`] line that asks to stand by in the run's `Stop` hook for `secs` seconds (`stand_s`): after its
+/// report (`reported`: the line has a `state`, as Codex's one `Stop` entry sends it), or alone (Claude Code's background entry, which
+/// reports nothing and whose turn's own `Stop` report runs beside it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandAsk<'a> {
+    pub token: &'a str,
+    pub session: Option<&'a str>,
+    pub event: &'a str,
+    pub secs: u64,
+    pub reported: bool,
+    /// How long the node held the report's connection before it read the line: the stand's client counts its limit from the
+    /// connection's start, so the stand ends that much sooner.
+    pub held: Duration,
+}
+
+/// What one look of a standing run finds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StandLook {
+    /// Nothing for it yet: it stays parked. The run it is, and the `seq` of the run's last hook report.
+    Park(Option<[u8; 16]>, u64),
+    /// It may not stand by (the word of [`crate::hook_mail::stand_refusal`]).
+    Refused(&'static str),
+    /// A direct item for it: the stop is blocked.
+    Block(crate::hook_mail::Verdict),
+    /// The run is working again.
+    Working,
+    /// The run is not there any more.
+    Gone,
+}
+
+/// The [`StandAsk`] of a report line, when it asks to stand by (`stand_s`, with an `event` and the run's `token`).
+pub fn stand_of(v: &Value) -> Option<StandAsk<'_>> {
+    let p = v.get("params")?;
+    let secs = p.get("stand_s")?.as_u64()?;
+    // Only the event's word is taken here; the time a verdict counts is set where the report is answered.
+    let ask = mail_ask(Some(p), Instant::now(), crate::hook_mail::ANSWER_WITHIN)?;
+    Some(StandAsk {
+        token: p.get("token").and_then(Value::as_str).unwrap_or(""),
+        session: p.get("session_id").and_then(Value::as_str),
+        event: ask.event,
+        secs,
+        reported: p.get("state").is_some(),
+        held: Duration::ZERO,
+    })
+}
+
+/// A stand-only line waits this long before its first look, so the turn's own `Stop` report, sent beside it, is taken first.
+pub const STAND_GRACE: Duration = Duration::from_secs(2);
+/// How often a standing run is looked at (the broker and the supervisor are asked); a person's key, the endpoint closing and the
+/// hook going away are seen every [`POLL`].
+pub const STAND_LOOK: Duration = Duration::from_secs(1);
+
+/// The clock a stand waits on: the real one, or a test's.
+pub trait StandClock {
+    fn now(&self) -> Instant;
+    /// The same moment in Unix ms.
+    fn now_ms(&self) -> u64;
+    fn sleep(&self, d: Duration);
+}
+
+/// The system's clock.
+pub struct RealClock;
+
+impl StandClock for RealClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+    fn now_ms(&self) -> u64 {
+        now_ms()
+    }
+    fn sleep(&self, d: Duration) {
+        std::thread::sleep(d);
+    }
+}
+
+/// Where a stand waits: what ends it from outside its run.
+pub struct StandSignals<'a> {
+    /// The node's endpoint for the agent is closing.
+    pub stop: &'a AtomicBool,
+    /// [`AgentServer::typed`]: a person typed into the agent or prompted it.
+    pub typed: &'a AtomicU64,
+    /// [`AgentServer::typed_at`]: when a person last did (Unix ms, 0 before any).
+    pub typed_at: &'a AtomicU64,
+    /// The agent's stands so far: a stand that is no longer the last one was replaced.
+    pub stands: &'a AtomicU64,
+    /// The node's stands open now, of every agent: at most [`MAX_STANDS`].
+    pub open: &'a AtomicUsize,
+}
+
+/// The most stands a node holds at once (each holds its connection's thread): one more is answered `busy` at once, so its stop happens.
+pub const MAX_STANDS: usize = 32;
+
+/// One of the node's [`MAX_STANDS`] places, given back when the stand ends whichever way.
+struct OpenStand<'a>(&'a AtomicUsize);
+
+impl Drop for OpenStand<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// t-6331 (ADR-0175 decision 1, third bullet): a run stands by in its `Stop` hook until a direct item for it comes (the stop is
+/// blocked with the fixed line, as at the end of a turn), its time runs out, a person types into its terminal or prompts it, the run
+/// works again or ends, a newer stand of the agent takes its place, the hook goes away (`hung_up`) or the endpoint closes. The
+/// answer: the mail verdict, or `{"accepted":true,"stood":<word>}`; a first look refused is refused as a report is. The first look
+/// checks the stand at once; a stand-only line ([`StandAsk::reported`] false) judges no block and no working state within
+/// [`STAND_GRACE`], so the turn's own `Stop` report, sent beside it, is taken first. Called on the connection's own thread, which it
+/// holds until then.
+#[allow(clippy::too_many_arguments)]
+pub fn stand_wait(
+    id: Value,
+    agent: &AgentId,
+    peer: Option<u32>,
+    reports: &dyn StateReports,
+    ask: &StandAsk<'_>,
+    signals: &StandSignals<'_>,
+    hung_up: &mut dyn FnMut() -> bool,
+    clock: &dyn StandClock,
+) -> Message {
+    use crate::hook_mail::StandEnd;
+    let start = clock.now();
+    let stood = |end: StandEnd| Message::Response {
+        id: id.clone(),
+        result: json!({"accepted": true, "stood": end.word()}),
+    };
+    let Some(parked) = crate::hook_mail::stand_for(ask.secs) else {
+        return stood(StandEnd::Refused("short"));
+    };
+    if signals
+        .open
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < MAX_STANDS).then_some(n + 1)
+        })
+        .is_err()
+    {
+        return stood(StandEnd::Refused("busy"));
+    }
+    let _place = OpenStand(signals.open);
+    // Its client counts the limit from the connection's start (t-6388's `arrived`), so the time the node held it is taken off.
+    let deadline = start + parked.saturating_sub(ask.held);
+    let settled = if ask.reported {
+        start
+    } else {
+        start + STAND_GRACE
+    };
+    let typed_then = signals.typed.load(Ordering::Acquire);
+    let mine = signals.stands.fetch_add(1, Ordering::AcqRel) + 1;
+    let mut next_look = start;
+    // The run and its last report's seq at the first look.
+    let mut run: Option<(Option<[u8; 16]>, u64)> = None;
+    let end = loop {
+        if signals.stop.load(Ordering::Acquire) || hung_up() {
+            break StandEnd::Closed;
+        }
+        if signals.typed.load(Ordering::Acquire) != typed_then {
+            break StandEnd::Person;
+        }
+        if signals.stands.load(Ordering::Acquire) != mine {
+            break StandEnd::Replaced;
+        }
+        let now = clock.now();
+        if now >= deadline {
+            break StandEnd::Deadline;
+        }
+        if now >= next_look {
+            let first = run.is_none();
+            let after = run.map(|(_, seq)| seq);
+            let look = match reports.stand_look(agent, peer, ask, after, false) {
+                // Within the grace the turn's own report may not be in yet: no block and no working state is judged.
+                Ok(StandLook::Block(_) | StandLook::Working) if now < settled && !first => Ok(
+                    StandLook::Park(run.and_then(|(r, _)| r), after.unwrap_or(0)),
+                ),
+                look => look,
+            };
+            match look {
+                Err(reason) if first => {
+                    return Message::ErrorResponse {
+                        id,
+                        code: -32001,
+                        data: Some(json!({"code": "agent.report_refused", "reason": reason})),
+                    };
+                }
+                // The first look only checks and parks (a taker judges no block there); one that did is looked at again.
+                Ok(StandLook::Block(_) | StandLook::Working) if first => {}
+                Err(_) | Ok(StandLook::Gone) => break StandEnd::Gone,
+                Ok(StandLook::Working) => break StandEnd::Resumed,
+                Ok(StandLook::Refused(word)) => break StandEnd::Refused(word),
+                // A person typed into the agent or prompted it within the quiet time: it does not stand by now (ADR-0147
+                // Amendment C). Judged once the stand was checked, so nobody else learns when a person typed.
+                Ok(StandLook::Park(..)) if first && typed_lately(signals, clock) => {
+                    break StandEnd::Refused("person");
+                }
+                Ok(StandLook::Park(r, seq)) => match run {
+                    None => {
+                        run = Some((r, seq));
+                        reports.stand_noted(agent, None);
+                    }
+                    // Another run of the agent (a run id first seen unknown is taken as it becomes known).
+                    Some((was, _)) if was.is_some() && was != r => break StandEnd::Gone,
+                    Some((_, seq0)) => run = Some((r, seq0)),
+                },
+                Ok(StandLook::Block(_)) => {
+                    // Kept only if the commit still finds it (another hook of the run may have told it meanwhile).
+                    if let Ok(StandLook::Block(v)) =
+                        reports.stand_look(agent, peer, ask, after, true)
+                    {
+                        let secs = clock.now().saturating_duration_since(start).as_secs();
+                        reports.stand_noted(agent, Some((StandEnd::Item, secs)));
+                        return Message::Response {
+                            id,
+                            result: json!({"accepted": true, "mail": {"say": v.say.word(), "count": v.count}}),
+                        };
+                    }
+                }
+            }
+            next_look = now + STAND_LOOK;
+        }
+        clock.sleep(POLL);
+    };
+    if run.is_some() {
+        let secs = clock.now().saturating_duration_since(start).as_secs();
+        reports.stand_noted(agent, Some((end, secs)));
+    }
+    stood(end)
+}
+
+/// Whether a person typed into the agent or prompted it within [`crate::mesh_notice::QUIET`].
+fn typed_lately(signals: &StandSignals<'_>, clock: &dyn StandClock) -> bool {
+    let at = signals.typed_at.load(Ordering::Acquire);
+    let quiet = u64::try_from(crate::mesh_notice::QUIET.as_millis()).unwrap_or(u64::MAX);
+    at != 0 && clock.now_ms().saturating_sub(at) < quiet
 }
 
 /// ADR-0158: the one answer a connection from outside the agent's own processes gets before it is closed; nothing of it was served.
@@ -797,6 +1053,25 @@ fn report_reply(
     reports: Option<&dyn StateReports>,
     arrived: Instant,
 ) -> Option<Message> {
+    report_reply_within(
+        text,
+        agent,
+        peer,
+        reports,
+        arrived,
+        crate::hook_mail::ANSWER_WITHIN,
+    )
+}
+
+/// [`report_reply`] for a client that waits `within` after `arrived` (t-6331: a report that stands by waits its stand's limit).
+fn report_reply_within(
+    text: &str,
+    agent: &AgentId,
+    peer: Option<u32>,
+    reports: Option<&dyn StateReports>,
+    arrived: Instant,
+    within: Duration,
+) -> Option<Message> {
     // A report line over the limit is refused unread (never parsed): only a look for the method's name decides it is one.
     if text.len() > MAX_REPORT_LINE {
         let reason = if text.contains(REPORT_QUOTA_METHOD) {
@@ -838,7 +1113,7 @@ fn report_reply(
                     seq,
                     session: str_of("session_id"),
                 };
-                match mail_ask(p, arrived) {
+                match mail_ask(p, arrived, within) {
                     // ADR-0175 decision 1: only the count and what to do with it; never a body, a sender or a subject.
                     Some(ask) => r.report_mail(agent, peer, &report, &ask),
                     None => r
@@ -1256,6 +1531,8 @@ struct AgentServer {
     /// How many times a person typed into the agent or prompted it ([`MeshServer::person_input`]); its connections' `inbox_wait`
     /// calls end when it moves.
     typed: Arc<AtomicU64>,
+    /// t-6331: when a person last did (Unix ms, 0 before any): no stand begins within the quiet time after it.
+    typed_at: Arc<AtomicU64>,
 }
 
 /// The longest `task_id`, `sender_node` or `sender_agent_id` a durable handoff may carry, as for an
@@ -1494,6 +1771,8 @@ pub struct MeshServer {
     /// ADR-0112: node policy `mesh.fleet` and whether the hub offers `fleet_status`.
     fleet: Arc<Fleet>,
     subtasks_agreed: Arc<AtomicBool>,
+    /// t-6331: the stands open now, of every agent ([`MAX_STANDS`]).
+    stands_open: Arc<AtomicUsize>,
     /// ADR-0175 decision 6 (t-6332 B3): the hub agreed on `mesh.notice.v1` in its last `Welcome`: it carries this node's notices to a
     /// sender's machine, and other machines' to here.
     notice_link: Arc<AtomicBool>,
@@ -1646,6 +1925,8 @@ mod checkpoint_tools_tests;
 mod hub_refusal_tests;
 #[cfg(test)]
 mod own_board_edit_tests;
+#[cfg(test)]
+mod stand_tests;
 #[cfg(test)]
 mod team_tools_tests;
 #[cfg(test)]

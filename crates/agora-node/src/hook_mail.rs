@@ -160,6 +160,116 @@ pub fn judge(
     }
 }
 
+/// ADR-0175 decision 1, third bullet (t-6331): the longest a run stands by in its `Stop` hook for its next direct item, whatever the
+/// hook asked; the kind's hook entry carries this as its own timeout, never more than the kind's maximum.
+pub const STAND_MAX: Duration = Duration::from_secs(30 * 60);
+/// The node answers this long before the hook's own deadline, so the tool never kills a stand it could still have ended.
+pub const STAND_MARGIN: Duration = Duration::from_secs(10);
+/// A stand shorter than this (after the margin) is not worth parking: it is answered at once.
+pub const STAND_MIN: Duration = Duration::from_secs(20);
+
+/// How long a stand the hook asked for `asked_s` seconds parks: at most [`STAND_MAX`], less [`STAND_MARGIN`]; `None` below
+/// [`STAND_MIN`].
+pub fn stand_for(asked_s: u64) -> Option<Duration> {
+    let parked = Duration::from_secs(asked_s)
+        .min(STAND_MAX)
+        .saturating_sub(STAND_MARGIN);
+    (parked >= STAND_MIN).then_some(parked)
+}
+
+/// How a stand ended, as the audit and the hook's answer say it (`stood`): one word each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StandEnd {
+    /// A direct item came: the stop is blocked with [`line`] (the answer carries the mail verdict, not this word).
+    Item,
+    /// Its time ran out with nothing for it.
+    Deadline,
+    /// A person typed into the run's terminal or prompted it.
+    Person,
+    /// The run ended, or another run of the agent took its place.
+    Gone,
+    /// The run is working again (its turn went on, or a new one began): it is not standing by.
+    Resumed,
+    /// A newer stand of the agent took its place.
+    Replaced,
+    /// The hook went away (the tool ended it) or the node's endpoint closed.
+    Closed,
+    /// Not parked at all, and why: [`stand_refusal`]'s word.
+    Refused(&'static str),
+}
+
+impl StandEnd {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Item => "item",
+            Self::Deadline => "deadline",
+            Self::Person => "person",
+            Self::Gone => "gone",
+            Self::Resumed => "resumed",
+            Self::Replaced => "replaced",
+            Self::Closed => "closed",
+            Self::Refused(w) => w,
+        }
+    }
+}
+
+/// Why a run may not stand by now (`None`: it may): the owner's consent does not cover it (`consent`), a person started it and none of
+/// its turns ended yet (`first_turn`, ADR-0147 Amendment C), or its stops were blocked [`MAX_BLOCKS_IN_A_ROW`] times in a row (`row`).
+/// Input within the quiet time does not refuse it: it only holds a block back ([`judge_stand`]). Looks only: nothing of `h` changes.
+pub fn stand_refusal(h: &HookRun, seen: &Seen) -> Option<&'static str> {
+    if !seen.covered {
+        Some("consent")
+    } else if seen.person_started && !h.turn_ended {
+        Some("first_turn")
+    } else if h.row >= MAX_BLOCKS_IN_A_ROW {
+        Some("row")
+    } else {
+        None
+    }
+}
+
+/// The rule for a run standing by (t-6331): a block, as [`judge`]'s for a stop, once a covered direct item newer than every line the run
+/// was given waits (so the turn's own stop hook, which saw the same items, is never doubled), the run may stand by
+/// ([`stand_refusal`]), a run a person started had no input within the quiet time (ADR-0147 Amendment C) and its hourly wake budget
+/// has room; otherwise nothing, and nothing of `h` changes (a look every second leaves the row and the budget as they were).
+pub fn judge_stand(
+    h: &mut HookRun,
+    wakes: &mut VecDeque<Instant>,
+    budget: (usize, Duration),
+    seen: &Seen,
+    now: Instant,
+) -> Option<Verdict> {
+    if seen.direct == 0
+        || seen.newest <= h.told
+        || stand_refusal(h, seen).is_some()
+        || (seen.person_started && !seen.quiet)
+    {
+        return None;
+    }
+    let spent = wakes
+        .iter()
+        .filter(|t| now.saturating_duration_since(**t) < budget.1)
+        .count();
+    if spent >= budget.0 {
+        return None;
+    }
+    while wakes
+        .front()
+        .is_some_and(|t| now.saturating_duration_since(*t) >= budget.1)
+    {
+        wakes.pop_front();
+    }
+    wakes.push_back(now);
+    h.row += 1;
+    h.blocked = seen.newest;
+    h.told = seen.newest;
+    Some(Verdict {
+        say: Say::Block,
+        count: seen.direct,
+        newest: seen.newest,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,5 +433,155 @@ mod tests {
             assert_eq!(Say::parse(say.word()), Some(say));
         }
         assert_eq!(Say::parse("body"), None);
+    }
+
+    #[test]
+    fn a_stand_parks_at_most_thirty_minutes_less_the_margin_and_not_below_the_minimum() {
+        assert_eq!(stand_for(1800), Some(Duration::from_secs(1790)));
+        assert_eq!(
+            stand_for(86_400),
+            Some(Duration::from_secs(1790)),
+            "never more"
+        );
+        assert_eq!(stand_for(600), Some(Duration::from_secs(590)));
+        assert_eq!(stand_for(30), Some(Duration::from_secs(20)));
+        assert_eq!(stand_for(29), None);
+        assert_eq!(stand_for(0), None);
+    }
+
+    #[test]
+    fn a_stand_blocks_only_for_an_item_newer_than_the_runs_last_line_and_changes_nothing_otherwise()
+    {
+        let mut r = Run::new();
+        // The turn's own stop hook blocked for items up to 4.
+        assert_eq!(r.say(seen(Role::Stop, 2, 4)), Some(Say::Block));
+        let before = (r.h, r.wakes.clone());
+        let stand = |r: &mut Run, s: Seen| {
+            judge_stand(&mut r.h, &mut r.wakes, r.budget, &s, r.now).map(|v| v.say)
+        };
+        assert_eq!(
+            stand(&mut r, seen(Role::Stop, 2, 4)),
+            None,
+            "the same items: never doubled"
+        );
+        assert_eq!(stand(&mut r, seen(Role::Stop, 0, 0)), None, "nothing waits");
+        assert_eq!((r.h, r.wakes.clone()), before, "a look changes nothing");
+        assert_eq!(
+            stand(&mut r, seen(Role::Stop, 3, 6)),
+            Some(Say::Block),
+            "a newer item"
+        );
+        assert_eq!(r.wakes.len(), 2, "it counts against the budget");
+        assert_eq!(stand(&mut r, seen(Role::Stop, 3, 6)), None, "told now");
+    }
+
+    #[test]
+    fn a_stand_is_refused_without_consent_before_a_persons_first_turn_ends_and_after_three_blocks()
+    {
+        let fresh = HookRun::default();
+        assert_eq!(stand_refusal(&fresh, &seen(Role::Stop, 0, 0)), None);
+        let off = Seen {
+            covered: false,
+            ..seen(Role::Stop, 0, 0)
+        };
+        assert_eq!(stand_refusal(&fresh, &off), Some("consent"));
+        let person = Seen {
+            person_started: true,
+            ..seen(Role::Stop, 0, 0)
+        };
+        assert_eq!(stand_refusal(&fresh, &person), Some("first_turn"));
+        let mut r = Run::new();
+        assert_eq!(r.say(person), None, "its first turn ends");
+        assert_eq!(stand_refusal(&r.h, &person), None);
+        // A key within the quiet time does not refuse the stand; it holds a person's run's block back until the terminal is quiet.
+        let key = Seen {
+            quiet: false,
+            ..person
+        };
+        assert_eq!(stand_refusal(&r.h, &key), None);
+        let item = |quiet| Seen {
+            quiet,
+            direct: 1,
+            newest: 1,
+            ..person
+        };
+        assert_eq!(
+            judge_stand(&mut r.h, &mut r.wakes, r.budget, &item(false), r.now),
+            None
+        );
+        let agents_run = Seen {
+            quiet: false,
+            ..seen(Role::Stop, 1, 1)
+        };
+        assert_eq!(
+            judge_stand(
+                &mut { r.h },
+                &mut r.wakes.clone(),
+                r.budget,
+                &agents_run,
+                r.now
+            )
+            .map(|v| v.say),
+            Some(Say::Block),
+            "an agent's run"
+        );
+        assert_eq!(
+            judge_stand(&mut r.h, &mut r.wakes, r.budget, &item(true), r.now).map(|v| v.say),
+            Some(Say::Block)
+        );
+        for n in 2..=3u64 {
+            assert_eq!(r.say(seen(Role::Stop, 1, n)), Some(Say::Block));
+        }
+        assert_eq!(stand_refusal(&r.h, &seen(Role::Stop, 1, 9)), Some("row"));
+        assert_eq!(
+            judge_stand(
+                &mut r.h,
+                &mut r.wakes,
+                r.budget,
+                &seen(Role::Stop, 1, 9),
+                r.now
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_stand_waits_out_a_spent_budget_without_touching_it() {
+        let mut r = Run::new();
+        r.budget = (1, Duration::from_secs(60));
+        r.wakes.push_back(r.now);
+        let s = seen(Role::Stop, 1, 1);
+        assert_eq!(
+            judge_stand(&mut r.h, &mut r.wakes, r.budget, &s, r.now),
+            None
+        );
+        assert_eq!(r.wakes.len(), 1);
+        r.now += Duration::from_secs(61);
+        assert_eq!(
+            judge_stand(&mut r.h, &mut r.wakes, r.budget, &s, r.now).map(|v| v.say),
+            Some(Say::Block)
+        );
+        assert_eq!(r.wakes.len(), 1, "the old wake left the window");
+    }
+
+    #[test]
+    fn a_stands_end_words_are_fixed() {
+        let words: Vec<_> = [
+            StandEnd::Item,
+            StandEnd::Deadline,
+            StandEnd::Person,
+            StandEnd::Gone,
+            StandEnd::Resumed,
+            StandEnd::Replaced,
+            StandEnd::Closed,
+            StandEnd::Refused("consent"),
+        ]
+        .iter()
+        .map(|e| e.word())
+        .collect();
+        assert_eq!(
+            words,
+            ["item", "deadline", "person", "gone", "resumed", "replaced", "closed", "consent"]
+        );
     }
 }

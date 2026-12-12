@@ -53,6 +53,7 @@ impl MeshServer {
             remote_allowed: Arc::new(AtomicBool::new(true)),
             remote,
             subtasks_agreed: Arc::new(AtomicBool::new(false)),
+            stands_open: Arc::new(AtomicUsize::new(0)),
             notice_link: Arc::new(AtomicBool::new(false)),
             untold_gone: Arc::default(),
             team_hub: Arc::new(std::sync::atomic::AtomicU8::new(HUB_TEAM_OFF)),
@@ -2824,9 +2825,14 @@ impl MeshServer {
         self.renewals.changed();
         let stop = Arc::new(AtomicBool::new(false));
         let typed = Arc::new(AtomicU64::new(0));
+        let stands = Arc::new(AtomicU64::new(0));
+        let typed_at = Arc::new(AtomicU64::new(0));
         let thread = {
             let typed = Arc::clone(&typed);
+            let stands = Arc::clone(&stands);
+            let typed_at = Arc::clone(&typed_at);
             let subtasks_agreed = Arc::clone(&self.subtasks_agreed);
+            let stands_open = Arc::clone(&self.stands_open);
             let team_hub = Arc::clone(&self.team_hub);
             let take_next = Arc::clone(&self.take_next);
             let local_boards = Arc::clone(&self.local_boards);
@@ -2880,7 +2886,10 @@ impl MeshServer {
                                     continue;
                                 };
                                 let typed = Arc::clone(&typed);
+                                let stands = Arc::clone(&stands);
+                                let typed_at = Arc::clone(&typed_at);
                                 let subtasks_agreed = Arc::clone(&subtasks_agreed);
+                                let stands_open = Arc::clone(&stands_open);
                                 let team_hub = Arc::clone(&team_hub);
                                 let take_next = Arc::clone(&take_next);
                                 let local_boards = Arc::clone(&local_boards);
@@ -2941,6 +2950,9 @@ impl MeshServer {
                                                 reports,
                                                 preview,
                                                 typed: &typed,
+                                                stands: &stands,
+                                                typed_at: &typed_at,
+                                                stands_open: &stands_open,
                                                 team_writer: &team_writer,
                                                 identities,
                                                 leader_gives,
@@ -2973,6 +2985,7 @@ impl MeshServer {
                     thread: Some(thread),
                     path: path.clone(),
                     typed,
+                    typed_at,
                 },
             );
         Ok(path)
@@ -2989,6 +3002,7 @@ impl MeshServer {
             .get(agent)
         {
             a.typed.fetch_add(1, Ordering::AcqRel);
+            a.typed_at.store(now_ms().max(1), Ordering::Release);
         }
     }
 

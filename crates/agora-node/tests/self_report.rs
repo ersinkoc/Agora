@@ -863,3 +863,76 @@ fn a_reported_idle_types_no_prompt_while_the_screen_shows_a_question() {
     assert!(!screen.contains("HELPER-FIRST-PROMPT"), "{screen}");
     sup.stop(&id).unwrap();
 }
+
+/// t-6331: a stand in the `Stop` hook is checked as a report is (the run's token, the agent's own session), only for an event whose
+/// mail part is a stop, and follows the run's last hook report; a block it keeps reports the agent working.
+#[test]
+fn a_stand_needs_the_runs_token_its_own_session_and_a_stop_and_follows_the_last_report() {
+    if !sh_on_path() {
+        return;
+    }
+    let e = env("stand");
+    let mut sup = supervisor(&e);
+    let kind = Manifest::parse(
+        "kind = \"standy\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 33\n[process]\nlaunch = [\"sh\", \"-c\", \"sleep 60\"]\n\
+         [mcp]\nmethod = \"cli_flag\"\npath = \".mcp.json\"\nflag = [\"--mcp-config\", \"{config_file}\"]\n\
+         [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\ntrust_ms = 1000\n\
+         [[hooks.event]]\nname = \"UserPromptSubmit\"\nstate = \"working\"\nmail = \"context\"\n\
+         [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\nmail = \"stop\"\n",
+    )
+    .expect("manifest");
+    sup.register(kind);
+    let id = sup
+        .start(&request(&e, "standy", "a"), Instant::now())
+        .unwrap();
+    let token = sup
+        .report_token(&id)
+        .expect("a kind with hooks gets a token");
+    let now = Instant::now();
+    assert_eq!(
+        sup.stand_facts(&id, Some(("wrong", None)), "Stop")
+            .unwrap_err(),
+        "token"
+    );
+    assert_eq!(
+        sup.stand_facts(&id, Some((&token, None)), "UserPromptSubmit")
+            .unwrap_err(),
+        "event",
+        "only a stop stands"
+    );
+    assert_eq!(
+        sup.stand_facts(&id, Some((&token, None)), "Nope")
+            .unwrap_err(),
+        "event"
+    );
+    assert_eq!(
+        sup.stand_facts(&id, Some((&token, Some("s-1"))), "Stop")
+            .unwrap_err(),
+        "session",
+        "a session the agent does not hold"
+    );
+    let first = sup.stand_facts(&id, Some((&token, None)), "Stop").unwrap();
+    assert_eq!(first.mail.role, agora_node::hook_mail::Role::Stop);
+    assert_eq!((first.seq, first.hook_working), (0, false));
+    sup.report_hook(&id, &report(&token, "working", 5, Some("s-1")), now)
+        .unwrap();
+    let working = sup
+        .stand_facts(&id, Some((&token, Some("s-1"))), "Stop")
+        .unwrap();
+    assert_eq!(
+        (working.seq, working.hook_working),
+        (5, true),
+        "its own session now"
+    );
+    sup.report_hook(&id, &report(&token, "idle", 6, None), now)
+        .unwrap();
+    // A later look is not checked again.
+    let idle = sup.stand_facts(&id, None, "Stop").unwrap();
+    assert_eq!((idle.seq, idle.hook_working), (6, false));
+    assert_eq!(said(&sup.stand_blocked(&id)), [(AgentState::Working, true)]);
+    let blocked = sup.stand_facts(&id, None, "Stop").unwrap();
+    assert_eq!((blocked.seq, blocked.hook_working), (6, true));
+    sup.set_self_report(false);
+    assert_eq!(sup.stand_facts(&id, None, "Stop").unwrap_err(), "disabled");
+    sup.stop(&id).unwrap();
+}
