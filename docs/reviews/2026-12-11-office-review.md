@@ -33,7 +33,8 @@ finding says whether it is **new**, **still open** from an earlier round, or **p
   - how zed is reached from the rail, from the map chip, and from Places → "Needs you (1)";
   - the shared project chosen in "Project across machines".
 - **Perf:** draw calls and triangles come from the same runs (§6). Frame timing needs a perf window (planned after v0.3.68) and
-  real-GPU runs (asked of mac and WHITE). Those numbers are **pending**; §6 says which steps wait for them.
+  real-GPU runs (asked of mac and WHITE). §6 has them: blackview's perf window, then mac's (2026-12-12); a phone's frame time is
+  still pending.
 
 ## 2. Limits the scene is built around (code)
 
@@ -501,13 +502,39 @@ clicked before the building's tag showed and measured the campus, and the script
 | --- | --- | --- |
 | Renders, shadow passes and rAF per 10 s: animating, paused, reduced, Office off screen, tab hidden, Office left; at 1 machine with 1, 8 and 100 agents, and at 5 and 12 machines | blackview perf window, real GPU | **done**: table above |
 | Same counts before and after steps 5, 6 and 8 | blackview, the same fixture and script | **done**: 5 and 6 above; 8 on WHITE (P2) |
-| Same on a real GPU elsewhere | mac (agent-71), WHITE (agent-127) | asked, pending |
+| Same on a real GPU elsewhere | mac (agent-71), WHITE (agent-127) | **mac done** (below); WHITE's P2 numbers are in step 8 |
 | Frame time on a phone at 5 and 12 machines | a real phone or mac Safari | pending |
 
 **The harness.** `scripts/perf-office-matrix.mjs` repeats these counts on any machine: a scenario is `fleet[+state][+floor]`, run
 against `npx vite` in `apps/web`, with the theme, the viewport (or a phone), the ANGLE back end and the Chromium taken from the
 environment (its header). It prints renders, shadow passes and rAF per second, the render time and the GPU the page got. On
 96cad3d63 here it gave back step 5b's row: one-8 campus 22.3 / 1.0 dark and 22.4 / 1.0 light, its floor 22.0 / 0.9 and 22.2 / 0.9.
+
+### On a mac's GPU (agent-71, 2026-12-12)
+
+The harness on 0dc8b9fbc (with t-6425), on an Apple M4 through ANGLE Metal, headless Chrome 158, 1440 × 900 at scale 1, day, every
+agent working, 25 s of settling and then a 10 s window, one context per case and theme. Every window was hooked and drew on the
+GPU. Load average was 1.5 to 2.9, with no cargo running. "Paused" clicks Pause motion first (a local addition to the script).
+
+| Campus, all working | Theme | Renders / shadow passes / rAF per s | Render p50 / p95 / max (ms) | Calls, triangles (last render) |
+| --- | --- | --- | --- | --- |
+| 5 machines | dark | 22.1 / 1.0 / 60 | 0.8 / 1.0 / 1.3 | 18, 92k |
+| 5 machines | light | 22.3 / 1.0 / 60 | 0.6 / 0.7 / 1.0 | 18, 92k |
+| 8 machines | dark | 22.0 / 1.0 / 60 | 0.4 / 0.7 / 0.9 | 21, 137k |
+| 8 machines | light | 22.2 / 1.0 / 60 | 0.6 / 0.9 / 1.1 | 21, 137k |
+| 12 machines | dark | 22.2 / 1.0 / 60 | 0.4 / 0.7 / 0.9 | 25, 195k |
+| 12 machines | light | 22.3 / 1.0 / 60 | 0.4 / 1.0 / 1.3 | 25, 195k |
+| 5, 8, 12 machines, paused | both | 0.2 / 0 / 0.2 | 0.3 to 0.7 (two renders) | as animating |
+
+**Reading.**
+- The loop runs at the same 22 renders a second as on blackview. The shadow map is drawn once a second at every size, and the page
+  keeps its full 60 rAF a second even at 12 machines, where blackview's AMD lost frames before step 8. Paused draws only the window's
+  own updates.
+- The render's CPU time stays near or under 1 ms at the 95th percentile at all sizes. The GPU's own frame time is not measured.
+- Calls and triangles are those of the last render, which had no shadow pass, so they are lower than counts taken on a render
+  with one.
+- Chrome logged that three.js falls back from `PCFSoftShadowMap` to `PCFShadowMap` (0.187). The scene asks for the soft one
+  (`scene.ts`), so what is drawn is already the plain PCF map. That is in follow-ups.
 
 ## 7. Plan, ranked (each step one push, under 1 h)
 
@@ -528,8 +555,8 @@ environment (its header). It prints renders, shadow passes and rAF per second, t
 | 12 | "Labels" caption backing | O8 | `office.css` | **done**: ff5d61550, 8cb34b12d |
 
 **Status (2026-12-12): every step is on main.** Steps 5 to 11: 5 749c13a46, 5b b8c12dcad, 6 1bf572dae, 7 251f7284a,
-8a 2918a5faf, 8b 016f6fb3f, 9 0160d27e7, 10 6d1142dcf, 11 7e5240203. Left, in [follow-ups](../backlog/follow-ups.md): the cat's own contact
-shadow, and the numbers still pending above (a mac real GPU, a phone's frame time). O5 (c) is decided: not taken.
+8a 2918a5faf, 8b 016f6fb3f, 9 0160d27e7, 10 6d1142dcf, 11 7e5240203. Left, in [follow-ups](../backlog/follow-ups.md): a phone's
+frame time. The cat's contact shadow is done (t-6425), and so are the mac numbers (above). O5 (c) is decided: not taken.
 
 Steps 1 to 4 make the Office tell the truth at scale and need no numbers: they come first. Steps 5, 6 and 8 wait for the perf window,
 and 9 waits for 8.

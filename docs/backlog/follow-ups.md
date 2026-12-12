@@ -544,9 +544,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   0.175.0 the `PostToolUse` `additionalContext` became a `developer` message, but the model didn't name it in its reply. A blocked stop
   did keep the turn going ([the note](../reviews/2026-12-12-hook-mail-real-runs.md)). Re-check on the next Codex release. The real runs
   on Windows and macOS (Claude Code and Codex) are still owed (**win**, **mac**).
-- **The 3D Office's numbers on other machines** (t-6313, 2026-12-12; **mac**). The review's "Pending numbers" still asks for the
-  renders and shadow-pass counts on a mac real GPU, and for a phone's frame time at 5 and 12 machines. `scripts/perf-office-matrix.mjs`
-  takes them (its header has the settings).
+- **A phone's frame time in the 3D Office** (t-6313, 2026-12-12; **mac**). The review's "Pending numbers" still asks for a real
+  phone's frame time at 5 and 12 machines (the mac GPU numbers are in). `scripts/perf-office-matrix.mjs` with `AGORA_PERF_PHONE=1`
+  only emulates a phone's size on the desktop's GPU; a real device needs Safari's Web Inspector or Chrome's remote debugging.
+- **The 3D Office asks three.js for `PCFSoftShadowMap`, which 0.187 no longer has** (2026-12-12, from the mac numbers). three.js logs
+  that it falls back to `PCFShadowMap`, so the scene already draws the plain map. Asking for `PCFShadowMap` (`scene.ts`) ends the
+  warning and changes nothing drawn; check with a still in both themes.
 
 ## Windows (**win**)
 
