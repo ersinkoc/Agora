@@ -1679,6 +1679,15 @@ impl MeshServer {
         let due: super::UntoldGone = {
             let mut b = self.untold_gone.lock().unwrap_or_else(|e| e.into_inner());
             b.retain(|(_, _, at_ms, _)| now_ms.saturating_sub(*at_ms) < super::UNTOLD_GONE_FOR_MS);
+            // t-6571: an agent that came back (registered again, so no longer dormant) runs and has its mail: its kept notices go
+            // untold. One dropped meanwhile (neither registered nor dormant) is still told.
+            {
+                let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+                b.retain(|(o, ..)| {
+                    m.agent_info(&o.recipient).is_none()
+                        || m.dormant_project(&o.recipient).is_some()
+                });
+            }
             let (due, later): (super::UntoldGone, super::UntoldGone) = std::mem::take(&mut *b)
                 .into_iter()
                 .partition(|(_, _, _, again)| *again <= now_ms);

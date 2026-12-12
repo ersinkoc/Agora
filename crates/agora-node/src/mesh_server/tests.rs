@@ -5964,6 +5964,51 @@ mod server_tests {
         }
     }
 
+    /// t-6571 (t-6459's follow-up): a "gone" notice kept for a sender on another machine while the link carried no notices is not sent
+    /// once the agent came back (registered again, so no longer dormant): it runs and has its mail. One dropped meanwhile is still told.
+    #[test]
+    fn a_kept_gone_notice_is_not_sent_once_the_agent_came_back() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-gone-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        let link = Arc::new(NoticeLink::default());
+        server.set_remote(link.clone());
+        let a = AgentId::new("a1");
+        server.register(notice_info("a1")).unwrap();
+        let now = now_ms();
+        server
+            .mesh
+            .lock()
+            .unwrap()
+            .leave_dormant(&a, "finished", now, now + 3_600_000);
+        server
+            .deliver_remote_linked(
+                "mac",
+                "lead",
+                &a,
+                "ping",
+                &[],
+                &agora_mesh::broker::PostLink {
+                    message_id: "m-41",
+                    ..Default::default()
+                },
+                "n",
+            )
+            .unwrap();
+        // Not resumed for it, the link down: the notice is kept.
+        assert_eq!(server.tell_gone(&a, "ended"), 1);
+        // The agent comes back (a resume registers it again, which ends its dormancy).
+        server.mesh.lock().unwrap().register(notice_info("a1"));
+        assert!(!server.is_dormant(&a));
+        server.hub_welcomed(&[agora_protocol::handshake::MESH_NOTICE_V1.to_string()]);
+        assert_eq!(server.retell_gone(), 0, "not told it is gone: it came back");
+        assert!(link.sent.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// t-6452: a sender on another machine of mail to a dormant agent the node did not resume is told it is gone once the hub link
     /// carries notices: kept untold while it does not, posted when it does (also after the agent was dropped), posted again a minute
     /// after the hub could not take it, once; one kept a day goes untold.
