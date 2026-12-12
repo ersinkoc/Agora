@@ -303,9 +303,9 @@ test with fake agents on two machines, the docs and the threat-model rows (T136 
 before it goes live; S3d-5 the hub offers `flow.v1` to windows.
 The used counts on `FlowChanged` (tasks taken, checks this hour) stay a follow-up.
 
-## Amendment B (Proposed, 2026-12-12): a flow's message to the person reaches them (t-6497)
+## Amendment B (Accepted 2026-12-12): a flow's message to the person reaches them (t-6497)
 
-Status: Proposed (agent-227 at agent-224's request, for the follow-up "A flow's message to the person on a machine's own board is only
+Status: Accepted 2026-12-12 with its schema (the maintainer, 2026-12-12: "11 öneriyi de kabul ediyorum"); proposed by agent-227 at agent-224's request, for the follow-up "A flow's message to the person on a machine's own board is only
 in the node's log"). It is a schema change, so nothing is built until the maintainer's OK.
 
 A `message` step with `to = "person"` (decision 1's table, `docs/specs/flows.md`) is meant for the person who enabled the flow. Today

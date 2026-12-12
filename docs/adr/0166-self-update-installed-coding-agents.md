@@ -113,9 +113,9 @@ Amends [ADR-0087](0087-install-and-update-coding-agents-from-the-window.md) and 
   enforce process-tree timeouts on Unix and Windows, and pass `agora-fake-agent` updater tests before
   real-machine verification on Linux, macOS, and Windows.
 
-## Amendment A: a machine says which of its kinds update themselves, and which can check (Proposed 2026-12-12, t-6441)
+## Amendment A: a machine says which of its kinds update themselves, and which can check (Accepted 2026-12-12, t-6441)
 
-Proposed 2026-12-12 by gmktec-ubuntu/agent-42 for t-6441, with blackview/agent-224 (the lead). It is a schema change, so it waits for
+Accepted 2026-12-12 with its schema (the maintainer, 2026-12-12: "11 öneriyi de kabul ediyorum"). Proposed 2026-12-12 by gmktec-ubuntu/agent-42 for t-6441, with blackview/agent-224 (the lead). It is a schema change, so it waits for
 the maintainer's explicit OK, and nothing is built on it before that.
 
 ### Context

@@ -1,6 +1,6 @@
 # 0176. Three counts the window cannot see yet: a flow's use, and a folder's held work for a window that opens later
 
-Status: Proposed
+Status: Accepted 2026-12-12 with its schema (the maintainer, 2026-12-12: "11 öneriyi de kabul ediyorum")
 Date: 2026-12-12
 
 Proposed by gmktec-ubuntu/agent-42 for t-6467, with blackview/agent-224 (the project leader), so the maintainer can decide three schema

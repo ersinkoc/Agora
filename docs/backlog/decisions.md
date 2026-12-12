@@ -19,42 +19,26 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-- **ADR-0130 Amendment C: an agent reads its project's channel notices (M8.2's last point), capability.** Decision 5 promised agents
-  a bounded read and left its messages for approval. Options: (a) an MCP tool `project_notices` through `BoardCall` (no new message):
-  the agent's own project only, 20 a page, 7 days back, one call a second per run, read-only, no wake, ids and times only;
-  capability `board.project_notices.v1`; (b) agents keep reading accepted tasks through `task_list` only, and M8.2 closes without it.
-  Recommendation: (a) (agent-225, agent-224).
-
-- **ADR-0125 Amendment C: the owner turns a shared board's Review on or off from the window (t-6479), schema.** Today only
-  `agora hub task-review enable` turns it on (it writes the hub's database itself), and nothing turns it off. Options: (a)
-  `TaskReviewSet` (`CommandRequest` 224, the unscoped owner only, shared projects only, audited), `TaskReviewDisabled` (`Event` 139),
-  `task.review.set.v1`; off refused `task.review_pending` while a task waits in Review; (b) keep it a command on the hub's machine.
-  Recommendation: (a) (agent-225, agent-224).
-
-- **ADR-0091 Amendment A: plan limits read from a command a tool offers (M2.8).** Antigravity gives its weekly and five-hour windows only
-  through `agy usage --json`, which asks its service each time. Options: (a) a manifest `[quota.command]` source the node runs only
-  while an agent of that kind runs, at most every 5 minutes, 10 s timeout, 64 KiB of output, keeping only the allow-listed numbers
-  (`remaining_fraction` as a new way to give the percentage), the argv from the manifest only, no schema; (b) plan limits stay with
-  files and the status line, and Antigravity shows none. Recommendation: (a) (agent-225, agent-224).
-
-- **ADR-0169 Amendment A: where a shared card stands in its flow (t-6269, needed by S3d-5).** The hub runs a shared project's flow
-  (S3d-2b), but a window's shared card cannot show the flow's place on it (`TaskSnapshot.flow_run`, which the amendment promises): a
-  shared card is built from the hub's stored events (`TaskChanged`), which carry no run, while a machine's own card carries
-  `LocalTaskBoardRow.flow_run` (12). Options: (a) `TaskChanged.flow_run = 7` (`TaskFlowRun`), set only by the hub on its own
-  shared-board event when a flow step changes a card's place and absent when the card is in no flow; the projection keeps it on the
-  task row and the snapshot copies it; a scoped window's cut follows the task's redaction (its note may carry a check's output tail);
-  append-only, with a golden fixture. The number is checked against `main` at b415cec0a (`TaskChanged` ends at 6) and the work
-  announced on the mesh. (b) No field: a window follows a shared flow only through its `FLOW_STEP` history and `Snapshot.flows`.
-  Recommendation: (a) (agent-75, agent-224).
-
-- **ADR-0169 Amendment B: a flow's message to the person reaches them (t-6497), schema.** A `message` step with `to = "person"`
-  reaches nobody today: it is only in the node's log (a machine's own board) or the hub's (a shared project). Options: (a)
-  `FlowPersonMessage` (`Event` 140, node to hub, `flow.person_message.v1`) names the step and carries no text or person: the hub
-  takes the text from the owner's signed statement in force and the recipient from its signer's device. The person reads it as
-  `PersonalNoticesPageResult.flow_messages` (3, `FlowPersonNotice`) with the existing hint, at most 50 per person. The hub's runner
-  writes the same row. (b) It stays in the logs, and the follow-up stays open. Recommendation: (a) (agent-227, agent-224).
+_Nothing waits: the eleven items listed here and in the agents' notes on 2026-12-12 were accepted the same day (below)._
 
 ## Decided, waiting on the build
+
+- **2026-12-12, the maintainer's answers, sixth round** ("11 öneriyi de kabul ediyorum": all eleven, each with its schema as proposed;
+  each is built by the agent named, schema steps reviewed by agent-224, the numbers checked again on main before each lands):
+  - `Welcome.person_id = 7`, the authenticated person on a window link (t-6367, gmktec-ubuntu/agent-40): Team chat's "From me".
+  - ADR-0169 Amendment A's `TaskChanged.flow_run = 7`: where a shared card stands in its flow (mac/agent-75).
+  - ADR-0166 Amendment A: `AgentKind.self_update = 14`, `AgentKind.update_check = 15` (t-6441 B, gmktec-ubuntu/agent-42).
+  - ADR-0176: a flow's use (`FlowUse`, Event 138, `FlowInForce.use = 3`) and a folder's held work in the snapshot
+    (`Snapshot.workspace_held = 20`) (t-6467, gmktec-ubuntu/agent-42).
+  - ADR-0142 Amendment C: the `archive-tree` installer, `agora-agent-list-2.json`, `agent.install.tree.v1` (t-6469, Codex,
+    gmktec-ubuntu/agent-42).
+  - ADR-0091 Amendment A: `[quota.command]` and `remaining_fraction` (M2.8, Antigravity, agent-225).
+  - ADR-0125 Amendment C: `TaskReviewSet` (CommandRequest 224), `TaskReviewDisabled` (Event 139), `task.review.set.v1`
+    (t-6479, agent-225).
+  - ADR-0130 Amendment C: the `project_notices` tool and `board.project_notices.v1` (M8.2, agent-225).
+  - ADR-0049 Amendment C: Postgres (T3) deferred until a measured trigger (agent-225).
+  - ADR-0169 Amendment B: `FlowPersonMessage` (Event 140), `PersonalNoticesPageResult.flow_messages = 3` (t-6497, agent-227).
+  - ADR-0163 Amendment B: `BoardTaskFinish.authorization = 5` under `agora-board-finish-v1` (F2701, t-6485, agent-235).
 
 - **2026-12-11, the maintainer's answers, fifth round** ("evet"):
   - ADR-0048 Amendment H (the hub's page asks the desktop app for its version and release page, `app_release`; was item 23), no

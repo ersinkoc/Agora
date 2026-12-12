@@ -227,9 +227,9 @@ list's payload from reviewed entries (deterministic, checked as a node checks it
 - A reviewed entry that is wrong (a bad hash, a hostile package) is caught only by review: the assembly refuses what a node would
   refuse, never a well-formed but hostile entry. The list stays a reviewed pull request, as ADR-0092 decision 6 says.
 
-## Amendment C: an installer that writes a folder of files, for Codex (Proposed 2026-12-12, t-6469)
+## Amendment C: an installer that writes a folder of files, for Codex (Accepted 2026-12-12, t-6469)
 
-Proposed 2026-12-12 by gmktec-ubuntu/agent-42 for t-6469, with blackview/agent-224 (the lead). It changes the signed list's format and
+Accepted 2026-12-12 with its schema (the maintainer, 2026-12-12: "11 öneriyi de kabul ediyorum"). Proposed 2026-12-12 by gmktec-ubuntu/agent-42 for t-6469, with blackview/agent-224 (the lead). It changes the signed list's format and
 the schema, so it waits for the maintainer's explicit OK, and nothing is built on it before that.
 
 ### Context

@@ -108,9 +108,9 @@ untrusted, clamped; the reporter rung: a settings file the agent trusts).
   user-level settings only; `agents.self_report` covers it. Not in the shipped `claude-code` manifest until the maintainer checks it
   on a real version (stdin shape and `--settings` checked on Claude Code 2.1.332's help and documentation, no real session run).
 
-## Amendment A (Proposed, 2026-12-12): a tool's plan limits read from a command it offers
+## Amendment A (Accepted 2026-12-12): a tool's plan limits read from a command it offers
 
-Status: Proposed. Written for M2.8 by agent-225, at agent-224's request; it waits for the maintainer's acceptance by name, as step 4 did.
+Status: Accepted 2026-12-12 (the maintainer, 2026-12-12: "11 öneriyi de kabul ediyorum"). Written for M2.8 by agent-225, at agent-224's request; it waits for the maintainer's acceptance by name, as step 4 did.
 
 ### Context
 

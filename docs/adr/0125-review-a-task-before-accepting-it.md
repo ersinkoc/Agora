@@ -176,7 +176,7 @@ emit review events" and "the existing agent tools cannot move a task out of Revi
 
 ## Amendment C. The owner turns a shared board's Review on or off from the window
 
-Status: Proposed (2026-12-12, t-6479, agent-225 at agent-224's request). Schema: waits for the maintainer's OK; nothing is built on it.
+Status: Accepted 2026-12-12 with its schema (the maintainer, 2026-12-12: "11 öneriyi de kabul ediyorum"); proposed (2026-12-12, t-6479, agent-225 at agent-224's request). Schema: waits for the maintainer's OK; nothing is built on it.
 
 ### Context
 

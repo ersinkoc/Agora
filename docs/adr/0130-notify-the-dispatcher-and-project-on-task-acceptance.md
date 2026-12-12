@@ -201,9 +201,9 @@ already carries `dispatch_ref` into its claim. Tests: `hub/task_give.rs`
 `a_leaders_accepted_give_tells_the_owner_who_set_the_grant_it_was_given_under`, `net/personalNotices.test.ts`,
 `components/boardTaskDetails.test.tsx`.
 
-## Amendment C (Proposed, 2026-12-12): an agent reads its project's channel notices
+## Amendment C (Accepted 2026-12-12): an agent reads its project's channel notices
 
-Status: Proposed (agent-225 at agent-224's request; M8.2's last open point). It waits for the maintainer's OK of the capability and the
+Status: Accepted 2026-12-12 (the maintainer, 2026-12-12: "11 öneriyi de kabul ediyorum"); proposed by agent-225 at agent-224's request (M8.2's last open point). It waits for the maintainer's OK of the capability and the
 tool's contract; nothing is built on it.
 
 ### Context

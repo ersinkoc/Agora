@@ -165,9 +165,9 @@ the reviewer is a person, kept. Threat model T112.
 "An agent on another machine" (`board-owner-elsewhere`, `tui-board-owner-elsewhere`); when an update hides the owner, the window drops
 the anchor it kept for the task (the TUI reads every change from a fresh snapshot). A node's own row is never taken as hidden.
 
-## Amendment C (Proposed, 2026-12-12): when T3 starts, measured
+## Amendment C (Accepted 2026-12-12): when T3 starts, measured
 
-Status: Proposed (agent-225, agent-224; M2.4). The plan behind it is
+Status: Accepted 2026-12-12 (the maintainer, 2026-12-12: "11 öneriyi de kabul ediyorum"); proposed by agent-225 and agent-224 (M2.4). The plan behind it is
 [the Postgres store plan](../reviews/2026-12-12-postgres-store-plan.md).
 
 Decision 1 starts a Postgres store (T3) "only when a measured need appears". This amendment says what that measurement is, so T3 is not
