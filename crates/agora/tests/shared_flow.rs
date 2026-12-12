@@ -693,13 +693,12 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
                 .is_some_and(|t| t.claimed_by_agent_id == b_key)
     });
     // The claim with the lost reference was refused: the card was claimed once, by the hub's second give, and the flow went on
-    // with it (its check runs on beta, so beta recorded that give).
+    // with it (its check runs on beta, so beta recorded that give). Beta says it carried a give out only after its claim and the
+    // prompt, so on a loaded machine that comes later: waited for here, and counted once more at the end.
     assert_eq!(served.claims(&second), std::slice::from_ref(&b_key));
-    assert_eq!(
-        served.dispatched(&second),
-        1,
-        "the lost give was not carried out"
-    );
+    wait("the second card's give carried out on beta", || {
+        served.dispatched(&second) > 0
+    });
     // The third card's give is held after beta's claim, before its record (8 s).
     hold("record 8000\n");
     let done = tools.call(
@@ -759,6 +758,12 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
         served.flow_steps(&third)
     );
 
+    // The give lost with the hub's restart was never carried out: beta carried out the second card's give once.
+    assert_eq!(
+        served.dispatched(&second),
+        1,
+        "the lost give was not carried out"
+    );
     // Alpha, whose policy gives no flow work, was never given a card.
     for task in [&first, &second, &third] {
         assert!(!served.claims(task).contains(&a_key), "{task}");
