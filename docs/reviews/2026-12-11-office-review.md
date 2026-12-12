@@ -144,7 +144,7 @@ part is a button, as in O2).
 
 **Cost.** About 20 min.
 
-### O5 — A floor of 10, 30 or 100 agents looks the same, and so does a building of 1 or 100 (new, medium; needs a decision)
+### O5 — A floor of 10, 30 or 100 agents looks the same, and so does a building of 1 or 100 (new, medium; decided)
 
 **Evidence.** From 9 agents on, the floor draws the same nine desks: one-9 to one-100 are all 50–52 calls and 82k triangles. On the
 campus, a building of one agent and one of 100
@@ -161,6 +161,9 @@ I recommend **(a) plus (c)**: the Office's promise is that you see the fleet, an
 window's numbers for 100 instanced figures.
 
 **Cost.** (a) about 1 h. (b) about 20 min. (c) about 45 min.
+
+**Decision (2026-12-12, agent-224).** (a): past nine desks, a floor gains a hot-desk bench of instanced figures, one per agent,
+coloured by state, and the "+N" stays as it is now. (c) is not taken for now. Step 9 builds it.
 
 ### O6 — Ten projects on one machine: the building draws four floors and says nothing of the other six (new, medium)
 
@@ -212,6 +215,10 @@ The 12-machine limit applies here too (`Office.tsx:416`, `scene.ts:305`). O1's r
 - **M1 — The cat's motion means something** (new, low, about 45 min). With nothing to report, it sleeps on its cushion: no
   motion, no frames. When an agent needs you it walks to that desk and sits there, a second cue beside the halo. It sits on the
   floor shown, or in the courtyard nearest that building on the campus. This also removes P1's cost when nothing happens.
+  - **Done** in steps 5 and 5b. With nothing to report, the cat dozes at its stop and the loop stops (step 5). When an agent needs
+    you, it walks to a spot beside that agent's desk on the floor shown, or to the point of the forecourt nearest that building on
+    the campus. It waits there turned to the agent until the agent no longer needs you, then walks back to its round. Under reduced
+    motion it is there at once. Counts are under "After step 5b".
 - **M2 — Finished reads as done** (new, low, about 30 min). A short stand-and-stretch on the change, then the screen shows the
   green tick, so the desk says it, not the pose.
 - **M3 — Stalled gets its own pose** (still open from Gap 17, low, about 30 min). Hands off the keyboard, head down, no sway.
@@ -411,6 +418,27 @@ shadow pass and the zeros do not.
 - **What is left for the cat.** Its shadow could be a contact shadow, like the figures' feet, so that its walk no longer needs the
   shadow map. That is a follow-up, measured the same way.
 
+### After step 5b (2026-12-12)
+
+The same fixture and GPU, on 016f6fb3f and with step 5b, fleet one-8 with its usual states (one agent needs you), 20 s of settling
+and then a 10 s window. Before 5b the cat walked its round while the agent waited; now it waits beside the agent.
+
+| View | 016f6fb3f: renders / shadow passes per s | Step 5b |
+| --- | --- | --- |
+| Campus, dark | 22.7 / 13.5 | 22.5 / **1.0** |
+| Campus, light | 22.9 / 13.1 | 22.6 / **1.0** |
+| Floor of the agent who needs you, dark | 21.9 / 17.2 | 22.4 / **1.0** |
+| Floor of the agent who needs you, light | 22.1 / 16.4 | 22.3 / **1.0** |
+
+**Reading.**
+- The loop still runs, for the halo and the marker; that is wanted.
+- With the cat seated, nothing casts a moving shadow, so only step 6's once-a-second pass is left.
+- On the floor the cat waits 1.02 m from the agent, beside its desk: far enough that the crowd never nudges either of them.
+  Stills: [dark](../ux/screens/office-audit/2026-12-12-t6313-cat-waits-dark.png),
+  [light](../ux/screens/office-audit/2026-12-12-t6313-cat-waits-light.png).
+- On the campus it waits at the point of the forecourt nearest the building. The forecourt's walkable strip is in front of the
+  pavilion, so on the campus it reads as a small cue at best; the halo and the tag carry the message there.
+
 ### Pending numbers (marked in the plan)
 
 | Measurement | Where | Status |
@@ -429,7 +457,7 @@ shadow pass and the zeros do not.
 | 3 | "+N" counts the whole floor ("+5 · 21 more in Places") | O4 | `Office.tsx:299`, `scene.ts` placeLabels | no |
 | 4 | Phone campus with five or more machines: full tags for needs-you and the busiest two, state dots for the rest, "+N machines" | O3 | `Office.tsx`, `scene.ts` placeLabels, `office.css` | no (phone-frame e2e, both themes) |
 | 5 | The loop stops when nothing moves (idle figures hold still, the cat sleeps) | M1, P1 (1) | `cat.ts`, `garden.ts`, `scene.ts` tick | **done**: counts above |
-| 5b | The cat goes to the agent who needs you | M1 | `cat.ts`, `scene.ts` | no |
+| 5b | The cat goes to the agent who needs you | M1 | `cat.ts`, `scene.ts` | **done**: counts above |
 | 6 | Shadows re-render only on real movement | P1 (2) | `shadowPass.ts`, `scene.ts` tick | **done**: counts above |
 | 7 | Camera eases between poses, damping on | N1 | `scene.ts` reset | **done**: the ease came with t-6314; damping and one frame loop |
 | 8 | Campus level of detail past four buildings | P2 | `crowdDots.ts`, `scene.ts`, `scenery.ts` | **done**: WHITE numbers in P2 |

@@ -107,7 +107,9 @@ a building or travel in pneumatic capsules through the hub between buildings. Ne
 and delivered handoffs move as cards. A task delivery brings the recipient
 to the board. The approval marker comes from the same state as **Needs you**. The cat walks through
 the office and across the sorting pavilion's forecourt, looks around at stops, and naps on its
-cushion by the meeting room. It gets up when an agent comes near. The iguana rests in a habitat on the meeting table. Offline machines stay in the directory. In dense scenes, use the directory to visit
+cushion by the meeting room. It gets up when an agent comes near. When nothing happens it dozes off at its next stop. When an agent
+needs you, it walks over and waits beside that agent (on the campus, at the edge of the forecourt nearest that building), then goes
+back to its round. The iguana rests in a habitat on the meeting table. Offline machines stay in the directory. In dense scenes, use the directory to visit
 buildings, floors and desks beyond the ones displayed at first.
 
 The campus has cutaway buildings around a sorting pavilion, planted paths and a reflecting pool.

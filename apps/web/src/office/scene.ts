@@ -18,7 +18,8 @@ import {
 import { LiftCabin, LIFT_LANDING_TOP, liftRideHeight } from './lift';
 import { RECALL_LIMIT, RecallTrail, type RecallCue } from './recall';
 import { Blocks, LEVEL_H, capsule, desk, floorSignal, officeFloor, officePalette, paper, iguana, roomInterior, tube, type FloorPaint, type FloorSignal } from './scenery';
-import { CAT_RADIUS, courtyardCatRoute, officeCat, officeCatRoute } from './cat';
+import { measureRoute, placeOnRoute } from './navigation';
+import { CAT_RADIUS, catPath, catSeatAtDesk, catSeatNear, circuitDistanceNear, courtyardCatRoute, officeCat, officeCatRoute } from './cat';
 import { avatar, figureColours } from './avatar';
 import { CrowdDots, fullFigures, type DotColours } from './crowdDots';
 import { FloorPulse } from './floorPulse';
@@ -70,6 +71,8 @@ interface Figure {
   /** Paints the desk and the mark for a state, in place: a change of state rebuilds nothing. */
   paint: (state: OfficeAgent['state']) => void;
   agent: OfficeAgent;
+  /** Where the cat waits when this agent needs you (t-6313 step 5b): beside its desk on the floor shown, or on the forecourt. */
+  catSeat?: { spot: Vector3; face: Vector3 };
   live: boolean;
   visitSeconds?: number;
   boardWalkSeconds: number;
@@ -199,6 +202,8 @@ export class OfficeScene {
   private cat?: ReturnType<typeof officeCat>;
   private catLocation?: string;
   private catBody?: CrowdBody;
+  /** A seat the cat found no way to, so it is not asked again each frame. */
+  private catMissed?: Vector3;
   private catSurface?: CrowdSurface;
   private crowds: CrowdBody[][] = [];
   private lifts = new Map<string, SceneLift>();
@@ -591,6 +596,7 @@ export class OfficeScene {
         active: levels.map((floor) => building.online && !!floor?.agents.some((a) => a.state === 'working' || a.state === 'needs-you')),
       });
       const view = officeGarden(b, p, base, style.facade, levels.length, landscape, building.online);
+      const courtyardSeat = !showFloor && catRoute ? catSeatNear(catRoute, base) : undefined;
       this.model.add(view.car);
       this.lifts.set(building.id, { use: lift, cabin, view, shadowKey: `lift:${building.id}` });
       const port = new Vector3(base.x + 7.55, this.post.y, base.z + 4.65);
@@ -611,10 +617,12 @@ export class OfficeScene {
         this.addTarget({ machine: building.id, floor: active ? floor?.id : undefined }, origin,
           new Vector3(FLOOR_W, 0.65, FLOOR_D), -0.02);
         if (!floor) return;
+        let catFloor = false;
         if (showFloor) {
           this.walker.setObstacles(obstacles);
           if (building.online) {
             catRoute = officeCatRoute(origin, desks.length);
+            catFloor = !!catRoute;
             if (catRoute) {
               this.catBody = new CrowdBody(0.39, CAT_RADIUS, 3);
               this.catSurface = floorSurface;
@@ -654,6 +662,7 @@ export class OfficeScene {
             dot = dotColours.length;
             dotColours.push({ body: suit, head: shell, state: status });
           }
+          const catSeat = !catRoute ? undefined : showFloor ? (catFloor ? catSeatAtDesk(catRoute, deskIndex) : undefined) : courtyardSeat;
           const stop = slotByAgent.get(agent.id)!;
           const gardens = gardenRoutes(origin, base, desks.length, deskIndex, landscape, stop.court);
           const home = gardens.commute.points[0]!;
@@ -674,7 +683,7 @@ export class OfficeScene {
             figure.stateMark.visible = false;
             this.dots?.paint(dot, figureColours(this.palette, { ...agent, state }, deskIndex, building.online).status);
           };
-          const actor: Figure = { ...figure, dot, paint: (state) => { paintDesk(state); figure.paint(state); paintDot(state); }, home, board, agent,
+          const actor: Figure = { ...figure, dot, paint: (state) => { paintDesk(state); figure.paint(state); paintDot(state); }, home, board, agent, catSeat,
             live: building.online, labelHeight,
             shadow: surface ? { index: this.figures.size, surface } : undefined, gardens, trip, seat, heading: previous?.heading ?? 0, stride: previous?.stride ?? 0,
             crowd: body, floorSurface, gardenSurface, lift, gardenSlot: stop.slot, gardenSlots: stop.slots, resting: false,
@@ -1266,6 +1275,7 @@ export class OfficeScene {
       const { patrol } = this.cat;
       const { anchor } = this.catBody;
       patrol.advance(seconds, anchor, !this.stirring && !this.flights.length);
+      if (this.callCat(this.cat, anchor)) patrol.advance(0, anchor);
       if (seconds > 0 && this.catSurface && patrol.stopped && this.agentNearCat(anchor)) patrol.wake(anchor);
       this.catBody.surface = this.catSurface;
     }
@@ -1337,6 +1347,39 @@ export class OfficeScene {
     for (const { cabin, shadowKey } of this.lifts.values()) marks.note(shadowKey, 0, cabin.height, 0);
     for (const flight of this.flights) if (flight.model.visible) marks.touch();
     return marks.due(now);
+  }
+
+  /** t-6313 step 5b: the cat goes to the agent who needs you, stays with it while it still does, then goes back to its round.
+   *  Under reduced motion it is there at once. True when it set off, so the caller places it. */
+  private callCat(cat: NonNullable<OfficeScene['cat']>, anchor: Vector3) {
+    const { patrol, route } = cat;
+    const called = patrol.called;
+    let wanted: Figure | undefined;
+    for (const figure of this.figures.values()) {
+      if (!figure.catSeat || !figure.live || figure.agent.state !== 'needs-you') continue;
+      if (figure.agent.id === called) {
+        wanted = figure;
+        break;
+      }
+      wanted ??= figure;
+    }
+    const instant = this.reduced.matches;
+    if (wanted) {
+      const { spot, face } = wanted.catSeat!;
+      if (spot === this.catMissed || patrol.calledTo(wanted.agent.id, spot)) return false;
+      const path = catPath(route, anchor, spot);
+      if (!path) {
+        this.catMissed = spot;
+        return false;
+      }
+      patrol.call(wanted.agent.id, path, face, instant);
+      return true;
+    }
+    if (called === undefined) return false;
+    const resume = circuitDistanceNear(route, anchor);
+    const back = catPath(route, anchor, placeOnRoute(route, resume, new Vector3()));
+    patrol.release(back ?? measureRoute([anchor.clone()]), resume, instant || !back);
+    return true;
   }
 
   private agentNearCat(anchor: Vector3) {

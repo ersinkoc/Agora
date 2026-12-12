@@ -1,6 +1,6 @@
 import { DynamicDrawUsage, Euler, Group, Matrix4, Quaternion, Vector3 } from 'three';
 import { PAVILION_DECK, pavilionFurniture, pavilionFront } from './campusPlan';
-import { catCushion, type FloorPoint } from './floorPlan';
+import { DESK_STANDING_Z, catCushion, deskPosition, type FloorPoint } from './floorPlan';
 import { floorNavigation, measureRoute, navigation, placeOnRoute, type MeasuredRoute, type FindRoute } from './navigation';
 import type { Blocks, Palette } from './scenery';
 
@@ -13,7 +13,9 @@ const DOZE_SECONDS = 2.4;
 type CatStopKind = 'nap' | 'watch';
 interface CatWaypoint extends FloorPoint { stop?: CatStopKind }
 interface CatStop { kind: CatStopKind; distance: number; begins: number; duration: number }
-export interface CatRoute extends MeasuredRoute { stops: CatStop[]; duration: number }
+/** `find`, `origin` and `y` let the cat leave its circuit (t-6313 step 5b): paths on the same floor or forecourt, around the same
+ *  furniture. */
+export interface CatRoute extends MeasuredRoute { stops: CatStop[]; duration: number; find: FindRoute; origin: Vector3; y: number }
 
 function circuit(points: readonly CatWaypoint[], route: FindRoute, origin: Vector3, y: number): CatRoute | undefined {
   const waypoints = [points[0]!];
@@ -34,7 +36,7 @@ function circuit(points: readonly CatWaypoint[], route: FindRoute, origin: Vecto
     delay += duration;
     return { kind, distance, begins, duration };
   });
-  return { ...path, stops, duration: path.length / CAT_SPEED + delay };
+  return { ...path, stops, duration: path.length / CAT_SPEED + delay, find: route, origin, y };
 }
 
 export function officeCatRoute(origin: Vector3, desks: number) {
@@ -52,6 +54,55 @@ export function courtyardCatRoute(hub: Vector3) {
     { x: 0, z: 2.70, stop: 'watch' }, { x: -2.68, z: 2.59 },
   ], route, hub, 0.152);
 }
+
+/** A walk from `from` to `to` around the route's furniture, at its height; undefined when either end is blocked or out of reach. */
+export function catPath(route: CatRoute, from: Vector3, to: Vector3): MeasuredRoute | undefined {
+  const { origin, y } = route;
+  const points = route.find({ x: from.x - origin.x, z: from.z - origin.z }, { x: to.x - origin.x, z: to.z - origin.z });
+  return points && measureRoute(points.map(({ x, z }) => new Vector3(x + origin.x, y, z + origin.z)));
+}
+
+/** Where the cat waits for an agent who needs you, on the floor (t-6313 step 5b): in the aisle beside the agent's place at
+ *  desk `index`, out of its way, turned to it. Undefined when no such spot can be reached from the circuit. */
+export function catSeatAtDesk(route: CatRoute, index: number) {
+  const { x, z } = deskPosition(index);
+  const face = new Vector3(x + route.origin.x, route.y, z + DESK_STANDING_Z + route.origin.z);
+  for (const [dx, dz] of DESK_SEATS) {
+    const spot = new Vector3(x + dx + route.origin.x, route.y, z + dz + route.origin.z);
+    if (catPath(route, route.points[0]!, spot)) return { spot, face };
+  }
+  return undefined;
+}
+
+/** Where the cat waits on the forecourt for an agent in a building who needs you: the point of its circuit nearest that building. */
+export function catSeatNear(route: CatRoute, building: Vector3) {
+  const spot = placeOnRoute(route, circuitDistanceNear(route, building), new Vector3());
+  return { spot, face: building.clone().setY(route.y) };
+}
+
+/** The distance along the circuit of its point nearest `to`, at a step of a tenth of a unit. */
+export function circuitDistanceNear(route: CatRoute, to: Vector3) {
+  const point = new Vector3();
+  let best = 0;
+  let nearest = Infinity;
+  for (let distance = 0; distance < route.length; distance += 0.1) {
+    placeOnRoute(route, distance, point);
+    const gap = (point.x - to.x) ** 2 + (point.z - to.z) ** 2;
+    if (gap < nearest) {
+      nearest = gap;
+      best = distance;
+    }
+  }
+  return best;
+}
+
+/** Beside a desk's standing place (its local offset): clear of the desks in front and behind, and far enough from the agent that
+ *  the crowd never pushes them apart. */
+const DESK_SEATS = [[0.78, 0.92], [-0.78, 0.92], [0.86, 0.66], [-0.86, 0.66]] as const;
+
+/** t-6313 step 5b: a walk off the circuit, to the agent who needs you (`face`: it waits there, turned to them) or back to the
+ *  circuit (`resume`: where it goes on with its round). */
+export interface CatTrip { path: MeasuredRoute; at: number; key: string; face?: Vector3; resume?: number }
 
 function ease(progress: number) {
   const t = Math.max(0, Math.min(1, progress));
@@ -71,9 +122,59 @@ export class CatPatrol {
   private held = false;
   private drowse = 0;
 
-  constructor(private readonly route: CatRoute, elapsed = 0, motionTime = elapsed) {
+  constructor(private readonly route: CatRoute, elapsed = 0, motionTime = elapsed, private detour?: CatTrip) {
     this.elapsed = elapsed % route.duration;
     this.motionTime = motionTime;
+  }
+
+  /** The walk off the circuit it is on, if any, kept across a rebuild of the same place. */
+  get trip() { return this.detour; }
+  /** The agent it went to (t-6313 step 5b), while it walks there or waits there. */
+  get called() { return this.detour?.face ? this.detour.key : undefined; }
+  /** Whether it is on its way to, or waiting at, `spot`. */
+  calledTo(key: string, spot: Vector3) {
+    const trip = this.detour;
+    return !!trip?.face && trip.key === key && trip.path.points.at(-1)!.distanceToSquared(spot) < 1e-6;
+  }
+
+  /** Goes to the agent who needs you along `path`, and waits at its end turned to `face`. `instant` (reduced motion): already there. */
+  call(key: string, path: MeasuredRoute, face: Vector3, instant = false) {
+    this.detour = { path, at: instant ? path.length : 0, key, face };
+    this.leaveRound(instant);
+  }
+
+  /** Walks `path` back to its circuit, and goes on with its round from `resume` along it. */
+  release(path: MeasuredRoute, resume: number, instant = false) {
+    this.detour = { path, at: instant ? path.length : 0, key: '', resume };
+    this.leaveRound(instant);
+  }
+
+  private leaveRound(instant: boolean) {
+    this.stop = undefined;
+    this.held = false;
+    this.drowse = 0;
+    this.sleeping = 0;
+    this.watching = 0;
+    this.settling = instant ? 1 : 0;
+  }
+
+  /** Which way it faces: its nose along the way it walks, or to the agent it waits for. Undefined on a walk of no length. */
+  heading(next: Vector3, back: Vector3) {
+    const trip = this.detour;
+    if (trip?.face && trip.at >= trip.path.length) {
+      placeOnRoute(trip.path, trip.at, back);
+      next.copy(trip.face);
+    } else if (trip) {
+      placeOnRoute(trip.path, Math.min(trip.path.length, trip.at + 0.12), next);
+      placeOnRoute(trip.path, Math.max(0, trip.at - 0.12), back);
+    } else {
+      const { length } = this.route;
+      placeOnRoute(this.route, (this.distance + 0.12) % length, next);
+      placeOnRoute(this.route, (this.distance + length - 0.12) % length, back);
+    }
+    const dx = back.x - next.x;
+    const dz = back.z - next.z;
+    return dx * dx + dz * dz > 1e-8 ? Math.atan2(dx, dz) : undefined;
   }
 
   get time() { return this.elapsed; }
@@ -86,6 +187,10 @@ export class CatPatrol {
    *  the office stirs again it wakes and goes on with its round. */
   advance(seconds: number, out: Vector3, quiet = false) {
     this.motionTime += seconds;
+    if (this.detour) {
+      this.walkTrip(this.detour, seconds, out);
+      return;
+    }
     if (quiet && this.stop) {
       this.held = true;
       this.drowse = Math.min(1, this.drowse + seconds / DOZE_SECONDS);
@@ -104,6 +209,29 @@ export class CatPatrol {
     this.elapsed = (this.elapsed + seconds) % this.route.duration;
     this.sample(out);
     this.sleeping = Math.max(this.sleeping, ease(this.drowse));
+  }
+
+  private walkTrip(trip: CatTrip, seconds: number, out: Vector3) {
+    trip.at = Math.min(trip.path.length, trip.at + seconds * CAT_SPEED);
+    placeOnRoute(trip.path, trip.at, out);
+    const there = trip.at >= trip.path.length;
+    if (there && trip.resume !== undefined) {
+      this.detour = undefined;
+      this.elapsed = this.timeAt(trip.resume);
+      this.sample(out);
+      return;
+    }
+    this.distance = trip.at;
+    // Waiting: it settles and looks at the agent, with only a small turn of the head.
+    this.settling = there ? Math.min(1, this.settling + seconds / 0.24) : 0;
+    this.watching = 0.3 * this.settling;
+  }
+
+  /** The circuit's clock at `distance` along it: walking time plus the stops before it. */
+  private timeAt(distance: number) {
+    let delay = 0;
+    for (const stop of this.route.stops) if (stop.distance < distance) delay += stop.duration;
+    return (distance / CAT_SPEED + delay) % this.route.duration;
   }
 
   wake(out: Vector3) {
@@ -181,25 +309,21 @@ export function officeCat(b: Blocks, p: Palette, route: CatRoute, previous?: Cat
   const back = new Vector3();
   let lastTime = -1;
   let lastAnimationTime = -1;
-  let lastDistance = -1;
   const cadencePerUnit = Math.round(route.length / 0.41) * Math.PI * 2 / route.length;
   const startingTime = previous?.time ?? (route.stops[0]?.kind === 'nap' ? SLEEP_BLEND + 0.22 : 0);
-  const patrol = new CatPatrol(route, startingTime, previous?.animationTime);
+  const patrol = new CatPatrol(route, startingTime, previous?.animationTime, previous?.trip);
   return {
     model,
     patrol,
+    route,
     draw(position: Vector3) {
       model.position.copy(position);
       const { time, animationTime, distance, settling, sleeping, watching } = patrol;
       if (lastTime === time && lastAnimationTime === animationTime) return;
       lastTime = time;
       lastAnimationTime = animationTime;
-      if (lastDistance !== distance) {
-        lastDistance = distance;
-        placeOnRoute(route, (distance + 0.12) % route.length, next);
-        placeOnRoute(route, (distance + route.length - 0.12) % route.length, back);
-        model.rotation.y = Math.atan2(back.x - next.x, back.z - next.z);
-      }
+      const heading = patrol.heading(next, back);
+      if (heading !== undefined) model.rotation.y = heading;
       const cadence = distance * cadencePerUnit;
       const bodyHeight = 1 - 0.34 * sleeping;
       const breath = Math.sin(animationTime * 4.6) * 0.009 * sleeping;

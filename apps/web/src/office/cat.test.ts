@@ -1,8 +1,8 @@
 import { Color, InstancedMesh, Matrix4, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { CAT_RADIUS, CatPatrol, courtyardCatRoute, officeCat, officeCatRoute } from './cat';
+import { CAT_RADIUS, CatPatrol, catPath, catSeatAtDesk, catSeatNear, circuitDistanceNear, courtyardCatRoute, officeCat, officeCatRoute } from './cat';
 import { pavilionFurniture, pavilionFront } from './campusPlan';
-import { BASE_FLOOR_Y, catCushion, floorObstacles, insideFloor, type WalkObstacle } from './floorPlan';
+import { BASE_FLOOR_Y, catCushion, floorObstacles, hasClearance, insideFloor, type WalkObstacle } from './floorPlan';
 import { Blocks, type Palette } from './scenery';
 import { clearSegment, placeOnRoute, type MeasuredRoute } from './navigation';
 
@@ -132,5 +132,111 @@ describe('the cat in a quiet office (t-6313 step 5)', () => {
     patrol.advance(0, start);
     for (let frame = 0; frame < 30 * 30; frame++) patrol.advance(1 / 30, at, false);
     expect(patrol.asleep).toBe(false);
+  });
+});
+
+describe('the cat and the agent who needs you (t-6313 step 5b)', () => {
+  const floor = new Vector3(12, BASE_FLOOR_Y, 27);
+  const at = new Vector3();
+  const next = new Vector3();
+  const back = new Vector3();
+  const walk = (patrol: CatPatrol, seconds: number) => {
+    for (let frame = 0; frame < seconds * 30; frame++) patrol.advance(1 / 30, at, false);
+  };
+
+  it('has a seat it can reach beside every desk, clear of the furniture, and far enough from the agent not to push it', () => {
+    for (let desks = 1; desks <= 9; desks++) {
+      const route = officeCatRoute(floor, desks)!;
+      for (let index = 0; index < desks; index++) {
+        const seat = catSeatAtDesk(route, index);
+        expect(seat, `${desks} desks, desk ${index}`).toBeDefined();
+        const { spot, face } = seat!;
+        expect(hasClearance(spot.x - floor.x, spot.z - floor.z, floorObstacles(desks), CAT_RADIUS)).toBe(true);
+        expect(insideFloor(spot.x - floor.x, spot.z - floor.z, CAT_RADIUS)).toBe(true);
+        const gap = Math.hypot(spot.x - face.x, spot.z - face.z);
+        // The crowd keeps a cat (0.39) and an agent (0.40) 0.87 apart; nearer, it would nudge them every frame.
+        expect(gap).toBeGreaterThan(0.87);
+        expect(gap).toBeLessThan(1.1);
+      }
+    }
+  });
+
+  it('walks to the seat, waits there turned to the agent, then walks back and goes on with its round', () => {
+    const route = officeCatRoute(floor, 9)!;
+    const patrol = new CatPatrol(route, 0);
+    patrol.advance(1, at);
+    const { spot, face } = catSeatAtDesk(route, 4)!;
+    patrol.call('agent-a', catPath(route, at, spot)!, face);
+    expect(patrol.called).toBe('agent-a');
+    expect(patrol.stopped).toBe(false);
+    walk(patrol, 30);
+    expect(at.distanceTo(spot)).toBeLessThan(1e-6);
+    expect(patrol.calledTo('agent-a', spot)).toBe(true);
+    expect(patrol.settling).toBe(1);
+    expect(patrol.asleep).toBe(false);
+    // Turned to the agent: its nose (local -z) points from the seat to the agent.
+    const heading = patrol.heading(next, back)!;
+    const nose = new Vector3(0, 0, -1).applyAxisAngle(new Vector3(0, 1, 0), heading);
+    const toAgent = face.clone().sub(spot).setY(0).normalize();
+    expect(nose.dot(toAgent)).toBeGreaterThan(0.999);
+    // It stays put while it waits, even with the office quiet.
+    const seated = at.clone();
+    for (let frame = 0; frame < 30 * 20; frame++) patrol.advance(1 / 30, at, true);
+    expect(at).toEqual(seated);
+
+    const resume = circuitDistanceNear(route, at);
+    const onCircuit = placeOnRoute(route, resume, new Vector3());
+    patrol.release(catPath(route, at, onCircuit)!, resume);
+    expect(patrol.called).toBeUndefined();
+    walk(patrol, 10);
+    expect(patrol.trip).toBeUndefined();
+    // Back on its round: a few seconds on, it is still on the circuit.
+    walk(patrol, 3);
+    const offCircuit = Math.min(...Array.from({ length: Math.ceil(route.length * 20) }, (_, i) =>
+      placeOnRoute(route, i / 20, new Vector3()).distanceTo(at)));
+    expect(offCircuit).toBeLessThan(0.06);
+  });
+
+  it('is at the seat at once under reduced motion, and back on its round at once after', () => {
+    const route = officeCatRoute(floor, 9)!;
+    const patrol = new CatPatrol(route, 0);
+    patrol.advance(0, at);
+    const { spot, face } = catSeatAtDesk(route, 0)!;
+    patrol.call('agent-a', catPath(route, at, spot)!, face, true);
+    patrol.advance(0, at);
+    expect(at.distanceTo(spot)).toBeLessThan(1e-6);
+    expect(patrol.settling).toBe(1);
+    const resume = circuitDistanceNear(route, at);
+    patrol.release(catPath(route, at, placeOnRoute(route, resume, new Vector3()))!, resume, true);
+    patrol.advance(0, at);
+    expect(patrol.trip).toBeUndefined();
+    expect(at.distanceTo(placeOnRoute(route, resume, new Vector3()))).toBeLessThan(1e-6);
+  });
+
+  it('keeps its walk across a rebuild of the same place', () => {
+    const route = officeCatRoute(floor, 9)!;
+    const patrol = new CatPatrol(route, 0);
+    patrol.advance(0, at);
+    const { spot, face } = catSeatAtDesk(route, 8)!;
+    patrol.call('agent-a', catPath(route, at, spot)!, face);
+    walk(patrol, 1);
+    const halfway = at.clone();
+    const rebuilt = new CatPatrol(route, patrol.time, patrol.animationTime, patrol.trip);
+    rebuilt.advance(0, at);
+    expect(at.distanceTo(halfway)).toBeLessThan(1e-6);
+    expect(rebuilt.called).toBe('agent-a');
+  });
+
+  it('waits on the forecourt at the point of its circuit nearest the building', () => {
+    const hub = new Vector3(0, 0, 0);
+    const route = courtyardCatRoute(hub)!;
+    const building = new Vector3(30, 0, 10);
+    const { spot, face } = catSeatNear(route, building);
+    for (let distance = 0; distance < route.length; distance += 0.25) {
+      const point = placeOnRoute(route, distance, new Vector3());
+      expect(Math.hypot(point.x - building.x, point.z - building.z)).toBeGreaterThanOrEqual(Math.hypot(spot.x - building.x, spot.z - building.z) - 0.05);
+    }
+    expect(face.x).toBe(building.x);
+    expect(face.z).toBe(building.z);
   });
 });
