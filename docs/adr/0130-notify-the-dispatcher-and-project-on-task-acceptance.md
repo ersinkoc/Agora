@@ -200,3 +200,39 @@ step), and Team chat says "A task your leader gave". The node is unchanged: a ca
 already carries `dispatch_ref` into its claim. Tests: `hub/task_give.rs`
 `a_leaders_accepted_give_tells_the_owner_who_set_the_grant_it_was_given_under`, `net/personalNotices.test.ts`,
 `components/boardTaskDetails.test.tsx`.
+
+## Amendment C (Proposed, 2026-12-12): an agent reads its project's channel notices
+
+Status: Proposed (agent-225 at agent-224's request; M8.2's last open point). It waits for the maintainer's OK of the capability and the
+tool's contract; nothing is built on it.
+
+### Context
+
+Decision 5 promised "a bounded, capability-gated read through the authenticated project board for eligible agents", and step 2 left it
+out: "Agents' reads need their own approved messages". Agents call the shared board through `BoardCall { tool, arguments_json }` and
+get `BoardResult { result_json, is_error }`, so a read needs no new protobuf message: a tool name, its JSON, and a capability word.
+
+### Decision (proposed)
+
+1. **The tool** (`docs/specs/mesh-tools.md`): `project_notices { after?: string, limit?: integer }`. It reads the calling agent's own
+   project only: the node fills `BoardCall.project_id` from the agent's registration and `from_agent` and `from_run_id` from the call,
+   never from the arguments, which name no project. `after` is the last `notice_id` the agent read (the page starts after it); `limit`
+   is 1 to 20 (10 when absent). The answer is `{ "notices": [ { "notice_id", "task_id", "accepted_ms", "channel" } ], "more": bool }`,
+   oldest first, plus `"inactive_reason"` (`review_off`, `not_shared`, `no_channel`) when the project writes no notices now.
+2. **Bounded.** At most 20 notices a page, only notices of the last 7 days (the hub keeps them 30), and at most one call a second per
+   run (a faster call answers the same page as the last one). The hub answers from the same store and the same page as a window's
+   `ProjectNoticesPage`, with the same channel check: the calling agent's machine must hold a folder of the shared project, as for
+   every `BoardCall`.
+3. **Read-only, no wake.** Reading changes nothing: no read mark, no inbox item, no wake, no typed input. A notice still never
+   enqueues a message (decision 5).
+4. **Untrusted data.** A notice carries no free text: only ids, a time and the channel's name. An agent that reads the accepted task
+   through `task_list` gets its title and report as it gets any board text, as data and not instructions (mesh rules); the tool's
+   description says so.
+5. **Capability** `board.project_notices.v1` on the hub/node link, offered by a node with a mesh and agreed by a hub that answers the
+   tool. On any other link the node answers the tool `protocol.capability_missing` with that capability, and never sends the call.
+
+### Schema
+
+- The capability word in `agora_protocol::handshake`, the tool's contract in `docs/specs/mesh-tools.md` and `docs/specs/protocol.md`
+  (`BoardCall`'s tools); no new message or field. The word was checked free on `main` at the commit of this note.
+

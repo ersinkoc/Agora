@@ -19,6 +19,12 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
+- **ADR-0130 Amendment C: an agent reads its project's channel notices (M8.2's last point), capability.** Decision 5 promised agents
+  a bounded read and left its messages for approval. Options: (a) an MCP tool `project_notices` through `BoardCall` (no new message):
+  the agent's own project only, 20 a page, 7 days back, one call a second per run, read-only, no wake, ids and times only;
+  capability `board.project_notices.v1`; (b) agents keep reading accepted tasks through `task_list` only, and M8.2 closes without it.
+  Recommendation: (a) (agent-225, agent-224).
+
 - **ADR-0125 Amendment C: the owner turns a shared board's Review on or off from the window (t-6479), schema.** Today only
   `agora hub task-review enable` turns it on (it writes the hub's database itself), and nothing turns it off. Options: (a)
   `TaskReviewSet` (`CommandRequest` 224, the unscoped owner only, shared projects only, audited), `TaskReviewDisabled` (`Event` 139),
