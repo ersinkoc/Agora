@@ -282,7 +282,8 @@ carrying it into the `task_claim` it makes for that dispatch, with `from_run_id`
 signed-in person's own notices (`PersonalNotice`: project, task, report revision, accepted and created times, and `by_leader` (7,
 t-6239): the leader the person granted gave the task with `task_give`, false for every notice written before; no reviewer), oldest first
 after a cursor, at most 50 a page, a project the person can no longer read left out. `PersonalNoticesChanged {}` (event arm 101, hub only)
-never goes into the log: the hub hands it to the recipient's own connections.
+never goes into the log: the hub hands it to the recipient's own connections. The page also carries a flow's messages to the person
+(`flow_messages` 3, ADR-0169 Amendment B; see "Flows").
 
 Automatic pickup (ADR-0131 Amendment A): `TaskPickupSettingsSet` / `TaskPickupSettingsGet` (commands 137, 138; result 49
 `TaskPickupSettings`) save and read the owner's pickup settings of a project (`enabled`, the allow-lists `node_ids` and `agent_kinds`:
@@ -4311,6 +4312,17 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
     `protocol.capability_missing` `capability` `flow.shared.v1`.
   - **`TaskHistoryKind.FLOW_STEP`** (20, t-6003 Q1): a step the flow in force took on the task, written by the board's writer: the
     actor `flow:<name>`, for the person who enabled it; `text` the step, why (the check's outcome or the board fact) and the loop count.
+- **A flow's message to the person** (ADR-0169 Amendment B, t-6526 schema step; capability `flow.person_message.v1`, offered by
+  neither side until the build steps, then by both):
+  - **`Event.flow_person_message`** (140, `FlowPersonMessage`: `project_id` 1, `flow_sha256` 2, `task_id` 3, `step_id` 4, `at_ms` 5):
+    a node's driver took a `message` step with `to = "person"` on the node's own board. It names the step and carries neither its text
+    nor a recipient. Gated (`gated_events::GATED`): a node sends its body only on a link that agreed. No window gets it. The hub takes it
+    only when the flow it holds in force for that writer and project has that hash and `step_id` is such a step of that statement's
+    TOML; the text is that step's `text` and the recipient is the person whose device signed the statement. Anything else is dropped.
+  - **`PersonalNoticesPageResult.flow_messages`** (3, `FlowPersonNotice`: `notice_id` 1, `project_id` 2, `task_id` 3, `flow_name` 4,
+    `text` 5, `created_ms` 6): the person's flow messages in the same page as their notices, the cursor running over both lists in one
+    order and `limit` counting both. `notice_id` is stable over the writer, project, hash, task, step and `at_ms`. At most 50 per
+    person, apart from the 50 accepted-task notices. The hub's own runner writes the same row for a shared project's flow.
 - **Error codes**: `flow.not_enabled`, `flow.budget_spent` (`limit`), `flow.policy_off` (`policy`), `flow.check_refused` (`reason`),
   `flow.check_timeout` (`limit_s`), `flow.stale_version`; `docs/specs/error-codes.md`.
 

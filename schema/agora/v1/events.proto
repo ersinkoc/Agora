@@ -148,6 +148,9 @@ message Event {
     FlowUseChanged flow_use_changed = 138;
     // ADR-0125 Amendment C, hub only: the owner turned a shared board's Review off (`TaskReviewSet`).
     TaskReviewDisabled task_review_disabled = 139;
+    // ADR-0169 Amendment B (t-6526), capability `flow.person_message.v1`: a node's flow took a `message` step to the person on the node's
+    // own board. Read by the hub, which writes the person's notice from the signed statement; never shown as sent.
+    FlowPersonMessage flow_person_message = 140;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).

@@ -31,8 +31,9 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate), ADR-0163 Amendment B's `board.finish.signed.v1` (its schema step; it leaves with its node
-/// and hub steps), and ADR-0125 Amendment C's `task.review.set.v1` (its schema step, t-6479; it leaves with its hub step, which offers it
-/// to the unscoped owner's window).
+/// and hub steps), ADR-0125 Amendment C's `task.review.set.v1` (its schema step, t-6479; it leaves with its hub step, which offers it
+/// to the unscoped owner's window), and ADR-0169 Amendment B's `flow.person_message.v1` (t-6526; it leaves with its hub and node
+/// steps, both sides offer it).
 /// Earlier ones left: ADR-0169 Amendment A's `flow.shared.v1` with t-6269 S3d-4c (a node offers it under its policy `flow`), ADR-0175's `mesh.reach.v1` with its hub step (t-6332 slice C; a node offers it with its node step), its
 /// `mesh.notice.v1` with B3 (t-6332, both sides offer it), ADR-0019 Amendment D's `hub.restart.plain.v1` with its hub step (t-6297 D2, offered under `agora supervise hub`),
 /// its `node.restart.v1` with its node step (t-6297, a node offers it under its supervisor and
@@ -62,6 +63,8 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0125 Amendment C (t-6479, its schema step): the hub answers the owner's `TaskReviewSet` and offers the word to that window
     // from its hub step; no node offers it.
     agora_protocol::handshake::TASK_REVIEW_SET_V1,
+    // ADR-0169 Amendment B (t-6526): a node's flow message to the person, read by the hub; offered by both sides from the build steps.
+    agora_protocol::handshake::FLOW_PERSON_MESSAGE_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub

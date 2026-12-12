@@ -1029,6 +1029,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::FlowChanged(_)
         // ADR-0176: the use of a flow of the producer's own board; it names no other node.
         | Body::FlowUseChanged(_)
+        // ADR-0169 Amendment B: a flow message of the producer's own board; it names no other node.
+        | Body::FlowPersonMessage(_)
         // ADR-0173: a folder on the producer's own machine; it names no other node.
         | Body::WorkspaceHeldChanged(_)
         // ADR-0175 decision 6: how mail reaches an agent of the producer's own machine; it names no other node.
@@ -2650,6 +2652,8 @@ impl View {
             Body::FlowChanged(change) => self.flow(producer, change),
             // ADR-0176: the flow in force's use, for `FlowInForce.use`.
             Body::FlowUseChanged(e) => self.flow_use(producer, e),
+            // ADR-0169 Amendment B (t-6526): read by the hub's notices (its hub step), not kept in the view.
+            Body::FlowPersonMessage(_) => {}
             // ADR-0173 (t-5974 step 2b): the latest per folder, while it holds.
             Body::WorkspaceHeldChanged(e) => {
                 let key = q(&e.workspace_id);

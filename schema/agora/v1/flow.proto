@@ -197,3 +197,15 @@ message FlowGive {
   string slot = 2; // The role slot of the give step, as the flow's TOML names it.
   uint64 team_version = 3; // The team version the hub gave at; the node keeps it with its record.
 }
+
+// ADR-0169 Amendment B decision 1 (t-6526, capability flow.person_message.v1): a node's driver took a `message` step with
+// `to = "person"` on the node's own board (`Event.flow_person_message`). It names the step and carries neither its text nor a recipient:
+// the hub takes it only when the flow it holds in force for this writer and project has `flow_sha256` and `step_id` is such a step of that
+// statement's TOML, and then writes the step's own `text` for the person whose device signed the statement (`FlowPersonNotice`).
+message FlowPersonMessage {
+  string project_id = 1;
+  bytes flow_sha256 = 2; // Exactly 32 bytes: the flow in force when the step was taken.
+  string task_id = 3;
+  string step_id = 4; // The `message` step, as the flow's TOML names it.
+  uint64 at_ms = 5; // When the driver took the step, by the node's clock.
+}

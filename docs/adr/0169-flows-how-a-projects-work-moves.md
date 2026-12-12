@@ -369,6 +369,12 @@ log (`agora_mesh::flow_drive`, `MessageTo::Person` has no recipients).
 Append-only, with golden fixtures for both messages. The threat model's T136 row gains: "a machine names a flow's message to the person
 by its step; the hub takes the text and the recipient from the owner's signed statement".
 
+### Built
+
+- **Step 1, the schema** (t-6526): `FlowPersonMessage` and `Event.flow_person_message = 140` (gated on `flow.person_message.v1`),
+  `FlowPersonNotice` and `PersonalNoticesPageResult.flow_messages = 3`, the capability named and offered by neither side, golden fixtures
+  in `schema/fixtures/flow-person-message/`. The hub's projection keeps nothing of the event and no window gets it.
+
 ### Alternatives considered
 
 - **A text field on `PersonalNotice`.** Rejected: an older window would show the row as an accepted task.

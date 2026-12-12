@@ -63,6 +63,7 @@ fn older_dispatches_and_board_calls_carry_no_reference_and_the_new_fields_round_
             by_leader: false,
         }],
         more: false,
+        flow_messages: Vec::new(),
     };
     assert_eq!(
         v1::PersonalNoticesPageResult::decode(page.encode_to_vec().as_slice()).unwrap(),

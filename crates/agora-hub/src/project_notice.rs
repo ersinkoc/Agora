@@ -310,6 +310,8 @@ pub fn personal_page(
     Ok(v1::PersonalNoticesPageResult {
         notices: mine,
         more,
+        // ADR-0169 Amendment B: a flow's messages to the person come with its hub step (t-6526).
+        flow_messages: Vec::new(),
     })
 }
 

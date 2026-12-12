@@ -1,0 +1,25 @@
+{
+  "personalNoticesPage": {
+    "notices": [
+      {
+        "noticeId": "pn-3f2a",
+        "projectId": "github.com/acme/shop",
+        "taskId": "t-9",
+        "reportRevision": "2",
+        "acceptedMs": "1796900001000",
+        "createdMs": "1796900001000"
+      }
+    ],
+    "more": true,
+    "flowMessages": [
+      {
+        "noticeId": "fm-91c0",
+        "projectId": "github.com/acme/shop",
+        "taskId": "t-12",
+        "flowName": "lead-dev-review",
+        "text": "Task t-12 is waiting for your look.",
+        "createdMs": "1796900003000"
+      }
+    ]
+  }
+}

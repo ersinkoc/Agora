@@ -2007,6 +2007,20 @@ message PersonalNotice {
 message PersonalNoticesPageResult {
   repeated PersonalNotice notices = 1;
   bool more = 2;
+  // ADR-0169 Amendment B decision 2 (t-6526): a flow's messages to this person, in the same page: the cursor runs over both lists in one
+  // order and `limit` counts both. A window that predates this ignores them.
+  repeated FlowPersonNotice flow_messages = 3;
+}
+
+// ADR-0169 Amendment B: a `message` step with `to = "person"` of a flow this person enabled. `text` is the step's own, from the statement
+// they signed, shown as plain text; `notice_id` is stable over the writer, project, flow, task, step and the step's time.
+message FlowPersonNotice {
+  string notice_id = 1;
+  string project_id = 2;
+  string task_id = 3;
+  string flow_name = 4;
+  string text = 5;
+  uint64 created_ms = 6;
 }
 
 // ADR-0131: the owner's automatic-pickup settings of a Review-enabled shared project. `node_ids` and `agent_kinds` are the allow-list

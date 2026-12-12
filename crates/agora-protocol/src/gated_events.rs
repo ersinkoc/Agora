@@ -42,6 +42,8 @@ pub const GATED: &[(u32, &str)] = &[
     (137, handshake::MESH_REACH_V1),
     // ADR-0176: `FlowUseChanged`.
     (138, handshake::FLOW_USE_V1),
+    // ADR-0169 Amendment B (t-6526): `FlowPersonMessage`, sent only to a hub that agreed (decision 1).
+    (140, handshake::FLOW_PERSON_MESSAGE_V1),
 ];
 
 /// `Event.body`'s `AgentStarted` arm, whose items not given go only on a link that agreed on [`handshake::SHARE_ITEMS_NOT_GIVEN`].
@@ -223,6 +225,14 @@ mod tests {
                     }),
                 }),
                 handshake::FLOW_USE_V1,
+            ),
+            (
+                Body::FlowPersonMessage(v1::FlowPersonMessage {
+                    project_id: "p".into(),
+                    step_id: "tell".into(),
+                    ..Default::default()
+                }),
+                handshake::FLOW_PERSON_MESSAGE_V1,
             ),
         ];
         assert_eq!(arms.len(), GATED.len());

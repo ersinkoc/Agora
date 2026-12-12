@@ -1,0 +1,12 @@
+{
+  "producerId": "laptop",
+  "seq": "412",
+  "atMs": "1796900003000",
+  "flowPersonMessage": {
+    "projectId": "github.com/acme/shop",
+    "flowSha256": "RmUyFH12DJHkA21nkuG08oD3wcFMTs1f0L0IEQbVBhM=",
+    "taskId": "t-12",
+    "stepId": "tell-person",
+    "atMs": "1796900002950"
+  }
+}

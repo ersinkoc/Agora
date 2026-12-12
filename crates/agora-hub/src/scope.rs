@@ -954,6 +954,9 @@ impl Scope {
                 self.shared_boards && self.has_shared_project(&e.project_id)
             }
             Body::FlowUseChanged(e) => self.projects.contains(&pq(node, &e.project_id)),
+            // ADR-0169 Amendment B (t-6526): a flow's message to the person is the hub's to read; the person gets it in their notices
+            // (`PersonalNoticesPageResult.flow_messages`), from the statement they signed, never as this event.
+            Body::FlowPersonMessage(_) => false,
             // ADR-0174 decision 3: a machine refusing the hub's team is the owner's to fix; a member's or scoped window never gets it.
             Body::TeamStatementRefused(_) => false,
             // ADR-0157 Amendment B: forgetting a machine's folder is the owner's; its path is not a member's to learn (a scoped window
