@@ -320,7 +320,10 @@ update-feed_unreachable = Your Agora could not check for a new release { $status
 update-hub_not_newer = Your Agora was not restarted: it runs { $version }, and the program on its machine is not a newer release it keeps.
 update-hub_put_back = Your Agora { $version } did not start in time, so the previous version was put back.
 node-restart_too_soon = This was not restarted: it started less than 2 minutes ago. Try again in { $retry_after_s } seconds.
-flow-not_enabled = No flow is turned on for this project.
+flow-not_enabled = { $reason ->
+        [giving] The project's flow is giving this task to an agent, so it cannot be taken by hand now.
+       *[other] No flow is turned on for this project.
+    }
 flow-budget_spent = The flow is paused: { $limit ->
         [tasks] it has taken as many tasks as it may.
         [steps] a task has gone through as many steps as it may.

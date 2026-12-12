@@ -2626,6 +2626,88 @@ mod hub_tests {
         drop(again);
         let _ = std::fs::remove_dir_all(dir);
 
+        // S3b-3: a hub restart while a give is on its way loses its reference. The machine's claim with it is refused, as is an agent's
+        // own claim of the card, and the card stays the flow's: given again with a new reference, whose claim stores the run.
+        let (hub, _link, mut rx, dir) = open("restart", shared.clone());
+        assert_eq!(hub.drive_shared_flows(now), 1);
+        let lost = gives(&mut rx).remove(0);
+        drop(hub);
+        let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        let (_link, mut rx) = hub
+            .router()
+            .register_with_capabilities("n2", shared.clone());
+        // The machines say they are up again, their event numbers going on.
+        for (node, base) in [("n1", 3u64), ("n2", 5u64)] {
+            let mut session = open_session(&hub, &support, node);
+            hub.ingest(&mut session, &online(node, base)).unwrap();
+            let seen = Event {
+                producer_id: node.into(),
+                seq: base + 1,
+                at_ms: base + 1,
+                body: Some(Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                    checkout_id: format!("c-{node}"),
+                    node_id: node.into(),
+                    project_id: "p".into(),
+                    path: "/project".into(),
+                })),
+            };
+            hub.ingest(&mut session, &seen.encode_to_vec()).unwrap();
+            if node == "n2" {
+                for (seq, who, first, run) in [(base + 2, "lead", 1, 2), (base + 3, "dev", 3, 4)] {
+                    let mut started = Event::decode(agent("n2", seq, who).as_slice()).unwrap();
+                    if let Some(Body::AgentStarted(a)) = &mut started.body {
+                        a.first_run_id = vec![first; 16];
+                        a.run_id = vec![run; 16];
+                    }
+                    hub.ingest(&mut session, &started.encode_to_vec()).unwrap();
+                }
+            }
+        }
+        let later = now + crate::board::JOIN_WAIT_MS + 1_000;
+        let claim_at = |hub: &Hub, reference: &[u8]| {
+            let mut c = call("dev", "task_claim", r#"{"task_id":"t-1"}"#);
+            c.dispatch_ref = reference.to_vec();
+            c.from_run_id = vec![4; 16];
+            hub.board_call("n2", &c, later)
+        };
+        for (reference, who) in [
+            (lost.dispatch_ref.as_slice(), "the lost reference"),
+            (&[][..], "no reference"),
+        ] {
+            let crate::board::Verdict::Done {
+                result,
+                is_error: true,
+            } = claim_at(&hub, reference).verdict
+            else {
+                panic!("{who}: not refused");
+            };
+            let said = result.to_string();
+            assert!(
+                said.contains("flow.not_enabled") && said.contains("giving"),
+                "{who}: {said}"
+            );
+            assert_eq!(
+                hub.boards.board_task("p", "t-1").unwrap().status,
+                TaskStatus::Open,
+                "{who}"
+            );
+        }
+        assert_eq!(hub.drive_shared_flows(later + 1_000), 0);
+        let again = gives(&mut rx);
+        assert_eq!(again.len(), 1, "given again");
+        assert_ne!(again[0].dispatch_ref, lost.dispatch_ref);
+        assert!(ok(&claim_at(&hub, &again[0].dispatch_ref)));
+        assert_eq!(
+            hub.boards.board_task("p", "t-1").unwrap().status,
+            TaskStatus::Claimed
+        );
+        assert_eq!(
+            given_steps(&hub).last().map(String::as_str),
+            Some("give · given · went back 0")
+        );
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
         // A machine that refuses it: the run waits for the owner, refused, written once. One that cannot take it yet: given again later.
         let (hub, _link, mut rx, dir) = open("refused", shared);
         assert_eq!(hub.drive_shared_flows(now), 1);

@@ -1183,6 +1183,36 @@ impl Hub {
         }
     }
 
+    /// t-6269 S3b-3: whether `project`'s shared flow is about to give card `task`: enabled, its run unpaused and standing at a `give` step
+    /// not made yet, with that card (or its review task) in hand. Such a card is claimed only with the give's reference.
+    pub(super) fn flow_gives_next(&self, project: &str, task: &str) -> bool {
+        let Some((kept, flow)) = self.boards.flow(project) else {
+            return false;
+        };
+        let rt = &flow.run;
+        let Some(run) = rt
+            .run
+            .as_ref()
+            .filter(|r| r.paused.is_none() && matches!(r.phase, agora_core::flow_run::Phase::At))
+        else {
+            return false;
+        };
+        if rt.state != FlowState::Enabled
+            || (rt.task.as_deref() != Some(task) && rt.review_task.as_deref() != Some(task))
+        {
+            return false;
+        }
+        <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
+            .ok()
+            .and_then(|s| agora_core::flow::parse(&s.flow).ok())
+            .is_some_and(|f| {
+                matches!(
+                    f.steps.get(run.step).map(|s| &s.kind),
+                    Some(agora_core::flow::Kind::Give { .. })
+                )
+            })
+    }
+
     /// S3d-3b: whether a claim carrying a flow's give reference bound to `bound` may go on, under the hub's lock: the flow it gave under
     /// is still the one enabled on `project`, and its run is still the one it gave from (stopped, replaced or moved on: the claim is
     /// refused, `flow.not_enabled`, and nothing moves).

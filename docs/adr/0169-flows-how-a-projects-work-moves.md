@@ -270,6 +270,10 @@ it, until the window has a place for it (the follow-up stays); when the project 
 - Built (S3d-3b-2): the plan-limit route. A candidate whose route's deciding reading, in the project's plan-limit view (ADR-0156), is
   exhausted, or fresh and critical, is passed over; with no other, the give waits and the project's leader is told once, by the
   flow's post. Nothing known about a route is not a reason to wait.
+- Built (S3b-3, the restart edge): while the shared flow is enabled and its unpaused run stands at a `give` step not made yet with a
+  card (or its review task) in hand, that card is claimed only with the give's reference bound to that run; any other claim of it, by
+  an agent, by a person's dispatch, or with a reference a hub restart lost, is refused `flow.not_enabled` `reason` `giving`, and the
+  runner gives it again with a fresh reference. A paused flow leaves the card to people as before.
 - Built (S3d-4a): the node's half of decision 4. The uplink takes the hub's `FlowCheckRun` for a shared project on a link that agreed
   `flow.shared.v1` and answers it when the check ends; the node's checks read the flow in force from the statement it keeps and the
   holder from its own record of the give, so a hub cannot aim a check at an agent the flow did not give the task to. Dormant until a

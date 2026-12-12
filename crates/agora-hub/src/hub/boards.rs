@@ -759,14 +759,21 @@ impl Hub {
             self.dispatch_refs
                 .flow(&call.dispatch_ref, node, project, task, &call.from_agent)
         });
-        if flow_give
-            .as_ref()
-            .is_some_and(|bound| !self.flow_claim_holds(project, bound))
+        // t-6269 S3b-3: and a card the flow is about to give is claimed only through that give (`reason` `giving`), so a claim carrying a
+        // reference a hub restart lost, or an agent's or a person's own claim in the gap, cannot take it from the flow.
+        let giving =
+            flow_give.is_none() && task.is_some_and(|task| self.flow_gives_next(project, task));
+        if giving
+            || flow_give
+                .as_ref()
+                .is_some_and(|bound| !self.flow_claim_holds(project, bound))
         {
+            let mut refused = agora_protocol::Error::new(agora_protocol::ErrorCode::FlowNotEnabled);
+            if giving {
+                refused = refused.with("reason", "giving");
+            }
             let mut answer = crate::board::answer(crate::board::Verdict::Done {
-                result: agora_mesh::mcp::protocol_error_result(&agora_protocol::Error::new(
-                    agora_protocol::ErrorCode::FlowNotEnabled,
-                )),
+                result: agora_mesh::mcp::protocol_error_result(&refused),
                 is_error: true,
             });
             answer.notices = notices;

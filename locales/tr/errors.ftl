@@ -329,7 +329,10 @@ update-feed_unreachable = Agora'nız yeni bir sürümü denetleyemedi { $status 
 update-hub_not_newer = Agora'nız yeniden başlatılmadı: { $version } sürümünü çalıştırıyor ve makinesindeki program, sakladığı daha yeni bir sürüm değil.
 update-hub_put_back = Agora'nız { $version } zamanında başlamadı, bu yüzden önceki sürüm geri kondu.
 node-restart_too_soon = Yeniden başlatılmadı: 2 dakikadan kısa süre önce başladı. { $retry_after_s } saniye sonra yeniden deneyin.
-flow-not_enabled = Bu projede açık bir akış yok.
+flow-not_enabled = { $reason ->
+        [giving] Projenin akışı bu görevi bir ajana veriyor; şu an elle alınamaz.
+       *[other] Bu projede açık bir akış yok.
+    }
 flow-budget_spent = Akış duraklatıldı: { $limit ->
         [tasks] alabileceği kadar görev aldı.
         [steps] bir görev, geçebileceği kadar adımdan geçti.
