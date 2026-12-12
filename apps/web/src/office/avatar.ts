@@ -30,11 +30,17 @@ function profileFor(kind: string | undefined): Profile {
   }
 }
 
-export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number, online: boolean, detail = true) {
-  const human = new Group();
+/** A figure's colours: its suit, its shell (head and trim) and its state mark. The campus crowd (crowdDots.ts) uses the same ones. */
+export function figureColours(p: Palette, agent: OfficeAgent, index: number, online: boolean) {
   const status = online ? p.states[agent.state] : p.states.idle;
   const suit = online ? p.suit[index % p.suit.length]!.clone().lerp(p.stone, 0.21) : p.muted;
   const shell = p.porcelain.clone().lerp(suit, 0.40);
+  return { suit, shell, status };
+}
+
+export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number, online: boolean, detail = true) {
+  const human = new Group();
+  const { suit, shell, status } = figureColours(p, agent, index, online);
   const joint = p.back.clone().lerp(p.muted, 0.43);
   const face = p.back.clone().lerp(p.line, 0.24);
   const lens = online ? p.litGlass : p.stone;
@@ -137,5 +143,5 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
   paint(agent.state);
   human.add(marker);
   const boot = limbs[3]!;
-  return { human, marker, halo, paint, pose, restSole: boot[1] - boot[4] / 2, dispose: () => { haloMaterial.dispose(); outerHaloMaterial.dispose(); } };
+  return { human, marker, stateMark: plain, halo, paint, pose, restSole: boot[1] - boot[4] / 2, dispose: () => { haloMaterial.dispose(); outerHaloMaterial.dispose(); } };
 }

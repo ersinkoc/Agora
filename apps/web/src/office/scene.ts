@@ -19,7 +19,8 @@ import { LiftCabin, LIFT_LANDING_TOP, liftRideHeight } from './lift';
 import { RECALL_LIMIT, RecallTrail, type RecallCue } from './recall';
 import { Blocks, LEVEL_H, capsule, desk, floorSignal, officeFloor, officePalette, paper, iguana, roomInterior, tube, type FloorPaint, type FloorSignal } from './scenery';
 import { CAT_RADIUS, courtyardCatRoute, officeCat, officeCatRoute } from './cat';
-import { avatar } from './avatar';
+import { avatar, figureColours } from './avatar';
+import { CrowdDots, fullFigures, type DotColours } from './crowdDots';
 import { FloorPulse } from './floorPulse';
 import { LABEL_GAP, meets, placeOffBody, type Rect } from './labelPlace';
 import { WORK_LEAN, type AvatarPose } from './avatarMotion';
@@ -64,6 +65,8 @@ interface Figure {
   restSole: number;
   stride: number;
   shadow?: { index: number; surface: ContactSurfaces };
+  /** Its place in the campus crowd's batch (t-6313 step 8): its own meshes are hidden but for the needs-you marks. */
+  dot?: number;
   /** Paints the desk and the mark for a state, in place: a change of state rebuilds nothing. */
   paint: (state: OfficeAgent['state']) => void;
   agent: OfficeAgent;
@@ -191,6 +194,8 @@ export class OfficeScene {
   private flights: Flight[] = [];
   private trafficModels: Record<OfficeActivity['kind'], Group[]> = { message: [], capsule: [], task: [] };
   private shadows?: ContactShadows;
+  /** t-6313 step 8: a large campus's agents, one batch for all of them (crowdDots.ts). */
+  private dots?: CrowdDots;
   private cat?: ReturnType<typeof officeCat>;
   private catLocation?: string;
   private catBody?: CrowdBody;
@@ -471,6 +476,9 @@ export class OfficeScene {
     const p = this.palette;
     const active = !!this.selection;
     const showFloor = !!this.selection?.floor;
+    // t-6313 step 8: a campus of many buildings, none chosen, draws its agents as one batch of blocks (crowdDots.ts).
+    const full = fullFigures(buildings.length, active);
+    const dotColours: DotColours[] = [];
     const priorFigures = new Map(this.figures);
     // Flight models own resources from the previous geometry. Preserve routes across live state changes.
     const activeFlights = this.flights;
@@ -637,6 +645,15 @@ export class OfficeScene {
           if (showFloor) this.addTarget({ machine: building.id, floor: floor.id, agent: agent.id },
             at, new Vector3(1.76, 1.60, 1.67), 0.80, -0.37);
           const figure = avatar(b, p, agent, deskIndex, building.online, showFloor);
+          let dot: number | undefined;
+          if (!full) {
+            // Its own body and state block stay hidden; the needs-you mark and halo stay its own, to read from afar.
+            for (const part of figure.human.children) if (part !== figure.marker && part !== figure.halo) part.visible = false;
+            figure.stateMark.visible = false;
+            const { suit, shell, status } = figureColours(p, agent, deskIndex, building.online);
+            dot = dotColours.length;
+            dotColours.push({ body: suit, head: shell, state: status });
+          }
           const stop = slotByAgent.get(agent.id)!;
           const gardens = gardenRoutes(origin, base, desks.length, deskIndex, landscape, stop.court);
           const home = gardens.commute.points[0]!;
@@ -652,7 +669,13 @@ export class OfficeScene {
             : settledTrip(gardenPosition(gardens, onBreak(agent, building.online), stop.slot, stop.slots));
           if (sameLot && previous) figure.human.position.copy(previous.human.position);
           else placeInGarden(gardens, trip, figure.human.position);
-          const actor: Figure = { ...figure, paint: (state) => { paintDesk(state); figure.paint(state); }, home, board, agent, live: building.online, labelHeight,
+          const paintDot = (state: OfficeAgent['state']) => {
+            if (dot === undefined) return;
+            figure.stateMark.visible = false;
+            this.dots?.paint(dot, figureColours(this.palette, { ...agent, state }, deskIndex, building.online).status);
+          };
+          const actor: Figure = { ...figure, dot, paint: (state) => { paintDesk(state); figure.paint(state); paintDot(state); }, home, board, agent,
+            live: building.online, labelHeight,
             shadow: surface ? { index: this.figures.size, surface } : undefined, gardens, trip, seat, heading: previous?.heading ?? 0, stride: previous?.stride ?? 0,
             crowd: body, floorSurface, gardenSurface, lift, gardenSlot: stop.slot, gardenSlots: stop.slots, resting: false,
             boardWalkSeconds: gardens.board.length / BOARD_SPEED, boardDistance: 0, atBoard: false,
@@ -708,6 +731,8 @@ export class OfficeScene {
       }
     }
     b.flush(this.model);
+    this.dots = dotColours.length ? new CrowdDots(b.figure(CrowdDots.parts(dotColours))) : undefined;
+    if (this.dots) this.model.add(this.dots.mesh);
     this.shadows = showFloor && this.figures.size
       ? new ContactShadows(b.contactShadowBatch(this.figures.size, p.daylight ? p.shadow.clone().lerp(p.line, 0.10) : p.back))
       : undefined;
@@ -1256,6 +1281,10 @@ export class OfficeScene {
       !focused.resting && this.controls.target.distanceToSquared(focused.human.position) < 3.2);
     for (const [id, figure] of this.figures) {
       if (id !== follow) this.drawFigure(id, figure, time, moving, false);
+    }
+    if (this.dots) {
+      for (const { dot, human } of this.figures.values()) if (dot !== undefined) this.dots.place(dot, human.position, human.rotation.y);
+      this.dots.flush();
     }
     this.stirring = this.stirNext;
     this.shadows?.flush();
