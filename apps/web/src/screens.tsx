@@ -261,7 +261,7 @@ function CreatorOnMachineDemo() {
       { id: 'creator/t-22', taskId: 't-22', title: 'Review: Port the lexer', status: 'open', owner: '', fields: { createdBy: 'flow' } },
     ],
   };
-  return <div data-creator-on-machine-gallery className="flex h-[21rem] max-w-3xl flex-col overflow-hidden rounded-l border border-line">
+  return <div data-creator-on-machine-gallery className="flex h-[21rem] max-w-3xl max-md:h-[25rem] flex-col overflow-hidden rounded-l border border-line">
     <BoardColumns board={board} />
   </div>;
 }
