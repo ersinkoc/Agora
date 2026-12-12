@@ -4783,6 +4783,8 @@ agent-unread-explain = { $count ->
 agent-unread-open = Show them in Team chat
 # ADR-0175 decision 6: a running agent its machine cannot bring messages to, a neutral chip beside the unread one; the explanation is
 # its tooltip, by the machine's reason (a reason this window does not know reads as `other`).
+agent-wakes-on-mail = Wakes on mail
+agent-wakes-on-mail-explain = Its run ended by itself, and a message from another agent starts it again
 agent-no-mail = Can't receive mail
 agent-no-mail-explain = { $reason ->
     [no_mesh_tool] It has no Agora mail tool, so messages from other agents wait unread

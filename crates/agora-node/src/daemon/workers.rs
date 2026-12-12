@@ -1090,24 +1090,34 @@ pub(super) fn look_for_reach(
         feed.relinked();
         return;
     }
+    use crate::reach_feed::{Phase, RESUME};
     let running: Vec<&crate::supervisor::AgentView> = views.iter().filter(|v| v.running).collect();
     let ids: Vec<AgentId> = running.iter().map(|v| v.id.clone()).collect();
+    let words = mesh.reach_words_of(&ids);
     // Each with its run: a restart or a resume under the same id is told its reach again (its `AgentStarted` cleared the hub's).
-    let values: Vec<_> = mesh
-        .reach_words_of(&ids)
+    // t-6402: a dormant agent (from the broker, since a node that started again holds no view of it) with the time it went dormant.
+    let mut values: Vec<_> = words
+        .running
         .into_iter()
         .filter_map(|(id, reach)| {
             let v = running.iter().find(|v| v.id == id)?;
-            Some((id, (v.run_id, v.restarts), reach))
+            Some((id, Phase::Running((v.run_id, v.restarts)), reach))
         })
         .collect();
+    values.extend(
+        words
+            .dormant
+            .into_iter()
+            .map(|(id, until)| (id, Phase::Dormant(until), RESUME)),
+    );
     for (id, reach) in feed.look(now, &values) {
         ev.record(reach_changed(&id, reach));
     }
 }
 
 /// ADR-0175 decision 6: an announcement's `NodeOnline` and `AgentStarted`s clear the hub's reach of the agents they name, so each
-/// running agent's reach is said again right after them (only to a hub that agreed on it). The feed keeps what it told.
+/// running agent's reach is said again right after them (only to a hub that agreed on it), and (t-6402) each dormant agent's
+/// `resume`, since `NodeOnline` clears the producer's stopped agents' too. The feed keeps what it told.
 pub(super) fn restate_reach(
     ev: &EventSink,
     mesh: &crate::mesh_server::MeshServer,
@@ -1121,8 +1131,12 @@ pub(super) fn restate_reach(
         .filter(|v| v.running)
         .map(|v| v.id.clone())
         .collect();
-    for (id, reach) in mesh.reach_words_of(&running) {
+    let words = mesh.reach_words_of(&running);
+    for (id, reach) in words.running {
         ev.restate(reach_changed(&id, reach));
+    }
+    for (id, _) in words.dormant {
+        ev.restate(reach_changed(&id, crate::reach_feed::RESUME));
     }
 }
 

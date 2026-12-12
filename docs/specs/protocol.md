@@ -3302,17 +3302,22 @@ So that the window can say an agent cannot receive mail, and a sender on another
 node states each agent's reach and may send a notice about its own agent (t-6332, the maintainer's OK 72190654a). Built so far: the
 schema, and the notices to a sender (B1 to B3): both sides offer `mesh.notice.v1`; and the hub's keeping of the reach (slice C): the hub offers
 `mesh.reach.v1`; and the node's sending of it (the node step): the node offers `mesh.reach.v1`, looks at its running agents' reach
-once a second (`agora_node::reach_feed`), and says it again after an announcement's `AgentStarted`s, as it does unread counts.
+once a second (`agora_node::reach_feed`), and says it again after an announcement's `AgentStarted`s, as it does unread counts; and
+`resume` for a stopped agent (t-6402): the node says it for each agent its broker keeps dormant (ADR-0167 Amendment B), once per time
+it went dormant, and an empty reach when that ends without a start.
 - **`AgentReachChanged`** (`Event` 137, capability `mesh.reach.v1`, gated: `gated_events::GATED`): `agent_id`, `reach` and `reason`,
-  words never text. `reach` is the mesh's own word for the agent (`agents_list` `reach`): `waiting`, `wake`, `unread` or `none`, more
-  may come; `reason` says why for `none` (`no_mesh_tool` first, later words such as `no_hook` or `no_ready_rule`) and is empty
+  words never text. `reach` is the mesh's own word for the agent (`agents_list` `reach`): `waiting`, `wake`, `unread`, `none` or
+  `resume` (a stopped agent mail may resume), more may come; `reason` says why for `none` (`no_mesh_tool` first, later words such as `no_hook` or `no_ready_rule`) and is empty
   otherwise. Each is at most 32 bytes of `[a-z_]`. Content-free: no message, sender or count. Sent on a change only, at most once per
   agent every 5 s with the newest value, and only on a link that agreed `mesh.reach.v1`; on any other link the event goes without its
   body. Scoped as the agent (whoever sees it). The hub keeps the last of a running agent of the producer in its view
-  (`agora_hub::projection`); a word that is not one clears it.
+  (`agora_hub::projection`); a word that is not one clears it. For a stopped agent of the producer that ended by itself
+  (`AgentExited`, not stopped by its node's start) it keeps only `resume` with an empty `reason`; anything else, empty included, clears
+  it, as do the agent's next `AgentStarted`, its forgetting and a `NodeOnline` of its node.
 - **`AgentSnapshot.mesh_reach`** (65) and **`mesh_reach_reason`** (66): the last `AgentReachChanged` of the agent's running process,
-  kept by the hub from its step and cleared when the agent stops; empty from an older node or a link that did not agree. A word a
-  window does not know shows nothing; `none` shows "Can't receive mail", and Team lists each member's reach.
+  kept by the hub from its step and cleared when the agent stops, then `resume` for a stopped agent as above; empty from an older node
+  or a link that did not agree. A word a window does not know shows nothing; `none` shows "Can't receive mail", `resume` "Wakes on
+  mail", and Team lists each member's reach.
 - **`MeshPost.node_notice`** (12, capability `mesh.notice.v1`): set only by the recipient's node on its notice about its own agent
   `from_agent` to a sender on another machine, never on an agent's post: `unread` (the sender's direct items wait unread for it after
   10 minutes) or `gone` (its run ended and was not resumed, ADR-0167 Amendment B). `body` then holds only words,

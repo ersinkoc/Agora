@@ -1795,11 +1795,12 @@ impl MeshServer {
             .collect()
     }
 
-    /// ADR-0175 decision 6 (t-6332 node step): how each of `agents` the broker knows is reached now and, for `none`, why, in the order
-    /// given; one look under the broker's lock. An agent the broker does not know (it never joined the mesh) is left out.
-    pub fn reach_words_of(&self, agents: &[AgentId]) -> Vec<(AgentId, crate::reach_feed::Reach)> {
+    /// ADR-0175 decision 6 (t-6332 node step): how each of the running `agents` the broker knows is reached now and, for `none`, why,
+    /// in the order given, and (t-6402) the agents dormant now, each with the time it is kept until; one look under the broker's
+    /// lock. A running agent the broker does not know (it never joined the mesh) is left out.
+    pub fn reach_words_of(&self, agents: &[AgentId]) -> crate::reach_feed::ReachNow {
         let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-        agents
+        let running = agents
             .iter()
             .filter(|a| m.agent_info(a).is_some())
             .map(|a| {
@@ -1809,7 +1810,11 @@ impl MeshServer {
                 };
                 (a.clone(), reach)
             })
-            .collect()
+            .collect();
+        crate::reach_feed::ReachNow {
+            running,
+            dormant: m.dormant_now(now_ms()),
+        }
     }
 
     /// ADR-0147 Amendment B: the keys of what [`Self::unread_of`] gave for one agent, newest first.

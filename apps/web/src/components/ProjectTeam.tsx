@@ -2,7 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { createContext, useContext, useEffect, useId, useState } from 'react';
 import { refusedByMachines, type TeamRefusals } from '../net/teamRefused';
 import { TeamKeptNotices } from './KeptTeam';
-import { noMailWhy, reachWords, showsNoMail } from './NoMailChip';
+import { noMailWhy, reachWords, showsNoMail, showsWakesOnMail } from './NoMailChip';
 import { t } from '../i18n';
 import type { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
@@ -89,6 +89,9 @@ function Member({ row, machines, act }: { row: TeamRow<AgentTileModel>; machines
       {/* ADR-0175 decision 6: how mail reaches its live run, as its machine says it; why, when it cannot. */}
       {row.state === 'live' && reachWords(agent) &&
         <span data-team-reach={agent?.meshReach?.reach} title={showsNoMail(agent ?? {}) ? noMailWhy(agent ?? {}) : undefined}><Tag>{reachWords(agent)}</Tag></span>}
+      {/* t-6402: a member whose run ended by itself and a message may start again (not while its machine is offline). */}
+      {row.state === 'not-running' && agent && showsWakesOnMail(agent) &&
+        <span data-team-reach="resume" title={t('agent-wakes-on-mail-explain')}><Tag>{t('agent-wakes-on-mail')}</Tag></span>}
     </span>
     {/* Inline, not a pop-up menu: the Team tab is inside the project dialog, which keeps the pointer and focus within itself. */}
     {act && <button type="button" className="ide-iconbtn pointer-coarse:size-11" aria-expanded={open} aria-controls={actionsId} data-team-actions=""

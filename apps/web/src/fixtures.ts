@@ -135,6 +135,8 @@ export function demoNoMail(): boolean {
 }
 const DEMO_REACH: Record<string, NonNullable<AgentTileModel['meshReach']>> = {
   a1: { reach: 'unread', reason: '' }, a2: { reach: 'wake', reason: '' }, a4: { reach: 'none', reason: 'no_mesh_tool' }, a8: { reach: 'waiting', reason: '' },
+  // t-6402: a closed agent a message may start again.
+  a6: { reach: 'resume', reason: '' },
 };
 /** `agents` with the reach `?demo-no-mail` shows; the ids are the demo window's (a1…) or a gallery's (`laptop/a1`…). */
 export function withDemoReach(agents: AgentTileModel[]): AgentTileModel[] {

@@ -4631,6 +4631,8 @@ agent-unread-explain = Henüz okumadığı { $count } Ekip sohbeti mesajı
 # t-2314: bölme başlığındaki etiket, Ekip sohbetini o ajana yazılan mesajlarda açar.
 agent-unread-open = Ekip sohbetinde göster
 # ADR-0175 karar 6: makinesinin mesaj ulaştıramadığı çalışan ajan; açıklama, makinenin nedenine göre ipucudur.
+agent-wakes-on-mail = Postayla yeniden başlar
+agent-wakes-on-mail-explain = Çalışması kendiliğinden bitti; başka bir ajandan gelen posta onu yeniden başlatır
 agent-no-mail = Posta alamıyor
 agent-no-mail-explain = { $reason ->
     [no_mesh_tool] Agora posta aracı yok, bu yüzden diğer ajanlardan gelen mesajlar okunmadan bekliyor

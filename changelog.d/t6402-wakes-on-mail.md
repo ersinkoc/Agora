@@ -1,0 +1,1 @@
+- A closed agent whose run ended by itself and that a message from another agent would start again now says "Wakes on mail" on its card, its pane header and its Team row, until its machine no longer keeps it for mail (ADR-0167, t-6402).

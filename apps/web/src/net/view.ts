@@ -210,6 +210,12 @@ export function reachOf(reach: string | null | undefined, reason: string | null 
   return r && word(r) && word(why) ? { reach: r, reason: why } : undefined;
 }
 
+/** t-6402: a stopped agent's reach as the hub keeps it: only `resume` with no reason (a dormant agent mail may resume), after its own
+ *  end; anything else is none. */
+export function stoppedReachOf(reach: string | null | undefined, reason: string | null | undefined): AgentV['reach'] {
+  return reach === 'resume' && !reason ? { reach: 'resume', reason: '' } : undefined;
+}
+
 /** ADR-0147 Amendment A: an unread count as the node said it, its time never later than this window's clock (a node's clock that
  *  runs ahead shows a time in the future as now); none at 0. Amendment B: with its keys, each once, at most as many as the count and
  *  64; a node without `mesh.unread_keys.v1` sends none. */
@@ -585,6 +591,8 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(roleOf(a.teamRole) ? { teamRole: roleOf(a.teamRole) } : {}),
       ...(a.running && unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now()) ? { unread: unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now(), a.unreadKeys) } : {}),
       ...(a.running && reachOf(a.meshReach, a.meshReachReason) ? { reach: reachOf(a.meshReach, a.meshReachReason) } : {}),
+      // t-6402: a stopped agent the hub says mail may resume.
+      ...(!a.running && stoppedReachOf(a.meshReach, a.meshReachReason) ? { reach: stoppedReachOf(a.meshReach, a.meshReachReason) } : {}),
     });
     const modes = optionsOf(a.modes, true), models = optionsOf(a.models, false);
     const reported = a.costMicros !== undefined && a.costMicros !== null && !!a.currency;
@@ -849,6 +857,8 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         a.running = false; a.runId = undefined; a.state = 4 /* done */; a.alwaysAllowed = undefined; a.runsInside = undefined; a.unread = undefined; a.reach = undefined;
         if (a.session) a.session = { ...a.session, config: undefined, commands: undefined };
       }
+      // t-6402: a stopped agent's `resume` too, as the hub clears it; the node says it again for each agent still dormant.
+      for (const a of v.agents.values()) if (a.nodeId === b.nodeId) a.reach = undefined;
       for (const k of [...v.approvals.keys()]) if (k.startsWith(`${b.nodeId}/`)) v.approvals.delete(k);
       // t-606: its pending sign-ins lived in that process only.
       for (const k of [...(v.signIns?.keys() ?? [])]) if (k.startsWith(`${b.nodeId}/`)) v.signIns?.delete(k);
@@ -1082,11 +1092,14 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       break;
     }
     // ADR-0175 decision 6 (t-6332 slice C): as the hub keeps it, for a running agent of the machine that says it; anything but words
-    // clears it.
+    // clears it. t-6402: for a stopped one after its own end (`agentExited`), only `resume`, which anything else clears.
     case 'agentReachChanged': {
       const b = e.agentReachChanged;
       const a = v.agents.get(q(b.agentId));
-      if (a && a.running && a.nodeId === producer) a.reach = reachOf(b.reach, b.reason);
+      if (a && a.nodeId === producer) {
+        if (a.running) a.reach = reachOf(b.reach, b.reason);
+        else a.reach = a.exitCode !== undefined && !a.interrupted ? stoppedReachOf(b.reach, b.reason) : undefined;
+      }
       break;
     }
     case 'agentStateChanged': {
@@ -1566,7 +1579,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...(a.sharedItems?.some((i) => i.notGiven) ? { notGivenItems: a.sharedItems.flatMap((i) => (i.notGiven ? [{ name: i.name, code: i.notGiven }] : [])) } : {}),
       ...(a.running && a.runsInside ? { runsInside: { kind: a.runsInside, name: kindName?.(a.nodeId, a.runsInside) || kindWords(a.runsInside) } } : {}),
       ...(a.running && a.unread ? { unreadMessages: a.unread.count, unreadSinceMs: a.unread.sinceMs, ...(a.unread.keys ? { unreadKeys: a.unread.keys } : {}) } : {}),
-      ...(a.running && a.reach ? { meshReach: a.reach } : {}),
+      ...(a.reach && (a.running || a.reach.reach === 'resume') ? { meshReach: a.reach } : {}),
     } as AgentTileModel;
   });
   const names = new Map(list.map((t) => [t.id, t.name]));

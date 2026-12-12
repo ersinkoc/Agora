@@ -1308,6 +1308,16 @@ impl Mesh {
             .is_some_and(|(_, until)| *until > now_ms)
     }
 
+    /// t-6402 (ADR-0175 decision 6): the agents dormant at `now_ms`, each with the time its inbox is kept until (one value per time it
+    /// went dormant, so the node's reach feed tells each such time once).
+    pub fn dormant_now(&self, now_ms: u64) -> Vec<(AgentId, u64)> {
+        self.dormant
+            .iter()
+            .filter(|(_, (_, until))| *until > now_ms)
+            .map(|(id, (_, until))| (id.clone(), *until))
+            .collect()
+    }
+
     /// t-6322: who a dormant agent was, while it is dormant at `now_ms`.
     pub fn dormant_info(&self, agent: &AgentId, now_ms: u64) -> Option<AgentInfo> {
         self.dormant

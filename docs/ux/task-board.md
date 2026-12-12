@@ -210,7 +210,8 @@ keeper) with its machine. An agent whose role's run is live shows its own state;
 not running** for the leader), **Offline** when its machine is not connected, or names the agent and machine when this window does
 not show it. A live run also says how mail from other agents reaches it, as its machine says (ADR-0175 decision 6, t-6332 slice C):
 **Waiting for mail** (only while it is idle or finished, never beside Working or Needs you), **Woken by mail**, **Reads mail when it
-looks**, or **Can't receive mail** with why in its tooltip; nothing when its machine does not say. Screens: `screens/no-mail-team-{dark,light}.png` (`scripts/screenshots-no-mail.mjs`). A role is matched on
+looks**, or **Can't receive mail** with why in its tooltip; nothing when its machine does not say. A member that is **Not running**
+because its run ended by itself says **Wakes on mail** while its machine keeps it for mail, since a message starts it again (t-6402). Screens: `screens/no-mail-team-{dark,light}.png` (`scripts/screenshots-no-mail.mjs`). A role is matched on
 the agent's first run, never on its name alone. **What this role does** lists each role's
 description. A role grants nothing. If the window misses a change to the team, the tab says so and asks for a reload rather than
 showing a guess.

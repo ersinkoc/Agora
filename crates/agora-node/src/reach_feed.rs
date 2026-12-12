@@ -4,6 +4,10 @@
 //! once a second. A change is passed on at most once every [`EVERY`] per agent, carrying the newest value; the first value of an
 //! agent the hub was not told about is passed on at once (the hub's own is empty). Each run of an agent starts afresh: its
 //! `AgentStarted` cleared the hub's. Words only: never a message, sender or count.
+//!
+//! t-6402: a dormant agent (its run ended by itself and mail may resume it, t-6322) is told `resume` once per time it went dormant,
+//! after its `AgentExited` cleared the hub's, and the hub keeps it while the agent is stopped. When it is no longer dormant without
+//! running again (its time passed, or it was forgotten, closed or stopped), an empty reach clears the hub's at once.
 //! Pure state, no clock or I/O of its own (the caller passes `now`), so it is deterministic to test.
 
 use std::collections::HashMap;
@@ -12,6 +16,14 @@ use std::time::{Duration, Instant};
 use agora_core::AgentId;
 
 pub use crate::unread_feed::Run;
+
+/// What a value belongs to: a run of a running agent, or one time an agent went dormant (the time its inbox is kept until). A new
+/// one starts afresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Running(Run),
+    Dormant(u64),
+}
 
 /// At most one change per agent this often.
 pub const EVERY: Duration = Duration::from_secs(5);
@@ -23,10 +35,30 @@ pub struct Reach {
     pub reason: &'static str,
 }
 
+/// A dormant agent's reach (t-6402): a direct item may resume it.
+pub const RESUME: Reach = Reach {
+    reach: agora_mesh::broker::REACH_RESUME,
+    reason: "",
+};
+
+/// No reach: what clears the hub's for a stopped agent.
+pub const CLEARED: Reach = Reach {
+    reach: "",
+    reason: "",
+};
+
+/// One look at the broker ([`crate::mesh_server::MeshServer::reach_words_of`]): the running agents' reach, and the agents dormant now
+/// with the time each is kept until.
+#[derive(Debug, Default)]
+pub struct ReachNow {
+    pub running: Vec<(AgentId, Reach)>,
+    pub dormant: Vec<(AgentId, u64)>,
+}
+
 #[derive(Debug)]
 struct Told {
-    /// The run this was told for.
-    run: Run,
+    /// The run or dormant time this was told for.
+    phase: Phase,
     /// What the hub was told last (`None`: nothing yet, so it holds none).
     value: Option<Reach>,
     /// When that was.
@@ -44,20 +76,35 @@ impl ReachFeed {
         Self::default()
     }
 
-    /// One look at the running agents (each with its run): the changes to tell the hub now, in the order given. An agent that is no
-    /// longer given is forgotten (the hub clears its reach when the agent ends), and so is one given with another run (its new
-    /// `AgentStarted` cleared it), so either starts afresh.
+    /// One look at the running and dormant agents (each with its phase): the changes to tell the hub now, in the order given. An
+    /// agent that is no longer given is forgotten, and so is one given with another phase, so either starts afresh: the hub clears a
+    /// running agent's reach when it ends and at its new `AgentStarted`. One told `resume` that is gone without running again is told
+    /// [`CLEARED`] first, at once, since nothing else clears the hub's for a stopped agent.
     pub fn look(
         &mut self,
         now: Instant,
-        agents: &[(AgentId, Run, Reach)],
+        agents: &[(AgentId, Phase, Reach)],
     ) -> Vec<(AgentId, Reach)> {
-        self.told
-            .retain(|id, told| agents.iter().any(|(a, run, _)| a == id && *run == told.run));
         let mut out = Vec::new();
-        for (id, run, value) in agents {
+        self.told.retain(|id, told| {
+            if agents
+                .iter()
+                .any(|(a, phase, _)| a == id && *phase == told.phase)
+            {
+                return true;
+            }
+            let runs_again = agents
+                .iter()
+                .any(|(a, phase, _)| a == id && matches!(phase, Phase::Running(_)));
+            if matches!(told.phase, Phase::Dormant(_)) && told.value == Some(RESUME) && !runs_again
+            {
+                out.push((id.clone(), CLEARED));
+            }
+            false
+        });
+        for (id, phase, value) in agents {
             let told = self.told.entry(id.clone()).or_insert(Told {
-                run: *run,
+                phase: *phase,
                 value: None,
                 at: None,
             });
@@ -90,6 +137,7 @@ mod tests {
 
     const S: Duration = Duration::from_secs(1);
     const R: Run = (Some([1; 16]), 0);
+    const P: Phase = Phase::Running(R);
     const WAITING: Reach = Reach {
         reach: "waiting",
         reason: "",
@@ -112,11 +160,11 @@ mod tests {
         let mut f = ReachFeed::new();
         let t0 = Instant::now();
         assert_eq!(
-            f.look(t0, &[(a("x"), R, UNREAD), (a("y"), R, NONE)]),
+            f.look(t0, &[(a("x"), P, UNREAD), (a("y"), P, NONE)]),
             [(a("x"), UNREAD), (a("y"), NONE)]
         );
         assert!(f
-            .look(t0 + 10 * S, &[(a("x"), R, UNREAD), (a("y"), R, NONE)])
+            .look(t0 + 10 * S, &[(a("x"), P, UNREAD), (a("y"), P, NONE)])
             .is_empty());
     }
 
@@ -124,28 +172,28 @@ mod tests {
     fn a_change_waits_five_seconds_and_then_says_the_newest() {
         let mut f = ReachFeed::new();
         let t0 = Instant::now();
-        f.look(t0, &[(a("x"), R, UNREAD)]);
+        f.look(t0, &[(a("x"), P, UNREAD)]);
         // An agent that opens and closes `inbox_wait` within 5 s is told once, with where it ended.
-        assert!(f.look(t0 + S, &[(a("x"), R, WAITING)]).is_empty());
-        assert!(f.look(t0 + 2 * S, &[(a("x"), R, NONE)]).is_empty());
+        assert!(f.look(t0 + S, &[(a("x"), P, WAITING)]).is_empty());
+        assert!(f.look(t0 + 2 * S, &[(a("x"), P, NONE)]).is_empty());
         assert_eq!(
-            f.look(t0 + 5 * S, &[(a("x"), R, WAITING)]),
+            f.look(t0 + 5 * S, &[(a("x"), P, WAITING)]),
             [(a("x"), WAITING)]
         );
         // The same word again: nothing to tell.
-        assert!(f.look(t0 + 6 * S, &[(a("x"), R, WAITING)]).is_empty());
+        assert!(f.look(t0 + 6 * S, &[(a("x"), P, WAITING)]).is_empty());
         // A change that settles back within the 5 s is never told.
-        assert!(f.look(t0 + 7 * S, &[(a("x"), R, UNREAD)]).is_empty());
-        assert!(f.look(t0 + 10 * S, &[(a("x"), R, WAITING)]).is_empty());
+        assert!(f.look(t0 + 7 * S, &[(a("x"), P, UNREAD)]).is_empty());
+        assert!(f.look(t0 + 10 * S, &[(a("x"), P, WAITING)]).is_empty());
     }
 
     #[test]
     fn a_new_run_an_agent_gone_and_a_new_link_start_afresh() {
         let mut f = ReachFeed::new();
         let t0 = Instant::now();
-        f.look(t0, &[(a("x"), R, UNREAD)]);
+        f.look(t0, &[(a("x"), P, UNREAD)]);
         // A restart under the same id: its `AgentStarted` cleared the hub's, so the same word is told again at once.
-        let restarted: Run = (Some([1; 16]), 1);
+        let restarted = Phase::Running((Some([1; 16]), 1));
         assert_eq!(
             f.look(t0 + S, &[(a("x"), restarted, UNREAD)]),
             [(a("x"), UNREAD)]
@@ -162,5 +210,35 @@ mod tests {
             f.look(t0 + 4 * S, &[(a("x"), restarted, UNREAD)]),
             [(a("x"), UNREAD)]
         );
+    }
+
+    #[test]
+    fn a_dormant_agent_is_told_resume_once_per_time_and_cleared_when_it_is_gone_without_running() {
+        let mut f = ReachFeed::new();
+        let t0 = Instant::now();
+        f.look(t0, &[(a("x"), P, UNREAD)]);
+        // Its run ended by itself: its `AgentExited` cleared the hub's, so nothing is said for the end, and `resume` at once.
+        let first = Phase::Dormant(1_000);
+        assert_eq!(
+            f.look(t0 + S, &[(a("x"), first, RESUME)]),
+            [(a("x"), RESUME)]
+        );
+        assert!(f.look(t0 + 2 * S, &[(a("x"), first, RESUME)]).is_empty());
+        // Its time passed, or it was forgotten, closed or stopped: cleared at once, then nothing more.
+        assert_eq!(f.look(t0 + 3 * S, &[]), [(a("x"), CLEARED)]);
+        assert!(f.look(t0 + 4 * S, &[]).is_empty());
+        // Dormant again (another time), then resumed by mail: its new run's `AgentStarted` clears the hub's, so no clear is sent.
+        let second = Phase::Dormant(2_000);
+        assert_eq!(
+            f.look(t0 + 5 * S, &[(a("x"), second, RESUME)]),
+            [(a("x"), RESUME)]
+        );
+        let resumed = Phase::Running((Some([2; 16]), 0));
+        assert_eq!(
+            f.look(t0 + 6 * S, &[(a("x"), resumed, WAITING)]),
+            [(a("x"), WAITING)]
+        );
+        // A running agent that ends and is not dormant: nothing (the hub cleared it at the exit).
+        assert!(f.look(t0 + 7 * S, &[]).is_empty());
     }
 }

@@ -222,7 +222,9 @@ const teamSource: TeamSource = {
   trusted: new Map([['laptop', ['web-01']], ['build', ['web-02']]]),
   teams: new Map([[teamKey('auth', ''), teamSample]]),
   // `?demo-no-mail` (screenshots only, t-6332 slice C): how mail reaches each member's live run.
-  agents: (demoNoMail() ? withDemoReach : (a: AgentTileModel[]) => a)([
+  // t-6402: there, codex · teal's run ended by itself and a message may start it again.
+  agents: (demoNoMail() ? (a: AgentTileModel[]) => withDemoReach(a).map((x) => x.id === 'laptop/a2'
+    ? { ...x, closed: true, state: 'finished' as const, meshReach: { reach: 'resume', reason: '' } } : x) : (a: AgentTileModel[]) => a)([
     chatAgent({ id: 'laptop/a1', projectId: 'auth', firstRunId: teamHex(1), runId: teamRun(11), state: 'working' }),
     chatAgent({ id: 'laptop/a2', projectId: 'auth', name: 'codex · teal', kind: 'codex', accent: 'var(--agent-teal)', firstRunId: teamHex(2), runId: teamRun(12) }),
     chatAgent({ id: 'build/a3', projectId: 'auth', name: 'claude · violet', accent: 'var(--agent-violet)', machine: 'build', machineId: 'build', firstRunId: teamHex(3), runId: teamRun(13) }),

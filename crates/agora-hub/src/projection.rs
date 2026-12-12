@@ -214,6 +214,10 @@ pub struct MachineView {
 /// The most disks kept per machine (the node sends at most 8).
 const MAX_DISKS: usize = 8;
 
+/// t-6402 (ADR-0175 decision 6): the one reach word kept for a stopped agent, a dormant agent mail may resume (the mesh's own word,
+/// `agora_mesh::broker::REACH_RESUME`).
+const RESUME_WORD: &str = agora_mesh::broker::REACH_RESUME;
+
 impl NodeView {
     fn unknown(online: bool) -> Self {
         Self {
@@ -1720,6 +1724,11 @@ impl View {
                     }
                 }
                 self.activity_version = activity_version;
+                // t-6402: a stopped agent's `resume` too: the node says it again for each agent still dormant after this start.
+                for a in self.agents.values_mut().filter(|a| a.node_id == producer && !a.running) {
+                    a.mesh_reach.clear();
+                    a.mesh_reach_reason.clear();
+                }
                 let prefix = format!("{producer}/");
                 self.approvals.retain(|k, _| !k.starts_with(&prefix));
                 self.terminals.retain(|k, _| !k.starts_with(&prefix));
@@ -2530,17 +2539,29 @@ impl View {
                     self.workspace_held.insert(key, (kept, ev.at_ms));
                 }
             }
-            // ADR-0175 decision 6 (t-6332 slice C): the last of a running agent of the producer, for `AgentSnapshot.mesh_reach`.
+            // ADR-0175 decision 6 (t-6332 slice C): the last of a running agent of the producer, for `AgentSnapshot.mesh_reach`;
+            // (t-6402) and `resume` for a stopped one after its `AgentExited` (a dormant agent mail may resume), which any other word
+            // clears, as its next `AgentStarted`, a `NodeOnline` of its node and its forgetting do.
             Body::AgentReachChanged(e) => {
+                let word =
+                    |w: &str| w.len() <= 32 && w.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+                let valid = !e.reach.is_empty() && word(&e.reach) && word(&e.reason);
                 if let Some(a) = self
                     .agents
                     .get_mut(&q(&e.agent_id))
-                    .filter(|a| a.running)
+                    .filter(|a| a.node_id == producer)
                 {
-                    let word = |w: &str| {
-                        w.len() <= 32 && w.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                    let keep = if a.running {
+                        valid
+                    } else {
+                        // Stopped by its own end (not one its node has yet to take up again), and only the one word.
+                        a.exit_code.is_some()
+                            && !a.awaiting_restart_start
+                            && valid
+                            && e.reach == RESUME_WORD
+                            && e.reason.is_empty()
                     };
-                    if !e.reach.is_empty() && word(&e.reach) && word(&e.reason) {
+                    if keep {
                         a.mesh_reach.clone_from(&e.reach);
                         a.mesh_reach_reason.clone_from(&e.reason);
                     } else {
@@ -5376,6 +5397,70 @@ mod tests {
         v.apply(&ev("n1", 11, reach("a", "waiting", "")));
         v.apply(&ev("n1", 12, started("a")));
         assert_eq!(shown(&v), none);
+    }
+
+    /// t-6402 (ADR-0175 decision 6): `resume` is kept for a stopped agent of the producer only after its own end (`AgentExited`),
+    /// only that word with no reason; any other word clears it, as do its next start and its node's start. Before any end (an agent
+    /// its node's start stopped) it takes none.
+    #[test]
+    fn a_stopped_agent_keeps_resume_only_after_its_exit() {
+        use agora_protocol::v1::AgentReachChanged;
+        let reach = |reach: &str, reason: &str| {
+            Body::AgentReachChanged(AgentReachChanged {
+                agent_id: "a".into(),
+                reach: reach.into(),
+                reason: reason.into(),
+            })
+        };
+        let exited = || {
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: 0,
+            })
+        };
+        let shown = |v: &View| {
+            v.agents
+                .get("n1/a")
+                .map(|a| a.mesh_reach.clone())
+                .unwrap_or_default()
+        };
+        let mut v = View::default();
+        v.apply(&ev("n1", 1, started("a")));
+        v.apply(&ev("n1", 2, reach("unread", "")));
+        // Its node's start stops it without an end of its own: no `resume` then.
+        v.apply(&ev("n1", 3, node_online("n1")));
+        v.apply(&ev("n1", 4, reach("resume", "")));
+        assert_eq!(shown(&v), "", "stopped by its node's start");
+        // Its own end: the end clears what it had, then `resume` is kept.
+        v.apply(&ev("n1", 5, started("a")));
+        v.apply(&ev("n1", 6, reach("unread", "")));
+        v.apply(&ev("n1", 7, exited()));
+        assert_eq!(shown(&v), "");
+        v.apply(&ev("n1", 8, reach("resume", "")));
+        assert_eq!(shown(&v), "resume");
+        // Another node's says nothing of it.
+        v.apply(&ev("n2", 9, reach("", "")));
+        assert_eq!(shown(&v), "resume", "another node's");
+        // Any other word, a reason, or none clears it.
+        for (r, why) in [
+            ("unread", ""),
+            ("resume", "no_mesh_tool"),
+            ("", ""),
+            ("Resume", ""),
+        ] {
+            v.apply(&ev("n1", 10, reach("resume", "")));
+            assert_eq!(shown(&v), "resume");
+            v.apply(&ev("n1", 11, reach(r, why)));
+            assert_eq!(shown(&v), "", "{r:?} {why:?}");
+        }
+        // Its node's start clears it (the node says it again for each agent still dormant), and so does its next start.
+        v.apply(&ev("n1", 12, reach("resume", "")));
+        v.apply(&ev("n1", 13, node_online("n1")));
+        assert_eq!(shown(&v), "");
+        v.apply(&ev("n1", 14, reach("resume", "")));
+        assert_eq!(shown(&v), "resume", "said again after its node's start");
+        v.apply(&ev("n1", 15, started("a")));
+        assert_eq!(shown(&v), "");
     }
 
     /// ADR-0147 Amendment A: an agent's unread Team chat count, from `AgentUnreadChanged`: kept for a running agent of the producer

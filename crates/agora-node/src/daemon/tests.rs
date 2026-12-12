@@ -765,6 +765,21 @@ mod announce_tests {
                 "reach b unread"
             ]
         );
+        // t-6402: "b"'s run ended by itself and it went dormant: `resume` once its exit is past (its `AgentExited` cleared the hub's),
+        // said again after an announcement (whose `NodeOnline` clears a stopped agent's too), and cleared once it is forgotten.
+        let ended = [view("a", true, false), view("b", false, false)];
+        let until = now_ms() + 60_000;
+        mesh.go_dormant(&AgentId::new("b"), "ended", [9; 16], until);
+        let mark = s.next_seq() - 1;
+        look_for_reach(&mut feed, &mesh, &s, &ended, t0 + 13 * sec);
+        assert_eq!(told(mark), [w("b", "resume")]);
+        let mark = s.next_seq() - 1;
+        restate_reach(&s, &mesh, &ended);
+        assert_eq!(told(mark), [w("a", "wake"), w("b", "resume")]);
+        assert!(mesh.forget_dormant(&AgentId::new("b")));
+        let mark = s.next_seq() - 1;
+        look_for_reach(&mut feed, &mesh, &s, &ended, t0 + 14 * sec);
+        assert_eq!(told(mark), [w("b", "")]);
         // A hub that does not agree (an older one on the next link) gets no restatement and no change.
         s.set_reach_link(false);
         let mark = s.next_seq() - 1;
