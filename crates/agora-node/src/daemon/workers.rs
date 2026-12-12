@@ -1257,12 +1257,16 @@ pub(super) fn ledger_state(word: &str) -> Option<agora_core::AgentState> {
 /// there (released; its entry stays interrupted, offered for resume), one the ledger does not know or names another holder, one whose
 /// folder or project is gone, and one that could not be taken up. When one cannot be ended the holder is not used for new agents.
 /// An agent in a worktree the node made is taken up in the project the ledger recorded for it (T8b).
+/// t-6472 follow-up: a terminal agent whose entry names no holder (its node went before a supervision tick wrote one) is this holder's
+/// too when the node's spawn record (`spawned`) or the ledger's process names the very process the holder reports for it
+/// ([`crate::spawn_record::spawned_as`]); the holder is written then.
 /// Returns the agents taken up, each with the session id the ledger knew, for the events that say them up again.
 pub(super) fn take_up_held(
     hub: &crate::holder::HolderHub,
     sup: &mut Supervisor,
     ledger: &crate::ledger::Ledger,
     cfg: &NodeConfig,
+    spawned: &[crate::spawn_record::Spawned],
 ) -> Vec<(AgentId, Option<String>)> {
     use crate::holder_link::AgentState as Held;
     let Some((session, held, pipes)) = hub.attach_existing() else {
@@ -1277,10 +1281,29 @@ pub(super) fn take_up_held(
         let theirs = entry
             .as_ref()
             .is_some_and(|e| (e.holder_pid, e.holder_started) == (session.pid, session.start));
-        let adoptable = entry.filter(|e| running && theirs && e.interrupted());
+        // t-6472 follow-up: started just before its node went, before the tick wrote its holder; another holder's entry still ends.
+        let recorded = entry
+            .as_ref()
+            .filter(|e| !theirs && e.holder_pid == 0)
+            .and_then(|e| {
+                let process = e.process();
+                crate::spawn_record::spawned_as(
+                    spawned,
+                    process.as_ref().map(|p| (p, e.process_since_ms)),
+                    &id,
+                    h.info.info.pid,
+                    agora_platform::process_identity,
+                )
+            });
+        let adoptable =
+            entry.filter(|e| running && (theirs || recorded.is_some()) && e.interrupted());
         let Some(entry) = adoptable else {
             ended.push(h);
             continue;
+        };
+        let since_ms = match recorded {
+            Some(ms) if entry.process_since_ms == 0 => ms,
+            _ => entry.process_since_ms,
         };
         let folder = PathBuf::from(&entry.folder);
         let project = if entry.directory {
@@ -1318,13 +1341,7 @@ pub(super) fn take_up_held(
         };
         // A failed take-up consumes the terminal: the agent is ended by name below, like the others.
         if sup
-            .adopt_held(
-                restore,
-                h,
-                &session,
-                held_since(entry.process_since_ms),
-                Instant::now(),
-            )
+            .adopt_held(restore, h, &session, held_since(since_ms), Instant::now())
             .is_err()
         {
             ended.push(crate::holder_link::Held {
@@ -1368,6 +1385,9 @@ pub(super) fn take_up_held(
             &entry.start_grant_id,
             &grant_project,
         );
+        if recorded.is_some() {
+            ledger.set_holder(&id, Some((session.pid, session.start)), now_ms());
+        }
         ledger.reclaim(&id, (session.pid, session.start), now_ms());
         let known = (!entry.session_id.is_empty()).then(|| entry.session_id.clone());
         taken_up.push((AgentId::new(id), known));

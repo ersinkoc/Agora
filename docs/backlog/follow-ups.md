@@ -224,11 +224,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A process a node killed mid-start may outlive it unrecorded, in one instant** (t-6088, narrowed by t-6465, 2026-12-12). Every
   terminal spawn is now written down before it returns (`spawn_record`), and the next start adopts or ends what it names. Only a kill
   between `SpawnPlan::spawn` getting the process back and that write (the pid is not known before the spawn) leaves one unrecorded.
-- **A held agent started just before its node was killed is ended at the take-up, not found as still running** (t-6472, 2026-12-12).
-  The ledger names an agent's holder only from the supervision tick (`set_holder`), so `take_up_held` finds no entry of that holder
-  and ends the agent before `spawn_record::reconcile` runs; nothing is left running, but the agent is not offered as interrupted with
-  `still_running` as without the holder. Adopting it would need the holder's identity in the spawn record (or the take-up to read the
-  record). Not proved: it needs a holder e2e (`crates/agora/tests/hold_node*.rs`).
 - **The spawn record's hook writes its file under the supervisor's lock on two paths** (t-6472, 2026-12-12). A terminal agent started
   in a folder (`first_launch`) and a sign-in's terminal (`control/sign_in.rs`) spawn with the supervisor locked, so `SpawnRecord::note`
   syncs a file while it is held, against `ProcessHook`'s "called without the supervisor's lock" (the folder case is the item below).

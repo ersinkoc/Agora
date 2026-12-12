@@ -84,6 +84,11 @@ impl SpawnRecord {
         self.write(&rows);
     }
 
+    /// Every row as it stands, the record unchanged (the holder's take-up reads it before [`reconcile`] takes them).
+    pub fn rows_now(&self) -> Vec<Spawned> {
+        self.rows().clone()
+    }
+
     /// Whether nothing is recorded (the supervision tick looks no further then).
     pub fn is_empty(&self) -> bool {
         self.rows().is_empty()
@@ -200,6 +205,31 @@ pub fn same_process(recorded: &ProcessIdentity, now: &ProcessIdentity) -> bool {
         && now.pid == recorded.pid
         && now.started == recorded.started
         && now.boot == recorded.boot
+}
+
+/// t-6472 follow-up: whether the process a holder reports as `pid` for `agent` is one this node spawned for it, running now as it was
+/// spawned ([`same_process`] with `identity` read now), for a held agent whose ledger entry names no holder: its node went right after
+/// its start, before a supervision tick wrote the holder. Known from the spawn record (`rows`: no tick wrote the process yet) or from
+/// the process the ledger holds (`ledger`: a tick wrote it in the instant the ledger began to hold the agent, after the same tick's
+/// holder write was skipped for an agent it did not hold yet). Returns the time in ms the process is known from (`0`: not known);
+/// `None` when neither names that process.
+pub fn spawned_as(
+    rows: &[Spawned],
+    ledger: Option<(&ProcessIdentity, u64)>,
+    agent: &str,
+    pid: u32,
+    identity: impl Fn(u32) -> io::Result<ProcessIdentity>,
+) -> Option<u64> {
+    let now = identity(pid).ok()?;
+    let row = rows
+        .iter()
+        .rev()
+        .find(|r| r.agent == agent && r.process.pid == pid && same_process(&r.process, &now));
+    match (row, ledger) {
+        (Some(r), _) => Some(r.before_ms),
+        (None, Some((p, since))) if p.pid == pid && same_process(p, &now) => Some(since),
+        _ => None,
+    }
 }
 
 /// What [`reconcile`] did with one row whose process still ran.
@@ -572,5 +602,62 @@ mod tests {
         );
         assert_eq!(adopted.process_since_ms, 5);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-6472 follow-up: a held agent's process is found in the record only by its agent, the pid the holder reports and the process
+    /// running now as it was spawned (start time and boot), or in the ledger's process the same way; a wrong pid, another agent's row,
+    /// a reused pid or a gone process finds nothing.
+    #[test]
+    fn a_held_agents_process_is_found_only_by_its_agent_pid_and_identity() {
+        let rows = vec![
+            Spawned {
+                agent: "a".into(),
+                process: proc(40, "sh"),
+                before_ms: 7,
+            },
+            Spawned {
+                agent: "b".into(),
+                process: proc(41, "sh"),
+                before_ms: 8,
+            },
+        ];
+        let now = |pid: u32| Ok(proc(pid, "renamed"));
+        assert_eq!(spawned_as(&rows, None, "a", 40, now), Some(7));
+        assert_eq!(
+            spawned_as(&rows, None, "a", 41, now),
+            None,
+            "another agent's pid"
+        );
+        assert_eq!(
+            spawned_as(&rows, None, "c", 40, now),
+            None,
+            "an agent not recorded"
+        );
+        // Not in the record (a tick settled it), in the ledger: its own process only.
+        let ledger = proc(42, "sh");
+        assert_eq!(spawned_as(&[], Some((&ledger, 9)), "c", 42, now), Some(9));
+        assert_eq!(
+            spawned_as(&[], Some((&ledger, 9)), "c", 40, now),
+            None,
+            "another pid"
+        );
+        let reused = |pid: u32| {
+            Ok(ProcessIdentity {
+                started: 5,
+                ..proc(pid, "sh")
+            })
+        };
+        assert_eq!(
+            spawned_as(&rows, None, "a", 40, reused),
+            None,
+            "the pid runs another process"
+        );
+        assert_eq!(spawned_as(&[], Some((&ledger, 9)), "c", 42, reused), None);
+        let gone = |_: u32| Err(io::Error::from(io::ErrorKind::NotFound));
+        assert_eq!(
+            spawned_as(&rows, Some((&ledger, 9)), "a", 40, gone),
+            None,
+            "the process is gone"
+        );
     }
 }

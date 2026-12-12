@@ -981,8 +981,10 @@ All additions; nothing published changed.
   at the next start, as the interrupted agent's (`still_running`), or ended when the ledger says its agent was stopped or ended, holds
   no such agent, or holds another of its processes that still runs (each matched by pid, start time and boot, not by its name, which a
   launcher changes as it hands over to the agent's program, t-6472; a line in the node's log says so; one that still runs but could not
-  be ended or recorded is kept for the start after). With the holder, an agent started just before the node was killed is ended when
-  the node takes up the holder's agents instead: the ledger names its holder only from the next tick.
+  be ended or recorded is kept for the start after). With the holder, an agent started just before the node went (killed or stopped)
+  is taken up from the holder like the others, though the ledger names its holder only from a tick: its entry names no holder, and the
+  record, or the process the ledger holds, names the very process the holder reports for it (pid, start time and boot); the holder is
+  written then. One whose entry names another holder, or whose process neither names so, is ended as before (t-6472 follow-up).
 - **Resume.** Command `agent.resume` (`AgentResume`, request field 87: `agent_id` (the node's own id), `new_session`,
   `authorization`) → `AgentLaunchResult` (Ok tag 19). Node capability `agent.resume`: the hub refuses the command with
   `protocol.capability_missing` for a node that did not offer it. Same agent id, same folder, same project, same kind. Without

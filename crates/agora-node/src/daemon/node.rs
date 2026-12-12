@@ -327,15 +327,16 @@ impl Node {
         // ADR-0079: agents the holder kept running while no node was there are this node's again, before anything is called
         // interrupted. A holder that cannot be had changes nothing: every agent runs in the node.
         let mut taken_up = Vec::new();
+        // t-6465: opened first, so the holder's take-up finds a held agent started just before the node went (t-6472 follow-up).
+        let spawn_record = Arc::new(crate::spawn_record::SpawnRecord::open(&cfg.data_dir));
         if let Some(setup) = holder {
             let hub = Arc::new(crate::holder::HolderHub::new(setup));
-            taken_up = take_up_held(&hub, &mut sup, &ledger, cfg);
+            taken_up = take_up_held(&hub, &mut sup, &ledger, cfg, &spawn_record.rows_now());
             sup.set_holder(hub);
         }
         // t-6465: the processes an earlier node spawned but had not yet written to the ledger when it ended (killed between a spawn and
         // its next tick): the interrupted agent's is adopted (listed as still running), one whose agent was ended, forgotten or runs as
         // another process is ended. From here on every terminal spawn is written down before it returns.
-        let spawn_record = Arc::new(crate::spawn_record::SpawnRecord::open(&cfg.data_dir));
         {
             let keep: Vec<&str> = taken_up.iter().map(|(id, _)| id.as_str()).collect();
             let (done, left) = crate::spawn_record::reconcile(

@@ -1654,3 +1654,63 @@ fn a_granted_helper_is_still_found_by_the_stop_after_its_node_restarts() {
         "after the restart the stop no longer finds the helper its project's grant started"
     );
 }
+
+/// t-6472 follow-up: a held agent whose node went away right after its start, before a supervision tick wrote its holder to the ledger
+/// (ADR-0079 decision 9), is the holder's still. The next node takes it up from the holder, the same process, instead of ending it as
+/// one the ledger names no holder for: the node's spawn record (t-6465), or the process a tick wrote in the instant the ledger began to
+/// hold the agent (that tick's holder write skipped it), names the process the holder reports. The stop comes before any later tick
+/// (the supervision loop takes nothing once the node is stopping); a run whose tick wrote the holder first proves nothing and is tried
+/// again, up to 20 times.
+#[test]
+fn a_held_agent_started_just_before_its_node_went_is_taken_up_not_ended() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    for _ in 0..20 {
+        let rig = Rig::new("just-started", &up_and_wait());
+        let node = rig.node();
+        let id = rig.launch(&node);
+        let pid = {
+            let s = node.supervisor.lock().unwrap();
+            node.begin_stop();
+            s.agent_pids()
+                .into_iter()
+                .find(|(a, _)| a.as_str() == id)
+                .map(|(_, p)| p)
+                .expect("a running agent")
+        };
+        assert!(held(&node, &id), "not started through the holder");
+        let ledger = std::sync::Arc::clone(&node.ledger);
+        drop(node);
+        let entry = ledger.get(&id).expect("the agent in the ledger");
+        if entry.holder_pid != 0 {
+            // The tick wrote the holder before the stop: not the case this test is for.
+            continue;
+        }
+        assert!(alive(pid), "the agent ended with its node");
+        let node = rig.node();
+        let running = node
+            .supervisor
+            .lock()
+            .unwrap()
+            .list()
+            .iter()
+            .any(|v| v.id.as_str() == id && v.running);
+        let interrupted = node.ledger.get(&id).is_some_and(|e| e.interrupted());
+        let still = alive(pid);
+        assert!(
+            running && still && !interrupted,
+            "running {running}, its process alive {still}, interrupted {interrupted}"
+        );
+        assert!(held(&node, &id));
+        assert_eq!(
+            pid_of(&node, &id),
+            pid,
+            "a new process stands for the agent"
+        );
+        return;
+    }
+    // About one try in four reaches the case (gmktec): never a failure when none did, the unit test of `spawned_as` covers it.
+    eprintln!("case not reached: the tick wrote the holder first in every try");
+}
