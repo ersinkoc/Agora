@@ -320,6 +320,8 @@ fn welcome_role(frame: &Frame) -> Option<PersonRole> {
 pub struct Seen {
     pub configs: Configs,
     snapshot_pos: Option<u64>,
+    /// t-6444: the certificate ends the latest snapshot held back, still to come when it arrived ([`crate::cert_lapse`]).
+    cert_held: Vec<(String, u64)>,
     anchor_overflow: std::collections::BTreeMap<(String, String), agora_protocol::v1::TaskAnchor>,
     /// G020: the tasks and leases the hub sent right after the snapshot because they did not fit in its frame, at most
     /// [`MAX_OVERFLOW_ITEMS`] of them and [`MAX_OVERFLOW_BYTES`] of text.
@@ -374,6 +376,14 @@ const MAX_CONFIG_AGENTS: usize = 4096;
 const MAX_OPTIONS: usize = 64;
 
 impl Seen {
+    /// t-6444: a snapshot as it arrives now: the certificate ends still to come are held back from it, and kept to watch.
+    fn hold_cert_ends(&mut self, s: &mut Snapshot) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        self.cert_held = crate::cert_lapse::hold_unsaid_ends(s, now);
+    }
+
     fn snapshot_at(&mut self, pos: u64) {
         self.snapshot_pos = Some(pos);
         self.anchor_overflow.clear();
@@ -966,6 +976,11 @@ impl Session {
         self.capabilities.iter().any(|name| name == capability)
     }
 
+    /// t-6444: the certificate ends the latest snapshot held back, by machine id, for [`crate::cert_lapse::LapseAsked::due`].
+    pub fn cert_ends_held(&self) -> &[(String, u64)] {
+        &self.seen.cert_held
+    }
+
     /// The snapshot with what did not fit in its frame and arrived at the same position: task anchors, and (G020) tasks and leases.
     /// Whether a board or card exceeded the snapshot overflow budget.
     pub fn board_overflow_truncated(&self) -> bool {
@@ -1014,8 +1029,9 @@ impl Session {
                 }
                 Ok(Ok(Some(f))) if f.stream_id == STREAM_EVENTS && f.kind == kinds::SNAPSHOT => {
                     match Snapshot::decode(f.payload.as_slice()) {
-                        Ok(s) => {
+                        Ok(mut s) => {
                             seen.snapshot_at(s.pos);
+                            seen.hold_cert_ends(&mut s);
                             Update::Snapshot(Box::new(s))
                         }
                         Err(_) => Update::Closed,
@@ -2786,8 +2802,9 @@ fn set_aside(
             *asked = true;
         }
     } else if f.stream_id == STREAM_EVENTS && f.kind == kinds::SNAPSHOT {
-        if let Ok(s) = Snapshot::decode(f.payload.as_slice()) {
+        if let Ok(mut s) = Snapshot::decode(f.payload.as_slice()) {
             seen.snapshot_at(s.pos);
+            seen.hold_cert_ends(&mut s);
             *kept = Some(Box::new(s));
             // The snapshot is newer than any event before it.
             *changed = false;

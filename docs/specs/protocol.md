@@ -189,7 +189,10 @@ node says its last one again on each new link that agreed, so a machine whose no
 rows, never from what the node says: a renewal's stored certificate gives its own end, an enrollment (whose certificate text is not kept)
 its issue plus the lifetime the hub issues every certificate for. The hub reads it as it sends each window's snapshot, to every window
 that sees the machine; no event carries it. 0 is not known (an older hub, or a machine with no unrevoked certificate). A window shows
-that an offline machine whose certificate has ended needs to join again. Golden fixtures: `schema/fixtures/cert-ends/`.
+that an offline machine whose certificate has ended needs to join again. Since no event carries a renewal, a client counts an end only
+once a snapshot that arrived after that end still holds it. When a held end passes, it asks for one fresh snapshot per machine and end:
+the web window by reconnecting (`net/certLapse.ts`), the terminal console by its routine refresh (`agora_tui::cert_lapse`, t-6444).
+Golden fixtures: `schema/fixtures/cert-ends/`.
 
 SSH stdio transport (ADR-0011): `agora node stdio` copies the node's local-socket frames to stdin/stdout, so a person or a
 tool can reach a node with `ssh host agora node stdio` and no open port. Frames are exactly those of the local control

@@ -478,6 +478,8 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
     let mut first = true;
     let mut code_used = false;
     let mut snapshot: Option<Snapshot> = None;
+    // t-6444: the certificate ends this list already asked a fresh snapshot about (`agora_tui::cert_lapse`), across reconnects.
+    let mut lapse_asked = agora_tui::cert_lapse::LapseAsked::default();
     let mut notice = String::new();
     let mut selected = String::new();
     let mut cost = 0u64;
@@ -1001,6 +1003,10 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
             if link_lost {
                 std::thread::sleep(Duration::from_secs(2));
                 break;
+            }
+            // t-6444: a held-back certificate end passed: one fresh snapshot, as the console asks.
+            if lapse_asked.due(session.cert_ends_held(), now_ms()) {
+                dirty_since.get_or_insert_with(Instant::now);
             }
             if dirty_since.is_some()
                 && refresh_due(last_refresh.elapsed(), session.typing_unanswered())

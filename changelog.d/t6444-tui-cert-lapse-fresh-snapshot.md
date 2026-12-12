@@ -1,0 +1,1 @@
+- The terminal console no longer says a machine "needs to join again" from a certificate end its machine may have renewed since: like the web window, it first takes a fresh snapshot after the end (t-6444).

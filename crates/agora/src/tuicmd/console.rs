@@ -58,6 +58,8 @@ pub(super) struct Console {
     pub(super) give_lacking: agora_tui::board::Lacking,
     /// ADR-0091: the plan-limit readings the session got, as of the last snapshot (the Usage panel, M8.9).
     pub(super) quotas: Vec<agora_protocol::v1::AgentQuotaObserved>,
+    /// t-6444: the certificate ends this console already asked a fresh snapshot about, for as long as it runs.
+    pub(super) lapse_asked: agora_tui::cert_lapse::LapseAsked,
     /// ADR-0130: the accepted-task notices the team chat shows (the owner's channel notices and this person's own), the hint count
     /// they were read at (`None`: read them when the team chat is on screen), and the kinds a hub refused (asked no more this link).
     pub(super) notices: Vec<agora_tui::traffic::Notice>,
@@ -377,6 +379,7 @@ impl Console {
             typing_taken: std::collections::HashMap::new(),
             give_lacking: agora_tui::board::Lacking::default(),
             quotas: Vec::new(),
+            lapse_asked: agora_tui::cert_lapse::LapseAsked::default(),
             notices: Vec::new(),
             notices_read: None,
             notices_refused: (false, false),

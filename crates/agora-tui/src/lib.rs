@@ -6,6 +6,7 @@ pub mod app;
 pub mod backend;
 pub mod board;
 pub mod board_settings;
+pub mod cert_lapse;
 pub mod chat;
 pub mod client;
 pub mod clip;

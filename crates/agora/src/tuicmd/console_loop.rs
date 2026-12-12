@@ -882,6 +882,12 @@ pub(super) fn console(
             last_draw = Instant::now();
             redraw = false;
         }
+        // t-6183, t-6444: an offline machine's certificate end, held back from the snapshot because it was still to come, has passed:
+        // the machine may have renewed since, which only a snapshot says. One fresh snapshot, as for a change; then the machine needs
+        // to join again only if that snapshot still holds the end (`agora_tui::cert_lapse`). Once per machine and end.
+        if c.lapse_asked.due(session.cert_ends_held(), now_ms()) {
+            dirty_since.get_or_insert_with(Instant::now);
+        }
         if dirty_since.is_some() && refresh_due(last_refresh.elapsed(), session.typing_unanswered())
         {
             // The hub answers a new subscription with a fresh snapshot; a live feed applying single events is later work.
