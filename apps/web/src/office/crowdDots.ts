@@ -27,7 +27,7 @@ export class CrowdDots {
   private readonly part = new Matrix4();
   private readonly turn = new Quaternion();
   private readonly up = new Vector3(0, 1, 0);
-  private readonly one = new Vector3(1, 1, 1);
+  private readonly size = new Vector3(1, 1, 1);
   private readonly locals = DOT_PARTS.map(({ at, size }) =>
     new Matrix4().makeScale(size[0], size[1], size[2]).setPosition(at[0], at[1], at[2]));
   private dirty = false;
@@ -46,10 +46,11 @@ export class CrowdDots {
     return parts;
   }
 
-  /** Moves agent `index`'s blocks to a figure standing at `position`, turned `heading` about the vertical. */
-  place(index: number, position: Vector3, heading: number) {
+  /** Moves agent `index`'s blocks to a figure standing at `position`, turned `heading` about the vertical, `scale` its size (a hot-desk
+   *  bench's figures are smaller, t-6313 step 9). */
+  place(index: number, position: Vector3, heading: number, scale = 1) {
     this.turn.setFromAxisAngle(this.up, heading);
-    this.base.compose(position, this.turn, this.one);
+    this.base.compose(position, this.turn, this.size.setScalar(scale));
     for (let i = 0; i < this.locals.length; i++) {
       this.mesh.setMatrixAt(index * this.locals.length + i, this.part.multiplyMatrices(this.base, this.locals[i]!));
     }

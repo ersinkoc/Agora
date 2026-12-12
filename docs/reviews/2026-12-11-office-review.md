@@ -165,6 +165,23 @@ window's numbers for 100 instanced figures.
 **Decision (2026-12-12, agent-224).** (a): past nine desks, a floor gains a hot-desk bench of instanced figures, one per agent,
 coloured by state, and the "+N" stays as it is now. (c) is not taken for now. Step 9 builds it.
 
+**Done in step 9.** Past nine desks, the meeting corner (table, chairs and the iguana's habitat) is a hot-desk bench. It is one to four
+long tables with a small crowd figure (body, head and state mark, as in step 8a) on each side, one per agent without a desk. Up to 64
+stand 0.3 m apart; past that the pitch and the figures shrink, up to 96. A state change repaints a figure's mark in place. An agent
+that needs you, or one you choose, gets a desk, and a click on a figure chooses it. The bench is one walk obstacle, so the cat and the
+walks to the door and the board go around it. All the benches in view are one InstancedMesh.
+
+| Floor (real GPU, blackview, the most in 12 frames) | Bench figures | Draw calls before → after | Triangles before → after |
+| --- | --- | --- | --- |
+| one-9 | 0 | 50 → 50 | 83.0k → 83.0k |
+| one-10 | 1 | 50 → 50 | 83.0k → 82.1k |
+| one-30 | 21 | 50 → 50 | 83.9k → 84.5k |
+| one-100 | 91 | 50 → 50 | 83.9k → 89.7k |
+
+The bench's batch is one call whatever its size, and the iguana leaves with the meeting table, so the count stays at 50.
+[30 agents, dark](../ux/screens/office-audit/2026-12-12-t6313-bench-30-dark.png),
+[100 agents, light](../ux/screens/office-audit/2026-12-12-t6313-bench-100-light.png).
+
 ### O6 — Ten projects on one machine: the building draws four floors and says nothing of the other six (new, medium)
 
 **Evidence.** [10 projects](../ux/screens/office-audit/2026-12-11-t6313-10-projects-building-dark.png):
@@ -469,7 +486,7 @@ and then a 10 s window. Before 5b the cat walked its round while the agent waite
 | 6 | Shadows re-render only on real movement | P1 (2) | `shadowPass.ts`, `scene.ts` tick | **done**: counts above |
 | 7 | Camera eases between poses, damping on | N1 | `scene.ts` reset | **done**: the ease came with t-6314; damping and one frame loop |
 | 8 | Campus level of detail past four buildings | P2 | `crowdDots.ts`, `scene.ts`, `scenery.ts` | **done**: WHITE numbers in P2 |
-| 9 | A crowded floor looks crowded: hot-desk bench (and storeys by agent count) | O5 | `scene.ts`, `floorPlan.ts`, `campus.ts` | yes: 100 instanced figures |
+| 9 | A crowded floor looks crowded: hot-desk bench (and storeys by agent count) | O5 | `scene.ts`, `floorPlan.ts`, `campus.ts` | **done**: (a), the bench; two calls at 100 |
 | 10 | Keyboard zoom, and the camera keys named in the legend | N2 | `scene.ts`, `Office.tsx`, `web.ftl` | **done**: N2 |
 | 11 | Finished and stalled poses | M2, M3 | `scene.ts`, `avatarMotion.ts` | **done**: M2, M3 |
 | 12 | "Labels" caption backing | O8 | `office.css` | no |

@@ -39,11 +39,11 @@ function circuit(points: readonly CatWaypoint[], route: FindRoute, origin: Vecto
   return { ...path, stops, duration: path.length / CAT_SPEED + delay, find: route, origin, y };
 }
 
-export function officeCatRoute(origin: Vector3, desks: number) {
+export function officeCatRoute(origin: Vector3, desks: number, bench = false) {
   return circuit([
     { ...catCushion, stop: 'nap' }, { x: 3.34, z: -3.32 }, { x: 1.24, z: -3.54, stop: 'watch' },
     { x: 1.23, z: 1.84 }, { x: 0.92, z: 3.58 }, { x: 1.85, z: 2.12 }, { x: 1.35, z: -1.60 },
-  ], floorNavigation(desks, CAT_RADIUS), origin, origin.y + 0.095);
+  ], floorNavigation(desks, CAT_RADIUS, bench), origin, origin.y + 0.095);
 }
 
 export function courtyardCatRoute(hub: Vector3) {

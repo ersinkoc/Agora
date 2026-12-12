@@ -123,27 +123,28 @@ const GATE_EPSILON = 0.00001;
 
 const seatRoutes = new Map<string, { home: FloorPoint; door?: FloorPoint[]; board?: FloorPoint[] }>();
 
-function routesForSeat(desks: number, seat: number) {
-  const key = `${desks}:${seat}`;
+function routesForSeat(desks: number, seat: number, bench: boolean) {
+  const key = `${desks}:${seat}:${bench}`;
   let paths = seatRoutes.get(key);
   if (!paths) {
     const { x, z } = deskPosition(seat);
     const home = { x, z: z + DESK_STANDING_Z };
-    const route = floorNavigation(desks, AGENT_RADIUS);
+    const route = floorNavigation(desks, AGENT_RADIUS, bench);
     paths = { home, door: route(home, FLOOR_DOOR), board: route(home, BOARD_STOP) };
     seatRoutes.set(key, paths);
   }
   return paths;
 }
 
-export function gardenRoutes(floor: Vector3, lot: Vector3, desks: number, seat: number, layout = smallGarden, court = 0): GardenRoutes {
+/** `bench`: the floor has a hot-desk bench in its meeting corner (t-6313 step 9). */
+export function gardenRoutes(floor: Vector3, lot: Vector3, desks: number, seat: number, layout = smallGarden, court = 0, bench = false): GardenRoutes {
   const x = lot.x;
   const z = lot.z;
   const stair = x + LIFT_X;
   const opening = z + LIFT_Z;
   const door = floor.z + FLOOR_DOOR.z;
   const circuit = gardenCircuit(lot, layout, court);
-  const local = routesForSeat(desks, seat);
+  const local = routesForSeat(desks, seat, bench);
   const toWorld = (point: FloorPoint) => new Vector3(point.x + floor.x, floor.y, point.z + floor.z);
   const home = toWorld(local.home);
   const toDoor = local.door;

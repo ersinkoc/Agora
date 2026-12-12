@@ -82,14 +82,16 @@ export function navigation(obstacles: readonly WalkObstacle[], radius: number, i
 }
 
 export type FindRoute = ReturnType<typeof navigation>;
-const floorRoutes = new Map<number, Map<number, FindRoute>>();
+const floorRoutes = new Map<string, Map<number, FindRoute>>();
 
-export function floorNavigation(desks: number, radius: number) {
-  let byRadius = floorRoutes.get(desks);
-  if (!byRadius) floorRoutes.set(desks, byRadius = new Map());
+/** `bench`: the floor's meeting corner is a hot-desk bench (t-6313 step 9), one box to walk around. */
+export function floorNavigation(desks: number, radius: number, bench = false) {
+  const key = `${desks}:${bench}`;
+  let byRadius = floorRoutes.get(key);
+  if (!byRadius) floorRoutes.set(key, byRadius = new Map());
   let route = byRadius.get(radius);
   if (!route) {
-    route = navigation(floorObstacles(desks), radius, (x, z) => insideFloor(x, z, radius));
+    route = navigation(floorObstacles(desks, bench), radius, (x, z) => insideFloor(x, z, radius));
     byRadius.set(radius, route);
   }
   return route;

@@ -18,6 +18,9 @@ const rearWall = { x: 0, z: -4.95, width: FLOOR_W, depth: 0.24 };
 export const meetingTable = { x: 3.95, z: 0.4, width: 2.73, depth: 1.52 };
 export const meetingChairs = [-1, 1].flatMap((side) =>
   [3.3, 4.6].map((x) => ({ x, z: meetingTable.z + side * 1.22, width: 0.62, depth: 0.78, side })));
+/** t-6313 step 9: past its desks, a floor's meeting corner (table and chairs) is a hot-desk bench (bench.ts), and this box its one
+ *  walk obstacle. */
+export const benchArea = { x: 3.95, z: 0.4, width: 2.73, depth: 3.22 };
 export const sofa = { x: 4.37, z: 3.9, width: 2.71, depth: 1.10 };
 export const coffeeTable = { x: 4.32, z: 2.68, width: 0.95, depth: 0.75 };
 export const kitchenette = { x: -3.66, z: -4.35, width: 4.59, depth: 0.97 };
@@ -42,9 +45,9 @@ export function deskFootprint(index: number): WalkObstacle {
   return { x, z: z + DESK_TOP.z, width: DESK_TOP.width, depth: DESK_TOP.depth };
 }
 
-export function floorObstacles(desks: number): WalkObstacle[] {
+export function floorObstacles(desks: number, bench = false): WalkObstacle[] {
   const obstacles = [
-    rearWall, ...sideWalls, meetingTable, ...meetingChairs, sofa, coffeeTable, kitchenette, equipmentCabinet, taskBoard, catWater,
+    rearWall, ...sideWalls, ...(bench ? [benchArea] : [meetingTable, ...meetingChairs]), sofa, coffeeTable, kitchenette, equipmentCabinet, taskBoard, catWater,
     ...floorPlants.map(({ x, z, scale }) => ({ x, z, width: 1.10 * scale, depth: 1.05 * scale })),
   ];
   for (let i = 0; i < desks; i++) obstacles.push(deskFootprint(i));

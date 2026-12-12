@@ -9,7 +9,7 @@ import { CAMPUS_DESKS, CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, includePlaces, sho
 import { buildingCore, courtyard, houseStyle, officeGarden, plaza, postalStation, repositoryBuilding } from './campus';
 import { campusGrid, fitCampus, perimeterGardens, pavilionFront, PARK_D, PARK_W, POST_SETBACK } from './campusPlan';
 import { WalkControls, type WalkInput } from './walk';
-import { AGENT_RADIUS, BASE_FLOOR_Y, BOARD_STOP, FLOOR_D, FLOOR_W, deskPosition, floorObstacles } from './floorPlan';
+import { AGENT_RADIUS, BASE_FLOOR_Y, BOARD_STOP, DESK_MAT_TOP, FLOOR_D, FLOOR_W, deskPosition, floorObstacles } from './floorPlan';
 import { CrowdBody, CrowdSurface, arrangeCrowd } from './crowd';
 import {
   GARDEN_Y, aheadOnLoop, gardenLayout, gardenPosition, gardenRoutes, gardenSlot, gardenStop, inLift, moveInGarden,
@@ -28,6 +28,7 @@ import { WORK_LEAN, type AvatarPose } from './avatarMotion';
 import { ContactShadows, contactSurfaces, type ContactSurfaces } from './contactShadows';
 import { ShadowMarks } from './shadowPass';
 import { keyZoom, zoomedDistance } from './cameraKeys';
+import { benchAgents, benchLayout } from './bench';
 import { timeOfDayRig, type TimeOfDayPreset, type TimeOfDayRig } from './timeOfDay';
 import oakUrl from './assets/oak.webp';
 
@@ -205,6 +206,9 @@ export class OfficeScene {
   private shadows?: ContactShadows;
   /** t-6313 step 8: a large campus's agents, one batch for all of them (crowdDots.ts). */
   private dots?: CrowdDots;
+  /** t-6313 step 9: the agents past a floor's desks, standing at its hot-desk bench: one batch for every bench in view. */
+  private bench?: CrowdDots;
+  private benchSeats = new Map<string, { index: number; state: OfficeAgent['state']; colour: number }>();
   private cat?: ReturnType<typeof officeCat>;
   private catLocation?: string;
   private catBody?: CrowdBody;
@@ -355,6 +359,8 @@ export class OfficeScene {
       return [building.id, building.online, gardenSeatIds(building, desks.flat()), floors.map((floor, index) => [floor.id, floor.hasBoard,
         // A state change repaints the desk and the mark in place.
         desks[index]!.map((a) => [a.id, a.kind, selection?.floor ? a.terminal : undefined, a.assigned, a.parentId]),
+        // t-6313 step 9: who stands at the floor's hot-desk bench; a state change repaints a figure in place.
+        active ? benchAgents(floor.agents, desks[index]!).map((a) => a.id) : [],
         taskColumns.map((status) => Math.min(4, floor.tasks.filter((task) => task.status === status).length)),
       ])];
     })]);
@@ -469,7 +475,14 @@ export class OfficeScene {
         }
         for (const agent of floor.agents) {
           const figure = this.figures.get(agent.id);
-          if (!figure) continue;
+          if (!figure) {
+            const seat = this.benchSeats.get(agent.id);
+            if (seat && seat.state !== agent.state) {
+              seat.state = agent.state;
+              this.bench?.paint(seat.index, figureColours(this.palette, agent, seat.colour, building.online).status);
+            }
+            continue;
+          }
           if (figure.agent.state !== agent.state) {
             figure.paint(agent.state);
             // t-6313 step 11: a finish is marked with a stretch, started on its next drawn frame.
@@ -539,8 +552,10 @@ export class OfficeScene {
       const floors = floorsOf(building);
       const levels = floors.length ? floors : [undefined];
       const deskGroups = levels.map((floor) => floor ? desksOf(building, floor) : []);
+      // t-6313 step 9: past its desks, an open building's floor seats the rest at a hot-desk bench (bench.ts); the campus has none.
+      const benchGroups = levels.map((floor, level) => floor && active ? benchAgents(floor.agents, deskGroups[level]!) : []);
       const seats = gardenSeatIds(building, deskGroups.flat());
-      return { building, levels, deskGroups, seats, landscape: gardenLayout(seats.length) };
+      return { building, levels, deskGroups, benchGroups, seats, landscape: gardenLayout(seats.length) };
     });
     const gardenFront = plans.reduce((front, { landscape: { deck } }) => Math.max(front, deck.z + deck.depth / 2), 0);
     const campus = campusGrid(buildings.length, active, showFloor, gardenFront);
@@ -585,7 +600,10 @@ export class OfficeScene {
 
     let tallest = 0;
     let catRoute = showFloor ? undefined : courtyardCatRoute(this.hub);
-    plans.forEach(({ building, levels, deskGroups, seats, landscape }, index) => {
+    const benchColours: DotColours[] = [];
+    const benchPlaces: { at: Vector3; heading: number; scale: number }[] = [];
+    this.benchSeats = new Map();
+    plans.forEach(({ building, levels, deskGroups, benchGroups, seats, landscape }, index) => {
       const base = origins[index]!;
       const deck = landscape.deck;
       const slotByAgent = new Map(seats.map((id, index) => [id, gardenSlot(landscape, index, seats.length)]));
@@ -615,9 +633,11 @@ export class OfficeScene {
       levels.forEach((floor, level) => {
         const origin = base.clone().add(new Vector3(0, BASE_FLOOR_Y + level * LEVEL_H, -level * 0.9));
         const desks = deskGroups[level]!;
-        const obstacles = floorObstacles(desks.length);
+        const benchers = benchGroups[level]!;
+        const bench = benchers.length ? benchLayout(benchers.length) : undefined;
+        const obstacles = floorObstacles(desks.length, !!bench);
         const floorSurface = new CrowdSurface(origin, FLOOR_W / 2, FLOOR_D / 2, obstacles);
-        const paintStrips = officeFloor(b, p, origin, floor, desks.length, building.online, showFloor, style.facade);
+        const paintStrips = officeFloor(b, p, origin, floor, desks.length, building.online, showFloor, style.facade, bench);
         if (floor && building.online) {
           const signal = floorSignal(floor.agents);
           this.floorStrips.set(officeKey(building.id, floor.id), { signal, paint: paintStrips });
@@ -630,7 +650,7 @@ export class OfficeScene {
         if (showFloor) {
           this.walker.setObstacles(obstacles);
           if (building.online) {
-            catRoute = officeCatRoute(origin, desks.length);
+            catRoute = officeCatRoute(origin, desks.length, !!bench);
             catFloor = !!catRoute;
             if (catRoute) {
               this.catBody = new CrowdBody(0.39, CAT_RADIUS, 3);
@@ -654,6 +674,18 @@ export class OfficeScene {
           this.labels.set(key, board.clone().add(new Vector3(0, 2.67, -0.5)));
         }
         const surface = showFloor && desks.length ? contactSurfaces(origin, base, deck) : undefined;
+        if (bench) benchers.forEach((agent, i) => {
+          const seat = bench.seats[i]!;
+          const at = origin.clone().add(new Vector3(seat.x, DESK_MAT_TOP, seat.z));
+          const colour = DESK_LIMIT + i;
+          const { suit, shell, status } = figureColours(p, agent, colour, building.online);
+          this.benchSeats.set(agent.id, { index: benchColours.length, state: agent.state, colour });
+          benchColours.push({ body: suit, head: shell, state: status });
+          benchPlaces.push({ at, heading: seat.heading, scale: bench.scale });
+          // A click on a figure chooses its agent, which then gets a desk (shownDesks keeps the one chosen).
+          if (showFloor && building.online) this.addTarget({ machine: building.id, floor: floor.id, agent: agent.id }, at,
+            new Vector3(0.5 * bench.scale + 0.04, 1.62 * bench.scale, 0.4 * bench.scale + 0.04), 0.81 * bench.scale);
+        });
         desks.forEach((agent, deskIndex) => {
           const { x, z } = deskPosition(deskIndex);
           const at = origin.clone().add(new Vector3(x, 0, z));
@@ -673,7 +705,7 @@ export class OfficeScene {
           }
           const catSeat = !catRoute ? undefined : showFloor ? (catFloor ? catSeatAtDesk(catRoute, deskIndex) : undefined) : courtyardSeat;
           const stop = slotByAgent.get(agent.id)!;
-          const gardens = gardenRoutes(origin, base, desks.length, deskIndex, landscape, stop.court);
+          const gardens = gardenRoutes(origin, base, desks.length, deskIndex, landscape, stop.court, !!bench);
           const home = gardens.commute.points[0]!;
           figure.human.position.copy(home);
           this.model.add(figure.human);
@@ -707,7 +739,8 @@ export class OfficeScene {
           this.agentLabels.set(agent.id, tag);
           this.agentPorts.set(agent.id, mail);
         });
-        if (active && building.online && level === levels.length - 1) {
+        // The iguana lives on the meeting table, which a hot-desk bench replaces (t-6313 step 9).
+        if (active && building.online && level === levels.length - 1 && !bench) {
           const lizard = iguana(b, p);
           lizard.position.copy(origin).add(new Vector3(4.28, showFloor ? 0.863 : 0.809, 0.18));
           lizard.rotation.y = -Math.PI / 2;
@@ -751,6 +784,13 @@ export class OfficeScene {
     b.flush(this.model);
     this.dots = dotColours.length ? new CrowdDots(b.figure(CrowdDots.parts(dotColours))) : undefined;
     if (this.dots) this.model.add(this.dots.mesh);
+    const bench = benchColours.length ? new CrowdDots(b.figure(CrowdDots.parts(benchColours))) : undefined;
+    this.bench = bench;
+    if (bench) {
+      benchPlaces.forEach(({ at, heading, scale }, i) => bench.place(i, at, heading, scale));
+      bench.flush();
+      this.model.add(bench.mesh);
+    }
     this.shadows = showFloor && this.figures.size
       ? new ContactShadows(b.contactShadowBatch(this.figures.size, p.daylight ? p.shadow.clone().lerp(p.line, 0.10) : p.back))
       : undefined;

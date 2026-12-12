@@ -70,10 +70,11 @@ describe('the garden', () => {
   });
 
   it('connects every visible desk to the lift and board without walking through furniture', () => {
-    for (let desks = 1; desks <= 9; desks++) {
-      const obstacles = floorObstacles(desks);
+    // The last layout is a full floor with its hot-desk bench (t-6313 step 9).
+    for (const [desks, bench] of [...Array.from({ length: 9 }, (_, i) => [i + 1, false] as const), [9, true] as const]) {
+      const obstacles = floorObstacles(desks, bench);
       for (let seat = 0; seat < desks; seat++) {
-        const { commute, board } = gardenRoutes(floor, lot, desks, seat);
+        const { commute, board } = gardenRoutes(floor, lot, desks, seat, undefined, 0, bench);
         const door = commute.points.findIndex((point) =>
           Math.abs(point.x - floor.x - FLOOR_DOOR.x) < 1e-8 && Math.abs(point.z - floor.z - FLOOR_DOOR.z) < 1e-8);
         expect(door, `lift for seat ${seat + 1} of ${desks}`).toBeGreaterThan(0);

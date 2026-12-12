@@ -26,6 +26,10 @@ describe('the office cat', () => {
         expect(insideFloor(point.x, point.z, CAT_RADIUS)).toBe(true);
       }
     }
+    // t-6313 step 9: a full floor's hot-desk bench is one box the cat goes around.
+    const route = officeCatRoute(floor, 9, true);
+    expect(route).toBeDefined();
+    for (const point of checkRoute(route!, floor, floorObstacles(9, true))) expect(insideFloor(point.x, point.z, CAT_RADIUS)).toBe(true);
   });
 
   it('naps on the cushion, looks around at the next stop, and freezes when paused', () => {
