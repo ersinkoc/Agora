@@ -1,4 +1,4 @@
-import { writeClipboardText } from '../net/clipboard';
+import { copyOrSay } from '../net/copyRefused';
 import { Fragment, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
 import { t } from '../i18n';
@@ -184,9 +184,9 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     ...(a && showsTerminal(p, a) ? terminalItems() : []),
     ...(a ? [
       ...(lastReply?.offered(a) ? [{ label: t('last-reply-copy'), icon: 'copy' as const, divider: true, run: () => lastReplyAsk.ask(a.id) }] : []),
-      { label: t('agent-copy-name'), icon: 'copy' as const, command: 'agent.copy-name', divider: !lastReply?.offered(a), run: () => { void writeClipboardText(visibleText(a.name)).catch(() => undefined); } },
+      { label: t('agent-copy-name'), icon: 'copy' as const, command: 'agent.copy-name', divider: !lastReply?.offered(a), run: () => { void copyOrSay(visibleText(a.name)); } },
       // t-4239: the agent's address (the hub-qualified id other agents and `agora` reach it by) left the pane's head for here.
-      ...(a.machineId ? [{ label: t('agent-address-copy'), icon: 'copy' as const, run: () => { void writeClipboardText(a.id).catch(() => undefined); } }] : []),
+      ...(a.machineId ? [{ label: t('agent-address-copy'), icon: 'copy' as const, run: () => { void copyOrSay(a.id); } }] : []),
       ...(soundsOn && !a.closed ? [{ label: t('keys-cmd-mute-agent'), icon: 'volume' as const, command: 'agent.mute-sounds', checked: soundPrefs.isMuted(a.id), run: () => soundPrefs.setMuted(a.id, !soundPrefs.isMuted(a.id)) }] : []),
     ] : []),
     ...(panels.get(p.panel)?.plugin ? [{ label: t('safe-mode-open'), icon: 'puzzle' as const, divider: true, run: () => location.assign(safeAddress(location.href)) }] : []),
@@ -237,7 +237,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
       { label: t('layout-split-down'), icon: 'splitDown', command: 'layout.split-down', disabled: narrow, why: t('menu-why-narrow'), run: () => dispatch({ type: 'split', pane: p.id, direction: 'column' }) },
       ...(f.tabs ? [{ label: t('layout-move-out'), icon: 'single' as const, command: 'layout.move-out', disabled: narrow || f.panes.length < 2, why: t(narrow ? 'menu-why-narrow' : 'menu-why-one-tab'), run: () => dispatch({ type: 'detach', pane: p.id }) }] : []),
       ws.zoom ? { label: t('layout-restore'), icon: 'restore', run: () => dispatch({ type: 'restore' }) } : { label: t('layout-maximize'), icon: 'maximize', command: 'layout.maximize', disabled: single, why: t('menu-why-only-pane'), run: () => dispatch({ type: 'maximize', pane: p.id }) },
-      ...(a ? [{ label: t('agent-copy-name'), icon: 'copy' as const, command: 'agent.copy-name', divider: true, run: () => { void writeClipboardText(visibleText(a.name)).catch(() => undefined); } }] : []),
+      ...(a ? [{ label: t('agent-copy-name'), icon: 'copy' as const, command: 'agent.copy-name', divider: true, run: () => { void copyOrSay(visibleText(a.name)); } }] : []),
     ];
   };
   const tabMenu = (p: Pane, f: Frame) => contextMenu(t('layout-tab-menu', { name: label(p) }), () => tabItems(p, f));

@@ -125,6 +125,11 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   A missing bundle shows one quiet notice below the top bar with **Reload**. The notice stays until closed or reloaded, and is hidden
   while disconnected. A part that cannot load still offers Reload in place. Reload keeps unsent Agent Chat and Team chat drafts in the
   same tab, and waits for an in-flight send to settle. When only a part's stylesheet is gone, the part draws without its styles.
+- **Copy refused** (t-6414): a copy chosen from a pane's ⋯ (Copy agent address, Copy agent name) or the palette, where nothing stays
+  on screen, that the browser refuses (the clipboard API and the copy command alike) shows one quiet notice in the same place and look:
+  "Your browser did not allow copying. Select the text and copy it yourself." with the text, selectable, and Close. The focus moves to
+  the text, already selected, so Ctrl+C copies it, and Tab reaches Close next; Escape or Close takes it away and gives the focus back. A
+  new refusal replaces it, a copy that works closes it, and it stays until then.
 - **One home for a request:** under the shell the attention card and banner (`AttentionLayer`) do not open; a request is Home's first
   card, the Needs you place and its counts. A machine asking to join and the address card still open; the tab title, the app badge and
   a notification in the background still count. Clicking that notification opens the Needs you place with the request chosen (an agent
@@ -921,7 +926,7 @@ agent's full-size view shows it with an explicit copy action. A pane less than 2
 out a chat's Enter hint so its chat keeps the room; the full-size view always shows it. Nothing in an agent pane draws below its lower edge; a menu from its header may reach over
 the pane beside it, and the terminal settings scroll inside themselves in a short pane.
 Copy the actual routing identifier, never construct it from the host name. The address remains selectable when clipboard access
-is unavailable and the UI explains manual copying. Demo tiles without an enrolled identity offer no fictitious address.
+is unavailable and the UI explains manual copying (from ⋯, in the Copy refused notice). Demo tiles without an enrolled identity offer no fictitious address.
 
 ### Clipboard across devices
 

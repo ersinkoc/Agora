@@ -137,6 +137,7 @@ import { PhoneAgent, PhoneBar, PhoneDetails, PhoneHome, PhoneOffice, PhonePrevie
 import { PHONE_DETAILS, PHONE_MORE, PHONE_PREVIEW, approvalRedirect, backOf, chatHash, needsYou, phoneScreen } from './phone/nav';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
+import { CopyRefusedNotice } from './components/CopyRefusedNotice';
 import { ReleaseToast } from './components/ReleaseNotice';
 import { bundleEntry, watchBundle } from './net/bundleUpdate';
 import { clearReloadDrafts } from './net/reloadDrafts';
@@ -1792,6 +1793,7 @@ export function App() {
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
       <UpdatedNotice live={!hub || link === 'live'} />
+      <CopyRefusedNotice />
       {(hub ? link === 'live' : !!demoRelease()) && !releaseShownInline(hash) && <ReleaseToast />}
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />
       <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} quiet={shellDrawn && showsHome} onResolve={answerRequest} onReview={reviewAttention}
