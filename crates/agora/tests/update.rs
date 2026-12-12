@@ -18,6 +18,69 @@ fn fresh_copy(program: &Path) {
     std::fs::copy(AGORA, program).unwrap();
 }
 
+/// Runs a program this test (or the update under test) has just written, and returns how it ended. Another test thread that forked
+/// while the file was still open for writing holds a copy of that descriptor until its child execs, and the program cannot start
+/// until then ("text file busy", t-6564): the start is tried again while it says so, up to a minute.
+fn output(cmd: &mut Command) -> std::process::Output {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        match cmd.output() {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < end =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => return r.unwrap(),
+        }
+    }
+}
+
+/// t-6564: a program a forked child still holds open for writing (another test thread's start, between its fork and its exec) starts
+/// once the child lets it go. The child here is held there on purpose; a plain `Command::output` fails with "text file busy" on Linux.
+#[cfg(unix)]
+#[test]
+fn a_program_a_forked_child_still_holds_for_writing_starts_once_it_is_let_go() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    let dir = std::env::temp_dir().join(format!("agora-update-busy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("agora-under-test");
+    let mut file = std::fs::File::create(&program).unwrap();
+    file.write_all(&std::fs::read(AGORA).unwrap()).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A child forked by another thread while the file is open: it holds the descriptor until it execs, 800 ms later. It says so once
+    // it is forked (`spawn` itself returns only after the exec).
+    let (mut forked, said) = std::io::pipe().unwrap();
+    let holder = std::thread::spawn(move || {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let fd = said.as_raw_fd();
+        let mut held = Command::new("true");
+        // SAFETY: between fork and exec in the child, the closure only writes one byte to an inherited descriptor (not closed:
+        // `ManuallyDrop`) and sleeps.
+        unsafe {
+            held.pre_exec(move || {
+                let mut said = std::mem::ManuallyDrop::new(std::fs::File::from_raw_fd(fd));
+                said.write_all(b"f")?;
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                Ok(())
+            });
+        }
+        let status = held.status().unwrap();
+        drop(said);
+        status
+    });
+    let mut byte = [0u8; 1];
+    forked.read_exact(&mut byte).unwrap();
+    drop(file);
+    let out = output(Command::new(&program).arg("--version"));
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("Agora "));
+    assert!(holder.join().unwrap().success());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, bytes)
         .as_ref()
@@ -557,14 +620,14 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     };
     let original = reset();
     let run = |args: &[&str], home: &Path| {
-        Command::new(&program)
-            .arg("update")
-            .args(args)
-            .args(["--release-url", &base])
-            .env("AGORA_HOME", home)
-            .env("LC_ALL", "en_US.UTF-8")
-            .output()
-            .unwrap()
+        output(
+            Command::new(&program)
+                .arg("update")
+                .args(args)
+                .args(["--release-url", &base])
+                .env("AGORA_HOME", home)
+                .env("LC_ALL", "en_US.UTF-8"),
+        )
     };
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -677,14 +740,14 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     let old_port = serve(old_files, "9.9.7");
     let old_base = format!("http://127.0.0.1:{old_port}/releases/download");
     let run_old = |args: &[&str]| {
-        Command::new(&program)
-            .arg("update")
-            .args(args)
-            .args(["--release-url", &old_base])
-            .env("AGORA_HOME", &home)
-            .env("LC_ALL", "en_US.UTF-8")
-            .output()
-            .unwrap()
+        output(
+            Command::new(&program)
+                .arg("update")
+                .args(args)
+                .args(["--release-url", &old_base])
+                .env("AGORA_HOME", &home)
+                .env("LC_ALL", "en_US.UTF-8"),
+        )
     };
     let out = run_old(&[]);
     assert!(
@@ -713,7 +776,7 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(std::fs::read(&program).unwrap(), new_program);
-    let ran = Command::new(&program).output().unwrap();
+    let ran = output(&mut Command::new(&program));
     assert!(String::from_utf8_lossy(&ran.stdout).contains("updated-program"));
     // ADR-0142 Amendment B: the release's agent list, signed by the pinned key for its own use, is kept with its signature.
     let kept_list = home.join("agent-list-first-party.json");
@@ -778,14 +841,14 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
         )
     };
     let on_current = |url: &str, args: &[&str]| {
-        Command::new(&program)
-            .arg("update")
-            .args(args)
-            .args(["--release-url", url])
-            .env("AGORA_HOME", &current_home)
-            .env("LC_ALL", "en_US.UTF-8")
-            .output()
-            .unwrap()
+        output(
+            Command::new(&program)
+                .arg("update")
+                .args(args)
+                .args(["--release-url", url])
+                .env("AGORA_HOME", &current_home)
+                .env("LC_ALL", "en_US.UTF-8"),
+        )
     };
     let good = serve_list(agent_list(&dir, &release_key, "agora-agent-list").1);
     let out = on_current(&good, &["--check"]);
@@ -1436,13 +1499,13 @@ fn a_program_larger_than_its_signed_entry_is_not_read_past_its_size() {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::copy(allowed(&dir, &key, "release-key"), home.join("release-key")).unwrap();
-    let out = Command::new(&program)
-        .args(["update", "--version", "9.9.9", "--release-url"])
-        .arg(format!("http://127.0.0.1:{port}/releases/download"))
-        .env("AGORA_HOME", &home)
-        .env("LC_ALL", "en_US.UTF-8")
-        .output()
-        .unwrap();
+    let out = output(
+        Command::new(&program)
+            .args(["update", "--version", "9.9.9", "--release-url"])
+            .arg(format!("http://127.0.0.1:{port}/releases/download"))
+            .env("AGORA_HOME", &home)
+            .env("LC_ALL", "en_US.UTF-8"),
+    );
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && err.contains("checksum"), "{err}");
     assert_eq!(std::fs::read(&program).unwrap(), original);
@@ -1609,14 +1672,14 @@ fn update_on_the_hubs_machine_keeps_the_release_for_its_nodes() {
     let program = dir.join("agora-under-test");
     let run = |args: &[&str], home: &Path| {
         fresh_copy(&program);
-        let out = Command::new(&program)
-            .arg("update")
-            .args(args)
-            .args(["--release-url", &base])
-            .env("AGORA_HOME", home)
-            .env("LC_ALL", "en_US.UTF-8")
-            .output()
-            .unwrap();
+        let out = output(
+            Command::new(&program)
+                .arg("update")
+                .args(args)
+                .args(["--release-url", &base])
+                .env("AGORA_HOME", home)
+                .env("LC_ALL", "en_US.UTF-8"),
+        );
         (
             out.status.success(),
             String::from_utf8_lossy(&out.stdout).into_owned(),

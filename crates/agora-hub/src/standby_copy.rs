@@ -983,13 +983,44 @@ mod tests {
             .collect()
     }
 
-    /// Every frame until the hub says nothing for a while.
-    async fn quiet(conn: &mut agora_protocol::ws::Conn<tokio::io::DuplexStream>) -> Vec<Frame> {
+    /// t-6564: the frames up to the one `done` (called on each, in order) says ends what the step waits for, within a minute. A loaded hub
+    /// can pause mid-round longer than any gap, so a step waits for what it checks (a round's last table, the snapshot's last chunk),
+    /// never for a silence.
+    async fn until(
+        conn: &mut agora_protocol::ws::Conn<tokio::io::DuplexStream>,
+        what: &str,
+        mut done: impl FnMut(&Frame) -> bool,
+    ) -> Vec<Frame> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         let mut got = Vec::new();
-        while let Ok(f) = tokio::time::timeout(Duration::from_millis(800), conn.recv()).await {
-            got.push(f.unwrap().unwrap());
+        loop {
+            let f = tokio::time::timeout_at(deadline, conn.recv())
+                .await
+                .unwrap_or_else(|_| panic!("{what} within a minute; got {} frames", got.len()))
+                .unwrap()
+                .unwrap();
+            let end = done(&f);
+            got.push(f);
+            if end {
+                return got;
+            }
         }
-        got
+    }
+
+    /// The table that ends a feed round.
+    fn round_last(f: &Frame) -> bool {
+        f.kind == kinds::REPLICA_TABLE
+            && v1::ReplicaTable::decode(f.payload.as_slice())
+                .unwrap()
+                .round_last
+    }
+
+    /// The snapshot's last chunk.
+    fn snapshot_last(f: &Frame) -> bool {
+        f.kind == kinds::REPLICA_SNAPSHOT_CHUNK
+            && v1::ReplicaSnapshotChunk::decode(f.payload.as_slice())
+                .unwrap()
+                .last
     }
 
     fn producers_table(f: &Frame) -> bool {
@@ -1070,8 +1101,8 @@ mod tests {
             Box::new(|a: &Path, b: &Path| std::fs::rename(a, b)),
         )
         .unwrap();
-        // The snapshot and what follows; then n1's first four events, all applied: the copy and the hub agree.
-        for f in quiet(&mut conn).await {
+        // The snapshot; then n1's first four events, all applied, up to the round that follows them: the copy and the hub agree.
+        for f in until(&mut conn, "the snapshot", snapshot_last).await {
             apply(&mut copy, &f);
         }
         for seq in 1..=4 {
@@ -1082,16 +1113,25 @@ mod tests {
                 Append::Applied { .. }
             ));
         }
-        for f in quiet(&mut conn).await {
-            apply(&mut copy, &f);
-        }
+        until(&mut conn, "n1's events 1 to 4 and their round", |f| {
+            apply(&mut copy, f);
+            round_last(f) && copy_last_seq(&copy_dir) == Some(4)
+        })
+        .await;
         assert_eq!(copy_last_seq(&copy_dir), Some(4));
         // n1's fifth event; the round's producers table is applied before the event's frame, the order the audit saw.
         assert!(matches!(
             hub.store().append("n1", 5, 1005, &event(5)).unwrap(),
             Append::Applied { .. }
         ));
-        let frames = quiet(&mut conn).await;
+        let (mut fifth_seen, mut table_seen, mut round_seen) = (false, false, false);
+        let frames = until(&mut conn, "n1's fifth event and its round", |f| {
+            fifth_seen |= n1_events(f).contains(&5);
+            table_seen |= producers_table(f);
+            round_seen |= round_last(f);
+            fifth_seen && table_seen && round_seen
+        })
+        .await;
         assert!(
             frames.iter().any(producers_table),
             "the round carries the producers table"
@@ -1209,7 +1249,16 @@ mod tests {
     }
 
     fn copy_chain_head(dir: &Path) -> i64 {
-        rusqlite::Connection::open(dir.join(COPY_FILE))
+        chain_head(&dir.join(COPY_FILE))
+    }
+
+    /// The hub's own chain head, in its store's file.
+    fn hub_chain_head(dir: &Path) -> i64 {
+        chain_head(&dir.join("hub.db"))
+    }
+
+    fn chain_head(file: &Path) -> i64 {
+        rusqlite::Connection::open(file)
             .unwrap()
             .query_row("SELECT COALESCE(MAX(seq), 0) FROM audit_chain", [], |r| {
                 r.get(0)
@@ -1235,9 +1284,11 @@ mod tests {
         )
         .unwrap();
         let (mut conn, serving) = attach(&hub, &copy).await;
-        for f in quiet(&mut conn).await {
-            assert_eq!(try_apply(&mut copy, &f), None);
-        }
+        until(&mut conn, "the snapshot", |f| {
+            assert_eq!(try_apply(&mut copy, f), None);
+            snapshot_last(f)
+        })
+        .await;
         let seed = copy_chain_head(&copy_dir);
         assert!(seed > 0, "the snapshot brought the chain");
         // A row whose outcome comes later, and a row that ends at once: both follow.
@@ -1246,29 +1297,30 @@ mod tests {
         crate::audit::Audit::new(hub.store())
             .finish(late, "ok")
             .unwrap();
-        for f in quiet(&mut conn).await {
-            assert_eq!(
-                try_apply(&mut copy, &f),
-                None,
-                "the true hub's links follow"
-            );
-        }
+        until(&mut conn, "the three links and their round", |f| {
+            assert_eq!(try_apply(&mut copy, f), None, "the true hub's links follow");
+            round_last(f) && copy_chain_head(&copy_dir) == seed + 3
+        })
+        .await;
         assert_eq!(copy_chain_head(&copy_dir), seed + 3);
         // Two more links; the part that carries them is applied without its first link: a gap.
         audit_row(&hub, "one", "ok");
         audit_row(&hub, "two", "ok");
         let mut gap = None;
-        for f in quiet(&mut conn).await {
+        until(&mut conn, "the two links and their round", |f| {
+            let end = round_last(f);
             if f.kind == kinds::REPLICA_TABLE {
                 let mut t = v1::ReplicaTable::decode(f.payload.as_slice()).unwrap();
                 if t.name == "audit_chain" && t.rows.len() >= 2 {
                     t.rows.remove(0);
                     gap = Some(copy.table(t).unwrap());
-                    continue;
+                    return end;
                 }
             }
-            assert_eq!(try_apply(&mut copy, &f), None);
-        }
+            assert_eq!(try_apply(&mut copy, f), None);
+            end && gap.is_some()
+        })
+        .await;
         assert_eq!(
             gap,
             Some(Err(Problem::Chain(seed + 4))),
@@ -1307,9 +1359,13 @@ mod tests {
         let (mut conn, serving) = attach(&a, &copy).await;
         audit_row(&a, "a.one", "ok");
         audit_row(&a, "a.two", "ok");
-        for f in quiet(&mut conn).await {
-            assert_eq!(try_apply(&mut copy, &f), None);
-        }
+        // Up to the frame that brings the copy to A's chain: the snapshot's last chunk, or the round that carried what it did not hold.
+        let a_head = hub_chain_head(&hub_dir);
+        until(&mut conn, "A's chain", |f| {
+            assert_eq!(try_apply(&mut copy, f), None);
+            (snapshot_last(f) || round_last(f)) && copy_chain_head(&copy_dir) == a_head
+        })
+        .await;
         // The export the hub is later restored from; then A goes on writing, and the copy follows it.
         let export = dir.0.join("export.db");
         crate::store::export_from(
@@ -1319,9 +1375,12 @@ mod tests {
         .unwrap();
         audit_row(&a, "a.three", "ok");
         audit_row(&a, "a.four", "ok");
-        for f in quiet(&mut conn).await {
-            assert_eq!(try_apply(&mut copy, &f), None);
-        }
+        let a_head = hub_chain_head(&hub_dir);
+        until(&mut conn, "A's two more links and their round", |f| {
+            assert_eq!(try_apply(&mut copy, f), None);
+            round_last(f) && copy_chain_head(&copy_dir) == a_head
+        })
+        .await;
         drop(conn);
         serving.abort();
         // R: A restored from that export (same group, same epoch), which writes its own audit rows, more than A did after the export.
@@ -1335,19 +1394,25 @@ mod tests {
         let (mut conn, serving) = attach(&r, &copy).await;
         let mut problems = Vec::new();
         let mut continued = None;
-        for f in quiet(&mut conn).await {
-            if f.kind == kinds::REPLICA_WELCOME {
-                continued = Some(
-                    !v1::ReplicaWelcome::decode(f.payload.as_slice())
-                        .unwrap()
-                        .snapshot,
-                );
-            }
-            if let Some(p) = try_apply(&mut copy, &f) {
-                problems.push(p);
-                break;
-            }
-        }
+        until(
+            &mut conn,
+            "the restored hub's first link past the copy's chain",
+            |f| {
+                if f.kind == kinds::REPLICA_WELCOME {
+                    continued = Some(
+                        !v1::ReplicaWelcome::decode(f.payload.as_slice())
+                            .unwrap()
+                            .snapshot,
+                    );
+                }
+                if let Some(p) = try_apply(&mut copy, f) {
+                    problems.push(p);
+                    return true;
+                }
+                false
+            },
+        )
+        .await;
         assert_eq!(
             continued,
             Some(true),
@@ -1407,9 +1472,6 @@ mod tests {
             if last {
                 break;
             }
-        }
-        for f in quiet(&mut conn).await {
-            assert_eq!(try_apply(&mut copy, &f), None);
         }
         assert!(
             copy_dir.join(COPY_FILE).exists(),

@@ -216,6 +216,17 @@ pub fn funnel_on() -> Result<bool, Problem> {
 #[cfg(test)]
 static LOOPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// How long, at most, the program's output is waited for to end once the program and its group have ended: its end follows at once
+/// then, unless something that left the group still holds the pipe, and what came by then is the answer.
+const END_WAIT: Duration = Duration::from_secs(2);
+
+#[cfg(test)]
+thread_local! {
+    /// t-6564: a pause of the output's reader before each part it hands on, set by a test on its own thread (a loaded machine that
+    /// runs the reader late).
+    static READER_PACE: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
 /// Runs `tailscale ARGS` and returns what it printed on standard output (limited). The program's own error text is never kept.
 fn run(args: &[&str], wait: Duration) -> Result<String, Problem> {
     run_program(std::ffi::OsStr::new("tailscale"), args, wait, MAX_OUTPUT)
@@ -247,9 +258,13 @@ fn run_program(
     })?;
     let mut out = child.stdout.take().ok_or(Problem::Failed)?;
     let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    #[cfg(test)]
+    let pace = READER_PACE.with(std::cell::Cell::get);
     std::thread::spawn(move || {
         let mut chunk = [0u8; 16 * 1024];
         while let Ok(n) = out.read(&mut chunk) {
+            #[cfg(test)]
+            std::thread::sleep(pace);
             if n == 0 || tx.send(chunk[..n].to_vec()).is_err() {
                 break;
             }
@@ -290,22 +305,14 @@ fn run_program(
             return Err(Problem::Timeout);
         }
     };
-    // Ended (and what it left in its group with it): what it wrote is already in the pipe. Take it (a moment at most).
-    let grace = Instant::now();
-    while grace.elapsed() < Duration::from_millis(200) {
-        match rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(chunk) => {
-                if take(&mut buf, chunk) {
-                    agora_platform::kill_process_tree(&mut child);
-                    return Err(Problem::TooBig);
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if grace.elapsed() > Duration::from_millis(60) {
-                    break;
-                }
-            }
+    // Ended (and what it left in its group with it): what it wrote is in the pipe, and the pipe's end follows. Taken up to that end,
+    // never up to a silence: a reader the machine runs late hands it on late (t-6564: past a 60 ms silence a successful call's answer
+    // was lost). At most END_WAIT, for a holder of the pipe that left the group.
+    let end = Instant::now() + END_WAIT;
+    while let Ok(chunk) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        if take(&mut buf, chunk) {
+            agora_platform::kill_process_tree(&mut child);
+            return Err(Problem::TooBig);
         }
     }
     agora_platform::kill_process_tree(&mut child);
@@ -531,6 +538,38 @@ mod tests {
             ),
             Err(Problem::NotInstalled)
         );
+    }
+
+    /// t-6564: a reader the machine runs late still hands on the whole answer of a program that ended: the output is taken up to its
+    /// end, not up to a silence. A holder of the pipe that left the program's group (where `setsid` exists) does not hold the answer
+    /// past [`END_WAIT`].
+    #[cfg(unix)]
+    #[test]
+    fn a_late_reader_still_gives_the_whole_answer_and_an_escaped_holder_does_not_hold_it() {
+        READER_PACE.with(|p| p.set(Duration::from_millis(300)));
+        // A start can fail for a moment with "text file busy" when another test forks while the script is still open for writing
+        // (`Failed`); a lost answer is `Ok` with less in it, never `Failed`.
+        let run = |name: &str, body: &str| {
+            let mut tries = 0;
+            loop {
+                let p = script(name, body);
+                let t = Instant::now();
+                let r = run_program(p.as_os_str(), &[], Duration::from_secs(10), 1024);
+                tries += 1;
+                if r != Err(Problem::Failed) || tries >= 5 {
+                    break (r, t.elapsed());
+                }
+            }
+        };
+        let (r, _) = run("late", "echo first\necho second");
+        assert_eq!(r.as_deref(), Ok("first\nsecond\n"));
+        READER_PACE.with(|p| p.set(Duration::ZERO));
+        let (r, took) = run(
+            "escaped",
+            "if command -v setsid >/dev/null; then setsid sleep 8 & fi\necho ok",
+        );
+        assert_eq!(r.as_deref(), Ok("ok\n"));
+        assert!(took < Duration::from_secs(6), "{took:?}");
     }
 
     fn status_json(state: &str, dns: &str, ips: &str) -> String {

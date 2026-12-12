@@ -2401,6 +2401,7 @@ fn run_verify(
         }
     };
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let mut streams = 0;
     for stream in [
         child
             .stdout
@@ -2414,6 +2415,7 @@ fn run_verify(
     .into_iter()
     .flatten()
     {
+        streams += 1;
         let tx = tx.clone();
         std::thread::spawn(move || {
             let mut head = Vec::new();
@@ -2438,10 +2440,7 @@ fn run_verify(
             Err(_) => return err(Code::VerifyFailed, "wait"),
         }
     };
-    let mut output = Vec::new();
-    while let Ok(part) = rx.recv_timeout(Duration::from_millis(500)) {
-        output.extend_from_slice(&part);
-    }
+    let output = heads(&rx, streams, HEADS_WAIT);
     if !status.success() {
         return err(Code::VerifyFailed, "exit_status");
     }
@@ -2450,6 +2449,25 @@ fn run_verify(
     } else {
         err(Code::VerifyFailed, "no_match")
     }
+}
+
+/// How long, at most, the output's heads are waited for once the program ended: they come at once then, unless something it left
+/// running still holds a stream.
+const HEADS_WAIT: Duration = Duration::from_secs(2);
+
+/// What the output's readers hand on once the program ended: one head per stream, each taken when it comes, at most `wait` in all
+/// (a holder of a stream that the program left running). t-6564: taken up to a 500 ms silence before, so a reader the machine ran
+/// late lost the output and a good install failed `no_match`.
+fn heads(rx: &mpsc::Receiver<Vec<u8>>, streams: usize, wait: Duration) -> Vec<u8> {
+    let end = Instant::now() + wait;
+    let mut output = Vec::new();
+    for _ in 0..streams {
+        match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok(part) => output.extend_from_slice(&part),
+            Err(_) => break,
+        }
+    }
+    output
 }
 
 fn scrubbed_path() -> String {
@@ -2496,6 +2514,37 @@ mod lock_open_tests {
             "notfound"
         );
         assert_eq!(io_detail(&io::Error::other("x")), "other");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod heads_tests {
+    use super::*;
+
+    /// t-6564: the output of a verify that ended is taken from a reader the machine runs late, and a stream whose head never comes
+    /// (a holder the program left running) is not waited for past the limit.
+    #[test]
+    fn a_late_readers_head_is_taken_and_a_missing_one_is_not_waited_for_past_the_limit() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(b"fake-agent ".to_vec()).unwrap();
+        let late = tx.clone();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(800));
+            late.send(b"2.0.0".to_vec()).unwrap();
+        });
+        assert_eq!(heads(&rx, 2, Duration::from_secs(30)), b"fake-agent 2.0.0");
+        reader.join().unwrap();
+
+        let started = Instant::now();
+        assert_eq!(heads(&rx, 2, Duration::from_millis(300)), b"");
+        tx.send(b"one".to_vec()).unwrap();
+        assert_eq!(heads(&rx, 2, Duration::from_millis(300)), b"one");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }
 

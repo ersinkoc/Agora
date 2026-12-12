@@ -86,6 +86,10 @@ const SECRET_WORDS: &[&str] = &[
 ];
 /// How long the agent gets to finish exiting after its output ended, before it is killed.
 const EXIT_WAIT: Duration = Duration::from_secs(2);
+/// How long, at most, the rest of an agent's stderr is waited for once it exited: its reader ends at once then, unless something the
+/// agent started still holds the stream (t-6564: 500 ms before, which a loaded machine's late reader could miss, cutting the tail a
+/// person reads).
+const STDERR_END_WAIT: Duration = Duration::from_secs(2);
 /// How long a failed or empty turn waits for the stderr lines the agent wrote just before it answered.
 const STDERR_SETTLE: Duration = Duration::from_millis(100);
 /// How long the bridge waits for a late request after its agent dies before opening a session.
@@ -1521,7 +1525,7 @@ where
         }
         let code = wait_briefly(&mut child);
         // The rest of its stderr, unless something it started still holds the stream open.
-        let _ = stderr_done.recv_timeout(Duration::from_millis(500));
+        let _ = stderr_done.recv_timeout(STDERR_END_WAIT);
         let raw = kept.lock().unwrap_or_else(|e| e.into_inner()).buf.clone();
         let home = std::env::var("HOME")
             .or_else(|_| std::env::var("USERPROFILE"))

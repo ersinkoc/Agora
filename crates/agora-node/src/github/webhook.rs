@@ -833,6 +833,12 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A test's bound on a read that waits for the receiver's answer: never what the test judges (a loaded machine can run the receiver
+    /// seconds late, t-6564), only a stop for a receiver that never answers.
+    const ANSWER_WAIT: Duration = Duration::from_secs(60);
+
+    /// The slow connection's handler waits for its body up to the request window: the fast delivery is answered while the slow one
+    /// is still unanswered, so it never waited behind it. Judged by that order, not by a time.
     #[test]
     fn webhook_slow_connection_does_not_delay_a_delivery() {
         let dir =
@@ -849,9 +855,7 @@ mod tests {
             let guard = StopOnDrop(&stop);
             let connect = || {
                 let stream = TcpStream::connect(address).unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(2)))
-                    .unwrap();
+                stream.set_read_timeout(Some(ANSWER_WAIT)).unwrap();
                 stream
             };
             let raw = serde_json::to_vec(&issue()).unwrap();
@@ -869,6 +873,13 @@ mod tests {
             fast.read_to_string(&mut response).unwrap();
             assert!(response.starts_with("HTTP/1.1 204 "), "{response}");
             assert_eq!(receiver.inbox.lock().unwrap().len(), 1);
+            slow.set_nonblocking(true).unwrap();
+            let mut byte = [0u8; 1];
+            assert_eq!(
+                slow.read(&mut byte).map_err(|e| e.kind()),
+                Err(io::ErrorKind::WouldBlock),
+                "the slow connection is still waiting for its body, unanswered"
+            );
             drop(slow);
 
             let mut headers_only = connect();
@@ -929,9 +940,7 @@ mod tests {
             let mut in_flight = Vec::new();
             for number in 1..=MAX_CONNECTIONS as u32 + 1 {
                 let mut stream = TcpStream::connect(address).unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
+                stream.set_read_timeout(Some(ANSWER_WAIT)).unwrap();
                 let (header, body) = signed_issue_request(number);
                 stream.write_all(header.as_bytes()).unwrap();
                 in_flight.push((stream, body));
