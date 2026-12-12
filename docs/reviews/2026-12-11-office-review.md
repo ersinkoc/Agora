@@ -238,6 +238,8 @@ Reduced motion and "Pause motion" stop all of it, and the scene then draws only 
   - The canvas takes focus (`tabIndex 0`). Arrows pan, and Shift, Ctrl or ⌘ with the arrows rotate (three 0.187's OrbitControls),
     but nothing says so. There is no zoom key.
   - Fix: +/− and PageUp/PageDown dolly. Name all three in "How to read the office". About 30 min.
+  - **Done** in step 10. With the scene focused, + and − or Page Up and Page Down move the camera a quarter nearer or farther, toward
+    what it looks at, within the zoom limits. "How to read the office" has a "Camera keys" row, hidden on a touch screen.
 - **N3 — Touch** is right: drag orbits, pinch zooms, "Camera views" on a phone. Tags meet 44 px (phone audit). No change.
 - **N4 — Walk mode** (WASD, arrows, E, Esc) belongs to agent-216's t-6312 and t-6314. It's out of this round.
 
@@ -462,7 +464,7 @@ and then a 10 s window. Before 5b the cat walked its round while the agent waite
 | 7 | Camera eases between poses, damping on | N1 | `scene.ts` reset | **done**: the ease came with t-6314; damping and one frame loop |
 | 8 | Campus level of detail past four buildings | P2 | `crowdDots.ts`, `scene.ts`, `scenery.ts` | **done**: WHITE numbers in P2 |
 | 9 | A crowded floor looks crowded: hot-desk bench (and storeys by agent count) | O5 | `scene.ts`, `floorPlan.ts`, `campus.ts` | yes: 100 instanced figures |
-| 10 | Keyboard zoom, and the camera keys named in the legend | N2 | `scene.ts`, `Office.tsx`, `web.ftl` | no |
+| 10 | Keyboard zoom, and the camera keys named in the legend | N2 | `scene.ts`, `Office.tsx`, `web.ftl` | **done**: N2 |
 | 11 | Finished and stalled poses | M2, M3 | `scene.ts`, `avatarMotion.ts` | no |
 | 12 | "Labels" caption backing | O8 | `office.css` | no |
 

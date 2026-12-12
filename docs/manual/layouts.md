@@ -75,7 +75,8 @@ message. Otherwise it shows how long the agent has been in that state. Agents wi
 and their desk label says so. On a floor, the board wall's label names the project board and counts its Backlog, In progress, Review and Done tasks in the colours of the wall's columns (the wall draws at most four cards a column); click it to open the board. The **Hub** is where your machines meet
 (messages between machines go through it), and the **GitHub** building holds your projects' pull requests and issues.
 Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene focused, arrow keys
-also pan. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.
+also pan, Shift, Ctrl or ⌘ with the arrows turns the view, and + and − or Page Up and Page Down zoom; **How to read the office**
+names these keys. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.
 
 The panel beside the scene (**Campus**, **Places** and **Traffic**) lists one line per row; hover a row to read all of it. **Hide the
 panel** at its top gives the scene the room, and **Show the panel** brings it back; the choice is kept on this device. Until you

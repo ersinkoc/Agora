@@ -120,6 +120,7 @@ function Legend() {
       <div><dt>{t('office-legend-board')}</dt><dd>{t('office-legend-board-means')}</dd></div>
       <div><dt>{t('map-hub')}</dt><dd>{t('office-legend-hub-means')}</dd></div>
       <div><dt>GitHub</dt><dd>{t('office-legend-github-means')}</dd></div>
+      <div className="office-legend-keys"><dt>{t('office-legend-keys')}</dt><dd>{t('office-legend-keys-means')}</dd></div>
     </dl>
     <ul className="office-legend-states">
       {(['needs-you', 'working', 'idle', 'finished'] as const).map((state) => <li key={state} className={`state state--${state}`}><Mark state={state} />{t(`state-${state}`)}</li>)}

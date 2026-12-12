@@ -27,6 +27,7 @@ import { LABEL_GAP, meets, placeOffBody, type Rect } from './labelPlace';
 import { WORK_LEAN, type AvatarPose } from './avatarMotion';
 import { ContactShadows, contactSurfaces, type ContactSurfaces } from './contactShadows';
 import { ShadowMarks } from './shadowPass';
+import { keyZoom, zoomedDistance } from './cameraKeys';
 import { timeOfDayRig, type TimeOfDayPreset, type TimeOfDayRig } from './timeOfDay';
 import oakUrl from './assets/oak.webp';
 
@@ -289,6 +290,7 @@ export class OfficeScene {
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.listenToKeyEvents(canvas);
     canvas.addEventListener('keydown', this.cameraKeyMoved);
+    canvas.addEventListener('keydown', this.cameraKeyZoomed);
     this.controls.minDistance = 2.4;
     this.controls.maxDistance = 260;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
@@ -1120,6 +1122,20 @@ export class OfficeScene {
     }
   };
 
+  /** t-6313 step 10: + and − (or Page Up and Page Down) zoom toward what the camera looks at, a step a press. */
+  private cameraKeyZoomed = (event: KeyboardEvent) => {
+    const direction = keyZoom(event);
+    if (!direction || !this.controls.enabled || !this.controls.enableZoom) return;
+    event.preventDefault();
+    this.cameraMoved();
+    const { target, minDistance, maxDistance } = this.controls;
+    const offset = this.keyOffset.copy(this.camera.position).sub(target);
+    offset.setLength(zoomedDistance(offset.length(), direction, minDistance, maxDistance));
+    this.camera.position.copy(target).add(offset);
+    this.controls.update();
+  };
+  private readonly keyOffset = new Vector3();
+
   setPaused(paused: boolean) {
     if (paused === this.paused) return;
     this.paused = paused;
@@ -1749,6 +1765,7 @@ export class OfficeScene {
     this.renderer.domElement.removeEventListener('pointercancel', this.cancelPick);
     this.renderer.domElement.removeEventListener('contextmenu', this.agentMenu);
     this.renderer.domElement.removeEventListener('keydown', this.cameraKeyMoved);
+    this.renderer.domElement.removeEventListener('keydown', this.cameraKeyZoomed);
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
