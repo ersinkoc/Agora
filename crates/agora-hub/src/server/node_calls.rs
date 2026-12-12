@@ -147,6 +147,35 @@ pub(super) fn post_for_node(
     if !hub.node_known(target) {
         return refuse(Error::new(ErrorCode::NodeUnknown).with("node_id", target));
     }
+    // ADR-0175 decision 6 (t-6332 B3): a node's notice about its agent goes on only between two nodes that agreed on `mesh.notice.v1`,
+    // in a notice's exact words and nothing else; otherwise it is refused, never passed on without its word, where it would be an
+    // ordinary message (unread, a wake). A target not connected now is `node.offline`, so the sending node tells it again later.
+    if !post.node_notice.is_empty() {
+        let notices = agora_protocol::handshake::MESH_NOTICE_V1;
+        if !hub.router().has_capability(node_id, notices) {
+            return refuse(
+                Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", notices),
+            );
+        }
+        if agora_mesh::broker::WaitNotice::parse(&post.node_notice, &post.body).is_none()
+            || !post.refs.is_empty()
+            || !post.post_id.is_empty()
+            || !post.from_person.is_empty()
+            || !post.from_person_name.is_empty()
+        {
+            return refuse(
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "node_notice"),
+            );
+        }
+        if !hub.router().is_connected(target) {
+            return refuse(Error::new(ErrorCode::NodeOffline).with("node_id", target));
+        }
+        if !hub.router().has_capability(target, notices) {
+            return refuse(
+                Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", notices),
+            );
+        }
+    }
     if open.load(Ordering::Relaxed) >= MAX_NODE_POSTS {
         return refuse(
             Error::new(ErrorCode::NodeResourceLimit)
@@ -173,9 +202,8 @@ pub(super) fn post_for_node(
             from_person_name: String::new(),
             // ADR-0147 Amendment B: likewise only the hub's own channel fan-out sets a post id, never one it passes on.
             post_id: String::new(),
-            // ADR-0175 decision 6 (t-6332): a node's notice about its agent is carried only between two nodes that agreed on
-            // `mesh.notice.v1`, from the hub step; until then none is passed on.
-            node_notice: String::new(),
+            // ADR-0175 decision 6 (t-6332 B3): a node's notice about its agent, checked above: both nodes agreed on `mesh.notice.v1`.
+            node_notice: post.node_notice.clone(),
         })),
     };
     let reply = match hub.router().send(target, forwarded) {

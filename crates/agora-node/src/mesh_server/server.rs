@@ -53,6 +53,7 @@ impl MeshServer {
             remote_allowed: Arc::new(AtomicBool::new(true)),
             remote,
             subtasks_agreed: Arc::new(AtomicBool::new(false)),
+            notice_link: Arc::new(AtomicBool::new(false)),
             team_hub: Arc::new(std::sync::atomic::AtomicU8::new(HUB_TEAM_OFF)),
             hub_leaders: Arc::default(),
             take_next: Arc::new(TakeNext::default()),
@@ -551,6 +552,12 @@ impl MeshServer {
                 .any(|c| c == agora_protocol::handshake::BOARD_SUBTASKS_V1),
             Ordering::Release,
         );
+        self.notice_link.store(
+            capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::MESH_NOTICE_V1),
+            Ordering::Release,
+        );
         self.fleet.checkpoint.store(
             capabilities
                 .iter()
@@ -605,6 +612,7 @@ impl MeshServer {
     pub(crate) fn hub_disconnected(&self) {
         self.hub_teams.store(false, Ordering::Release);
         self.subtasks_agreed.store(false, Ordering::Release);
+        self.notice_link.store(false, Ordering::Release);
         self.team_hub.store(HUB_TEAM_OFF, Ordering::Release);
         self.take_next.agreed.store(false, Ordering::Release);
         self.fleet.hub.store(false, Ordering::Release);
@@ -1270,6 +1278,59 @@ impl MeshServer {
         delivered
     }
 
+    /// ADR-0175 decision 6 (t-6332 B3): another machine's notice about its agent (`MeshPost.node_notice`), handed on by the hub with the
+    /// `origin` it wrote. Taken only on a link whose hub agreed `mesh.notice.v1` while messages may cross nodes, never from the hub
+    /// itself, with no refs, post id or person, and only in the exact words of a notice ([`agora_mesh::broker::WaitNotice::parse`]);
+    /// it is filed as a `delivery_waiting` notice, never as a message.
+    pub fn deliver_remote_notice(
+        &self,
+        post: &agora_protocol::v1::MeshPost,
+        here: &str,
+    ) -> Result<(), agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let invalid =
+            |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
+        if !self.remote_allowed.load(Ordering::Acquire) {
+            return Err(Error::new(ErrorCode::NodePolicyDenied)
+                .with("node_id", "")
+                .with("rule", "mesh.remote"));
+        }
+        if !self.notice_link.load(Ordering::Acquire) {
+            return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::MESH_NOTICE_V1));
+        }
+        if post.origin == "hub" {
+            return Err(invalid("origin"));
+        }
+        if !post.refs.is_empty() {
+            return Err(invalid("refs"));
+        }
+        if !post.post_id.is_empty() {
+            return Err(invalid("post_id"));
+        }
+        let Some(notice) = agora_mesh::broker::WaitNotice::parse(&post.node_notice, &post.body)
+        else {
+            return Err(invalid("node_notice"));
+        };
+        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let limits = m.limits();
+        m.deliver_remote_notice(
+            &post.origin,
+            &post.from_agent,
+            &AgentId::new(&post.to),
+            &notice,
+            &agora_mesh::broker::PostLink {
+                message_id: &post.message_id,
+                reply_to: &post.reply_to,
+                reply_to_node: &post.reply_to_node,
+                post_id: "",
+            },
+            here,
+            now_ms(),
+        )
+        .map_err(|e| e.to_error(&limits))
+    }
+
     /// t-3741: a person's Team chat message the hub handed on, checked by the caller (`uplink_client::mesh_post_answer`): only on a
     /// hub link that agreed `team_chat.post.v1`. Under `mesh.remote = false` it is refused as a post from another node is. The hub's
     /// `post_id` of a post to everyone is kept with the inbox item (ADR-0147 Amendment B).
@@ -1419,15 +1480,16 @@ impl MeshServer {
     /// once ([`agora_mesh::broker::Mesh::overdue`]): a `delivery_waiting` notice with how many wait, the route tried and why it did
     /// not reach. `hook` / `not_read` when the agent's hook gave it the mail line for them (delivered, not read); else the notice
     /// rule's last try of the run; else `none` / `not_tried` (no notice was tried: the machine's policy does not wake it). A sender on
-    /// another machine is not told yet (its machine is, by the step that carries `MeshPost.node_notice`). Returns how many were told.
+    /// another machine is told through its machine (B3: `MeshPost.node_notice`, only while messages may cross nodes and the hub agreed
+    /// on `mesh.notice.v1`; one the hub could not take now is told again at a later look). Returns how many were told or handed on.
     pub fn tell_overdue(&self, now_ms: u64) -> usize {
         use agora_mesh::broker::{WaitNotice, WaitWord};
+        let link = self.notice_remote();
         // The broker's lock is let go before the notice rule's is taken, as everywhere else.
         let found: Vec<(agora_mesh::broker::Overdue, bool)> = {
             let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-            m.overdue(now_ms)
+            m.overdue(now_ms, link.is_some())
                 .into_iter()
-                .filter(|o| o.local)
                 .map(|o| {
                     let delivered = m.told_upto(&o.recipient) >= o.newest;
                     (o, delivered)
@@ -1451,11 +1513,73 @@ impl MeshServer {
                 Some((o, notice))
             })
             .collect();
-        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-        for (o, notice) in &told {
-            m.notice_overdue(o, notice, now_ms);
+        let (local, remote): (Vec<_>, Vec<_>) = told.into_iter().partition(|(o, _)| o.local);
+        {
+            let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            for (o, notice) in &local {
+                m.notice_overdue(o, notice, now_ms);
+            }
         }
-        told.len()
+        if let Some(link) = &link {
+            for (o, notice) in &remote {
+                self.post_notice(link, o, notice);
+            }
+        }
+        local.len() + remote.len()
+    }
+
+    /// B3: the hub link, while it carries notices to other machines: messages may cross nodes (`mesh.remote`) and the hub agreed on
+    /// `mesh.notice.v1`.
+    fn notice_remote(&self) -> Option<Arc<dyn RemoteLink>> {
+        if !self.remote_allowed.load(Ordering::Acquire) || !self.notice_link.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        self.remote
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// B3: hands `o`'s notice to the hub for the sender's machine, from the recipient, answering the newest item by the sender's own
+    /// id for it. When the hub or that machine could not be reached the sender is left untold for a later look; any other refusal
+    /// (the machine does not take notices, the sender left) ends it.
+    fn post_notice(
+        &self,
+        link: &Arc<dyn RemoteLink>,
+        o: &agora_mesh::broker::Overdue,
+        notice: &agora_mesh::broker::WaitNotice,
+    ) {
+        let Some(named) = &o.newest_remote else {
+            return;
+        };
+        let Some((_, agent)) = o.sender.as_str().split_once('/') else {
+            return;
+        };
+        let to = format!("{}/{agent}", o.sender_node);
+        let mesh = Arc::clone(&self.mesh);
+        let unsent = o.clone();
+        link.post_notice(
+            o.recipient.as_str(),
+            &to,
+            notice.word().word(),
+            &notice.post_body(),
+            &agora_mesh::broker::PostLink {
+                message_id: "",
+                reply_to: &named.id,
+                reply_to_node: &named.node,
+                post_id: "",
+            },
+            Box::new(move |r| {
+                if let Err(code) = r {
+                    if matches!(code.as_str(), "node.offline" | "node.timeout") {
+                        mesh.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .notice_unsent(&unsent);
+                    }
+                }
+            }),
+        );
     }
 
     pub fn any_direct_unread(&self, agents: &[AgentId]) -> bool {

@@ -72,6 +72,9 @@ pub const CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::MESH_UNREAD_V1,
     // ADR-0147 Amendment B (t-3966): the keys of an agent's newest unread items with its count, so a window counts each post once.
     agora_protocol::handshake::MESH_UNREAD_KEYS_V1,
+    // ADR-0175 decision 6 (t-6332 B3): sends its notice about its agent to a sender on another machine (`MeshPost.node_notice`) and
+    // takes another machine's, each only over a hub that agreed on it.
+    agora_protocol::handshake::MESH_NOTICE_V1,
     // ADR-0060
     "agent.resume",
     // ADR-0108: the hub passes a person's forget of a closed agent on (`AgentForget` with the node's own id); the node removes the
@@ -577,6 +580,43 @@ impl crate::updates::ReleaseSource for Arc<MeshOut> {
 
 impl crate::mesh_server::RemoteLink for MeshOut {
     /// ADR-0074: the post as a whole command, so it carries its own id and the message it answers.
+    /// ADR-0175 decision 6 (t-6332 B3): the node's own notice about its agent, as `MeshPost.node_notice`; refs, a post id and a person
+    /// are never set on it.
+    fn post_notice(
+        &self,
+        from_agent: &str,
+        to: &str,
+        word: &str,
+        body: &str,
+        link: &agora_mesh::broker::PostLink<'_>,
+        done: Box<dyn FnOnce(Result<(), String>) + Send>,
+    ) {
+        let command = command_request::Command::MeshPost(agora_protocol::v1::MeshPost {
+            to: to.to_string(),
+            body: body.to_string(),
+            origin: String::new(),
+            from_agent: from_agent.to_string(),
+            refs: Vec::new(),
+            message_id: link.message_id.to_string(),
+            reply_to: link.reply_to.to_string(),
+            reply_to_node: link.reply_to_node.to_string(),
+            from_person: String::new(),
+            from_person_name: String::new(),
+            post_id: String::new(),
+            node_notice: word.to_string(),
+        });
+        self.queue(PostJob {
+            from_agent: from_agent.to_string(),
+            to: to.to_string(),
+            body: String::new(),
+            refs: Vec::new(),
+            raw: Some((command, String::new())),
+            done: Some(Box::new(move |r| {
+                done(r.map(|_| ()).map_err(|e| e.code().to_owned()))
+            })),
+        });
+    }
+
     fn post_linked(
         &self,
         from_agent: &str,
@@ -3005,6 +3045,9 @@ pub(crate) fn mesh_post_answer(
             if !post.reply_to.is_empty() || !post.reply_to_node.is_empty() {
                 return Err(invalid("reply_to"));
             }
+            if !post.node_notice.is_empty() {
+                return Err(invalid("node_notice"));
+            }
             if agora_mesh::broker::person_sender(&post.from_person, &post.from_person_name)
                 .is_none()
             {
@@ -3027,6 +3070,11 @@ pub(crate) fn mesh_post_answer(
         let Some(mesh) = mesh else {
             return Err(Error::new(ErrorCode::MeshRecipientUnknown).with("to", post.to.as_str()));
         };
+        // ADR-0175 decision 6 (t-6332 B3): another machine's notice about its agent, never filed as a message.
+        if !post.node_notice.is_empty() {
+            mesh.deliver_remote_notice(post, here)?;
+            return Ok(Ok_::Empty(agora_protocol::v1::Empty {}));
+        }
         mesh.deliver_remote_linked(
             &post.origin,
             &post.from_agent,

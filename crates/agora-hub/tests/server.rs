@@ -1256,11 +1256,116 @@ fn mesh_post_answering(id: &str, to: &str, origin: &str, reply_to: &str) -> Fram
             from_person_name: "Owner".into(),
             // ADR-0147 Amendment B: a node that writes a channel post's id; only the hub's own fan-out sets one.
             post_id: "5f0c2a9e7d3b41c8a6e1f4b2d9c07a13".into(),
-            // ADR-0175 decision 6 (t-6332): a node's notice, which the hub passes on only from its step, between nodes that agreed.
-            node_notice: "unread".into(),
+            // ADR-0175 decision 6 (t-6332 B3): an ordinary post carries no node notice (one is checked on its own, below).
+            node_notice: String::new(),
         })),
     };
     f(STREAM_COMMANDS, 0, req.encode_to_vec())
+}
+
+/// ADR-0175 decision 6 (t-6332 B3): a node's notice about its agent `w1` for `to`, in `body`'s words.
+fn node_notice_post(id: &str, to: &str, body: &str) -> Frame {
+    let req = v1::CommandRequest {
+        request_id: id.into(),
+        command: Some(command_request::Command::MeshPost(v1::MeshPost {
+            to: to.into(),
+            body: body.into(),
+            // The hub writes the origin itself, whatever a node says.
+            origin: "n9".into(),
+            from_agent: "w1".into(),
+            reply_to: "m-5".into(),
+            reply_to_node: "n2".into(),
+            node_notice: "unread".into(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    f(STREAM_COMMANDS, 0, req.encode_to_vec())
+}
+
+/// ADR-0175 decision 6 (t-6332 B3): a node's notice goes on only between two nodes that agreed on `mesh.notice.v1`, in a notice's
+/// exact words; otherwise it is refused, never passed on as an ordinary message, and a target not connected is `node.offline`.
+#[tokio::test]
+async fn a_nodes_notice_goes_on_only_between_two_nodes_that_agreed() {
+    let notices = agora_protocol::handshake::MESH_NOTICE_V1;
+    let st = Arc::new(ServerState {
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![notices.to_string()],
+            required: vec![],
+        },
+        ..Arc::into_inner(state(None)).unwrap()
+    });
+    let _addr = start(Arc::clone(&st)).await;
+    let mut conns = Vec::new();
+    for (node, offers) in [("n1", true), ("n2", true), ("n3", false)] {
+        let (mut c, t) = node_conn(&st, node).await;
+        let offered: &[&str] = if offers { &[notices] } else { &[] };
+        handshake_offering(&mut c, offered).await;
+        c.send(&f(
+            STREAM_EVENTS,
+            kinds::EVENT,
+            event(node, 1, online(node)),
+        ))
+        .await
+        .unwrap();
+        next_ack(&mut c).await;
+        conns.push((c, t));
+    }
+    let words = "count=2 route=typed reason=busy";
+    // Both agreed: it goes on with its word, from the node the hub saw, answering the message as written.
+    conns[0]
+        .0
+        .send(&node_notice_post("p1", "n2/b1", words))
+        .await
+        .unwrap();
+    let got = recv(&mut conns[1].0).await;
+    let forwarded = v1::CommandRequest::decode(got.payload.as_slice()).unwrap();
+    let Some(command_request::Command::MeshPost(p)) = forwarded.command else {
+        panic!("not a mesh post");
+    };
+    assert_eq!(
+        (
+            p.to.as_str(),
+            p.origin.as_str(),
+            p.from_agent.as_str(),
+            p.node_notice.as_str(),
+            p.body.as_str()
+        ),
+        ("b1", "n1", "w1", "unread", words)
+    );
+    assert_eq!(
+        (p.reply_to.as_str(), p.reply_to_node.as_str()),
+        ("m-5", "n2")
+    );
+    // Other words, a target or a sender that did not agree: refused, nothing sent.
+    for (from, id, to, body, code) in [
+        (0, "p2", "n2/b1", "hi", "protocol.invalid_message"),
+        (0, "p3", "n3/c1", words, "protocol.capability_missing"),
+        (2, "p4", "n1/a1", words, "protocol.capability_missing"),
+    ] {
+        conns[from]
+            .0
+            .send(&node_notice_post(id, to, body))
+            .await
+            .unwrap();
+        assert_eq!(err_code(&response(&mut conns[from].0).await), code, "{id}");
+    }
+    assert!(command_to_node(&mut conns[1].0, Duration::from_millis(200))
+        .await
+        .is_none());
+    assert!(command_to_node(&mut conns[0].0, Duration::from_millis(200))
+        .await
+        .is_none());
+    // A target known but not connected now: `node.offline`, so the sender tells it again later.
+    drop(conns.remove(2));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    conns[0]
+        .0
+        .send(&node_notice_post("p5", "n3/c1", words))
+        .await
+        .unwrap();
+    assert_eq!(err_code(&response(&mut conns[0].0).await), "node.offline");
 }
 
 #[tokio::test]
@@ -1306,10 +1411,7 @@ async fn a_nodes_mesh_post_is_routed_with_the_origin_the_hub_saw_and_nothing_els
         ("", "")
     );
     assert_eq!(p.post_id, "", "the hub clears a post id a node wrote");
-    assert_eq!(
-        p.node_notice, "",
-        "the hub passes on no node notice before its step"
-    );
+    assert_eq!(p.node_notice, "", "an ordinary post stays one");
     assert_eq!(
         p.refs,
         ["src/lib.rs", "commit:abc"],

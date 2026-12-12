@@ -179,6 +179,22 @@ pub trait RemoteLink: Send + Sync {
         self.post(from_agent, to, body, refs, done);
     }
 
+    /// ADR-0175 decision 6 (t-6332 B3): hands the hub this node's notice about its agent `from_agent` for `to` (`<node>/<agent>`), as
+    /// `MeshPost.node_notice` = `word` with `body` its words ([`agora_mesh::broker::WaitNotice::post_body`]), answering the message
+    /// `link` names. Only the node sends one, never an agent's post. `done` as for [`Self::post`]. The default says the link does not
+    /// carry notices, as an older link would.
+    fn post_notice(
+        &self,
+        _from_agent: &str,
+        _to: &str,
+        _word: &str,
+        _body: &str,
+        _link: &agora_mesh::broker::PostLink<'_>,
+        done: Box<dyn FnOnce(Result<(), String>) + Send>,
+    ) {
+        done(Err("protocol.capability_missing".into()));
+    }
+
     fn shared_task_release(&self) -> bool {
         false
     }
@@ -1310,6 +1326,9 @@ pub struct MeshServer {
     /// ADR-0112: node policy `mesh.fleet` and whether the hub offers `fleet_status`.
     fleet: Arc<Fleet>,
     subtasks_agreed: Arc<AtomicBool>,
+    /// ADR-0175 decision 6 (t-6332 B3): the hub agreed on `mesh.notice.v1` in its last `Welcome`: it carries this node's notices to a
+    /// sender's machine, and other machines' to here.
+    notice_link: Arc<AtomicBool>,
     /// ADR-0155 (t-3069): whether the hub answers a shared project's team tools on its board (`HUB_TEAM_*`).
     team_hub: Arc<std::sync::atomic::AtomicU8>,
     /// t-6321: each shared project's bound leader as the hub's board last said it (`None`: none bound), and when, for a node that

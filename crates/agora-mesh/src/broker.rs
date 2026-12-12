@@ -524,6 +524,10 @@ pub struct Overdue {
     pub count: usize,
     pub newest: u64,
     pub newest_id: String,
+    /// The newest item as its sender's machine knows it (B3): the id `reply_to` names in the notice to that machine.
+    pub newest_remote: Option<RemoteId>,
+    /// What the sender was told up to before this notice ([`Mesh::notice_unsent`] puts it back).
+    pub told_before: u64,
 }
 
 /// ADR-0175 decision 6: up to which inbox number each sender of a recipient's items was told ([`Mesh::overdue`]); `floor`: items up
@@ -2160,8 +2164,10 @@ impl Mesh {
     /// [`UNREAD_NOTICE_AFTER_MS`] or longer, and that was not told of it yet: its count and newest now. Each is marked told up to
     /// that newest, so a sender is told once for what waits; an item that arrives later and waits as long tells it again. Items held
     /// when the node took the run up again are never told of. The caller tells each: [`Mesh::notice_overdue`] for an agent of this
-    /// broker, the node's notice to its machine for one on another.
-    pub fn overdue(&mut self, now_ms: u64) -> Vec<Overdue> {
+    /// broker, the node's notice to its machine for one on another (B3). A sender on another machine is found only when `remote`
+    /// (the node's link carries notices, `mesh.notice.v1`) and its newest item names its id there; otherwise it stays untold, so a
+    /// later look with the link up tells it.
+    pub fn overdue(&mut self, now_ms: u64, remote: bool) -> Vec<Overdue> {
         let mut found = Vec::new();
         for recipient in self.agents.keys() {
             let mark = self.read_marks.get(recipient);
@@ -2180,9 +2186,10 @@ impl Mesh {
                 .into_iter()
                 .flatten()
                 .map(|(n, m)| (*n, m.as_ref()));
-            // Per sender: count, newest number and id, and whether an item past the last told one waited long enough.
-            let mut by_sender: BTreeMap<(String, AgentId), (usize, u64, String, bool)> =
-                BTreeMap::new();
+            // Per sender: count, newest number, id and id on its sender's machine, whether an item past the last told one waited long
+            // enough, and what it was told up to.
+            type Seen = (usize, u64, String, Option<RemoteId>, bool, u64);
+            let mut by_sender: BTreeMap<(String, AgentId), Seen> = BTreeMap::new();
             for (n, m) in ordinary.chain(durable) {
                 if n <= upto
                     || mark.is_some_and(|k| k.also.contains(&n))
@@ -2202,21 +2209,32 @@ impl Mesh {
                 if n > e.1 {
                     e.1 = n;
                     e.2 = m.id.clone();
+                    e.3 = m.remote.as_deref().cloned();
                 }
-                e.3 |= n > floor
+                e.4 |= n > floor
                     && n > told
                     && now_ms.saturating_sub(m.at_ms) >= UNREAD_NOTICE_AFTER_MS;
+                e.5 = told;
             }
-            for ((node, sender), (count, newest, newest_id, due)) in by_sender {
-                if due {
+            for ((node, sender), (count, newest, newest_id, newest_remote, due, told_before)) in
+                by_sender
+            {
+                let local = self.agents.contains_key(&sender);
+                // B3: a sender on another machine only while the link carries notices, and only for an item that came from it with its
+                // own id (a person's post, or one from an older machine, names none); otherwise it is left untold for a later look.
+                let reachable =
+                    local || (remote && newest_remote.as_ref().is_some_and(|r| r.node == node));
+                if due && reachable {
                     found.push(Overdue {
                         recipient: recipient.clone(),
-                        local: self.agents.contains_key(&sender),
+                        local,
                         sender,
                         sender_node: node,
                         count,
                         newest,
                         newest_id,
+                        newest_remote,
+                        told_before,
                     });
                 }
             }
@@ -2239,6 +2257,77 @@ impl Mesh {
             }
         }
         found
+    }
+
+    /// ADR-0175 decision 6 (t-6332 B3): the notice for `o` did not reach its sender's machine (the hub or that machine was not
+    /// reachable): the sender is marked as told only up to what it was before, so a later look tells it again. Nothing when a later
+    /// look marked it further meanwhile.
+    pub fn notice_unsent(&mut self, o: &Overdue) {
+        let Some(noticed) = self.noticed.get_mut(&o.recipient) else {
+            return;
+        };
+        let key = (o.sender_node.clone(), o.sender.clone());
+        if noticed.by_sender.get(&key) != Some(&o.newest) {
+            return;
+        }
+        if o.told_before == 0 {
+            noticed.by_sender.remove(&key);
+        } else {
+            noticed.by_sender.insert(key, o.told_before);
+        }
+    }
+
+    /// ADR-0175 decision 6 (t-6332 B3): another machine's notice about its agent `from_agent`, carried by the hub
+    /// (`MeshPost.node_notice`, both links agreed `mesh.notice.v1`; the caller has checked that and parsed `notice` with
+    /// [`WaitNotice::parse`]): a `delivery_waiting` notice to `to` from `<origin>/<from_agent>`, answering the message `link`
+    /// names as `to` sent it. Never from the hub itself. It takes its place in a full inbox and counts against the machine's rate
+    /// like any post from it (F2530), so a machine's notices never push another sender's message out.
+    #[allow(clippy::too_many_arguments)]
+    pub fn deliver_remote_notice(
+        &mut self,
+        origin: &str,
+        from_agent: &str,
+        to: &AgentId,
+        notice: &WaitNotice,
+        link: &PostLink<'_>,
+        here: &str,
+        now_ms: u64,
+    ) -> Result<(), MeshError> {
+        if origin.is_empty() || origin == "hub" || from_agent.is_empty() || from_agent.contains('/')
+        {
+            return Err(MeshError::RecipientUnknown(to.as_str().to_string()));
+        }
+        let Some(recipient) = self.agents.get(to).map(|a| a.id.clone()) else {
+            return Err(MeshError::RecipientUnknown(to.as_str().to_string()));
+        };
+        if !self.message_ids_open() {
+            return Err(MeshError::IdsUnreserved);
+        }
+        let sender = AgentId::new(format!("{origin}/{from_agent}"));
+        let full = self
+            .inboxes
+            .get(&recipient)
+            .is_some_and(|inbox| inbox.len() >= self.limits.inbox_capacity);
+        let own_oldest = full
+            .then(|| self.oldest_from_machine(&recipient, origin))
+            .flatten();
+        if full && own_oldest.is_none() {
+            return Err(MeshError::RateLimited);
+        }
+        self.check_machine_rate(origin, &sender, now_ms)?;
+        if let (Some(at), Some(inbox)) = (own_oldest, self.inboxes.get_mut(&recipient)) {
+            inbox.remove(at);
+        }
+        let reply_to = self.remote_reply_to(origin, link, here);
+        let about = Provenance {
+            from: sender,
+            kind: String::new(),
+            node: origin.to_string(),
+            project: String::new(),
+            name: String::new(),
+        };
+        self.delivery_waiting(&recipient, about, notice, reply_to, now_ms);
+        Ok(())
     }
 
     /// ADR-0175 decision 6 (t-6332): tells `o`'s sender, an agent of this broker, that its items wait unread for `o.recipient`:
@@ -5997,8 +6086,11 @@ mod tests {
             .unwrap();
         m.send_message(&id("c"), "a", "three", &[], None, 9 * MIN)
             .unwrap();
-        assert!(m.overdue(10 * MIN - 1).is_empty(), "not ten minutes yet");
-        let due = m.overdue(10 * MIN);
+        assert!(
+            m.overdue(10 * MIN - 1, true).is_empty(),
+            "not ten minutes yet"
+        );
+        let due = m.overdue(10 * MIN, true);
         assert_eq!(due.len(), 1, "{due:?}");
         let o = &due[0];
         assert_eq!(
@@ -6018,8 +6110,8 @@ mod tests {
             )]
         );
         // Once: nothing more for b while nothing new waits; c's turn comes at its own ten minutes.
-        assert!(m.overdue(11 * MIN).is_empty());
-        let due = m.overdue(19 * MIN);
+        assert!(m.overdue(11 * MIN, false).is_empty());
+        let due = m.overdue(19 * MIN, false);
         assert_eq!(
             due.iter().map(|o| o.sender.as_str()).collect::<Vec<_>>(),
             ["c"]
@@ -6027,8 +6119,8 @@ mod tests {
         // A later item of b's that waits as long tells b again, with all that waits.
         m.send_message(&id("b"), "a", "four", &[], None, 12 * MIN)
             .unwrap();
-        assert!(m.overdue(21 * MIN).is_empty());
-        let due = m.overdue(22 * MIN);
+        assert!(m.overdue(21 * MIN, false).is_empty());
+        let due = m.overdue(22 * MIN, false);
         assert_eq!(
             due.iter()
                 .map(|o| (o.sender.as_str(), o.count))
@@ -6041,7 +6133,7 @@ mod tests {
         m.send_message(&id("b"), "a", "five", &[], None, 30 * MIN)
             .unwrap();
         m.mark_read_upto(&id("a"), m.unread(&id("a")).unwrap().newest);
-        assert!(m.overdue(90 * MIN).is_empty());
+        assert!(m.overdue(90 * MIN, false).is_empty());
     }
 
     /// ADR-0175 decision 6, T142: the notice is never unread, never a wake, and never told of in turn, so two agents with mail
@@ -6054,7 +6146,7 @@ mod tests {
         m.send_message(&id("a"), "b", "to b", &[], None, 0).unwrap();
         m.send_message(&id("b"), "a", "to a", &[], None, 0).unwrap();
         m.mark_read_upto(&id("a"), 0);
-        let due = m.overdue(10 * MIN);
+        let due = m.overdue(10 * MIN, false);
         assert_eq!(due.len(), 2);
         for o in &due {
             m.notice_overdue(o, &unread_notice(o.count), 10 * MIN);
@@ -6066,7 +6158,10 @@ mod tests {
             assert_eq!(m.unread(&id(who)).map(|u| u.count), Some(1), "{who}");
             assert_eq!(m.unread_direct_from(&id(who), |_| true).0, 1, "{who}");
         }
-        assert!(m.overdue(600 * MIN).is_empty(), "a notice tells nobody");
+        assert!(
+            m.overdue(600 * MIN, false).is_empty(),
+            "a notice tells nobody"
+        );
         assert_eq!(waiting_notices(&m, "a").len(), 1);
     }
 
@@ -6077,11 +6172,15 @@ mod tests {
         let mut m = Mesh::new(Limits::default());
         m.join(agent("a", "p", "n"), 0);
         m.join(agent("b", "p", "n"), 0);
-        m.deliver_remote("n2", "lead", &id("a"), "from afar", &[], 0)
+        let link = PostLink {
+            message_id: "m-77",
+            ..PostLink::default()
+        };
+        m.deliver_remote_linked("n2", "lead", &id("a"), "from afar", &[], &link, "n", 0)
             .unwrap();
         m.send_message(&id("b"), "a", "near", &[], None, 0).unwrap();
         m.send_message(&id("a"), "a", "self", &[], None, 0).ok();
-        let due = m.overdue(10 * MIN);
+        let due = m.overdue(10 * MIN, true);
         let far = due.iter().find(|o| !o.local).expect("the remote sender");
         assert_eq!(
             (far.sender.as_str(), far.sender_node.as_str(), far.count),
@@ -6104,6 +6203,82 @@ mod tests {
         assert!(waiting_notices(&m, "b").is_empty());
     }
 
+    /// ADR-0175 decision 6 (t-6332 B3): a sender on another machine is found only while the link carries notices and for an item that
+    /// names its id there; one not sent is told again later; the notice its machine gets answers the item by that id, is from the
+    /// recipient's machine, never from the hub, and is never unread.
+    #[test]
+    fn a_sender_on_another_machine_is_told_through_its_machine() {
+        let mut win = Mesh::new(Limits::default());
+        win.join(agent("w1", "p", "win"), 0);
+        let mut mac = Mesh::new(Limits::default());
+        mac.join(agent("a1", "p", "mac"), 0);
+        // mac/a1 wrote to win/w1, and a person's post from the hub names no id there.
+        let ping = mac
+            .send_message(&id("a1"), "win/w1", "ping", &[], None, 0)
+            .unwrap();
+        let out = mac.take_outbound().remove(0);
+        let link = PostLink {
+            message_id: &out.message_id,
+            ..PostLink::default()
+        };
+        win.deliver_remote_linked("mac", "a1", &id("w1"), "ping", &[], &link, "win", 0)
+            .unwrap();
+        win.deliver_remote("old", "x", &id("w1"), "no id", &[], 0)
+            .unwrap();
+        assert!(
+            win.overdue(10 * MIN, false).is_empty(),
+            "the link carries none"
+        );
+        let due = win.overdue(10 * MIN, true);
+        assert_eq!(due.len(), 1, "only the one that names its id: {due:?}");
+        let o = &due[0];
+        let named = o.newest_remote.clone().unwrap();
+        assert_eq!(
+            (named.node.as_str(), named.id.as_str()),
+            ("mac", ping.as_str())
+        );
+        // Not sent (the hub was away): told again at the next look.
+        win.notice_unsent(o);
+        assert_eq!(win.overdue(11 * MIN, true).len(), 1);
+        assert!(win.overdue(12 * MIN, true).is_empty(), "sent: once");
+        // mac takes win's notice as the hub carried it.
+        let notice = WaitNotice::new(WaitWord::Unread, o.count, "typed", "busy").unwrap();
+        let back = PostLink {
+            message_id: "m-9",
+            reply_to: &named.id,
+            reply_to_node: "mac",
+            ..PostLink::default()
+        };
+        assert!(mac
+            .deliver_remote_notice("hub", "w1", &id("a1"), &notice, &back, "mac", 12 * MIN)
+            .is_err());
+        assert!(mac
+            .deliver_remote_notice("win", "w1", &id("zz"), &notice, &back, "mac", 12 * MIN)
+            .is_err());
+        // A machine speaks only about its own agents: the sender is always `<origin>/<from_agent>`, and a `from_agent` naming
+        // another machine's agent (or none) is refused.
+        for other in ["mac/a1", "lin/x", ""] {
+            assert!(mac
+                .deliver_remote_notice("win", other, &id("a1"), &notice, &back, "mac", 12 * MIN)
+                .is_err());
+        }
+        mac.deliver_remote_notice("win", "w1", &id("a1"), &notice, &back, "mac", 12 * MIN)
+            .unwrap();
+        assert_eq!(
+            waiting_notices(&mac, "a1"),
+            [(
+                "win/w1".to_string(),
+                "notice=unread count=1 route=typed reason=busy".to_string(),
+                Some(ping)
+            )]
+        );
+        assert_eq!(mac.unread(&id("a1")).map_or(0, |u| u.count), 0);
+        assert!(
+            mac.overdue(600 * MIN, true).is_empty(),
+            "a notice tells nobody"
+        );
+    }
+
     /// ADR-0175 decision 6: what the inbox held when the node took the run up again is never told of, so a restart repeats no
     /// notice; an item after it is told of as ever.
     #[test]
@@ -6123,10 +6298,10 @@ mod tests {
         m.restore_read_mark(&id("a"), 0);
         m.join(agent("a", "p", "n"), MIN);
         assert_eq!(m.unread(&id("a")).map(|u| u.count), Some(1), "held unread");
-        assert!(m.overdue(60 * MIN).is_empty());
+        assert!(m.overdue(60 * MIN, false).is_empty());
         m.send_message(&id("b"), "a", "after", &[], None, 60 * MIN)
             .unwrap();
-        assert_eq!(m.overdue(70 * MIN).len(), 1);
+        assert_eq!(m.overdue(70 * MIN, false).len(), 1);
     }
 
     /// ADR-0175 decision 6, T142: a notice is words only; any other word, order or a text is refused, and the post's words read back.

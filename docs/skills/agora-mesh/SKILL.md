@@ -78,7 +78,7 @@ title and detail come inside an `untrusted-task-data` block: they tell you what 
 - A message body is at most 16 KiB with at most 20 `refs`; you send at most 30 messages a minute and keep at most 5 open `ask`s.
   Pass large content by reference: a path, a commit or a task.
 - A message to another machine that could not be delivered comes back to your inbox with `kind` `delivery_failed`.
-- When your direct messages to an agent on your machine wait unread for 10 minutes, your inbox gets one `kind` `delivery_waiting`
+- When your direct messages to an agent wait unread for 10 minutes, your inbox gets one `kind` `delivery_waiting`
   notice from that agent, for example `notice=unread count=2 route=typed reason=not_ready`: how many wait, how the node tried to
   reach it (`hook`, `typed`, `prompt` or `none`) and why that did not reach it. `reply_to` is the newest one. It is not a message to
   answer.

@@ -5430,6 +5430,161 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// One notice handed to the hub: from, to, word, body, `reply_to` and `reply_to_node`.
+    type SentNotice = (String, String, String, String, String, String);
+
+    /// B3: records each notice the node hands the hub, and answers with the code next in `answers` (taken; none: delivered).
+    #[derive(Default)]
+    struct NoticeLink {
+        sent: Mutex<Vec<SentNotice>>,
+        answers: Mutex<Vec<String>>,
+    }
+
+    impl RemoteLink for NoticeLink {
+        fn post(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+            done: Box<dyn FnOnce(Result<(), String>) + Send>,
+        ) {
+            done(Err("node.offline".into()));
+        }
+        fn post_notice(
+            &self,
+            from_agent: &str,
+            to: &str,
+            word: &str,
+            body: &str,
+            link: &agora_mesh::broker::PostLink<'_>,
+            done: Box<dyn FnOnce(Result<(), String>) + Send>,
+        ) {
+            self.sent.lock().unwrap().push((
+                from_agent.into(),
+                to.into(),
+                word.into(),
+                body.into(),
+                link.reply_to.into(),
+                link.reply_to_node.into(),
+            ));
+            match self.answers.lock().unwrap().pop() {
+                Some(code) => done(Err(code)),
+                None => done(Ok(())),
+            }
+        }
+    }
+
+    /// ADR-0175 decision 6 (t-6332 B3): a sender on another machine is told through its machine, only while the hub agreed on
+    /// `mesh.notice.v1`, answering its message by the id it knows; one the hub could not take is told again at the next look, one it
+    /// refused is not; and another machine's notice is taken here only on such a link, as a notice, never as a message.
+    #[test]
+    fn a_sender_on_another_machine_is_told_through_its_machine() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-overdue-far-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let a = AgentId::new("a1");
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        server.register(notice_info("a1")).unwrap();
+        let link = Arc::new(NoticeLink::default());
+        server.set_remote(link.clone());
+        let now = now_ms();
+        server
+            .deliver_remote_linked(
+                "mac",
+                "lead",
+                &a,
+                "ping",
+                &[],
+                &agora_mesh::broker::PostLink {
+                    message_id: "m-41",
+                    ..Default::default()
+                },
+                "n",
+            )
+            .unwrap();
+        let later = now + 11 * 60_000;
+        assert_eq!(server.tell_overdue(later), 0, "the hub carries no notices");
+        server.hub_welcomed(&[agora_protocol::handshake::MESH_NOTICE_V1.to_string()]);
+        link.answers.lock().unwrap().push("node.offline".into());
+        assert_eq!(server.tell_overdue(later), 1);
+        assert_eq!(
+            server.tell_overdue(later + 60_000),
+            1,
+            "told again: not taken"
+        );
+        assert_eq!(server.tell_overdue(later + 120_000), 0, "taken: once");
+        let sent = link.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(
+            sent[1],
+            (
+                "a1".into(),
+                "mac/lead".into(),
+                "unread".into(),
+                "count=1 route=none reason=not_tried".into(),
+                "m-41".into(),
+                "mac".into()
+            )
+        );
+        // Another machine's notice for a1, as the hub hands it on.
+        let notice = |word: &str, body: &str, origin: &str| agora_protocol::v1::MeshPost {
+            to: "a1".into(),
+            body: body.into(),
+            origin: origin.into(),
+            from_agent: "w1".into(),
+            node_notice: word.into(),
+            ..Default::default()
+        };
+        let words = "count=3 route=prompt reason=busy";
+        for (post, code) in [
+            (notice("unread", "hi", "win"), "protocol.invalid_message"),
+            (notice("later", words, "win"), "protocol.invalid_message"),
+            (notice("unread", words, "hub"), "protocol.invalid_message"),
+        ] {
+            assert_eq!(
+                server
+                    .deliver_remote_notice(&post, "n")
+                    .unwrap_err()
+                    .code
+                    .as_str()
+                    .to_string(),
+                code
+            );
+        }
+        server
+            .deliver_remote_notice(&notice("unread", words, "win"), "n")
+            .unwrap();
+        let got: Vec<_> = server
+            .mesh
+            .lock()
+            .unwrap()
+            .inbox(&a, None, 50)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.kind == "delivery_waiting")
+            .map(|m| (m.provenance.from.as_str().to_string(), m.body))
+            .collect();
+        assert_eq!(
+            got,
+            [("win/w1".to_string(), format!("notice=unread {words}"))]
+        );
+        assert_eq!(unread_count(&server, &a), 1, "only the ping is unread");
+        // A hub that no longer carries notices: none is taken.
+        server.hub_disconnected();
+        assert_eq!(
+            server
+                .deliver_remote_notice(&notice("unread", words, "win"), "n")
+                .unwrap_err()
+                .code
+                .as_str(),
+            "protocol.capability_missing"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_read_mark_survives_a_node_restart_and_a_new_run() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {

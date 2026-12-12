@@ -3300,7 +3300,8 @@ per-agent counts do not change.
 
 So that the window can say an agent cannot receive mail, and a sender on another machine can be told its message waits unread, the
 node states each agent's reach and may send a notice about its own agent (t-6332, the maintainer's OK 72190654a). Built so far: the
-schema only; nobody offers `mesh.reach.v1` or `mesh.notice.v1` (hubcli `RESERVED_ON_BOTH_SIDES`).
+schema, and the notices to a sender (B1 to B3): both sides offer `mesh.notice.v1`. Nobody offers `mesh.reach.v1` yet (hubcli
+`RESERVED_ON_BOTH_SIDES`).
 - **`AgentReachChanged`** (`Event` 137, capability `mesh.reach.v1`, gated: `gated_events::GATED`): `agent_id`, `reach` and `reason`,
   words never text. `reach` is the mesh's own word for the agent (`agents_list` `reach`): `waiting`, `wake`, `unread` or `none`, more
   may come; `reason` says why for `none` (`no_mesh_tool` first, later words such as `no_hook` or `no_ready_rule`) and is empty
@@ -3315,7 +3316,9 @@ schema only; nobody offers `mesh.reach.v1` or `mesh.notice.v1` (hubcli `RESERVED
   10 minutes) or `gone` (its run ended and was not resumed, ADR-0167 Amendment B). `body` then holds only words,
   `count=<n> route=<word> reason=<word>`, never text. The receiving broker keeps it as a notice (kind `delivery_waiting`): never
   counted unread, never a wake, a Stop block or a notice in turn. The hub carries it only between two nodes that agreed on
-  `mesh.notice.v1`; until its step it clears it on every post a node sends, as it clears `post_id`.
+  `mesh.notice.v1` (B3), in a notice's exact words with no refs, post id or person; any other is refused
+  (`protocol.capability_missing`, `protocol.invalid_message` field `node_notice`), never passed on without its word, where it would
+  be an ordinary message. A target not connected now is `node.offline`.
 
 Fixtures: `schema/fixtures/mesh-reach/` (`tests/mesh_reach.rs`). A sender on the recipient's own machine is told by its broker as
 `delivery_failed` is, with no schema.
@@ -3324,8 +3327,15 @@ The broker's part (t-6332 B1) and the node's (B2). The node looks once a minute 
 of its own: `route=hook reason=not_read` when the agent's hook gave it the mail line for those items (`HookReports::report_mail`
 calls `Mesh::told` with each verdict's newest); else the notice rule's last try of the run, `typed` (a terminal agent) or `prompt` (a
 structured one) with the skip's word of its audit line (`not_ready`, `busy`, `no_leader`, `budget`, ...) or `not_read` once it
-reached it; else `route=none reason=not_tried` (the machine's policy does not wake it). A sender on another machine is not told
-until the step that carries `MeshPost.node_notice`.
+reached it; else `route=none reason=not_tried` (the machine's policy does not wake it).
+
+A sender on another machine (B3) is told through its machine, while messages may cross nodes (`mesh.remote`) and the hub agreed on
+`mesh.notice.v1`, and only for an item that came with its id there: the node posts `MeshPost.node_notice` `unread` from the
+recipient, `reply_to` that id and `reply_to_node` the sender's machine, so it answers the message as the sender knows it. One the hub
+could not take now (`node.offline`, `node.timeout`) is told again at a later look (`Mesh::notice_unsent`); any other refusal ends
+it. The receiving node takes one only on a link that agreed, never from `hub`, with no refs or post id, in the exact words
+(`WaitNotice::parse`), and files it as `delivery_waiting` from `<origin>/<from_agent>` (`Mesh::deliver_remote_notice`), counted
+against that machine's rate and inbox room like its posts (F2530).
 - **States.** An item the inbox tool handed is `read` (the read mark, ADR-0147); one up to the newest the agent's hook gave the fixed
   mail line for is `delivered` (`Mesh::told`, a high mark: the line says "read your inbox", so it covers every older item, one
   `mesh.wake_terminal = leader` did not wake for too); any other unread one is `waiting`. Delivered is not read.
