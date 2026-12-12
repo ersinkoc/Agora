@@ -66,6 +66,8 @@ pub enum Route {
     TaskReviewDecide(v1::TaskReviewDecide),
     /// ADR-0130: the owner's channel-notice settings and the bounded read of the notices; the hub's own.
     ProjectNoticesSettingsSet(v1::ProjectNoticesSettingsSet),
+    /// ADR-0125 Amendment C: the unscoped owner's switch of a shared board's Review, answered by the hub.
+    TaskReviewSet(v1::TaskReviewSet),
     /// ADR-0156 slice 1 (t-2809): the owner's signed quota settings of a project, kept and answered by the hub.
     ProjectQuotaSettingsSet(v1::ProjectQuotaSettingsSet),
     ProjectQuotaSettingsGet(v1::ProjectQuotaSettingsGet),
@@ -145,6 +147,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
                 || unscoped_owner
                 || scoped_reader)
             && (!matches!(c, C::TaskReviewDecide(_)) || unscoped_owner)
+            // ADR-0125 Amendment C: a shared board's Review on or off is the unscoped owner's.
+            && (!matches!(c, C::TaskReviewSet(_)) || unscoped_owner)
             && (!matches!(c, C::LocalTaskReviewDecide(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
             && (!matches!(c, C::LocalTaskReviewRead(_))
@@ -348,6 +352,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             Route::TargetNotAllowed
         }
         Some(C::TaskReviewRead(read)) => Route::TaskReviewRead(read.clone()),
+        Some(C::TaskReviewSet(_)) if names_a_node => Route::TargetNotAllowed,
+        Some(C::TaskReviewSet(set)) => Route::TaskReviewSet(set.clone()),
         Some(
             C::ProjectNoticesSettingsSet(_)
             | C::ProjectNoticesSettingsGet(_)
@@ -1735,6 +1741,41 @@ mod tests {
                 assert!(matches!(route(&scoped, None, c), Route::Forbidden { .. }));
             }
         }
+    }
+
+    /// ADR-0125 Amendment C (t-6479): a shared board's Review on or off is the unscoped owner's, answered by the hub (never aimed at a
+    /// machine); a scoped owner, a member and a viewer are refused.
+    #[test]
+    fn a_shared_boards_review_switch_is_the_unscoped_owners_at_the_hub() {
+        let c = CommandRequest {
+            command: Some(C::TaskReviewSet(v1::TaskReviewSet {
+                project_id: "p".into(),
+                enabled: true,
+            })),
+            ..Default::default()
+        };
+        let mut owner = who(Role::Owner);
+        owner.projects = None;
+        assert!(matches!(route(&owner, None, &c), Route::TaskReviewSet(_)));
+        let mut aimed = c.clone();
+        aimed.target_node = "n".into();
+        assert!(matches!(
+            route(&owner, None, &aimed),
+            Route::TargetNotAllowed
+        ));
+        for role in [Role::Owner, Role::Member, Role::Viewer] {
+            let scoped = Access {
+                projects: Some(["n/p".to_string()].into()),
+                ..who(role)
+            };
+            assert!(
+                matches!(route(&scoped, None, &c), Route::Forbidden { .. }),
+                "{role:?}"
+            );
+        }
+        let mut member = who(Role::Member);
+        member.projects = None;
+        assert!(matches!(route(&member, None, &c), Route::Forbidden { .. }));
     }
 
     #[test]

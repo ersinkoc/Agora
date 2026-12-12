@@ -120,6 +120,10 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
         welcome
             .capabilities
             .push(agora_protocol::handshake::FLOW_V1.to_owned());
+        // ADR-0125 Amendment C (t-6479): a shared board's Review on or off (`Route::TaskReviewSet`, the unscoped owner's only).
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::TASK_REVIEW_SET_V1.to_owned());
         // ADR-0019 Amendment C (t-5509 slice 2b): the hub checks the release host itself, names the known releases in `ReleaseList`'s
         // `available` and keeps one on this window's `ReleaseKeep` (`agora hub run` gives it the keeper; a hub without one, as in
         // tests, answers `protocol.capability_missing`).

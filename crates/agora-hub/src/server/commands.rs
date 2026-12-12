@@ -791,6 +791,16 @@ where
             ),
             Err(e) => refuse(e),
         }),
+        // ADR-0125 Amendment C (t-6479): the unscoped owner's switch of a shared board's Review; one audit row per answer, a no-op too.
+        crate::dispatch::Route::TaskReviewSet(set) => {
+            let result = hub.task_review_set(&set, now_ms());
+            let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |()| "ok");
+            audit_command(hub, who, &req, &audit_action(&req), outcome);
+            Some(match result {
+                Ok(()) => ok_empty(client_request_id.clone()),
+                Err(e) => refuse(e),
+            })
+        }
         crate::dispatch::Route::ProjectNoticesSettingsSet(req) => {
             Some(match hub.project_notices_set(&req) {
                 Ok(()) => ok_empty(client_request_id.clone()),

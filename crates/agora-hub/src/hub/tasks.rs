@@ -530,6 +530,66 @@ impl Hub {
         Ok((still_current(g) && self.boards.has(project)).then_some(key))
     }
 
+    /// ADR-0125 Amendment C (t-6479): the unscoped owner's switch of a shared board's Review (`TaskReviewSet`). On is what
+    /// `agora hub task-review enable` does: the request is kept, and `TaskReviewEnabled` is recorded at once when the project is shared
+    /// (else the hub's look records it when it becomes shared). Off removes the request and records `TaskReviewDisabled`, refused
+    /// `task.review_pending` while a task of the board waits in Review: the reports and the write are judged under the hub's lock, so a
+    /// report that lands meanwhile is seen. Turning on a board with Review, or off one without, changes nothing. A `folder:` id is one
+    /// machine's board, whose Review is its node's policy (`board.local_review`).
+    pub(crate) fn task_review_set(
+        &self,
+        req: &v1::TaskReviewSet,
+        now_ms: u64,
+    ) -> Result<(), agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let invalid = || Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "project_id");
+        let raw = req.project_id.as_str();
+        if raw.is_empty() || raw.len() > 4096 || raw.chars().any(char::is_control) {
+            return Err(invalid());
+        }
+        let project = agora_core::fold_project_id(raw).into_owned();
+        if project.starts_with("folder:") {
+            return Err(invalid());
+        }
+        let internal = || Error::new(ErrorCode::Internal).with("incident_id", "task_review.set");
+        let mut g = self.lock();
+        let on = g.view.review_projects.contains(&project);
+        if req.enabled {
+            self.store
+                .enable_task_review(&project)
+                .map_err(|_| internal())?;
+            if !on && crate::board::nodes_with(&g.view, &project).len() >= 2 {
+                let body = Body::TaskReviewEnabled(v1::TaskReviewEnabled {
+                    project_id: project,
+                });
+                self.emit(&mut g, body, now_ms).map_err(|_| internal())?;
+            }
+            return Ok(());
+        }
+        if on {
+            let prefix = format!("{project}/");
+            let waiting = g.view.task_reviews.iter().find_map(|(key, review)| {
+                (review.state() == v1::TaskReviewState::Pending)
+                    .then(|| key.strip_prefix(&prefix))
+                    .flatten()
+            });
+            if let Some(task) = waiting {
+                return Err(Error::new(ErrorCode::TaskReviewPending).with("task_id", task));
+            }
+        }
+        // The request goes first, so a failed record leaves nothing for the hub's look to turn on again.
+        self.store
+            .disable_task_review(&project)
+            .map_err(|_| internal())?;
+        if on {
+            let body = Body::TaskReviewDisabled(v1::TaskReviewDisabled {
+                project_id: project,
+            });
+            self.emit(&mut g, body, now_ms).map_err(|_| internal())?;
+        }
+        Ok(())
+    }
+
     /// Publishes local administrative opt-ins once a project has a shared board.
     pub(crate) fn refresh_task_review_projects(&self, now_ms: u64) -> Result<(), StoreError> {
         let projects = self.store.requested_review_projects()?;

@@ -179,6 +179,7 @@ impl<'a> Target<'a> {
         let Some(cmd) = command else { return target };
         let resource = match cmd {
             C::BoardEdit(c) => Project(&c.project_id),
+            C::TaskReviewSet(c) => Project(&c.project_id),
             C::TaskTakeBack(c) => Project(&c.project_id),
             C::AgentStart(c) => Project(&c.project_id),
             C::AgentLaunch(c) => Project(&c.project_id),

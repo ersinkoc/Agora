@@ -7719,6 +7719,90 @@ mod hub_tests {
         remove_db(&path);
     }
 
+    /// ADR-0125 Amendment C (t-6479): the owner's switch of a shared board's Review. On records `TaskReviewEnabled` at once for a
+    /// shared project; off records `TaskReviewDisabled` and drops the request, so the hub's look never turns it on again; off is
+    /// refused while a report waits, naming its task; a switch to the state the board has records nothing; a folder's board is refused.
+    #[test]
+    fn the_owner_turns_a_shared_boards_review_on_and_off_and_off_waits_for_reports() {
+        use agora_protocol::v1::{
+            TaskReviewDecide, TaskReviewDecision, TaskReviewSet, TaskReviewState,
+        };
+        use agora_protocol::ErrorCode;
+        use serde_json::json;
+        let (hub, path) = hub_on_file("review-switch");
+        let (task, _links) = stage_handoff(&hub, Vec::new());
+        let set = |enabled| TaskReviewSet {
+            project_id: "p".into(),
+            enabled,
+        };
+        let pos = |hub: &Hub| hub.view().1;
+        let on = |hub: &Hub| hub.view().0.review_projects.contains("p");
+        let requested = |hub: &Hub| hub.store().requested_review_projects().unwrap();
+        // A folder's board is one machine's: refused.
+        let folder = TaskReviewSet {
+            project_id: "folder:abc".into(),
+            enabled: true,
+        };
+        assert_eq!(
+            hub.task_review_set(&folder, 10).unwrap_err().code,
+            ErrorCode::ProtocolInvalidMessage
+        );
+        // Off on a board without Review: nothing recorded.
+        let before = pos(&hub);
+        hub.task_review_set(&set(false), 11).unwrap();
+        assert_eq!(pos(&hub), before);
+        // On: recorded at once (the project is shared), and kept as the CLI keeps it.
+        hub.task_review_set(&set(true), 12).unwrap();
+        assert!(on(&hub));
+        assert_eq!(pos(&hub), before + 1);
+        assert_eq!(requested(&hub), ["p"]);
+        hub.task_review_set(&set(true), 13).unwrap();
+        assert_eq!(pos(&hub), before + 1, "on again records nothing");
+        // A report waits: off is refused, naming its task, and the board keeps Review.
+        board_result(call_task_board(
+            &hub,
+            "giver",
+            "task_complete",
+            json!({"task_id": task, "summary": "done", "refs": ["test:result"]}),
+        ));
+        let key = format!("p/{task}");
+        let review = hub.view().0.task_reviews[&key].clone();
+        assert_eq!(review.state(), TaskReviewState::Pending);
+        let refused = hub.task_review_set(&set(false), 14).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::TaskReviewPending);
+        assert_eq!(
+            refused.params.get("task_id"),
+            Some(&agora_protocol::ParamValue::Str(task.clone()))
+        );
+        assert!(on(&hub));
+        // Decided: off goes through, and the hub's look does not turn it on again.
+        hub.task_review_decide(
+            "owner",
+            &TaskReviewDecide {
+                project_id: "p".into(),
+                task_id: task.clone(),
+                report_revision: review.report_revision,
+                decision: TaskReviewDecision::Accept as i32,
+            },
+            15,
+        )
+        .unwrap();
+        hub.task_review_set(&set(false), 16).unwrap();
+        assert!(!on(&hub));
+        assert!(requested(&hub).is_empty());
+        hub.refresh_task_review_projects(17).unwrap();
+        assert!(!on(&hub));
+        let (view, at) = hub.view();
+        assert!(crate::server::snapshot_of(&view, at)
+            .review_enabled_project_ids
+            .is_empty());
+        let after = pos(&hub);
+        hub.task_review_set(&set(false), 18).unwrap();
+        assert_eq!(pos(&hub), after, "off again records nothing");
+        drop(hub);
+        remove_db(&path);
+    }
+
     #[test]
     fn a_review_opt_in_waits_for_online_sharing() {
         let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();

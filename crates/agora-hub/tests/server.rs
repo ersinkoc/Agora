@@ -2545,6 +2545,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         capabilities.push(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1);
         // ADR-0169 Amendment A (t-6269 S3d-5): a shared project's flow, which the hub runs itself.
         capabilities.push(agora_protocol::handshake::FLOW_V1);
+        // ADR-0125 Amendment C (t-6479): a shared board's Review on or off.
+        capabilities.push(agora_protocol::handshake::TASK_REVIEW_SET_V1);
         // ADR-0019 Amendment C (t-5509 slice 2b): the known releases and keeping one.
         capabilities.push(agora_protocol::handshake::HUB_RELEASES_CHECK_V1);
         // ADR-0073 Amendment A (t-6196): naming a machine.

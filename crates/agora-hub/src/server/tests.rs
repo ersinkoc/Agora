@@ -4296,6 +4296,31 @@ mod release_list_tests {
         assert_eq!(err(&owner, restart(), "n").0, "protocol.invalid_message");
     }
 
+    /// ADR-0125 Amendment C (t-6479): only the unscoped owner's window is offered `task.review.set.v1`.
+    #[test]
+    fn only_the_unscoped_owner_is_offered_the_review_switch() {
+        let who = |role, projects: Option<std::collections::BTreeSet<String>>| Access {
+            role,
+            user: "u".into(),
+            projects,
+            session: String::new(),
+        };
+        let offered = |access: &Access| {
+            super::client::client_welcome(access, 0)
+                .capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::TASK_REVIEW_SET_V1)
+        };
+        assert!(offered(&who(Role::Owner, None)));
+        for w in [
+            who(Role::Owner, Some(["n/p".to_string()].into())),
+            who(Role::Member, None),
+            who(Role::Viewer, None),
+        ] {
+            assert!(!offered(&w), "{:?}", w.role);
+        }
+    }
+
     /// ADR-0169 Amendment A (t-6269 S3d-5): only the unscoped owner's window is offered `flow.v1` by the hub (the shared board's Flow
     /// page): `Route::SharedFlow` takes no other window's flow command.
     #[test]

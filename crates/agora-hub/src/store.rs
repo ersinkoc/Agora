@@ -999,6 +999,15 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// ADR-0125 Amendment C: the owner turned a shared project's Review off; the request goes, so the hub's look never turns it on again.
+    pub fn disable_task_review(&self, project: &str) -> Result<(), StoreError> {
+        self.lock()?.execute(
+            "DELETE FROM task_review_projects WHERE project_id = ?1",
+            [project],
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn requested_review_projects(&self) -> Result<Vec<String>, StoreError> {
         let conn = self.lock()?;
         let mut query =
