@@ -384,7 +384,35 @@ pub struct FlowChecks {
     running: Arc<Mutex<BTreeMap<String, Running>>>,
     /// When each project's checks started in the last hour (taken under `running`'s lock, after it).
     started: Mutex<BTreeMap<String, VecDeque<u64>>>,
+    /// F2640: the ends so far, counted under `running`'s lock (taken after it, or alone), so a check taken after an end of its flow
+    /// that came since its read of the flow in force is refused. The flow in force cannot be read again under `running`'s lock: a
+    /// node's runner ends a flow's checks while it holds the board that read takes.
+    ends: Mutex<Ends>,
     now: fn() -> u64,
+}
+
+/// How many times checks were ended: every one (`end_all`), and per flow (project, `flow_sha256`) and task (`None`: all its tasks).
+#[derive(Default)]
+struct Ends {
+    all: u64,
+    flows: BTreeMap<(String, Vec<u8>, Option<String>), u64>,
+}
+
+impl Ends {
+    /// The ends a check of `task_id` of that flow is ended by, so far.
+    fn of(&self, project_id: &str, flow_sha256: &[u8], task_id: &str) -> [u64; 3] {
+        let count = |task: Option<&str>| {
+            self.flows
+                .get(&(
+                    project_id.to_string(),
+                    flow_sha256.to_vec(),
+                    task.map(str::to_string),
+                ))
+                .copied()
+                .unwrap_or(0)
+        };
+        [self.all, count(None), count(Some(task_id))]
+    }
 }
 
 /// The default and the most of a statement's `checks_per_hour` (protocol.md "Flows").
@@ -417,6 +445,7 @@ impl FlowChecks {
             sources: Arc::new(sources),
             running: Arc::new(Mutex::new(BTreeMap::new())),
             started: Mutex::new(BTreeMap::new()),
+            ends: Mutex::new(Ends::default()),
             now,
         }
     }
@@ -440,6 +469,8 @@ impl FlowChecks {
             );
         }
         let now = (self.now)();
+        // F2640: the stoppers drop the flow, then end its checks; an end from now on is seen when the check is taken below.
+        let ends_before = self.ends_of(req);
         let Some((_, kept)) = (src.in_force)(&req.project_id) else {
             return Err(
                 Error::new(ErrorCode::FlowNotEnabled).with("project_id", req.project_id.as_str())
@@ -469,6 +500,11 @@ impl FlowChecks {
             let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
             if running.contains_key(&req.agent_id) {
                 return Err(refused("busy"));
+            }
+            // F2640: its flow was stopped or replaced (its checks ended) after the read above: as if it had not been in force then.
+            if self.ends_of(req) != ends_before {
+                return Err(Error::new(ErrorCode::FlowNotEnabled)
+                    .with("project_id", req.project_id.as_str()));
             }
             let limit = match kept.budget.as_ref().map_or(0, |b| b.checks_per_hour) {
                 0 => CHECKS_PER_HOUR,
@@ -545,6 +581,17 @@ impl FlowChecks {
     /// Ends the running checks of a flow (one task's with `task_id`): stopped, replaced or expired. They answer nothing.
     pub fn end(&self, project_id: &str, flow_sha256: &[u8], task_id: Option<&str>) {
         let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        *self
+            .ends
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .flows
+            .entry((
+                project_id.to_string(),
+                flow_sha256.to_vec(),
+                task_id.map(str::to_string),
+            ))
+            .or_default() += 1;
         for r in running.values() {
             if r.project_id == project_id
                 && r.flow_sha256 == flow_sha256
@@ -558,9 +605,19 @@ impl FlowChecks {
     /// Ends every running check (the node stops). They answer nothing.
     pub fn end_all(&self) {
         let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        self.ends.lock().unwrap_or_else(|e| e.into_inner()).all += 1;
         for r in running.values() {
             r.stop.store(true, Ordering::SeqCst);
         }
+    }
+
+    /// F2640: the ends that would end `req`'s check, so far.
+    fn ends_of(&self, req: &v1::FlowCheckRun) -> [u64; 3] {
+        self.ends.lock().unwrap_or_else(|e| e.into_inner()).of(
+            &req.project_id,
+            &req.flow_sha256,
+            &req.task_id,
+        )
     }
 
     /// How many checks run now (for a test or a status line).
@@ -976,12 +1033,17 @@ mod tests {
         2_000
     }
 
+    /// F2640: says the holder lookup came, and lets it go.
+    type Gate = Arc<Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>>;
+
     struct Rig {
         checks: FlowChecks,
         policy: Arc<Mutex<&'static str>>,
         kept: Arc<Mutex<Option<v1::FlowStatement>>>,
         vouch: Arc<AtomicBool>,
         holder: Arc<AtomicBool>,
+        /// F2640: when set, the next holder lookup says it came, then waits until it is let go.
+        gate: Gate,
         dir: PathBuf,
     }
 
@@ -995,13 +1057,15 @@ mod tests {
         let kept = Arc::new(Mutex::new(Some(s)));
         let vouch = Arc::new(AtomicBool::new(true));
         let holder = Arc::new(AtomicBool::new(true));
+        let gate: Gate = Arc::new(Mutex::new(None));
         let spent = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
-        let (p, k, v, h, d) = (
+        let (p, k, v, h, d, g) = (
             policy.clone(),
             kept.clone(),
             vouch.clone(),
             holder.clone(),
             dir.clone(),
+            gate.clone(),
         );
         let checks = FlowChecks::new(
             Sources {
@@ -1021,6 +1085,10 @@ mod tests {
                     }
                 }),
                 holder: Box::new(move |agent, project, task| {
+                    if let Some((came, go)) = g.lock().unwrap().take() {
+                        came.send(()).unwrap();
+                        go.recv().unwrap();
+                    }
                     (h.load(Ordering::SeqCst) && agent == "a1" && project == "p" && task == "t-1")
                         .then(|| Holder {
                             checkout: d.clone(),
@@ -1053,6 +1121,7 @@ mod tests {
             kept,
             vouch,
             holder,
+            gate,
             dir,
         }
     }
@@ -1191,6 +1260,44 @@ mod tests {
             Err(mpsc::RecvTimeoutError::Disconnected)
         ));
         assert_eq!(r.checks.running(), 0);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// F2640: a Stop (or another flow in its place) drops the flow, then ends its checks. One that lands while `start` is between its
+    /// read of the flow in force and taking the check as running (here, held in the holder lookup) still ends it: refused, never run.
+    #[test]
+    fn a_stop_while_a_check_is_being_taken_ends_it() {
+        let s = statement("exit 0", 30);
+        let r = Arc::new(rig("stop-during-start", s.clone()));
+        let (came_tx, came) = mpsc::channel();
+        let (go, go_rx) = mpsc::channel();
+        *r.gate.lock().unwrap() = Some((came_tx, go_rx));
+        let (done, rx) = answer();
+        let (rr, req) = (r.clone(), request(&s, 9));
+        let taking = std::thread::spawn(move || rr.checks.start(&req, done));
+        came.recv_timeout(Duration::from_secs(15)).unwrap();
+        // The stopper's order (control/flow.rs, mesh_server/hub_team.rs): the flow dropped from what the node keeps, then its checks ended.
+        *r.kept.lock().unwrap() = None;
+        r.checks.end("p", &s.flow_sha256, None);
+        go.send(()).unwrap();
+        let taken = taking.join().unwrap();
+        assert_eq!(code(&taken.unwrap_err()).0, "flow.not_enabled");
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(r.checks.running(), 0);
+        // Another flow's end, or one before the read, leaves a later check of this flow alone.
+        *r.kept.lock().unwrap() = Some(s.clone());
+        r.checks.end("p", &[0; 32], None);
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 10), done).unwrap();
+        assert!(
+            rx.recv_timeout(Duration::from_secs(15))
+                .unwrap()
+                .unwrap()
+                .outcome
+        );
         let _ = std::fs::remove_dir_all(&r.dir);
     }
 

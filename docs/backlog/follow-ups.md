@@ -62,6 +62,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A machine's card names its creator on that machine's word alone** (t-6186 step 1, agent-224, 2026-12-11). A machine's own board's
   row may carry `TaskFields.created_by` (a person's id, or `flow`), which the hub takes from the node unverified. When the window shows
   a creator on a machine's card, it must say it as that machine's claim, never as a verified person.
+- **A shared flow signed with a project id in the older, unfolded form may have every check refused** (t-6181,
+  [the audit](../reviews/2026-12-12-evidence-audit-flow-checks.md), unproven). The hub keeps such a statement under its folded key and
+  sends `FlowCheckRun.project_id` folded (`flow_drive`), while the node's `FlowChecks::start` requires the statement's own spelling
+  (`flow.stale_version`). Check whether the window can sign an unfolded id for a shared project; if so, compare folded on the node.
 - **A flow on a machine's own board under-counts its tasks taken** (t-6003 S3b-3c-3, 2026-12-11, seen in `scripts/e2e-flow.mjs`). The
   window counts the cards in a run of the flow (`tasksTaken`), and a run ends at Accept, so after two tasks the flow line and the Flow
   page say "1 of 10 tasks taken". `FlowChanged` carries no tasks used yet; the count needs the board's own (S3d or a field).

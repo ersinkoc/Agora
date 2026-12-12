@@ -1,0 +1,1 @@
+- A flow's check no longer runs when its flow is stopped or replaced at the moment the check was being started (t-6181).
