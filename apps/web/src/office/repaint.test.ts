@@ -20,6 +20,48 @@ const agent = (state: OfficeAgent['state']): OfficeAgent => ({ id: 'a1', name: '
 const colorAt = (mesh: InstancedMesh, i: number) => { const c = new Color(); mesh.getColorAt(i, c); return c.getHexString(); };
 const batches = (g: Group) => g.children.filter((c): c is InstancedMesh => c instanceof InstancedMesh);
 
+describe('a finished desk shows a tick on its screen (t-6313 step 11)', () => {
+  const hidden = (g: Group) => {
+    const matrix = new Matrix4();
+    let count = 0;
+    for (const batch of batches(g)) {
+      for (let i = 0; i < batch.count; i++) {
+        batch.getMatrixAt(i, matrix);
+        if (new Vector3().setFromMatrixScale(matrix).lengthSq() === 0) count++;
+      }
+    }
+    return count;
+  };
+
+  it.each([
+    { kind: 'codex', terminal: true },
+    { kind: 'wrongstack-acp', terminal: false },
+    { kind: 'shell', terminal: true },
+  ])('shows the tick only while the agent is finished, for $kind', ({ kind, terminal }) => {
+    const b = new Blocks();
+    const g = new Group();
+    const paint = desk(b, palette, new Vector3(), { ...agent('working'), kind, terminal }, true, true);
+    b.flush(g);
+    // Six pixels on the screen and six on the monitor's back.
+    expect(hidden(g)).toBe(12);
+    paint('finished');
+    expect(hidden(g)).toBe(0);
+    paint('needs-you');
+    expect(hidden(g)).toBe(12);
+    b.dispose();
+  });
+
+  it('is shown from the start for an agent that finished, and never on the campus', () => {
+    const b = new Blocks();
+    const g = new Group();
+    desk(b, palette, new Vector3(), agent('finished'), true, true);
+    desk(b, palette, new Vector3(3, 0, 0), agent('working'), true, false);
+    b.flush(g);
+    expect(hidden(g)).toBe(0);
+    b.dispose();
+  });
+});
+
 describe('a change of state is painted in place', () => {
   it.each([
     { kind: 'codex', terminal: true, detail: false },

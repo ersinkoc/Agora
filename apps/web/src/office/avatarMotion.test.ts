@@ -100,4 +100,18 @@ describe('Office figure motion', () => {
     pose('work', 0.1);
     expect(mesh.instanceMatrix.version).toBe(version + 1);
   });
+
+  it('stretches both arms up and out on finishing, and lowers them again (t-6313 step 11)', () => {
+    const { pose, position } = sample();
+    pose('rest', 0);
+    const hands = [position(2), position(6)];
+    pose('stretch', 0.5);
+    // A V at head height, wider than the shoulders.
+    for (const index of [2, 6]) expect(position(index).y).toBeGreaterThan(1.05);
+    expect(position(2).x).toBeLessThan(-0.4);
+    expect(position(6).x).toBeGreaterThan(0.4);
+    pose('stretch', 0.9999);
+    expect(position(2).distanceTo(hands[0]!)).toBeLessThan(0.01);
+    expect(position(6).distanceTo(hands[1]!)).toBeLessThan(0.01);
+  });
 });

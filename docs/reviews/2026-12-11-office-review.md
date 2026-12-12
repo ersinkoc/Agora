@@ -222,6 +222,12 @@ The 12-machine limit applies here too (`Office.tsx:416`, `scene.ts:305`). O1's r
 - **M2 — Finished reads as done** (new, low, about 30 min). A short stand-and-stretch on the change, then the screen shows the
   green tick, so the desk says it, not the pose.
 - **M3 — Stalled gets its own pose** (still open from Gap 17, low, about 30 min). Hands off the keyboard, head down, no sway.
+- **M2 and M3 done** in step 11. An agent that finishes stands and stretches once, both arms up and out for 1.6 s, then turns
+  from the desk as before. Its screen shows a green tick, and so does the back of its monitor, which the Office's usual views
+  face. A stalled agent stands at its desk with its arms down and its head bent 0.28 rad toward the desk, and does not sway.
+  Paused or reduced motion skip the stretch. The tick is drawn close up only.
+  Stills: [finished, dark](../ux/screens/office-audit/2026-12-12-t6313-finished-tick-dark.png),
+  [stalled, light](../ux/screens/office-audit/2026-12-12-t6313-stalled-light.png).
 
 Reduced motion and "Pause motion" stop all of it, and the scene then draws only on change (`scene.ts:1030–1042`). That part is right.
 
@@ -465,7 +471,7 @@ and then a 10 s window. Before 5b the cat walked its round while the agent waite
 | 8 | Campus level of detail past four buildings | P2 | `crowdDots.ts`, `scene.ts`, `scenery.ts` | **done**: WHITE numbers in P2 |
 | 9 | A crowded floor looks crowded: hot-desk bench (and storeys by agent count) | O5 | `scene.ts`, `floorPlan.ts`, `campus.ts` | yes: 100 instanced figures |
 | 10 | Keyboard zoom, and the camera keys named in the legend | N2 | `scene.ts`, `Office.tsx`, `web.ftl` | **done**: N2 |
-| 11 | Finished and stalled poses | M2, M3 | `scene.ts`, `avatarMotion.ts` | no |
+| 11 | Finished and stalled poses | M2, M3 | `scene.ts`, `avatarMotion.ts` | **done**: M2, M3 |
 | 12 | "Labels" caption backing | O8 | `office.css` | no |
 
 Steps 1 to 4 make the Office tell the truth at scale and need no numbers: they come first. Steps 5, 6 and 8 wait for the perf window,

@@ -9,8 +9,16 @@ const screens = {
   shell: { width: 0.75, height: 0.46, y: 1.16 },
 } satisfies Record<Profile, { width: number; height: number; y: number }>;
 
-/** Workstation props and schematic display graphics. Real agent output stays in the agent pane. */
-export function workstation(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, status: Color, online: boolean, detail: boolean): Slot[] {
+/** t-6313 step 11: a pixel tick, in steps of `TICK_STEP`: down from the left, then up to the right. */
+const TICK = [[-2, 0], [-1, -1], [0, -2], [1, -1], [2, 0], [3, 1]] as const;
+const TICK_STEP = 0.026;
+/** Where each screen shows its tick (from the screen's centre), on its right, clear of the state marks. The back of the monitor, which
+ *  the Office's usual views face, shows it too, mirrored so that it reads as a tick from behind, above the mounting plate. */
+const tickAt = { terminal: [0.235, -0.02], chat: [0.13, -0.02], shell: [0.17, -0.09] } satisfies Record<Profile, readonly [number, number]>;
+
+/** Workstation props and schematic display graphics. Real agent output stays in the agent pane. `marks` take the agent's state colour;
+ *  `tick` (close up only) shows when it finished. */
+export function workstation(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, status: Color, online: boolean, detail: boolean): { marks: Slot[]; tick: Slot[] } {
   const { x, y, z } = at;
   const profile: Profile = !detail ? 'terminal' : agent.terminal === false ? 'chat' : agent.kind === 'shell' ? 'shell' : 'terminal';
   const display = screens[profile];
@@ -34,11 +42,11 @@ export function workstation(b: Blocks, p: Palette, at: Vector3, agent: OfficeAge
   prop(center, 0.949, -1.04, 0.082, 0.23, 0.085, trim);
   prop(center, display.y, -1.051, display.width, display.height, 0.13, bezel);
   prop(center, display.y, -0.978, display.width - 0.055, display.height - 0.064, 0.027, glass, online);
-  if (!online) return [];
+  if (!online) return { marks: [], tick: [] };
   if (!detail) {
     mark(-0.15, 0.062, 0.31, 0.016);
     mark(-0.07, -0.094, 0.36, 0.016);
-    return [liveMark(-0.18, 0.138, 0.35, 0.021), liveMark(-0.07, -0.018, 0.40, 0.021)];
+    return { marks: [liveMark(-0.18, 0.138, 0.35, 0.021), liveMark(-0.07, -0.018, 0.40, 0.021)], tick: [] };
   }
   // The mounting plate is visible when the camera approaches an agent from the side.
   prop(center, display.y - 0.04, -1.124, display.width * 0.48, display.height * 0.37, 0.027, trim);
@@ -96,7 +104,14 @@ export function workstation(b: Blocks, p: Palette, at: Vector3, agent: OfficeAge
       lamp(0.52);
       break;
   }
-  return stateMarks;
+  const [tickX, tickY] = tickAt[profile];
+  const pixel = (dx: number, dy: number, dz: number) => b.addSlot(x + center + dx, y + display.y + dy, z + dz, 0.031, 0.031, 0.010,
+    p.states.finished, true);
+  const tick = [
+    ...TICK.map(([dx, dy]) => pixel(tickX + dx * TICK_STEP, tickY + dy * TICK_STEP, -0.934)),
+    ...TICK.map(([dx, dy]) => pixel(-dx * TICK_STEP, display.height * 0.32 + dy * TICK_STEP, -1.161)),
+  ];
+  return { marks: stateMarks, tick };
 
   function lamp(dx: number) {
     prop(dx, 0.80, -0.97, 0.22, 0.034, 0.23, bezel);

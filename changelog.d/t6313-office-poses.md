@@ -1,0 +1,1 @@
+- In the 3D Office, an agent that finishes stretches once and its monitor shows a green tick, and a stalled agent stands at its desk with its head bent.

@@ -2,7 +2,8 @@ import { DynamicDrawUsage, Euler, Matrix4, Quaternion, Vector3, type InstancedMe
 import type { Blocks } from './scenery';
 
 type Part = Parameters<Blocks['figure']>[0][number];
-export type AvatarPose = 'rest' | 'stride' | 'work' | 'board';
+/** `stretch` (t-6313 step 11): an agent that just finished stands and stretches, its phase running from 0 to 1. */
+export type AvatarPose = 'rest' | 'stride' | 'work' | 'board' | 'stretch';
 export const WORK_LEAN = -0.05;
 const CYCLE = Math.PI * 2;
 const SHOULDER_Y = 0.78;
@@ -25,8 +26,8 @@ export function avatarMotion(body: InstancedMesh, first: number, limbs: readonly
   // InstancedMesh caches its sphere. Allow the hands and feet to reach outside the neutral pose.
   if (body.boundingSphere) body.boundingSphere.radius += 0.26;
 
-  const transformLimb = (start: number, pivotX: number, pivotY: number, pitch: number, yaw: number, extension: number, lift = 0) => {
-    rotation.setFromEuler(angles.set(pitch, yaw, 0));
+  const transformLimb = (start: number, pivotX: number, pivotY: number, pitch: number, yaw: number, extension: number, lift = 0, roll = 0) => {
+    rotation.setFromEuler(angles.set(pitch, yaw, roll));
     for (let i = start; i < start + 2; i++) {
       const [x, y, z, w, h, d] = limbs[i]!;
       offset.set(x - pivotX, (y - pivotY) * extension, z).applyQuaternion(rotation);
@@ -49,16 +50,23 @@ export function avatarMotion(body: InstancedMesh, first: number, limbs: readonly
       let pitch = -side * stride * 0.33;
       let yaw = 0;
       let extension = 1;
+      let roll = 0;
       if (pose === 'work') {
         const tap = phase ? Math.sin(phase * cadence + i * Math.PI) : 0;
         pitch = 1.53 + tap * 0.14;
         yaw = side * (i === 0 ? 0.17 : 0.43);
         extension = 1.22;
+      } else if (pose === 'stretch') {
+        // Both arms up and out to the sides, a V at head height, and down again.
+        const raise = Math.sin(Math.PI * Math.min(1, Math.max(0, phase)));
+        pitch = 2.8 * raise;
+        roll = side * 0.5 * raise;
+        extension = 1 + 0.3 * raise;
       } else if (pose === 'board' && i === 1) {
         pitch = 1.72 + (phase ? Math.sin(phase * cadence * 0.42) * 0.08 : 0);
         yaw = 0.20;
       }
-      transformLimb(arm, side * shoulder, SHOULDER_Y, pitch, yaw, extension);
+      transformLimb(arm, side * shoulder, SHOULDER_Y, pitch, yaw, extension, 0, roll);
       const step = side * stride;
       transformLimb(arm + 2, side * 0.132, HIP_Y, step * 0.54, 0, 1, step * 0.042);
       if (pose === 'stride') {

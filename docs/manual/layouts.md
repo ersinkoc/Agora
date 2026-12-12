@@ -85,7 +85,8 @@ choose, the panel starts hidden where it would squeeze a narrow scene beside it.
 **Campus** shows how many buildings are online (and of how many, when one is not), working and idle agents, agents who need you, and work
 in the backlog, in progress or in review. A building's and a floor's tag count the same way: the agents that need you, work, are idle
 and have finished. Idle means on a break, with no task in progress, everywhere in the Office; an agent idle while it holds a task is
-listed under **Stalled** in Campus instead. Pick a project to see its floors across machines.
+listed under **Stalled** in Campus instead; at its desk it stands with its arms down and its head bent. An agent that finishes
+stretches once, and its screen and the back of its monitor show a green tick. Pick a project to see its floors across machines.
 Select any location to visit its floor, or open the shared board from the project summary.
 The **Between buildings** list groups recent deliveries by direction. Select a row to trace
 the latest delivery through the pneumatic network. Use **Traffic** for individual messages.

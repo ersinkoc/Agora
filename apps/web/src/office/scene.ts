@@ -4,7 +4,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSelection } from './model';
-import { onBreak, taskColumns } from './model';
+import { onBreak, stalled, taskColumns } from './model';
 import { CAMPUS_DESKS, CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, includePlaces, shownBuildings, shownDesks, shownFloors } from './directory';
 import { buildingCore, courtyard, houseStyle, officeGarden, plaza, postalStation, repositoryBuilding } from './campus';
 import { campusGrid, fitCampus, perimeterGardens, pavilionFront, PARK_D, PARK_W, POST_SETBACK } from './campusPlan';
@@ -44,6 +44,9 @@ const CAMERA_DAMPING = 0.12;
 const FLIGHT_MS = 2200;
 const BOARD_DWELL = 1.8;
 const BOARD_SPEED = 2.75;
+/** t-6313 step 11: how long a finishing agent's stretch lasts, and how far a stalled agent's head hangs (radians, toward the desk). */
+const STRETCH_SECONDS = 1.6;
+const STALL_LEAN = -0.28;
 
 export const officeKey = (...parts: string[]) => JSON.stringify(parts);
 export const boardKey = (machine: string, floor: string) => `board:${officeKey(machine, floor)}`;
@@ -72,6 +75,8 @@ interface Figure {
   /** Paints the desk and the mark for a state, in place: a change of state rebuilds nothing. */
   paint: (state: OfficeAgent['state']) => void;
   agent: OfficeAgent;
+  /** t-6313 step 11: when its finishing stretch began (scene seconds), -1 until it is first drawn; undefined when there is none. */
+  stretchAt?: number;
   /** Where the cat waits when this agent needs you (t-6313 step 5b): beside its desk on the floor shown, or on the forecourt. */
   catSeat?: { spot: Vector3; face: Vector3 };
   live: boolean;
@@ -467,6 +472,8 @@ export class OfficeScene {
           if (!figure) continue;
           if (figure.agent.state !== agent.state) {
             figure.paint(agent.state);
+            // t-6313 step 11: a finish is marked with a stretch, started on its next drawn frame.
+            figure.stretchAt = agent.state === 'finished' ? -1 : undefined;
             // Its label may now be wider or narrower: measured again on its next frame.
             this.labelSizes = new WeakMap();
           }
@@ -690,7 +697,7 @@ export class OfficeScene {
             shadow: surface ? { index: this.figures.size, surface } : undefined, gardens, trip, seat, heading: previous?.heading ?? 0, stride: previous?.stride ?? 0,
             crowd: body, floorSurface, gardenSurface, lift, gardenSlot: stop.slot, gardenSlots: stop.slots, resting: false,
             boardWalkSeconds: gardens.board.length / BOARD_SPEED, boardDistance: 0, atBoard: false,
-            pendingVisit: previous?.pendingVisit, visitSeconds: previous?.visitSeconds, task: previous?.task };
+            pendingVisit: previous?.pendingVisit, visitSeconds: previous?.visitSeconds, task: previous?.task, stretchAt: previous?.stretchAt };
           lift.walkers.push(actor);
           this.figures.set(agent.id, actor);
           this.targets.push({ location: { machine: building.id, floor: floor.id, agent: agent.id },
@@ -1518,7 +1525,8 @@ export class OfficeScene {
           if (figure.visitSeconds < figure.boardWalkSeconds) this.addRecall(id, 'to-board', figure, figure.task, figure.boardDistance);
         }
       } else if (live && agent.state === 'idle') {
-        human.rotation.x = Math.sin(time * 1.7) * 0.026;
+        // t-6313 step 11 (Gap 17): stalled, idle with a task in progress, has its hands off the keyboard and its head down, still.
+        human.rotation.x = stalled(agent, live) ? STALL_LEAN : Math.sin(time * 1.7) * 0.026;
       } else if (live && agent.state === 'working') {
         if (figure.pose) {
           pose = 'work';
@@ -1528,7 +1536,21 @@ export class OfficeScene {
           human.rotation.x = WORK_LEAN + (moving ? Math.sin(time * 8 + home.x) * 0.02 : 0);
         }
       } else if (live && agent.state === 'finished') {
-        human.rotation.y = 0.65;
+        // t-6313 step 11: on finishing it stands and stretches once, then turns from the desk; its screen shows the tick.
+        if (moving && figure.stretchAt !== undefined) {
+          if (figure.stretchAt < 0) figure.stretchAt = time;
+          const progress = (time - figure.stretchAt) / STRETCH_SECONDS;
+          if (progress < 1) {
+            pose = 'stretch';
+            phase = Math.max(progress, 0.0001);
+            this.stirNext = true;
+          } else {
+            figure.stretchAt = undefined;
+          }
+        } else {
+          figure.stretchAt = undefined;
+        }
+        if (pose !== 'stretch') human.rotation.y = 0.65;
       }
     }
     const sole = figure.pose?.(pose, phase);

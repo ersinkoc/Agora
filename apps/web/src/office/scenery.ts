@@ -72,7 +72,8 @@ function paperWing() {
 
 /** Static props share a handful of instance batches, including the baked contact shadows. */
 /** Where a part whose colour follows an agent's state landed: its batch and instance, once flushed. */
-export interface Slot { batch?: InstancedMesh; index?: number }
+export interface Slot { batch?: InstancedMesh; index?: number; /** Its own matrix while it is hidden (`Blocks.show`). */ hidden?: Matrix4 }
+const NOTHING = new Matrix4().makeScale(0, 0, 0);
 export type Surface = 'matte' | 'satin' | 'metal' | 'screen';
 
 export class Blocks {
@@ -194,7 +195,15 @@ export class Blocks {
       batch.castShadow = castShadow;
       batch.receiveShadow = receiveShadow;
       parts.forEach(({ transform, color }, i) => { batch.setMatrixAt(i, transform); batch.setColorAt(i, color); });
-      for (const s of this.slots) if (s.list === parts) { s.slot.batch = batch; s.slot.index = s.index; }
+      for (const s of this.slots) {
+        if (s.list !== parts) continue;
+        s.slot.batch = batch;
+        s.slot.index = s.index;
+        if (s.slot.hidden) {
+          batch.getMatrixAt(s.index, s.slot.hidden);
+          batch.setMatrixAt(s.index, NOTHING);
+        }
+      }
       this.slots = this.slots.filter((s) => s.list !== parts);
       this.batches.push(batch);
       group.add(batch);
@@ -207,6 +216,26 @@ export class Blocks {
     if (!slot.batch || slot.index === undefined) return;
     slot.batch.setColorAt(slot.index, color);
     if (slot.batch.instanceColor) slot.batch.instanceColor.needsUpdate = true;
+  }
+
+  /** Shows or hides a part in place (t-6313 step 11): hidden, it is scaled to nothing and keeps its matrix to come back. Before the
+   *  flush it is only marked. */
+  show(slot: Slot, shown: boolean) {
+    if (shown === !slot.hidden) return;
+    const { batch, index } = slot;
+    if (!batch || index === undefined) {
+      slot.hidden = shown ? undefined : new Matrix4();
+      return;
+    }
+    if (shown) {
+      batch.setMatrixAt(index, slot.hidden!);
+      slot.hidden = undefined;
+    } else {
+      slot.hidden = new Matrix4();
+      batch.getMatrixAt(index, slot.hidden);
+      batch.setMatrixAt(index, NOTHING);
+    }
+    batch.instanceMatrix.needsUpdate = true;
   }
 
   // Moving models get their own small instance batch and share the scene's geometry and materials.
@@ -569,7 +598,9 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
   b.add(x + 0.61, y + 0.367, z - 0.71, 0.42, 0.67, 0.70, p.lane, false, 'metal');
   b.add(x + 0.61, y + 0.50, z - 0.333, 0.35, 0.04, 0.045, p.muted, false, 'metal');
   b.add(x - 0.70, y + 0.34, z - 0.72, 0.09, 0.68, 0.73, p.line, false, 'metal');
-  const lines = workstation(b, p, at, agent, status, online, detail);
+  const { marks: lines, tick } = workstation(b, p, at, agent, status, online, detail);
+  const showTick = (state: OfficeAgent['state']) => { for (const part of tick) b.show(part, state === 'finished'); };
+  showTick(agent.state);
   b.add(x - 0.11, y + 0.806, z - 0.33, 0.56, 0.047, 0.171, p.line, false, 'satin');
   b.add(x + 0.34, y + 0.81, z - 0.335, 0.108, 0.056, 0.14, p.porcelain, false, 'satin');
   b.roundProp(x + 0.64, y + 0.895, z - 0.63, 0.14, 0.19, 0.14, p.porcelain);
@@ -594,6 +625,7 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
     b.paint(tint, mat(now, state));
     b.paint(frontStrip, now);
     for (const line of lines) b.paint(line, now);
+    showTick(state);
   };
 }
 
