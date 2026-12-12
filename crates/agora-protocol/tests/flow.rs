@@ -1,7 +1,7 @@
 //! ADR-0169's schema step (t-6001): golden fixtures for `FlowEnable` / `FlowStop` / `FlowCheckRun` (CommandRequest 214 / 215 / 216),
 //! the answers `FlowInfo` and `FlowCheckResult` (CommandOk 102 / 103), `FlowChanged` (Event 132) and `TaskSnapshot.flow_run` (18), and
 //! a node board's `LocalTaskBoardRow.flow_run` (12, t-6003 S3b-3c), a shared project's flow give `TaskDispatch.flow_give` (10) and its
-//! history kind `FLOW_STEP` (20, ADR-0169 Amendment A, t-6269), in
+//! history kind `FLOW_STEP` (20, ADR-0169 Amendment A, t-6269), and a shared card's `TaskChanged.flow_run` (7, ADR-0169 Amendment A), in
 //! `schema/fixtures/flow/` as `agora.v1.<Message>.<case>.json` plus `.bin`, and the statement's shape. A fixture is never edited, only
 //! added. To create the `.bin` of a new JSON fixture: `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test flow`.
 #![allow(clippy::expect_used)] // expect is allowed in tests
@@ -105,6 +105,7 @@ fn the_flow_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "agora.v1.CommandRequest.stop.json",
             "agora.v1.CommandRequest.task_dispatch_flow_give.json",
             "agora.v1.Event.flow_changed.json",
+            "agora.v1.Event.task_changed_flow_run.json",
             "agora.v1.Event.task_history_flow_step.json",
             "agora.v1.LocalTaskBoardRow.with_flow_run.json",
             "agora.v1.TaskSnapshot.with_flow_run.json",
@@ -252,6 +253,40 @@ fn the_commands_answers_and_events_read_as_the_flow_arms() {
             .flow_run
             .is_none()
     );
+    // ADR-0169 Amendment A: a shared card's change carries its run as field 7; an older change has none.
+    let event = v1::Event::decode(fixture("agora.v1.Event.task_changed_flow_run.bin").as_slice())
+        .expect("event");
+    let Some(v1::event::Body::TaskChanged(changed)) = event.body else {
+        panic!("not a TaskChanged");
+    };
+    let run = changed.flow_run.expect("flow run");
+    assert_eq!(
+        (run.name.as_str(), run.step_id.as_str(), run.state),
+        (
+            "lead-dev-review",
+            "tests",
+            v1::TaskFlowRunState::Running as i32
+        )
+    );
+    let field = pool
+        .get_message_by_name("agora.v1.TaskChanged")
+        .and_then(|m| m.get_field_by_name("flow_run"))
+        .expect("flow_run");
+    assert_eq!(
+        (
+            field.number(),
+            field.kind().as_message().map(|m| m.full_name().to_string())
+        ),
+        (7, Some("agora.v1.TaskFlowRun".to_string()))
+    );
+    let older = v1::TaskChanged {
+        task_id: "t-1".into(),
+        ..Default::default()
+    };
+    assert!(v1::TaskChanged::decode(older.encode_to_vec().as_slice())
+        .expect("older")
+        .flow_run
+        .is_none());
 }
 
 /// ADR-0169 Amendment A (t-6269 schema step): a shared project's flow give rides in `TaskDispatch.flow_give` (10) and a flow's step is a

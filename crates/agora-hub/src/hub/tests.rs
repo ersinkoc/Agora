@@ -7624,6 +7624,7 @@ mod hub_tests {
                 claimed_by_agent_id: "a".into(),
                 done: true,
                 owner_redacted: false,
+                flow_run: None,
             }),
         );
         let (view, pos) = hub.view();

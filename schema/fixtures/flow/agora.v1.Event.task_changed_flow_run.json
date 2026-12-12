@@ -1,0 +1,19 @@
+{
+  "producerId": "hub",
+  "seq": "92",
+  "atMs": "1796900043000",
+  "taskChanged": {
+    "taskId": "t-12",
+    "projectId": "github.com/acme/shop",
+    "title": "write the parser",
+    "claimedByAgentId": "laptop/agent-3",
+    "flowRun": {
+      "name": "lead-dev-review",
+      "flowSha256": "RmUyFH12DJHkA21nkuG08oD3wcFMTs1f0L0IEQbVBhM=",
+      "stepId": "tests",
+      "loopCount": 1,
+      "lastNote": "The tests failed. Their output is below.",
+      "state": "TASK_FLOW_RUN_STATE_RUNNING"
+    }
+  }
+}

@@ -668,6 +668,9 @@ message TaskChanged {
   // ADR-0049 Amendment B addendum (t-945): as `TaskSnapshot.owner_redacted`: held by an agent this scoped window cannot see. Set by
   // the hub at a scoped window's boundary only; stored events, replication and the owner's stream never carry it. Absent means false.
   bool owner_redacted = 6;
+  // ADR-0169 Amendment A: a shared card's place in the hub's flow for its project, as the run stands after this change; absent when the
+  // card is in none. Set by the hub only, on every change of a card in a run and again when the run moves; a node's never carries it.
+  TaskFlowRun flow_run = 7;
 }
 
 // ADR-0039 Amendment C: recorded with the shared task that imported this writer's legacy card.

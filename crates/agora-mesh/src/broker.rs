@@ -2872,6 +2872,7 @@ impl Mesh {
                 done: matches!(t.task.state(), TaskState::Done(_)),
                 // Set only at a scoped window's boundary on the hub (ADR-0049 Amendment B addendum).
                 owner_redacted: false,
+                flow_run: None,
             }));
             // ADR-0163 (B1): a task that is done now no longer holds back the tasks that depend on it (`waits`).
             if matches!(t.task.state(), TaskState::Done(_)) {

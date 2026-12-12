@@ -2126,6 +2126,7 @@ mod tests {
                 claimed_by_agent_id: owner.into(),
                 done: false,
                 owner_redacted: false,
+                flow_run: None,
             }),
         )
     }
@@ -2168,6 +2169,7 @@ mod tests {
                     claimed_by_agent_id: "a".into(),
                     done: false,
                     owner_redacted: false,
+                    flow_run: None,
                 }),
             ),
         ] {

@@ -273,6 +273,7 @@ mod snapshot_budget_tests {
                 claimed_by_agent_id: "n1/a".into(),
                 done: false,
                 owner_redacted: false,
+                flow_run: None,
             }),
         );
         let snapshot = |view: &View| snapshot_of(view, SNAPSHOT_POS);
@@ -390,6 +391,7 @@ mod snapshot_budget_tests {
             claimed_by_agent_id: "n1/sender".into(),
             done: false,
             owner_redacted: false,
+            flow_run: None,
         })
     }
 

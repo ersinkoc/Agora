@@ -875,6 +875,7 @@ fn fitted_window_snapshot(
             claimed_by_agent_id: task.claimed_by_agent_id.clone(),
             done: task.done,
             owner_redacted: task.owner_redacted,
+            flow_run: None,
         }));
         task_omitted(view, &task, &mut overflow);
     }
@@ -907,6 +908,7 @@ fn legacy_local_task(writer: &str, project: &str, row: &v1::LocalTaskBoardRow) -
         claimed_by_agent_id: row.claimed_by_agent_id.clone(),
         done: row.done,
         owner_redacted: false,
+        flow_run: None,
     }
 }
 
@@ -948,6 +950,7 @@ fn fit_legacy_local_tasks(
                     claimed_by_agent_id: task.claimed_by_agent_id,
                     done: task.done,
                     owner_redacted: false,
+                    flow_run: None,
                 };
                 if let Some(event) = fitted_event(pos, v1::event::Body::TaskChanged(change)) {
                     overflow.push(event);
@@ -3425,6 +3428,7 @@ mod scoped_board_overflow_tests {
                     claimed_by_agent_id: owner.into(),
                     done: false,
                     owner_redacted: false,
+                    flow_run: None,
                 })),
             });
         }

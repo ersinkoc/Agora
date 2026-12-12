@@ -4254,6 +4254,10 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   change of the run sends the card again. `state` is `RUNNING` while a give or a check is out, `WAITING` at a step or a `wait`, and
   `PAUSED` for a run waiting for the owner or a flow stopped, spent or expired. `last_note` is the last edge's note, then, after a blank
   line, the check's output tail when that edge keeps it (redacted by the node), cut to 1 KiB. A row from an older node has none.
+- **`TaskChanged.flow_run`** (7, `TaskFlowRun`, ADR-0169 Amendment A): the same for a card of a shared project's board, as the hub's
+  flow stands after the change, for the task the flow has in hand and the review task it made for it. Set by the hub only; a node's
+  `TaskChanged` never carries it, and a client takes it only from the hub's. Absent when the card is in no flow, so an older hub's
+  change, which never has it, shows none. The build step that fills it follows the schema step; until then the hub sends none.
 - **A shared project's flow** (ADR-0169 Amendment A, t-6269 schema step; the hub runs it from the S3d build steps):
   - **`flow.shared.v1`**: a node takes part in a shared project's flow, which the hub runs. It keeps the owner's statement the hub relays
     (`FlowEnable` and `FlowStop` for that project, vouched by its own trusted devices, never below the team version it keeps), checks a

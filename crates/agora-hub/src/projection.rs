@@ -2889,6 +2889,7 @@ mod tests {
                 claimed_by_agent_id: owner.into(),
                 done,
                 owner_redacted: false,
+                flow_run: None,
             })
         };
         let line = |kind: TaskHistoryKind, from: &str, to: &str, at_ms: u64| {
@@ -6144,6 +6145,7 @@ mod tests {
                 claimed_by_agent_id: owner.into(),
                 done,
                 owner_redacted: false,
+                flow_run: None,
             })
         };
         // The hub's events carry `<node>/<agent>`; a node's own carry its local ids.
