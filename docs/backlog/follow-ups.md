@@ -140,13 +140,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   through held folders (once the checkout holds the checkpoint, or after 14 days), but never touches `packed-refs`, so a checkpoint
   ref a `git pack-refs` or gc packed keeps its objects until the person deletes `refs/agora` (`git update-ref -d`, by hand). Hand-
   writing the person's packed refs is the one place a mistake corrupts them; the gain is a few objects.
-- **A machine refuses a shared team's statements after the hub lost versions** (t-2128 S7b, 2026-12-06): a node keeps the highest
-  team version of a shared project in `hub-teams.json` and refuses a lower statement (`team.grant_refused` `reason` `version`), so a
-  hub restored from an older store, or a takeover that lost the last changes, gets refusals until a change moves its version past the
-  kept one; the fail-closed direction stays. The refusal now says both versions and reaches the hub's log and audit trail, and the
-  owner drops a machine's numbers with `agora team reset-kept` while its node is stopped (agent-41, 2026-12-11). Still to do:
-  the window's line naming both versions, proposed in [ADR-0174](../adr/0174-a-machine-that-refuses-the-hubs-team-says-so-in-the-window.md)
-  (a hub-only event; waits for the maintainer's decision).
 - **`BoardCall.from_run_id`'s schema comment is stale** (t-2128 S8 plan, agora-ac, 2026-12-07): `schema/agora/v1/commands.proto` says
   it is read for `task_take_next` only ("ignored for every other tool"), but `task_claim` (ADR-0130 Amendment B), `task_checkpoint`
   (ADR-0156 slice 3 S8a) and, from t-2128 S7c, `task_give` read it too, each as the calling run its node stamps. Reword the comment in the
@@ -369,9 +362,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Agent names beyond the person's windows** (kept per person by K21, 2026-12-03). ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.
-- **ADR-0130 channel notices, the rest**: agents' reads through the board need their exact messages approved first. The recipient for
-  an accepted leader-assigned task needs a decision. A channel offered from older Team chat than the window's last 50 messages is
-  also pending.
+- **ADR-0130 channel notices, the rest**: agents' reads through the board need their exact messages approved first. A channel offered
+  from older Team chat than the window's last 50 messages is also pending. (The recipient for an accepted leader-assigned task was
+  decided, 13 (a), and built in t-6239.)
 - **Hub CA for browsers, if ever** (narrowed after the guides steer people away from trusting the CA, T85): name constraints on the
   hub's CA itself would cut machines off when the leaf's names move, so it stays unconstrained. A second, browser-only CA constrained
   to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the

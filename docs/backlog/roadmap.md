@@ -78,7 +78,8 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   relationship, and the parent followed the helper over the mesh. A separate two-node rehearsal on Blackview with the same
   release and web build also verified that a standing grant covered a later matching start.
 - [ ] **M8.2 The board drives the work** (ADR-0095): shared-board Review, subtasks, cross-machine dispatch and automatic pickup are
-  built. The remaining work is acceptance notices for agents and leader-assigned tasks.
+  built. The remaining work is the agents' read of a project's channel notices (ADR-0130 decision 5), whose messages are not proposed
+  yet.
   Manual dispatch to a second node and the existing Done transition were verified in a browser on Blackview.
   Shared-board Review is implemented under [ADR-0125](../adr/0125-review-a-task-before-accepting-it.md).
   Promotion allows up to 500 source tasks within the shared board's 1,000-active-task cap. A hub regression test checks that
@@ -90,7 +91,8 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   and in the owner's window. The human dispatcher gets a personal notice (Amendment B, `991f50da7`, end-to-end test `7450f6c2b`).
   Scoped members can see their shared boards (`ed1c16497`, `cda50c2c2`) and read project notices in the web and terminal clients
   (t-4724). The hub checks project access on every page and sends refresh hints only to eligible subscribers.
-  The recipient for acceptance notices on leader-assigned tasks still needs a decision (t-2128 S7c).
+  A leader's accepted give notifies the owner who granted the leader (decision 13 (a), 2026-12-11; built in t-6239, ADR-0130 step 5,
+  `PersonalNotice.by_leader`).
   Opt-in task pickup ([ADR-0131](../adr/0131-an-idle-agent-can-ask-for-the-next-task.md), Accepted, schema approved) is built
   at the hub, node and owner's window (`3eef1fa96`, `933356be9`, `ffd6e2441`). The restart tests cover a reply lost after commit
   (`df96be61d`) and a node reattaching a run that the holder kept (`b048367b3`, ADR-0124 Amendment A).
