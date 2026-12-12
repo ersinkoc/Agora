@@ -80,6 +80,7 @@ impl MeshServer {
             dir: dir.to_path_buf(),
             handoffs: Mutex::new(None),
             acceptance_notices: Mutex::new(None),
+            carried: Mutex::new(CarriedRuns::default()),
             inbox_store: Arc::new(Mutex::new(None)),
             inbox_writer: Mutex::new(None),
             unread_salt: std::sync::OnceLock::new(),
@@ -766,6 +767,9 @@ impl MeshServer {
             store,
             runs: HashMap::new(),
         });
+        // t-6322 (step 2b-2b): the runs agents carry since a resume for mail.
+        *self.carried.lock().unwrap_or_else(|e| e.into_inner()) =
+            CarriedRuns::load(data_dir.join("handoff-carried-runs"));
         Ok(())
     }
 
@@ -907,7 +911,10 @@ impl MeshServer {
             .acceptance_notices
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        let mut carried = self.carried.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(run) = run {
+            // t-6322 (step 2b-2b): a run resumed for mail carries the run that ended, and with it its records.
+            carried.resumed(agent, run);
             let same = |previous: Option<&(String, [u8; 16])>| {
                 previous.is_some_and(|(p, r)| p == project && *r == run)
             };
@@ -924,7 +931,7 @@ impl MeshServer {
             let matches = |id: &str, incoming_project: &str, incoming_run: &[u8]| {
                 id == agent.as_str()
                     && agora_core::same_project(incoming_project, project)
-                    && incoming_run == run
+                    && (incoming_run == run || carried.holds(agent, incoming_run))
             };
             if let Some(inbox) = handoffs.as_mut() {
                 inbox.runs.insert(agent.clone(), (project.into(), run));
@@ -1062,9 +1069,12 @@ impl MeshServer {
                         && d.receiver_run_id.as_slice() == *run
                 })
         };
+        // t-6322 (step 2b-2b): a dormant agent of this node takes it for the run that ended (its `runs` entry while dormant).
+        let dormant = mesh.dormant_info(&agent, now);
         if !same_run(&delivery)
             || !mesh
                 .agent_info(&agent)
+                .or(dormant.as_ref())
                 .is_some_and(|info| agora_core::same_project(&info.project, &delivery.project_id))
         {
             return Err(Error::new(ErrorCode::MeshRecipientUnknown).with("to", agent.as_str()));
@@ -1195,22 +1205,36 @@ impl MeshServer {
             .map_err(|e| e.to_error(&limits))?;
         let recipient_unknown =
             || Error::new(ErrorCode::MeshRecipientUnknown).with("to", agent.as_str());
+        // t-6322 (step 2b-2b): a dormant agent of this node takes it for the run that ended (its `runs` entry while dormant).
+        let dormant = mesh.dormant_info(&agent, now);
         if !handoffs
             .runs
             .get(&agent)
             .is_some_and(|(p, r)| agora_core::same_project(p, &delivery.project_id) && *r == run)
             || !mesh
                 .agent_info(&agent)
+                .or(dormant.as_ref())
                 .is_some_and(|info| agora_core::same_project(&info.project, &delivery.project_id))
         {
             return Err(recipient_unknown());
         }
         let runs = &handoffs.runs;
-        handoffs.store.prune(now, |d| {
-            runs.get(&AgentId::new(&d.agent_id)).is_some_and(|(p, r)| {
+        let carried = self.carried.lock().unwrap_or_else(|e| e.into_inner());
+        handoffs.store.prune_records(now, |record| {
+            let d = &record.delivery;
+            let agent = AgentId::new(&d.agent_id);
+            // A run's records stay while it is the agent's (its current run, or the run that ended while it is dormant: at most the
+            // dormancy). A carried run's (step 2b-2b) stay no longer than their acceptance and `MAX_VALIDITY_MS`, whatever their
+            // deadline says: never longer than any unanswered record may live.
+            runs.get(&agent).is_some_and(|(p, r)| {
                 agora_core::same_project(p, &d.project_id) && d.receiver_run_id.as_slice() == *r
-            })
+            }) || (carried.holds(&agent, &d.receiver_run_id)
+                && now
+                    < record
+                        .accepted_at_ms
+                        .saturating_add(crate::handoff_store::MAX_VALIDITY_MS))
         });
+        drop(carried);
         let refused = |e| match e {
             crate::handoff_store::InsertError::Full { resource, limit } => {
                 Error::new(ErrorCode::NodeResourceLimit)
@@ -2842,6 +2866,57 @@ impl MeshServer {
         {
             let _ = store.bind(agent, run);
         }
+        self.hold_ended_run(agent, run);
+    }
+
+    /// t-6322 (step 2b-2b): dormant `agent`'s ADR-0109 records stay its own for `run`, the run that ended: a cross-machine handoff or
+    /// task acceptance sent to that run is taken while it is dormant, and what it holds is in its kept inbox. Its end took them away
+    /// (`bind_handoff_run(None)` before the exit reaches the node's loop); this puts them back.
+    fn hold_ended_run(&self, agent: &AgentId, run: crate::handoff_store::Id) {
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(project) = mesh.dormant_project(agent) else {
+            return;
+        };
+        let mut handoffs = self.handoffs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut notices = self
+            .acceptance_notices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut carried = self.carried.lock().unwrap_or_else(|e| e.into_inner());
+        carried.dormant.insert(agent.clone(), run);
+        let matches = |id: &str, incoming_project: &str, incoming_run: &[u8]| {
+            id == agent.as_str()
+                && agora_core::same_project(incoming_project, &project)
+                && carried.holds(agent, incoming_run)
+        };
+        let mut messages = Vec::new();
+        if let Some(inbox) = handoffs.as_mut() {
+            inbox.runs.insert(agent.clone(), (project.clone(), run));
+            messages.extend(
+                inbox
+                    .store
+                    .records()
+                    .filter(|r| {
+                        let d = &r.delivery;
+                        matches(&d.agent_id, &d.project_id, &d.receiver_run_id)
+                    })
+                    .map(|r| (r.number, handoff_message(r))),
+            );
+        }
+        if let Some(inbox) = notices.as_mut() {
+            inbox.runs.insert(agent.clone(), (project.clone(), run));
+            messages.extend(
+                inbox
+                    .store
+                    .records()
+                    .filter(|r| {
+                        let d = &r.delivery;
+                        matches(&d.agent_id, &d.project_id, &d.receiver_run_id)
+                    })
+                    .map(|r| (r.number, acceptance_message(r))),
+            );
+        }
+        mesh.restore_handoff_inbox(agent, messages.into_iter());
     }
 
     /// t-6322 (ADR-0167 Amendment B): `agent`'s run ended (`reason`, the presence word): it goes dormant when the machine's
@@ -2940,6 +3015,28 @@ impl MeshServer {
             let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
             mesh.release_agent_claims(agent);
             let was = mesh.forget_dormant(agent);
+            mesh.restore_handoff_inbox(agent, std::iter::empty());
+            // Step 2b-2b: its run that ended takes no more cross-machine records, and it carries none.
+            if let Some(inbox) = self
+                .handoffs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+            {
+                inbox.runs.remove(agent);
+            }
+            if let Some(inbox) = self
+                .acceptance_notices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+            {
+                inbox.runs.remove(agent);
+            }
+            self.carried
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .forget(agent);
             drop(boards);
             was
         };
@@ -3013,23 +3110,26 @@ impl MeshServer {
             .unwrap_or_else(|e| e.into_inner())
             .as_mut()
             .and_then(|s| s.bind(&info.id, run));
-        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
         let agent = info.id.clone();
-        mesh.keep_dormant(info, until_ms);
-        if let Some(restored) = restored {
-            // As for a run taken up (ADR-0147): an inbox kept with no mark is taken as read.
-            let mark = restored.mark.or_else(|| {
-                restored
-                    .messages
-                    .iter()
-                    .filter_map(|m| m.id.strip_prefix("m-")?.parse::<u64>().ok())
-                    .max()
-            });
-            mesh.restore_inbox(&agent, restored.messages);
-            if let Some(n) = mark {
-                mesh.restore_read_mark(&agent, n);
+        {
+            let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            mesh.keep_dormant(info, until_ms);
+            if let Some(restored) = restored {
+                // As for a run taken up (ADR-0147): an inbox kept with no mark is taken as read.
+                let mark = restored.mark.or_else(|| {
+                    restored
+                        .messages
+                        .iter()
+                        .filter_map(|m| m.id.strip_prefix("m-")?.parse::<u64>().ok())
+                        .max()
+                });
+                mesh.restore_inbox(&agent, restored.messages);
+                if let Some(n) = mark {
+                    mesh.restore_read_mark(&agent, n);
+                }
             }
         }
+        self.hold_ended_run(&agent, run);
     }
 
     fn leave_as(&self, agent: &AgentId, reason: &'static str, dormant_until: Option<u64>) {
@@ -3104,6 +3204,13 @@ impl MeshServer {
                 .as_mut()
             {
                 notices.runs.remove(agent);
+            }
+            // t-6322 (step 2b-2b): an agent that leaves for good carries no run any more; a dormant one keeps them.
+            if dormant_until.is_none() {
+                self.carried
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .forget(agent);
             }
         }
         // ADR-0039: an agent that ended no longer has its shared-board leases renewed; the hub gives them back when it sees the

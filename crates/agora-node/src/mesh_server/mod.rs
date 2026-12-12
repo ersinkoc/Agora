@@ -1265,6 +1265,108 @@ const MAX_HANDOFF_ID_BYTES: usize = crate::holder_link::MAX_AGENT_ID;
 type AcceptanceNotice = agora_protocol::v1::DeliverTaskAcceptanceNotice;
 type AcceptanceReceipt = agora_protocol::v1::TaskAcceptanceNoticeReceipt;
 
+/// t-6322 (ADR-0167 Amendment B, step 2b-2b): an agent's ADR-0109 records (cross-machine handoffs, task acceptances) are keyed by the
+/// run they were sent to. A dormant agent's records name the run that ended; resumed, it runs as a new one. The run that ended is
+/// carried with the agent (at most [`MAX_CARRIED_RUNS`], the oldest dropped), so its records stay in its inbox and live for the
+/// store's prune, until the agent leaves for good (a stop, a forget). Kept in a small file beside the stores, so a node restart after
+/// the resume keeps them; no record is rewritten (a hub's retry still names the run it was sent to).
+#[derive(Default)]
+pub(crate) struct CarriedRuns {
+    /// A dormant agent and the run that ended: its records are its own while it is dormant.
+    dormant: HashMap<AgentId, crate::handoff_store::Id>,
+    /// The earlier runs an agent carries since a resume for mail.
+    older: HashMap<AgentId, Vec<crate::handoff_store::Id>>,
+    /// Where [`Self::older`] is kept (`<data>/handoff-carried-runs`); none before the stores open.
+    path: Option<PathBuf>,
+}
+
+/// t-6322: how many earlier runs an agent carries.
+pub(crate) const MAX_CARRIED_RUNS: usize = 4;
+
+impl CarriedRuns {
+    /// Whether `run` is one of `agent`'s carried or dormant runs.
+    fn holds(&self, agent: &AgentId, run: &[u8]) -> bool {
+        self.dormant.get(agent).is_some_and(|r| r.as_slice() == run)
+            || self
+                .older
+                .get(agent)
+                .is_some_and(|runs| runs.iter().any(|r| r.as_slice() == run))
+    }
+
+    /// Reads the kept file (`<agent> <run hex>…` a line); a line that does not read is skipped.
+    fn load(path: PathBuf) -> Self {
+        let mut older = HashMap::new();
+        for line in std::fs::read_to_string(&path).unwrap_or_default().lines() {
+            let mut words = line.split(' ');
+            let Some(agent) = words
+                .next()
+                .filter(|a| !a.is_empty() && a.len() <= MAX_HANDOFF_ID_BYTES)
+            else {
+                continue;
+            };
+            let runs: Vec<crate::handoff_store::Id> = words
+                .filter_map(crate::ledger::hex_run)
+                .take(MAX_CARRIED_RUNS)
+                .collect();
+            if !runs.is_empty() {
+                older.insert(AgentId::new(agent), runs);
+            }
+        }
+        Self {
+            dormant: HashMap::new(),
+            older,
+            path: Some(path),
+        }
+    }
+
+    /// Writes [`Self::older`] (owner-only, through a temporary file and a rename); best effort, a failed write is logged.
+    fn save(&self) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        let mut text = String::new();
+        let mut agents: Vec<_> = self.older.iter().collect();
+        agents.sort_by(|a, b| a.0.cmp(b.0));
+        for (agent, runs) in agents {
+            text.push_str(agent.as_str());
+            for r in runs {
+                text.push(' ');
+                text.push_str(&crate::ledger::run_hex(r));
+            }
+            text.push('\n');
+        }
+        if agora_platform::write_private(path, text.as_bytes()).is_err() {
+            crate::log_line!("mesh: the carried runs could not be written");
+        }
+    }
+
+    /// `agent` runs as `run` now: a run that ended while it was dormant is carried.
+    fn resumed(&mut self, agent: &AgentId, run: crate::handoff_store::Id) {
+        let Some(ended) = self.dormant.remove(agent) else {
+            return;
+        };
+        if ended == run {
+            return;
+        }
+        let runs = self.older.entry(agent.clone()).or_default();
+        if !runs.contains(&ended) {
+            runs.push(ended);
+        }
+        while runs.len() > MAX_CARRIED_RUNS {
+            runs.remove(0);
+        }
+        self.save();
+    }
+
+    /// `agent` left for good: nothing of it is carried any more.
+    fn forget(&mut self, agent: &AgentId) {
+        self.dormant.remove(agent);
+        if self.older.remove(agent).is_some() {
+            self.save();
+        }
+    }
+}
+
 struct Handoffs<D = agora_protocol::v1::DeliverTaskHandoff> {
     store: crate::handoff_store::Store<D>,
     runs: HashMap<AgentId, (String, crate::handoff_store::Id)>,
@@ -1391,6 +1493,9 @@ pub struct MeshServer {
     // a durable write and publication with MCP cursors and with the next run of an agent.
     handoffs: Mutex<Option<Handoffs>>,
     acceptance_notices: Mutex<Option<Handoffs<AcceptanceNotice>>>,
+    /// t-6322 (step 2b-2b): the runs whose ADR-0109 records still belong to an agent besides its current one ([`CarriedRuns`]). Taken
+    /// after the handoff stores when both are held.
+    carried: Mutex<CarriedRuns>,
     /// ADR-0079: the durable copy of each run's ordinary inbox ([`crate::inbox_store`]). Taken before the broker when both are held
     /// (the writer thread); a run's binding takes it alone, then the broker.
     inbox_store: Arc<Mutex<Option<crate::inbox_store::InboxStore>>>,

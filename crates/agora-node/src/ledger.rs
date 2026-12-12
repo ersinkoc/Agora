@@ -479,12 +479,12 @@ fn number(v: &Value, k: &str) -> u64 {
 }
 
 /// A run id as the ledger writes it: 32 lowercase hex digits.
-fn run_hex(run: &[u8; 16]) -> String {
+pub(crate) fn run_hex(run: &[u8; 16]) -> String {
     run.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A run id [`run_hex`] wrote; anything else is not known.
-fn hex_run(text: &str) -> Option<[u8; 16]> {
+pub(crate) fn hex_run(text: &str) -> Option<[u8; 16]> {
     if text.len() != 32 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return None;
     }

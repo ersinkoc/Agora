@@ -332,8 +332,14 @@ impl<D: Delivery> Store<D> {
     /// A receipt remains until its deadline. Payloads for live runs remain available to the
     /// non-destructive MCP inbox, even after the deadline.
     pub fn prune(&mut self, now: u64, live: impl Fn(&D) -> bool) {
+        self.prune_records(now, |record| live(&record.delivery));
+    }
+
+    /// [`Self::prune`] with the whole record to judge (t-6322: a carried run's record is kept no longer than its acceptance and
+    /// [`MAX_VALIDITY_MS`]).
+    pub fn prune_records(&mut self, now: u64, live: impl Fn(&Record<D>) -> bool) {
         self.records.retain(|id, (record, bytes)| {
-            if record.deadline() > now || live(&record.delivery) {
+            if record.deadline() > now || live(record) {
                 return true;
             }
             if std::fs::remove_file(self.root.join(filename(*id)))

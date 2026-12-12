@@ -1902,19 +1902,7 @@ impl Mesh {
     fn file(&mut self, to: &[AgentId], m: &Message) {
         for r in to {
             // t-6322: a dormant agent's mail is noted for the node, which may resume it.
-            if self.dormant.contains_key(r) {
-                let n = inbox_message_number(&m.id).unwrap_or(0);
-                let e = self.dormant_arrivals.entry(r.clone()).or_default();
-                e.count += 1;
-                e.newest = e.newest.max(n);
-                let sender = (
-                    m.provenance.node.clone(),
-                    m.provenance.from.as_str().to_string(),
-                );
-                if e.senders.len() < DORMANT_SENDERS_KEPT && !e.senders.contains(&sender) {
-                    e.senders.push(sender);
-                }
-            }
+            self.note_dormant_arrival(r, inbox_message_number(&m.id).unwrap_or(0), m);
             let inbox = self.inboxes.entry(r.clone()).or_default();
             inbox.push_back(m.clone());
             while inbox.len() > self.limits.inbox_capacity {
@@ -2251,7 +2239,26 @@ impl Mesh {
     }
 
     /// The node persisted a new handoff. It stays outside the ordinary inbox ring.
+    /// t-6322: an item for dormant `agent` (numbered `n`) is noted for the node, which may resume it. Nothing for any other agent.
+    fn note_dormant_arrival(&mut self, agent: &AgentId, n: u64, m: &Message) {
+        if !self.dormant.contains_key(agent) {
+            return;
+        }
+        let e = self.dormant_arrivals.entry(agent.clone()).or_default();
+        e.count += 1;
+        e.newest = e.newest.max(n);
+        let sender = (
+            m.provenance.node.clone(),
+            m.provenance.from.as_str().to_string(),
+        );
+        if e.senders.len() < DORMANT_SENDERS_KEPT && !e.senders.contains(&sender) {
+            e.senders.push(sender);
+        }
+    }
+
     pub fn publish_handoff(&mut self, agent: &AgentId, number: u64, m: Message) {
+        // t-6322 (step 2b-2b): a cross-machine handoff for a dormant agent resumes it as other mail does.
+        self.note_dormant_arrival(agent, number, &m);
         self.events.push(Body::MessagePosted(MessagePosted {
             message_id: m.id.clone(),
             from_agent_id: m.provenance.from.as_str().to_string(),
@@ -2265,6 +2272,7 @@ impl Mesh {
     }
 
     pub fn publish_task_acceptance(&mut self, agent: &AgentId, number: u64, message: Message) {
+        self.note_dormant_arrival(agent, number, &message);
         self.handoff_inboxes
             .entry(agent.clone())
             .or_default()

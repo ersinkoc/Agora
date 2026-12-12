@@ -250,8 +250,11 @@ message, a reply, another machine's post or a person's message is still filed th
 team or board notices: those stay `mesh.recipient_unknown`). A `handoff` from an agent of this node takes too (step 2b-2a): the task
 named is held for the dormant agent (on this node's board, durable or not) and the handoff is one of its items; when the agent is
 forgotten or kept past its time, the node gives what it held back to the board (through the board where it is written) and tells
-its senders it is gone (`reason=ended`, below). A cross-machine handoff or a task acceptance (ADR-0109, keyed by the run) and a
-handoff on a project's shared board stay refused until a later step. A dormant agent is in no list and is not a
+its senders it is gone (`reason=ended`, below). A cross-machine handoff or a task acceptance (ADR-0109, keyed by the run) the node
+takes for the run that ended while the agent is dormant (a retry still answers the same receipt), notes as its mail, and carries
+into its next run when it is resumed (the run that ended is kept with the agent, at most 4, in `<data>/handoff-carried-runs`, until
+it leaves for good), so the records stay in its inbox; no record is rewritten. The hub sends one to a dormant agent only from a
+later step, so until then they stay refused, as does a handoff on a project's shared board. A dormant agent is in no list and is not a
 caller. Its kept inbox is written as a running one's is and comes back after a restart of the node. 20 s after an agent's first item,
 the node resumes it when the line covers its items (`any`; under `leader`, an item from the project's bound leader as the machine's
 line above reads it, `skipped reason=no_leader` with none known), never while a plan window of its kind not reset yet says

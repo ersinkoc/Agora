@@ -658,6 +658,98 @@ mod server_tests {
         );
     }
 
+    /// t-6322 (ADR-0167 Amendment B, step 2b-2b): a cross-machine handoff sent to the run that ended is taken while the agent is
+    /// dormant (a retry answers the same receipt) and noted as its mail; resumed, the agent finds it under its new run, also after a
+    /// restart of the node; a delivery that comes once the dormancy is over is refused as for any unknown run (never dropped quietly).
+    #[test]
+    fn a_dormant_agent_takes_a_cross_machine_handoff_and_carries_it_into_its_next_run() {
+        let guard = TempDir::new("dormant-carry");
+        let dir = guard.0.clone();
+        let agent = AgentId::new("receiver");
+        let info = |id: &AgentId| AgentInfo {
+            id: id.clone(),
+            kind: "fixture".into(),
+            node: "local".into(),
+            project: "shared".into(),
+            label: String::new(),
+            worktree: String::new(),
+            state: "idle".into(),
+        };
+        let start = || {
+            let node = MeshServer::new(&dir, Limits::default()).unwrap();
+            node.open_handoffs(&dir).unwrap();
+            node.mesh.lock().unwrap().reserve_ids(100, 10_000);
+            node
+        };
+        let node = start();
+        node.mesh.lock().unwrap().register(info(&agent));
+        node.bind_handoff_run(&agent, "shared", Some([2; 16]));
+        // Its run ends by itself: the end unbinds it, then it goes dormant, its records its own for that run.
+        node.bind_handoff_run(&agent, "", None);
+        node.go_dormant(&agent, "finished", [2; 16], now_ms() + 60_000);
+        assert!(node.is_dormant(&agent));
+        let delivery = handoff(1, "receiver", 2, 1000);
+        let receipt = node.deliver_handoff(delivery.clone(), 10).unwrap();
+        assert_eq!(
+            node.deliver_handoff(delivery.clone(), 11).unwrap(),
+            receipt,
+            "a retry"
+        );
+        let arrivals = node.take_dormant_arrivals();
+        assert_eq!(
+            (arrivals.len(), arrivals[0].1.count),
+            (1, 1),
+            "noted as its mail"
+        );
+        // Resumed for mail: a new run, and the handoff is still in its inbox.
+        node.mesh.lock().unwrap().register(info(&agent));
+        node.bind_handoff_run(&agent, "shared", Some([3; 16]));
+        let bodies = |node: &MeshServer| -> Vec<String> {
+            node.mesh
+                .lock()
+                .unwrap()
+                .inbox(&agent, None, 10)
+                .unwrap()
+                .into_iter()
+                .map(|m| m.body)
+                .collect()
+        };
+        assert_eq!(bodies(&node), ["s"], "carried into the new run");
+        // Its record stays live for the store's prune past its own deadline, as the agent's own, but never past its acceptance and
+        // the cap any unanswered record lives by (below).
+        node.deliver_handoff(handoff(4, "receiver", 3, 5_000), 2_000)
+            .unwrap();
+        assert_eq!(record_files(&dir).len(), 2, "the carried record is kept");
+        drop(node);
+        // A restart of the node: the carried run is read back, and the taken-up run finds both.
+        let node = start();
+        node.mesh.lock().unwrap().register(info(&agent));
+        node.bind_handoff_run(&agent, "shared", Some([3; 16]));
+        assert_eq!(bodies(&node).len(), 2, "{:?}", bodies(&node));
+        // Past its acceptance and the cap, the carried record goes; the current run's stay.
+        let cap = 10 + crate::handoff_store::MAX_VALIDITY_MS;
+        node.deliver_handoff(handoff(7, "receiver", 3, cap + 5_000), cap)
+            .unwrap();
+        assert_eq!(
+            record_files(&dir).len(),
+            2,
+            "the carried record is gone, the current run's two stay"
+        );
+        // Another agent's dormancy ends (forgotten) before a delivery for it comes: refused, as any unknown run.
+        let other = AgentId::new("other");
+        node.mesh.lock().unwrap().register(info(&other));
+        node.bind_handoff_run(&other, "shared", Some([5; 16]));
+        node.bind_handoff_run(&other, "", None);
+        node.go_dormant(&other, "finished", [5; 16], now_ms() + 60_000);
+        assert!(node.forget_dormant(&other));
+        assert_eq!(
+            node.deliver_handoff(handoff(6, "other", 5, cap + 9_000), cap + 100)
+                .unwrap_err()
+                .code,
+            agora_protocol::ErrorCode::MeshRecipientUnknown
+        );
+    }
+
     #[test]
     fn a_handoff_survives_reopen_only_in_its_original_run() {
         let guard = TempDir::new("reopen");
