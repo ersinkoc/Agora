@@ -1312,7 +1312,8 @@ next = "take"
     }
 
     /// `giving`'s node with the flow `checked(line)` enabled instead, and this machine's checks run in a folder of the node's (the
-    /// holder's checkout), under `flow = give_and_check` while `checks` holds (`give` otherwise).
+    /// holder's checkout), under `flow = give_and_check` while `checks` holds (`give` otherwise). The last switch is the machine's `flow`
+    /// policy as the driver's guard reads it (`guarded`).
     fn checking(
         tag: &str,
         line: &str,
@@ -1321,9 +1322,10 @@ next = "take"
         Arc<ClaimFirst>,
         Arc<crate::flow_checks::FlowChecks>,
         Arc<std::sync::atomic::AtomicBool>,
+        Arc<std::sync::atomic::AtomicBool>,
     ) {
         let n = led(tag);
-        guarded(&n);
+        let guard = guarded(&n);
         n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
             .unwrap();
         let enable = signed(
@@ -1378,7 +1380,7 @@ next = "take"
             crate::grants::now_ms,
         ));
         n.mesh.set_flow_checks(Arc::clone(&checks));
-        (n, gives, checks, on)
+        (n, gives, checks, on, guard)
     }
 
     /// Drives `n`'s flows until its stored flow meets `until` (a check answers on its own thread), at most 20 s.
@@ -1417,7 +1419,7 @@ next = "take"
         } else {
             "if [ -f pass ]; then exit 0; fi; echo boom; exit 1"
         };
-        let (n, gives, _checks, _) = checking("flow-check", pass);
+        let (n, gives, _checks, _, _) = checking("flow-check", pass);
         std::fs::write(n.dir.join("checkout").join("pass"), "").unwrap();
         let first = agent_task(&n, "first");
         let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
@@ -1448,7 +1450,7 @@ next = "take"
     /// t-6269: the run stands at the check's step again, so the owner's enabling the same flow again sends the check once more.
     #[test]
     fn a_check_the_machine_refuses_pauses_the_run_and_is_sent_again_when_enabled_again() {
-        let (n, _, checks, on) = checking("flow-check-off", "exit 0");
+        let (n, _, checks, on, _) = checking("flow-check-off", "exit 0");
         on.store(false, std::sync::atomic::Ordering::SeqCst);
         let task = agent_task(&n, "work");
         let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
@@ -1483,7 +1485,7 @@ next = "take"
         } else {
             "sleep 30"
         };
-        let (n, _, checks, _) = checking("flow-check-stop", long);
+        let (n, _, checks, _, _) = checking("flow-check-stop", long);
         let task = agent_task(&n, "work");
         let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
         drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
@@ -1504,6 +1506,58 @@ next = "take"
         n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
         let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
         assert_eq!(stored["flows"][0]["state"], "stopped");
+    }
+
+    /// t-6269 (agent-224): the machine's policy turned off while the run waits on its check pauses the run (refused) and ends the check
+    /// running here, as a Stop does; the policy back on, the run stays paused until the owner enables the same flow again, which sends the
+    /// check again (t-6451 F2670) and goes on with its answer.
+    #[test]
+    fn a_policy_halt_while_a_check_runs_ends_it_and_enabling_again_sends_it_again() {
+        let line = if cfg!(windows) {
+            "if exist pass (exit 0) else (ping -n 30 127.0.0.1 >nul)"
+        } else {
+            "if [ -f pass ]; then exit 0; fi; sleep 30"
+        };
+        let (n, _, checks, _, policy) = checking("flow-check-halt", line);
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        drive_until(&n, &mut cache, |f| {
+            f["run"]["phase"]["kind"] == "check_sent"
+        });
+        assert_eq!(checks.running(), 1);
+        policy.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(n.mesh.drive_flows(crate::grants::now_ms(), &mut cache), 1);
+        for _ in 0..200 {
+            if checks.running() == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(checks.running(), 0, "the halt ended the check");
+        let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        assert_eq!(stored["flows"][0]["run"]["paused"], "refused", "{stored}");
+        // The policy back on: nothing moves by itself, and no check runs again.
+        std::fs::write(n.dir.join("checkout").join("pass"), "").unwrap();
+        policy.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(n.mesh.drive_flows(crate::grants::now_ms(), &mut cache), 0);
+        assert_eq!(checks.running(), 0);
+        // The owner enables the same flow again: the check is sent again, runs and passes.
+        let again = signed(
+            &n.owner,
+            "dev-1",
+            checked(line),
+            vec![role("developer", v1::TeamRole::Developer)],
+            3,
+            |s| s.name = "checked".into(),
+        );
+        info(&n, again).unwrap();
+        drive_until(&n, &mut cache, |f| f["task"].is_null());
+        assert_eq!(
+            flow_notices(&n, "a"),
+            vec!["[flow checked] Passed.".to_string()]
+        );
     }
 
     /// t-6003 S3b-3c (`LocalTaskBoardRow.flow_run`, ADR-0169 decision 7): a card in a flow shows its run to the hub: the flow, the step,
