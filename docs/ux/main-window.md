@@ -401,6 +401,8 @@ the palette, the link in Settings → Agents), when that machine is online and r
 `agent.self_update.v1` under its policy `agents.self_update`), shows, for the owner while the link is live, **Update agents on this
 machine** under the cards, headed with the machine's name: it asks the machine what it has when the view opens
 (never in the background) and lists each agent it has, not the public list's untested ones, with **Check for update** and **Update**.
+Agents that run one program are one row (t-6441): WrongStack's and Antigravity's terminal and chat versions, which one update replaces
+together, updated through the terminal version, whose program the machine's updater names.
 Either opens the machine's own plan (the agent, the program it found, the words it runs, the version now) with **Not now** focused;
 where agents of that kind are running it says how many, and **Update even while they run** asks the machine for a new plan that names
 that choice. The window signs only a plan whose hash it computed itself, then shows the updater's own lines as they come and how it

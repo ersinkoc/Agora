@@ -442,7 +442,7 @@ export function Gallery() {
 const demoUpdaters: Record<string, { program: string; from: string; to: string }> = {
   'claude-code': { program: 'claude', from: '2.1.341', to: '2.1.400' },
   codex: { program: 'codex', from: '0.9.0', to: '0.9.1' },
-  'antigravity-acp': { program: 'agy', from: '1.5.24', to: '1.5.29' },
+  antigravity: { program: 'agy', from: '1.5.24', to: '1.5.29' },
   wrongstack: { program: 'wstack', from: '1.8.7', to: '1.8.8' },
 };
 let demoRuns = 0;
@@ -471,7 +471,7 @@ function useDemoSelfUpdates(): SelfUpdates {
       const words = ['Checking for updates...', `Current version: ${plan.action.fromVersion}`, plan.action.check ? `Update available: ${to}` : `Updated to ${to}`];
       words.forEach((line, i) => setTimeout(() => setLog((l) => addLine(l, { updateId, seq: i + 1, line })), 300 * (i + 1)));
       // t-5518: Antigravity on the build server no longer starts after its update, so "Update all" ends with mixed results.
-      const broke = node === 'build' && plan.action.kind === 'antigravity-acp' && !plan.action.check;
+      const broke = node === 'build' && plan.action.kind === 'antigravity' && !plan.action.check;
       setTimeout(() => setFinished((f) => [...f, {
         node, updateId, kind: plan.action.kind, check: plan.action.check, from: plan.action.fromVersion,
         to: broke ? '' : plan.action.check ? plan.action.fromVersion : to,
@@ -488,9 +488,18 @@ function useDemoSelfUpdates(): SelfUpdates {
 export const demoAgentUpdates = () => { try { return new URLSearchParams(location.search).has('demo-agent-updates'); } catch { return false; } };
 export const withAgentUpdates = <M extends { online: boolean; capabilities?: readonly string[] }>(list: readonly M[]): M[] =>
   list.map((m) => (m.online ? { ...m, capabilities: [...(m.capabilities ?? []), SELF_UPDATE_CAPABILITY] } : m));
+// t-6441: as a real machine lists them, Antigravity and WrongStack each twice, a terminal kind and a chat kind running one program.
+const demoUpdateKinds = [
+  ...demoSettingsKinds.slice(0, 2),
+  { kind: 'antigravity', name: 'Antigravity', installed: true, level: 2, program: 'agy' },
+  { ...demoSettingsKinds[2]!, program: 'agy' },
+  { ...demoSettingsKinds[3]!, program: 'wstack' },
+  { kind: 'wrongstack-acp', name: 'WrongStack', installed: true, level: 3, program: 'wstack' },
+  ...demoSettingsKinds.slice(4),
+];
 export function useDemoAgentUpdates(): AgentUpdates {
   const selfUpdates = useDemoSelfUpdates();
-  const loadKinds = useCallback(async (node: string) => (node === 'laptop' || node === 'blackview' ? demoSettingsKinds : demoSettingsKinds.slice(0, 3)), []);
+  const loadKinds = useCallback(async (node: string) => (node === 'laptop' || node === 'blackview' ? demoUpdateKinds : demoUpdateKinds.slice(0, 4)), []);
   return useMemo(() => ({ loadKinds, selfUpdates }), [loadKinds, selfUpdates]);
 }
 

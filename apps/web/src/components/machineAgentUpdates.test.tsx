@@ -9,7 +9,7 @@ import { demoSettingsKinds } from '../fixtures';
 import { actionBytes, type SelfUpdateAction, type SelfUpdatePlan } from '../net/agentSelfUpdate';
 import type { MachineModel } from '../net/view';
 import { AgentsSettings } from './AgentsSettings';
-import { MachineAgentUpdates, UpdateAllAgentsButton, updateKinds, type AgentUpdates } from './MachineAgentUpdates';
+import { MachineAgentUpdates, UpdateAllAgentsButton, updateKinds, type AgentUpdates, type MachineKind } from './MachineAgentUpdates';
 import { NetworkView } from './NetworkView';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -32,7 +32,7 @@ async function planFor(node: string, kind: string, allow: boolean): Promise<Self
 }
 
 /** What each machine was asked for its agents, and for which plans. */
-function fake(kinds: (node: string) => Promise<typeof demoSettingsKinds> = async () => demoSettingsKinds) {
+function fake(kinds: (node: string) => Promise<readonly MachineKind[]> = async () => demoSettingsKinds) {
   const asked: string[] = [];
   const planned: string[] = [];
   const updates: AgentUpdates = {
@@ -50,6 +50,27 @@ describe('the agents a machine updates', () => {
     expect(updateKinds([...demoSettingsKinds, { kind: 'shell', name: 'Terminal', installed: true }, { kind: 'codex', name: 'Codex', installed: true }]).map((k) => k.kind))
       .toEqual(['antigravity-acp', 'claude-code', 'codex', 'fake-adapter', 'wrongstack']);
   });
+
+  // t-6441: a terminal kind and its chat kind run one program, and one update replaces it under both.
+  it('are one row for the kinds that run one program, updated through its terminal kind, whichever comes first', () => {
+    const list: MachineKind[] = [
+      { kind: 'wrongstack-acp', name: 'WrongStack', installed: true, level: 3, program: 'wstack' },
+      { kind: 'antigravity-acp', name: 'Antigravity', installed: true, level: 3, program: 'agy' },
+      { kind: 'wrongstack', name: 'WrongStack', installed: true, level: 2, program: 'wstack' },
+      { kind: 'antigravity', name: 'Antigravity', installed: true, level: 2, program: 'agy' },
+      // A chat kind alone keeps its row; one that is not installed is not counted.
+      { kind: 'opencode-acp', name: 'opencode', installed: true, level: 3, program: 'opencode' },
+      { kind: 'codex', name: 'Codex', installed: false, level: 2, program: 'agy' },
+    ];
+    expect(updateKinds(list)).toEqual([
+      { kind: 'antigravity', name: 'Antigravity' }, { kind: 'opencode-acp', name: 'opencode' }, { kind: 'wrongstack', name: 'WrongStack' },
+    ]);
+    // Two names for one program are both said; a machine that names no program keeps a row per kind.
+    expect(updateKinds([{ kind: 'a', name: 'Alpha', installed: true, level: 2, program: 'x' }, { kind: 'b', name: 'Beta', installed: true, level: 3, program: 'x' }]))
+      .toEqual([{ kind: 'a', name: 'Alpha · Beta' }]);
+    expect(updateKinds([{ kind: 'wrongstack', name: 'WrongStack', installed: true }, { kind: 'wrongstack-acp', name: 'WrongStack', installed: true }]).map((k) => k.kind))
+      .toEqual(['wrongstack', 'wrongstack-acp']);
+  });
 });
 
 describe('Machines › a machine', () => {
@@ -62,6 +83,27 @@ describe('Machines › a machine', () => {
     expect(button(/^Update all$/)).toBeTruthy();
     // One filled button per list: "Update all"; each row's Update is the plain one, Check the quiet one.
     expect([...document.querySelectorAll('[data-machine-agent-updates] [data-variant="primary"]')].map((b) => b.textContent)).toEqual(['Update all']);
+  });
+
+  it("shows one WrongStack row for its terminal and chat kinds, and its Update and Update all ask the terminal kind's plan", async () => {
+    const both: MachineKind[] = [
+      { kind: 'wrongstack-acp', name: 'WrongStack', installed: true, level: 3, program: 'wstack' },
+      { kind: 'wrongstack', name: 'WrongStack', installed: true, level: 2, program: 'wstack' },
+      { kind: 'codex', name: 'Codex', installed: true, level: 2, program: 'codex' },
+    ];
+    const { updates, planned } = fake(async () => both);
+    await act(async () => root.render(<MachineAgentUpdates machine={machine('laptop')} updates={updates} />));
+    await until(() => text().includes('Update agents on this machine'));
+    expect([...document.querySelectorAll('.install-row')].map((r) => r.querySelector('span')?.textContent)).toEqual(['Codex', 'WrongStack']);
+    const row = [...document.querySelectorAll('.install-row')].find((r) => r.textContent?.includes('WrongStack'))!;
+    await act(async () => { [...row.querySelectorAll('button')].find((b) => b.textContent === 'Update')!.click(); });
+    await until(() => planned.length > 0);
+    expect(planned).toEqual(['laptop:wrongstack']);
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    planned.length = 0;
+    await act(async () => { button(/^Update all$/)!.click(); });
+    await until(() => button(/^Update \d+ agents?$/)?.disabled === false);
+    expect(planned.sort()).toEqual(['laptop:codex', 'laptop:wrongstack']);
   });
 
   it('says so when the machine does not answer, or has nothing that updates itself, and draws nothing on a machine that cannot', async () => {

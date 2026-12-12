@@ -13,19 +13,37 @@ import { Button } from './kit';
 // from Settings; Settings → Agents links there. What a machine has is asked when its view opens (or when "Update all agents" is pressed), never in
 // the background.
 
+/** A kind as a machine lists it (`AgentKind`): `program` is what it runs (empty from an older machine), `level` its integration level. */
+export interface MachineKind { kind: string; name: string; installed?: boolean; program?: string; level?: number }
+
 /** What asks a machine for its agents, and runs their own updaters. */
 export interface AgentUpdates {
-  loadKinds: (node: string) => Promise<readonly { kind: string; name: string; installed?: boolean }[]>;
+  loadKinds: (node: string) => Promise<readonly MachineKind[]>;
   selfUpdates: SelfUpdates;
 }
 
+/** `IntegrationLevel.L1_MANIFEST`: a terminal kind, the one whose `[process] launch` names the program its `[update]` runs. */
+const L1_MANIFEST = 2;
+
 /** The agents installed on a machine that run their own updater: not the plain terminal, not the public list's untested ones; one row
- *  per kind, by name. */
-export function updateKinds(list: readonly { kind: string; name: string; installed?: boolean }[]): SelfUpdateKind[] {
+ *  per kind, by name. t-6441: kinds that run one program (a terminal kind and its chat kind, such as WrongStack's `wrongstack` and
+ *  `wrongstack-acp`) are one row, since one update replaces the program under both. That row's updater is the terminal kind: the
+ *  machine takes the program its `[update]` runs from `[process] launch`, which a chat kind has not, so the chat kind's own plan is
+ *  always refused. A machine that names no program keeps one row per kind. */
+export function updateKinds(list: readonly MachineKind[]): SelfUpdateKind[] {
   const seen = new Set<string>();
-  return list
-    .filter((k) => k.installed && k.kind && k.kind !== 'shell' && !isRegistryKind(k.kind) && !seen.has(k.kind) && (seen.add(k.kind), true))
-    .map((k) => ({ kind: k.kind, name: k.name }))
+  const rows = new Map<string, { kind: MachineKind; names: string[] }>();
+  for (const k of list) {
+    if (!k.installed || !k.kind || k.kind === 'shell' || isRegistryKind(k.kind) || seen.has(k.kind)) continue;
+    seen.add(k.kind);
+    const key = k.program ? `program\n${k.program}` : `kind\n${k.kind}`;
+    const row = rows.get(key);
+    if (!row) { rows.set(key, { kind: k, names: [k.name] }); continue; }
+    if (!row.names.includes(k.name)) row.names.push(k.name);
+    if (k.level === L1_MANIFEST && row.kind.level !== L1_MANIFEST) row.kind = k;
+  }
+  return [...rows.values()]
+    .map(({ kind, names }) => ({ kind: kind.kind, name: names.map((n) => plainText(n || kind.kind, 40)).join(' · ') }))
     .sort((a, b) => plainText(a.name || a.kind).localeCompare(plainText(b.name || b.kind)) || a.kind.localeCompare(b.kind));
 }
 

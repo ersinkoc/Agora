@@ -1,0 +1,1 @@
+- A machine's "Update agents on this machine" shows an agent whose terminal and chat versions run one program (WrongStack, Antigravity) as one row, instead of a second row whose Check and Update always failed (t-6441).
