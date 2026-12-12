@@ -9,7 +9,8 @@
 // - Task 1: the flow gives it to D; D reports it; the check passes in D's folder; the flow makes a review task and gives it to R, never
 //   to D; R reports it; the owner accepts task 1 in the window; the leader is told.
 // - Task 2: `pass` is gone; the flow gives it to D, D reports it, the check fails: its card says the flow is paused, went back once,
-//   and folds the edge's note and the check's output; the back edge to a reported task waits for the owner (t-6003 Q7(b) is off).
+//   and its details (read from desk) show the edge's note and the check's output; the back edge to a reported task waits for the owner
+//   (t-6003 Q7(b) is off).
 // - Stop from the window: the flow is stopped.
 // - Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist). Uses the window shell.
@@ -269,10 +270,21 @@ try {
     return (await line.count()) > 0 && /paused/i.test(await line.first().innerText()) && flat(await line.first().innerText());
   }, 60000);
   check(!!pausedLine, `task 2's card says its flow is paused (${pausedLine || flat(await card2.first().innerText().catch(() => ''))})`);
-  // A machine board's card has no Details: its last note, and the check's output, fold under the run line.
+  // The card's details, read from desk (t-6381), say why: the edge's note and the check's output in its flow section. A card with no
+  // Details (a machine that does not read its cards for the window) folds them under the run line instead.
   const fold = card2.first().locator('[data-flow-note]');
+  const details = card2.first().getByRole('button', { name: /^Details for / });
   let paused = '';
-  if (await fold.count()) {
+  if (await details.count()) {
+    await details.first().click();
+    const section = page.getByRole('dialog').locator('[data-flow-section]');
+    paused = await until(async () => {
+      const text = flat(await section.first().innerText().catch(() => ''));
+      return /tests failed/i.test(text) ? text : '';
+    }, 30000) || flat(await section.first().innerText().catch(() => ''));
+    await shoot('check-failed', page.getByRole('dialog').first());
+    await page.keyboard.press('Escape');
+  } else if (await fold.count()) {
     await fold.locator('summary').click();
     paused = flat(await fold.innerText());
     await shoot('check-failed');
