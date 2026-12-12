@@ -179,6 +179,48 @@ pub(crate) fn keep(
             )
             .map_err(|e| fail(e.to_string()))?;
         }
+        // ADR-0142 Amendment C: the release's second agent list (format 2, which may hold trees), under the same rules: a clean 404
+        // is no second list (a release before it), and one that is there but does not open refuses the release.
+        let bad_list_2 = || {
+            refused(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::UpdateSignature)
+                    .with("what", "agent_list_2"),
+            )
+        };
+        let list_2 = crate::update::release_agent_list_of(
+            agora_adapters::agent_install::FirstParty::Two,
+            &root,
+        )
+        .map_err(|reason| match reason {
+            "fetch_failed" => unreachable(small_fetch_error(&format!(
+                "{root}/{}",
+                agora_protocol::release::AGENT_LIST_2_FILE
+            ))),
+            _ => bad_list_2(),
+        })?;
+        if let Some((payload, list_sig)) = list_2 {
+            agora_adapters::agent_packages::verify_first_party_list_2(
+                &payload,
+                &list_sig,
+                &key,
+                now_ms(),
+                0,
+            )
+            .map_err(|_| bad_list_2())?;
+            agora_platform::write_private(
+                &staging.join(agora_protocol::release::AGENT_LIST_2_FILE),
+                payload.as_bytes(),
+            )
+            .map_err(|e| fail(e.to_string()))?;
+            agora_platform::write_private(
+                &staging.join(format!(
+                    "{}.sig",
+                    agora_protocol::release::AGENT_LIST_2_FILE
+                )),
+                list_sig.as_bytes(),
+            )
+            .map_err(|e| fail(e.to_string()))?;
+        }
         // ADR-0117 Amendment A: the release's detection-rule list, kept beside the agent list under the same rules: a clean 404 is
         // no list, and one that is there but does not open under the release key refuses the release. The hub keeps it whatever its
         // own policy; each node checks it again under its own pin and record, and takes it only under its own `manifests.updates`.

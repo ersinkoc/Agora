@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use agora_protocol::release::{
-    channel_of, order, version_shape, AGENT_LIST_FILE, MANIFEST_FILE, MAX_MANIFEST_BYTES,
-    RULES_LIST_FILE,
+    channel_of, order, version_shape, AGENT_LIST_2_FILE, AGENT_LIST_FILE, MANIFEST_FILE,
+    MAX_MANIFEST_BYTES, RULES_LIST_FILE,
 };
 use agora_protocol::v1;
 use agora_protocol::{Error, ErrorCode};
@@ -253,6 +253,23 @@ pub fn list_for_node(dir: &Path, channel: &str, open: Opener) -> Vec<v1::Release
             if node_answer_size(&all) > NODE_ANSWER_BUDGET {
                 all[i].agent_list = Vec::new();
                 all[i].agent_list_sig = String::new();
+            }
+        }
+    }
+    // ADR-0142 Amendment C: the second list after the first and before the rule list, under the same rule.
+    if let Some(i) = newest_with(&all, AGENT_LIST_2_FILE) {
+        if let Some((payload, sig)) = kept_signed_pair(
+            dir,
+            &all[i].version,
+            AGENT_LIST_2_FILE,
+            MAX_AGENT_LIST_BYTES,
+            open,
+        ) {
+            all[i].agent_list_2 = payload;
+            all[i].agent_list_2_sig = sig;
+            if node_answer_size(&all) > NODE_ANSWER_BUDGET {
+                all[i].agent_list_2 = Vec::new();
+                all[i].agent_list_2_sig = String::new();
             }
         }
     }
@@ -841,6 +858,71 @@ mod tests {
 
     /// ADR-0117 Amendment A step S4: a node's answer carries the signed detection-rule list on the newest entry that has one (which
     /// need not be the agent list's), never the window's, never through a link, and only in the room the agent list leaves.
+    /// ADR-0142 Amendment C: the second agent list rides on its own newest entry, to a node only, after the first and before the rule
+    /// list: the first keeps its room, and the second is left out (never the releases) when the answer would grow too large.
+    #[test]
+    fn a_nodes_answer_carries_the_second_list_after_the_first_and_before_the_rules() {
+        let dir = temp("releases-agent-list-2");
+        for v in ["0.3.70", "0.3.71"] {
+            keep(&dir, v, &manifest(v, "stable"));
+        }
+        let put = |v: &str, name: &str, payload: &[u8], sig: &str| {
+            std::fs::write(dir.join(v).join(name), payload).unwrap();
+            std::fs::write(dir.join(v).join(format!("{name}.sig")), sig).unwrap();
+        };
+        let second = |got: &[v1::ReleaseEntry]| -> Vec<(String, Vec<u8>, String)> {
+            got.iter()
+                .filter(|e| !e.agent_list_2.is_empty() || !e.agent_list_2_sig.is_empty())
+                .map(|e| {
+                    (
+                        e.version.clone(),
+                        e.agent_list_2.clone(),
+                        e.agent_list_2_sig.clone(),
+                    )
+                })
+                .collect()
+        };
+        assert!(second(&list_for_node(&dir, "stable", PLAIN)).is_empty());
+        put("0.3.70", AGENT_LIST_2_FILE, b"{\"b\":70}", "BSIG70");
+        put("0.3.71", AGENT_LIST_FILE, b"{\"a\":71}", "ASIG71");
+        let got = list_for_node(&dir, "stable", PLAIN);
+        assert_eq!(
+            second(&got),
+            [(
+                "0.3.70".to_string(),
+                b"{\"b\":70}".to_vec(),
+                "BSIG70".to_string()
+            )]
+        );
+        assert_eq!(got[0].agent_list, b"{\"a\":71}");
+        // Never in the window's list.
+        assert!(second(&list(&dir, "", PLAIN)).is_empty());
+        // Room: the first list fits, the second would not beside it: the first stays and the second is left out; the rules after it
+        // too.
+        put("0.3.71", AGENT_LIST_FILE, &vec![b' '; 800 * 1024], "ASIG71");
+        put(
+            "0.3.71",
+            AGENT_LIST_2_FILE,
+            &vec![b' '; 300 * 1024],
+            "BSIG71",
+        );
+        put("0.3.71", RULES_LIST_FILE, b"{\"r\":71}", "RSIG71");
+        let got = list_for_node(&dir, "stable", PLAIN);
+        assert_eq!(got[0].agent_list.len(), 800 * 1024);
+        assert!(second(&got).is_empty());
+        assert!(node_answer_size(&got) <= NODE_ANSWER_BUDGET);
+        // A smaller second list fits, and goes before the rule list.
+        put(
+            "0.3.71",
+            AGENT_LIST_2_FILE,
+            &vec![b' '; 100 * 1024],
+            "BSIG71",
+        );
+        let got = list_for_node(&dir, "stable", PLAIN);
+        assert_eq!(got[0].agent_list_2.len(), 100 * 1024);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_nodes_answer_carries_the_newest_rule_list_after_the_agent_list() {
         let dir = temp("releases-rules-list");

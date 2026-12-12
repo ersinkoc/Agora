@@ -300,6 +300,84 @@ fn releases_add_retries_a_transient_list_error_and_accepts_a_missing_list() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// ADR-0142 Amendment C: `agora hub releases add` keeps a release's second agent list beside the first under the same rules: a clean
+/// 404 is none, a second list signed under the first list's namespace (or a first-format payload) refuses the release.
+#[test]
+fn releases_add_keeps_the_second_list_only_as_itself() {
+    if Command::new("curl").arg("--version").output().is_err()
+        || Command::new("ssh-keygen").arg("-?").output().is_err()
+    {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agora-release-list-2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = keygen(&dir, "release");
+    let pin = allowed(&dir, &key, "release-key");
+    let program = b"synthetic release binary";
+    let target = "x86_64-unknown-linux-gnu";
+    let binary = "agora-x86_64-unknown-linux-gnu";
+    let (one, _) = agent_list(&dir, &key, "agora-agent-list");
+    let mut two: serde_json::Value = serde_json::from_slice(&one).unwrap();
+    two["format"] = serde_json::json!(2);
+    let two = two.to_string().into_bytes();
+    let sign_two = |payload: &[u8], namespace: &str| {
+        let file = dir.join("list-2-to-sign");
+        std::fs::write(&file, payload).unwrap();
+        sign_as(&file, &key, namespace)
+    };
+    let mut files = HashMap::new();
+    for (version, payload, namespace) in [
+        ("9.9.9", two.clone(), "agora-agent-list-2"),
+        ("9.9.7", two.clone(), "agora-agent-list"),
+        ("9.9.6", one.clone(), "agora-agent-list-2"),
+    ] {
+        let root = format!("/releases/download/v{version}");
+        let manifest_bytes = manifest(version, target, binary, program);
+        let sig = sign_manifest(&dir, &manifest_bytes, &key);
+        files.insert(format!("{root}/agora-manifest.json"), manifest_bytes);
+        files.insert(format!("{root}/agora-manifest.json.sig"), sig);
+        files.insert(format!("{root}/{binary}"), program.to_vec());
+        let list_sig = sign_two(&payload, namespace);
+        files.insert(format!("{root}/agora-agent-list-2.json"), payload);
+        files.insert(format!("{root}/agora-agent-list-2.json.sig"), list_sig);
+    }
+    let port = serve(files, "9.9.9");
+    let base = format!("http://127.0.0.1:{port}/releases/download");
+    let add = |version| {
+        Command::new(AGORA)
+            .args(["hub", "releases", "add", version, "--release-url", &base])
+            .arg("--hub-dir")
+            .arg(&dir)
+            .arg("--release-key")
+            .arg(&pin)
+            .env("LC_ALL", "en_US.UTF-8")
+            .env("no_proxy", "127.0.0.1")
+            .output()
+            .unwrap()
+    };
+    let good = add("9.9.9");
+    assert!(good.status.success(), "{good:?}");
+    let kept = dir.join("releases/9.9.9");
+    assert_eq!(
+        std::fs::read(kept.join("agora-agent-list-2.json")).unwrap(),
+        two
+    );
+    assert!(kept.join("agora-agent-list-2.json.sig").is_file());
+    assert!(
+        !kept.join("agora-agent-list.json").exists(),
+        "a release without a first list"
+    );
+    for version in ["9.9.7", "9.9.6"] {
+        let refused = add(version);
+        assert!(!refused.status.success(), "{version}: {refused:?}");
+        assert!(
+            !dir.join(format!("releases/{version}")).exists(),
+            "{version}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// ADR-0117 Amendment A: `agora hub releases add` keeps a release's detection-rule list beside its manifest, under the same rules
 /// as the agent list: a clean 404 is no list, and a list signed for another use refuses the release.
 #[test]

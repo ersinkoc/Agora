@@ -362,6 +362,17 @@ New error-code details: `archive_unlisted`, `format` and `window`. The codes the
 3. The schema, the v2 signing vectors, the node's gate and the window's Add an agent card (both themes).
 4. The reviewed Codex entry, per platform as above, and the follow-ups line removed.
 
+Built (t-6554), in this order:
+- **The schema step** (1f9d547b0): the fields above, `agent-install-action-v2` with vectors, `agent.install.tree.v1` reserved, and
+  the rule that an action whose installer is not `archive-tree` carries no tree field and an `archive-tree` one has files.
+- **S2** (c329b33f1): the format-2 list and `archive-tree` entries (`agent_packages`); `archive::extract_tree`, also refusing a special
+  entry anywhere and a setuid or setgid listed file; `tree_fields_agree`.
+- **S3a**: the node writes a tree into its version folder (`stage_tree`) and runs its entrypoint by its full path; the node's gate of
+  decision 4 (`tree` in the list and plan requests) is built here, ahead of the window, so no window that cannot show a tree is ever
+  offered one; `agora agent install` lists every file. A tree has no go-back yet.
+- **S3b**: the second list kept, fetched by `agora update`, kept by `agora hub releases add` and carried to nodes (`ReleaseEntry` 12
+  and 13); a node offers from it when it holds one.
+
 ## Consequences
 
 - `schema/agora/v1/commands.proto` gains three commands and their results; `events.proto` one event; one capability;

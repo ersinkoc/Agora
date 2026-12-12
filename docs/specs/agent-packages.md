@@ -47,6 +47,15 @@ accepted no first-party list yet (a fresh install, or its record removed) takes 
   when it expired or does not open (`agent-list-expired`, `agent-list-refused` with the reason). When the record is ahead of the kept
   list or cannot be read (`agent-list-record`), it names the record's path: the owner removes it and runs `agora update` to start again,
   and the list taken then is accepted as the first. It only reads; it never writes the record.
+- **The second list (ADR-0142 Amendment C).** A release from 0.3.71 on may also publish `agora-agent-list-2.json` (format 2, every
+  entry of the first plus the `archive-tree` ones) and its `.sig`, an SSHSIG under `agora-agent-list-2`
+  (`verify_first_party_list_2`). It goes every way the first goes, on its own: `agora update` takes it beside the first
+  (`keep_first_party_2`; a clean 404 is none); `agora hub releases add` keeps it beside the first under the hub's pin, refusing a
+  release whose second list does not open (`update.signature`, `what` = `agent_list_2`); the hub hands it to its nodes in
+  `ReleaseEntry.agent_list_2` and `agent_list_2_sig`, after the first and before the rule list, left out first when the answer would
+  grow too large; the node keeps it as `<AGORA_HOME>/agent-list-first-party-2.json` under its own record
+  `agents/first-party-list-2-state.json`. A node that holds it offers from it; one that cannot open it offers from the first, which the
+  second never replaces. An older node or hub never fetches it, so it never learns of a tree.
 
 Payload (unknown fields refuse the list; so do duplicate publisher ids, unknown publisher fields, and the same key twice anywhere inside an entry, because two readers of a signed entry must see the same entry):
 ```json

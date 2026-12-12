@@ -180,11 +180,22 @@ fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String
 /// bounded. A clean HTTP 404 for the payload means this release has no list. Other fetch errors, and a missing signature for a
 /// present list, return an error with a detail word.
 pub(crate) fn release_agent_list(root: &str) -> Result<Option<(String, String)>, &'static str> {
-    release_signed_file(
-        root,
-        agora_protocol::release::AGENT_LIST_FILE,
-        agora_adapters::agent_packages::MAX_LIST_BYTES,
-    )
+    release_agent_list_of(agora_adapters::agent_install::FirstParty::One, root)
+}
+
+/// ADR-0142 Amendment C: [`release_agent_list`] for `which` list (the second is `agora-agent-list-2.json`; a release without it
+/// answers a clean 404, and nothing is kept).
+pub(crate) fn release_agent_list_of(
+    which: agora_adapters::agent_install::FirstParty,
+    root: &str,
+) -> Result<Option<(String, String)>, &'static str> {
+    let file = match which {
+        agora_adapters::agent_install::FirstParty::One => agora_protocol::release::AGENT_LIST_FILE,
+        agora_adapters::agent_install::FirstParty::Two => {
+            agora_protocol::release::AGENT_LIST_2_FILE
+        }
+    };
+    release_signed_file(root, file, agora_adapters::agent_packages::MAX_LIST_BYTES)
 }
 
 /// ADR-0117 Amendment A: the detection-rule list a release at `root` publishes (`agora-detection-rules.json` and its `.sig`), under
@@ -228,8 +239,25 @@ const AGENT_LIST_REFRESH: std::time::Duration = std::time::Duration::from_secs(2
 /// in [`AGENT_LIST_REFRESH`] since the kept list was written. Never fails the command: a release without a list changes nothing,
 /// and one that does not open is reported and the kept list stays as it was.
 fn keep_release_agent_list(say: &Say, o: &Opts, base: &str, version: &str, refresh: bool) {
+    // ADR-0142 Amendment C: the second list too, kept on its own (an older release has none).
+    for which in [
+        agora_adapters::agent_install::FirstParty::One,
+        agora_adapters::agent_install::FirstParty::Two,
+    ] {
+        keep_release_agent_list_of(which, say, o, base, version, refresh);
+    }
+}
+
+fn keep_release_agent_list_of(
+    which: agora_adapters::agent_install::FirstParty,
+    say: &Say,
+    o: &Opts,
+    base: &str,
+    version: &str,
+    refresh: bool,
+) {
     let h = home();
-    let kept = agora_adapters::agent_install::first_party_path(&h);
+    let kept = which.path(&h);
     if refresh
         && std::fs::metadata(&kept)
             .and_then(|m| m.modified())
@@ -238,7 +266,7 @@ fn keep_release_agent_list(say: &Say, o: &Opts, base: &str, version: &str, refre
         return;
     }
     let root = format!("{}/v{version}", base.trim_end_matches('/'));
-    let result = match release_agent_list(&root) {
+    let result = match release_agent_list_of(which, &root) {
         Ok(None) => return,
         Ok(Some((payload, sig))) => {
             let key_file = o
@@ -251,9 +279,20 @@ fn keep_release_agent_list(say: &Say, o: &Opts, base: &str, version: &str, refre
             agora_node::release::pinned_key(&key_file)
                 .map_err(|e| e.code.as_str().to_string())
                 .and_then(|key| {
-                    agora_adapters::agent_install::keep_first_party(&h, &payload, &sig, &key, now)
-                        .map(|_| ())
-                        .map_err(|e| e.detail)
+                    match which {
+                        agora_adapters::agent_install::FirstParty::One => {
+                            agora_adapters::agent_install::keep_first_party(
+                                &h, &payload, &sig, &key, now,
+                            )
+                        }
+                        agora_adapters::agent_install::FirstParty::Two => {
+                            agora_adapters::agent_install::keep_first_party_2(
+                                &h, &payload, &sig, &key, now,
+                            )
+                        }
+                    }
+                    .map(|_| ())
+                    .map_err(|e| e.detail)
                 })
         }
         Err(why) => Err(why.to_string()),

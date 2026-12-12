@@ -896,6 +896,7 @@ struct SignedFile {
 /// namespace, unexpired, its version not ahead of the clock, every entry valid, and not older than the newest first-party list this
 /// machine accepted (its own record; a record that cannot be read refuses every first-party list, #923). Writes nothing.
 fn check_first_party(
+    which: FirstParty,
     home: &Path,
     payload: &str,
     sig: &str,
@@ -903,11 +904,47 @@ fn check_first_party(
     now_ms: u64,
 ) -> Result<AgentList, InstallError> {
     let seen = read_list_state(agora_platform::open_read_no_follow(
-        &first_party_state_path(home),
+        &agents_dir(home).join(which.state()),
     ))?;
-    crate::agent_packages::verify_first_party_list(payload, sig, key, now_ms, seen)
-        .map_err(|e| list_error(&e))
+    match which {
+        FirstParty::One => {
+            crate::agent_packages::verify_first_party_list(payload, sig, key, now_ms, seen)
+        }
+        FirstParty::Two => {
+            crate::agent_packages::verify_first_party_list_2(payload, sig, key, now_ms, seen)
+        }
+    }
+    .map_err(|e| list_error(&e))
 }
+
+/// ADR-0142 Amendment C: which of a release's two first-party lists: `agora-agent-list.json`, or the second (format 2, which may hold
+/// trees), each kept in its own file with its own version record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstParty {
+    One,
+    Two,
+}
+
+impl FirstParty {
+    /// Its version record's name in `<AGORA_HOME>/agents`.
+    fn state(self) -> &'static str {
+        match self {
+            FirstParty::One => FIRST_PARTY_STATE_NAME,
+            FirstParty::Two => FIRST_PARTY_2_STATE_NAME,
+        }
+    }
+
+    /// Where the node keeps it.
+    pub fn path(self, home: &Path) -> PathBuf {
+        match self {
+            FirstParty::One => first_party_path(home),
+            FirstParty::Two => home.join("agent-list-first-party-2.json"),
+        }
+    }
+}
+
+/// ADR-0142 Amendment C: the second list's version record, under the rules of the first's.
+const FIRST_PARTY_2_STATE_NAME: &str = "first-party-list-2-state.json";
 
 /// Opens the first-party list ([`check_first_party`]); the accepted version becomes the newest seen.
 pub fn open_first_party(
@@ -917,8 +954,20 @@ pub fn open_first_party(
     key: &agora_protocol::sshsig::PublicKey,
     now_ms: u64,
 ) -> Result<AgentList, InstallError> {
-    let list = check_first_party(home, payload, sig, key, now_ms)?;
-    remember_list_version_with(home, FIRST_PARTY_STATE_NAME, list.version, &|| {})?;
+    open_first_party_of(FirstParty::One, home, payload, sig, key, now_ms)
+}
+
+/// [`open_first_party`] for `which` list.
+pub fn open_first_party_of(
+    which: FirstParty,
+    home: &Path,
+    payload: &str,
+    sig: &str,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+) -> Result<AgentList, InstallError> {
+    let list = check_first_party(which, home, payload, sig, key, now_ms)?;
+    remember_list_version_with(home, which.state(), list.version, &|| {})?;
     Ok(list)
 }
 
@@ -934,10 +983,22 @@ pub fn keep_first_party(
     key: &agora_protocol::sshsig::PublicKey,
     now_ms: u64,
 ) -> Result<AgentList, InstallError> {
-    keep_first_party_with(home, payload, sig, key, now_ms, || {})
+    keep_first_party_with(FirstParty::One, home, payload, sig, key, now_ms, || {})
+}
+
+/// ADR-0142 Amendment C: [`keep_first_party`] for the second list, in its own file and under its own version record.
+pub fn keep_first_party_2(
+    home: &Path,
+    payload: &str,
+    sig: &str,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+) -> Result<AgentList, InstallError> {
+    keep_first_party_with(FirstParty::Two, home, payload, sig, key, now_ms, || {})
 }
 
 fn keep_first_party_with(
+    which: FirstParty,
     home: &Path,
     payload: &str,
     sig: &str,
@@ -945,12 +1006,12 @@ fn keep_first_party_with(
     now_ms: u64,
     written: impl FnOnce(),
 ) -> Result<AgentList, InstallError> {
-    let list = check_first_party(home, payload, sig, key, now_ms)?;
+    let list = check_first_party(which, home, payload, sig, key, now_ms)?;
     keep_signed(
         home,
-        &first_party_path(home),
+        &which.path(home),
         MAX_FIRST_PARTY_FILE,
-        FIRST_PARTY_STATE_NAME,
+        which.state(),
         payload,
         sig,
         list.version,
@@ -1040,8 +1101,8 @@ fn read_signed(path: &Path, max_file: usize) -> Result<SignedFile, InstallError>
 }
 
 /// The kept first-party file ([`read_signed`]).
-fn read_first_party(home: &Path) -> Result<SignedFile, InstallError> {
-    read_signed(&first_party_path(home), MAX_FIRST_PARTY_FILE)
+fn read_first_party(which: FirstParty, home: &Path) -> Result<SignedFile, InstallError> {
+    read_signed(&which.path(home), MAX_FIRST_PARTY_FILE)
 }
 
 /// The kept first-party list, opened again under `key` at `now_ms` (as every use opens it, so one that expired or whose record moved
@@ -1051,8 +1112,18 @@ pub fn load_first_party(
     key: &agora_protocol::sshsig::PublicKey,
     now_ms: u64,
 ) -> Result<AgentList, InstallError> {
-    let kept = read_first_party(home)?;
-    open_first_party(home, &kept.payload, &kept.sshsig, key, now_ms)
+    load_first_party_of(FirstParty::One, home, key, now_ms)
+}
+
+/// [`load_first_party`] for `which` list.
+pub fn load_first_party_of(
+    which: FirstParty,
+    home: &Path,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+) -> Result<AgentList, InstallError> {
+    let kept = read_first_party(which, home)?;
+    open_first_party_of(which, home, &kept.payload, &kept.sshsig, key, now_ms)
 }
 
 /// The kept first-party list checked as [`load_first_party`] checks it, but read only: nothing is written, not even the record
@@ -1062,8 +1133,18 @@ pub fn peek_first_party(
     key: &agora_protocol::sshsig::PublicKey,
     now_ms: u64,
 ) -> Result<AgentList, InstallError> {
-    let kept = read_first_party(home)?;
-    check_first_party(home, &kept.payload, &kept.sshsig, key, now_ms)
+    peek_first_party_of(FirstParty::One, home, key, now_ms)
+}
+
+/// [`peek_first_party`] for `which` list.
+pub fn peek_first_party_of(
+    which: FirstParty,
+    home: &Path,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+) -> Result<AgentList, InstallError> {
+    let kept = read_first_party(which, home)?;
+    check_first_party(which, home, &kept.payload, &kept.sshsig, key, now_ms)
 }
 
 // ---- the detection-rule list (ADR-0117 Amendment A) ----------------------------------------------------------------------
@@ -1178,12 +1259,20 @@ pub fn load_offered(
     if std::fs::symlink_metadata(source_path(home)).is_ok() {
         return load_source(home, now_ms);
     }
-    if std::fs::symlink_metadata(first_party_path(home)).is_err() {
+    let two = std::fs::symlink_metadata(FirstParty::Two.path(home)).is_ok();
+    if !two && std::fs::symlink_metadata(first_party_path(home)).is_err() {
         return err(Code::IndexInvalid, "no_list");
     }
     let Some(key) = key else {
         return err(Code::IndexInvalid, "release_key");
     };
+    // ADR-0142 Amendment C: a node that holds the second list offers from it (it holds every entry of the first); one that cannot
+    // open it now offers from the first, as before, so a damaged second list never takes the first away.
+    if two {
+        if let Ok(list) = load_first_party_of(FirstParty::Two, home, key, now_ms) {
+            return Ok(list);
+        }
+    }
     load_first_party(home, key, now_ms)
 }
 
@@ -2930,7 +3019,7 @@ mod list_state_handle_tests {
 
         let keep_newer = || keep_first_party(&home, &p12, &s12, &key, 1_000).unwrap();
         let mut overlapped = false;
-        let first = keep_first_party_with(&home, &p10, &s10, &key, 1_000, || {
+        let first = keep_first_party_with(FirstParty::One, &home, &p10, &s10, &key, 1_000, || {
             let (root, _) = open_agents(&home).unwrap();
             let probe = root.open_lock(OsStr::new(".lock")).unwrap();
             match probe.try_lock() {
@@ -2957,6 +3046,65 @@ mod list_state_handle_tests {
             "the newest signed list must still open"
         );
         assert_eq!(stale.unwrap_err().detail, "rollback");
+    }
+
+    /// ADR-0142 Amendment C: the second list is kept in its own file under its own record, opens only as itself, and a node holding
+    /// it offers from it; one that cannot open it now offers from the first, which it never replaced.
+    #[test]
+    fn the_second_list_is_kept_apart_and_offered_first_without_taking_the_first_away() {
+        use agora_protocol::{release, sshsig};
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+
+        let home = std::env::temp_dir().join(format!("agora-first-party-2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap();
+        let mut blob = Vec::new();
+        for part in [sshsig::KEY_TYPE.as_bytes(), signer.public_key().as_ref()] {
+            blob.extend_from_slice(&(part.len() as u32).to_be_bytes());
+            blob.extend_from_slice(part);
+        }
+        let key = sshsig::PublicKey::parse(&format!(
+            "{} {}",
+            sshsig::KEY_TYPE,
+            sshsig::base64_encode(&blob)
+        ))
+        .unwrap();
+        let sign = |payload: &str, ns: &str| {
+            let bytes =
+                sshsig::signed_data(ns, b"", b"sha512", &sshsig::sha512(payload.as_bytes()));
+            sshsig::armour(&key.blob(), ns, signer.sign(&bytes).as_ref())
+        };
+        let mut one: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/agent-list/fake-first-party-v1.json"
+        ))
+        .unwrap();
+        one["version"] = serde_json::json!(8);
+        let one = one.to_string();
+        let mut two: serde_json::Value = serde_json::from_str(&one).unwrap();
+        two["version"] = serde_json::json!(20);
+        two["format"] = serde_json::json!(2);
+        let two = two.to_string();
+        let (s1, s2) = (
+            sign(&one, release::AGENT_LIST_NAMESPACE),
+            sign(&two, release::AGENT_LIST_2_NAMESPACE),
+        );
+        keep_first_party(&home, &one, &s1, &key, 1_000).unwrap();
+        // Each list only as itself: the first's bytes or signature never keep a second list, nor the other way round.
+        assert!(keep_first_party_2(&home, &one, &s1, &key, 1_000).is_err());
+        assert!(keep_first_party_2(&home, &two, &s1, &key, 1_000).is_err());
+        assert!(keep_first_party(&home, &two, &s2, &key, 1_000).is_err());
+        assert_eq!(load_offered(&home, Some(&key), 1_000).unwrap().version, 8);
+        keep_first_party_2(&home, &two, &s2, &key, 1_000).unwrap();
+        assert!(FirstParty::Two.path(&home).is_file());
+        assert!(agents_dir(&home).join(FIRST_PARTY_2_STATE_NAME).is_file());
+        assert_eq!(load_offered(&home, Some(&key), 1_000).unwrap().version, 20);
+        // The first's own record is its own: version 8 still opens, though the second is at 20.
+        assert_eq!(peek_first_party(&home, &key, 1_000).unwrap().version, 8);
+        // A second list that no longer opens: the node offers from the first again.
+        std::fs::write(FirstParty::Two.path(&home), b"{}").unwrap();
+        assert_eq!(load_offered(&home, Some(&key), 1_000).unwrap().version, 8);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// #1000: the lock, the read and the replace of `list-state.json` all go through the one `agents` folder held open, so a folder

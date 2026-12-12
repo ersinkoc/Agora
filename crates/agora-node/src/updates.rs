@@ -662,6 +662,8 @@ pub struct Updates {
     agent_home: Mutex<Option<PathBuf>>,
     /// The last list a hub handed on that was refused (its release and why), so a refusal is logged once, not every round.
     agent_list_refused: Mutex<Option<(String, String)>>,
+    /// ADR-0142 Amendment C: the same for the second list.
+    agent_list_2_refused: Mutex<Option<(String, String)>>,
     /// The same for the last detection-rule list a hub handed on that was refused (ADR-0117 Amendment A step S4).
     rules_list_refused: Mutex<Option<(String, String)>>,
     /// ADR-0019 Amendment D: when this process started (ms since the epoch), for `node.restart_too_soon`.
@@ -723,6 +725,7 @@ impl Updates {
             tried: Arc::default(),
             agent_home: Mutex::new(None),
             agent_list_refused: Mutex::new(None),
+            agent_list_2_refused: Mutex::new(None),
             rules_list_refused: Mutex::new(None),
             started_ms: crate::grants::now_ms(),
         }
@@ -744,28 +747,62 @@ impl Updates {
         listed: &v1::ReleaseListResult,
         now_ms: u64,
     ) -> Option<Result<u64, String>> {
+        self.take_agent_list_of(
+            agora_adapters::agent_install::FirstParty::One,
+            listed,
+            now_ms,
+        )
+    }
+
+    /// ADR-0142 Amendment C: [`Self::take_agent_list`] for the second list (`ReleaseEntry.agent_list_2`), kept on its own with its own
+    /// record; the first is taken as before whatever this one does.
+    pub fn take_agent_list_2(
+        &self,
+        listed: &v1::ReleaseListResult,
+        now_ms: u64,
+    ) -> Option<Result<u64, String>> {
+        self.take_agent_list_of(
+            agora_adapters::agent_install::FirstParty::Two,
+            listed,
+            now_ms,
+        )
+    }
+
+    fn take_agent_list_of(
+        &self,
+        which: agora_adapters::agent_install::FirstParty,
+        listed: &v1::ReleaseListResult,
+        now_ms: u64,
+    ) -> Option<Result<u64, String>> {
+        use agora_adapters::agent_install::FirstParty;
         let home = self
             .agent_home
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()?;
-        let entry = listed.releases.iter().find(|e| !e.agent_list.is_empty())?;
+        let pair = |e: &v1::ReleaseEntry| match which {
+            FirstParty::One => (e.agent_list.clone(), e.agent_list_sig.clone()),
+            FirstParty::Two => (e.agent_list_2.clone(), e.agent_list_2_sig.clone()),
+        };
+        let entry = listed.releases.iter().find(|e| !pair(e).0.is_empty())?;
+        let (list_bytes, list_sig) = pair(entry);
         let key_file = self
             .key_file
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let taken = std::str::from_utf8(&entry.agent_list)
+        let taken = std::str::from_utf8(&list_bytes)
             .map_err(|_| "malformed".to_string())
             .and_then(|payload| {
                 let key = release::pinned_key(&key_file).map_err(|_| "release_key".to_string())?;
-                agora_adapters::agent_install::keep_first_party(
-                    &home,
-                    payload,
-                    &entry.agent_list_sig,
-                    &key,
-                    now_ms,
-                )
+                match which {
+                    FirstParty::One => agora_adapters::agent_install::keep_first_party(
+                        &home, payload, &list_sig, &key, now_ms,
+                    ),
+                    FirstParty::Two => agora_adapters::agent_install::keep_first_party_2(
+                        &home, payload, &list_sig, &key, now_ms,
+                    ),
+                }
                 .map(|l| l.version)
                 .map_err(|e| e.detail)
             });
@@ -773,14 +810,20 @@ impl Updates {
             .as_ref()
             .err()
             .map(|why| (entry.version.clone(), why.clone()));
-        let mut last = self
-            .agent_list_refused
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut last = match which {
+            FirstParty::One => &self.agent_list_refused,
+            FirstParty::Two => &self.agent_list_2_refused,
+        }
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
         if let Some((version, why)) = &refused {
             if last.as_ref() != refused.as_ref() {
+                let what = match which {
+                    FirstParty::One => "agent list",
+                    FirstParty::Two => "second agent list",
+                };
                 crate::log_line!(
-                    "updates: the agent list of release {version} from the hub was not kept: {why}"
+                    "updates: the {what} of release {version} from the hub was not kept: {why}"
                 );
             }
         }
@@ -866,6 +909,7 @@ impl Updates {
         match source.list(channel) {
             Ok(listed) => {
                 let _ = self.take_agent_list(&listed, now_ms);
+                let _ = self.take_agent_list_2(&listed, now_ms);
                 let _ = self.take_rules_list(&listed, now_ms);
                 AGENT_LIST_EVERY
             }
@@ -958,6 +1002,7 @@ impl Updates {
         // ADR-0142 Amendment B: the agent list the answer carries, taken whatever the policy then chooses; and ADR-0117 Amendment A
         // step S4: the detection-rule list, taken only under `manifests.updates`.
         let _ = self.take_agent_list(&listed, now_ms);
+        let _ = self.take_agent_list_2(&listed, now_ms);
         let _ = self.take_rules_list(&listed, now_ms);
         let key_file = self
             .key_file
@@ -1610,6 +1655,68 @@ mod tests {
         ) -> Result<(v1::ReleaseFetchResult, Box<dyn ReleaseStream>), Error> {
             Err(Error::new(ErrorCode::UpdateNotAvailable))
         }
+    }
+
+    /// ADR-0142 Amendment C: the second list a hub hands on (`agent_list_2`) is kept in its own file, only when it opens as the second
+    /// (its namespace and `"format": 2`); the first list's bytes or signature never pass for it, and the round takes both.
+    #[test]
+    fn the_second_list_a_hub_hands_on_is_kept_on_its_own() {
+        use agora_adapters::agent_install::FirstParty;
+        use agora_protocol::release::{AGENT_LIST_2_NAMESPACE, AGENT_LIST_NAMESPACE};
+        let one =
+            include_str!("../../agora-adapters/tests/fixtures/agent-list/fake-first-party-v1.json");
+        let mut two: serde_json::Value = serde_json::from_str(one).unwrap();
+        two["format"] = serde_json::json!(2);
+        let two = two.to_string();
+        let key = Key::new();
+        let home = staging("agent-list-2");
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(home.join("release-key"), key.public_text()).unwrap();
+        let u = Updates::new("node-a", grants(&device()), &data, false, None);
+        u.set_key_file(home.join("release-key"));
+        u.set_agent_home(home.clone());
+        let answer = |payload: &str, sig: String| v1::ReleaseListResult {
+            releases: vec![v1::ReleaseEntry {
+                version: "0.3.71".into(),
+                agent_list_2: payload.as_bytes().to_vec(),
+                agent_list_2_sig: sig,
+                ..Default::default()
+            }],
+            hub_version: "0.3.71".into(),
+            available: Vec::new(),
+        };
+        assert_eq!(
+            u.take_agent_list_2(&v1::ReleaseListResult::default(), 1),
+            None
+        );
+        // The first list's payload, or the first's namespace: never the second list.
+        assert!(matches!(
+            u.take_agent_list_2(
+                &answer(one, key.sign(AGENT_LIST_2_NAMESPACE, one.as_bytes())),
+                1
+            ),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            u.take_agent_list_2(
+                &answer(&two, key.sign(AGENT_LIST_NAMESPACE, two.as_bytes())),
+                1
+            ),
+            Some(Err(_))
+        ));
+        assert!(!FirstParty::Two.path(&home).exists());
+        let good = answer(&two, key.sign(AGENT_LIST_2_NAMESPACE, two.as_bytes()));
+        assert_eq!(u.take_agent_list(&good, 1), None, "no first list in it");
+        assert_eq!(u.take_agent_list_2(&good, 1), Some(Ok(7)));
+        assert!(FirstParty::Two.path(&home).is_file());
+        assert!(!agora_adapters::agent_install::first_party_path(&home).exists());
+        // The round takes it as it takes the first.
+        std::fs::remove_file(FirstParty::Two.path(&home)).unwrap();
+        u.set_source(Arc::new(Lists(Ok(good))));
+        assert_eq!(u.agent_list_round(1), AGENT_LIST_EVERY);
+        assert!(FirstParty::Two.path(&home).is_file());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// ADR-0142 Amendment B: the first-party agent list a hub hands on is kept only when it opens under the node's pinned release key
