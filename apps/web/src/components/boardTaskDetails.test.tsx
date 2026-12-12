@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { BOARD_EDIT_CAPABILITY, BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILITY, boardEditApi, machineBoardEditApi, type BoardEditApi } from '../net/boardEdit';
+import { BOARD_EDIT_CAPABILITY, BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILITY, boardEditApi, boardEditError, machineBoardEditApi, type BoardEditApi } from '../net/boardEdit';
+import { boardFinishMessage } from '../net/boardFinish';
 import { giveAsk, giveRequest } from '../net/give';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardEditContext, taskIsStale } from './BoardTaskDetails';
@@ -214,18 +215,45 @@ it('adds a task inside To do from its column, where the hub keeps To do (ADR-016
 
 it('sends the owner\'s edits of a machine\'s own board to that machine, only where it takes them (ADR-0163, t-6186, t-6360)', async () => {
   const command = vi.fn(async () => ({}));
-  const machine = machineBoardEditApi(command, new Set(['n1']), new Set(['n1', 'n3']));
+  const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const signer = { device: { id: 'web-1', keys, publicKeyHex: '' }, hubSigned: true };
+  const machine = machineBoardEditApi(command, new Set(['n1']), new Set(['n1', 'n3']), new Set(), signer);
   expect(machine('n2')).toBeUndefined();
   const api = machine('n1');
   expect(api).toBe(machine('n1'));
   expect(Object.keys(api ?? {}).sort()).toEqual(['edit', 'finish', 'stage']);
   await api?.edit?.('p', { reopen: { taskId: 't-3', stage: 1 } });
   expect(command).toHaveBeenLastCalledWith('n1', { boardEdit: { projectId: 'p', reopen: { taskId: 't-3', stage: 1 } } });
+  // ADR-0163 Amendment B: a person's finish there carries this window's signature over that machine, project, task, target, claim and reason.
   await api?.finish?.('p', 't-4', 'review', 7, 'checked');
-  expect(command).toHaveBeenLastCalledWith('n1', {
-    boardEdit: { projectId: 'p', finish: { taskId: 't-4', target: agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_REVIEW, claimRevision: 7, reason: 'checked' } },
-  });
+  const sent = (command.mock.lastCall as unknown as [string, { boardEdit: { projectId: string; finish: agora.v1.BoardTaskFinish.$Properties } }]);
+  expect(sent[0]).toBe('n1');
+  const { authorization, ...finish } = sent[1].boardEdit.finish;
+  expect(finish).toEqual({ taskId: 't-4', target: agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_REVIEW, claimRevision: 7, reason: 'checked' });
+  expect(authorization?.deviceId).toBe('web-1');
+  const bytes = boardFinishMessage('n1', 'p', { taskId: 't-4', target: 'review', claimRevision: 7n, reason: 'checked' },
+    { deviceId: 'web-1', nonce: authorization!.nonce!, expiresAtMs: Number(authorization!.expiresAtMs) });
+  expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, keys.publicKey, authorization!.signature as BufferSource,
+    bytes as BufferSource)).toBe(true);
   expect(Object.keys(machine('n3') ?? {}).sort()).toEqual(['finish']);
+  // Without a device to sign with, no finish on a machine's board.
+  const unsigned = machineBoardEditApi(command, new Set(['n1']), new Set(['n1', 'n3']));
+  expect(Object.keys(unsigned('n1') ?? {}).sort()).toEqual(['edit', 'stage']);
+  expect(unsigned('n3')).toBeUndefined();
+});
+
+it('says why a machine refused a person\'s finish, and that an older hub must be updated (ADR-0163 Amendment B)', async () => {
+  const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const device = { id: 'web-1', keys, publicKeyHex: '' };
+  const refused = vi.fn(async () => { throw { code: 'approval.signature_invalid', params: { approval_id: 'board.finish' } }; });
+  const said = async (hubSigned: boolean) => {
+    const finish = machineBoardEditApi(refused, new Set(), new Set(['n1']), new Set(), { device, hubSigned })('n1')!.finish!;
+    return finish('p', 't-1', 'done', 0, '').then(() => 'sent', boardEditError);
+  };
+  expect(await said(true)).toBe('board-task-finish-signature');
+  expect(await said(false)).toBe('board-task-finish-hub-old');
+  expect(boardEditError({ code: 'auth.forbidden' })).toBe('board-task-forbidden');
+  for (const key of ['board-task-finish-signature', 'board-task-finish-hub-old']) expect(t(key), key).not.toBe(key);
 });
 
 it('moves and adds cards on a machine\'s own board that takes the owner\'s edits, and nothing else there (ADR-0163, t-6186)', async () => {

@@ -118,7 +118,7 @@ import { BoardReviewSwitchContext, type BoardReviewSwitchApi } from './component
 import { REVIEW_SET_CAPABILITY, setReview } from './net/reviewSet';
 import { BoardPickupContext, type BoardPickupApi } from './components/BoardPickup';
 import { BoardEditContext } from './components/BoardTaskDetails';
-import { BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILITY, BOARD_STAGE_CAPABILITY, TASK_READ_LOCAL_CAPABILITY, boardEditApi, machineBoardEditApi } from './net/boardEdit';
+import { BOARD_FINISH_CAPABILITY, BOARD_FINISH_SIGNED_CAPABILITY, BOARD_HISTORY_CAPABILITY, BOARD_STAGE_CAPABILITY, TASK_READ_LOCAL_CAPABILITY, boardEditApi, machineBoardEditApi } from './net/boardEdit';
 import { BoardRecoverContext } from './components/BoardRecover';
 import { boardRecoverApi } from './net/boardRecover';
 import { markPickup, readPickup, savePickup } from './net/pickup';
@@ -1182,9 +1182,11 @@ export function App() {
     const nodes = (key: string) => new Set(key ? key.split('\n') : []);
     const stage = role === 'owner' ? stageNodesKey : '';
     const finish = role === 'owner' ? finishNodesKey : '';
+    // ADR-0163 Amendment B: a finish on a machine's own board is signed by this window's device; without one it offers none there.
+    const signer = device ? { device, hubSigned: hubCapabilities.includes(BOARD_FINISH_SIGNED_CAPABILITY) } : undefined;
     return { ...boardEditApi(api.command, hubCapabilities, role),
-      ...(stage || finish || readNodesKey ? { machine: machineBoardEditApi(api.command, nodes(stage), nodes(finish), nodes(readNodesKey)) } : {}) };
-  }, [api, link, role, hubCapabilities, stageNodesKey, finishNodesKey, readNodesKey]);
+      ...(stage || finish || readNodesKey ? { machine: machineBoardEditApi(api.command, nodes(stage), nodes(finish), nodes(readNodesKey), signer) } : {}) };
+  }, [api, link, role, hubCapabilities, stageNodesKey, finishNodesKey, readNodesKey, device]);
   // ADR-0039 Amendment E: the hub offers `board.recover.v1` to the owner of the whole hub alone.
   const boardRecover = useMemo(() => api && link === 'live' && role === 'owner'
     ? boardRecoverApi(api.command, hubCapabilities) : undefined, [api, link, role, hubCapabilities]);

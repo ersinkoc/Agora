@@ -10,7 +10,8 @@
 //   task_claim refuses it as the window says.
 // - t-6432: desk takes a person's finish (`board.finish.v1`), so the owner sends a card the agent holds to Review and marks an open card
 //   done, each from the card's Move to and asked in its details, at the claim read from desk; the agent's report on the card it no
-//   longer holds is refused.
+//   longer holds is refused. ADR-0163 Amendment B: each finish is signed by the window's device, which desk trusts (as `addNode` sets
+//   up), and desk takes none unsigned.
 // - desk restarts: the board keeps what the owner did (To do, the order, the third card), and nothing is set aside as unreadable.
 // - The card's menu has no Archive there (a machine's board keeps none).
 // - Each check prints `ok` or `FAIL`. Exits 1 if any check failed.

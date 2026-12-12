@@ -1,4 +1,6 @@
 import { agora } from '../gen/agora.js';
+import type { Device } from './approval';
+import { signedBoardFinish } from './boardFinish';
 import type { Live } from './live';
 import { refusalKey } from './refusal';
 import { TASK_TRANSFER_CAPABILITY, TASK_TRANSFER_SHARED_CAPABILITY, type TransferRequest, type TransferResult } from './taskTransfer';
@@ -11,6 +13,9 @@ export const BOARD_STAGE_CAPABILITY = 'board.stage.v1';
 export const TASK_READ_LOCAL_CAPABILITY = 'task.read.local.v1';
 /** ADR-0163 Amendment A: the hub takes the owner's own Mark done and Send to review (`BoardTaskFinish`). */
 export const BOARD_FINISH_CAPABILITY = 'board.finish.v1';
+/** ADR-0163 Amendment B: a machine takes a finish on its own board only signed by the owner's device; a hub that publishes this passes
+ *  the signature on (an older one drops it, so the machine refuses every finish until the hub is updated). */
+export const BOARD_FINISH_SIGNED_CAPABILITY = 'board.finish.signed.v1';
 export type FinishTarget = 'done' | 'review';
 export const PRIORITIES = [
   agora.v1.TaskPriority.TASK_PRIORITY_UNSPECIFIED,
@@ -45,10 +50,28 @@ export interface BoardEditApi {
   machine?: (nodeId: string) => BoardEditApi | undefined;
 }
 
-function finishCaller(command: Live['command'], nodeId: string): NonNullable<BoardEditApi['finish']> {
+/** ADR-0163 Amendment B: what signs a finish sent to a machine's own board, and whether the hub passes the signature on. */
+export interface FinishSigner {
+  device: Device;
+  hubSigned: boolean;
+}
+
+function finishCaller(command: Live['command'], nodeId: string, signer?: FinishSigner): NonNullable<BoardEditApi['finish']> {
   return async (projectId, taskId, target, claimRevision, reason) => {
-    const finishTarget = target === 'review' ? agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_REVIEW : agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_DONE;
-    await command(nodeId, { boardEdit: { projectId, finish: { taskId, target: finishTarget, claimRevision, reason } } });
+    if (!nodeId || !signer) {
+      const finishTarget = target === 'review' ? agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_REVIEW : agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_DONE;
+      await command(nodeId, { boardEdit: { projectId, finish: { taskId, target: finishTarget, claimRevision, reason } } });
+      return;
+    }
+    const finish = await signedBoardFinish(signer.device, nodeId, projectId, taskId, target, claimRevision, reason);
+    try {
+      await command(nodeId, { boardEdit: { projectId, finish } });
+    } catch (error) {
+      // An older hub drops the signature on its way, so the machine refuses it: say the hub must be updated.
+      const { code } = (error ?? {}) as { code?: string };
+      if (code === 'approval.signature_invalid' && !signer.hubSigned) throw { ...(error as object), code, params: { hub: 'old' } };
+      throw error;
+    }
   };
 }
 
@@ -58,25 +81,27 @@ function finishCaller(command: Live['command'], nodeId: string): NonNullable<Boa
  * `board.finish.v1`: Mark done and Send to review), each sent to that machine; the window passes both for its owner only. Nothing
  * else: no Archive (a machine's board keeps none) and no history there yet. t-6381 (#1279): and reading a card's details, for the
  * machines in `readNodes` (those offering `task.read.local.v1`), sent to that machine; the hub lets the owner read, and a member whose
- * grant holds the project there.
+ * grant holds the project there. ADR-0163 Amendment B: a finish there is signed by this window's device (`signer`); without one the
+ * window offers no finish on a machine's board.
  */
 export function machineBoardEditApi(
   command: Live['command'],
   stageNodes: ReadonlySet<string>,
   finishNodes: ReadonlySet<string> = new Set(),
   readNodes: ReadonlySet<string> = new Set(),
+  signer?: FinishSigner,
 ): (nodeId: string) => BoardEditApi | undefined {
   const apis = new Map<string, BoardEditApi>();
   return (nodeId) => {
     const canStage = stageNodes.has(nodeId);
-    const canFinish = finishNodes.has(nodeId);
+    const canFinish = finishNodes.has(nodeId) && !!signer;
     const canRead = readNodes.has(nodeId);
     if (!canStage && !canFinish && !canRead) return undefined;
     let api = apis.get(nodeId);
     if (!api) {
       api = {
         ...(canStage ? { stage: true, edit: async (projectId: string, edit: Edit) => { await command(nodeId, { boardEdit: { ...edit, projectId } }); } } : {}),
-        ...(canFinish ? { finish: finishCaller(command, nodeId) } : {}),
+        ...(canFinish ? { finish: finishCaller(command, nodeId, signer) } : {}),
         ...(canRead ? {
           read: async (projectId: string, taskId: string) => {
             const { taskRead } = await command(nodeId, { taskRead: { projectId, taskId } });
@@ -131,5 +156,7 @@ export function boardEditError(error: unknown): string {
   if (code === 'task.finish_stale') return 'board-task-claim-changed';
   if (code === 'board.full') return 'board-task-board-full';
   if (code === 'auth.forbidden') return 'board-task-forbidden';
+  // ADR-0163 Amendment B: the machine did not take this window's signature on a finish; an older hub drops it on the way.
+  if (code === 'approval.signature_invalid') return params?.hub === 'old' ? 'board-task-finish-hub-old' : 'board-task-finish-signature';
   return (code && refusalKey(code)) || 'board-task-request-failed';
 }
