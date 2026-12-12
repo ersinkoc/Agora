@@ -86,19 +86,9 @@ export function shellEvents(evs: readonly SoundEvent[], nameOf: (agent: string) 
   return out;
 }
 
-// The one way to the app, present only inside the desktop app: Tauri's own `invoke`, which its shell puts in the page's top frame (never
-// in a frame of a plugin, which is opaque and has none).
-type Invoke = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
-interface ShellWindow { isTauri?: unknown; __TAURI_INTERNALS__?: { invoke?: unknown } }
-export const shellInvoke = (w: unknown): Invoke | undefined => {
-  if (!w || typeof w !== 'object') return undefined;
-  const s = w as ShellWindow;
-  const invoke = s.__TAURI_INTERNALS__?.invoke;
-  return s.isTauri === true && typeof invoke === 'function' ? (invoke as Invoke) : undefined;
-};
-
-/** This page runs inside the desktop app (any version). */
-export const inDesktopApp = (w: unknown = typeof window !== 'undefined' ? window : undefined): boolean => shellInvoke(w) !== undefined;
+// The one way to the app lives in `desktopShell.ts`; re-exported here for the modules that read it from this one.
+import { inDesktopApp, shellInvoke, type Invoke } from './desktopShell';
+export { inDesktopApp, shellInvoke };
 
 // Whether this app has the command: an app built before it refuses it (a newer hub serves this page to every app), so the page asks
 // once, with no event, and offers App notifications (and leaves the browser's own notifications aside) only when the app took it.

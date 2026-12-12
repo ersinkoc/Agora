@@ -33,7 +33,7 @@ recalibrated at the Phase 2 and Phase 3 exits, never relaxed silently.
 | Hub on 2 vCPU / 2 GB | 100 nodes, 50 clients, 5,000 events/s sustained; ≤ 300 MB RSS |
 | Cold start | node ≤ 200 ms; hub ≤ 500 ms; client first useful paint ≤ 1.5 s (≤ 500 ms cached) |
 | Single binary incl. web assets | ≤ 48 MB on Windows, ≤ 40 MB on Linux and macOS (ADR-0022 Amendment A) |
-| Web bundle | entry chunk ≤ 935 kB gzip, the Office's chunk ≤ 213 kB gzip, the whole app ≤ 1.58 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
+| Web bundle | the sign-in entry ≤ 207 kB gzip, the window ≤ 732 kB gzip, both together (a window opened with a session) ≤ 935 kB gzip, the Office's chunk ≤ 213 kB gzip, the whole app ≤ 1.58 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
 
 ### Measured at the Phase 2 exit (node, Linux, development machine)
 
@@ -640,7 +640,9 @@ same commit.
 
 | Size | Budget | 7d1b1984b (2026-12-08) | v0.3.68 | ac3c62e3a (2026-12-12) |
 | --- | ---: | ---: | ---: | ---: |
-| Entry chunk (`index-*.js`), gzip: every window loads and parses it before its first paint | 935,000 (1,100,000 until t-6517) | 868,735 | 1,036,271 | 1,058,413 |
+| Entry chunk (`index-*.js`), gzip: every page loads and parses it before its first paint; since t-6575 the sign-in screen alone | 207,000 (1,100,000 until t-6517, 935,000 until t-6575) | 868,735 | 1,036,271 | 1,058,413 |
+| The window (`windowMain-*.js` and the chunks it imports, t-6575), gzip: loaded at once with a session, else behind the sign-in screen | 732,000 | in the entry | in the entry | in the entry |
+| A window opened with a session: the entry and the window, gzip | 935,000 (t-6575) | 868,735 | 1,036,271 | 1,058,413 |
 | The 3D Office's chunk (`Office-*.js`), gzip: loaded when the Office opens | 213,000 | 192,644 | 196,320 | 203,704 |
 | The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,580,000 (1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
 
@@ -684,6 +686,47 @@ transfers less too, in one more request after the entry chunk runs (the Turkish 
 Chromium, CPU throttled 4×, loopback and 20 Mbit/s, en and tr) did not separate from the noise on blackview: load average 7 to 17 from
 other agents' builds, and two runs of one build differed by up to 80 %. Same pixels: the Docker visual regression 26/26 at 0 px, and
 sign-in, Home and Settings in Turkish and English, dark and light, identical between the builds before and after.
+
+### The sign-in screen is its own entry (t-6575, 2026-12-12)
+
+The entry chunk draws what every page needs first (the safe-mode key, the theme and kept theme packs, the desktop app's zoom keys, the
+chosen language) and then, in a browser with no session, the sign-in screen by itself (`signInRoot.tsx`): the form, the passkey, the
+notices and the language picker, the same flow the window uses after a lock (`useSignInFlow`). The window is a chunk of its own
+(`windowMain.tsx`), fetched once the form has painted (two frames, then idle time) so it is usually in before the code is typed, and
+drawn when the sign-in stored its session. A browser with a session, and the demo and gallery pages, load the window at once. A window
+chunk that cannot be loaded (a hub updated while the screen was open renames it) is tried again at the sign-in, and if it still fails
+the screen says the window's own words for a missing part (t-5444: "Agora was updated. Reload to continue.", with Reload); nothing
+reloads by itself. The
+command palette is not on the sign-in screen; it never was (Ctrl+K there opened nothing). The kit's parts are imported by file on the
+sign-in screen, since its index would bring every agent's icon (59 kB) into the entry; and `whereOf` and the desktop app's `invoke` got
+modules of their own (`keys/where.ts`, `net/desktopShell.ts`), since the zoom keys reached the protobuf code through the notification
+code.
+
+| Chunk, gzip | Before (d240312f6) | After |
+| --- | ---: | ---: |
+| Entry (`index-*.js`) | 888,511 | 196,770 |
+| The window (`windowMain-*.js`, `links-*.js`, the runtime) | in the entry | 696,571 |
+| A window opened with a session (both) | 888,511 | 893,341 |
+| The whole app as embedded | 1,504,806 | 1,510,423 |
+
+First load on gmktec-ubuntu, headless Chromium at 1440 × 900, CPU throttled 4× unless said, served gzip and `no-store` from loopback
+(and throttled to 20 Mbit/s with 40 ms round trips where said), ms from navigation to the element named, medians of 15 interleaved
+rounds (11 on the throttled network):
+
+| Page | Before | After |
+| --- | ---: | ---: |
+| Sign-in, to the form | 837 | 414 |
+| Sign-in, to the form, 20 Mbit/s | 1214 | 535 |
+| A window opened with a session, to the shell bar | 1018 | 814 |
+| The same at full CPU | 327 | 248 |
+| The same, 20 Mbit/s | 1427 | 1431 |
+| The demo window, to its agents | 1142 | 968 |
+
+A window opened with a session is not slower: less runs before its first paint, and on the throttled network the second request (the
+window's chunks, after the entry has run) costs what the smaller parse saves. `scripts/e2e-first-load.mjs` checks the order at 1440 ×
+900 and in the phone frame: the sign-in screen without the window, the window's chunk fetched once and after the form's first paint,
+the window after the sign-in, and no sign-in screen after a reload with the session stored. The budgets are about 5 % over the entry and
+the window; both together keep the 935 kB the entry alone had. Same pixels: the Docker visual regression 26/26 at 0 px.
 
 ### The hub sends the window's files cached and gzip (t-6524, 2026-12-12)
 

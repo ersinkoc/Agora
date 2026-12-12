@@ -70,17 +70,8 @@ export function useCommands(table: Record<string, Handler | false | undefined>):
 /** How long a chord waits for its second key. */
 export const CHORD_MS = 1500;
 
-/** What has the keyboard: a terminal (its program gets the keys), a text field, or anything else. */
-export type Where = 'terminal' | 'text' | 'other';
-
-export function whereOf(target: EventTarget | null | undefined): Where {
-  const el = target as Element | null | undefined;
-  if (!el || typeof el.closest !== 'function') return 'other';
-  if (el.closest('.xterm')) return 'terminal';
-  if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el as HTMLElement).isContentEditable) return 'text';
-  const role = el.getAttribute('role');
-  return role === 'textbox' || role === 'searchbox' || role === 'combobox' ? 'text' : 'other';
-}
+import { type Where, whereOf } from './where';
+export { type Where, whereOf };
 
 export type Outcome = { kind: 'none' } | { kind: 'pending'; first: Stroke } | { kind: 'ran'; command: string };
 

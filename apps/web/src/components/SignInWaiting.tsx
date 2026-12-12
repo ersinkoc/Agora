@@ -1,6 +1,8 @@
 import { t } from '../i18n';
 import { Icon } from './Icon';
-import { Button, Callout } from './kit';
+// By file, not through the kit's index, for the sign-in entry (t-6575; pages/SignIn.tsx).
+import { Button } from './kit/Button';
+import { Callout } from './kit/Callout';
 import { formatPairNumber, type SignInApprovalModel } from './pairChoice';
 
 // ADR-0065 decision 6: a browser on another machine signs in by the owner's approval instead of a code. While it waits it shows

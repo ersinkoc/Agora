@@ -64,9 +64,9 @@ import { answerFields, answerPlan } from './net/always';
 import type { StartChoice } from './components/StartApproval';
 import { forgetSkipAnswer, forgetSkipCapable, isSkipCapable, recordSkipAnswer, signSkip, SKIP_ACTION } from './net/skipApproval';
 import type { HelperGrant } from './components/HelperGrants';
-import { addPasskey, passkeysSupported, signInWithPasskey } from './net/passkey';
-import { endOwnSession, endSession, forgetToken, hubConnection, listSessions, readCode, setPassword, signIn, signInFromLink, NO_PASSWORD } from './net/session';
-import { useSignInInfo } from './net/useSignInInfo';
+import { addPasskey, passkeysSupported } from './net/passkey';
+import { endOwnSession, endSession, forgetToken, hubConnection, listSessions, setPassword } from './net/session';
+import { useSignInFlow } from './net/useSignInFlow';
 import { idleMinutes, setIdleMinutes, watchIdle, type IdleMinutes } from './net/idle';
 import { ScreenPasswordSettings } from './components/Locks';
 import { PublicNames, SignedInSettings } from './components/SignedIn';
@@ -234,36 +234,13 @@ export function App() {
   const [hub, setHub] = useState(hubConnection);
   const activeHub = useRef(hub);
   activeHub.current = hub;
-  const [signInNotice, setSignInNotice] = useState<string | undefined>();
   // Whether the sign-in page follows a lock of this window (Lock, or the idle lock), so it says so (t-5395); a new sign-in clears it.
   const [locked, setLocked] = useState(false);
-  // Whether the hub asks this browser for the screen password (ADR-0067), and whether one is set.
-  const [info, refreshInfo] = useSignInInfo(hub);
-  const trySignIn = useCallback(async (code: string, password?: string) => {
-    const r = await signIn(code, password);
-    if (r.ok) { clearReloadDrafts(); setSignInNotice(undefined); setHub(hubConnection()); return; }
-    if (r.reason === 'busy') { setSignInNotice('password-busy'); return; }
-    setSignInNotice(r.reason === 'refused' ? (password ? 'signin-refused-password' : 'signin-refused') : r.reason === 'too-many' ? 'signin-too-many' : 'signin-failed');
-  }, []);
-  // A code from a `#code=` link that still needs the screen password: kept in the form, not submitted.
-  const [linkCode, setLinkCode] = useState<string | undefined>();
+  // Signing in again after a lock or a refused session, as the window's own entry does before the window loads (t-6575); `info` says
+  // whether the hub asks this browser for the screen password (ADR-0067).
+  const signedIn = useCallback(() => setHub(hubConnection()), []);
+  const { info, refreshInfo, notice: signInNotice, linkCode, trySignIn, trySignInPasskey } = useSignInFlow(hub, signedIn);
   const [idle, setIdle] = useState<IdleMinutes>(() => idleMinutes());
-  const trySignInPasskey = useCallback(async () => {
-    const r = await signInWithPasskey();
-    if (r.ok) { clearReloadDrafts(); setSignInNotice(undefined); setHub(hubConnection()); return; }
-    if (r.reason === 'busy') { setSignInNotice('password-busy'); return; }
-    if (r.reason !== 'cancelled') setSignInNotice(r.reason === 'too-many' ? 'signin-too-many' : 'signin-passkey-failed');
-  }, []);
-  // A code in the address (`#code=...`) is removed from the address at once. It signs in at once unless the hub wants the screen
-  // password from here: then it waits in the form for the password.
-  useEffect(() => {
-    const { code, rest } = readCode(window.location.hash);
-    if (code === undefined) return;
-    window.history.replaceState(null, '', window.location.pathname + window.location.search + rest);
-    // No stop flag (agora-86's review of F492): the code is read once and removed from the address, so under StrictMode's second mount
-    // nothing would sign in; App never unmounts, and a sign-in or a code set after an unmount is harmless.
-    void signInFromLink(code, async () => (await refreshInfo()) ?? NO_PASSWORD, (c) => { void trySignIn(c); }, setLinkCode);
-  }, [trySignIn, refreshInfo]);
   const [live, setLive] = useState<View | undefined>();
   const [link, setLink] = useState<LinkState>('connecting');
   // t-5406: the link is live but this window is behind what the hub sends it.

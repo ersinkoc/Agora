@@ -45,7 +45,7 @@ in WebKit (`E2E_ENGINE=webkit`, the desktop app's engine on macOS) under both fr
 | Writing in Team chat (each agent gets it as a person's message) | `e2e-team-chat-post` | shell and old | WebKit only |
 | Team chat's composer in a room: a typed draft keeps its room when another is chosen, and only that room's agents get it | `e2e-live-controls` | shell | yes, and WebKit |
 | Team chat after a reload | `e2e-team-chat-reload` | default | yes |
-| A new person's first window (nothing stored but the sign-in): the shell, on Home, also after a reload | `e2e-first-load` | none chosen | yes |
+| A new person's first window (nothing stored but the sign-in): the sign-in screen from the entry alone with the window's chunk fetched after its first paint (desktop and phone), then the shell on Home, also after a reload, with no sign-in screen | `e2e-first-load` | none chosen | yes |
 | Allow on a request, signed by the browser | `e2e-browser` | default | yes |
 | Allow once, Allow always and Deny, and the Activity page that records them | `e2e-audit-approval-decisions` | default | no |
 | A request answered in its row, never on cut text | `e2e-fleet-rows` (fixture) | default | no |

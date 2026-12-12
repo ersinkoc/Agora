@@ -3,8 +3,8 @@
 // while no terminal has the keyboard. macOS: ⌘+Shift+= anywhere (no ⌘ key reaches a terminal program); ⌘=, ⌘- and ⌘0 stay the menu's
 // native accelerators. Outside the app nothing listens: a browser zooms on its own. The same three steps are commands of the window
 // (t-3985: Zoom in, Zoom out, Actual size), offered only inside the app, since Windows and Linux have no View menu (t-3979).
-import { whereOf } from '../keys/registry';
-import { shellInvoke } from './desktopNotify';
+import { whereOf } from '../keys/where';
+import { shellInvoke } from './desktopShell';
 
 export type ZoomStep = 'in' | 'out' | 'reset';
 

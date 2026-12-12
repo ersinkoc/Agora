@@ -1,0 +1,26 @@
+// The window, as a chunk of its own (t-6575): what only the window needs, started when it loads. The entry (`main.tsx`) has already
+// heard the safe-mode key and drawn the theme and the language; a browser with no session signed in on the entry's own screen first.
+import { initThemeSync } from './themes/sync';
+import { initAgentNamesSync } from './net/agentNamesSync';
+import { initProjectsSync } from './net/projectsSync';
+import { pluginStore } from './plugins/store';
+import { publishPluginCommands } from './plugins/commands';
+import { installDesktopDrop } from './net/desktopDrop';
+import { installDesktopCommands } from './net/desktopCommand';
+
+export { App } from './App';
+
+/** Starts the window's own parts, once, before its first render. */
+export function startWindow(): void {
+  initThemeSync();
+  initAgentNamesSync();
+  initProjectsSync();
+  // The plugins this browser loaded (none in safe mode).
+  void pluginStore.start();
+  // The commands of the plugins loaded and allowed `commands.add` (ADR-0114 Amendment B), in the palette and Settings > Keyboard.
+  publishPluginCommands();
+  // Inside the desktop app: a file dropped on a terminal or a chat of an agent on this machine (docs/design/file-drop.md).
+  installDesktopDrop();
+  // Inside the desktop app: the commands its menu runs (Close Pane, Reopen Closed Tab, Settings; t-3844).
+  installDesktopCommands();
+}

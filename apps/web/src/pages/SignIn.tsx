@@ -2,7 +2,11 @@ import { SignInWaiting } from '../components/SignInWaiting';
 import type { SignInApprovalModel } from '../components/pairChoice';
 import { LanguagePicker } from '../components/LanguagePicker';
 import { Icon } from '../components/Icon';
-import { Button, Callout, CopyChip } from '../components/kit';
+// The kit's parts by file, not through its index: the index's other parts (the agent icons among them) would come into the sign-in
+// entry with it (t-6575).
+import { Button } from '../components/kit/Button';
+import { Callout } from '../components/kit/Callout';
+import { CopyChip } from '../components/kit/CopyChip';
 import { useId, useState } from 'react';
 import { t } from '../i18n';
 

@@ -79,7 +79,7 @@ const stopChild = (c) => new Promise((resolve) => {
   c.kill();
 });
 
-export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir } = {}) {
+export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, atSignIn } = {}) {
   const bin = binary ?? process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
   const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
@@ -218,6 +218,8 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     page.on('request', onRequest);
     page.on('response', onResponse);
     await page.goto(`${origin}/`);
+    // `atSignIn(page)` (e2e-first-load): checks of the sign-in screen as the page first draws it, before the code is typed.
+    if (atSignIn) await atSignIn(page);
     const loginCode = remote ? remote.login : run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1];
     // What the code field holds as it is submitted, and whether the form's submit event fired. CI's WebKit twice read the field back
     // empty right after the fill and then submitted nothing (POST /api/session sent 0x, t-4513): a render after the fill took the value.

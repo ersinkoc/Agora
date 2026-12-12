@@ -5,6 +5,10 @@ at 4× CPU, because `App.tsx` imports it with the whole window. The demo window'
 `src/shell/`. This note measures an entry that loads only the sign-in screen, its effect on the window's own first load, and what that
 110 ms is. A prototype was built in an export to measure; nothing here is on `main`.
 
+**Built** in t-6575: see [the sign-in screen is its own entry](../design/performance.md#the-sign-in-screen-is-its-own-entry-t-6575-2026-12-12).
+Unlike the prototype, a `#code=` link is signed in on the entry's own screen too (one sign-in flow, `useSignInFlow`, for the entry and
+for the window after a lock).
+
 **Setup.** Main at 1dd788a04, gmktec-ubuntu, headless Chromium 156, 1440 × 900. Every load was cold, in a fresh browser context, served
 from loopback gzip (as the hub serves it since t-6524) and `no-store`. The variants were interleaved round by round, and the figures
 are medians. The load average was 16 to 25 (other agents' cargo runs), so read differences within a row. With `NET=20/40`, Chromium's
