@@ -4,7 +4,11 @@ import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColo
 import { t } from '../i18n';
 import { agentKind, endedWithError, type AgentTileModel } from '../model';
 import { Icon, type IconName } from '../components/Icon';
-import { AgentAvatar, RoleBadge, StatusMark, StatusPill } from '../components/kit';
+import { AgentAvatar, RoleBadge, StateRing, StatusMark, StatusPill } from '../components/kit';
+import { ProjectFolder } from '../components/ProjectMark';
+import { folderNameOf } from '../net/fleet';
+import { useProjectColourOf } from '../net/projectColour';
+import { setHeadView, useHeadView } from './headView';
 import { useAgentRoles } from '../components/useAgentRole';
 import { shownState, StateMark } from '../components/StateBadge';
 import { NoAskBadge } from '../components/NoAskBadge';
@@ -121,6 +125,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   // t-2346: an agent's number after its name in its tab and pane bar, with the machine where two agents share one (as in the list).
   const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
   const roles = useAgentRoles();
+  const headShows = useHeadView();
+  const projectColour = useProjectColourOf(fleet);
   const agentFor = (p: Pane) => { const id = agentOf(p, bindings); return id ? byId.get(id) : undefined; };
   // ADR-0113 amendment: with two machines or more, an agent's pane bar carries its machine's frame colour along its lower edge, so
   // typing into the wrong machine is harder; with one machine it would say nothing.
@@ -280,19 +286,41 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const shown = shownState(a);
     // A conversation's composer says the agent's state once, in its session bar; so does a terminal agent's Chat view (ADR-0168).
     const conversationShowsState = !a.closed && (a.terminal === false ? p.panel === 'agent' || p.panel === 'conversation' : p.panel === 'conversation' && !!actions.transcript?.(a));
+    const failed = endedWithError(a);
+    const byProject = headShows === 'project';
+    const project = visibleText(folderNameOf(a) || a.name);
+    const stateWord = shown.short ?? t(failed ? 'fleet-failed' : `state-${shown.state}`);
+    const headTitle = [project, visibleText(a.name), visibleText(a.machine), shown.word ?? stateWord].filter(Boolean).join(' · ');
+    const agentName = <><bdi className="truncate" data-pane-who-name="">{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit /><RoleBadge {...roles.get(a.id)} compact={folded} />{folded && <NoAskBadge agent={a} bare />}{folded && <FinishedMark agentId={a.id} compact />}</>;
     return (
       <div className={`pane-head${folded ? ` pane-head--bar ${barRing(p)}` : ''}`} data-pane-head="" data-view={p.panel} data-bar-folded={folded ? '' : undefined}>
         {folded && machineIds.length > 1 && a.machineId && frameColours.get(a.machineId) &&
           <span className="pane-bar__machine" data-machine-colour={frameColours.get(a.machineId)} title={t('pane-machine-colour', { machine: a.machine })}
             style={{ background: machineColourVar(frameColours.get(a.machineId) as MachineColour) }} />}
-        <span className={`pane-head__who${folded ? ' cursor-grab select-none' : ''}`} data-pane-who="" {...(folded && f ? { title: label(p), 'data-pane-label': '', ...mergeHandlers(tabMenu(p, f), dragProps(p)) } : {})}>
-          <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" />
-          <span className="pane-head__names">
-            <span className="pane-head__name"><bdi className="truncate" data-pane-who-name="">{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit /><RoleBadge {...roles.get(a.id)} compact={folded} />{folded && <NoAskBadge agent={a} bare />}{folded && <FinishedMark agentId={a.id} compact />}</span>
-            <span className="pane-head__where" data-pane-who-where="">{a.machine && <span className="pane-head__machine" data-pane-who-machine="">{visibleText(a.machine)}</span>}<span className="pane-head__folder" data-pane-who-folder="">{visibleText(a.project || a.workspace)}</span></span>
-          </span>
-          {!conversationShowsState && <span className="pane-head__state" data-pane-who-state=""><StatusPill state={shown.state} label={shown.short} failed={endedWithError(a)} /></span>}
-          {folded && !conversationShowsState && <span className="pane-head__mark"><StatusMark state={shown.state} label={shown.word} failed={endedWithError(a)} /></span>}
+        {/* A click anywhere on the name turns every pane's card between the agent first and its project first, in the same room. The name
+            takes no focus, as before (its menu and its drag give it to the pane); for the keyboard the agent's mark is the button. A
+            pointer's click leaves the focus on the pane, so what is typed next never presses it. */}
+        <span className={`pane-head__who${folded ? ' cursor-grab select-none' : ' cursor-pointer'}`} data-pane-who="" data-head-view={headShows} title={byProject ? headTitle : folded ? label(p) : t('pane-head-turn')}
+          onClick={(e) => { setHeadView(byProject ? 'agent' : 'project'); if (e.detail > 0) e.currentTarget.closest<HTMLElement>('[data-pane]')?.focus({ preventScroll: true }); }}
+          {...(folded && f ? { 'data-pane-label': '', ...mergeHandlers(tabMenu(p, f), dragProps(p)) } : {})}>
+          <button type="button" className="pane-head__turn" data-head-turn="" aria-pressed={byProject} aria-label={t('pane-head-turn')} onMouseDown={(e) => e.preventDefault()}>
+            {byProject ? <StateRing state={shown.state} failed={failed}><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></StateRing> : <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" />}
+          </button>
+          {byProject ? <>
+            <span className="pane-head__names">
+              <span className="pane-head__project"><ProjectFolder colour={projectColour(a.projectId)} className="size-5" /><bdi className="truncate" data-pane-who-folder="">{project}</bdi></span>
+              <span className="pane-head__where" data-pane-who-where=""><span className="pane-head__agent">{agentName}</span>
+                {a.machine && <span className="pane-head__machine" data-pane-who-machine="">{visibleText(a.machine)}</span>}
+                {!conversationShowsState && <span className="pane-head__word-state" data-pane-who-state="">{stateWord}</span>}</span>
+            </span>
+          </> : <>
+            <span className="pane-head__names">
+              <span className="pane-head__name">{agentName}</span>
+              <span className="pane-head__where" data-pane-who-where="">{a.machine && <span className="pane-head__machine" data-pane-who-machine="">{visibleText(a.machine)}</span>}<span className="pane-head__folder" data-pane-who-folder="">{visibleText(a.project || a.workspace)}</span></span>
+            </span>
+            {!conversationShowsState && <span className="pane-head__state" data-pane-who-state=""><StatusPill state={shown.state} label={shown.short} failed={endedWithError(a)} /></span>}
+            {folded && !conversationShowsState && <span className="pane-head__mark"><StatusMark state={shown.state} label={shown.word} failed={endedWithError(a)} /></span>}
+          </>}
         </span>
         <span className="flex-1" />
         {views.length > 1 && <span role="group" aria-label={t('pane-views')} className="pane-views" data-pane-views="">
@@ -352,9 +380,10 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
       afterDrag.current = false;
       if (e.button !== 0 || !movesPanes(e.pointerType)) return;
       // A press on a control inside the tab or the name (a tab's ×, a mark that opens something) is that control's: held here, its
-      // release and click would go to this element instead, and a tab's × would close nothing.
+      // release and click would go to this element instead, and a tab's × would close nothing. The head card's mark is part of its grip:
+      // the card itself answers its click.
       const control = (e.target as Element).closest('button, a[href], input, select, textarea, [role=button], [role=menuitem]');
-      if (control && control !== e.currentTarget && e.currentTarget.contains(control)) return;
+      if (control && control !== e.currentTarget && e.currentTarget.contains(control) && !control.matches('[data-head-turn]')) return;
       // Text selected on the page would start the browser's own drag of it, which cancels the pointer (pointercancel) at the first move.
       window.getSelection()?.removeAllRanges();
       // Escape puts a dragged pane back where it was: heard from the press on, not from the drag's next drawing, which a quick key can

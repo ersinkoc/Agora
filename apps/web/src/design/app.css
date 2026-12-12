@@ -821,6 +821,10 @@
   border-end-start-radius: var(--radius-m); border-end-end-radius: var(--radius-m); }
 .pane-head:not([data-view='agent']) + * { margin-top: var(--space-2); }
 .pane-head__who { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-2); min-width: 0; }
+/* A whole pointer target around the 18 px mark, in no more room than the mark takes. */
+.pane-head__turn { display: inline-flex; flex: none; padding: 3px; margin: -3px; cursor: inherit; border-radius: var(--radius-s); }
+[data-head-view='project'] > .pane-head__turn { border-radius: var(--radius-full); }
+.pane-head__who:hover .pane-head__where { color: var(--text); }
 .pane-head__names { display: grid; min-width: 0; line-height: 1.25; }
 .pane-head__name { display: flex; min-width: 0; align-items: baseline; gap: var(--space-1); font-size: var(--text-body); font-weight: 600; color: var(--text); }
 .pane-head__where { display: flex; min-width: 0; font-size: var(--text-caption); color: var(--text-muted); white-space: nowrap; }
@@ -870,6 +874,45 @@
   .pane-head__machine + .pane-head__folder::before { content: none; }
 }
 @container pane-bar (max-width: 13rem) { .pane-bar [data-pane-name] { @apply sr-only; } }
+/* The same card with the project first, in large type, so the project a command goes to is read at a glance. It takes
+   the card's own room and no more: its two lines (28 px at 1.1 and 12 px at 1.2) are under the card's least height without the block
+   padding it gives up, so neither the card nor the terminal under it moves. The machine gives way first, then the agent's name; the
+   project's name is cut last, and smaller in a narrow card so more of it is read. */
+.pane-head:has(> [data-head-view='project']) { padding-block: 0; }
+.pane-head__project { display: flex; min-width: 0; align-items: center; gap: var(--space-2); font-size: var(--text-display); font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; color: var(--text); }
+/* The name's box clips what is past its width; its own line is too tight for a g's tail, so it has that much more below. */
+.pane-head__project > bdi { padding-block-end: 0.2em; margin-block-end: -0.2em; }
+[data-head-view='project'] .pane-head__where { line-height: 1.2; }
+[data-head-view='project'] .pane-head__where > * + *::before { content: '·'; margin-inline: var(--space-1); }
+.pane-head__agent { display: flex; flex: 0 10000 auto; min-width: 0; align-items: baseline; gap: var(--space-1); font-weight: 600; color: var(--text); }
+.pane-head__word-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.state-ring { position: relative; display: inline-grid; flex: none; place-items: center; width: 2rem; height: 2rem; }
+.state-ring__line { position: absolute; inset: 0; transform: rotate(-90deg); }
+.state-ring__track, .state-ring__arc { fill: none; stroke-width: 2.5; }
+.state-ring__track { stroke: var(--kit-line); }
+.state-ring__arc { stroke: var(--kit-fg); }
+.state-ring[data-ring='idle'] .state-ring__arc { stroke-width: 1.5; }
+.state-ring[data-ring='failed'] .state-ring__arc { stroke-width: 3.5; }
+/* The ring is the avatar's frame: the mark sits in it alone, in the agent's colour. */
+.state-ring > .kit-avatar { background: none; box-shadow: none; color: var(--avatar); }
+@media (prefers-reduced-motion: no-preference) {
+  .state-ring[data-ring='working'] .state-ring__line { animation: state-ring-turn 1.6s linear infinite; }
+  .state-ring[data-ring='needs-you'] .state-ring__line { animation: breathe 1.6s ease-in-out infinite; }
+}
+@keyframes state-ring-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+@container pane-head (max-width: 28rem) { .pane-head__project { font-size: var(--text-20); gap: var(--space-1); } }
+/* In the narrowest card the project's name has the room alone: the folder icon and the agent's name go (its tooltip keeps them). */
+@container pane-head (max-width: 22rem) {
+  .pane-head__project { font-size: var(--text-title); line-height: 1.25; }
+  .pane-head__project > :not(bdi), .pane-head__agent { display: none; }
+  .pane-head__who[data-head-view='project'] { gap: var(--space-1); }
+  [data-head-view='project'] .pane-head__where > .pane-head__word-state::before { content: none; }
+}
+/* A card without a strip also holds the pane's tools: there the name is smaller, then the ring gives it its room (the state's word stays),
+   and where only a sliver of it would be left the ring stands alone, the names its accessible name and tooltip. */
+@container pane-head (max-width: 19rem) { .pane-head--bar .pane-head__project { font-size: var(--text-body); } }
+@container pane-head (min-width: 15rem) and (max-width: 17rem) { .pane-head--bar [data-head-view='project'] .pane-head__turn { @apply sr-only; } }
+@container pane-head (max-width: 15rem) { .pane-head--bar [data-head-view='project'] .pane-head__names { @apply sr-only; } }
 /* t-4420 slice B: a frame with one agent pane has no bar; its card is the bar. The name is where the pane is dragged from, ⋯ (and
    Restore) and Close pane sit at the card's end, and the machine's colour runs along its lower edge. Nothing beside a narrow card marks
    the state, so below 28rem it keeps the state's mark (its word in the tooltip) in place of the pill and leaves Restart and Stop to ⋯;
@@ -882,7 +925,7 @@
   .pane-head--bar .pane-head__mark { display: flex; }
   .pane-head--bar [data-pane-restart], .pane-head--bar [data-pane-stop] { display: none; }
 }
-@container pane-head (max-width: 17rem) { .pane-head--bar .pane-head__names { @apply sr-only; } }
+@container pane-head (max-width: 17rem) { .pane-head--bar [data-head-view='agent'] .pane-head__names { @apply sr-only; } }
 /* t-4585: there the empty spacer goes (its gap with it; the views keep to the end on their own margin) and the grip's gap halves, so the
    avatar with the state's mark, the whole views and ⋯ with Close still fit a card of 13rem. The card itself is the query's container,
    so its own gap cannot change here. */
@@ -1503,7 +1546,7 @@ body:has([data-safe-mode='bar']) [data-safe-mode='float'] { display: none; }
 /* Motion: follow the system (today's), reduced (as the system's reduced-motion setting, tokens.css: every duration token is 0, so the
    shell's entrances and badges stand still too; t-3844), or off. */
 :root:is([data-motion='reduced'], [data-motion='off']) { --motion-fast: 0ms; --motion-base: 0ms; --duration-1: 0ms; --duration-2: 0ms; --duration-3: 0ms; }
-:root[data-motion='reduced'] :is(.state__mark, .chat-dot--pulse, .skeleton) { animation: none !important; }
+:root[data-motion='reduced'] :is(.state__mark, .state-ring__line, .chat-dot--pulse, .skeleton) { animation: none !important; }
 :root[data-motion='off'] :is(*, *::before, *::after) { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 
 /* The agent's entries in a conversation sit on the pane; a theme that colours them gives them a box. */

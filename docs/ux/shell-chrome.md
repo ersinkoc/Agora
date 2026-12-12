@@ -189,6 +189,16 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   small panes). Someone who may not close the
   agent gets the views only. To leave room for the name, Restart and Stop use icons below 44rem and the view buttons use icons below
   40rem. Their labels remain available to assistive technology and in tooltips. The views’ frame keeps its contents inside (t-4585).
+- **The head card's other view: the project first.** With many agents on many projects open, a tired eye can miss the small project name
+  and send a command to the wrong one. A click on the card's name (or Enter on the agent's mark) turns the card of every pane on this device to its
+  project's name in the display size, beside the project's coloured folder (ADR-0113), over "agent · machine · state"; another click
+  turns them back. The agent first is the default, and the choice is kept in the browser (`agora.paneHead.v1`). **It takes the same room:**
+  the card's width and height, its buttons and the screen under it do not move. The state's pill becomes a ring around the agent's mark
+  ([visual-language.md](visual-language.md#agent-state-language)) with its word in the second line. A narrow card gives up the machine,
+  then the agent's name, and draws the project smaller; a lone pane's card below 17rem leaves the ring out, and below 15rem keeps the
+  ring alone, with the names as its tooltip. A short pane shows the project's name alone. A drag of the name still moves the pane and
+  turns nothing, its context menu is the same, and a click leaves the focus on the pane
+  (screens `docs/ux/screens/pane-head-card/project-first-{dark,light}.png`).
 - **A lone agent pane has no strip** (t-4420 slice B): a frame that holds one pane showing an agent, without tabs, draws no strip; its
   head card is its strip. The avatar and name are where the pane is dragged from and its context menu opens (the name is the grip's
   tooltip), ⋯ (and Restore while maximized) and Close pane sit at the card's end, the machine's colour runs along its lower edge,
