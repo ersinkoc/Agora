@@ -227,6 +227,22 @@ describe('notices in Team chat', () => {
     expect(shown[0]).toContain('#ops');
     expect(host.querySelectorAll('[data-notice-id] button, button[data-notice-id]')).toHaveLength(0);
   });
+
+  // ADR-0169 Amendment B (t-6526): a flow's message to the person says the flow and its text as plain text, never as markup, with the
+  // task's project and title.
+  it('shows a flow\'s message to the person as its flow\'s plain text', () => {
+    const rows = [{ id: 'flow-f1', channel: '', project: 'demo', atMs: 3000, title: 'Fix the login', flow: { name: 'tri‮age', text: '<b>Look</b>\n  at it' } }];
+    act(() => root.render(<TeamChat messages={[]} notices={rows} now={4000} />));
+    const row = host.querySelector('[data-notice-id="flow-f1"]');
+    expect(row?.textContent).toContain('Flow tri');
+    expect(row?.textContent).not.toContain('\u202e');
+    expect(row?.textContent).toContain('to you');
+    expect(row?.querySelector('.team-msg__body')?.textContent).toBe('<b>Look</b> at it');
+    expect(row?.querySelector('b')).toBeNull();
+    expect(row?.textContent).toContain('Fix the login');
+    expect(row?.textContent).toContain('demo');
+    expect(row?.textContent).not.toContain('accepted');
+  });
 });
 
 describe('the channel setting on the board card', () => {

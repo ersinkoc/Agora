@@ -3176,6 +3176,9 @@ team-chat-notice-yours = A task you gave
 team-chat-notice-your-leader = A task your leader gave
 board-notices-dispatcher = Tell whoever gave a task to an agent when it is accepted
 team-chat-notice-unseen = A task this window has not seen yet
+# ADR-0169 Amendment B: a flow's message to the person as a Team chat row: "Flow triage · to you · 2 min ago", then the flow's own text.
+team-chat-flow-from = Flow { $flow }
+team-chat-flow-to = to you
 # t-3741: a person's message in Team chat, and the composer that writes one.
 team-chat-you = You
 team-chat-person-owner = Owner

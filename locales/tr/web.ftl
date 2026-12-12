@@ -3044,6 +3044,8 @@ team-chat-notice-yours = Verdiğiniz bir görev
 team-chat-notice-your-leader = Liderinizin verdiği bir görev
 board-notices-dispatcher = Görevi bir ajana veren kişiye, görev kabul edilince haber ver
 team-chat-notice-unseen = Bu pencerenin henüz görmediği bir görev
+team-chat-flow-from = Akış { $flow }
+team-chat-flow-to = size
 # t-3741: bir kişinin Takım sohbetindeki mesajı ve onu yazan alan.
 team-chat-you = Sen
 team-chat-person-owner = Sahip

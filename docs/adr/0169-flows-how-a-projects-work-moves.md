@@ -384,6 +384,14 @@ by its step; the hub takes the text and the recipient from the owner's signed st
 - **Step 3, the node** (t-6526): a node offers the capability, and its driver tells the hub each `message` step to the person after the
   step's commit (`LocalBoards::tell_person`, with the team's and flows' events; kept through a restate, which does not say it again).
   A hub that did not agree gets it without its body. The node's log keeps its line as before.
+- **Step 4, the window and the terminal client** (t-6526): Team chat shows each of the newest five flow messages as its own row, beside
+  "A task you gave": "Flow ‹name› · to you" and the time, then the text as one plain line (the whole text its tooltip), with the task's
+  project and title; like the notice rows it opens nothing, so the task's link is its title (`TeamChat` `FlowRow`, `flowRows` in
+  `apps/web/src/net/notices.ts`; screens `docs/ux/screens/team-chat-flow-message-{dark,light}.png`, from
+  `scripts/screenshots-flow-message.mjs`). Like those rows it is in the right sidebar's Team chat only, not yet in the Team chat
+  place or the phone's (`docs/backlog/follow-ups.md`). The terminal client lists them the same way (`agora_tui::traffic` `flow_rows`). Both read the page's
+  next cursor as the later of each list's last row. A window or terminal client from before this step shows none of them and pages
+  after its last notice only: past a page that holds flow messages it may read some rows again or stop before the last page.
 
 ### Alternatives considered
 

@@ -231,6 +231,15 @@ pub struct Notice {
     pub personal: bool,
     pub accepted_ms: u64,
     pub created_ms: u64,
+    /// ADR-0169 Amendment B: a flow's message to this person (`personal` too), in place of an accepted task.
+    pub flow: Option<FlowSays>,
+}
+
+/// ADR-0169 Amendment B: a flow's name and its `message` step's text, from the owner's signed statement (untrusted: plain text only).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowSays {
+    pub name: String,
+    pub text: String,
 }
 
 /// A notice as a team chat row: the board's task title (plain, one line; `None` when the snapshot has not got the task) and the
@@ -239,16 +248,21 @@ pub struct Notice {
 pub struct NoticeRow {
     pub channel: String,
     pub personal: bool,
+    /// A flow's message to this person (one line each), not an accepted task.
+    pub flow: Option<FlowSays>,
     pub title: Option<String>,
     pub project: String,
     pub at_ms: u64,
 }
 
-/// The most notice rows of each sort (channel, personal) the team chat shows, as the web window.
+/// The most notice rows of each sort (channel, personal, a flow's message) the team chat shows, as the web window.
 pub const NOTICE_ROWS: usize = 5;
 
 fn notice_rows(s: &Snapshot, notices: &[Notice], personal: bool) -> Vec<NoticeRow> {
-    let mut list: Vec<&Notice> = notices.iter().filter(|n| n.personal == personal).collect();
+    let mut list: Vec<&Notice> = notices
+        .iter()
+        .filter(|n| n.personal == personal && n.flow.is_none())
+        .collect();
     list.sort_by(|a, b| {
         b.accepted_ms
             .cmp(&a.accepted_ms)
@@ -260,19 +274,54 @@ fn notice_rows(s: &Snapshot, notices: &[Notice], personal: bool) -> Vec<NoticeRo
         .map(|n| NoticeRow {
             channel: crate::board::one_line(&n.channel, 40),
             personal,
-            title: s
-                .tasks
-                .iter()
-                .find(|t| {
-                    t.local_board_node_id.is_empty()
-                        && t.project_id == n.project_id
-                        && t.task_id == n.task_id
-                })
-                .map(|t| crate::board::one_line(&t.title, crate::board::TITLE_MAX)),
+            flow: None,
+            title: task_title(s, n),
             project: crate::board::project_label(s, &n.project_id),
             at_ms: n.accepted_ms,
         })
         .collect()
+}
+
+/// The longest flow text a row keeps (the hub's bound is 1,024 bytes; the row cuts it to its width).
+const FLOW_TEXT_MAX: usize = 1024;
+
+/// ADR-0169 Amendment B: the newest flow messages to this person as rows, each its flow's name and text as one plain line.
+fn flow_rows(s: &Snapshot, notices: &[Notice]) -> Vec<NoticeRow> {
+    let mut list: Vec<(&Notice, &FlowSays)> = notices
+        .iter()
+        .filter_map(|n| n.flow.as_ref().map(|f| (n, f)))
+        .collect();
+    list.sort_by(|(a, _), (b, _)| {
+        b.created_ms
+            .cmp(&a.created_ms)
+            .then_with(|| b.notice_id.cmp(&a.notice_id))
+    });
+    list.into_iter()
+        .take(NOTICE_ROWS)
+        .map(|(n, f)| NoticeRow {
+            channel: String::new(),
+            personal: true,
+            flow: Some(FlowSays {
+                name: crate::board::one_line(&f.name, 40),
+                text: crate::board::one_line(&f.text, FLOW_TEXT_MAX),
+            }),
+            title: task_title(s, n),
+            project: crate::board::project_label(s, &n.project_id),
+            at_ms: n.created_ms,
+        })
+        .collect()
+}
+
+/// The board's title of a notice's task (plain, one line), when the snapshot has the task.
+fn task_title(s: &Snapshot, n: &Notice) -> Option<String> {
+    s.tasks
+        .iter()
+        .find(|t| {
+            t.local_board_node_id.is_empty()
+                && t.project_id == n.project_id
+                && t.task_id == n.task_id
+        })
+        .map(|t| crate::board::one_line(&t.title, crate::board::TITLE_MAX))
 }
 
 /// What a line of the map stands for.
@@ -449,6 +498,7 @@ impl Traffic {
             .collect();
         let mut rows = notice_rows(s, notices, false);
         rows.extend(notice_rows(s, notices, true));
+        rows.extend(flow_rows(s, notices));
         Traffic {
             messages,
             map,
@@ -792,6 +842,7 @@ mod tests {
             personal,
             accepted_ms: i,
             created_ms: i,
+            flow: None,
         };
         let mut notices: Vec<Notice> = (1..=7).map(|i| notice(i, false, "t9")).collect();
         notices.push(notice(20, true, "t1"));
@@ -803,6 +854,38 @@ mod tests {
         let mine = tr.notices.last().unwrap();
         assert!(mine.personal);
         assert_eq!(mine.title.as_deref(), Some("Ship[2J it"));
+        assert_eq!(mine.flow, None);
+        // ADR-0169 Amendment B (t-6526): a flow's messages are a sort of their own, by when they were kept, as one plain line each.
+        let said = |i: u64, text: &str| Notice {
+            flow: Some(FlowSays {
+                name: "tri\x1b[2Jage".into(),
+                text: text.into(),
+            }),
+            ..notice(i, true, "t1")
+        };
+        notices.extend((30..=36).map(|i| said(i, "Look\n  at\x1b[2J it")));
+        let tr = Traffic::of(&s, &[], &|_| String::new(), 0, &notices);
+        assert_eq!(tr.notices.len(), 2 * NOTICE_ROWS + 1);
+        let flows: Vec<&NoticeRow> = tr.notices.iter().filter(|n| n.flow.is_some()).collect();
+        assert_eq!(flows.len(), NOTICE_ROWS);
+        assert_eq!(flows[0].at_ms, 36, "newest first");
+        assert!(flows[0].personal);
+        assert_eq!(
+            flows[0].flow,
+            Some(FlowSays {
+                name: "tri[2Jage".into(),
+                text: "Look at[2J it".into(),
+            })
+        );
+        assert_eq!(flows[0].title.as_deref(), Some("Ship[2J it"));
+        assert_eq!(
+            tr.notices
+                .iter()
+                .filter(|n| n.personal && n.flow.is_none())
+                .count(),
+            1,
+            "a flow's message is no accepted task"
+        );
     }
 
     #[test]

@@ -1245,7 +1245,7 @@ fn read_notices(session: &mut Session, c: &mut Console) {
     let mut rows: Vec<Notice> = c.notices.clone();
     if !c.notices_refused.0 {
         match session.personal_notices() {
-            Ok(list) => {
+            Ok((list, flows)) => {
                 rows.retain(|n| !n.personal);
                 rows.extend(list.into_iter().map(|n| Notice {
                     notice_id: n.notice_id,
@@ -1255,6 +1255,21 @@ fn read_notices(session: &mut Session, c: &mut Console) {
                     personal: true,
                     accepted_ms: n.accepted_ms,
                     created_ms: n.created_ms,
+                    flow: None,
+                }));
+                // ADR-0169 Amendment B: a flow's messages to this person, its flow's name and text as the owner's statement says.
+                rows.extend(flows.into_iter().map(|n| Notice {
+                    notice_id: n.notice_id,
+                    project_id: n.project_id,
+                    task_id: n.task_id,
+                    channel: String::new(),
+                    personal: true,
+                    accepted_ms: n.created_ms,
+                    created_ms: n.created_ms,
+                    flow: Some(agora_tui::traffic::FlowSays {
+                        name: n.flow_name,
+                        text: n.text,
+                    }),
                 }));
             }
             Err(e) => c.notices_refused.0 |= refused(&e),
@@ -1286,6 +1301,7 @@ fn read_notices(session: &mut Session, c: &mut Console) {
                         personal: false,
                         accepted_ms: n.accepted_ms,
                         created_ms: n.created_ms,
+                        flow: None,
                     }));
                 }
                 Err(e) => {

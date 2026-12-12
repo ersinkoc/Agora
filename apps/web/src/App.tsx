@@ -21,7 +21,7 @@ import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { settingsPaletteEntries, settingsSelection } from './settings/search';
 import { ContextMenuHost } from './layout/ContextMenu';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
-import { demoAccounts, demoAgents, demoApprovals, demoBoards, demoLastReply, demoList, demoMachines, demoMailbox, demoMessages, demoPreviewActions, demoPreviewState, demoProjects, demoQuota, demoSessions, demoTeamChatPost, demoTeamPost, demoRenamed, demoRenameMachine, demoRestart, demoRestartMachine, demoNoMail, withDemoReach } from './fixtures';
+import { demoAccounts, demoAgents, demoApprovals, demoBoards, demoLastReply, demoList, demoMachines, demoMailbox, demoMessages, demoPreviewActions, demoPreviewState, demoProjects, demoQuota, demoSessions, demoTeamChatPost, demoTeamPost, demoFlowMessages, demoRenamed, demoRenameMachine, demoRestart, demoRestartMachine, demoNoMail, withDemoReach } from './fixtures';
 import { QuotaProvider } from './components/Quota';
 import { DefaultLoginAccess, type LoginMachine } from './components/DefaultLogins';
 import { demoDiff, demoFiles } from './demoWorkspace';
@@ -112,7 +112,7 @@ import { refusalCode, startRefusalKey } from './net/startRefusal';
 import { accountRefusal, accountsOf, rememberAccounts, setAccountResolver, type AccountRow } from './net/accounts';
 import { sessionsOf, type SessionRow } from './net/sessions';
 import { useUsageReport } from './net/useUsage';
-import { noticeRows, personalRows, readNoticeSettings, saveNoticeChannel, useProjectNotices, usePersonalNotices } from './net/notices';
+import { flowRows, noticeRows, personalRows, readNoticeSettings, saveNoticeChannel, useProjectNotices, usePersonalNotices } from './net/notices';
 import { BoardNoticesContext, type BoardNoticesApi } from './components/BoardNotices';
 import { BoardReviewSwitchContext, type BoardReviewSwitchApi } from './components/BoardReviewSwitch';
 import { REVIEW_SET_CAPABILITY, setReview } from './net/reviewSet';
@@ -1139,11 +1139,15 @@ export function App() {
   // ADR-0130: the owner and members read accepted-task notices from their visible Review-enabled projects.
   const noticesOwner = !!api && role === 'owner';
   const noticeList = useProjectNotices(api?.command, live, role === 'owner' || role === 'member', link === 'live');
-  // ADR-0130 Amendment B: every person's own notices (tasks they gave that were accepted), read by every role, as rows in Team chat too.
+  // ADR-0130 Amendment B: every person's own notices (tasks they gave that were accepted), read by every role, as rows in Team chat too,
+  // and (ADR-0169 Amendment B) the flows' messages to them.
   const personalList = usePersonalNotices(api?.command, live, link === 'live');
   const noticeRowList = useMemo(
-    () => [...noticeRows(noticeList, boardList), ...personalRows(personalList, boardList)].sort((a, b) => b.atMs - a.atMs),
-    [noticeList, personalList, boardList],
+    () => [
+      ...noticeRows(noticeList, boardList), ...personalRows(personalList.notices, boardList), ...flowRows(personalList.flows, boardList),
+      ...(hub ? [] : demoFlowMessages()),
+    ].sort((a, b) => b.atMs - a.atMs),
+    [noticeList, personalList, boardList, hub],
   );
   const readNotices = useMemo(() => (api && noticesOwner ? (projectId: string) => readNoticeSettings(api.command, projectId) : undefined), [api, noticesOwner, link === 'live']); // eslint-disable-line react-hooks/exhaustive-deps
   const boardNotices = useMemo<BoardNoticesApi | undefined>(() => (api && readNotices ? {

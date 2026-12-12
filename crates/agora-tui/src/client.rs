@@ -1114,12 +1114,21 @@ impl Session {
         self.seen.notice_hints
     }
 
-    /// ADR-0130 Amendment B: this person's own notices (tasks they gave that were accepted), from the start, following `more` for at most
-    /// four pages of 50 (the web window's bound).
+    /// ADR-0130 Amendment B: this person's own notices (tasks they gave that were accepted), and (ADR-0169 Amendment B) the flows'
+    /// messages to them, from the start, following `more` for at most four pages of 50 (the web window's bound). The cursor runs over
+    /// both lists in one order (created, then id): the next page starts after the later of each list's last row.
+    #[allow(clippy::type_complexity)]
     pub fn personal_notices(
         &mut self,
-    ) -> Result<Vec<agora_protocol::v1::PersonalNotice>, ErrorInfo> {
+    ) -> Result<
+        (
+            Vec<agora_protocol::v1::PersonalNotice>,
+            Vec<agora_protocol::v1::FlowPersonNotice>,
+        ),
+        ErrorInfo,
+    > {
         let mut rows: Vec<agora_protocol::v1::PersonalNotice> = Vec::new();
+        let mut flows: Vec<agora_protocol::v1::FlowPersonNotice> = Vec::new();
         let (mut after_created_ms, mut after_notice_id) = (0, String::new());
         for _ in 0..4 {
             let ok = self.command_info(
@@ -1137,17 +1146,31 @@ impl Session {
                 break;
             };
             let more = page.more;
-            rows.extend(
-                page.notices
-                    .into_iter()
-                    .filter(|n| !n.notice_id.is_empty() && !n.project_id.is_empty()),
-            );
-            let Some(last) = rows.last().filter(|_| more) else {
+            let got: Vec<_> = page
+                .notices
+                .into_iter()
+                .filter(|n| !n.notice_id.is_empty() && !n.project_id.is_empty())
+                .collect();
+            let said: Vec<_> = page
+                .flow_messages
+                .into_iter()
+                .filter(|n| !n.notice_id.is_empty() && !n.project_id.is_empty())
+                .collect();
+            let last = [
+                got.last().map(|n| (n.created_ms, n.notice_id.clone())),
+                said.last().map(|n| (n.created_ms, n.notice_id.clone())),
+            ]
+            .into_iter()
+            .flatten()
+            .max();
+            rows.extend(got);
+            flows.extend(said);
+            let Some(last) = last.filter(|_| more) else {
                 break;
             };
-            (after_created_ms, after_notice_id) = (last.created_ms, last.notice_id.clone());
+            (after_created_ms, after_notice_id) = last;
         }
-        Ok(rows)
+        Ok((rows, flows))
     }
 
     /// ADR-0130: notices for a visible project, from the start, at most four pages of 50.

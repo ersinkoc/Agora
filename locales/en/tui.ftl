@@ -927,6 +927,9 @@ tui-helpers-revoked = Taken back: the agent asks again for the next one.
 tui-notice-accepted = task accepted
 tui-notice-yours = A task you gave
 tui-notice-unseen = A task this window has not seen yet
+# ADR-0169 Amendment B: a flow's message to the person in the team chat: "» Flow triage · to you", then the flow's own text.
+tui-notice-flow = Flow { $flow }
+tui-notice-flow-to = to you
 # M8.9: the Changes panel in the terminal client.
 tui-changes-asking = Asking its machine what changed…
 tui-changes-hidden = content hidden: it may hold a secret

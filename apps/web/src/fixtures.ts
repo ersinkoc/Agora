@@ -8,6 +8,7 @@ import type { BoardModel, BoardTaskModel } from './net/view';
 import type { MachineModel, MessageModel } from './net/view';
 import type { QuotaObs } from './net/quota';
 import { markMine, type TeamChatPostAccess } from './net/teamChatPost';
+import type { NoticeRowModel } from './net/notices';
 
 // Demo data for the gallery and the first Home screen until the hub connection feeds the store.
 // ADR-0134 decision 4 (M3.10): the demo machine's accounts for Codex, for the start window's Account row and an agent's pane.
@@ -54,6 +55,18 @@ if (demoHeld()) {
 /** `?demo-team-post` (screenshots only, as `?demo-standby-behind`): Team chat shows a person's message and its composer (t-3741). */
 export function demoTeamPost(): boolean {
   try { return new URLSearchParams(location.search).has('demo-team-post'); } catch { return false; }
+}
+
+/** `?demo-flow-message` (screenshots only): Team chat shows a flow's message to the person beside a task they gave (ADR-0169 Amendment
+ *  B, t-6526). */
+export function demoFlowMessages(): NoticeRowModel[] {
+  try { if (!new URLSearchParams(location.search).has('demo-flow-message')) return []; } catch { return []; }
+  const now = Date.now();
+  return [
+    { id: 'flow-demo', channel: '', project: 'agora', atMs: now - 60_000, title: 'Fix the login redirect',
+      flow: { name: 'triage', text: 'A task waits for a reviewer. Please look at it before the evening.' } },
+    { id: 'personal-demo', channel: '', project: 'agora', atMs: now - 9 * 60_000, personal: true, title: 'Add a changelog fragment' },
+  ];
 }
 
 /** t-3741: the composer's stand-in for the hub under `?demo-team-post`: nothing is sent; it answers as a hub would. */

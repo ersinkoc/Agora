@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The Team chat place and the phone's Team chat show no notice rows** (t-6526, 2026-12-12; seen in the demo window). An accepted
+  task's notice (ADR-0130) and a flow's message to the person (ADR-0169 Amendment B) are rows of the right sidebar's Team chat only
+  (`ChannelNotices`); the mailbox that the Team chat place and the phone now draw lists messages alone, so a person on the phone never
+  sees a flow's message.
 - **One damaged review on a machine's board below version 6 sets the whole store aside** (t-6485, 2026-12-12; not proved). The
   version-6 check (`local_board.rs`, before `sort_rows`) refuses the whole store when any row looks person-finished, and a review whose
   metadata decodes to its default (empty bytes) counts as one; t-6454 sets a damaged card aside alone. Making it a per-row reason

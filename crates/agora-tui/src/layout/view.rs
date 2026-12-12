@@ -810,12 +810,24 @@ fn team_chat(
     notices.sort_by_key(|n| std::cmp::Reverse(n.at_ms));
     let mut notices = notices.into_iter().peekable();
     let notice_lines = |lines: &mut Vec<Line<'static>>, n: &crate::traffic::NoticeRow| {
-        let who = if n.personal {
-            t(key!("tui-notice-yours"), &[])
+        // ADR-0169 Amendment B: a flow's message to the person says its flow, then its text (plain, one line) where a task's title goes.
+        let head = if let Some(f) = &n.flow {
+            format!(
+                "» {} · {}",
+                t(
+                    key!("tui-notice-flow"),
+                    &[("flow", Arg::Str(f.name.clone()))]
+                ),
+                t(key!("tui-notice-flow-to"), &[])
+            )
         } else {
-            n.channel.clone()
+            let who = if n.personal {
+                t(key!("tui-notice-yours"), &[])
+            } else {
+                n.channel.clone()
+            };
+            format!("✓ {who} · {}", t(key!("tui-notice-accepted"), &[]))
         };
-        let head = format!("✓ {who} · {}", t(key!("tui-notice-accepted"), &[]));
         let when = ago(tr.now_ms, n.at_ms, t);
         lines.push(Line::from(vec![
             Span::styled(
@@ -827,10 +839,11 @@ fn team_chat(
             ),
             Span::styled(format!("  {when}"), st.dim),
         ]));
-        let title = match &n.title {
-            Some(title) if title.is_empty() => t(key!("tui-board-untitled"), &[]),
-            Some(title) => title.clone(),
-            None => t(key!("tui-notice-unseen"), &[]),
+        let title = match (&n.flow, &n.title) {
+            (Some(f), _) => f.text.clone(),
+            (None, Some(title)) if title.is_empty() => t(key!("tui-board-untitled"), &[]),
+            (None, Some(title)) => title.clone(),
+            (None, None) => t(key!("tui-notice-unseen"), &[]),
         };
         lines.push(Line::raw(format!(
             "  {}",
@@ -1457,6 +1470,63 @@ mod tests {
     use super::super::tree::Layout;
     use super::*;
 
+    /// ADR-0169 Amendment B (t-6526): a flow's message to the person says its flow and "to you", then its text as one plain line (an
+    /// escape is shown, never applied) with the project, and no "task accepted".
+    #[test]
+    fn a_flows_message_to_the_person_is_its_flow_and_its_plain_text() {
+        let notices = [crate::traffic::Notice {
+            notice_id: "f1".into(),
+            project_id: "p".into(),
+            task_id: "t1".into(),
+            channel: String::new(),
+            personal: true,
+            accepted_ms: 1_000,
+            created_ms: 1_000,
+            flow: Some(crate::traffic::FlowSays {
+                name: "triage".into(),
+                text: "Look\n  at\x1b[2J it".into(),
+            }),
+        }];
+        let tr = crate::traffic::Traffic::of(
+            &agora_protocol::v1::Snapshot::default(),
+            &[],
+            &|_| String::new(),
+            61_000,
+            &notices,
+        );
+        let text = |id: &str, args: &[(&str, Arg)]| {
+            let args: Vec<String> = args
+                .iter()
+                .map(|(k, v)| match v {
+                    Arg::Str(s) => format!("{k}={s}"),
+                    Arg::Num(n) => format!("{k}={n}"),
+                })
+                .collect();
+            format!("{id}({})", args.join(","))
+        };
+        let st = PaneStyles {
+            strong: Style::default(),
+            dim: Style::default(),
+            chosen: Style::default(),
+            attention: Style::default(),
+            line: Style::default(),
+            divider: "│",
+            themed: false,
+        };
+        let lines: Vec<String> = team_chat(&tr, 120, &text, &st)
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        let all = lines.join("\n");
+        assert!(
+            lines[0].starts_with("» tui-notice-flow(flow=triage) · tui-notice-flow-to()"),
+            "{all}"
+        );
+        assert!(lines[1].contains("Look at[2J it · p"), "{all}");
+        assert!(!all.contains('\x1b'), "{all}");
+        assert!(!all.contains("tui-notice-accepted"), "{all}");
+    }
+
     fn grid(preset: Preset, n: usize) -> Workspace {
         reduce(
             &Workspace::of(Layout::default_layout()),
@@ -1613,6 +1683,7 @@ mod tests {
             personal: false,
             accepted_ms: 1_500,
             created_ms: 1_500,
+            flow: None,
         }];
         let panels = crate::panels::Panels {
             traffic: Some(crate::traffic::Traffic::of(

@@ -136,14 +136,33 @@ export function useProjectNotices(command: Command | undefined, view: View | und
 }
 
 /** A notice as a Team chat row: the board's task title (untrusted, shown as plain text by the row) and the project's name. `personal`: a
- *  task this person gave (ADR-0130 Amendment B), which has no channel; `byLeader`: their leader gave it under their permission (t-6239). */
-export interface NoticeRowModel { id: string; channel: string; title?: string; project: string; atMs: number; personal?: true; byLeader?: true }
+ *  task this person gave (ADR-0130 Amendment B), which has no channel; `byLeader`: their leader gave it under their permission (t-6239);
+ *  `flow`: a flow's message to this person (ADR-0169 Amendment B), its flow's name and text from the owner's statement (untrusted). */
+export interface NoticeRowModel {
+  id: string; channel: string; title?: string; project: string; atMs: number; personal?: true; byLeader?: true;
+  flow?: { name: string; text: string };
+}
 
 // ---- ADR-0130 Amendment B: this person's own notices (tasks they gave that were accepted) ----------------------------------------------
 
 /** One accepted task this person gave, or their leader gave under their permission (`byLeader`, t-6239). No reviewer identity. */
 export interface PersonalNoticeModel {
   id: string; projectId: string; taskId: string; revision: number; acceptedMs: number; createdMs: number; byLeader?: true;
+}
+
+/** ADR-0169 Amendment B: a flow's message to this person, its text from the step of the statement the owner signed. */
+export interface FlowNoticeModel { id: string; projectId: string; taskId: string; flowName: string; text: string; createdMs: number }
+
+/** This person's own lists: accepted tasks they gave, and flows' messages to them. */
+export interface PersonalLists { notices: PersonalNoticeModel[]; flows: FlowNoticeModel[] }
+
+const NO_LISTS: PersonalLists = { notices: [], flows: [] };
+
+function flowOf(n: agora.v1.FlowPersonNotice.$Properties): FlowNoticeModel {
+  return {
+    id: n.noticeId ?? '', projectId: n.projectId ?? '', taskId: n.taskId ?? '', flowName: n.flowName ?? '', text: n.text ?? '',
+    createdMs: num(n.createdMs),
+  };
 }
 
 function personalOf(n: agora.v1.PersonalNotice.$Properties): PersonalNoticeModel {
@@ -153,21 +172,27 @@ function personalOf(n: agora.v1.PersonalNotice.$Properties): PersonalNoticeModel
   };
 }
 
-/** This person's notices from the start, following `more` for at most `NOTICE_PAGES` pages. */
-export async function readPersonalNotices(command: Command): Promise<PersonalNoticeModel[]> {
-  const rows: PersonalNoticeModel[] = [];
+/** This person's notices and flow messages from the start, following `more` for at most `NOTICE_PAGES` pages. The cursor runs over
+ *  both lists in one order (created, then id), so the next page starts after the later of each list's last row. */
+export async function readPersonalNotices(command: Command): Promise<PersonalLists> {
+  const lists: PersonalLists = { notices: [], flows: [] };
   let afterCreatedMs = 0;
   let afterNoticeId = '';
   for (let page = 0; page < NOTICE_PAGES; page++) {
     const r = await command('', { personalNoticesPage: { afterCreatedMs, afterNoticeId, limit: NOTICE_PAGE } });
     const got = (r.personalNoticesPage?.notices ?? []).map(personalOf).filter((n) => n.id && n.projectId);
-    rows.push(...got);
-    const last = got[got.length - 1];
+    const flows = (r.personalNoticesPage?.flowMessages ?? []).map(flowOf).filter((n) => n.id && n.projectId);
+    lists.notices.push(...got);
+    lists.flows.push(...flows);
+    const last = [got[got.length - 1], flows[flows.length - 1]]
+      .filter((n): n is PersonalNoticeModel | FlowNoticeModel => !!n)
+      .reduce<{ createdMs: number; id: string } | undefined>(
+        (a, n) => !a || n.createdMs > a.createdMs || (n.createdMs === a.createdMs && n.id > a.id) ? n : a, undefined);
     if (!r.personalNoticesPage?.more || !last) break;
     afterCreatedMs = last.createdMs;
     afterNoticeId = last.id;
   }
-  return rows;
+  return lists;
 }
 
 /**
@@ -175,15 +200,15 @@ export async function readPersonalNotices(command: Command): Promise<PersonalNot
  * hands this person's windows (`View.personalHint`); each read replaces the rows, so the hub's expiry, eviction and access checks show
  * here too. A refusal (a hub that predates them) stops asking until the next connection; an older answer never replaces a newer one.
  */
-export function usePersonalNotices(command: Command | undefined, view: View | undefined, connected: boolean): PersonalNoticeModel[] {
-  const [rows, setRows] = useState<PersonalNoticeModel[]>([]);
+export function usePersonalNotices(command: Command | undefined, view: View | undefined, connected: boolean): PersonalLists {
+  const [rows, setRows] = useState<PersonalLists>(NO_LISTS);
   const gen = useRef(0);
   const silenced = useRef(false);
   const asks = !!command && connected;
   const hint = view?.personalHint ?? 0;
   useEffect(() => {
     silenced.current = false;
-    if (!asks) setRows([]);
+    if (!asks) setRows(NO_LISTS);
   }, [asks, command]);
   useEffect(() => {
     if (!asks || !command || silenced.current) return;
@@ -194,7 +219,7 @@ export function usePersonalNotices(command: Command | undefined, view: View | un
     );
     return () => { gen.current++; };
   }, [asks, command, hint]);
-  return asks ? rows : [];
+  return asks ? rows : NO_LISTS;
 }
 
 /** The newest `limit` personal notices as Team chat rows, with titles from the boards (a task the window cannot see has none). */
@@ -209,6 +234,22 @@ export function personalRows(notices: readonly PersonalNoticeModel[], boards: re
       return {
         id: `personal-${n.id}`, channel: '', project: board?.project ?? n.projectId, atMs: n.acceptedMs, personal: true as const,
         ...(n.byLeader ? { byLeader: true as const } : {}), ...(title ? { title } : {}),
+      };
+    });
+}
+
+/** ADR-0169 Amendment B: the newest `limit` flow messages to this person as Team chat rows, with the task's title from the boards. */
+export function flowRows(flows: readonly FlowNoticeModel[], boards: readonly BoardModel[], limit = 5): NoticeRowModel[] {
+  const byProject = new Map(boards.map((b) => [b.projectId, b]));
+  return [...flows]
+    .sort((a, b) => b.createdMs - a.createdMs || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+    .slice(0, limit)
+    .map((n) => {
+      const board = byProject.get(n.projectId);
+      const title = board?.tasks.find((t) => t.taskId === n.taskId)?.title;
+      return {
+        id: `flow-${n.id}`, channel: '', project: board?.project ?? n.projectId, atMs: n.createdMs, flow: { name: n.flowName, text: n.text },
+        ...(title ? { title } : {}),
       };
     });
 }
