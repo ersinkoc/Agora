@@ -292,6 +292,18 @@ pub struct Write {
     pub notices: Vec<Notice>,
     /// The steps taken, for the task's history (a node's own board does not record them yet).
     pub taken: Vec<Taken>,
+    /// ADR-0169 Amendment B: the `message` steps to the person taken, in order, for the board's writer to tell the person who signed
+    /// the statement (a machine names each by its step, the hub writes its row). Sent only after the commit.
+    pub to_person: Vec<PersonMessage>,
+}
+
+/// ADR-0169 Amendment B: a `message` step with `to = "person"` the run took: its task, its step's id and its text, as the signed
+/// statement says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonMessage {
+    pub task: String,
+    pub step_id: String,
+    pub text: String,
 }
 
 /// A give the step asks for, made by the board's owner outside its locks.
@@ -511,6 +523,7 @@ fn decide_step(
     let mut set_aside = None;
     let mut notices = Vec::new();
     let mut taken = Vec::new();
+    let mut to_person = Vec::new();
     let name = statement.name.as_str();
     let id_of = |step: usize| {
         flow.steps
@@ -714,10 +727,17 @@ fn decide_step(
                         })
                         .collect();
                     if to == MessageTo::Person {
-                        // A board has no inbox for the person: its owner's log keeps it (the window shows it).
+                        // The board's owner's log keeps it as before; ADR-0169 Amendment B: the writer also tells the person who
+                        // signed the statement (`Write::to_person`).
                         log.push(format!(
                             "flow: {project} {name}: task {task}: to the person: {text}"
                         ));
+                        to_person.push(PersonMessage {
+                            task: task.clone(),
+                            // The message step itself (the run is at it until `complete`), as `acted` names it.
+                            step_id: id_of(run.step),
+                            text: text.clone(),
+                        });
                     }
                     taken.push(acted("messaged", &run));
                     runner.complete(&mut run, Done::Messaged, &mut rt.used, now_ms);
@@ -786,6 +806,7 @@ fn decide_step(
         set_aside,
         notices,
         taken,
+        to_person,
     }))
 }
 

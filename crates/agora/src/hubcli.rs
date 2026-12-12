@@ -31,9 +31,9 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate), ADR-0163 Amendment B's `board.finish.signed.v1` (its schema step; it leaves with its node
-/// and hub steps), and ADR-0169 Amendment B's `flow.person_message.v1` (t-6526; it leaves with its hub and node steps, both sides
-/// offer it). ADR-0125 Amendment C's `task.review.set.v1` left with its hub step (t-6479).
-/// Earlier ones left: ADR-0169 Amendment A's `flow.shared.v1` with t-6269 S3d-4c (a node offers it under its policy `flow`), ADR-0175's `mesh.reach.v1` with its hub step (t-6332 slice C; a node offers it with its node step), its
+/// and hub steps).
+/// Earlier ones left: ADR-0169 Amendment B's `flow.person_message.v1` with its hub step (t-6526; a node offers it from its node step),
+/// ADR-0125 Amendment C's `task.review.set.v1` with its hub step (t-6479), ADR-0169 Amendment A's `flow.shared.v1` with t-6269 S3d-4c (a node offers it under its policy `flow`), ADR-0175's `mesh.reach.v1` with its hub step (t-6332 slice C; a node offers it with its node step), its
 /// `mesh.notice.v1` with B3 (t-6332, both sides offer it), ADR-0019 Amendment D's `hub.restart.plain.v1` with its hub step (t-6297 D2, offered under `agora supervise hub`),
 /// its `node.restart.v1` with its node step (t-6297, a node offers it under its supervisor and
 /// policy, with the hub's relay), ADR-0073 Amendment A's `node.rename.v1` with its hub step (t-6196), ADR-0172's `github.gh_read.v1` with its
@@ -59,8 +59,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0163 Amendment B (its schema step): a node takes a finish on its own board only signed, from its node step; the hub forwards
     // the window's signature to such a node from its hub step.
     agora_protocol::handshake::BOARD_FINISH_SIGNED_V1,
-    // ADR-0169 Amendment B (t-6526): a node's flow message to the person, read by the hub; offered by both sides from the build steps.
-    agora_protocol::handshake::FLOW_PERSON_MESSAGE_V1,
     // ADR-0142 Amendment C (its schema step): a window's own word, offered from its window step; a node reads only the requests' `tree`.
     agora_protocol::handshake::AGENT_INSTALL_TREE_V1,
 ];
@@ -212,6 +210,10 @@ const HUB_CAPABILITIES: &[&str] = &[
     // named by its exact hash, never making one (`agora_hub::projection`), and scoped as the flow (`scope`). A node offers it from its
     // node step on (`agora_node::uplink_client::CAPABILITIES`).
     agora_protocol::handshake::FLOW_USE_V1,
+    // ADR-0169 Amendment B (t-6526, the hub step): a node's `FlowPersonMessage`, kept as the person's flow message only from the flow
+    // the hub holds in force for that node, its text and person from the owner's signed statement (`agora_hub::hub::flow_person`). A
+    // node offers it from its node step on.
+    agora_protocol::handshake::FLOW_PERSON_MESSAGE_V1,
     // ADR-0175 decision 6 (t-6332 B3): carries a node's notice about its agent (`MeshPost.node_notice`) to the sender's machine, only
     // between two nodes that agreed on it; refused, never passed on as a message, for any other (`agora_hub::server::node_calls`).
     agora_protocol::handshake::MESH_NOTICE_V1,
@@ -5204,6 +5206,16 @@ mod tests {
                 "the hub does not agree on {c}"
             );
         }
+    }
+
+    /// ADR-0169 Amendment B (t-6526, the hub step): the hub agrees on a flow's message to the person; no node offers it before its node
+    /// step.
+    #[test]
+    fn the_hub_agrees_on_a_flows_message_to_the_person() {
+        let c = agora_protocol::handshake::FLOW_PERSON_MESSAGE_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// ADR-0176 (t-6467): the hub agrees on a flow's use, and a node offers it from its node step on.

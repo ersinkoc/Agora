@@ -334,6 +334,23 @@ impl<'a> Devices<'a> {
         self.rows(None)
     }
 
+    /// ADR-0169 Amendment B: the person a live (not revoked) device `id` belongs to on this hub, and its key; `None` for a device this hub
+    /// does not know or that was revoked. Never the person a machine names.
+    pub(crate) fn live_owner_of(&self, id: &str) -> Result<Option<(String, Vec<u8>)>, Error> {
+        let conn = self.store.lock().map_err(store_error)?;
+        let row: Option<(String, Vec<u8>, i64)> = conn
+            .query_row(
+                "SELECT user_id, public_key, revoked_ms FROM user_devices WHERE device_id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| store_error(e.into()))?;
+        Ok(row
+            .filter(|(_, _, revoked_ms)| *revoked_ms == 0)
+            .map(|(user, key, _)| (user, key)))
+    }
+
     pub(crate) fn trusted_key_of(&self, user: &str, id: &str) -> Result<Vec<u8>, Error> {
         let conn = self.store.lock().map_err(store_error)?;
         Self::own_in(&conn, user, id, true)

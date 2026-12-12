@@ -29,6 +29,7 @@ mod activity;
 mod agent_notices;
 mod board_recover;
 mod boards;
+mod flow_person;
 mod flows;
 mod github_drafts;
 pub mod held_notices;
@@ -365,6 +366,8 @@ pub struct Hub {
     pub(crate) github_tasks: crate::dispatch::WriteRates,
     /// t-3741: each person's Team chat posts, across all their windows and sessions.
     team_chat_writes: crate::dispatch::WriteRates,
+    /// ADR-0169 Amendment B (t-6526): the flow messages to the person kept from each machine's events, per writer, project and step.
+    flow_person_rates: crate::dispatch::WriteRates,
     /// t-3741: when the kept Team chat keys were last looked over (the hub's clock, 0 before the first).
     team_chat_pruned_ms: std::sync::atomic::AtomicU64,
     /// ADR-0065: pairing sessions, in memory only.
@@ -684,6 +687,10 @@ impl Hub {
                 team_chat::RATE_WINDOW,
             ),
             team_chat_pruned_ms: std::sync::atomic::AtomicU64::new(0),
+            flow_person_rates: crate::dispatch::WriteRates::new(
+                flow_person::MAX_PER_STEP,
+                flow_person::RATE_WINDOW,
+            ),
             pairing: crate::pairing_net::Shared::new(),
             self_update_lines: crate::self_update_lines::Relay::default(),
             activity_bell: Arc::clone(&activity_bell),

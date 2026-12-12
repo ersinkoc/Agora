@@ -374,6 +374,13 @@ by its step; the hub takes the text and the recipient from the owner's signed st
 - **Step 1, the schema** (t-6526): `FlowPersonMessage` and `Event.flow_person_message = 140` (gated on `flow.person_message.v1`),
   `FlowPersonNotice` and `PersonalNoticesPageResult.flow_messages = 3`, the capability named and offered by neither side, golden fixtures
   in `schema/fixtures/flow-person-message/`. The hub's projection keeps nothing of the event and no window gets it.
+- **Step 2, the hub** (t-6526): the hub agrees on the capability. A machine's event is kept by `agora_hub::hub::flow_person` only as
+  decision 1 says, the signature checked again with the device's key on the hub (a device revoked or forgotten drops it), the task id
+  bounded, a time more than 5 minutes ahead of the hub's clock dropped and at most 60 kept per machine, project and step in an hour (so a
+  machine saying a valid step again and again with new times cannot flood the person's rows); the runner's `Write.to_person` (`agora_mesh::flow_drive`) carries each message step to the person, which the hub's own runner
+  keeps for the person who enabled the flow in the step's commit (decision 4). The rows, their 50 per person apart from the accepted
+  notices, and the page over both lists are `agora_hub::project_notice`. The node's log keeps its line until the node step sends the
+  event.
 
 ### Alternatives considered
 

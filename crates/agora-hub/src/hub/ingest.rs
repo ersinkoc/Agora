@@ -144,6 +144,13 @@ impl Hub {
                     }
                     _ => None,
                 };
+                // ADR-0169 Amendment B (t-6526): a machine's flow message to the person, kept from the owner's signed statement.
+                let person_message = match &event.body {
+                    Some(Body::FlowPersonMessage(m)) => {
+                        Some((event.producer_id.clone(), m.clone()))
+                    }
+                    _ => None,
+                };
                 Self::publish(
                     g,
                     Delivered {
@@ -151,6 +158,14 @@ impl Hub {
                         event: Arc::new(event),
                     },
                 );
+                if let Some((producer, m)) = person_message {
+                    let _ = self.node_flow_person_message(
+                        &g.view,
+                        &producer,
+                        &m,
+                        crate::server::now_ms(),
+                    );
+                }
                 if let Some((key, project_id, before)) = team_before {
                     if let Some(after) = g.view.teams.get(&key).cloned() {
                         if Some(&after) != before.as_ref() {

@@ -108,6 +108,8 @@ pub(crate) struct FlowStepped {
     pub(crate) notices: Vec<agora_mesh::flow_drive::Notice>,
     /// For the cards' history.
     pub(crate) taken: Vec<agora_mesh::flow_drive::Taken>,
+    /// ADR-0169 Amendment B: the `message` steps to the person taken, for the person who signed the statement.
+    pub(crate) to_person: Vec<agora_mesh::flow_drive::PersonMessage>,
 }
 
 /// ADR-0169 Amendment A (t-6269 S3d-1a, S3d-2b): `team`'s flow as the stored board keeps it beside the team (`team.flow`), with what it
@@ -599,7 +601,7 @@ impl super::Boards {
                 .ok()
                 .map(|()| id)
         };
-        let (run, notices, taken) = match decide(step, &before.run, mesh, &mut run_id, log) {
+        let (run, notices, taken, told) = match decide(step, &before.run, mesh, &mut run_id, log) {
             Decision::Wait => return None,
             Decision::Write(w) => {
                 let set = match &w.set_aside {
@@ -607,7 +609,7 @@ impl super::Boards {
                     None => Ok(()),
                 };
                 match set {
-                    Ok(()) => (w.runtime, w.notices, w.taken),
+                    Ok(()) => (w.runtime, w.notices, w.taken, w.to_person),
                     Err(e) => {
                         log.push(format!(
                             "flow: {project} {name}: step not written ({:?})",
@@ -616,7 +618,7 @@ impl super::Boards {
                         if waits(e.code) {
                             return None;
                         }
-                        (refused(&before.run)?, Vec::new(), Vec::new())
+                        (refused(&before.run)?, Vec::new(), Vec::new(), Vec::new())
                     }
                 }
             }
@@ -631,7 +633,7 @@ impl super::Boards {
                         review.as_str()
                     ));
                     made.review_task = Some(review.as_str().to_string());
-                    (made, Vec::new(), Vec::new())
+                    (made, Vec::new(), Vec::new(), Vec::new())
                 }
                 Err(e) => {
                     log.push(format!(
@@ -641,7 +643,7 @@ impl super::Boards {
                     if waits(e.code) {
                         return None;
                     }
-                    (refused(&before.run)?, Vec::new(), Vec::new())
+                    (refused(&before.run)?, Vec::new(), Vec::new(), Vec::new())
                 }
             },
             Decision::Give(give) => return Some(Stepped::Give(give)),
@@ -661,6 +663,7 @@ impl super::Boards {
             run,
             notices,
             taken,
+            to_person: told,
         })))
     }
 

@@ -14,8 +14,13 @@ const SETTINGS_PREFIX: &str = "project_notices.settings.";
 const NOTICE_PREFIX: &str = "project_notices.notice.";
 /// ADR-0130 Amendment B: a person's own notices (tasks they gave that were accepted), keyed by the start of the SHA-256 of their id.
 const PERSONAL_PREFIX: &str = "personal_notices.notice.";
-/// The most personal notices kept for one person.
+/// ADR-0169 Amendment B: a flow's messages to a person, keyed as their notices, and kept apart from them so neither pushes out the other.
+const FLOW_PREFIX: &str = "personal_notices.flow.";
+/// The most personal notices kept for one person, and apart from them, the most flow messages (ADR-0169 Amendment B decision 3).
 pub const PER_RECIPIENT: usize = 50;
+pub const FLOW_PER_RECIPIENT: usize = 50;
+/// The longest flow message text kept, in bytes: a flow's TOML allows no longer one (`agora_core::flow::MAX_TEXT`).
+pub const FLOW_TEXT_MAX: usize = agora_core::flow::MAX_TEXT;
 /// The most notices kept for one project's channel, and on the hub, and how long one is kept.
 pub const PER_CHANNEL: usize = 50;
 pub const ON_HUB: usize = 10_000;
@@ -155,7 +160,7 @@ fn of_project(store: &SqliteStore, project: &str) -> Result<Vec<v1::ProjectNotic
 /// then the oldest beyond 10,000 on the hub. Never touches the board. Read and removed in one write transaction (audit F238).
 pub fn prune(store: &SqliteStore, project: &str, now_ms: u64) -> Result<(), StoreError> {
     let glob = notices_glob(project);
-    store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX], |rows| {
+    store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX, FLOW_PREFIX], |rows| {
         let kept = Kept::of(rows);
         let mine: Vec<&Kept> = kept
             .iter()
@@ -166,7 +171,8 @@ pub fn prune(store: &SqliteStore, project: &str, now_ms: u64) -> Result<(), Stor
     Ok(())
 }
 
-/// A notice as the limits see it: its key, when it was made, its id, and its project (a channel notice; `None` for a personal one).
+/// A notice as the limits see it: its key, when it was made, its id, and its project (a channel notice; `None` for a personal one or a
+/// flow message).
 struct Kept {
     key: String,
     created_ms: u64,
@@ -175,11 +181,19 @@ struct Kept {
 }
 
 impl Kept {
-    /// The channel and personal notices among `rows` (one that cannot be read is left alone).
+    /// The channel and personal notices and flow messages among `rows` (one that cannot be read is left alone).
     fn of(rows: Vec<(String, Vec<u8>)>) -> Vec<Kept> {
         rows.into_iter()
             .filter_map(|(key, bytes)| {
-                if key.starts_with(NOTICE_PREFIX) {
+                if key.starts_with(FLOW_PREFIX) {
+                    let n = v1::FlowPersonNotice::decode(bytes.as_slice()).ok()?;
+                    Some(Kept {
+                        key,
+                        created_ms: n.created_ms,
+                        notice_id: n.notice_id,
+                        project: None,
+                    })
+                } else if key.starts_with(NOTICE_PREFIX) {
                     let n = v1::ProjectNotice::decode(bytes.as_slice()).ok()?;
                     Some(Kept {
                         key,
@@ -228,6 +242,84 @@ fn personal_glob(user: &str) -> String {
     format!("{PERSONAL_PREFIX}{}.", project_part(user))
 }
 
+fn flow_glob(user: &str) -> String {
+    format!("{FLOW_PREFIX}{}.", project_part(user))
+}
+
+/// ADR-0169 Amendment B decision 3: a flow message's id, stable over the board's writer (empty for the hub's own), the project, the
+/// flow's version, the task, the step and the writer's time of it, so an event replayed after a reconnect adds nothing.
+pub fn flow_message_id(
+    writer: &str,
+    project: &str,
+    flow_sha256: &[u8],
+    task: &str,
+    step: &str,
+    at_ms: u64,
+) -> String {
+    let mut h = Sha256::new();
+    for part in [
+        b"flow-message".as_slice(),
+        writer.as_bytes(),
+        project.as_bytes(),
+        flow_sha256,
+        task.as_bytes(),
+        step.as_bytes(),
+        &at_ms.to_be_bytes(),
+    ] {
+        h.update((part.len() as u64).to_be_bytes());
+        h.update(part);
+    }
+    h.finalize()[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A flow's message to one person, as [`flow_message_row`] keeps it.
+pub struct FlowMessage<'a> {
+    /// The board's writer: a machine's own board, or empty for the hub's shared board.
+    pub writer: &'a str,
+    pub project: &'a str,
+    pub flow_sha256: &'a [u8],
+    pub flow_name: &'a str,
+    pub task: &'a str,
+    pub step: &'a str,
+    /// The step's text, from the statement the person signed.
+    pub text: &'a str,
+    /// The writer's time of the step (part of the id only).
+    pub at_ms: u64,
+}
+
+/// ADR-0169 Amendment B: the row (settings key and bytes) of a flow's message `m` to `user`, made at the hub's `now_ms`. The text is cut
+/// to [`FLOW_TEXT_MAX`] bytes on a character boundary.
+pub fn flow_message_row(user: &str, m: &FlowMessage<'_>, now_ms: u64) -> (String, Vec<u8>) {
+    let id = flow_message_id(m.writer, m.project, m.flow_sha256, m.task, m.step, m.at_ms);
+    let mut end = m.text.len().min(FLOW_TEXT_MAX);
+    while !m.text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let notice = v1::FlowPersonNotice {
+        notice_id: id.clone(),
+        project_id: m.project.to_string(),
+        task_id: m.task.to_string(),
+        flow_name: m.flow_name.to_string(),
+        text: m.text[..end].to_string(),
+        created_ms: now_ms,
+    };
+    (format!("{}{id}", flow_glob(user)), notice.encode_to_vec())
+}
+
+fn flow_messages_of(
+    store: &SqliteStore,
+    user: &str,
+) -> Result<Vec<v1::FlowPersonNotice>, StoreError> {
+    Ok(store
+        .settings_with_prefix_keyed(&flow_glob(user))?
+        .into_iter()
+        .filter_map(|(_, b)| v1::FlowPersonNotice::decode(b.as_slice()).ok())
+        .collect())
+}
+
 /// ADR-0130 Amendment B: the personal notice to keep with an acceptance for `user`, who gave the task, or whose leader did (`by_leader`,
 /// t-6239) (its settings key and bytes). Its id is stable per project, task, revision and recipient, so an identical retry never makes a
 /// second.
@@ -274,7 +366,7 @@ fn personal_of(
 /// and removed in one write transaction (audit F238).
 pub fn personal_prune(store: &SqliteStore, user: &str, now_ms: u64) -> Result<(), StoreError> {
     let glob = personal_glob(user);
-    store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX], |rows| {
+    store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX, FLOW_PREFIX], |rows| {
         let kept = Kept::of(rows);
         let mine: Vec<&Kept> = kept
             .iter()
@@ -285,8 +377,21 @@ pub fn personal_prune(store: &SqliteStore, user: &str, now_ms: u64) -> Result<()
     Ok(())
 }
 
-/// One page of `user`'s own notices, oldest first after the cursor, at most `limit` (1 to 50), and whether more follow; a notice of a
-/// project `can_read` refuses now, and an expired one, is not given.
+/// ADR-0169 Amendment B decision 3: removes `user`'s flow messages older than 30 days and the oldest beyond 50 (their accepted-task
+/// notices are counted apart), then applies the hub-wide limit. Read and removed in one write transaction.
+pub fn flow_messages_prune(store: &SqliteStore, user: &str, now_ms: u64) -> Result<(), StoreError> {
+    let glob = flow_glob(user);
+    store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX, FLOW_PREFIX], |rows| {
+        let kept = Kept::of(rows);
+        let mine: Vec<&Kept> = kept.iter().filter(|n| n.key.starts_with(&glob)).collect();
+        gone(&kept, mine, FLOW_PER_RECIPIENT, now_ms)
+    })?;
+    Ok(())
+}
+
+/// One page of `user`'s own notices and flow messages (ADR-0169 Amendment B decision 2), oldest first after the cursor, which runs over
+/// both lists in one order, at most `limit` (1 to 50) of both together, and whether more follow; a notice of a project `can_read`
+/// refuses now, and an expired one, is not given.
 pub fn personal_page(
     store: &SqliteStore,
     user: &str,
@@ -294,25 +399,51 @@ pub fn personal_page(
     now_ms: u64,
     can_read: impl Fn(&str) -> bool,
 ) -> Result<v1::PersonalNoticesPageResult, StoreError> {
+    enum One {
+        Accepted(v1::PersonalNotice),
+        Flow(v1::FlowPersonNotice),
+    }
+    impl One {
+        fn order(&self) -> (u64, &str) {
+            match self {
+                One::Accepted(n) => (n.created_ms, n.notice_id.as_str()),
+                One::Flow(n) => (n.created_ms, n.notice_id.as_str()),
+            }
+        }
+    }
     let limit = req.limit.clamp(1, PAGE_MAX) as usize;
-    let mut mine: Vec<v1::PersonalNotice> = personal_of(store, user)?
+    let shown = |created_ms: u64, notice_id: &str, project: &str| {
+        now_ms.saturating_sub(created_ms) <= KEEP_MS
+            && can_read(project)
+            && (created_ms, notice_id) > (req.after_created_ms, req.after_notice_id.as_str())
+    };
+    let mut mine: Vec<One> = personal_of(store, user)?
         .into_iter()
         .map(|(_, n)| n)
-        .filter(|n| now_ms.saturating_sub(n.created_ms) <= KEEP_MS && can_read(&n.project_id))
-        .filter(|n| {
-            (n.created_ms, n.notice_id.as_str())
-                > (req.after_created_ms, req.after_notice_id.as_str())
-        })
+        .filter(|n| shown(n.created_ms, &n.notice_id, &n.project_id))
+        .map(One::Accepted)
+        .chain(
+            flow_messages_of(store, user)?
+                .into_iter()
+                .filter(|n| shown(n.created_ms, &n.notice_id, &n.project_id))
+                .map(One::Flow),
+        )
         .collect();
-    mine.sort_by(|a, b| (a.created_ms, &a.notice_id).cmp(&(b.created_ms, &b.notice_id)));
+    mine.sort_by(|a, b| a.order().cmp(&b.order()));
     let more = mine.len() > limit;
     mine.truncate(limit);
-    Ok(v1::PersonalNoticesPageResult {
-        notices: mine,
+    let mut page = v1::PersonalNoticesPageResult {
+        notices: Vec::new(),
         more,
-        // ADR-0169 Amendment B: a flow's messages to the person come with its hub step (t-6526).
         flow_messages: Vec::new(),
-    })
+    };
+    for one in mine {
+        match one {
+            One::Accepted(n) => page.notices.push(n),
+            One::Flow(n) => page.flow_messages.push(n),
+        }
+    }
+    Ok(page)
 }
 
 /// ADR-0130 Amendment C (t-6547): one page of `project`'s notices for an agent: those made at `since_ms` or later, oldest first, after the
@@ -573,6 +704,116 @@ mod tests {
         .unwrap()
         .notices
         .is_empty());
+        drop(s);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// ADR-0169 Amendment B decisions 2 and 3 (t-6526): a person's flow messages and accepted-task notices are paged as one list in one
+    /// order, `limit` counting both, each list capped at 50 apart so neither pushes out the other; a flow message's id is stable over
+    /// what it says, its text is cut to the flow's own limit, and a project the person cannot read now is left out.
+    #[test]
+    fn flow_messages_and_notices_page_together_and_are_capped_apart() {
+        let (s, path) = store("flow-messages");
+        let msg = |task: &'static str, text: &'static str, at_ms: u64| FlowMessage {
+            writer: "n1",
+            project: "p",
+            flow_sha256: &[7; 32],
+            flow_name: "lead-dev",
+            task,
+            step: "tell",
+            text,
+            at_ms,
+        };
+        // Stable over what it names; any of it changed, another id.
+        let one = flow_message_row("u", &msg("t-1", "x", 5), 10);
+        assert_eq!(one.0, flow_message_row("u", &msg("t-1", "y", 5), 99).0);
+        assert_ne!(one.0, flow_message_row("u", &msg("t-1", "x", 6), 10).0);
+        assert_ne!(one.0, flow_message_row("u", &msg("t-2", "x", 5), 10).0);
+        assert_ne!(one.0, flow_message_row("v", &msg("t-1", "x", 5), 10).0);
+        let mut other = msg("t-1", "x", 5);
+        other.writer = "";
+        assert_ne!(one.0, flow_message_row("u", &other, 10).0);
+        // The text is cut on a character boundary.
+        let long: &'static str = Box::leak("é".repeat(FLOW_TEXT_MAX).into_boxed_str());
+        let cut = v1::FlowPersonNotice::decode(
+            flow_message_row("u", &msg("t-9", long, 1), 1).1.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(cut.text.len(), FLOW_TEXT_MAX);
+        // Interleaved by time: an accepted-task notice at 20, flow messages at 10 and 30.
+        let now = 1_000;
+        for (task, at) in [("t-1", 10), ("t-3", 30)] {
+            let (k, v) = flow_message_row("u", &msg(task, "look", at), at);
+            s.set_setting(&k, &v).unwrap();
+        }
+        let (k, v) = personal_pending("p", "t-2", 1, 20, "u", false);
+        s.set_setting(&k, &v).unwrap();
+        let req = |limit: u32, after: (u64, &str)| v1::PersonalNoticesPage {
+            limit,
+            after_created_ms: after.0,
+            after_notice_id: after.1.to_string(),
+        };
+        let all = personal_page(&s, "u", &req(50, (0, "")), now, |_| true).unwrap();
+        assert_eq!(
+            (all.flow_messages.len(), all.notices.len(), all.more),
+            (2, 1, false)
+        );
+        let first = personal_page(&s, "u", &req(2, (0, "")), now, |_| true).unwrap();
+        assert_eq!(
+            (
+                first
+                    .flow_messages
+                    .iter()
+                    .map(|m| m.task_id.as_str())
+                    .collect::<Vec<_>>(),
+                first
+                    .notices
+                    .iter()
+                    .map(|n| n.task_id.as_str())
+                    .collect::<Vec<_>>(),
+                first.more
+            ),
+            (vec!["t-1"], vec!["t-2"], true)
+        );
+        let last = &first.notices[0];
+        let rest = personal_page(
+            &s,
+            "u",
+            &req(2, (last.created_ms, &last.notice_id)),
+            now,
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                rest.flow_messages.len(),
+                rest.flow_messages[0].task_id.as_str(),
+                rest.notices.len(),
+                rest.more
+            ),
+            (1, "t-3", 0, false)
+        );
+        // A project the person cannot read now: neither list.
+        let none = personal_page(&s, "u", &req(50, (0, "")), now, |p| p != "p").unwrap();
+        assert!(none.flow_messages.is_empty() && none.notices.is_empty());
+        // 60 flow messages: the newest 50 are kept, and the accepted-task notice too.
+        for i in 0..60u64 {
+            let task: &'static str = Box::leak(format!("t-{}", 100 + i).into_boxed_str());
+            let (k, v) = flow_message_row("u", &msg(task, "look", 100 + i), 100 + i);
+            s.set_setting(&k, &v).unwrap();
+        }
+        flow_messages_prune(&s, "u", 200).unwrap();
+        personal_prune(&s, "u", 200).unwrap();
+        let kept = flow_messages_of(&s, "u").unwrap();
+        assert_eq!(kept.len(), FLOW_PER_RECIPIENT);
+        assert!(
+            kept.iter().all(|m| m.created_ms >= 110),
+            "the oldest went first"
+        );
+        assert_eq!(personal_of(&s, "u").unwrap().len(), 1, "counted apart");
+        // Older than 30 days: gone.
+        flow_messages_prune(&s, "u", 160 + KEEP_MS).unwrap();
+        assert_eq!(flow_messages_of(&s, "u").unwrap().len(), 0);
         drop(s);
         let _ = std::fs::remove_file(&path);
     }

@@ -630,6 +630,7 @@ impl Hub {
                                 run: paused.run,
                                 notices: Vec::new(),
                                 taken: Vec::new(),
+                                to_person: Vec::new(),
                             },
                         )))
                     }
@@ -694,10 +695,47 @@ impl Hub {
                 "",
             )));
         }
-        if let Err(e) = self.store_board(&mut g, project, &key, bodies, (&[], None), now_ms) {
+        // ADR-0169 Amendment B decision 4: a message step to the person is kept for the person whose device signed the statement in
+        // force (`before.by`, checked before the step as `still_vouched`), in the step's own commit.
+        let person_rows: Vec<(String, Vec<u8>)> = done
+            .to_person
+            .iter()
+            .map(|m| {
+                crate::project_notice::flow_message_row(
+                    &before.by,
+                    &crate::project_notice::FlowMessage {
+                        writer: "",
+                        project,
+                        flow_sha256: &kept.sha256,
+                        flow_name: name,
+                        task: &m.task,
+                        step: &m.step_id,
+                        text: &m.text,
+                        at_ms: now_ms,
+                    },
+                    now_ms,
+                )
+            })
+            .collect();
+        if let Err(e) = self.store_board(
+            &mut g,
+            project,
+            &key,
+            bodies,
+            (person_rows.as_slice(), None),
+            now_ms,
+        ) {
             self.boards.restore(project, checkpoint);
             crate::log_line!("flow: shared board {project} not stored: {e:?}");
             return false;
+        }
+        if !person_rows.is_empty() {
+            if let Err(e) =
+                crate::project_notice::flow_messages_prune(self.store(), &before.by, now_ms)
+            {
+                crate::log_line!("flow messages not pruned: {e:?}");
+            }
+            self.raise_personal_hint(&before.by);
         }
         // The machines keep the flow from the owner's statement: a flow that stopped running is told as stopped (S3d-1b).
         if moved {
@@ -787,6 +825,8 @@ impl Hub {
             run,
             notices: Vec::new(),
             taken,
+            // A check is its own step: no message step rides with it.
+            to_person: Vec::new(),
         }
     }
 

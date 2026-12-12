@@ -4337,17 +4337,22 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
     `protocol.capability_missing` `capability` `flow.shared.v1`.
   - **`TaskHistoryKind.FLOW_STEP`** (20, t-6003 Q1): a step the flow in force took on the task, written by the board's writer: the
     actor `flow:<name>`, for the person who enabled it; `text` the step, why (the check's outcome or the board fact) and the loop count.
-- **A flow's message to the person** (ADR-0169 Amendment B, t-6526 schema step; capability `flow.person_message.v1`, offered by
-  neither side until the build steps, then by both):
+- **A flow's message to the person** (ADR-0169 Amendment B, t-6526; capability `flow.person_message.v1`: the hub agrees from its hub
+  step, a node offers it from its node step):
   - **`Event.flow_person_message`** (140, `FlowPersonMessage`: `project_id` 1, `flow_sha256` 2, `task_id` 3, `step_id` 4, `at_ms` 5):
     a node's driver took a `message` step with `to = "person"` on the node's own board. It names the step and carries neither its text
     nor a recipient. Gated (`gated_events::GATED`): a node sends its body only on a link that agreed. No window gets it. The hub takes it
-    only when the flow it holds in force for that writer and project has that hash and `step_id` is such a step of that statement's
-    TOML; the text is that step's `text` and the recipient is the person whose device signed the statement. Anything else is dropped.
+    only when the flow it holds in force for that writer and project has that hash, the statement's bytes hash to it and its signature
+    still holds with that device's key on this hub (a device it does not know, or revoked, drops it), and `step_id` is such a step of
+    that statement's TOML; the text is that step's `text`, the recipient is the person whose device signed the statement on this hub,
+    and `task_id` must be 1 to 64 of `A-Z a-z 0-9 . _ : -`. An `at_ms` more than 5 minutes past the hub's clock is dropped, and at most
+    60 are kept per machine, project and step in an hour. Anything else is dropped and logged (`agora_hub::hub::flow_person`).
   - **`PersonalNoticesPageResult.flow_messages`** (3, `FlowPersonNotice`: `notice_id` 1, `project_id` 2, `task_id` 3, `flow_name` 4,
     `text` 5, `created_ms` 6): the person's flow messages in the same page as their notices, the cursor running over both lists in one
     order and `limit` counting both. `notice_id` is stable over the writer, project, hash, task, step and `at_ms`. At most 50 per
-    person, apart from the 50 accepted-task notices. The hub's own runner writes the same row for a shared project's flow.
+    person, apart from the 50 accepted-task notices, for 30 days, counted in the hub's 10,000 notices. The text is the step's own, at
+    most 1,024 bytes, plain text. The hub's own runner writes the same row for a shared project's flow, for the person who enabled it,
+    in the step's own commit; either way `PersonalNoticesChanged` tells that person's windows.
 - **Error codes**: `flow.not_enabled`, `flow.budget_spent` (`limit`), `flow.policy_off` (`policy`), `flow.check_refused` (`reason`),
   `flow.check_timeout` (`limit_s`), `flow.stale_version`; `docs/specs/error-codes.md`.
 
