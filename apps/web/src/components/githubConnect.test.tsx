@@ -136,10 +136,57 @@ describe('a connected tab', () => {
     expect(text()).toContain("laptop's GitHub login does not work. Run gh auth login there.");
   });
 
-  it('says nothing of a gh login on a GitHub App binding', async () => {
+  it('says nothing of a gh login on a GitHub App binding, and offers no Disconnect there', async () => {
     show({}, { page: { summary: { repository: 'acme/shop', repositoryId: 7, checkedAtMs: Date.now() }, nodeId: 'laptop', online: true } });
     await settle();
     expect(text()).toContain('acme/shop');
     expect(host.querySelector('[data-github-read-only]')).toBeNull();
+    expect(host.querySelector('[data-github-disconnect]')).toBeNull();
+  });
+});
+
+// t-6435 (ADR-0172 decision 3): the owner's Disconnect of a read-only binding, asked first, sent to the machine that keeps it.
+describe("a read-only tab's Disconnect", () => {
+  const readOnly: agora.v1.ProjectGitHubResult.$Properties = { summary: { repository: 'acme/shop', repositoryId: 7, checkedAtMs: Date.now() }, readOnly: true, nodeId: 'server', online: true };
+  const dialog = () => document.body.querySelector('[role=dialog]');
+  const inDialog = (name: string) => [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === name) as HTMLButtonElement | undefined;
+
+  it('asks first; Keep it sends nothing, and Disconnect removes it on that machine and reads the tab again', async () => {
+    const command = show({}, { page: readOnly });
+    await settle();
+    await act(async () => { button(/^Disconnect$/)!.click(); });
+    expect(dialog()?.textContent?.replace(/[⁨⁩]/g, '')).toContain("Stop reading acme/shop with server's GitHub login?");
+    expect(dialog()?.textContent).toContain('Nothing changes on GitHub, and you can connect it again.');
+    // The safe answer has the focus.
+    expect(document.activeElement?.textContent).toBe('Keep it');
+    await act(async () => { inDialog('Keep it')!.click(); });
+    expect(dialog()).toBeNull();
+    expect(command.mock.calls.some(([, b]) => b.projectGithubDisconnect)).toBe(false);
+    const reads = command.mock.calls.filter(([, b]) => b.projectGithubGet).length;
+    await act(async () => { button(/^Disconnect$/)!.click(); });
+    await act(async () => { inDialog('Disconnect')!.click(); });
+    await settle();
+    expect(command.mock.calls.filter(([, b]) => b.projectGithubDisconnect)).toEqual([['server', { projectGithubDisconnect: { projectId: 'id:shop' } }]]);
+    expect(command.mock.calls.filter(([, b]) => b.projectGithubGet).length).toBeGreaterThan(reads);
+  });
+
+  it("says when the machine refused it, and is not offered outside the owner's window", async () => {
+    const command = vi.fn(async (_node: string, body: CommandBody): Promise<agora.v1.CommandOk.$Properties> => {
+      if (body.projectGithubGet) return { projectGithub: readOnly };
+      throw new CommandError('node.offline');
+    });
+    act(() => root.render(<ProjectGitHubContext.Provider value={{ command, live: true, device, machines, owner: true }}>
+      <ProjectGitHub projectId="id:shop" />
+    </ProjectGitHubContext.Provider>));
+    await settle();
+    await act(async () => { button(/^Disconnect$/)!.click(); });
+    await act(async () => { inDialog('Disconnect')!.click(); });
+    await settle();
+    expect(host.querySelector('[role=alert]')?.textContent).toBe('Could not disconnect. Try again.');
+    expect(button(/^Disconnect$/)?.disabled).toBe(false);
+    show({}, { page: readOnly, owner: false });
+    await settle();
+    expect(host.querySelector('[data-github-read-only]')).not.toBeNull();
+    expect(host.querySelector('[data-github-disconnect]')).toBeNull();
   });
 });

@@ -1,0 +1,1 @@
+- The owner can now disconnect a project's read-only GitHub binding from its GitHub tab, after a confirmation, instead of running `agora node github disconnect` on the machine (t-6435).

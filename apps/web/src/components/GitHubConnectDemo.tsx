@@ -25,6 +25,8 @@ const unbound = async (node: string, body: CommandBody): Promise<agora.v1.Comman
 
 const ago = (minutes: number) => Date.now() - minutes * 60_000;
 const connected = async (_node: string, body: CommandBody): Promise<agora.v1.CommandOk.$Properties> => {
+  // t-6435: the owner's Disconnect is answered here too (the demo keeps showing the page).
+  if (body.projectGithubDisconnect) return {};
   if (!body.projectGithubGet) throw new CommandError('internal', { incident_id: 'demo' });
   return { projectGithub: { readOnly: true, nodeId: 'laptop', online: true, summary: {
     repository: 'acme/shop', repositoryId: 7, checkedAtMs: ago(2),

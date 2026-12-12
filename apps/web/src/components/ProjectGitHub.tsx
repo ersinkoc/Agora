@@ -9,6 +9,7 @@ import { plain } from './boardColumns';
 import { EmptyState, Tag } from './kit';
 import { ProjectGitHubDrafts, type DraftTarget } from './ProjectGitHubDrafts';
 import { GitHubConnect } from './GitHubConnect';
+import { ConfirmDialog } from './kit';
 import { connectMachines } from '../net/githubConnect';
 import type { MachineModel } from '../net/view';
 
@@ -159,6 +160,8 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
   const [investigationFailed, setInvestigationFailed] = useState(false);
   const [draftSelection, setDraftSelection] = useState<{ scope: string; target: DraftTarget }>();
   const [reread, setReread] = useState(0);
+  // t-6435 (ADR-0172 decision 3): the owner's Disconnect of a read-only binding, asked first; `failed` when the machine refused it.
+  const [disconnect, setDisconnect] = useState<'asking' | 'busy' | 'failed'>();
   // F461: another project's page never shows under this one; a dropped link keeps the last page (agora-86's review).
   const shownFor = useRef(projectId);
   useEffect(() => {
@@ -168,6 +171,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
       setResult(undefined);
       setFailed(false);
       setInvestigationFailed(false);
+      setDisconnect(undefined);
     }
     if (!command || !live) return;
     let next: ReturnType<typeof setTimeout> | undefined;
@@ -244,6 +248,19 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
   const draftScope = drafts ? JSON.stringify([drafts.projectId, drafts.bindingNodeId, drafts.repositoryId.toString()]) : undefined;
   const selectDraft = draftScope ? (target: DraftTarget) => setDraftSelection({ scope: draftScope, target }) : undefined;
   const time = checkedAt > 0 && checkedAt < 8.64e15 ? new Date(checkedAt) : undefined;
+  // t-6435: the owner removes a read-only binding (`ProjectGitHubDisconnect`, unsigned: it only narrows), sent to the machine that keeps
+  // it; an App binding is never offered this. The tab reads the project again after it.
+  const bindingNode = result.nodeId;
+  const disconnects = result.readOnly && source?.owner && live && command && bindingNode ? async () => {
+    const token = generation.current;
+    setDisconnect('busy');
+    try {
+      await command(bindingNode, { projectGithubDisconnect: { projectId } });
+      if (token !== generation.current) return;
+      setDisconnect(undefined);
+      setReread((n) => n + 1);
+    } catch { if (token === generation.current) setDisconnect('failed'); }
+  } : undefined;
   const status = !live || !result.online ? 'github-offline' : summary.state === State.GIT_HUB_POLL_STATE_RATE_LIMITED ? 'github-rate-limited'
     : summary.state === State.GIT_HUB_POLL_STATE_UNAUTHORIZED && result.readOnly ? 'github-unauthorized'
     : summary.state === State.GIT_HUB_POLL_STATE_UNAVAILABLE ? 'github-unavailable' : !checkedAt ? 'github-first-check'
@@ -256,8 +273,16 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
         {result.readOnly && <p className="m-0 text-xs text-muted" data-github-read-only="">{t('github-read-only', { machine: bindingMachine })}</p>}
         {status && <p className="m-0 text-xs text-muted" role="status">{t(status, { machine: bindingMachine })}</p>}
       </div>
-      {result.canRefresh && live && <button className="kit-btn kit-btn--sm" type="button" disabled={refresh === 'pending'} onClick={() => void request()}>{t('github-check-now')}</button>}
+      <div className="flex flex-wrap gap-2">
+        {result.canRefresh && live && <button className="kit-btn kit-btn--sm" type="button" disabled={refresh === 'pending'} onClick={() => void request()}>{t('github-check-now')}</button>}
+        {disconnects && <button className="kit-btn kit-btn--sm" type="button" data-github-disconnect="" disabled={disconnect === 'busy'}
+          onClick={() => setDisconnect('asking')}>{t('github-disconnect')}</button>}
+      </div>
     </header>
+    {disconnects && <ConfirmDialog open={disconnect === 'asking'} icon="close" title={t('github-disconnect-title', { repository: summary.repository ?? '', machine: bindingMachine })}
+      body={t('github-disconnect-body')} cancel={t('github-disconnect-keep')} confirm={t('github-disconnect-confirm')}
+      onCancel={() => setDisconnect(undefined)} onConfirm={() => void disconnects()} />}
+    {disconnect === 'failed' && <p className="m-0 text-xs text-danger" role="alert">{t('github-disconnect-failed')}</p>}
     {refresh === 'queued' && <p className="m-0 text-xs text-muted" role="status">{t('github-check-queued')}</p>}
     {refresh === 'failed' && <p className="m-0 text-xs text-danger" role="alert">{t('github-check-failed')}</p>}
     {investigationFailed && <p className="m-0 text-xs text-danger" role="alert">{t('github-investigate-failed')}</p>}

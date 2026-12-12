@@ -118,6 +118,11 @@ already names its repository in its `origin` remote. These two facts are enough 
   - The empty tab names both ways to connect (`gh auth login` and `agora node github connect`, or a GitHub App). A tab whose binding is
     read only says "Read through <machine>'s GitHub login, read only", and `UNAUTHORIZED` says that machine's login does not work, with
     `gh auth login`.
+- **Disconnect in the window (t-6435, gmktec-ubuntu/agent-42, 2026-12-12).** The owner's read-only tab offers **Disconnect**. Before,
+  removing a binding was only the machine's own CLI. It asks first: "Stop reading <repository> with <machine>'s GitHub login?", with
+  **Keep it** as the first, focused answer. Then it sends `ProjectGitHubDisconnect` to the binding's machine (`node_id`), unsigned as
+  decision 3 allows, and reads the tab again. A refusal says "Could not disconnect". An App binding, a member's window and a viewer's
+  window get no Disconnect; the hub also refuses it to any but the unscoped owner.
   - Disconnect stays on the machine (`agora node github disconnect`); the window offers no Disconnect yet (follow-ups).
   - Screenshots: `docs/ux/screens/github-connect-*.png` and `github-read-only-*.png`, from the demo page `#/gallery/github`
     (`scripts/screenshots-github-connect.mjs`).

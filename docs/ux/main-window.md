@@ -212,10 +212,13 @@ More sizes and themes: `screens/panels-redesign-*` (desktop and narrow, dark and
   why that machine cannot (its GitHub CLI is not logged in, its remote is not GitHub). Connect signs that machine, project and
   repository; the machine checks them again before it writes (ADR-0172). Without such a machine the tab says the two ways to connect:
   `gh auth login` and `agora node github connect` on the machine, or a GitHub App. A tab read this way says "Read through <machine>'s
-  GitHub login, read only", and offers no GitHub actions.
+  GitHub login, read only", and offers no GitHub actions. The owner's tab offers **Disconnect** there (t-6435): it asks "Stop
+  reading <repository> with <machine>'s GitHub login?", says nothing changes on GitHub, and, with **Keep it** first, removes the
+  binding on that machine; the tab then reads the project again. A GitHub App binding is never offered this.
 
   ![The GitHub tab's connect through a machine's gh login](screens/github-connect-dark.png)
   ![A GitHub tab read through a machine's gh login, read only](screens/github-read-only-light.png)
+  ![The owner's Disconnect of a read-only binding asks first](screens/github-disconnect-dark.png)
   Owners can use **Board settings** on projects with task review enabled to configure accepted-task notices and idle-agent pickup.
   Closing the dialog returns focus to the project row.
 
