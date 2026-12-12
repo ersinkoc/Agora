@@ -598,6 +598,9 @@ pub(super) async fn record_team_refusals(hub: Arc<Hub>) {
 /// ADR-0169 Amendment A (t-6269 S3d-2b): every second, the shared projects' enabled flows take their next steps
 /// (`Hub::drive_shared_flows`), off the runtime's threads (it writes the store). Only a serving hub runs this loop; a standby runs none.
 pub(super) async fn run_shared_flows(hub: Arc<Hub>) {
+    // t-6571: the boards of the flows enabled before a restart or a takeover are loaded first, so their runs go on without a call.
+    let loading = Arc::clone(&hub);
+    let _ = tokio::task::spawn_blocking(move || loading.load_enabled_flow_boards(now_ms())).await;
     let mut tick = tokio::time::interval(crate::hub::FLOW_TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {

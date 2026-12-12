@@ -1855,7 +1855,7 @@ mod hub_tests {
             )
         };
         // Each opening has its machines say again they are online, with the project and the leader running (`seq` past the last).
-        let open_hub = |(s1, s2): (u64, u64)| {
+        let open_hub_with = |(s1, s2): (u64, u64), board_call: bool| {
             let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
             let (link, rx) = hub.router().register_with_capabilities("n2", Vec::new());
             for (node, seq) in [("n1", s1), ("n2", s2)] {
@@ -1884,10 +1884,13 @@ mod hub_tests {
                     hub.ingest(&mut session, &started.encode_to_vec()).unwrap();
                 }
             }
-            let _ = hub.board_call("n2", &call("task_list", "{}"), now);
-            assert!(hub.boards.has("p"), "the shared board");
+            if board_call {
+                let _ = hub.board_call("n2", &call("task_list", "{}"), now);
+                assert!(hub.boards.has("p"), "the shared board");
+            }
             (hub, link, rx)
         };
+        let open_hub = |seqs: (u64, u64)| open_hub_with(seqs, true);
         // The flow's messages a machine was sent since the last look.
         let posts = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
             let mut got = Vec::new();
@@ -1973,9 +1976,24 @@ mod hub_tests {
             let (_, f) = hub.boards.flow("p").unwrap();
             assert_eq!(f.run.task.as_deref(), Some("t-1"));
         }
+        // t-6571 (t-6451's follow-up): opened again with no machine calling the board, the runner's start loads the board of the
+        // enabled shared flow itself (from the hub's view of its flows), so the flow does not wait for a board call. Its run waits, so
+        // nothing moves here; a second load finds nothing to do.
+        {
+            let (hub, _link, _rx) = open_hub_with((3, 4), false);
+            assert!(!hub.boards.has("p"), "no machine has called the board");
+            assert_eq!(hub.load_enabled_flow_boards(now + 1000), 1);
+            let (_, f) = hub.boards.flow("p").expect("the enabled flow's board");
+            assert_eq!(
+                (f.run.state, f.run.task.as_deref()),
+                (v::FlowState::Enabled, Some("t-1"))
+            );
+            assert_eq!(hub.drive_shared_flows(now + 1000), 0, "it waits");
+            assert_eq!(hub.load_enabled_flow_boards(now + 1000), 0, "loaded once");
+        }
         // Opened again: the run goes on from the step it stood at. Its wait times out and the card goes to Blocked; the next card is
         // taken, while a failed store puts the board and the run back.
-        let (hub, _link, mut rx) = open_hub((3, 4));
+        let (hub, _link, mut rx) = open_hub((5, 7));
         let (_, f) = hub.boards.flow("p").expect("restored with the board");
         assert_eq!(
             (f.run.state, f.run.task.as_deref(), f.by.as_str()),

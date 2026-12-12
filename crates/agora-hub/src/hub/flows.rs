@@ -532,6 +532,41 @@ impl Hub {
         stored
     }
 
+    /// t-6571 (t-6451's follow-up): the hub loads a shared board at its first use, and its runner walks only loaded boards, so after a
+    /// restart (or a takeover) a flow enabled on a board no machine has called yet would wait for a call. The view, rebuilt from the log,
+    /// keeps the hub's enabled flows: their boards are loaded here, as a call would load them, once when the runner starts (a board is
+    /// never unloaded, and a flow enabled later is enabled through its loaded board). Returns how many it loaded.
+    pub(crate) fn load_enabled_flow_boards(&self, now_ms: u64) -> usize {
+        let mut g = self.lock();
+        if self.superseded().is_some() {
+            return 0;
+        }
+        let unloaded: Vec<String> = g
+            .view
+            .flows
+            .iter()
+            .filter(|((writer, project), change)| {
+                writer.is_empty()
+                    && change.state() == v1::FlowState::Enabled
+                    && !self.boards.has(project)
+            })
+            .map(|((_, project), _)| project.clone())
+            .collect();
+        let mut loaded = 0;
+        for project in unloaded {
+            match self.restore_board(&mut g, &project, now_ms) {
+                Ok((_, notices)) => {
+                    loaded += 1;
+                    for notice in &notices {
+                        crate::server::board_notice(self, notice);
+                    }
+                }
+                Err(e) => crate::log_line!("flow: shared board {project} not loaded: {e:?}"),
+            }
+        }
+        loaded
+    }
+
     /// ADR-0176: each shared flow in force's use, as the hub's own `FlowUseChanged`, when it changed (at most every 5 s a flow, the
     /// last count always). A failed store tells it again on a later pass.
     fn tell_flow_uses(&self, now_ms: u64) {
