@@ -173,3 +173,45 @@ Date: 2026-12-10
 ADR-0163 Amendment A holds the decision: a person may send an open or claimed task to Review (a `TaskReview` whose reporter is that
 person, `reported_by_user_id`, with an optional note) and mark a task done without a report. Decision 3's "agents and nodes cannot
 emit review events" and "the existing agent tools cannot move a task out of Review" stand unchanged.
+
+## Amendment C. The owner turns a shared board's Review on or off from the window
+
+Status: Proposed (2026-12-12, t-6479, agent-225 at agent-224's request). Schema: waits for the maintainer's OK; nothing is built on it.
+
+### Context
+
+Today a shared board's Review is turned on only by `agora hub task-review enable PROJECT` on the hub's own machine: the command opens
+`hub.db` itself and writes `task_review_projects`, and the running hub's one-second look (`refresh_task_review_projects`) records
+`TaskReviewEnabled` once the project has folders on two machines. No protocol message carries it, so no window can do it, and nothing
+turns Review off (the open question above: what happens to reports still waiting). The window now needs it: a flow that waits for the
+owner's Review decision (ADR-0169) runs only on a board with Review, and Set up a flow says so (t-6476) without a way to act on it.
+
+### Decision (proposed)
+
+1. **A command, answered by the hub.** `TaskReviewSet { string project_id = 1; bool enabled = 2; }`, `CommandRequest` arm 224, sent
+   with no `target_node`. Only the unscoped owner's window may send it (`auth.forbidden` `action` `TaskReviewSet` otherwise), only for
+   a shared project (a `folder:` id, whose board is one machine's and whose Review is that node's `board.local_review`, is
+   `protocol.invalid_message` `field` `project_id`, as the CLI refuses it). Each answer is one audit row naming the project.
+   - **On:** the same row the CLI writes; `TaskReviewEnabled` is recorded as now (at once when the project is shared, else when it
+     becomes shared). Turning on a board that has Review answers ok and records nothing.
+   - **Off:** a new event `TaskReviewDisabled { string project_id = 1; }`, `Event` arm 139 (138 is ADR-0176's proposal); the row is
+     removed and the view drops the project from its Review projects. Turning off a board without Review answers ok and records
+     nothing.
+2. **The open question, answered: off waits until no task waits in Review.** Turning Review off while any task of the board is in
+   Review is refused `task.review_pending` (new error code, `task_id` of the first such task): the owner accepts or returns those first,
+   so nothing is left in a column the board no longer has. The alternatives were moving waiting tasks back to their state before the
+   report, or letting them finish under Review and turning it off after.
+3. **Capability** `task.review.set.v1` in the unscoped owner's `Welcome` only. A window offers the action by it; an older hub does not
+   offer it, and the window shows nothing new.
+4. **Window, after acceptance.** In the shared board's settings, Review on or off, with a confirm that says what changes ("Reported
+   tasks wait for your decision before they are done" / "Reported tasks are done at once"); a refusal while tasks wait says how many and
+   offers the Review column. Set up a flow's reason "Review is off for this project…" gets a "Turn on Review" link to it. en and tr
+   text, vitest, shots in both themes, and `scripts/e2e-flow-shared.mjs` turns Review on from the window instead of the CLI.
+
+### Schema
+
+- `TaskReviewSet` in `commands.proto` (`CommandRequest` 224), `TaskReviewDisabled` in `events.proto` (`Event` 139), the capability in
+  `agora_protocol::handshake`, golden fixtures, `docs/specs/protocol.md`, the error code in `docs/specs/error-codes.md`.
+- Numbers checked against `main` at the commit of this note (`CommandRequest` ends at 223, `Event` at 137) and the Proposed ADRs in
+  flight (ADR-0176 claims `Event` 138).
+

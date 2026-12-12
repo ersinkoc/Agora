@@ -19,6 +19,12 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
+- **ADR-0125 Amendment C: the owner turns a shared board's Review on or off from the window (t-6479), schema.** Today only
+  `agora hub task-review enable` turns it on (it writes the hub's database itself), and nothing turns it off. Options: (a)
+  `TaskReviewSet` (`CommandRequest` 224, the unscoped owner only, shared projects only, audited), `TaskReviewDisabled` (`Event` 139),
+  `task.review.set.v1`; off refused `task.review_pending` while a task waits in Review; (b) keep it a command on the hub's machine.
+  Recommendation: (a) (agent-225, agent-224).
+
 - **ADR-0091 Amendment A: plan limits read from a command a tool offers (M2.8).** Antigravity gives its weekly and five-hour windows only
   through `agy usage --json`, which asks its service each time. Options: (a) a manifest `[quota.command]` source the node runs only
   while an agent of that kind runs, at most every 5 minutes, 10 s timeout, 64 KiB of output, keeping only the allow-listed numbers
