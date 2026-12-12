@@ -1,0 +1,1 @@
+- A flow's line and its Flow page now say "2 of 10 tasks taken · 6 of 20 checks this hour" from the board's own count, and a window that opens later shows a folder's held work at once (ADR-0176).

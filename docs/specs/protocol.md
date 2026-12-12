@@ -4248,7 +4248,7 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   left the flow `ENABLED`, or `BUDGET_SPENT` with the statement it was enabled with). A `STOPPED`, `EXPIRED` or `REPLACED` change of
   that version removes it; one of another version leaves it. Scoped and cut as the live `FlowChanged`. The hub keeps it in memory,
   rebuilt from the log.
-- **A flow's use** (ADR-0176; the window step follows): `FlowUse { tasks_taken = 1, checks_this_hour = 2 }`,
+- **A flow's use** (ADR-0176): `FlowUse { tasks_taken = 1, checks_this_hour = 2 }`,
   the numbers the writer pauses the flow at, bounded by the budget the owner signed. **`FlowUseChanged`** (`Event` 138, capability
   `flow.use.v1`, gated: `gated_events::GATED`): `project_id`, `flow_sha256` (exactly 32 bytes, the flow in force) and `use`, written by
   the board's writer (the hub for a shared project, producer `hub`; the node for its own board) whenever either count changes, a check
@@ -4262,7 +4262,8 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   in force (enabled, or paused with its budget spent) after its runner's pass, from the same hour the runner keeps the budget with
   (`flow_drive::UseTold`, `wire_use`); a node states each flow in force's use as it is then, zero included, right after each flow a
   restate states, since the hub starts the count again on every enable it is told. Golden fixtures:
-  `schema/fixtures/flow-use/`.
+  `schema/fixtures/flow-use/`. A window applies a count only under the flow it holds in force on that board, by the same hash, while
+  it is enabled or paused with its budget spent; a stop, an end or another flow takes it (`apps/web/src/net/flowRun.ts`).
 - **`TaskSnapshot.flow_run`** (18, `TaskFlowRun`): a card's place in a flow: the flow's `name` and `flow_sha256`, the current `step_id`,
   `loop_count` (how many times the task went back along a loop edge in this run), `last_note` (the last edge's note, at most 1 KiB,
   untrusted) and `state` (`RUNNING`, `WAITING`, `PAUSED`, `ENDED`). Absent when the task is in no flow.

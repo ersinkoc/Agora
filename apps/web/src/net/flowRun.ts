@@ -31,6 +31,8 @@ export interface FlowChangedV {
   state: FlowState;
   teamVersion: string;
   atMs: number;
+  /** ADR-0176: its writer's count, kept only for this flow while it is in force (`applyFlowUse`). */
+  use?: { tasks: number; checksThisHour: number };
   statement?: {
     text: Uint8Array;
     bindings: FlowBinding[];
@@ -101,6 +103,20 @@ export function applyFlowChanged(flows: Map<string, FlowChangedV>, producer: str
   const statement = statementOf(c.statement);
   flows.set(key, { projectId: c.projectId, writer, name: c.name ?? '', sha, state, teamVersion: version.toString(), atMs,
     // A stop or end of the same flow keeps what its enable said.
-    ...(statement ? { statement } : held?.sha === sha && held.statement ? { statement: held.statement } : {}) });
+    ...(statement ? { statement } : held?.sha === sha && held.statement ? { statement: held.statement } : {}),
+    // ADR-0176: an enable gives a fresh budget, its count unknown until told; a pause of the same flow (still in force) keeps it, and
+    // its end drops it.
+    ...(state === 'budget_spent' && held?.sha === sha && held.use ? { use: held.use } : {}) });
+  return true;
+}
+
+/** ADR-0176 (agent-224): a writer's count of its flow's use, applied only under the flow this window holds in force for that board,
+ * named by the same hash: a count for no flow, another version or an ended one is dropped. */
+export function applyFlowUse(flows: Map<string, FlowChangedV>, producer: string, c: agora.v1.FlowUseChanged.$Properties): boolean {
+  if (!c.projectId || c.flowSha256?.length !== 32 || !c.use) return false;
+  const key = keyOf(c.projectId, producer === 'hub' ? '' : producer);
+  const held = flows.get(key);
+  if (!held || held.sha !== hex(c.flowSha256) || (held.state !== 'enabled' && held.state !== 'budget_spent')) return false;
+  flows.set(key, { ...held, use: { tasks: c.use.tasksTaken ?? 0, checksThisHour: c.use.checksThisHour ?? 0 } });
   return true;
 }

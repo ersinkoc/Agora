@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { changedFolders } from './paneTools';
-import { applyEvent, emptyView, tiles } from './view';
+import { applyEvent, emptyView, fromSnapshot, tiles } from './view';
 
 // #1017: two agents started one after the other in one folder (no separate workspace). The machine registers the folder again for the
 // second agent, with no count (it is counted by its Git watcher, which reported it once already); the right panel's Changes must still
@@ -68,4 +68,19 @@ it('shows what a shared folder holds too long and clears it when its machine say
   expect(tiles(v)[0]?.heldTooLong?.files).toBe(3);
   ev('workspaceHeldChanged', { workspaceId: ws, thresholdMs: '7200000', agentIds: ['agent-1'] });
   expect(tiles(v).map((a) => a.heldTooLong)).toEqual([undefined, undefined]);
+});
+
+// ADR-0176: a window that opens later shows a folder's held work at once, from the hub's snapshot (`Snapshot.workspace_held`).
+it('shows a folder\'s held work from the snapshot, before its machine says it again', () => {
+  const v = fromSnapshot({ pos: 3,
+    nodes: [{ nodeId: 'n', hostname: 'blackview', online: true }],
+    workspaces: [{ workspaceId: 'n/directory:/work/proj', nodeId: 'n', projectId: 'id:proj', path: '/work/proj', gitRoot: '/work/proj', filesChanged: 5 }],
+    agents: [{ agentId: 'n/agent-1', nodeId: 'n', projectId: 'id:proj', kind: 'shell', state: 1 }],
+    agentWorkspaces: [{ agentId: 'n/agent-1', workspaceId: 'n/directory:/work/proj' }],
+    workspaceHeld: [
+      { workspaceId: 'n/directory:/work/proj', heldPaths: 3, oldestHeldMs: 9000, aheadCommits: 0, thresholdMs: 7200000 },
+      // A folder this window does not know is left alone.
+      { workspaceId: 'n/directory:/elsewhere', heldPaths: 1, oldestHeldMs: 1 },
+    ] });
+  expect(tiles(v).map((a) => a.heldTooLong)).toEqual([{ files: 3, commits: 0, filesSinceMs: 9000 }]);
 });

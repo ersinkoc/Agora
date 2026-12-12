@@ -23,8 +23,9 @@ which the board's flow line's **Open** also selects.
 ## The board's flow line (frame 1, 3b)
 
 Over the columns, under the filters, while a flow is in force or just ended: **Flow** *name*, its state (**Running**, **Paused**,
-**Ended**, **Stopped**), what of its limits is used ("3 of 10 tasks taken", counted from the cards; "up to 20 checks an hour" until a message carries the checks
-used) and until when, with **Open**
+**Ended**, **Stopped**), what of its limits is used ("3 of 10 tasks taken · 6 of 20 checks this hour", as the board's writer counts them
+(`FlowInForce.use`, `FlowUseChanged`, ADR-0176); from an older writer, the tasks counted from the cards and "up to 20 checks an hour")
+and until when, with **Open**
 (the Flow page) and **Stop** (the owner). Paused (its limits are spent) is in the needs-you tint with **Set up again…**; Ended and
 Stopped can be closed with ×, and come back with the next change. With no flow there is no line.
 
@@ -50,7 +51,7 @@ this task** (the owner) asks once. The task's history shows each step as "**Flow
 - **None:** one drawing, **No flow yet**, a sentence on what a flow does, and **Set up a flow…** for the owner with a device key; anyone
   else reads that only the owner sets one up and that each machine allows it in its own settings.
 - **In force:** the name and state, "Set up by *you* on *this Mac* at *time* · until *time*", **Change…** (Set up, starting from this
-  flow) and **Stop flow**; the limits (tasks taken as a meter; checks an hour and steps a task as their maximum);
+  flow) and **Stop flow**; the limits (tasks taken and checks this hour as meters, from the writer's count when it says one; steps a task as its maximum);
   **The steps** (the same list as Set up, read-only, with "n here" on the steps tasks are at); **Tasks in the flow** (title, step, holder,
   run line); **Who does each part** (each slot and whom it is bound to); **Machines** (each machine's own choice).
 - **Paused, ended, stopped:** the line of the board over the same page, with **Set up again…**.

@@ -3,7 +3,7 @@
 
 import { rootStepOf, type RootStep } from './rootStep';
 import type { TaskFlowRun } from '../flows/flow';
-import { applyFlowChanged, flowRunOf, type FlowChangedV } from './flowRun';
+import { applyFlowChanged, applyFlowUse, flowRunOf, type FlowChangedV } from './flowRun';
 /** A card's flow run as a spread: nothing when the task is in no flow. */
 /** ADR-0169 Amendment A: whether the hub's change `b` carries every field the card's own change would, its run aside; a field
  * `TaskChanged` gains later is compared too (encoded), so a change carrying it is never read as a restatement. */
@@ -62,6 +62,16 @@ function nodeCapabilities(names: readonly string[]): string[] {
 }
 
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.
+/** ADR-0173 (t-5974 step 3): a folder's held work from its machine's event (live, or as the hub's snapshot keeps it); all zero says it
+ * holds nothing any more; each clock says since when. */
+function heldOf(h: agora.v1.WorkspaceHeldChanged.$Properties): WorkspaceV['held'] {
+  const files = h.heldPaths ?? 0; const commits = h.aheadCommits ?? 0;
+  const filesSinceMs = files > 0 ? num(h.oldestHeldMs) : 0; const commitsSinceMs = commits > 0 ? num(h.aheadSinceMs) : 0;
+  return files > 0 || commits > 0
+    ? { files, commits, ...(filesSinceMs ? { filesSinceMs } : {}), ...(commitsSinceMs ? { commitsSinceMs } : {}) }
+    : undefined;
+}
+
 export function num(x: Num): number {
   if (x === null || x === undefined) return 0;
   return typeof x === 'number' ? x : Number(x.toString());
@@ -548,6 +558,11 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   v.pos = num(s.pos);
   for (const w of s.workspaces ?? []) v.workspaces.set(w.workspaceId ?? '', { nodeId: w.nodeId ?? '', projectId: w.projectId ?? '', path: w.path ?? '', gitRoot: w.gitRoot ?? '', branch: w.branch ?? '', managed: !!w.managedWorktree, filesChanged: w.filesChanged ?? 0 });
   for (const a of s.agentWorkspaces ?? []) v.agentWorkspaces.set(a.agentId ?? '', a.workspaceId ?? '');
+  // ADR-0176: each folder that still holds work, as the hub keeps its last event (ids already hub-wide, as `workspaces`).
+  for (const h of s.workspaceHeld ?? []) {
+    const w = v.workspaces.get(h.workspaceId ?? '');
+    if (w) w.held = heldOf(h);
+  }
   for (const n of s.nodes ?? []) {
     v.nodes.set(n.nodeId ?? '', {
       hostname: n.hostname ?? '', ...(n.displayName ? { displayName: n.displayName } : {}), os: n.os ?? '', online: !!n.online, lastEventMs: num(n.lastEventMs),
@@ -641,7 +656,11 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   // change seen live after this snapshot moves it as usual. The statement comes in the owner's full window only.
   for (const f of s.flows ?? []) {
     const writer = f.localBoardNodeId ?? '';
-    if (f.change && !(writer && handedOver(v, writer, f.change.projectId ?? ''))) applyFlowChanged(v.flows ??= new Map(), writer || 'hub', f.change, 0);
+    if (f.change && !(writer && handedOver(v, writer, f.change.projectId ?? ''))) {
+      applyFlowChanged(v.flows ??= new Map(), writer || 'hub', f.change, 0);
+      // ADR-0176: and how much of its budget it used, as its writer last counted it.
+      if (f.use) applyFlowUse(v.flows, writer || 'hub', { projectId: f.change.projectId ?? '', flowSha256: f.change.flowSha256 ?? null, use: f.use });
+    }
   }
   for (const l of s.leases ?? []) {
     v.leases.set(leaseKey(l.agentId ?? '', l.path ?? ''), { agentId: l.agentId ?? '', path: l.path ?? '', expiresAtMs: num(l.expiresAtMs) });
@@ -817,12 +836,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     // ADR-0173 (t-5974 step 3): all zero says the folder holds nothing any more; each clock says since when.
     case 'workspaceHeldChanged': {
       const h = e.workspaceHeldChanged; const w = v.workspaces.get(q(h.workspaceId));
-      if (!w) break;
-      const files = h.heldPaths ?? 0; const commits = h.aheadCommits ?? 0;
-      const filesSinceMs = files > 0 ? num(h.oldestHeldMs) : 0; const commitsSinceMs = commits > 0 ? num(h.aheadSinceMs) : 0;
-      w.held = files > 0 || commits > 0
-        ? { files, commits, ...(filesSinceMs ? { filesSinceMs } : {}), ...(commitsSinceMs ? { commitsSinceMs } : {}) }
-        : undefined;
+      if (w) w.held = heldOf(h);
       break;
     }
     // ADR-0086 step 2: only the hub's own event says which record is in force.
@@ -1093,6 +1107,11 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     // for the shared one. Only the owner's windows get it.
     case 'flowChanged': {
       if (!(producer !== 'hub' && handedOver(v, producer, e.flowChanged.projectId ?? ''))) applyFlowChanged(v.flows ??= new Map(), producer, e.flowChanged, at);
+      break;
+    }
+    // ADR-0176: how much of its budget a board's flow used, from the same writer; kept only under the flow held in force there.
+    case 'flowUseChanged': {
+      if (v.flows && !(producer !== 'hub' && handedOver(v, producer, e.flowUseChanged.projectId ?? ''))) applyFlowUse(v.flows, producer, e.flowUseChanged);
       break;
     }
     // ADR-0147 Amendment A: kept only for a running agent of the machine that says it, as the hub keeps it; a start, an end and

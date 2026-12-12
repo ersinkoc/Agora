@@ -153,3 +153,8 @@ Checked free on `main` at b99415865 and among the schema proposals in flight (AD
   runner (for a shared project) tell each flow in force's use when it changed, at most every 5 s a flow and always the last count
   (`agora_mesh::flow_drive::UseTold`, the hour from `FlowUse::checks_this_hour`). The node tells it with the teams' and flows' changes
   and states the count as it is then, zero included, right after a restate's `FlowChanged`; the hub stores its own. A failed hub store tells it again.
+- Step 4, the window (t-6467): a window applies `FlowUseChanged` and `FlowInForce.use` only under the flow it holds in force on that
+  board, by the same hash, while it is enabled or paused with its budget spent (`applyFlowUse`), and drops the count when the flow stops,
+  ends or is replaced; the Flow page and the board's flow line show "2 of 10 tasks taken · 6 of 20 checks this hour" from it, and the
+  cards' count with "up to 20 checks an hour" without it. A window that opens later reads each folder's held work from
+  `Snapshot.workspace_held`. The three follow-ups lines are removed.

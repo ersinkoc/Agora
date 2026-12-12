@@ -64,10 +64,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`npm install -g @openai/codex`, 0.175.0 → 0.177.1, reverted at once). Captures now turn the update check off in their throwaway
   config and send a key only on a settled screen with no menu. The node waits 1.5 s of an empty box for Codex (`[waits]`); whether it
   should also start Codex with `-c check_for_update_on_startup=false`, leaving updates to ADR-0166's updater, is open.
-- **A window opened later shows a folder's held work only from its next event** (t-5974 step 3, ADR-0173, 2026-12-11). The window
-  reads `WorkspaceHeldChanged` as it arrives; the hub's snapshot carries no held count, so a window that connects after the event
-  shows nothing waiting until the folder's machine says it again (at most one threshold, 2 hours by default). Fix: a held count in
-  the workspace's snapshot (schema).
 - **`agora usage` right after a hub start can't price a model id only its provider's prefix makes unambiguous** (t-6184, 2026-12-11).
   The hub learns a kind's provider from a machine's `AgentKinds` answer, which it only relays when a window asks (once per connection).
   Until then a bare id that several providers list at their own prices has no estimate; its tokens are still counted.
@@ -79,9 +75,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   [the audit](../reviews/2026-12-12-evidence-audit-flow-checks.md), unproven). The hub keeps such a statement under its folded key and
   sends `FlowCheckRun.project_id` folded (`flow_drive`), while the node's `FlowChecks::start` requires the statement's own spelling
   (`flow.stale_version`). Check whether the window can sign an unfolded id for a shared project; if so, compare folded on the node.
-- **A flow on a machine's own board under-counts its tasks taken** (t-6003 S3b-3c-3, 2026-12-11, seen in `scripts/e2e-flow.mjs`). The
-  window counts the cards in a run of the flow (`tasksTaken`), and a run ends at Accept, so after two tasks the flow line and the Flow
-  page say "1 of 10 tasks taken". `FlowChanged` carries no tasks used yet; the count needs the board's own (S3d or a field).
 - **The review task a flow makes waits in Review after its reviewer reports it** (t-6003 Q7(a), 2026-12-11). On a board with Review it
   waits for the owner like any task, while the flow's `ask` waits on the reviewed task's own Review, so the owner has a second card to
   accept. Whether a flow's review task should go to Done when reported is a **decision**.
@@ -111,9 +104,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   board a flow gives as a leader does; when the project shares its plan limits (ADR-0156) and the holder's route is `critical` or
   `exhausted`, the flow should message the leader instead of giving a new task on that route. A machine's own board shares no plan
   limits today, so this comes with the hub's runner (S3d).
-- **A flow's checks used this hour are not shown** (t-6005, ADR-0169 decision 7, 2026-12-11). The board's flow line and the Flow page say
-  "up to 20 checks an hour" because no message carries how many checks the writer ran this hour (`FlowInfo` and `FlowChanged` hold the
-  state and the end only); the tasks taken are counted from the cards. Show "6 of 20 checks this hour" once the schema carries the use.
 - **Claude Code's todo tool is not yet a plan in its Chat view** (t-5520, ADR-0168, 2026-12-11). Its edit hunks are read (from
   `toolUseResult.structuredPatch`), but no session on gmktec uses a todo tool: Claude Code 2.1.345 offers none outside team mode, so
   its keys are unknown and a todo call shows as a plain step. When a Claude Code writes one again, capture one session's keys only (as

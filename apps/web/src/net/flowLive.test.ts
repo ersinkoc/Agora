@@ -201,3 +201,44 @@ describe('the flow in force from the snapshot (t-6005, Snapshot.flows)', () => {
     expect(flowOf(P, v.flows, [])?.limits.tasks).toBe(4);
   });
 });
+
+// ADR-0176 (t-6467 step 4): a board's flow's use as its writer counts it, in the snapshot and live; applied only under the flow the
+// window holds in force there (agent-224), so the line says "2 of 4 tasks taken · 1 of 6 checks this hour".
+describe('a flow\'s use from its writer (ADR-0176)', () => {
+  const use = (tasksTaken: number, checksThisHour: number) => ({ tasksTaken, checksThisHour });
+  const useEvent = (producerId: string, over: Partial<agora.v1.FlowUseChanged.$Properties> = {}) =>
+    ({ producerId, atMs: 800, body: 'flowUseChanged' as const, flowUseChanged: { projectId: P, flowSha256: SHA, use: use(2, 1), ...over } });
+
+  it('reads it from the snapshot and live, and says it as the writer counted it', () => {
+    const v = fromSnapshot({ pos: 9, flows: [{ localBoardNodeId: '', change: changed(S.FLOW_STATE_ENABLED, 3, { statement: statement() }), use: use(1, 0) }] });
+    expect(flowOf(P, v.flows, [])?.used).toEqual({ tasks: 1, checksThisHour: 0 });
+    applyEvent(v, 10, useEvent('hub'));
+    expect(flowOf(P, v.flows, [])?.used).toEqual({ tasks: 2, checksThisHour: 1 });
+    // Paused with its budget spent: still in force, the count kept.
+    applyEvent(v, 11, { producerId: 'hub', atMs: 900, body: 'flowChanged' as const, flowChanged: changed(S.FLOW_STATE_BUDGET_SPENT, 3) });
+    expect(flowOf(P, v.flows, [])?.used).toEqual({ tasks: 2, checksThisHour: 1 });
+    // Enabled again: a fresh budget, no count until the writer says one.
+    applyEvent(v, 12, { producerId: 'hub', atMs: 950, body: 'flowChanged' as const, flowChanged: changed(S.FLOW_STATE_ENABLED, 4, { statement: statement() }) });
+    expect(flowOf(P, v.flows, [])?.used).toBeUndefined();
+  });
+
+  it('drops a count for no flow, another version, another writer\'s board, an ended flow, or a malformed one', () => {
+    const v = fromSnapshot({ pos: 9 });
+    applyEvent(v, 10, useEvent('hub'));
+    expect(v.flows?.get(P)).toBeUndefined();
+    applyEvent(v, 11, { producerId: 'alpha', atMs: 700, body: 'flowChanged' as const, flowChanged: changed(S.FLOW_STATE_ENABLED, 3) });
+    const key = teamKey(P, 'alpha');
+    applyEvent(v, 12, useEvent('alpha', { flowSha256: SHA2 }));
+    applyEvent(v, 13, useEvent('alpha', { flowSha256: new Uint8Array(31) }));
+    applyEvent(v, 14, useEvent('alpha', { use: null }));
+    applyEvent(v, 15, useEvent('beta'));
+    applyEvent(v, 16, useEvent('hub'));
+    expect(flowOf(key, v.flows, [])?.used).toBeUndefined();
+    applyEvent(v, 17, useEvent('alpha'));
+    expect(flowOf(key, v.flows, [])?.used).toEqual({ tasks: 2, checksThisHour: 1 });
+    applyEvent(v, 18, { producerId: 'alpha', atMs: 900, body: 'flowChanged' as const, flowChanged: changed(S.FLOW_STATE_STOPPED, 3) });
+    expect(flowOf(key, v.flows, [])?.used).toBeUndefined();
+    applyEvent(v, 19, useEvent('alpha', { use: use(3, 3) }));
+    expect(v.flows?.get(key)?.use).toBeUndefined();
+  });
+});

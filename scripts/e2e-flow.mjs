@@ -11,6 +11,7 @@
 // - Task 2: `pass` is gone; the flow gives it to D, D reports it, the check fails: its card says the flow is paused, went back once,
 //   and its details (read from desk) show the edge's note and the check's output; the back edge to a reported task waits for the owner
 //   (t-6003 Q7(b) is off).
+// - The Flow page, opened afresh, shows the two checks of this hour as desk's board counted them (ADR-0176's `FlowInForce.use`).
 // - Stop from the window: the flow is stopped.
 // - Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist). Uses the window shell.
@@ -297,6 +298,13 @@ try {
 
   // ---- Stop, from the window.
   flowPage = await openFlow();
+  // Two checks ran this hour (task 1's passed, task 2's failed): the page, opened afresh, shows the board's writer's count (ADR-0176).
+  const checksUse = flowPage.locator('[data-flow-use]').filter({ hasText: /Checks this hour/ });
+  const checksShown = await until(async () => {
+    const text = flat(await checksUse.first().innerText().catch(() => ''));
+    return /\b2 of \d+/.test(text) ? text : '';
+  }, 20000);
+  check(!!checksShown, `the Flow page shows the checks its writer counted this hour (${checksShown || flat(await checksUse.first().innerText().catch(() => ''))})`);
   await shoot('paused', flowPage);
   await flowPage.locator('[data-flow-stop]').first().click();
   const confirm = page.getByRole('dialog').getByRole('button', { name: /^Stop/ });
