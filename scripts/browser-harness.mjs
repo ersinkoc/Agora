@@ -15,7 +15,7 @@
 import { chooseFrame, goPlace, shellShown } from './e2e-frame.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { connect, createServer } from 'node:net';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -28,6 +28,33 @@ export const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 // the fake agent carries a test's connections from inside the agent's tree, on `<home>/r/<agent>.sock`: a test runs
 // `agora mesh stdio --socket <that path>` as before (the bridge is the binary, which speaks the node's local sockets on every system).
 // Resolves to the path once the fake agent listens there (the bridge gives up at once when nothing does), or throws after 15 s.
+/**
+ * A copy of the web build as the next version of it would be (e2e-hub-update-notice, e2e-update-notice-keys): every file under
+ * `assets/` renamed (`index-AbC.js` to `index-AbC-next.js`), and every reference to one rewritten in index.html and the other text
+ * files. A real build names each changed chunk by its content, and the window's chunks import the entry by name (t-6575), so renaming
+ * the entry alone left the window's chunk asking for an entry the copy no longer has. Returns the entry's path before and after.
+ */
+export function nextBuild(web, dir) {
+  cpSync(web, dir, { recursive: true });
+  const html = readFileSync(join(web, 'index.html'), 'utf8');
+  const entry = /\/assets\/index-[\w-]+\.js/.exec(html)?.[0];
+  if (!entry) throw new Error('build the production web app first: dist/index.html names no entry');
+  const assets = join(dir, 'assets');
+  const names = readdirSync(assets).sort((a, b) => b.length - a.length);
+  const next = (name) => name.replace(/(\.[^.]+)$/, '-next$1');
+  for (const name of names) renameSync(join(assets, name), join(assets, next(name)));
+  const text = (path) => /\.(html|js|css|json|webmanifest)$/.test(path);
+  const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
+  // One pass, longest names first, so no name is rewritten inside one already rewritten.
+  const any = new RegExp(names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+  for (const path of walk(dir).filter(text)) {
+    const before = readFileSync(path, 'utf8');
+    const after = before.replace(any, (name) => next(name));
+    if (after !== before) writeFileSync(path, after);
+  }
+  return { entry, newer: entry.replace(/[^/]+$/, (name) => next(name)) };
+}
+
 export async function relaySocket(home, agent) {
   const path = join(home, 'r', `${agent}.sock`);
   for (let i = 0; i < 150; i++) {

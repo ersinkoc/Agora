@@ -1,16 +1,15 @@
 // t-5959: run against the production web build and a disposable hub, node and fake adapter.
 // PW_DIR=<playwright directory> AGORA_TEST_BINARY=<binary> node scripts/e2e-hub-update-notice.mjs [screenshots directory]
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { root, startStack } from './browser-harness.mjs';
+import { nextBuild, root, startStack } from './browser-harness.mjs';
 
 assert.ok(!process.env.AGORA_REMOTE_ORIGIN, 'The fixture needs its own disposable hub.');
 const web = join(root, 'apps/web/dist');
 const html = readFileSync(join(web, 'index.html'), 'utf8');
 const entry = /\/assets\/index-[\w-]+\.js/.exec(html)?.[0];
 assert.ok(entry, 'Build the production web app first.');
-const newer = '/assets/index-restarted.js';
 const shots = process.argv[2] ? resolve(process.argv[2]) : undefined;
 if (shots) mkdirSync(shots, { recursive: true });
 
@@ -21,10 +20,9 @@ for (const [theme, language, title, action] of [
   const stack = await startStack();
   try {
     const { page, origin, start } = stack;
+    // The next build, as a real update makes it: every chunk renamed (nextBuild).
     const updatedWeb = join(stack.work, 'updated-web');
-    cpSync(web, updatedWeb, { recursive: true });
-    renameSync(join(updatedWeb, entry), join(updatedWeb, newer));
-    writeFileSync(join(updatedWeb, 'index.html'), html.replaceAll(entry, newer));
+    const { newer } = nextBuild(web, updatedWeb);
 
     await start('Fake chat agent');
     const composer = page.locator('form textarea');
@@ -44,6 +42,9 @@ for (const [theme, language, title, action] of [
       localStorage.setItem('ui.language', lang);
       window.dispatchEvent(new StorageEvent('storage', { key: 'ui.language', newValue: lang }));
     }, language);
+    // The language's messages are in before the hub goes: a language chosen while the hub is away, whose chunk the next build renames,
+    // leaves the window in English (t-6517), which is not what this checks.
+    await page.waitForFunction((lang) => document.documentElement.lang === lang, language, { timeout: 10000 });
     const missing = page.waitForResponse(r => r.url() === origin + entry && r.request().method() === 'HEAD', { timeout: 30000 });
     await stack.stopHub();
     stack.startHub(updatedWeb);
