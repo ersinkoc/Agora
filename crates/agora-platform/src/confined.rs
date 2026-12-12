@@ -133,6 +133,22 @@ impl ConfinedDir {
         })
     }
 
+    /// ADR-0142 Amendment C: keeps this folder to its owner through the held handle, never by looking its path up again: Unix
+    /// `fchmod` to `0700`. Windows sets the owner-only access list on the folder's present path as the kernel reports it for this
+    /// handle ([`Self::real_path`]), which only someone who can already write in the owner's folder could change in between.
+    pub fn restrict_to_owner(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            self.dir
+                .set_permissions(std::fs::Permissions::from_mode(0o700))
+        }
+        #[cfg(not(unix))]
+        {
+            crate::restrict_to_owner(&self.real_path()?)
+        }
+    }
+
     /// Where this folder really is now, as the kernel knows it ([`crate::opened_path`]).
     pub fn real_path(&self) -> io::Result<PathBuf> {
         crate::opened_path(&self.dir)

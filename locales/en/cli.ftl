@@ -1437,6 +1437,10 @@ cli-agent-install-about =
       Folder:     { $dir }
       Then runs:  the new program with "{ $verify }" to check its version.
     The program runs as you, with your files. Nothing outside the Agora folder is changed and nothing runs as administrator.
+# ADR-0142 Amendment C: a download that is a folder of files: every file is listed before the name is typed.
+cli-agent-install-tree = The download is a folder: these { $count } files from "{ $root }" are written into it, and "{ $entrypoint }" is the program run.
+cli-agent-install-tree-file =   { $path }
+cli-agent-install-tree-program =   { $path } (a program)
 cli-agent-install-signature-none = none (the checksum only)
 cli-agent-install-signature-by = detached signature { $url } checked with your key "{ $key }"
 cli-agent-install-ask-name = Type the agent name ({ $name }) to install it, or anything else to stop:

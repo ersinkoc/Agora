@@ -2724,3 +2724,181 @@ fn the_owners_list_comes_before_the_first_party_list() {
         "no_root_key"
     );
 }
+
+// ---- ADR-0142 Amendment C: an archive-tree entry ----------------------------------------------------------------------------
+
+const TREE_GZ: &str = "https://agents.example.com/fake-agent-1.2.3-tree.tar.gz";
+/// The entrypoint reads its version from a file beside it: it runs only from its own folder, with the tree around it.
+const TREE_MAIN: &str =
+    "#!/bin/sh\n. \"$(dirname \"$0\")/../lib/ver.sh\"\necho \"fake-agent $V\"\n";
+
+/// A format-2 owner list whose one entry is a tree at [`TREE_GZ`] with `files` under `pkg/`.
+fn tree_list(sha256: &str, files: &[(&str, bool)]) -> AgentList {
+    let root = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).unwrap();
+    let files: Vec<serde_json::Value> = files
+        .iter()
+        .map(|(p, x)| json!({"path": p, "exec": x}))
+        .collect();
+    let payload = json!({
+        "format": 2, "version": 3, "expires_ms": 2_000_000_000_000_u64,
+        "publishers": [{"id": "fake-official", "key": publisher_key(), "revoked": false}],
+        "agents": [{
+            "name": "fake-agent", "display": "Fake Agent",
+            "changelog": "https://agents.example.com/changes", "homepage": "https://agents.example.com",
+            "publisher": "fake-official", "version_policy": "track", "version": "1.2.3",
+            "provides": ["fake-agent"],
+            "verify": {"args": ["--version"], "regex": "fake-agent [0-9]+"},
+            "installer": {"kind": "archive-tree", "platforms": {PLATFORM: {
+                "url": TREE_GZ, "sha256": sha256, "root": "pkg", "entrypoint": "bin/fake-agent", "files": files}}},
+        }],
+    })
+    .to_string();
+    let envelope =
+        json!({"payload": payload, "sig": hex(root.sign(payload.as_bytes()).as_ref())}).to_string();
+    verify_list(&envelope, &hex(root.public_key().as_ref()), 1, 0).unwrap()
+}
+
+const TREE_FILES: &[(&str, bool)] = &[
+    ("bin/fake-agent", true),
+    ("lib/ver.sh", false),
+    ("share/notes.txt", false),
+];
+
+fn tree_body(extra: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut files: Vec<(&str, &[u8])> = vec![
+        ("README.md", b"outside the root"),
+        ("pkg/bin/fake-agent", TREE_MAIN.as_bytes()),
+        ("pkg/lib/ver.sh", b"V=1.2.3\n"),
+        ("pkg/share/notes.txt", b"notes"),
+    ];
+    files.extend_from_slice(extra);
+    tar_gz(&files)
+}
+
+fn run_tree(
+    home: &Home,
+    body: &[u8],
+    files: &[(&str, bool)],
+) -> Result<agora_adapters::agent_install::Outcome, InstallError> {
+    let l = tree_list(&hex(digest::digest(&digest::SHA256, body).as_ref()), files);
+    let p = plan(&l, "fake-agent", PLATFORM, &home.0)?;
+    let mut net = Net::serving("");
+    net.bodies.insert(TREE_GZ.into(), body.to_vec());
+    install(&p, &approval(&p), &home.0, &tools(&net, &Sig(true)))
+}
+
+/// ADR-0142 Amendment C: a tree is written whole into its version folder, each file at its path with the list's mode, the entrypoint
+/// verified where it lies; the launcher and the node's lookup lead to it, not to a copy.
+#[test]
+fn a_tree_is_installed_whole_and_its_entrypoint_runs_in_its_folder() {
+    if skip() {
+        return;
+    }
+    let home = Home::new();
+    let o = run_tree(&home, &tree_body(&[]), TREE_FILES).unwrap();
+    assert_eq!(o.version, "1.2.3");
+    assert_eq!(
+        std::fs::read_to_string(o.dir.join("lib/ver.sh")).unwrap(),
+        "V=1.2.3\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(o.dir.join("share/notes.txt")).unwrap(),
+        "notes"
+    );
+    assert_eq!(
+        std::fs::read_to_string(o.dir.join(".agora-entrypoint")).unwrap(),
+        "bin/fake-agent\n"
+    );
+    assert!(
+        !o.dir.join("README.md").exists(),
+        "nothing outside the root"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &str| {
+            std::fs::metadata(o.dir.join(p))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(mode("bin/fake-agent") & 0o100, 0o100, "the program runs");
+        assert_eq!(mode("lib/ver.sh") & 0o111, 0, "a data file does not");
+        assert_eq!(mode("lib") & 0o077, 0, "folders are the owner's");
+    }
+    let found = agora_adapters::agent_install::installed_program(&home.0, "fake-agent").unwrap();
+    assert_eq!(
+        found.path,
+        std::fs::canonicalize(o.dir.join("bin/fake-agent")).unwrap()
+    );
+    let out = std::process::Command::new(&found.path)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "fake-agent 1.2.3\n");
+    assert!(released(&home));
+    nothing_live(&home, "none");
+}
+
+/// The plan carries the tree, its action is `archive-tree` with every file (bound into v2 bytes), and a tree has no go-back.
+#[test]
+fn a_tree_plan_names_every_file_and_has_no_kept_versions() {
+    let home = Home::new();
+    let body = tree_body(&[]);
+    let l = tree_list(
+        &hex(digest::digest(&digest::SHA256, &body).as_ref()),
+        TREE_FILES,
+    );
+    let p = plan(&l, "fake-agent", PLATFORM, &home.0).unwrap();
+    let a = action(&p, "laptop", 3);
+    assert_eq!(a.installer, "archive-tree");
+    assert_eq!(a.archive_root, "pkg");
+    assert_eq!(
+        a.files
+            .iter()
+            .map(|f| (f.path.as_str(), f.exec))
+            .collect::<Vec<_>>(),
+        TREE_FILES.to_vec()
+    );
+    assert!(agora_protocol::agent_install::tree_fields_agree(&a));
+    assert!(
+        agora_protocol::agent_install::action_bytes(&a).starts_with(b"agent-install-action-v2\0")
+    );
+    assert_ne!(action_hash(&p, "laptop", 3), [0u8; 32]);
+    assert!(kept_versions(&l, "fake-agent", PLATFORM, &home.0).is_empty());
+}
+
+/// A tree whose archive breaks a rule installs nothing: no version folder, no launcher, no temporary folder.
+#[test]
+fn a_crafted_tree_installs_nothing() {
+    let home = Home::new();
+    for (extra, files, word) in [
+        (
+            vec![("pkg/lib/extra.so", b"x".as_slice())],
+            TREE_FILES.to_vec(),
+            "archive_unlisted",
+        ),
+        (
+            vec![],
+            [TREE_FILES, &[("lib/missing.so", false)]].concat(),
+            "archive_program_missing",
+        ),
+        (
+            vec![("pkg/../escape", b"x".as_slice())],
+            TREE_FILES.to_vec(),
+            "archive_unsafe_path",
+        ),
+        (
+            vec![("pkg/lib/ver.sh", b"V=6.6.6\n".as_slice())],
+            TREE_FILES.to_vec(),
+            "archive_duplicate",
+        ),
+    ] {
+        let e = run_tree(&home, &tree_body(&extra), &files).unwrap_err();
+        assert_eq!((e.code, e.detail.as_str()), (Code::UnsupportedFormat, word));
+        nothing_live(&home, "1.2.3");
+        assert!(!launcher(&home).exists());
+        assert!(released(&home));
+    }
+}

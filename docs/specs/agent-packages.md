@@ -197,7 +197,15 @@ typing at. Code: `crates/agora-adapters/src/agent_install.rs` (the logic, with t
    folder must be listed (`archive_unlisted`: what a vendor adds after the review stops the install), and a listed file must be a
    plain file (`archive_not_a_file`; so the entrypoint is never a link), appear once (`archive_duplicate`), be present
    (`archive_program_missing`, with its index), stay within the bound (`archive_too_large`) and ask for no setuid or setgid
-   (`archive_unsafe_mode`; the mode written comes from the list's `exec` alone). An entry named only `./` is `archive_unsafe_path`. Writing a tree into its version folder is a later build step. `cmd` with a `.zip` is
+   (`archive_unsafe_mode`; the mode written comes from the list's `exec` alone). An entry named only `./` is `archive_unsafe_path`.
+   A tree is written only after the hash and the signature, and only when the disk holds four times the download
+   (`agent.install.disk_full`, detail `room`): into the staging folder through the held handles (each folder made without following
+   a link and kept to its owner, each file new), a program written aside and made in place by a child process as one program is
+   (F2451), its bytes checked again, `0700` for a listed `exec` and `0600` otherwise. The version folder then holds the files at their
+   paths, `.agora-origin` (its last line the entrypoint's SHA-256) and `.agora-entrypoint` (the entrypoint's relative path). The
+   verify runs the entrypoint by its full path in the new folder; the launcher in `agents/bin` resolves to it (a copy on Windows,
+   which the node never starts: its lookup returns the folder's own entrypoint). A tree has no go-back yet (`kept_versions` is empty
+   for it). `agora agent install` lists every file before the name is typed. Writing a tree into its version folder is a later build step. `cmd` with a `.zip` is
    refused with the detail `zip` (its reader is a later step, for Windows), and with any other download with `archive`.
 7. **Layout.** `<AGORA_HOME>/agents/<name>/<version>/<exe>` (folders `0700`, program `0700` on Unix; a protected ACL on Windows),
    `<AGORA_HOME>/agents/<name>/current` (the installed version), and the launcher `<AGORA_HOME>/agents/bin/<exe>`: a relative symbolic

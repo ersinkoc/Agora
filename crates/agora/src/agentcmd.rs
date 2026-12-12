@@ -191,6 +191,25 @@ pub fn install(say: &Say, o: &Opts) -> ExitCode {
             ("verify", plan.verify_args.join(" ").into()),
         ],
     );
+    // ADR-0142 Amendment C: a tree's every file is shown before the name is typed, as the window shows them before signing.
+    if let Some(tree) = &plan.tree {
+        say.out(
+            key!("cli-agent-install-tree"),
+            &[
+                ("count", tree.files.len().to_string().into()),
+                ("root", tree.root.clone().into()),
+                ("entrypoint", tree.entrypoint.clone().into()),
+            ],
+        );
+        for f in &tree.files {
+            let line = if f.exec {
+                key!("cli-agent-install-tree-program")
+            } else {
+                key!("cli-agent-install-tree-file")
+            };
+            say.out(line, &[("path", f.path.clone().into())]);
+        }
+    }
     // The approval is a person at a terminal: a pipe, a file or a closed stdin cannot give it.
     if !std::io::stdin().is_terminal() {
         return failed(

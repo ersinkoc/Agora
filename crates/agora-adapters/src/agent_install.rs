@@ -162,16 +162,39 @@ pub struct Plan {
     pub change: Change,
     /// The program's path inside the downloaded `.tar.gz` (the entry's `cmd`), or `None` when the download is the program itself.
     pub archive: Option<String>,
+    /// ADR-0142 Amendment C: an `archive-tree` entry's folder of files, written whole into the version folder; `None` for one program.
+    pub tree: Option<TreePlan>,
     /// ADR-0142 Amendment A: going back to a version this machine keeps: a re-link of `target_dir`, no download (`url` empty, `sha256`
     /// the kept program's as read when planned). Only [`plan_version`] sets it ([`Plan::is_kept`]).
     kept: bool,
     verify: Verify,
 }
 
+/// ADR-0142 Amendment C: what a tree plan writes: every listed file under the archive's `root`, into the version folder at its own
+/// relative path, the `entrypoint` being the program run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreePlan {
+    pub root: String,
+    pub entrypoint: String,
+    pub files: Vec<crate::agent_packages::TreeFile>,
+}
+
+/// ADR-0142 Amendment C: the record in a tree's version folder naming its entrypoint (relative, `/`-separated): what the launcher
+/// resolves to and what the node starts.
+pub const ENTRYPOINT_RECORD: &str = ".agora-entrypoint";
+
 impl Plan {
     /// Whether this plan is a re-link of a version the machine keeps (ADR-0142 Amendment A), not a download.
     pub fn is_kept(&self) -> bool {
         self.kept
+    }
+
+    /// The program's path inside the version folder: the one program at its top, or a tree's entrypoint.
+    pub fn program_rel(&self) -> PathBuf {
+        match &self.tree {
+            Some(t) => t.entrypoint.split('/').collect(),
+            None => PathBuf::from(&self.exe),
+        }
     }
 }
 
@@ -197,10 +220,21 @@ pub fn plan(
             detail: "unknown_name".into(),
         },
     })?;
-    let Some((entry, platforms)) = offered.iter().find_map(|e| match &e.installer {
+    // One program from a download, else (ADR-0142 Amendment C) a tree: as before when an entry of each kind is listed.
+    let binary = offered.iter().find_map(|e| match &e.installer {
         Installer::BinaryDownload { platforms } => Some((*e, platforms)),
         _ => None,
-    }) else {
+    });
+    let tree = offered.iter().find_map(|e| match &e.installer {
+        Installer::ArchiveTree { platforms } => Some((*e, platforms)),
+        _ => None,
+    });
+    if binary.is_none() {
+        if let Some((entry, platforms)) = tree {
+            return plan_tree(list, entry, platforms, platform, home);
+        }
+    }
+    let Some((entry, platforms)) = binary else {
         return err(Code::NotOffered, "no_binary_download");
     };
     let Some(download) = platforms.get(platform) else {
@@ -262,6 +296,72 @@ pub fn plan(
         installed,
         change,
         archive,
+        tree: None,
+        kept: false,
+        verify: entry.verify.clone(),
+    })
+}
+
+/// ADR-0142 Amendment C: the plan of an `archive-tree` entry for `platform`: its download, root, files and entrypoint, the launcher
+/// named after the entrypoint's file (the entry's one `provides`, `.exe` on Windows, as the list holds it).
+fn plan_tree(
+    list: &AgentList,
+    entry: &crate::agent_packages::AgentPackage,
+    platforms: &std::collections::BTreeMap<String, crate::agent_packages::Tree>,
+    platform: &str,
+    home: &Path,
+) -> Result<Plan, InstallError> {
+    let Some(tree) = platforms.get(platform) else {
+        return err(Code::UnsupportedPlatform, platform);
+    };
+    let [program] = entry.provides.as_slice() else {
+        return err(Code::UnsupportedFormat, "one_program_per_download");
+    };
+    let (host, port) = split_url(&tree.url)?;
+    let exe = exe_name(program);
+    if tree.entrypoint.rsplit('/').next() != Some(exe.as_str()) {
+        return err(Code::UnsupportedFormat, "entrypoint");
+    }
+    check_names(home, &entry.name, &exe)?;
+    let publisher_key = list
+        .publishers
+        .iter()
+        .find(|p| p.id == entry.publisher)
+        .map(|p| p.key.clone())
+        .unwrap_or_default();
+    let installed = installed_version(home, &entry.name);
+    let change = match installed.as_deref() {
+        None => Change::Fresh,
+        Some(v) => match compare_versions(&entry.version, v) {
+            Ordering::Greater => Change::Upgrade,
+            Ordering::Equal => Change::Same,
+            Ordering::Less => Change::Downgrade,
+        },
+    };
+    Ok(Plan {
+        name: entry.name.clone(),
+        display: entry.display.clone(),
+        version: entry.version.clone(),
+        platform: platform.to_string(),
+        url: tree.url.clone(),
+        host,
+        port,
+        sha256: tree.sha256.clone(),
+        publisher: entry.publisher.clone(),
+        publisher_key,
+        signature: tree.signature.clone(),
+        target_dir: agents_dir(home).join(&entry.name).join(&entry.version),
+        exe,
+        verify_args: entry.verify.args.clone(),
+        verify_pattern: entry.verify.pattern().to_string(),
+        installed,
+        change,
+        archive: None,
+        tree: Some(TreePlan {
+            root: tree.root.clone(),
+            entrypoint: tree.entrypoint.clone(),
+            files: tree.files.clone(),
+        }),
         kept: false,
         verify: entry.verify.clone(),
     })
@@ -313,6 +413,10 @@ pub fn kept_versions(list: &AgentList, name: &str, platform: &str, home: &Path) 
 }
 
 fn kept_versions_of(list: &AgentList, plan: &Plan, home: &Path) -> Vec<String> {
+    // ADR-0142 Amendment C: a tree has no go-back yet; its record names one program's bytes, not a folder's.
+    if plan.tree.is_some() {
+        return Vec::new();
+    }
     let Some(installed) = plan.installed.as_deref() else {
         return Vec::new();
     };
@@ -566,7 +670,12 @@ pub fn action(
             Change::Downgrade => C::GoBack,
         }
         .into(),
-        installer: if plan.kept { "kept" } else { "binary-download" }.into(),
+        installer: match (&plan.tree, plan.kept) {
+            (_, true) => "kept",
+            (Some(_), false) => agora_protocol::agent_install::ARCHIVE_TREE,
+            (None, false) => "binary-download",
+        }
+        .into(),
         platform: plan.platform.clone(),
         url: plan.url.clone(),
         sha256: plan.sha256.clone(),
@@ -582,9 +691,21 @@ pub fn action(
         launcher: plan.exe.clone(),
         list_version,
         verify_args: plan.verify_args.clone(),
-        // ADR-0142 Amendment C: a tree plan's folder and files, from its build step; none for a binary download.
-        archive_root: String::new(),
-        files: Vec::new(),
+        // ADR-0142 Amendment C: a tree plan's folder and files, every one bound into the action's bytes; none for one program.
+        archive_root: plan
+            .tree
+            .as_ref()
+            .map(|t| t.root.clone())
+            .unwrap_or_default(),
+        files: plan
+            .tree
+            .iter()
+            .flat_map(|t| &t.files)
+            .map(|f| agora_protocol::v1::AgentInstallFile {
+                path: f.path.clone(),
+                exec: f.exec,
+            })
+            .collect(),
     }
 }
 
@@ -613,6 +734,10 @@ impl Approval {
     ) -> Result<Self, InstallError> {
         if plan.change == Change::Downgrade && !go_back {
             return err(Code::Downgrade, plan.installed.clone().unwrap_or_default());
+        }
+        // ADR-0142 Amendment C: the installer chooses the bytes' domain, so tree fields agree with it or nothing is approved.
+        if !agora_protocol::agent_install::tree_fields_agree(&action(plan, node_id, list_version)) {
+            return err(Code::ApprovalMismatch, "tree_fields");
         }
         if action_hash(plan, node_id, list_version).as_slice() != approved_hash {
             return err(Code::ApprovalMismatch, "action_hash");
@@ -1571,17 +1696,30 @@ fn checked(home: &Path, agents: &Path, exe: &str, name: String) -> Option<Instal
     let version = installed_version(home, &name)?;
     let launcher = bin.join(exe);
     let linked = std::fs::symlink_metadata(&launcher).ok()?;
-    let wanted = if linked.is_symlink() {
-        if !safe_dir(&agents.join(&name).join(&version)) {
-            return None;
+    let version_dir = agents.join(&name).join(&version);
+    // ADR-0142 Amendment C: a tree's version folder names its entrypoint; the program is that file, never the launcher's copy.
+    let tree = tree_entrypoint(&version_dir);
+    let wanted = match (&tree, linked.is_symlink(), linked.is_file()) {
+        (Some(rel), _, _) => {
+            if !safe_dir(&version_dir) || !(linked.is_symlink() || linked.is_file()) {
+                return None;
+            }
+            canon_agents.join(&name).join(&version).join(rel)
         }
-        canon_agents.join(&name).join(&version).join(exe)
-    } else if linked.is_file() {
-        canon_agents.join("bin").join(exe)
-    } else {
-        return None;
+        (None, true, _) => {
+            if !safe_dir(&version_dir) {
+                return None;
+            }
+            canon_agents.join(&name).join(&version).join(exe)
+        }
+        (None, false, true) => canon_agents.join("bin").join(exe),
+        _ => return None,
     };
-    let path = std::fs::canonicalize(&launcher).ok()?;
+    // A tree's launcher on Unix resolves to its entrypoint; on Windows it is a copy, and the node starts the folder's own file.
+    let path = match (&tree, linked.is_symlink()) {
+        (Some(_), false) => std::fs::canonicalize(&wanted).ok()?,
+        _ => std::fs::canonicalize(&launcher).ok()?,
+    };
     if path != wanted {
         return None;
     }
@@ -1594,6 +1732,18 @@ fn checked(home: &Path, agents: &Path, exe: &str, name: String) -> Option<Instal
         name,
         version,
     })
+}
+
+/// ADR-0142 Amendment C: a tree version folder's entrypoint ([`ENTRYPOINT_RECORD`], a plain file of one relative path under the list's
+/// rules), as a path below the folder; `None` for a folder of one program or a record that is not one.
+fn tree_entrypoint(version_dir: &Path) -> Option<PathBuf> {
+    let record = version_dir.join(ENTRYPOINT_RECORD);
+    if !std::fs::symlink_metadata(&record).is_ok_and(|m| m.is_file() && m.len() <= 512) {
+        return None;
+    }
+    let text = std::fs::read_to_string(&record).ok()?;
+    let rel = crate::agent_packages::relative_path(text.trim_end_matches('\n'))?;
+    Some(rel.split('/').collect())
 }
 
 /// [`lookup_installed`], keeping only an accepted program.
@@ -1965,10 +2115,16 @@ fn launcher_uses(launcher: &Path, name: &str, version: &str) -> bool {
     let Ok(target) = std::fs::read_link(launcher) else {
         return false;
     };
-    let mut parts = target.components().rev().skip(1);
-    let v = parts.next().map(|c| c.as_os_str().to_owned());
-    let n = parts.next().map(|c| c.as_os_str().to_owned());
-    v.as_deref() == Some(OsStr::new(version)) && n.as_deref() == Some(OsStr::new(name))
+    // `../<name>/<version>/<program>`, the program a file at the top or (ADR-0142 Amendment C) a tree's entrypoint below it.
+    // The launcher is always written relative; a program at the top is also read from its end, as before.
+    let mut parts = target.components().map(|c| c.as_os_str().to_owned());
+    let forward = parts.next().as_deref() == Some(OsStr::new(".."))
+        && parts.next().as_deref() == Some(OsStr::new(name))
+        && parts.next().as_deref() == Some(OsStr::new(version));
+    let mut back = target.components().rev().skip(1);
+    let v = back.next().map(|c| c.as_os_str().to_owned());
+    let n = back.next().map(|c| c.as_os_str().to_owned());
+    forward || (v.as_deref() == Some(OsStr::new(version)) && n.as_deref() == Some(OsStr::new(name)))
 }
 
 /// After a failed switch, removes a launcher under a name the previous version did not have: the one this attempt `created` (a link,
@@ -2119,15 +2275,12 @@ fn install_locked(
 
     // Verify before anything live changes.
     let checked = (|| {
-        if !std::fs::metadata(version_path.join(&plan.exe)).is_ok_and(|m| m.is_file()) {
+        let program = version_path.join(plan.program_rel());
+        if !std::fs::symlink_metadata(&program).is_ok_and(|m| m.is_file()) {
             return err(Code::VerifyFailed, "program_missing");
         }
-        run_verify(
-            &version_path.join(&plan.exe),
-            &plan.verify,
-            &version_path,
-            tools.verify_timeout,
-        )
+        // ADR-0142 Amendment C: a tree's entrypoint runs by its full path in the new folder, beside the files it looks for.
+        run_verify(&program, &plan.verify, &version_path, tools.verify_timeout)
     })();
     // A kept program is read again after it ran: what is linked is what the person signed, or nothing changes.
     let checked = checked.and_then(|()| {
@@ -2248,18 +2401,21 @@ fn stage_download(
     // no thread of this process ever holds the program open for writing and a fork elsewhere cannot make it "busy" when it is run.
     const ARCHIVE: &str = "download.tar.gz";
     let part = format!("{}.part", plan.exe);
-    let fetched = match plan.archive {
-        None => tmp_dir.create_new(OsStr::new(&part), 0o600),
-        Some(_) => tmp_dir.create_new(OsStr::new(ARCHIVE), 0o600),
+    let packed = plan.archive.is_some() || plan.tree.is_some();
+    let fetched = if packed {
+        tmp_dir.create_new(OsStr::new(ARCHIVE), 0o600)
+    } else {
+        tmp_dir.create_new(OsStr::new(&part), 0o600)
     }
     .map_err(|e| io_err(&e))?;
     let (count, sum) = download(&plan.url, tools, tools.max_download, fetched)?;
     if count == 0 || sum != plan.sha256 {
         return err(Code::ChecksumMismatch, "sha256");
     }
-    let signed_file = match plan.archive {
-        None => tmp.path.join(&part),
-        Some(_) => tmp.path.join(ARCHIVE),
+    let signed_file = if packed {
+        tmp.path.join(ARCHIVE)
+    } else {
+        tmp.path.join(&part)
     };
     if let (Some((sig_url, _)), Some(key_file)) = (&plan.signature, &key_file) {
         let sig = tmp_dir
@@ -2274,6 +2430,18 @@ fn stage_download(
         tools
             .signatures
             .check(key_file, &signed_file, &tmp.path.join("download.sig"))?;
+    }
+    // ADR-0142 Amendment C: only after the hash and the signature, a tree's files, whole or none.
+    if let Some(tree) = &plan.tree {
+        stage_tree(
+            plan,
+            tree,
+            (&tmp_dir, &tmp.path),
+            (&stage_dir, &stage),
+            ARCHIVE,
+            count,
+        )?;
+        return Ok((tmp, stage));
     }
     // Only after the hash and the signature: the one program the entry names, out of the archive, by the bounded reader.
     if let Some(cmd) = &plan.archive {
@@ -2330,17 +2498,153 @@ fn stage_download(
     Ok((tmp, stage))
 }
 
+/// ADR-0142 Amendment C: a tree's files out of the checked archive `archive` (in `tmp`) into `stage`, all or none (the caller drops the
+/// temporary folder on any refusal). The disk must hold four times the download first. Folders are made through the held handles,
+/// never through a link, and kept to their owner; each file is new (`create_new`). A program is written aside and made in place by a
+/// child process (F2451, as one program is), its bytes checked again; the written modes come from the list's `exec` alone. Then the
+/// records: who published it and the entrypoint's bytes ([`ORIGIN`]), and the entrypoint ([`ENTRYPOINT_RECORD`]).
+fn stage_tree(
+    plan: &Plan,
+    tree: &TreePlan,
+    (tmp_dir, tmp): (&ConfinedDir, &Path),
+    (stage_dir, stage): (&ConfinedDir, &Path),
+    archive: &str,
+    downloaded: u64,
+) -> Result<(), InstallError> {
+    let room = agora_platform::free_space(tmp).map_err(|e| io_err(&e))?;
+    if room < downloaded.saturating_mul(4) {
+        return err(Code::DiskFull, "room");
+    }
+    let reader = tmp_dir
+        .open_read(OsStr::new(archive))
+        .map_err(|e| io_err(&e))?;
+    let files: Vec<(&str, bool)> = tree
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.exec))
+        .collect();
+    let mut sink = TreeStage {
+        stage_dir,
+        tmp_dir,
+        programs: Vec::new(),
+    };
+    crate::archive::extract_tree(
+        io::BufReader::new(reader),
+        &tree.root,
+        &files,
+        &mut sink,
+        crate::archive::MAX_INFLATED_BYTES,
+    )
+    .map_err(|e| archive_error(&e))?;
+    for (part, rel) in std::mem::take(&mut sink.programs) {
+        let want = sha256_of(
+            tmp_dir
+                .open_read(OsStr::new(&part))
+                .map_err(|e| io_err(&e))?,
+        )?;
+        let dst: PathBuf = stage.join(rel.split('/').collect::<PathBuf>());
+        agora_platform::copy_to_new_file_in_child(&tmp.join(&part), &dst)
+            .map_err(|e| io_err(&e))?;
+        let _ = tmp_dir.remove_file(OsStr::new(&part));
+        agora_platform::set_executable(&dst, true).map_err(|e| io_err(&e))?;
+        if sha256_of(open_in(stage_dir, &rel).map_err(|e| io_err(&e))?)? != want {
+            return err(Code::ChecksumMismatch, "copy");
+        }
+    }
+    let entry_sha = sha256_of(open_in(stage_dir, &tree.entrypoint).map_err(|e| io_err(&e))?)?;
+    for (name, text) in [
+        (
+            ORIGIN,
+            format!(
+                "{ORIGIN_HEAD}\n{}\n{}\n{entry_sha}\n",
+                plan.publisher, plan.publisher_key
+            ),
+        ),
+        (ENTRYPOINT_RECORD, format!("{}\n", tree.entrypoint)),
+    ] {
+        let mut f = stage_dir
+            .create_new(OsStr::new(name), 0o600)
+            .map_err(|e| io_err(&e))?;
+        f.write_all(text.as_bytes())
+            .and_then(|()| f.sync_all())
+            .map_err(|e| io_err(&e))?;
+    }
+    Ok(())
+}
+
+/// An archive's refusal as the install's: a write's own error, or the reader's stable word under `unsupported_format`.
+fn archive_error(e: &crate::archive::ArchiveError) -> InstallError {
+    match e {
+        crate::archive::ArchiveError::Write(kind) => io_err(&io::Error::from(*kind)),
+        other => InstallError {
+            code: Code::UnsupportedFormat,
+            detail: other.word().into(),
+        },
+    }
+}
+
+/// The regular file at `rel` (`/`-separated) below `dir`, through the held handles: no part may be a link.
+fn open_in(dir: &ConfinedDir, rel: &str) -> io::Result<std::fs::File> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let Some((last, folders)) = parts.split_last() else {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    };
+    let mut held: Option<ConfinedDir> = None;
+    for f in folders {
+        let next = held.as_ref().unwrap_or(dir).subdir(OsStr::new(f), false)?;
+        held = Some(next);
+    }
+    held.as_ref().unwrap_or(dir).open_read(OsStr::new(last))
+}
+
+/// ADR-0142 Amendment C: where [`crate::archive::extract_tree`] writes a staged tree: folders made below the stage through its
+/// handle (never through a link; each kept to its owner), a plain file made new in place, a program made new beside the stage as
+/// `.prog-<n>` (copied into place after the walk, F2451).
+struct TreeStage<'a> {
+    stage_dir: &'a ConfinedDir,
+    tmp_dir: &'a ConfinedDir,
+    programs: Vec<(String, String)>,
+}
+
+impl crate::archive::TreeSink for TreeStage<'_> {
+    fn create(&mut self, parts: &[&str], exec: bool) -> io::Result<Box<dyn Write + '_>> {
+        let Some((last, folders)) = parts.split_last() else {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        };
+        let mut held: Option<ConfinedDir> = None;
+        for f in folders {
+            let next = held
+                .as_ref()
+                .unwrap_or(self.stage_dir)
+                .subdir(OsStr::new(f), true)?;
+            // Kept to the owner through the handle just opened (agent-224), so a path swapped in between is never changed.
+            next.restrict_to_owner()?;
+            held = Some(next);
+        }
+        let dir = held.as_ref().unwrap_or(self.stage_dir);
+        if exec {
+            // The program goes in later by a child process; its folder is made now, so that copy has where to go.
+            let part = format!(".prog-{}", self.programs.len());
+            let f = self.tmp_dir.create_new(OsStr::new(&part), 0o600)?;
+            self.programs.push((part, parts.join("/")));
+            return Ok(Box::new(f));
+        }
+        Ok(Box::new(dir.create_new(OsStr::new(last), 0o600)?))
+    }
+}
+
 fn link(
     plan: &Plan,
     version: &str,
     version_path: &Path,
     launcher: &Path,
 ) -> Result<(), InstallError> {
+    let program = plan.program_rel();
     let relative = Path::new("..")
         .join(&plan.name)
         .join(version)
-        .join(&plan.exe);
-    agora_platform::install_launcher(&version_path.join(&plan.exe), &relative, launcher)
+        .join(&program);
+    agora_platform::install_launcher(&version_path.join(&program), &relative, launcher)
         .map_err(|e| io_err(&e))
 }
 

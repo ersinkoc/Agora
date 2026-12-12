@@ -1410,6 +1410,9 @@ cli-agent-install-about =
       Klasör:     { $dir }
       Sonra:      sürümünü doğrulamak için yeni program "{ $verify }" ile çalıştırılır.
     Program sizin kullanıcınız olarak, dosyalarınızla çalışır. Agora klasörü dışında hiçbir şey değişmez, yönetici olarak hiçbir şey çalışmaz.
+cli-agent-install-tree = İndirilen bir klasör: "{ $root }" içindeki şu { $count } dosya oraya yazılır ve çalışan program "{ $entrypoint }" olur.
+cli-agent-install-tree-file =   { $path }
+cli-agent-install-tree-program =   { $path } (bir program)
 cli-agent-install-signature-none = yok (yalnızca sağlama toplamı)
 cli-agent-install-signature-by = { $url } adresindeki ayrık imza, "{ $key }" anahtarınızla denetlenir
 cli-agent-install-ask-name = Kurmak için ajanın adını ({ $name }) yazın; durdurmak için başka bir şey yazın:

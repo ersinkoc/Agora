@@ -2824,7 +2824,10 @@ folder in the archive) and `files` (20, `AgentInstallFile { path = 1; exec = 2 }
 1)`; vectors in `schema/fixtures/signing/agent-install-v2.json`), while every other plan keeps `agent-install-action-v1` byte for byte.
 Since `installer` chooses the domain, a v1 action's bytes do not cover `archive_root` or `files`: a node refuses any action whose
 `installer` is not `archive-tree` but carries a non-empty `archive_root` or `files`, and an `archive-tree` action with no files, so
-unsigned tree fields can never ride a signed plan.
+unsigned tree fields can never ride a signed plan (`tree_fields_agree`, checked when a plan is answered and when an install is
+approved). A node lists a tree entry as `AGENT_PACKAGE_STATE_NOT_OFFERED_HERE` to a request without `tree`, refuses its plan then
+(`agent.install.not_offered`, `detail = window`), and lists an entry of a kind it does not know (a format-2 list's) as not offered
+here.
 The release's second list, `agora-agent-list-2.json` (format 2) and its SSHSIG under `agora-agent-list-2`, rides in `ReleaseEntry.
 agent_list_2` (12) and `agent_list_2_sig` (13) under the rules of 8 and 9, after the first list and before the detection rules. The
 capability `agent.install.tree.v1` is a window's own word in its hello (the node reads only the requests' `tree`), named and offered

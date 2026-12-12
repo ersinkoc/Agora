@@ -112,12 +112,14 @@ impl Installs {
         offered_list(&self.home, crate::daemon::now_ms()).map_err(|e| wire("", &e))
     }
 
-    /// `AgentPackageList`: every name the list has, with its state here.
-    pub fn packages(&self) -> Result<v1::AgentPackageListResult, Error> {
+    /// `AgentPackageList`: every name the list has, with its state here. ADR-0142 Amendment C: a tree entry is offered only to a window
+    /// that can show its files (`tree`), else not offered here; an entry of a kind this node does not know (a format-2 list's) is
+    /// listed as not offered here.
+    pub fn packages(&self, tree: bool) -> Result<v1::AgentPackageListResult, Error> {
         let list = self.list()?;
         let platform = agora_platform::platform_key();
         let platform = platform.as_deref();
-        let packages = list
+        let packages: Vec<v1::AgentPackage> = list
             .names()
             .into_iter()
             .filter_map(|name| {
@@ -126,6 +128,7 @@ impl Installs {
                 let program = entry.provides.first().map(String::as_str).unwrap_or(name);
                 let state = match platform.map(|p| inst::plan(&list, name, p, &self.home)) {
                     None | Some(Err(_)) => AgentPackageState::NotOfferedHere,
+                    Some(Ok(p)) if p.tree.is_some() && !tree => AgentPackageState::NotOfferedHere,
                     Some(Ok(p)) => match p.change {
                         Change::Fresh => AgentPackageState::Missing,
                         Change::Same => AgentPackageState::Installed,
@@ -160,6 +163,12 @@ impl Installs {
                 })
             })
             .collect();
+        let mut packages = packages;
+        packages.extend(list.skipped().iter().map(|(name, _)| v1::AgentPackage {
+            name: name.clone(),
+            state: AgentPackageState::NotOfferedHere.into(),
+            ..Default::default()
+        }));
         Ok(v1::AgentPackageListResult {
             list_version: list.version,
             packages,
@@ -191,7 +200,26 @@ impl Installs {
         let plan = self
             .plan(&list, &req.name, &req.version)
             .map_err(|e| wire(&req.name, &e))?;
+        // ADR-0142 Amendment C decision 4: a tree's plan goes only to a window that shows its files before it is signed.
+        if plan.tree.is_some() && !req.tree {
+            return Err(wire(
+                &req.name,
+                &InstallError {
+                    code: Code::NotOffered,
+                    detail: "window".into(),
+                },
+            ));
+        }
         let action = inst::action(&plan, &self.node_id, list.version);
+        if !agora_protocol::agent_install::tree_fields_agree(&action) {
+            return Err(wire(
+                &req.name,
+                &InstallError {
+                    code: Code::IndexInvalid,
+                    detail: "tree_fields".into(),
+                },
+            ));
+        }
         Ok(v1::AgentInstallPlanResult {
             action_hash: inst::action_hash(&plan, &self.node_id, list.version).to_vec(),
             action: Some(Box::new(action)),
@@ -439,7 +467,16 @@ mod tests {
                 }],
             });
             for (k, v) in policy.as_object().unwrap() {
-                payload["agents"][0][k] = v.clone();
+                // ADR-0142 Amendment C: `format` and `agents_more` shape the list itself, the rest the entry.
+                match k.as_str() {
+                    "format" => payload["format"] = v.clone(),
+                    "agents_more" => {
+                        for more in v.as_array().unwrap() {
+                            payload["agents"].as_array_mut().unwrap().push(more.clone());
+                        }
+                    }
+                    _ => payload["agents"][0][k] = v.clone(),
+                }
             }
             let payload = payload.to_string();
             let envelope =
@@ -464,6 +501,72 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// ADR-0142 Amendment C decision 4: a tree entry (in a format-2 list) is listed and planned only for a window that shows its files
+    /// (`tree`); an entry of a kind this node does not know is listed as not offered here; the tree's plan carries every file.
+    #[test]
+    fn a_tree_is_offered_only_to_a_window_that_shows_its_files() {
+        let platform = agora_platform::platform_key().unwrap();
+        let home = Home::with_policy(
+            "tree-window",
+            "1.0.0",
+            json!({
+                "format": 2,
+                "installer": {"kind": "archive-tree", "platforms": {platform: {
+                    "url": "https://agents.example.com/fake-agent.tar.gz", "sha256": "00".repeat(32),
+                    "root": "pkg", "entrypoint": "bin/fake-agent",
+                    "files": [{"path": "bin/fake-agent", "exec": true}, {"path": "lib/data"}]}}},
+                "agents_more": [{
+                    "name": "later-agent", "display": "Later", "publisher": "fake-official",
+                    "changelog": "https://agents.example.com/changes", "homepage": "https://agents.example.com",
+                    "version_policy": "track", "version": "1.0.0", "provides": ["later"],
+                    "verify": {"args": ["--version"], "regex": "later"},
+                    "installer": {"kind": "flatpak", "ref": "org.example.Later"}}],
+            }),
+        );
+        let i = home.installs(false);
+        let state = |tree: bool, name: &str| {
+            i.packages(tree)
+                .unwrap()
+                .packages
+                .into_iter()
+                .find(|p| p.name == name)
+                .map(|p| p.state())
+        };
+        assert_eq!(
+            state(false, "fake-agent"),
+            Some(AgentPackageState::NotOfferedHere)
+        );
+        assert_eq!(state(true, "fake-agent"), Some(AgentPackageState::Missing));
+        assert_eq!(
+            state(true, "later-agent"),
+            Some(AgentPackageState::NotOfferedHere)
+        );
+        let plan = |tree: bool| {
+            i.plan_result(&v1::AgentInstallPlan {
+                name: "fake-agent".into(),
+                tree,
+                ..Default::default()
+            })
+        };
+        let refused = plan(false).unwrap_err();
+        assert_eq!(
+            (refused.code, refused.params.get("detail")),
+            (
+                ErrorCode::AgentInstallNotOffered,
+                Some(&agora_protocol::ParamValue::from("window"))
+            )
+        );
+        let action = plan(true).unwrap().action.unwrap();
+        assert_eq!(
+            (
+                action.installer.as_str(),
+                action.archive_root.as_str(),
+                action.files.len()
+            ),
+            ("archive-tree", "pkg", 2)
+        );
     }
 
     fn signed(i: &Installs, version: &str) -> v1::AgentInstall {
@@ -498,7 +601,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         assert!(!offered(&home, false));
         let i = Installs::new(home.clone(), "node-a".into(), false, None);
-        let e = i.packages().unwrap_err();
+        let e = i.packages(false).unwrap_err();
         assert_eq!(e.code, ErrorCode::AgentInstallIndexInvalid);
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -527,7 +630,7 @@ mod tests {
         assert!(offered(&home, false));
         assert!(!offered(&home, true));
         let i = Installs::new(home.clone(), "node-a".into(), false, None);
-        let list = i.packages().unwrap();
+        let list = i.packages(false).unwrap();
         assert_eq!((list.list_version, list.packages.len()), (3, 1));
         let plan = i
             .plan_result(&v1::AgentInstallPlan {
@@ -540,14 +643,14 @@ mod tests {
         // Under another pin it no longer opens: nothing is offered from it (fail closed).
         std::fs::write(home.join("release-key"), Key::new().public_text()).unwrap();
         assert_eq!(
-            i.packages().unwrap_err().code,
+            i.packages(false).unwrap_err().code,
             ErrorCode::AgentInstallIndexInvalid
         );
         // A pin file that is not a key: refused, never the built-in key in its place.
         std::fs::write(home.join("release-key"), "not a key").unwrap();
         assert!(release_key(&home).is_none());
         assert_eq!(
-            i.packages().unwrap_err().code,
+            i.packages(false).unwrap_err().code,
             ErrorCode::AgentInstallIndexInvalid
         );
         // Namespaces both ways: the list's signature is no manifest's, and a manifest's no list's.
@@ -651,7 +754,7 @@ mod tests {
             "agents.install = off offers nothing"
         );
         let i = home.installs(false);
-        let list = i.packages().unwrap();
+        let list = i.packages(false).unwrap();
         assert_eq!(list.list_version, 3);
         assert_eq!(list.packages.len(), 1);
         let p = &list.packages[0];
@@ -803,7 +906,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("current"), "2.0.0").unwrap();
         let i = home.installs(false);
-        let list = i.packages().unwrap();
+        let list = i.packages(false).unwrap();
         assert_eq!(
             list.packages[0].state(),
             AgentPackageState::NewerThanAllowed
@@ -875,7 +978,7 @@ mod tests {
         }
         std::fs::write(dir.join("current"), "1.1.0").unwrap();
         let i = home.installs(false);
-        let list = i.packages().unwrap();
+        let list = i.packages(false).unwrap();
         assert_eq!(list.packages[0].kept_versions, ["1.0.0"]);
         let plan = i
             .plan_result(&v1::AgentInstallPlan {
@@ -951,7 +1054,7 @@ mod tests {
         assert_eq!(e.code, ErrorCode::NodePolicyDenied);
         assert!(format!("{e:?}").contains("install_off"));
         // The list and a plan stay readable.
-        assert!(home.installs(true).packages().is_ok());
+        assert!(home.installs(true).packages(false).is_ok());
     }
 
     #[test]

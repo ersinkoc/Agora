@@ -138,7 +138,7 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 .ok_or_else(|| capability_missing(crate::agent_installs::CAPABILITY))?;
             Ok(v1::CommandOk {
                 result: Some(match cmd {
-                    Cmd::AgentPackageList(_) => Ok_::AgentPackageList(installs.packages()?),
+                    Cmd::AgentPackageList(l) => Ok_::AgentPackageList(installs.packages(l.tree)?),
                     Cmd::AgentInstallPlan(p) => Ok_::AgentInstallPlan(installs.plan_result(p)?),
                     Cmd::AgentInstall(i) => Ok_::AgentInstallStarted(installs.start(i)?),
                     _ => return Err(capability_missing(crate::agent_installs::CAPABILITY)),
