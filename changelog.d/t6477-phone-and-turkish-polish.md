@@ -1,0 +1,1 @@
+- On a phone, a screen no longer runs off its right edge (in Turkish, the agent's "Next" button was cut off), a machine's agent updates keep each agent's name whole in Turkish, and the Turkish GitHub tab calls checks the same word everywhere (t-6477).

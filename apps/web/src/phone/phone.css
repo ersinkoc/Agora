@@ -12,6 +12,9 @@ body {
   top: 0;
   height: 100dvh;
   display: grid;
+  /* One column as wide as the screen: without it the column takes its widest child's width (the terminal's key bar in Turkish), and
+     the bar's end with "Next" ran off the screen. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   background: var(--surface-0);
   color: var(--text);
