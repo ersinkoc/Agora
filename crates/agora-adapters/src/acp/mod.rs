@@ -1545,6 +1545,12 @@ where
                 }
             }
         }
+        // t-6430: an agent that ended by itself with status 0 after its session began ends the bridge with 0 too: its session's own
+        // end, which the node does not restart (the adapter protocol). Any other end (one before a session, a non-zero status, a signal)
+        // is a failure, as before.
+        if failure.is_none() && code == Some(0) && b.session.is_some() {
+            return Ok(None);
+        }
         Err(failure.map_or_else(|| io::Error::other("the agent exited"), io::Error::from))
     })();
     drop(rx);

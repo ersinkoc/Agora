@@ -425,6 +425,53 @@ fn approvals_are_relayed_and_the_node_decides() {
     until(&mut s, state_is(AgentState::Idle));
 }
 
+/// t-6430: an adapter whose process ends by itself with status 0 (the session ended: the person's `/exit`, or the agent's own end)
+/// ends its agent as finished, never restarted, even when the node would restart a crash; a crash (status 3) still restarts.
+#[test]
+fn an_adapter_that_ends_cleanly_finishes_its_agent_and_is_not_restarted() {
+    let e = env("clean-exit");
+    let mut s = supervisor_with(RestartPolicy {
+        max_restarts: 3,
+        ..RestartPolicy::default()
+    });
+    let id = start(&mut s, &e, "adp-clean");
+    let crashing = start(&mut s, &e, "adp-crash");
+    until(&mut s, state_is(AgentState::Idle));
+    settle(&mut s, &crashing, AgentState::Idle);
+    let _ = s.adapter_prompt(&id, "exit", false);
+    let ev = until(
+        &mut s,
+        |e| matches!(e, SupervisorEvent::Exited { agent, .. } | SupervisorEvent::Restarting { agent, .. } if *agent == id),
+    );
+    assert!(
+        ev.iter().any(|e| matches!(e, SupervisorEvent::Exited { agent, status } if *agent == id && status.success())),
+        "a clean end is a finished agent: {ev:#?}"
+    );
+    assert!(
+        !ev.iter().any(|e| matches!(e, SupervisorEvent::Restarting { agent, .. } | SupervisorEvent::AdapterCrashed { agent } if *agent == id)),
+        "never restarted nor taken for a crash: {ev:#?}"
+    );
+    // Some time on, it is still ended (no restart was scheduled).
+    let later = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < later {
+        for ev in s.tick(Instant::now()) {
+            assert!(
+                !matches!(&ev, SupervisorEvent::Restarting { agent, .. } | SupervisorEvent::Started { agent } if *agent == id),
+                "{ev:?}"
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let view = s.list().into_iter().find(|v| v.id == id).unwrap();
+    assert!(!view.running);
+    // A crash still restarts.
+    let _ = s.adapter_prompt(&crashing, "crash", false);
+    until(
+        &mut s,
+        |e| matches!(e, SupervisorEvent::Restarting { agent, .. } if *agent == crashing),
+    );
+}
+
 #[test]
 fn a_crashing_adapter_ends_its_agent_as_unknown_without_taking_the_node_down() {
     let e = env("crash");

@@ -23,6 +23,19 @@ impl Supervisor {
             if crate::stop_or_shutdown() {
                 break;
             }
+            // t-6430: a process whose status was not known when its output ended is asked again (no wait) before its restart: one
+            // that ended by itself with status 0 is finished instead.
+            if let Some(e) = self.adapters.get_mut(&id) {
+                let clean = e
+                    .adapter
+                    .as_mut()
+                    .and_then(|a| a.exit_status(Duration::ZERO))
+                    .filter(clean_end);
+                if let Some(clean) = clean {
+                    finish_adapter(&id, e, clean, events);
+                    continue;
+                }
+            }
             self.restart_adapter(&id, now, events);
         }
         let sent = Arc::clone(&self.sent);
@@ -254,15 +267,9 @@ impl Supervisor {
                                 tags: dropped,
                             });
                         }
-                        apply_state(
-                            &mut e.agent,
-                            &mut e.state_reported,
-                            AgentState::Unknown,
-                            Origin::Node,
-                            events,
-                        );
-                        // #902: how its process ended, for the end the node reports if it gives up on it now. A crash path only
-                        // (rare), and at most 50 ms under this lock; a held adapter's is what its output's reader heard from the holder, never a question.
+                        // #902: how its process ended, for the end the node reports if it gives up on it now, and (t-6430) whether it
+                        // ended by itself: at most 50 ms under this lock; a held adapter's is what its output's reader heard from the
+                        // holder, never a question.
                         let status = e
                             .adapter
                             .as_mut()
@@ -272,6 +279,19 @@ impl Supervisor {
                         if status.is_some() {
                             e.git_config = None;
                         }
+                        // t-6430: status 0 is the session's own end (the person's `/exit`, or the agent's): its agent is finished, never
+                        // restarted (the adapter protocol says so). A crash, a signal, or a status not known yet goes on below.
+                        if let Some(clean) = status.filter(clean_end) {
+                            finish_adapter(id, e, clean, events);
+                            continue;
+                        }
+                        apply_state(
+                            &mut e.agent,
+                            &mut e.state_reported,
+                            AgentState::Unknown,
+                            Origin::Node,
+                            events,
+                        );
                         events.push(SupervisorEvent::AdapterCrashed { agent: id.clone() });
                         schedule_adapter_restart(id, e, now, &policy, status, events);
                     }
@@ -1328,4 +1348,36 @@ impl Supervisor {
             .stamped()
             .spawn(folder)
     }
+}
+
+/// t-6430: an adapter's process status that is its session's own end: status 0, no signal (the adapter protocol: Agora does not
+/// restart it).
+fn clean_end(status: &agora_platform::ExitStatus) -> bool {
+    status.code == Some(0) && status.signal.is_none()
+}
+
+/// t-6430: `e`'s agent ended by itself (its adapter's process ended with `status` 0): finished, as a terminal agent whose process
+/// ends with 0 is ([`SupervisorEvent::Exited`]; the node records the end as the run's own and the mesh may keep it dormant), never
+/// restarted. What its process held goes as at a restart: no restart is pending, the launch's Git file goes, and the ended process is
+/// let go (a held one is collected from the holder).
+fn finish_adapter(
+    id: &AgentId,
+    e: &mut AdapterEntry,
+    status: agora_platform::ExitStatus,
+    events: &mut Vec<SupervisorEvent>,
+) {
+    e.restart_at = None;
+    e.git_config = None;
+    e.adapter = None;
+    apply_state(
+        &mut e.agent,
+        &mut e.state_reported,
+        AgentState::Done,
+        Origin::Node,
+        events,
+    );
+    events.push(SupervisorEvent::Exited {
+        agent: id.clone(),
+        status,
+    });
 }

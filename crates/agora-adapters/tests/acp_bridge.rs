@@ -35,6 +35,68 @@ fn acp_child_fails_at_start() {
     std::process::exit(code);
 }
 
+/// t-6430: an agent whose session begins (`initialize` and `session/new` answered) and then ends by itself with status 0, as the
+/// bridge's child.
+#[test]
+fn acp_child_ends_cleanly() {
+    if std::env::var_os("AGORA_TEST_ACP").is_none()
+        || !std::env::args().any(|a| a == "acp_child_ends_cleanly")
+    {
+        return;
+    }
+    let mut input = BufReader::new(io::stdin().lock());
+    let mut out = io::stdout().lock();
+    writeln!(out).unwrap();
+    for _ in 0..2 {
+        let mut line = String::new();
+        if input.read_line(&mut line).unwrap() == 0 {
+            std::process::exit(1);
+        }
+        let msg: Value = serde_json::from_str(&line).unwrap();
+        let result = match msg["method"].as_str().unwrap() {
+            "initialize" => json!({"agentCapabilities": {}}),
+            _ => json!({"sessionId": "s"}),
+        };
+        writeln!(
+            out,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": msg["id"], "result": result})
+        )
+        .unwrap();
+        out.flush().unwrap();
+    }
+    std::process::exit(0);
+}
+
+/// t-6430: an agent that fails (status 3), as the bridge's child.
+#[test]
+fn acp_child_ends_failing() {
+    if std::env::var_os("AGORA_TEST_ACP").is_none()
+        || !std::env::args().any(|a| a == "acp_child_ends_failing")
+    {
+        return;
+    }
+    std::process::exit(3);
+}
+
+/// t-6430: the bridge ends as its agent did: cleanly (`Ok`, so `agora acp-bridge` exits 0 and the node takes the session as ended,
+/// never restarted) when its agent ended by itself with 0 after its session began, and as a failure (exit 1, a crash the node
+/// restarts) for any other end (a non-zero status here; one before a session is `malformed_acp_replies_do_not_settle_initialize`).
+#[test]
+fn the_bridge_ends_cleanly_only_when_its_agent_did() {
+    let mut clean = Node::start_with("acp_child_ends_cleanly");
+    clean.call("initialize", json!({"protocolGeneration": 1}));
+    clean.call(
+        "session/start",
+        json!({"projectRoot": ".", "worktree": "."}),
+    );
+    let ended = clean.done.take().unwrap().join().unwrap();
+    assert!(ended.is_ok(), "{ended:?}");
+    let mut failing = Node::start_with("acp_child_ends_failing");
+    let ended = failing.done.take().unwrap().join().unwrap();
+    assert!(ended.is_err(), "{ended:?}");
+}
+
 /// An agent that sends an oversized line instead of answering initialize, then leaves stdout open.
 #[test]
 fn acp_child_sends_an_oversized_line() {

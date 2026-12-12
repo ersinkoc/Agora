@@ -1635,6 +1635,19 @@ impl Node {
                                         );
                                     }
                                 }
+                                // t-6430: an adapter agent that ended by itself (status 0) leaves nothing waiting for a decision either,
+                                // as one that crashed or was stopped.
+                                SupervisorEvent::Exited { agent, .. } => {
+                                    for id in approvals.cancel_agent(agent) {
+                                        chat.set_permission(
+                                            agent,
+                                            &id,
+                                            v1::PermissionOutcome::Cancelled,
+                                            now,
+                                        );
+                                    }
+                                    chat_event(&chat, &mesh, e, now);
+                                }
                                 other => chat_event(&chat, &mesh, other, now),
                             }
                         }

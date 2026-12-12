@@ -146,6 +146,10 @@ adapter without `chat.cuts`, or without `cuts`, is read as before ADR-0111.
 - Adapters never receive hub credentials or other agents' data; the node mediates everything.
 - Adapters must tolerate unknown fields and methods (ignore, do not crash).
 - A crashing adapter is restarted with backoff; the agent shows `unknown` until it recovers, and ends with an error once the node gives up on it.
+- **Exit status 0 means the session ended** (t-6430): by the person (an `/exit`) or by the agent itself. Agora does not restart it: the
+  agent is finished, as a terminal agent whose process ends with 0 is (its end is the run's own, so ADR-0167 Amendment B may keep it
+  dormant for its mail). An adapter must therefore exit with a non-zero status on any fault, never 0; one that exits 0 on a fault stays
+  ended. The ACP bridge (`agora acp-bridge`) ends with 0 only when its agent did, and with 1 for any other end of it.
 - First-party adapters are the reference implementations and conformance test targets.
 
 ## Host implementation (`agora-adapters::host`)
@@ -165,7 +169,8 @@ what it says then is held up to 64 MiB of lines, and past that the start fails a
 when the node lets a held adapter go, what is still read is taken without that wait too.
 JSON uses the proto3 mapping (lowerCamelCase, enum names or numbers, 64-bit integers
 as strings or numbers on input). `agora-fake-agent --adapter` is the reference fake adapter used in tests.
-The supervisor restarts a crashed adapter with the same backoff and budget as a crashed terminal agent (`RestartPolicy`): the
+The supervisor restarts a crashed adapter (any end but status 0, above; a status the node cannot read when the adapter's output ends
+is read again before the restart, and a 0 then ends the agent instead) with the same backoff and budget as a crashed terminal agent (`RestartPolicy`): the
 agent is `unknown` meanwhile, the session is resumed with `resumeSessionId` when the adapter reported a native session id,
 and after the budget is spent the agent stays stopped (`GaveUp`). #902 (RM-13): each restart is said in the agent's conversation (the node's
 own notice `adapter.restarting`, param `attempt`); giving up records `AgentExited` (and no `TerminalClosed`: it had no terminal) with

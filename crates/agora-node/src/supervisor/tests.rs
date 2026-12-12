@@ -3702,6 +3702,44 @@ mod split_start_tests {
         drop(sup);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// t-6430 (agent-224's check): an adapter agent that ended by itself with status 0 leaves nothing behind: no restart pending, no
+    /// launch Git file, no process handle, not running (the restart's re-read finishes through the same `finish_adapter`).
+    #[test]
+    fn a_clean_adapter_end_leaves_nothing_behind() {
+        let (root, repo, mut sup) = rig("clean-end");
+        sup.cfg.restart.max_restarts = 3;
+        adapter_kind(&mut sup, "fa", &[]);
+        let id = sup
+            .start(&req(&repo, &root, "fa", "clean"), Instant::now())
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(15);
+        while sup
+            .list()
+            .iter()
+            .any(|v| v.id == id && v.state != AgentState::Idle)
+        {
+            assert!(Instant::now() < until, "never idle");
+            sup.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = sup.adapter_prompt(&id, "exit", false);
+        let until = Instant::now() + Duration::from_secs(15);
+        let mut ended = false;
+        while !ended {
+            assert!(Instant::now() < until, "never ended");
+            ended = sup.tick(Instant::now()).iter().any(
+                |e| matches!(e, SupervisorEvent::Exited { agent, status } if *agent == id && status.success()),
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let e = sup.adapters.get(&id).unwrap();
+        assert!(
+            !e.running && e.restart_at.is_none() && e.git_config.is_none() && e.adapter.is_none()
+        );
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(test)]
