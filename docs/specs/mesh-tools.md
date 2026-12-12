@@ -231,6 +231,10 @@ hold; the consent checked right before typing is the run's enrollment or the lin
 direct acknowledgement. While any run is enrolled the node also writes `<data>/mesh-standby/reach` (`<ID> <reach>` for each agent
 its broker knows, only when it changed; removed once none is enrolled, and at the node's start), which `agora agent standby show`
 prints, and logs `mesh standby: <ID> reach <word>` when an enrolled agent's reach changes.
+A running agent no mail can reach says `reach` `none` with `reach_reason` `no_mesh_tool` (t-6321, ADR-0175 decision 6): its kind is
+given no mesh tools (no `[mcp]`, as antigravity's) and nothing finished MCP `initialize` on its socket within 2 minutes of the node
+first seeing it. It clears as soon as something connects (a person may run an agent in a plain shell), and the node never types a
+wake into such an agent, since it could not read its inbox.
 
 ## Safety rules
 

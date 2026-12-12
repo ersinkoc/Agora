@@ -562,6 +562,10 @@ impl Supervisor {
                     .level_for(&e.agent.project.to_string(), &e.agent.kind)
                     .name(),
                 picked: e.picked,
+                mesh_tools: self
+                    .kinds
+                    .get(&e.agent.kind)
+                    .is_some_and(|k| k.manifest.mcp.is_some()),
             })
             .collect();
         out.extend(self.adapters.iter().map(|(id, e)| {
@@ -591,6 +595,7 @@ impl Supervisor {
                     .level_for(&e.agent.project.to_string(), &e.agent.kind)
                     .name(),
                 picked: false,
+                mesh_tools: true,
             }
         }));
         out.sort_by(|a, b| a.id.cmp(&b.id));

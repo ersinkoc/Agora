@@ -133,6 +133,10 @@ pub fn extra_fields(mesh: &Mesh, a: &AgentInfo, now_ms: u64) -> Map<String, Valu
     );
     // ADR-0167 point 4: how a message reaches it now (`waiting`, `wake` or `unread`); rows of other machines' agents carry none.
     m.insert("reach".into(), json!(mesh.reach(&a.id)));
+    // t-6321: why nothing reaches it, when that is so (`no_mesh_tool`).
+    if let Some(reason) = mesh.reach_reason(&a.id) {
+        m.insert("reach_reason".into(), json!(reason));
+    }
     m
 }
 

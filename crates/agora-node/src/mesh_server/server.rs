@@ -56,6 +56,7 @@ impl MeshServer {
             notice_link: Arc::new(AtomicBool::new(false)),
             team_hub: Arc::new(std::sync::atomic::AtomicU8::new(HUB_TEAM_OFF)),
             hub_leaders: Arc::default(),
+            first_seen: Mutex::default(),
             take_next: Arc::new(TakeNext::default()),
             fleet: Arc::new(Fleet {
                 allowed: AtomicBool::new(true),
@@ -1695,6 +1696,33 @@ impl MeshServer {
     /// by design (ADR-0167 Amendment A: an owner who runs no team sees no change).
     pub fn known_shared(&self, project: &str) -> bool {
         self.shares.is_promoted(project) || matches!(self.shares.get(project), Some((true, _)))
+    }
+
+    /// t-6321 (ADR-0175 decision 6): marks the running agents no mail can reach: a kind given no mesh tools (`[mcp]`) and nothing that
+    /// finished MCP `initialize` on the agent's socket within [`NO_ROUTE_AFTER`] of when this look first saw it. `runs` are the running
+    /// agents with whether their kind has the tools. The broker says `reach = none` (`no_mesh_tool`) for them; one that connects
+    /// later is never marked. The broker is told only when the set changes.
+    pub fn look_for_no_route(&self, runs: &[(AgentId, bool)], now: Instant) {
+        let mut first = self.first_seen.lock().unwrap_or_else(|e| e.into_inner());
+        first.retain(|id, _| runs.iter().any(|(r, _)| r == id));
+        let mut marked = std::collections::BTreeMap::new();
+        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        for (id, tools) in runs {
+            let since = *first.entry(id.clone()).or_insert(now);
+            if !tools
+                && !m.has_connected(id)
+                && now.saturating_duration_since(since) >= NO_ROUTE_AFTER
+            {
+                marked.insert(id.clone(), agora_mesh::broker::REASON_NO_MESH_TOOL);
+            }
+        }
+        let current: std::collections::BTreeMap<AgentId, &'static str> = runs
+            .iter()
+            .filter_map(|(id, _)| m.reach_reason(id).map(|r| (id.clone(), r)))
+            .collect();
+        if current != marked {
+            m.set_no_route(marked);
+        }
     }
 
     /// ADR-0167 Amendment A: of `agent`'s unread items addressed to it, those its project's leader `(node, agent)` sent (an agent of

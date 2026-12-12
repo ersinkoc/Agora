@@ -1180,3 +1180,37 @@ fn the_leader_view_counts_only_the_bound_leaders_items_addressed_to_the_agent() 
     drop(server);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// t-6321 (ADR-0175 decision 6): a running agent of a kind given no mesh tools, with nothing connected to its socket for 2 minutes,
+/// says `reach = none` (`no_mesh_tool`); a kind with the tools, or one whose client connects, never does, and a connection clears it.
+#[test]
+fn a_run_no_mail_can_reach_is_said_to_have_none() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("no-route-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    let plain = server.register(agent("plain", "p")).unwrap();
+    let _tooled = server.register(agent("tooled", "p")).unwrap();
+    let (p, t) = (AgentId::new("plain"), AgentId::new("tooled"));
+    let runs = [(p.clone(), false), (t.clone(), true)];
+    let t0 = Instant::now();
+    let reach = |a: &AgentId| {
+        let mesh = server.mesh();
+        let m = mesh.lock().unwrap();
+        (m.reach(a), m.reach_reason(a))
+    };
+    server.look_for_no_route(&runs, t0);
+    server.look_for_no_route(&runs, t0 + Duration::from_secs(119));
+    assert_eq!(reach(&p).0, "unread", "not before 2 minutes");
+    server.look_for_no_route(&runs, t0 + Duration::from_secs(121));
+    assert_eq!(reach(&p), ("none", Some("no_mesh_tool")));
+    assert_eq!(reach(&t), ("unread", None), "a kind with the tools");
+    // Something connects to its socket (a person runs an agent in that shell): it can read its mail now.
+    let _c = Client::new(&plain);
+    server.look_for_no_route(&runs, t0 + Duration::from_secs(200));
+    assert_eq!(reach(&p), ("unread", None));
+    drop(server);
+    let _ = std::fs::remove_dir_all(dir);
+}

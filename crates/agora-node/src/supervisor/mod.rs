@@ -920,6 +920,8 @@ pub struct AgentView {
     pub confinement_next: &'static str,
     /// ADR-0154: it runs a conversation the person picked (kept in the session ledger for a later resume).
     pub picked: bool,
+    /// t-6321: its kind is given the mesh tools (a terminal kind with `[mcp]`; an adapter agent always is).
+    pub mesh_tools: bool,
 }
 
 /// ADR-0095: whether an agent started with `launch_skips` (a launch option that skips permissions) and with these options in use acts

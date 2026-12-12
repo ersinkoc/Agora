@@ -414,6 +414,11 @@ const READ_ALSO_MAX: usize = 64;
 pub const REACH_WAITING: &str = "waiting";
 pub const REACH_WAKE: &str = "wake";
 pub const REACH_UNREAD: &str = "unread";
+/// t-6321 (ADR-0175 decision 6): nothing reaches it: no mesh tools, so it cannot read its inbox whatever wakes it. Its reason is
+/// [`Mesh::reach_reason`].
+pub const REACH_NONE: &str = "none";
+/// t-6321: why a run's reach is [`REACH_NONE`]: its kind is given no mesh tools and nothing connected to its mesh socket.
+pub const REASON_NO_MESH_TOOL: &str = "no_mesh_tool";
 
 const UNREAD_KINDS: [&str; 5] = ["message", "ask", "reply", "handoff", "task_accepted"];
 
@@ -744,6 +749,10 @@ pub struct Mesh {
     /// ADR-0167: the agents whose current run the machine's owner enrolled in standby, as the node last said
     /// ([`Mesh::set_standby`]).
     standby: BTreeSet<AgentId>,
+    /// t-6321: the agents whose MCP client finished `initialize` on their mesh socket since they joined.
+    connected: BTreeSet<AgentId>,
+    /// t-6321: the agents the node marked as unreachable by mail, and why ([`REACH_NONE`]).
+    no_route: BTreeMap<AgentId, &'static str>,
     /// ADR-0155: each project's team, written where its board is.
     teams: team::Teams,
 }
@@ -783,6 +792,8 @@ impl Mesh {
             noticed: BTreeMap::new(),
             inbox_waits: BTreeMap::new(),
             standby: BTreeSet::new(),
+            connected: BTreeSet::new(),
+            no_route: BTreeMap::new(),
             teams: team::Teams::new(),
         }
     }
@@ -1476,6 +1487,8 @@ impl Mesh {
         }
         self.inboxes.remove(agent);
         self.handoff_inboxes.remove(agent);
+        self.connected.remove(agent);
+        self.no_route.remove(agent);
         self.sent.remove(agent);
         self.created.remove(agent);
         self.activity.remove(agent);
@@ -2410,13 +2423,37 @@ impl Mesh {
     /// ADR-0167 point 4: how a message reaches `agent` now: `waiting` (an `inbox_wait` of its own is open), `wake` (its run is
     /// enrolled in standby: a direct item starts a turn) or `unread` (neither: it is only counted until the agent reads its inbox).
     pub fn reach(&self, agent: &AgentId) -> &'static str {
-        if self.in_inbox_wait(agent) {
+        if self.no_route.contains_key(agent) {
+            REACH_NONE
+        } else if self.in_inbox_wait(agent) {
             REACH_WAITING
         } else if self.standby.contains(agent) {
             REACH_WAKE
         } else {
             REACH_UNREAD
         }
+    }
+
+    /// t-6321: why `agent`'s reach is [`REACH_NONE`] ([`REASON_NO_MESH_TOOL`]); `None` for any other reach.
+    pub fn reach_reason(&self, agent: &AgentId) -> Option<&'static str> {
+        self.no_route.get(agent).copied()
+    }
+
+    /// t-6321: `agent`'s MCP client finished `initialize` on its socket: it can read its inbox, so it is never marked unreachable.
+    pub fn note_connected(&mut self, agent: &AgentId) {
+        self.connected.insert(agent.clone());
+        self.no_route.remove(agent);
+    }
+
+    /// t-6321: whether anything finished `initialize` on `agent`'s mesh socket since it joined.
+    pub fn has_connected(&self, agent: &AgentId) -> bool {
+        self.connected.contains(agent)
+    }
+
+    /// t-6321: the agents the node finds unreachable by mail, and why; an agent that has connected is never among them.
+    pub fn set_no_route(&mut self, mut marked: BTreeMap<AgentId, &'static str>) {
+        marked.retain(|a, _| self.agents.contains_key(a) && !self.connected.contains(a));
+        self.no_route = marked;
     }
 
     /// ADR-0155 decision 6: the id of a team notice in `agent`'s inbox above its read mark and not handed to it one at a time, if any.
@@ -4345,6 +4382,42 @@ mod tests {
             Err(MeshError::RecipientUnknown(_))
         ));
         assert!(m.take_outbound().is_empty());
+    }
+
+    /// t-6321: an agent the node marks as unreachable by mail says `none` with its reason; one whose client connected is never
+    /// marked (the mark clears when it connects), and leaving the mesh forgets both.
+    #[test]
+    fn a_run_no_mail_reaches_says_none_until_something_connects() {
+        let mut m = mesh();
+        let a = id("a");
+        assert_eq!(m.reach(&a), REACH_UNREAD);
+        m.set_no_route(
+            [
+                (a.clone(), REASON_NO_MESH_TOOL),
+                (id("nobody"), REASON_NO_MESH_TOOL),
+            ]
+            .into(),
+        );
+        assert_eq!(
+            (m.reach(&a), m.reach_reason(&a)),
+            (REACH_NONE, Some(REASON_NO_MESH_TOOL))
+        );
+        assert_eq!(
+            m.reach_reason(&id("nobody")),
+            None,
+            "only registered agents"
+        );
+        m.note_connected(&a);
+        assert!(m.has_connected(&a));
+        assert_eq!((m.reach(&a), m.reach_reason(&a)), (REACH_UNREAD, None));
+        m.set_no_route([(a.clone(), REASON_NO_MESH_TOOL)].into());
+        assert_eq!(
+            m.reach(&a),
+            REACH_UNREAD,
+            "a connected agent is never marked"
+        );
+        m.unregister(&a, 0);
+        assert!(!m.has_connected(&a));
     }
 
     #[test]

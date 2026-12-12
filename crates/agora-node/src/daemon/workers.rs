@@ -741,6 +741,14 @@ pub(super) fn look_for_notices(
     chat: &Arc<crate::chat::ChatBoard>,
     views: &[crate::supervisor::AgentView],
 ) {
+    // t-6321: the running agents no mail can reach (no mesh tools, nothing connected), said by the broker as `reach = none`.
+    // From the views the loop already has, so the supervisor (whose lock the input path shares) is not asked.
+    let runs: Vec<(AgentId, bool)> = views
+        .iter()
+        .filter(|v| v.running)
+        .map(|v| (v.id.clone(), v.mesh_tools))
+        .collect();
+    mesh.look_for_no_route(&runs, std::time::Instant::now());
     let notices = mesh.notices();
     let tell = notices.policy() != crate::mesh_notice::TellIdle::Off;
     // ADR-0167: when each run was first seen, from the views the loop already has (a standby request older than its run is stale).

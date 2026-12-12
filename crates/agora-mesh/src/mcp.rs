@@ -1390,6 +1390,8 @@ impl McpConnection {
                     .unwrap_or(&SUPPORTED_VERSIONS[0]);
                 self.initialized = true;
                 self.version = Some(*version);
+                // t-6321: something reads this agent's mesh tools, so its mail can reach it.
+                mesh.note_connected(&self.agent);
                 reply(
                     &id,
                     json!({

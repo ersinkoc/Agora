@@ -396,6 +396,7 @@ mod announce_tests {
             confinement: None,
             confinement_next: "off",
             picked: false,
+            mesh_tools: true,
         }
     }
 
@@ -1928,6 +1929,7 @@ mod process_record_tests {
             confinement: None,
             confinement_next: "off",
             picked: false,
+            mesh_tools: true,
         };
         let exited = |code| SupervisorEvent::Exited {
             agent: AgentId::new("agent-1"),

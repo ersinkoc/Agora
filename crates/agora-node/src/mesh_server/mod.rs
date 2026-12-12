@@ -57,6 +57,9 @@ const TRANSFER_WAIT: Duration = Duration::from_secs(45);
 const LEADER_RUN_WAIT: Duration = Duration::from_secs(2);
 /// How long "this project is not shared" is believed before the hub is asked again.
 const LOCAL_FOR: Duration = Duration::from_secs(10);
+/// t-6321: how long a run of a kind without mesh tools may go without anything connecting to its socket before it is said to have no
+/// mail route (a client takes a few seconds to start; a person may also run one by hand inside a plain shell).
+const NO_ROUTE_AFTER: Duration = Duration::from_secs(120);
 /// A machine and an agent on it, as a team names its leader (`(node, agent)`).
 type NodeAgent = (String, String);
 /// t-6321: each shared project's leader as the hub's board last said it (`None`: none), and when it was asked.
@@ -1347,6 +1350,8 @@ pub struct MeshServer {
     /// t-6321: each shared project's bound leader as the hub's board last said it (`None`: none bound), and when, for a node that
     /// keeps no statement of that team ([`Self::leaders_of`]); asked again after [`HUB_LEADER_FOR`].
     hub_leaders: Arc<Mutex<HubLeaders>>,
+    /// t-6321: when [`MeshServer::look_for_no_route`] first saw each running agent.
+    first_seen: Mutex<HashMap<AgentId, Instant>>,
     /// ADR-0131.
     take_next: Arc<TakeNext>,
     shares: Arc<Shares>,
