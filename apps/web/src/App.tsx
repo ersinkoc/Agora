@@ -696,6 +696,21 @@ export function App() {
   // ADR-0106: a viewer's window shows every request read-only (no Allow, Deny or Allow always): the hub would refuse the answer and write
   // the refusal down in the owner's Activity.
   const answerRequest = changes ? resolve : undefined;
+  // t-6495: a kind's name on a machine, from its kinds list (the one Start an agent reads), read once per machine and this hub link; a
+  // failed read is forgotten, so the next asks again. A grant line shows the kind's id until its name comes.
+  const kindNames = useRef(new Map<string, Promise<ReadonlyMap<string, string>>>());
+  useEffect(() => { kindNames.current = new Map(); }, [api]);
+  const kindNameOf = useCallback((node: string, kind: string): Promise<string | undefined> | undefined => {
+    if (!api || !node || !kind) return undefined;
+    let names = kindNames.current.get(node);
+    if (!names) {
+      const asked = loadKinds(node).then((kinds) => new Map(kinds.filter((k) => k.name && k.name !== k.kind).map((k) => [k.kind, k.name] as const)));
+      asked.catch(() => { if (kindNames.current.get(node) === asked) kindNames.current.delete(node); });
+      kindNames.current.set(node, asked);
+      names = asked;
+    }
+    return names.then((m) => m.get(kind), () => undefined);
+  }, [api, loadKinds]);
   // ADR-0057: an agent's live helper grants, as its machine lists them, and revoking one (no signature: ending access is always allowed).
   const helperGrants = useCallback(async (agent: AgentTileModel): Promise<HelperGrant[]> => {
     if (!api || !agent.machineId) return [];
@@ -703,10 +718,10 @@ export function App() {
     const ok = await api.command(agent.machineId, { grantList: {} });
     return (ok.grantList?.grants ?? [])
       .filter((g) => g.scope === `agent:${local}` && (g.commands ?? []).includes('mesh.agent_start'))
-      .map((g) => ({ id: g.grantId ?? '', kind: g.kind ?? '', folder: g.folder ?? '', remaining: g.remaining ?? 0 }))
+      .map((g): HelperGrant => ({ id: g.grantId ?? '', kind: g.kind ?? '', folder: g.folder ?? '', remaining: g.remaining ?? 0, kindName: kindNameOf(agent.machineId ?? '', g.kind ?? '') }))
       // ADR-0119 decision 12: the standing grants other machines gave this agent (or the chain it roots), each kept by that machine.
       .concat(await remoteGrantsOf(agent.machineId, local));
-  }, [api, live]);
+  }, [api, live, kindNameOf]);
   const remoteGrantsOf = useCallback(async (machine: string, local: string): Promise<HelperGrant[]> => {
     if (!api || !live) return [];
     const others = machines(live).filter((m) => m.online && m.id !== machine);
@@ -715,15 +730,15 @@ export function App() {
     const lists = await Promise.all(others.map((m) => within(api.command(m.id, { grantList: {} })).then((ok) => (ok ? [m, ok] as const : undefined), () => undefined)));
     return lists.flatMap((x) => (x ? (x[1].grantList?.remoteGrants ?? [])
       .filter((g) => g.originNode === machine && (g.originAgent === local || (g.chain && g.rootNode === machine && g.rootAgent === local)))
-      .map((g) => ({ id: g.grantId ?? '', kind: g.anyKind ? '' : g.kind ?? '', folder: g.folder ?? '', remaining: Math.max(0, (g.maxRunning ?? 0) - (g.running ?? 0)), machine: x[0].id, machineName: x[0].name, max: g.maxRunning ?? 0 })) : []));
-  }, [api, live]);
+      .map((g) => ({ id: g.grantId ?? '', kind: g.anyKind ? '' : g.kind ?? '', folder: g.folder ?? '', remaining: Math.max(0, (g.maxRunning ?? 0) - (g.running ?? 0)), machine: x[0].id, machineName: x[0].name, max: g.maxRunning ?? 0, kindName: kindNameOf(x[0].id, g.anyKind ? '' : g.kind ?? '') })) : []));
+  }, [api, live, kindNameOf]);
   // ADR-0119: the standing grants a machine keeps for other machines' agents (Machines page), and ending one there.
   const heldGrants = useCallback(async (machine: string): Promise<HelperGrant[]> => {
     if (!api) return [];
     const ok = await api.command(machine, { grantList: {} });
     const name = (id: string) => (live ? machines(live).find((m) => m.id === id)?.name : undefined) || id;
-    return (ok.grantList?.remoteGrants ?? []).map((g) => ({ id: g.grantId ?? '', kind: g.anyKind ? '' : g.kind ?? '', folder: g.folder ?? '', remaining: Math.max(0, (g.maxRunning ?? 0) - (g.running ?? 0)), machine, max: g.maxRunning ?? 0, from: t('helper-grant-from', { agent: g.originAgent ?? '', machine: name(g.originNode ?? '') }) }));
-  }, [api, live]);
+    return (ok.grantList?.remoteGrants ?? []).map((g) => ({ id: g.grantId ?? '', kind: g.anyKind ? '' : g.kind ?? '', folder: g.folder ?? '', remaining: Math.max(0, (g.maxRunning ?? 0) - (g.running ?? 0)), machine, max: g.maxRunning ?? 0, from: t('helper-grant-from', { agent: g.originAgent ?? '', machine: name(g.originNode ?? '') }), kindName: kindNameOf(machine, g.anyKind ? '' : g.kind ?? '') }));
+  }, [api, live, kindNameOf]);
   const revokeHeld = useCallback(async (machine: string, grant: HelperGrant) => {
     if (!api) return;
     await api.command(machine, { grantRevoke: { grantId: grant.id } });

@@ -22,6 +22,33 @@ afterEach(async () => {
 });
 
 describe('HelperGrants', () => {
+  // t-6495: a line names the kind as its machine does, the id until then, and keeps the id when the machine never says.
+  it('shows the kind\'s name once its machine says it, and its id until then or when it does not', async () => {
+    let name!: (n: string | undefined) => void;
+    const offline = Promise.reject(new Error('offline'));
+    offline.catch(() => {}); // the component's own handler comes later, after the list is read
+    const grants: HelperGrant[] = [
+      { id: 'g1', kind: 'claude-code', folder: '/a', remaining: 2, kindName: new Promise((r) => { name = r; }) },
+      { id: 'g2', kind: 'codex', folder: '/b', remaining: 4, machine: 'beta', machineName: 'Beta', max: 6, kindName: offline },
+    ];
+    await act(async () => { root.render(<HelperGrants view="a" list={async () => grants} revoke={async () => {}} refresh={0} />); });
+    const line = () => host.textContent ?? '';
+    expect(line()).toContain(t('helper-grant-line', { count: 2, kind: 'claude-code' }));
+    await act(async () => { name('Claude Code'); });
+    expect(line()).toContain(t('helper-grant-line', { count: 2, kind: 'Claude Code' }));
+    expect(line()).toContain(t('helper-grant-remote-line', { count: 6, kind: 'codex', machine: 'Beta', n: 4 }));
+  });
+
+  it('shows a kind\'s name as plain text, capped', async () => {
+    const long = `Agent\u202e${'x'.repeat(80)}`;
+    await act(async () => { root.render(<HelperGrants view="a" list={async () => [{ id: 'g1', kind: 'k', folder: '/a', remaining: 1, kindName: Promise.resolve(long) }]} revoke={async () => {}} refresh={0} />); });
+    await act(async () => {});
+    const text = host.textContent ?? '';
+    expect(text).not.toContain('\u202e');
+    expect(text).not.toContain('x'.repeat(41));
+    expect(text).toContain('Agent');
+  });
+
   it('ignores stale list() resolutions and rejections after props change', async () => {
     let resolveA!: (g: HelperGrant[]) => void;
     let rejectA!: (err: Error) => void;

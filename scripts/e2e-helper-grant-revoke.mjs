@@ -88,8 +88,11 @@ try {
     await page.emulateMedia({ colorScheme: null });
   };
   await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${parent}`)}`);
-  const line = await grants.waitFor({ timeout: 20000 }).then(() => grants.textContent(), () => '');
-  check(/Can still start 2 fake-acp without asking in/.test(line), `the agent's view, opened from its address, shows what it may still start (${line})`);
+  // t-6495: the line names the kind as the machine lists it (its manifest's display name), not by its id.
+  await grants.waitFor({ timeout: 20000 }).catch(() => {});
+  await page.waitForFunction(() => /Fake ACP agent/.test(document.querySelector('[aria-label="Helper permissions"]')?.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
+  const line = (await grants.textContent().catch(() => '')) ?? '';
+  check(/Can still start 2 Fake ACP agent without asking in/.test(line), `the agent's view, opened from its address, shows what it may still start, named as its machine names it (${line})`);
   await shoot('view');
   await page.goto(`${origin}/#/`);
   await sleep(800);

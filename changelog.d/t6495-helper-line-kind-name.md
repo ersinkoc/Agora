@@ -1,0 +1,1 @@
+- An agent's helper permission line names the agent kind as its machine does ("Claude Code"), not by its id ("claude-code") (t-6495).
