@@ -1702,6 +1702,8 @@ where
         capabilities.push(agora_protocol::handshake::BOARD_STAGE_V1);
         // ADR-0163 Amendment A (t-6360): and a person's Mark done / Send to review there.
         capabilities.push(agora_protocol::handshake::BOARD_FINISH_V1);
+        // ADR-0163 Amendment B: and takes a finish there only signed by the owner's device (`Grants::board_finish`).
+        capabilities.push(agora_protocol::handshake::BOARD_FINISH_SIGNED_V1);
         // ADR-0163 (t-6381): and reads a card there for a window (`TaskRead`), so a machine's card opens its details.
         capabilities.push(agora_protocol::handshake::TASK_READ_LOCAL_V1);
     }

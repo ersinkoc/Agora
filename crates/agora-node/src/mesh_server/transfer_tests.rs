@@ -578,6 +578,29 @@ impl MeshServer {
         (task.as_str().to_owned(), revision)
     }
 
+    /// For the control tests: `holder` reports card `task` of project `p` as done, through the board's writer as the mesh tool
+    /// `task_complete` does (ADR-0163 Amendment B: an agent's own report needs no person's signature).
+    pub(crate) fn complete_for_test(&self, holder: &str, task: &str) -> Result<(), Error> {
+        let holder = AgentId::new(holder);
+        let mut boards = self.local_boards.lock().unwrap();
+        boards.as_mut().unwrap().mutate(&self.mesh, "p", |m| {
+            m.task_complete(&holder, task, "parser written")
+                .map(|_| ())
+                .map_err(|e| e.to_error(&m.limits()))
+        })
+    }
+
+    /// For the control tests: card `task`'s holder, if it is claimed (a card done or in Review has no claim revision).
+    pub(crate) fn holder_for_test(&self, project: &str, task: &str) -> Option<AgentId> {
+        let boards = self.local_boards.lock().unwrap();
+        boards
+            .as_ref()
+            .unwrap()
+            .transfer_view(project, task)
+            .unwrap()
+            .holder
+    }
+
     /// For the control tests: card `task`'s holder and claim revision.
     pub(crate) fn transfer_preview_for_test(
         &self,

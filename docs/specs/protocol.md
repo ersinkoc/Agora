@@ -3770,8 +3770,14 @@ Signed (ADR-0163 Amendment B): `BoardTaskFinish.authorization` (5, `DirectoryAut
 over `agora_protocol::board_finish::signed_message`: the domain `agora-board-finish-v1`, one NUL, then each of the machine, the
 project, the task, the target (`done` or `review`), `claim_revision`, `reason`, the device, the nonce and the expiry as its byte
 length, `:`, the field (vectors in `schema/fixtures/signing/board-finish-v1.json`). A node that offers `board.finish.signed.v1`
-takes a finish on its own board only with it; the hub's own board does not read it. Named in the schema step: no node or hub offers
-the capability yet, and nothing signs or checks it until the node, window and hub steps.
+takes a finish on its own board only with it; the hub's own board does not read it. A node that writes a board of its own offers it
+(the node step): it checks the signature before the board is read (the owner's device, trusted and not limited to projects; the
+expiry within 5 minutes; the nonce spent once) and refuses an unsigned or otherwise bad one with `approval.signature_invalid`, an
+untrusted or limited device with `auth.forbidden`, and, without the grants to check it with, takes no finish
+(`protocol.capability_missing`). An agent's own `task_complete` reaches the board through the mesh and is not a finish. The hub
+agrees on the capability from its own step. A hub older than the schema step re-encodes the window's request without field 5, so its
+node refuses every finish: the node never takes an unsigned one because its hub is older (a hub that would not agree could then
+finish cards alone), and the window, whose hub does not publish `board.finish.signed.v1`, says the hub must be updated.
 
 ### Shared task detail, history and claim control (ADR-0148)
 

@@ -902,6 +902,64 @@ impl Grants {
         Ok(device)
     }
 
+    /// ADR-0163 Amendment B: checks a person's Mark done or Send to review on this node's own board (`BoardTaskFinish`): signed by
+    /// one of the owner's devices this node trusts, not limited to projects, over `agora_protocol::board_finish::signed_message` with
+    /// this node's id and `project_id` (so a signature for another machine or project does not verify), expiring within 5 minutes,
+    /// its nonce spent once. Returns the signing device. An unsigned finish is refused as `approval.signature_invalid`, an untrusted or
+    /// limited device as `auth.forbidden`.
+    pub fn board_finish<'a>(
+        &self,
+        project_id: &str,
+        finish: &'a v1::BoardTaskFinish,
+        now: u64,
+    ) -> Result<&'a str, Error> {
+        let action = "board.finish";
+        let bad = || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", action);
+        let forbidden = || Error::new(ErrorCode::AuthForbidden).with("action", action);
+        let authorization = finish.authorization.as_ref().ok_or_else(bad)?;
+        if project_id.is_empty()
+            || project_id.len() > 512
+            || project_id.chars().any(char::is_control)
+            || finish.task_id.is_empty()
+            || finish.task_id.len() > 128
+            || finish.task_id.chars().any(char::is_control)
+            || finish.reason.len() > agora_mesh::mcp::TASK_RELEASE_REASON_BYTES
+            || authorization.device_id.is_empty()
+            || authorization.device_id.len() > 4096
+            || authorization.device_id.contains('\0')
+            || authorization.nonce.len() != 32
+            || !authorization
+                .nonce
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            || authorization.signature.len() != 64
+            || authorization.expires_at_ms <= now
+            || authorization.expires_at_ms > now.saturating_add(5 * 60 * 1000)
+        {
+            return Err(bad());
+        }
+        let message =
+            agora_protocol::board_finish::signed_message(&self.node_id, project_id, finish)
+                .ok_or_else(bad)?;
+        let device = &authorization.device_id;
+        self.owner_signed(device, &message, &authorization.signature, now)
+            .map_err(|code| {
+                if code == ErrorCode::AuthForbidden {
+                    forbidden()
+                } else {
+                    bad()
+                }
+            })?;
+        self.spend_nonce(
+            device,
+            &authorization.nonce,
+            authorization.expires_at_ms,
+            now,
+        )
+        .map_err(|_| bad())?;
+        Ok(device)
+    }
+
     fn account_query(
         &self,
         operation: &'static str,
@@ -2774,6 +2832,169 @@ mod tests {
                 .revoke(&revocation, issued_at_ms)
                 .unwrap();
             invalid(&check, &request, now);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// ADR-0163 Amendment B: a person's finish binds this machine, the project, the task, the target, the claim it read and its reason,
+    /// and needs a fresh signature of a trusted, unlimited owner device, spent once.
+    #[test]
+    fn a_persons_finish_binds_the_board_and_requires_a_fresh_owner_signature() {
+        use ring::rand::SystemRandom;
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+        let rng = SystemRandom::new();
+        let algorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let bytes = EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(algorithm, bytes.as_ref(), &rng).unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("agora-board-finish-auth-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../schema/fixtures/signing/board-finish-v1.json"
+        ))
+        .unwrap();
+        // Each case in a folder of its own: a case revokes its device, and a later case signs with the same id.
+        for (n, case) in fixtures["cases"].as_array().unwrap().iter().enumerate() {
+            let dir = dir.join(n.to_string());
+            std::fs::create_dir(&dir).unwrap();
+            let file = dir.join(crate::approvals::TRUSTED_DEVICES_FILE);
+            let field = |key: &str| case[key].as_str().unwrap();
+            let device = field("device");
+            let writer = field("writer");
+            let project = field("project");
+            crate::device_trust::confirm(&file, device, key.public_key().as_ref(), true).unwrap();
+            let verifier = || {
+                Grants::new(
+                    writer,
+                    Arc::new(NodeApprovals::new(writer, Box::new(Fake))),
+                    SignedCommands::default(),
+                )
+                .with_owner_file(file.clone())
+                .with_directory_nonce_file(dir.join("nonces"))
+            };
+            let check = verifier();
+            let mut finish = v1::BoardTaskFinish {
+                task_id: field("task").into(),
+                target: if field("target") == "done" {
+                    v1::TaskFinishTarget::Done as i32
+                } else {
+                    v1::TaskFinishTarget::Review as i32
+                },
+                claim_revision: field("claim_revision").parse().unwrap(),
+                reason: field("reason").into(),
+                authorization: Some(v1::DirectoryAuthorization {
+                    device_id: device.into(),
+                    nonce: field("nonce").into(),
+                    expires_at_ms: field("expires_at_ms").parse().unwrap(),
+                    signature: Vec::new(),
+                }),
+            };
+            let message =
+                agora_protocol::board_finish::signed_message(writer, project, &finish).unwrap();
+            let hex: String = message.iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, field("hex"), "{}", field("name"));
+            let authorization = finish.authorization.as_mut().unwrap();
+            let expiry = authorization.expires_at_ms;
+            authorization.signature = key.sign(&rng, &message).unwrap().as_ref().to_vec();
+            let now = expiry - 1;
+            let invalid = |grants: &Grants, project: &str, finish: &v1::BoardTaskFinish, at| {
+                assert_eq!(
+                    grants.board_finish(project, finish, at).unwrap_err().code,
+                    ErrorCode::ApprovalSignatureInvalid
+                );
+            };
+            let resign = |finish: &mut v1::BoardTaskFinish| {
+                let message =
+                    agora_protocol::board_finish::signed_message(writer, project, finish).unwrap();
+                finish.authorization.as_mut().unwrap().signature =
+                    key.sign(&rng, &message).unwrap().as_ref().to_vec();
+            };
+
+            // Each bound field, another project and another machine.
+            invalid(&check, &format!("{project}x"), &finish, now);
+            let mut changed = finish.clone();
+            changed.task_id.push('x');
+            invalid(&check, project, &changed, now);
+            changed = finish.clone();
+            changed.target = if finish.target() == v1::TaskFinishTarget::Done {
+                v1::TaskFinishTarget::Review as i32
+            } else {
+                v1::TaskFinishTarget::Done as i32
+            };
+            invalid(&check, project, &changed, now);
+            changed = finish.clone();
+            changed.claim_revision += 1;
+            invalid(&check, project, &changed, now);
+            changed = finish.clone();
+            changed.reason.push('x');
+            invalid(&check, project, &changed, now);
+            let wrong_writer = grants(&[]).with_owner_file(file.clone());
+            invalid(&wrong_writer, project, &finish, now);
+            // Unsigned, an unknown target, a reason over the bound, expired, or expiring too far ahead.
+            changed = finish.clone();
+            changed.authorization = None;
+            invalid(&check, project, &changed, now);
+            changed = finish.clone();
+            changed.target = v1::TaskFinishTarget::Unspecified as i32;
+            invalid(&check, project, &changed, now);
+            changed = finish.clone();
+            changed.reason = "x".repeat(agora_mesh::mcp::TASK_RELEASE_REASON_BYTES + 1);
+            resign(&mut changed);
+            invalid(&check, project, &changed, now);
+            invalid(&check, project, &finish, expiry);
+            changed = finish.clone();
+            changed.authorization.as_mut().unwrap().expires_at_ms = now + 5 * 60 * 1000 + 1;
+            resign(&mut changed);
+            invalid(&check, project, &changed, now);
+
+            // A changed signature; a device no longer trusted, or one limited to projects, is forbidden.
+            let mut flipped = finish.clone();
+            flipped.authorization.as_mut().unwrap().signature[0] ^= 1;
+            invalid(&check, project, &flipped, now);
+            crate::device_trust::confirm(&file, device, key.public_key().as_ref(), false).unwrap();
+            invalid(&check, project, &flipped, now);
+            assert_eq!(
+                check.board_finish(project, &finish, now).unwrap_err().code,
+                ErrorCode::AuthForbidden
+            );
+            crate::device_trust::confirm(&file, device, key.public_key().as_ref(), true).unwrap();
+            let limited = verifier().with_limits(Arc::new(crate::limits::DeviceLimits::new(
+                [(device.to_string(), [project.to_string()].into())].into(),
+            )));
+            assert_eq!(
+                limited
+                    .board_finish(project, &finish, now)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::AuthForbidden
+            );
+
+            // Taken once: the same nonce is refused again, here and by a fresh check over the same nonce file.
+            assert_eq!(check.board_finish(project, &finish, now).unwrap(), device);
+            invalid(&check, project, &finish, now);
+            invalid(&verifier(), project, &finish, now);
+
+            // A revoked device signs nothing.
+            finish.authorization.as_mut().unwrap().nonce = "f".repeat(32);
+            resign(&mut finish);
+            let issued_at_ms = now.max(super::now_ms());
+            let mut revocation = v1::DeviceRevocation {
+                device_id: device.into(),
+                revoker_device_id: device.into(),
+                issued_at_ms,
+                signature: Vec::new(),
+            };
+            revocation.signature = key
+                .sign(&rng, &crate::device_trust::revoke_message(&revocation))
+                .unwrap()
+                .as_ref()
+                .to_vec();
+            crate::device_trust::DeviceTrust::new(writer, &file)
+                .revoke(&revocation, issued_at_ms)
+                .unwrap();
+            invalid(&check, project, &finish, now);
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

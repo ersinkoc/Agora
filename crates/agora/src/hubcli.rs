@@ -30,9 +30,9 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
-/// S3; it leaves with S6, the candidate), ADR-0163 Amendment B's `board.finish.signed.v1` (its schema step; it leaves with its node
-/// and hub steps).
-/// Earlier ones left: ADR-0169 Amendment B's `flow.person_message.v1` with its hub step (t-6526; a node offers it from its node step),
+/// S3; it leaves with S6, the candidate).
+/// Earlier ones left: ADR-0163 Amendment B's `board.finish.signed.v1` with its node step (a node that writes a board of its own offers
+/// it; the hub agrees on it from its hub step), ADR-0169 Amendment B's `flow.person_message.v1` with its hub step (t-6526; a node offers it from its node step),
 /// ADR-0125 Amendment C's `task.review.set.v1` with its hub step (t-6479), ADR-0169 Amendment A's `flow.shared.v1` with t-6269 S3d-4c (a node offers it under its policy `flow`), ADR-0175's `mesh.reach.v1` with its hub step (t-6332 slice C; a node offers it with its node step), its
 /// `mesh.notice.v1` with B3 (t-6332, both sides offer it), ADR-0019 Amendment D's `hub.restart.plain.v1` with its hub step (t-6297 D2, offered under `agora supervise hub`),
 /// its `node.restart.v1` with its node step (t-6297, a node offers it under its supervisor and
@@ -56,20 +56,19 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
-    // ADR-0163 Amendment B (its schema step): a node takes a finish on its own board only signed, from its node step; the hub forwards
-    // the window's signature to such a node from its hub step.
-    agora_protocol::handshake::BOARD_FINISH_SIGNED_V1,
     // ADR-0142 Amendment C (its schema step): a window's own word, offered from its window step; a node reads only the requests' `tree`.
     agora_protocol::handshake::AGENT_INSTALL_TREE_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
-/// yet. None now: ADR-0173's `workspace.held_notice.v1` is agreed on since t-5974 step 2b; ADR-0171's `files.folder_create.v1` and
+/// yet: ADR-0163 Amendment B's `board.finish.signed.v1`, offered by a node that writes a board of its own (`board.local_review`) from
+/// the node step; it leaves with the hub step (the hub then forwards a finish to such a node only signed). Earlier: ADR-0173's `workspace.held_notice.v1` is agreed on since t-5974 step 2b; ADR-0171's `files.folder_create.v1` and
 /// `git.clone.v1` since t-5890 step 2b; ADR-0166's `agent.self_update.v1` since t-5518 step 3a; ADR-0156 slice 1's
 /// `usage.quota_routes.v1` since t-2809; ADR-0155 slice 2's `team.leader_give.target.v1` since t-2128 S7c; ADR-0156 slice 3's
 /// `team.move_on_quota.target.v1` since t-3205 S11b.
 #[cfg(test)]
-const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
+const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] =
+    &[agora_protocol::handshake::BOARD_FINISH_SIGNED_V1];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's

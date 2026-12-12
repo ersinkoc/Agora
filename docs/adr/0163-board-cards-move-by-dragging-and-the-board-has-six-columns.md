@@ -344,7 +344,9 @@ paths are to dispatch the task to an agent and wait, or to archive it, which hid
 ## Amendment B. A person's Mark done on a machine's Review board is signed
 
 Status: Accepted 2026-12-12, with its schema as proposed (the maintainer's word: "11 öneriyi de kabul ediyorum", relayed by the lead
-agent-224 and recorded in 6721880e1). Proposed by agent-235 from the t-6485 audit (F2701). Built: step 1, the schema step; steps 2 to 4 follow.
+agent-224 and recorded in 6721880e1). Proposed by agent-235 from the t-6485 audit (F2701). Built: step 1, the schema step (49f041aa1); step 3, the window, and step 2, the node, landed together
+(the window first, so the node never refuses what a window of the same build sends; the terminal client sends no finish); step 4, the
+hub, follows.
 
 **Context.** On a machine's own board the node verifies a person's Accept (`LocalTaskReviewDecide.authorization`, signed by an owner
 device under `agora-local-task-review-v1`, ADR-0125 Amendment A), but `BoardTaskFinish` has no field for a signature, so the node

@@ -407,7 +407,8 @@ pub(super) fn task_take_back(
 
 /// ADR-0163 (t-6186): the owner's `BoardEdit` of a card on this node's own board ([`crate::mesh_server::MeshServer::edit_own_board`]).
 /// A node with no board of its own offers no `board.stage.v1`; a project this node does not hold, or whose board it does not write, is
-/// refused. The node's grant policy gates it as that project's (under `signed_commands`).
+/// refused. The node's grant policy gates it as that project's (under `signed_commands`). A person's Mark done or Send to review is
+/// taken only signed by one of the owner's devices (ADR-0163 Amendment B, [`crate::grants::Grants::board_finish`]).
 pub(super) fn board_edit(ctx: &ControlContext, e: &v1::BoardEdit) -> Result<v1::CommandOk, Error> {
     let mesh = match &ctx.mesh {
         Some(mesh) if mesh.has_local_boards() => mesh,
@@ -426,6 +427,15 @@ pub(super) fn board_edit(ctx: &ControlContext, e: &v1::BoardEdit) -> Result<v1::
     }
     let edit = e.edit.clone().ok_or_else(|| invalid("edit"))?;
     let now_ms = crate::grants::now_ms();
+    // ADR-0163 Amendment B: a person's Mark done or Send to review here is signed by one of the owner's devices, whoever sent it (the
+    // hub alone cannot finish a card). An agent's own report (`task_complete`) reaches the board through the mesh, not this path.
+    if let v1::board_edit::Edit::Finish(finish) = &edit {
+        let grants = ctx
+            .local_review_grants
+            .as_ref()
+            .ok_or_else(|| capability_missing(agora_protocol::handshake::BOARD_FINISH_SIGNED_V1))?;
+        grants.board_finish(&e.project_id, finish, now_ms)?;
+    }
     let (task_id, released_holder) =
         mesh.edit_own_board_with_release(&e.project_id, edit, now_ms)?;
     if let Some(holder) = released_holder {
@@ -667,6 +677,8 @@ mod tests {
         ctx: ControlContext,
         mesh: Arc<crate::mesh_server::MeshServer>,
         dir: PathBuf,
+        /// The owner's device `dev-1`, trusted by this node (ADR-0163 Amendment B: a person's finish is signed by it).
+        owner: ring::signature::EcdsaKeyPair,
     }
 
     impl Drop for Node {
@@ -691,6 +703,29 @@ mod tests {
             crate::mesh_server::MeshServer::new(&dir.join("m"), Limits::default()).unwrap(),
         );
         mesh.open_local_boards(&dir.join("data"), "n", &["p".to_owned()].into());
+        let rng = ring::rand::SystemRandom::new();
+        let alg = &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING;
+        let pkcs8 = ring::signature::EcdsaKeyPair::generate_pkcs8(alg, &rng).unwrap();
+        let owner = ring::signature::EcdsaKeyPair::from_pkcs8(alg, pkcs8.as_ref(), &rng).unwrap();
+        let trust = dir
+            .join("data")
+            .join(crate::approvals::TRUSTED_DEVICES_FILE);
+        {
+            use ring::signature::KeyPair;
+            crate::device_trust::confirm(&trust, "dev-1", owner.public_key().as_ref(), true)
+                .unwrap();
+        }
+        let grants = Arc::new(
+            crate::grants::Grants::new(
+                "n",
+                Arc::new(crate::approvals::NodeApprovals::new(
+                    "n",
+                    Box::new(crate::approvals::DenyAll),
+                )),
+                crate::grants::SignedCommands::default(),
+            )
+            .with_owner_file(trust),
+        );
         let ledger = Arc::new(crate::ledger::Ledger::in_memory());
         for (agent, first) in [("a", 1), ("b", 2)] {
             ledger.observe(
@@ -739,8 +774,51 @@ mod tests {
             None,
             Arc::new(crate::chat::ChatBoard::new()),
         )
-        .with_ledger(ledger);
-        Node { ctx, mesh, dir }
+        .with_ledger(ledger)
+        .with_local_review_grants(grants);
+        Node {
+            ctx,
+            mesh,
+            dir,
+            owner,
+        }
+    }
+
+    /// ADR-0163 Amendment B: `finish` signed by the owner's device `dev-1` for machine `writer`'s board of `project`, with a fresh
+    /// nonce, expiring in two minutes.
+    fn signed(
+        node: &Node,
+        writer: &str,
+        project: &str,
+        finish: v1::BoardTaskFinish,
+    ) -> v1::BoardTaskFinish {
+        let mut nonce = [0u8; 16];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce).unwrap();
+        let mut finish = v1::BoardTaskFinish {
+            authorization: Some(v1::DirectoryAuthorization {
+                device_id: "dev-1".into(),
+                nonce: nonce.iter().map(|b| format!("{b:02x}")).collect(),
+                expires_at_ms: crate::grants::now_ms() + 120_000,
+                signature: Vec::new(),
+            }),
+            ..finish
+        };
+        let message =
+            agora_protocol::board_finish::signed_message(writer, project, &finish).unwrap();
+        finish.authorization.as_mut().unwrap().signature = node
+            .owner
+            .sign(&ring::rand::SystemRandom::new(), &message)
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        finish
+    }
+
+    fn finish_edit(finish: v1::BoardTaskFinish) -> v1::BoardEdit {
+        v1::BoardEdit {
+            project_id: "p".into(),
+            edit: Some(v1::board_edit::Edit::Finish(finish)),
+        }
     }
 
     /// The owner's transfer of `task` at `revision` to b (first run 2) under run `RUN_B`, with transfer id `id`.
@@ -1239,20 +1317,14 @@ mod tests {
                 },
             }
         ));
-        let ok = board_edit(
-            &node.ctx,
-            &v1::BoardEdit {
-                project_id: "p".into(),
-                edit: Some(v1::board_edit::Edit::Finish(v1::BoardTaskFinish {
-                    task_id: task.clone(),
-                    target: v1::TaskFinishTarget::Done as i32,
-                    reason: "done".into(),
-                    claim_revision: revision,
-                    authorization: None,
-                })),
-            },
-        )
-        .unwrap();
+        let finish = v1::BoardTaskFinish {
+            task_id: task.clone(),
+            target: v1::TaskFinishTarget::Done as i32,
+            reason: "done".into(),
+            claim_revision: revision,
+            authorization: None,
+        };
+        let ok = board_edit(&node.ctx, &finish_edit(signed(&node, "n", "p", finish))).unwrap();
         assert!(matches!(
             ok.result,
             Some(Ok_::BoardEdit(v1::BoardEditResult { ref task_id })) if task_id == &task
@@ -1270,6 +1342,87 @@ mod tests {
                 && m.refs == vec![task.clone()]
                 && m.body.contains("taken back by the project's owner")),
             "{notices:?}"
+        );
+    }
+
+    /// ADR-0163 Amendment B: a person's Mark done here is taken only signed by the owner's device, for this machine and this project,
+    /// once; each refusal leaves the card with its holder. An agent's own report reaches the board through the mesh and needs none.
+    #[test]
+    fn a_persons_finish_is_taken_only_signed_and_an_agents_report_needs_none() {
+        let node = node("board-edit-finish-signed");
+        let (task, revision) = node.mesh.claimed_card_for_test("a");
+        let finish = v1::BoardTaskFinish {
+            task_id: task.clone(),
+            target: v1::TaskFinishTarget::Done as i32,
+            reason: "done".into(),
+            claim_revision: revision,
+            authorization: None,
+        };
+        let refused = |edit: v1::BoardEdit, code: ErrorCode| {
+            assert_eq!(board_edit(&node.ctx, &edit).unwrap_err().code, code);
+            assert_eq!(
+                node.mesh.transfer_preview_for_test("p", &task),
+                (Some(AgentId::new("a")), revision),
+                "the card stays with its holder"
+            );
+        };
+        refused(
+            finish_edit(finish.clone()),
+            ErrorCode::ApprovalSignatureInvalid,
+        );
+        refused(
+            finish_edit(signed(&node, "m", "p", finish.clone())),
+            ErrorCode::ApprovalSignatureInvalid,
+        );
+        refused(
+            finish_edit(signed(&node, "n", "q", finish.clone())),
+            ErrorCode::ApprovalSignatureInvalid,
+        );
+        let mut other = signed(&node, "n", "p", finish.clone());
+        other.reason = "something else".into();
+        refused(finish_edit(other), ErrorCode::ApprovalSignatureInvalid);
+        // A device this machine has never trusted signs nothing (an untrusted one it knows is `auth.forbidden`, in the grants test).
+        let mut unknown = signed(&node, "n", "p", finish.clone());
+        unknown.authorization.as_mut().unwrap().device_id = "dev-2".into();
+        refused(finish_edit(unknown), ErrorCode::ApprovalSignatureInvalid);
+        // Without the node's grants it cannot check a signature, so it takes no finish at all.
+        let bare = ControlContext::new(
+            Arc::clone(&node.ctx.supervisor),
+            node.ctx.projects.clone(),
+            node.dir.join("worktrees"),
+            "n".into(),
+            None,
+            Some(Arc::clone(&node.mesh)),
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        );
+        assert_eq!(
+            board_edit(&bare, &finish_edit(signed(&node, "n", "p", finish.clone())))
+                .unwrap_err()
+                .code,
+            ErrorCode::ProtocolCapabilityMissing
+        );
+
+        // The agent's own report needs no signature.
+        node.mesh.complete_for_test("a", &task).unwrap();
+
+        // A second card: signed, it is done; the same signature again is refused before the board is read.
+        let (second, second_revision) = node.mesh.claimed_card_for_test("b");
+        let ok = finish_edit(signed(
+            &node,
+            "n",
+            "p",
+            v1::BoardTaskFinish {
+                task_id: second.clone(),
+                claim_revision: second_revision,
+                ..finish
+            },
+        ));
+        board_edit(&node.ctx, &ok).unwrap();
+        assert_eq!(node.mesh.holder_for_test("p", &second), None);
+        assert_eq!(
+            board_edit(&node.ctx, &ok).unwrap_err().code,
+            ErrorCode::ApprovalSignatureInvalid
         );
     }
 }
