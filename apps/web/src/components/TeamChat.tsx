@@ -1,4 +1,4 @@
-import { writeClipboardText } from '../net/clipboard';
+import { copyOrSay } from '../net/copyRefused';
 import * as Dialog from '@radix-ui/react-dialog';
 import { createContext, useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { contextMenu } from '../layout/ContextMenu';
@@ -147,7 +147,7 @@ function MessageRow({ m, agent, now, machineTags, onOpen }: { m: MessageModel; a
   const row = useRef<HTMLButtonElement>(null);
   const menu = contextMenu(t('team-chat-menu', { name: fromLabel(m) }), () => [
     { label: t('team-chat-show-all'), run: () => { if (row.current) onOpen(row.current); } },
-    { label: t('team-chat-copy-text'), run: () => { void writeClipboardText(m.body).catch(() => undefined); } },
+    { label: t('team-chat-copy-text'), run: () => { void copyOrSay(m.body); } },
     ...(agent && open && !agent.closed ? [{ label: t('team-chat-show-sender', { name: visible(agent.name) }), divider: true, run: () => open(agent.id) }] : []),
   ]);
   return <button ref={row} type="button" className="team-msg" aria-haspopup="dialog" onClick={(e) => onOpen(e.currentTarget)} {...menu}>

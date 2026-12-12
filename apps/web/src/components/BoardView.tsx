@@ -1,4 +1,4 @@
-import { writeClipboardText } from '../net/clipboard';
+import { copyOrSay } from '../net/copyRefused';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
@@ -202,7 +202,7 @@ function Card({ task, at, projectId, writer, flowKey, frozen, give, review, colu
     ...(moves.length ? [{ label: t('board-menu-move-to'), divider: !give, items: moves }] : []),
     ...(up ? [{ label: t('board-task-move-up'), run: up }] : []),
     ...(down ? [{ label: t('board-task-move-down'), run: down }] : []),
-    ...(task.taskId ? [{ label: t('board-menu-copy-id'), divider: !give && !moves.length, hint: task.taskId, run: () => { void writeClipboardText(task.taskId as string).catch(() => undefined); } }] : []),
+    ...(task.taskId ? [{ label: t('board-menu-copy-id'), divider: !give && !moves.length, hint: task.taskId, run: () => { void copyOrSay(task.taskId as string); } }] : []),
   ];
   // t-4142: the holder opens in one click, and the board makes way for it.
   const holder = agentMenu.open && openableHolder(task);

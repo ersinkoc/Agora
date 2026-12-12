@@ -2,7 +2,7 @@
 // link, Copy link) and text the person selected (Copy). Each item does what the browser's did, and only when the person chose it: the
 // clipboard is read only on Paste's press (the browser may ask first), and where it cannot be read Paste is not offered.
 import { t } from '../i18n';
-import { writeClipboardText } from '../net/clipboard';
+import { copyOrSay } from '../net/copyRefused';
 import { copiedFrom } from '../net/clipboardTarget';
 import { copyHistory } from '../net/copyHistory';
 import type { MenuItem } from './Menu';
@@ -26,9 +26,8 @@ const exec = (command: string, value?: string): boolean => {
   try { return typeof document.execCommand === 'function' && document.execCommand(command, false, value); } catch { return false; }
 };
 
-async function copyText(text: string): Promise<boolean> {
-  try { await writeClipboardText(text); return true; } catch { return false; }
-}
+// t-6417: a refused copy is said in the window's notice (net/copyRefused.ts), with the text to copy by hand.
+const copyText = (text: string): Promise<boolean> => copyOrSay(text);
 
 const canRead = () => typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function';
 

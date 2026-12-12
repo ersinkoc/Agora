@@ -15,12 +15,14 @@ export const copyRefused = {
   close: (): void => { if (refused === undefined) return; refused = undefined; tell(); },
 };
 
-/** Copies `text`; a refusal is said in the window's notice instead of being dropped. */
-export async function copyOrSay(text: string): Promise<void> {
+/** Copies `text`; a refusal is said in the window's notice instead of being dropped. Whether it copied, for a "Copied" of the caller's. */
+export async function copyOrSay(text: string): Promise<boolean> {
   try {
     await writeClipboardText(text);
     copyRefused.close();
+    return true;
   } catch {
     copyRefused.show(text);
+    return false;
   }
 }

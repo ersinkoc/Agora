@@ -55,6 +55,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   board's store (`Row::into_entry`, `validated_tasks`) quarantines the whole store and runs with no board of its own: every card, team
   and flow is gone until a release that reads it. Seen with a flow's review task (`created_by` `flow`), fixed in t-6186 step 1. A
   store read should drop or set aside only the bad row and say so.
+- **A refused copy from a terminal is still silent** (t-6417, gmktec-ubuntu/agent-42, 2026-12-12). `terminal/renderer.ts` `copy()`
+  returns false and nothing says it, for the terminal menu's Copy, Ctrl+Shift+C and copy on select alike. The Copy refused notice
+  (`copyOrSay`) is not used there because copy on select runs on every selection: a browser that refuses would raise the notice, and
+  move the focus out of the terminal, each time. **Decision:** say it for the explicit copies only (menu, key), say it once per page
+  for copy on select, or leave the terminal silent.
 - **Tab cannot reach the "Agora was updated" notice past a terminal** (t-6414, gmktec-ubuntu/agent-42, 2026-12-12). `UpdatedToast` is
   drawn after the panes, and a terminal keeps Tab for its shell, so from the keyboard its Reload and Close are out of reach while a
   terminal is in the order before it. The Copy refused notice moves the focus to itself because a copy the person just chose caused it;

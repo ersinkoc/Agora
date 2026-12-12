@@ -1,4 +1,4 @@
-import { writeClipboardText } from '../net/clipboard';
+import { copyOrSay } from '../net/copyRefused';
 import { MachineAgentUpdates, UpdateAllAgentsButton, type AgentUpdates } from './MachineAgentUpdates';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { StandbyFollowingLine, StandbyWarning, takeOverItems, TakeOverConfirm, TakeOverLine, type TakeOverAsk } from './StandbyGrant';
@@ -273,7 +273,7 @@ export interface MachineActs {
 /** A machine card's ⋯: Copy machine ID, Agent settings, then what the window can do there (clean up, update, take over). */
 export function machineMoreItems(m: MachineModel, a: MachineActs): MenuItem[] {
   return [
-    { label: t('machine-copy-id'), run: () => { void writeClipboardText(m.id).catch(() => {}); } },
+    { label: t('machine-copy-id'), run: () => { void copyOrSay(m.id); } },
     ...(a.onRename ? [{ label: t('machine-rename'), run: a.onRename }] : []),
     { label: t('machine-agent-settings'), run: () => { window.location.hash = '#/device/agents'; } },
     ...(a.onCleanUp ? [{ label: t('machine-clean-up'), run: a.onCleanUp }] : []),
