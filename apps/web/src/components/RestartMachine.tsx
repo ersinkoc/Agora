@@ -9,18 +9,24 @@ import { isolated } from './pairChoice';
 
 /** Where a restart from the window stands, from what the window sees of the machine after it was sent: its link went away, then a newer
  *  one came up. `waiting` until then, `late` once that took longer than [`RESTART_BACK_WITHIN_MS`]. */
-export function restartStage(m: Pick<MachineModel, 'online' | 'linkGen'>, sent: { gen: number; atMs: number; away: boolean }, now: number): 'back' | 'waiting' | 'late' {
-  if (m.online && ((m.linkGen ?? 0) > sent.gen || sent.away)) return 'back';
+export function restartStage(
+  m: Pick<MachineModel, 'online' | 'linkGen' | 'hubLocal'>,
+  sent: { gen: number; atMs: number; away: boolean },
+  now: number,
+  linkLive = true,
+): 'back' | 'waiting' | 'late' {
+  if (m.hubLocal ? linkLive && sent.away : m.online && ((m.linkGen ?? 0) > sent.gen || sent.away)) return 'back';
   return now - sent.atMs > RESTART_BACK_WITHIN_MS ? 'late' : 'waiting';
 }
 
-// ADR-0019 Amendment D (t-6297 D5): the owner restarts a machine's Agora from its card, without an update. Before anything is sent the
-// dialog says what happens to its agents (D4: kept on Linux and macOS, ended and resumed on Windows); Cancel is the focused answer. The
-// device signs the decision (`agora-node-restart-v1`) and the machine checks it again. Once sent, the dialog follows the machine: its
-// link goes away and comes back as a new one ("Restarted"), or it says after 2 minutes that the machine is not back yet and where to
-// look. `onRestart` signs and sends; it rejects with the refusal's code.
-export function RestartMachine({ machine, onRestart, onClose }: {
+// ADR-0019 Amendment D (t-6297 D5, t-6340): the owner restarts a machine's Agora (or the hub's own machine via HubRestartPlain)
+// from its card, without an update. Before anything is sent the dialog says what happens to its agents (D4: kept on Linux and macOS,
+// ended and resumed on Windows); Cancel is the focused answer. Once sent, the dialog follows the machine or hub link going away and
+// coming back ("Restarted"), or says after 2 minutes that it is not back yet and where to look.
+export function RestartMachine({ machine, hubCanPlainRestart = false, linkLive = true, onRestart, onClose }: {
   machine: MachineModel;
+  hubCanPlainRestart?: boolean;
+  linkLive?: boolean;
   onRestart: (node: string) => Promise<void>;
   onClose: () => void;
 }) {
@@ -31,14 +37,17 @@ export function RestartMachine({ machine, onRestart, onClose }: {
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   // Away once after the send: a link that comes back after that is the restarted one, even where the window missed its generation.
-  useEffect(() => { if (sent && !sent.away && !machine.online) setSent({ ...sent, away: true }); }, [sent, machine.online]);
-  const stage = sent ? restartStage(machine, sent, now) : undefined;
+  useEffect(() => {
+    const down = machine.hubLocal ? !linkLive || !machine.online : !machine.online;
+    if (sent && !sent.away && down) setSent({ ...sent, away: true });
+  }, [sent, machine.online, machine.hubLocal, linkLive]);
+  const stage = sent ? restartStage(machine, sent, now, linkLive) : undefined;
   useEffect(() => {
     if (!sent || stage === 'back') return;
     const id = setInterval(() => setNow(Date.now()), 5000);
     return () => clearInterval(id);
   }, [sent, stage]);
-  const stale = !sent && !restartable(machine);
+  const stale = !sent && !restartable(machine, hubCanPlainRestart);
   const send = async () => {
     if (busy) return;
     setBusy(true);
@@ -73,7 +82,7 @@ export function RestartMachine({ machine, onRestart, onClose }: {
                 <Dialog.Title className="m-0 text-base font-semibold tracking-normal text-ink normal-case">
                   {t('machine-restart-title', { name: isolated(machine.name) })}
                 </Dialog.Title>
-                <p id="machine-restart-explain" className="muted m-0">{t('machine-restart-explain')}</p>
+                <p id="machine-restart-explain" className="muted m-0">{t(machine.hubLocal ? 'machine-restart-explain-hub' : 'machine-restart-explain')}</p>
               </div>
             </div>
             <p className="m-0">{t(restartAgentsKey(machine.os), { count: machine.agentsRunning })}</p>

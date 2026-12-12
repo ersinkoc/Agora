@@ -1,85 +1,209 @@
-// The hub is killed and started again, many times, under two machines and a signed-in window. After each start an agent is
-// started on each machine at once, and the script measures how long until the open window shows it: that is how long a new
-// event takes to reach a person after a hub restart. The hub stays down for a different time in each round (HUB_DOWN_MS, a
-// comma-separated list cycled through; default 0..20 s), since a node's redial schedule depends on how long it has been failing.
-// Each round must be under LIMIT_MS (default 3000). ROUNDS sets how many (default 8). The time until the window no longer says
-// "Cannot reach your Agora" or "Connecting" is printed too. DIAG=1 (Linux, needs `ss`) also prints when each process reconnected. Only
-// shells are used; see browser-harness.mjs for prerequisites.
-import { execFile, execFileSync } from 'node:child_process';
-import { promisify } from 'node:util';
-import { join } from 'node:path';
-import { startStack } from './browser-harness.mjs';
+// Rehearsal of restarting the hub's own Agora from the window without an update (ADR-0019 Amendment D, t-6340), on disposable state:
+// a hub under `agora supervise hub` running from its own copy of the program, plus its local node and a fake agent. Driven through the
+// window:
+//   (a) within 2 minutes of the hub's start: refused (`node.restart_too_soon`, with seconds to wait); hub PID unchanged;
+//   (b) after 2 minutes: `HubRestartPlain` restarts the hub process, the window follows the hub link away and back ("Restarted. The
+//       machine is back."), and the agent on the hub's machine still answers.
+//
+//   cargo build -p agora --bin agora -p agora-fake-agent && (cd apps/web && npm ci && npm run gen && npm run build)
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-hub-restart.mjs [screenshots_dir]
+import { spawn, execFileSync } from 'node:child_process';
+import { connect, createServer } from 'node:net';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { settleHubRecord } from './browser-harness.mjs';
+import { launch } from './e2e-engine.mjs';
+import { chooseFrame, goPlace, shellShown } from './e2e-frame.mjs';
 
-let failed = false;
-const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-const rounds = Number(process.env.ROUNDS ?? 8);
-const limit = Number(process.env.LIMIT_MS ?? 3000);
-const execFileP = promisify(execFile);
-const downs = (process.env.HUB_DOWN_MS ?? '0,1000,3000,6000,10000,16000,20000,2000').split(',').map(Number);
+const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const win = process.platform === 'win32';
+const ext = win ? '.exe' : '';
+const BASE = process.env.AGORA_TEST_BINARY ?? join(root, `target/debug/agora${ext}`);
+const FAKE = join(dirname(BASE), `agora-fake-agent${ext}`);
+const WEB = join(root, 'apps/web/dist');
+const SHOTS = process.argv[2] ?? '';
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const AFTER_START_MS = 2 * 60 * 1000;
+const results = [];
+const check = (ok, message) => { if (!ok) throw new Error(`FAIL: ${message}`); results.push(message); console.log(`PASS: ${message}`); };
+const step = (what) => console.log(`\n== ${what}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (what, test, ms = 60000, every = 500) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const got = await test();
+    if (got) return got;
+    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    await sleep(every);
+  }
+};
+const freePort = () => new Promise((ok, no) => { const s = createServer(); s.once('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+const listening = (port) => new Promise((ok) => { const s = connect(port, '127.0.0.1'); s.once('connect', () => { s.destroy(); ok(true); }); s.once('error', () => { s.destroy(); ok(false); }); });
+for (const f of [BASE, FAKE, join(WEB, 'index.html')]) if (!existsSync(f)) throw new Error(`missing ${f}: build first`);
 
-let stack;
+const work = mkdtempSync(join(tmpdir(), 'aghr-'));
+const children = [];
+const homes = [];
+let browser;
+const cleanUp = async () => {
+  await browser?.close().catch(() => {});
+  for (const h of homes) { try { execFileSync(join(h, 'bin', `agora${ext}`), ['down', '--agents'], { env: { ...process.env, AGORA_HOME: h }, stdio: 'ignore', timeout: 60000 }); } catch { /* ok */ } }
+  for (const c of children.reverse()) if (c.exitCode === null && c.signalCode === null) c.kill();
+  await sleep(1000);
+  try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch (e) { console.log(`left ${work}: ${e.code}`); }
+};
+process.once('SIGINT', () => { void cleanUp().then(() => process.exit(130)); });
+
 try {
-  stack = await startStack({ hostname: 'laptop-host' });
-  const { page, bin, proj, work, env, origin } = stack;
-  const clone = join(work, 'desktop-proj');
-  execFileSync('git', ['clone', '-q', proj, clone], { env });
-  const desktop = await stack.addNode({ id: 'desktop', hostname: 'desktop-host', project: clone });
+  step(`setup supervised hub + local node in ${work}`);
+  const port = await freePort();
+  const home = join(work, 'h');
+  homes.push(home);
+  const hubDir = join(home, 'hub');
+  for (const d of ['bin', 'manifests', 'data', 'hub']) mkdirSync(join(home, d), { recursive: true });
+  const program = join(home, 'bin', `agora${ext}`);
+  copyFileSync(BASE, program);
+  chmodSync(program, 0o755);
+  writeFileSync(join(home, 'manifests/fake.toml'), `kind = "fake-adapter"\ndisplay_name = "Fake chat agent"\nversion = "1"\nmin_engine = 1\n[adapter]\ncommand = [${JSON.stringify(FAKE)}, "--adapter"]\n`);
+  const proj = join(work, 'proj');
+  mkdirSync(proj);
+  const env = { ...process.env, AGORA_HOME: home, AGORA_LANG: 'en', HOSTNAME: 'rehearsal-hub', COMPUTERNAME: 'rehearsal-hub',
+    GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
+  for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env });
+  writeFileSync(join(home, 'machine.toml'), `roles = ["hub", "node"]\nui = "none"\nhub_listen = "127.0.0.1:${port}"\nhub_dir = ${JSON.stringify(hubDir)}\nnode_projects = [${JSON.stringify(proj)}]\n`);
+  const run = (args) => execFileSync(program, args, { env }).toString();
+
+  children.push(spawn(program, ['supervise', 'hub'], { env, stdio: 'ignore' }));
+  await until('the hub listens', () => listening(port), 60000);
+  const hubVersionFile = join(home, 'run', 'hub.version');
+  await until('hub.version written', () => existsSync(hubVersionFile), 60000);
+  const hubPid = () => Number(readFileSync(hubVersionFile, 'utf8').trim().split(/\s+/)[1]);
+  const firstHubPid = hubPid();
+  const hubStartedAt = statSync(hubVersionFile).mtimeMs;
+
+  const code = run(['hub', 'code', '--hub-dir', hubDir]).match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
+  run(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', 'hubnode']);
+  children.push(spawn(program, ['supervise', 'node'], { env, stdio: 'ignore' }));
+  await until('node.version written', () => existsSync(join(home, 'run', 'node.version')), 60000);
+
+  const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+  browser = await launch(pw, { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox', '--disable-features=LocalNetworkAccessChecks'] });
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
+  const origin = `https://localhost:${port}`;
+  const mime = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+  await context.route(`${origin}/**`, async (route) => {
+    const p = new URL(route.request().url()).pathname;
+    if (p.startsWith('/api/') || p === '/ws') return route.continue();
+    const file = resolve(WEB, p === '/' ? 'index.html' : p.replace(/^\/+/, ''));
+    if ((file === WEB || file.startsWith(`${WEB}/`)) && existsSync(file) && statSync(file).isFile()) {
+      const ext = file.slice(file.lastIndexOf('.'));
+      const response = await route.fetch();
+      const { 'content-length': _, 'content-encoding': __, ...hdrs } = response.headers();
+      return route.fulfill({ response, status: 200, headers: { ...hdrs, 'content-type': mime[ext] ?? 'application/octet-stream' }, body: readFileSync(file) });
+    }
+    return route.continue();
+  });
+  await chooseFrame(context);
+  const page = await context.newPage();
+  page.setDefaultTimeout(20000);
+  await page.goto(`${origin}/`);
+  await page.fill('input', run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1]);
+  await page.click('button[type=submit]');
+  await page.waitForSelector('text=Start an agent', { timeout: 20000 });
+  await page.goto(`${origin}/#/device/device`);
+  await page.waitForSelector('.codebox');
+  const trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
+  run(['node', 'trust', trust[3], trust[4]]);
+  await page.goto(`${origin}/#/machines`);
+  await page.locator('#machine-hubnode').waitFor({ timeout: 60000 });
+  await page.reload();
   await page.goto(`${origin}/#/`);
-  await page.waitForFunction(() => document.querySelectorAll('aside section[data-machine-id]').length === 2, null, { timeout: 30000 });
-  // How many running agents the window lists for a machine (data-agent-row marks a running agent's row wherever the grouping puts it; interrupted ones are excluded).
-  const count = machine => page.evaluate(m => [...document.querySelectorAll(`aside section[data-machine-id="${m}"] button[data-agent-row]`)]
-    .filter(b => !b.closest('[role=group]')).length, machine);
-  // When the window first lists `n` running agents for `machine`, by the page's own clock (null: never within the timeout).
-  const shown = (machine, n) => page.waitForFunction(([m, k]) => [...document.querySelectorAll(`aside section[data-machine-id="${m}"] button[data-agent-row]`)]
-    .filter(b => !b.closest('[role=group]')).length >= k && Date.now(), [machine, n], { timeout: 60000, polling: 50 })
-    .then(h => h.jsonValue(), () => null);
-  const machines = [
-    // Started without blocking this script (t-3489): a synchronous start held up its clock and the browser's waits behind it, so
-    // the window looked 3-5 s late on Windows, where a start takes longer.
-    { id: 'laptop', start: () => execFileP(bin, ['agent', 'start', 'shell', '--cwd', proj], { env }).then(r => r.stdout, () => '') },
-    { id: 'desktop', start: () => execFileP(bin, ['agent', 'start', 'shell', '--cwd', clone], { env: desktop.env }).then(r => r.stdout, () => '') },
-  ];
-  const times = { laptop: [], desktop: [] };
-  for (let r = 0; r < rounds; r++) {
-    const down = downs[r % downs.length];
-    const before = await Promise.all(machines.map(m => count(m.id)));
-    await stack.stopHub();
-    await wait(down);
-    stack.startHub();
-    const up = Date.now();
-    // DIAG=1 (Linux): when each client process (by pid) first has an established connection to the hub after it started.
-    const firsts = new Map();
-    const diag = process.env.DIAG ? setInterval(() => {
-      let out = '';
-      try { out = execFileSync('ss', ['-tnpH', 'state', 'established', `( dport = :${stack.port} )`]).toString(); } catch { return; }
-      for (const m of out.matchAll(/\(\("([^"]+)",pid=(\d+)/g)) if (!firsts.has(m[2])) firsts.set(m[2], `${m[1]}:${m[2]}@${Date.now() - up}`);
-    }, 20) : undefined;
-    // The window's own link, timed on its own: when it no longer says the hub is unreachable or that it is connecting.
-    const banner = page.waitForFunction(() => !/Cannot reach your Agora|Connecting to your Agora/.test(document.body.innerText) && Date.now(), null, { timeout: 60000, polling: 50 })
-      .then(h => h.jsonValue()).then(at => at - up, () => -1);
-    // Both agents start at once; each is timed from the hub's start to when the window shows it.
-    const seen = await Promise.all(machines.map(async (m, i) => {
-      if (!(await m.start()).match(/agent-\d+/)) return -1;
-      const at = await shown(m.id, before[i] + 1);
-      return at ? at - up : -1;
-    }));
-    machines.forEach((m, i) => times[m.id].push(seen[i]));
-    const live = await banner;
-    if (diag) { clearInterval(diag); console.log(`     connected: ${[...firsts.values()].join(' ')}`); }
-    console.log(`     round ${r + 1}: down ${down} ms; after the hub started: the window live in ${live} ms, the new agent shown: laptop ${seen[0]} ms, desktop ${seen[1]} ms`);
-    for (const [i, m] of machines.entries()) check(seen[i] >= 0 && seen[i] <= limit, `round ${r + 1}: the ${m.id}'s new agent is shown within ${limit} ms (${seen[i]} ms)`);
-    // The connection the hub closed must not count as a suspension or a silence in the next round.
-    await wait(1000);
+  if (await shellShown(page)) await goPlace(page, 'Agents');
+  await settleHubRecord(page);
+
+  await page.goto(`${origin}/#/`);
+  await page.getByRole('button', { name: 'Start an agent', exact: true }).locator('visible=true').first().click();
+  const start = page.getByRole('dialog', { name: 'Start an agent' });
+  await start.waitFor();
+  await start.getByRole('radio', { name: /rehearsal-hub/ }).click({ timeout: 2000 }).catch(() => {});
+  await start.getByLabel('Working folder', { exact: true }).fill(proj);
+  await start.getByRole('button', { name: 'Use this folder', exact: true }).click();
+  await start.getByRole('radio', { name: 'Fake chat agent', exact: true }).click({ timeout: 60000 });
+  await start.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.waitForURL(/#\/agent\//, { timeout: 90000 });
+  const agent = decodeURIComponent(new URL(page.url()).hash.slice('#/agent/'.length));
+  let said = 0;
+  const answers = async () => {
+    said += 1;
+    const word = `ping-${said}`;
+    await page.goto(`${origin}/#/agent/${encodeURIComponent(agent)}`);
+    const box = page.locator('form textarea');
+    await box.waitFor({ timeout: 60000 });
+    await box.fill(word);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.waitForFunction((w) => (document.querySelector('[aria-label="Conversation"]')?.textContent ?? '').split(w).length > 2, word, { timeout: 60000 });
+    return true;
+  };
+  check(await answers(), 'fake agent runs on hub machine');
+
+  const openDialog = async () => {
+    await page.goto(`${origin}/#/machines`);
+    await page.keyboard.press('Escape');
+    const card = page.locator('#machine-hubnode');
+    await card.waitFor();
+    const more = card.locator('button[aria-haspopup="menu"]');
+    const item = page.getByRole('menuitem', { name: 'Restart Agora on this machine' });
+    await until('"Restart Agora on this machine" offered for hubnode', async () => {
+      await more.click();
+      if (await item.count()) return true;
+      await page.keyboard.press('Escape');
+      return false;
+    }, 60000, 1000);
+    await item.click();
+    const dlg = page.getByRole('alertdialog');
+    await dlg.getByText('Both your Agora').waitFor({ timeout: 10000 });
+    return dlg;
+  };
+
+  if (SHOTS) {
+    for (const scheme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      const dlg = await openDialog();
+      await page.screenshot({ path: join(SHOTS, `hub-restart-dialog-${scheme}.png`) });
+      await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+    }
+    await page.emulateMedia({ colorScheme: 'dark' });
   }
-  for (const [m, t] of Object.entries(times)) {
-    const ok = t.filter(x => x >= 0).sort((a, b) => a - b);
-    console.log(`     ${m}: ${t.join(' ')} ms; median ${ok[Math.floor(ok.length / 2)]} ms, worst ${ok[ok.length - 1]} ms`);
-  }
-  check(stack.errors.length === 0, `no page errors${stack.errors.length ? `: ${stack.errors[0]}` : ''}`);
+
+  const restartHubFromWindow = async (done) => {
+    const dialog = await openDialog();
+    await dialog.getByRole('button', { name: 'Restart', exact: true }).click();
+    await dialog.getByText(done).waitFor({ timeout: 120000 });
+    const text = (await dialog.innerText()).replace(/\s+/g, ' ');
+    await dialog.getByRole('button', { name: /^(Close|Cancel)$/ }).click();
+    return text;
+  };
+
+  step('(a) within 2 minutes of hub start: refused, nothing restarts');
+  const early = await restartHubFromWindow('less than 2 minutes ago');
+  check(/Try again in \d+ seconds\./.test(early), `window says wait time: "${early.match(/Agora started[^.]*\.[^.]*\./)?.[0]}"`);
+  check(hubPid() === firstHubPid, 'hub did not restart');
+
+  step('(b) after 2 minutes: HubRestartPlain restarts hub and window reconnects');
+  await sleep(Math.max(0, hubStartedAt + AFTER_START_MS + 2000 - Date.now()));
+  const back = await restartHubFromWindow('Restarted. The machine is back.');
+  check(back.includes('Restarted. The machine is back.'), 'window says hub is back');
+  const secondHubPid = hubPid();
+  check(secondHubPid !== firstHubPid, `new hub process runs (${firstHubPid} -> ${secondHubPid})`);
+  check(await answers(), 'agent on hub machine survived hub restart');
+
+  console.log(`\nALL PASSED (${results.length} checks)`);
 } catch (e) {
-  check(false, e.message.split('\n')[0]);
+  console.error(e.message);
+  process.exitCode = 1;
 } finally {
-  await stack?.close();
+  await cleanUp();
 }
-process.exit(failed ? 1 : 0);

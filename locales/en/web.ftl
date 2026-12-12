@@ -2645,6 +2645,7 @@ machine-update-err-offline = The machine is not connected.
 machine-restart-menu = Restart Agora on this machine
 machine-restart-title = Restart Agora on { $name }?
 machine-restart-explain = Agora starts again on the machine with the version it runs now. The machine checks this device's signature itself.
+machine-restart-explain-hub = Both your Agora and this machine's Agora start again together with the version they run now.
 machine-restart-agents-kept = { $count ->
     [0] No agents run there now.
     [one] The agent running there keeps running, and Agora takes it up again once it is back.

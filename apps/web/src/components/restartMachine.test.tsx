@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { CommandError } from '../net/live';
-import { NODE_RESTART_CAPABILITY, RESTART_BACK_WITHIN_MS } from '../net/nodeRestart';
+import { NODE_RESTART_CAPABILITY, RESTART_BACK_WITHIN_MS, restartable } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
 import { machineMoreItems } from './NetworkView';
 import { RestartMachine, restartStage } from './RestartMachine';
@@ -67,4 +67,34 @@ it('is in the machine\'s menu only where the window can restart it', () => {
   const labels = (a: Parameters<typeof machineMoreItems>[1]) => machineMoreItems(machine, a).map((i) => i.label);
   expect(labels({})).not.toContain(t('machine-restart-menu'));
   expect(labels({ onRestart: () => {} })).toContain(t('machine-restart-menu'));
+});
+
+it('restarts the hub-local machine only under hub.restart.plain.v1, follows the hub link away and back, and shows all refusals', async () => {
+  const hubMachine: MachineModel = { ...machine, hubLocal: true, capabilities: [] };
+  expect(restartable(hubMachine, false)).toBe(false);
+  expect(restartable(hubMachine, true)).toBe(true);
+
+  const render = (linkLive: boolean, onRestart: () => Promise<void>) =>
+    act(() => root.render(<RestartMachine machine={hubMachine} hubCanPlainRestart linkLive={linkLive} onRestart={onRestart} onClose={() => {}} />));
+  render(true, async () => {});
+  expect(text()).toContain(t('machine-restart-explain-hub'));
+  expect(text()).toContain(t('machine-restart-agents-kept', { count: 2 }));
+
+  await act(async () => { button('Restart')?.click(); });
+  expect(document.querySelector('[data-restart-stage]')?.getAttribute('data-restart-stage')).toBe('waiting');
+  render(false, async () => {});
+  expect(document.querySelector('[data-restart-stage]')?.getAttribute('data-restart-stage')).toBe('waiting');
+  render(true, async () => {});
+  expect(document.querySelector('[data-restart-stage]')?.getAttribute('data-restart-stage')).toBe('back');
+
+  for (const [code, key] of [
+    ['update.busy', 'machine-restart-err-busy'],
+    ['protocol.capability_missing', 'machine-restart-err-capability'],
+  ] as const) {
+    act(() => root.unmount());
+    root = createRoot(host);
+    render(true, async () => { throw new CommandError(code); });
+    await act(async () => { button('Restart')?.click(); });
+    expect(text()).toContain(t(key));
+  }
 });

@@ -555,3 +555,9 @@ file goes in any case), so `node.back` and the two restart markers cannot drift 
 1. `node.restart` is on by default.
 2. The 2-minute rule after a start holds.
 
+**Built (t-6340).** The web window offers **Restart Agora on this machine** on the hub's own machine card (`hubLocal`) for the unscoped
+owner when the hub's Welcome carries `hub.restart.plain.v1` (kept Welcome-only in `publishedCapabilities.test.ts`), reuses
+`RestartMachine` with the hub-and-node explanation (`machine-restart-explain-hub`), sends `HubRestartPlain`, follows the hub link away
+and back (`RESTART_BACK_WITHIN_MS`), and shows `node.restart_too_soon` (`retry_after_s`), `update.busy`, and
+`protocol.capability_missing` in words.
+

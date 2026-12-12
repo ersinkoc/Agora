@@ -11,6 +11,9 @@ const enc = new TextEncoder();
 /** The capability a machine offers while it takes a restart from the window (under a supervisor that restarts it, `node.restart` on). */
 export const NODE_RESTART_CAPABILITY = 'node.restart.v1';
 
+/** The Welcome capability the hub offers when `agora supervise hub` lets the owner restart the hub without an update. */
+export const HUB_RESTART_PLAIN_CAPABILITY = 'hub.restart.plain.v1';
+
 /** How long a signed restart stays valid (the machine takes at most 5 minutes). */
 export const RESTART_DECISION_MS = 2 * 60_000;
 
@@ -37,8 +40,9 @@ export async function signRestart(device: Device, nodeId: string, now = Date.now
   return { expiresAtMs, nonce, signerDeviceId: device.id, signature };
 }
 
-/** Whether a machine can be offered a restart from the window: online and offering `node.restart.v1`. */
-export function restartable(m: MachineModel): boolean {
+/** Whether a machine can be offered a restart from the window: the hub's own machine uses `hub.restart.plain.v1`, others `node.restart.v1`. */
+export function restartable(m: Pick<MachineModel, 'online' | 'capabilities' | 'hubLocal'>, hubCanPlainRestart = false): boolean {
+  if (m.hubLocal) return hubCanPlainRestart;
   return m.online && !!m.capabilities?.includes(NODE_RESTART_CAPABILITY);
 }
 

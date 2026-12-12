@@ -45,13 +45,15 @@ import { projectNames } from '../net/chatRooms';
 // everywhere. Nothing here moves on its own: the old diagram's animated links are gone (visual-language.md, "nothing decorative loops").
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
-export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, owner, agentUpdates }: {
+export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, hubCanPlainRestart = false, owner, agentUpdates }: {
   /** ADR-0166 item 6 (t-5518 step 2): the owner's updates of the agents on a machine, run from here; absent, not offered. */
   agentUpdates?: AgentUpdates;
   /** ADR-0073 Amendment A (t-6196): the owner's rename of a machine (the hub keeps it); the answer is the error code, or undefined. */
   rename?: (id: string, name: string) => Promise<string | undefined>;
-  /** ADR-0019 Amendment D (t-6297): the owner's signed restart of a machine's Agora; rejects with the refusal's code. */
+  /** ADR-0019 Amendment D (t-6297, t-6340): the owner's restart of a machine's Agora (or HubRestartPlain); rejects with the refusal's code. */
   restart?: (node: string) => Promise<void>;
+  /** Whether the hub's Welcome carries `hub.restart.plain.v1` for the hub's own machine. */
+  hubCanPlainRestart?: boolean;
   /** t-6183: the owner's window, shown how to join a machine again; when not said, an owner's session is one with `pairing`. */
   owner?: boolean;
   /** ADR-0119: the standing grants a machine keeps for other machines' agents, and ending one there. */
@@ -204,7 +206,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
         <MachineCard m={m} now={now} focused={focus === m.id} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined} owner={owner ?? !!pairing} hubMachineName={all.find((x) => x.id === hubHome)?.name}
           onForget={onForget ? () => setForgetting({ list: [m], cleanup: false }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
           onRename={rename ? () => setRenaming(m) : undefined}
-          onRestart={restart && restartable(m) ? () => setRestarting(m.id) : undefined}
+          onRestart={restart && restartable(m, hubCanPlainRestart) ? () => setRestarting(m.id) : undefined}
           onCleanUp={workspaces && canCleanWorkspaces(m) ? () => setCleaning(m) : undefined}
           updateTo={offers?.byMachine.get(m.id)?.version} onUpdate={offers?.byMachine.has(m.id) ? () => { const offer = offers.byMachine.get(m.id); if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion }); } : undefined}
           colour={colourIds.length > 1 ? frameColours.get(m.id) : undefined}
@@ -249,7 +251,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
     {starting && starting.ask.what !== 'set' && <StartGrantConfirm ask={starting.ask} onClose={() => setStarting(undefined)} onDone={starting.reload} />}
     {autoTakeover && <AutoTakeoverDialog machines={machines} now={now} off={autoTakeover === 'off'} onClose={() => setAutoTakeover(undefined)} />}
     {renaming && rename && <RenameMachine m={renaming} onRename={rename} onClose={() => setRenaming(undefined)} />}
-    {restartingMachine && restart && <RestartMachine machine={restartingMachine} onRestart={restart} onClose={() => setRestarting(undefined)} />}
+    {restartingMachine && restart && <RestartMachine machine={restartingMachine} hubCanPlainRestart={hubCanPlainRestart} linkLive={linkLive} onRestart={restart} onClose={() => setRestarting(undefined)} />}
     {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget} onClose={() => setForgetting(undefined)} />}
   </div>;
 }

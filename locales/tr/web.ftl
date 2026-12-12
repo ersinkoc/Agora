@@ -2568,6 +2568,7 @@ machine-update-err-offline = Makine bağlı değil.
 machine-restart-menu = Bu makinede Agora'yı yeniden başlat
 machine-restart-title = { $name } üzerinde Agora yeniden başlatılsın mı?
 machine-restart-explain = Agora makinede şu an çalıştırdığı sürümle yeniden başlar. Makine bu cihazın imzasını kendisi denetler.
+machine-restart-explain-hub = Hem Agora'nız hem de bu makinenin Agora'sı şu an çalıştırdıkları sürümle birlikte yeniden başlar.
 machine-restart-agents-kept = { $count ->
     [0] Şu an orada çalışan ajan yok.
     [one] Orada çalışan ajan çalışmaya devam eder; Agora geri gelince onu yeniden üstlenir.

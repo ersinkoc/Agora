@@ -312,7 +312,9 @@ on). The confirm says what happens to its agents: on Linux and macOS they keep r
 stop and come back as the machine's Resume setting says. **Cancel** is the focused answer; **Restart** signs the decision with this device,
 and the machine checks it itself. The dialog then follows the machine: "Restarting…" until its link is back as a new one, then
 "Restarted"; after 2 minutes, "not back yet" with where to look on that machine. A refusal is said in words (a restart within 2 minutes
-of its start says how long to wait). The same version runs again; nothing is downloaded.
+of its start says how long to wait). The same version runs again; nothing is downloaded. On the hub's own machine (`t-6340`), when the
+hub offers `hub.restart.plain.v1` in its Welcome, the dialog notes that both the hub and that machine's Agora restart together while
+agents keep running, sends `HubRestartPlain`, and follows the hub link back.
 
 ![The machine's ⋯ menu with Restart Agora on this machine (dark)](screens/machine-restart-menu-dark.png)
 ![The machine's ⋯ menu with Restart Agora on this machine (light)](screens/machine-restart-menu-light.png)
