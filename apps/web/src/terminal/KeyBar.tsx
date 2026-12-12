@@ -22,7 +22,7 @@ export function KeyBar({ ctrl, onKey, onCtrl, onPaste }: { ctrl: boolean; onKey:
       {BAR_KEYS.slice(0, 2).map((k) => <button key={k} type="button" className="key-bar__key" onPointerDown={keep} onMouseDown={keep} onClick={() => onKey(k)}>{t(LABEL[k])}</button>)}
       <button type="button" className="key-bar__key" aria-pressed={ctrl} onPointerDown={keep} onMouseDown={keep} onClick={onCtrl}>{t('key-ctrl')}</button>
       {BAR_KEYS.slice(2).map((k) => <button key={k} type="button" className="key-bar__key" aria-label={t(LABEL[k])} title={t(LABEL[k])} onPointerDown={keep} onMouseDown={keep} onClick={() => onKey(k)}><Icon name="chevron" className={`size-4 ${ROTATE[k] ?? ''}`} /></button>)}
-      {onPaste && <button type="button" className="key-bar__key" onPointerDown={keep} onMouseDown={keep} onClick={onPaste}>{t('key-paste')}</button>}
+      {onPaste && <button type="button" className="key-bar__key key-bar__key--word" onPointerDown={keep} onMouseDown={keep} onClick={onPaste}>{t('key-paste')}</button>}
     </div>
   );
 }

@@ -130,7 +130,7 @@ phone. A phone is trusted like any device: a card on another trusted device, or 
 ## The terminal key bar
 
 On a touch screen (`pointer: coarse`, a phone or a tablet) every terminal has one row of keys under it: **Esc**, **Tab**, **Ctrl**,
-the four arrows and **Paste**.
+the four arrows and **Paste**. Paste is as wide as its word, so a longer word ("Yapıştır") is never cut (t-6579).
 
 | Key | Sends |
 | --- | --- |

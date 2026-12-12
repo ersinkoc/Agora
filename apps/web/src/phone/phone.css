@@ -304,6 +304,8 @@ body {
   user-select: none;
   -webkit-user-select: none;
 }
+/* t-6579: Paste is a word, longer in some languages ("Yapıştır"): its key starts from the word's width, so the word is never cut. */
+.key-bar__key--word { flex-basis: auto; padding-inline: var(--space-1); }
 .key-bar__key + .key-bar__key { margin-inline-start: -1px; }
 .key-bar__key:first-child { border-start-start-radius: var(--radius-s); border-end-start-radius: var(--radius-s); }
 .key-bar__key:last-child { border-start-end-radius: var(--radius-s); border-end-end-radius: var(--radius-s); }
