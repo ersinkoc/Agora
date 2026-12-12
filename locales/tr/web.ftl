@@ -4839,6 +4839,7 @@ release-toast-later = Sonra
 everything-open = Her şeyi güncelle
 everything-title = Her şeyi Agora { $version } sürümüne güncelle
 everything-explain = Önce Agora'nız, çalıştığı makineyle birlikte güncellenir; ardından diğer makineler sırayla gelir. Ajanlar çalışmaya devam eder. İşe yaramayan ilk adım kalanları durdurur.
+everything-explain-confined = Önce Agora'nız, çalıştığı makineyle birlikte güncellenir; ardından diğer makineler sırayla gelir. Ajanlar çalışmaya devam eder; yalnızca klasörüyle sınırlı olanlar durur ve her makinenin Sürdürme ayarının dediği gibi geri gelir. İşe yaramayan ilk adım kalanları durdurur.
 everything-row-keep = Agora { $version } sürümünü indir
 everything-row-keep-detail = Agora'nız onu indirir ve hiçbir şey değişmeden önce imzasını denetler.
 everything-row-home-detail = Agora'nızı çalıştırıyor, bu yüzden ilk o güncellenir.

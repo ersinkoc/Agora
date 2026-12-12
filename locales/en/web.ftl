@@ -5064,6 +5064,7 @@ release-toast-later = Later
 everything-open = Update everything
 everything-title = Update everything to Agora { $version }
 everything-explain = Your Agora goes first, with the machine it runs on; then the other machines follow one at a time. Agents keep running. The first step that does not work stops the rest.
+everything-explain-confined = Your Agora goes first, with the machine it runs on; then the other machines follow one at a time. Agents keep running, except those confined to their folder, which stop and come back as each machine's Resume setting says. The first step that does not work stops the rest.
 everything-row-keep = Download Agora { $version }
 everything-row-keep-detail = Your Agora downloads it and checks its signature before anything changes.
 everything-row-home-detail = Runs your Agora, so it goes first.

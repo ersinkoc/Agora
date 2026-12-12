@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { UpdateActions, UpdateOffer } from '../net/nodeUpdate';
+import type { AgentTileModel } from '../model';
 import type { MachineModel } from '../net/view';
 import { UpdateEverything } from './UpdateEverything';
 
@@ -44,8 +45,8 @@ function hub(after = '0.3.51') {
   return { actions, restarted: () => restarted, set: (v: string) => { version = v; } };
 }
 
-const show = (machines: MachineModel[], actions: ReturnType<typeof hub>['actions'], over: { kept?: boolean; live?: boolean; onMachines?: (e: unknown[], v: string) => void } = {}) =>
-  act(() => root.render(<UpdateEverything version="0.3.51" kept={over.kept ?? false} hubVersion="0.3.50" home={home} machines={machines}
+const show = (machines: MachineModel[], actions: ReturnType<typeof hub>['actions'], over: { kept?: boolean; live?: boolean; onMachines?: (e: unknown[], v: string) => void; agents?: AgentTileModel[] } = {}) =>
+  act(() => root.render(<UpdateEverything version="0.3.51" kept={over.kept ?? false} hubVersion="0.3.50" home={home} machines={machines} agents={over.agents}
     live={over.live ?? true} actions={actions} onMachines={over.onMachines ?? (() => {})} onClose={() => {}} timing={timing} />));
 
 describe('updating everything', () => {
@@ -61,6 +62,22 @@ describe('updating everything', () => {
     expect(document.activeElement?.textContent).toBe('Cancel');
     expect(actions.keep).not.toHaveBeenCalled();
     expect(actions.update).not.toHaveBeenCalled();
+  });
+
+  it('says that agents confined to their folder stop, only when a machine of the run has one (t-6589, F2662)', () => {
+    const { actions } = hub();
+    const confined = (machineId: string) =>
+      ({ id: `c-${machineId}`, name: 'claude · c', accent: '', machine: machineId, machineId, workspace: 'w', state: 'working', confinement: 'worktree' }) as AgentTileModel;
+    const explain = () => document.getElementById('everything-explain')?.textContent;
+    show([home, m('a')], actions);
+    expect(explain()).toContain('Agents keep running. The first step');
+    show([home, m('a')], actions, { agents: [confined('a')] });
+    expect(explain()).toContain('Agents keep running, except those confined to their folder, which stop');
+    show([home, m('a')], actions, { agents: [confined('h')] });
+    expect(explain()).toContain('except those confined to their folder');
+    // A machine that is not in the run (not updatable) does not change the line.
+    show([home, m('a'), m('x', { takesUpdates: false })], actions, { agents: [confined('x')] });
+    expect(explain()).toContain('Agents keep running. The first step');
   });
 
   it("gets the release, updates the hub's machine, restarts your Agora, then hands on the other machines", async () => {

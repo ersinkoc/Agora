@@ -6,7 +6,7 @@ import { keepFailureKey } from '../net/hubRelease';
 import { offerFor, updatable, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { HUB_TIMING, hubVerdict, othersOffered, type HubTiming } from '../net/updateEverything';
 import type { AgentTileModel } from '../model';
-import { updateAgentsLines } from '../net/nodeRestart';
+import { confinedStopping, updateAgentsLines } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
@@ -55,6 +55,8 @@ export function UpdateEverything({ version, kept, hubVersion, home, machines, ag
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const others = machines.filter((m) => m.id !== home.id && updatable(m));
   const homeNow = () => liveRef.current.find((m) => m.id === home.id);
+  // t-6589: on any machine of the run, an agent confined to its folder stops (F2662); the dialog's own line says so.
+  const confinedStops = [home, ...others].some((m) => confinedStopping(m, agents) > 0);
 
   const fail = (set: (p: Part) => void, text: string) => {
     if (!mounted.current) return;
@@ -171,7 +173,7 @@ export function UpdateEverything({ version, kept, hubVersion, home, machines, ag
             <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="download" /></span>
             <div className="grid min-w-0 gap-1">
               <Dialog.Title className="m-0 text-base font-semibold tracking-normal text-ink normal-case">{t('everything-title', { version })}</Dialog.Title>
-              <p id="everything-explain" className="muted m-0">{t('everything-explain')}</p>
+              <p id="everything-explain" className="muted m-0">{t(confinedStops ? 'everything-explain-confined' : 'everything-explain')}</p>
             </div>
           </div>
           <ol className="fleet-update__list m-0 list-none p-0">
