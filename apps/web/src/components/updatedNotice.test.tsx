@@ -6,7 +6,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import { appUpdated } from '../net/preloadError';
-import { lazyPart, PartBoundary, PartMissing, UpdatedNotice } from './UpdatedNotice';
+import { canRun, runCommand } from '../keys/registry';
+import { lazyPart, PartBoundary, PartMissing, UpdatedNotice, UpdatedToast } from './UpdatedNotice';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -124,5 +125,23 @@ describe('PartBoundary', () => {
     await settle();
     expect(host.querySelector('[data-part-updated]')).not.toBeNull();
     expect(host.querySelector('[data-outer]')).toBeNull();
+  });
+});
+
+describe('"Go to the notice" (t-6414)', () => {
+  it('moves the keyboard to Reload while the toast is shown, and is gone with it', () => {
+    act(() => { appUpdated.mark(); });
+    act(() => root.render(<UpdatedNotice />));
+    expect(canRun('notice.focus')).toBe(true);
+    act(() => { runCommand('notice.focus'); });
+    expect(document.activeElement?.hasAttribute('data-updated-reload')).toBe(true);
+    expect(document.activeElement?.textContent).toBe('Reload');
+    act(() => (document.querySelector('[data-updated-notice] button[aria-label="Close"]') as HTMLButtonElement).click());
+    expect(toasts()).toHaveLength(0);
+    expect(canRun('notice.focus')).toBe(false);
+  });
+  it('is not offered by the gallery\'s inline toast', () => {
+    act(() => root.render(<UpdatedToast inline onClose={() => {}} />));
+    expect(canRun('notice.focus')).toBe(false);
   });
 });

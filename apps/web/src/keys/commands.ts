@@ -33,6 +33,9 @@ export interface CommandDef {
   fixed?: boolean;
   /** Not listed in the command palette, with the reason: `palette.open` is the palette, already open. */
   notInPalette?: boolean;
+  /** Its handler moves the keyboard somewhere (t-6414). From the palette it runs once the palette has closed, in place of the palette's
+   *  handing the keyboard back to where it was, which would undo it. */
+  movesFocus?: boolean;
   /** ADR-0114 Amendment B (B6): a plugin's command. Its name is the plugin's own text (plain, checked with its manifest), never a Fluent
    *  key: shown as "⟨plugin name⟩: ⟨command name⟩" beside the Plugin marker. */
   plugin?: { readonly id: string; readonly name: string; readonly command: string; readonly dev: boolean };
@@ -97,7 +100,9 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'layout.reopen', label: 'layout-reopen', group: 'actions', icon: 'history', context: 'window', keys: ['ctrl+shift+t'] },
   // t-4565: from a terminal to its typing OK bar (the machine asks for the owner's OK). A key no terminal program can receive
   // (strokes.ts reachesPastTerminal); it moves the keyboard to the bar, never answers it (Allow stays a press of its own).
-  { id: 'typing.focus-bar', label: 'keys-cmd-typing-bar', group: 'go', icon: 'keyboard', context: 'pane', keys: ['ctrl+shift+x', 'shift+meta+x'] },
+  // t-6414: the window's notice ("Agora was updated") sits after the panes, where Tab cannot reach it past a terminal that keeps Tab.
+  { id: 'notice.focus', label: 'keys-cmd-notice', group: 'go', icon: 'download', context: 'anywhere', keys: [], movesFocus: true },
+  { id: 'typing.focus-bar', label: 'keys-cmd-typing-bar', group: 'go', icon: 'keyboard', context: 'pane', keys: ['ctrl+shift+x', 'shift+meta+x'], movesFocus: true },
   { id: 'layout.move-out', label: 'layout-move-out', group: 'actions', icon: 'move', context: 'pane', keys: [] },
   { id: 'agent.copy-name', label: 'agent-copy-name', group: 'actions', icon: 'copy', context: 'pane', keys: [] },
   { id: 'layout.reset', label: 'layout-reset', group: 'actions', icon: 'layout', context: 'window', keys: [] },

@@ -1587,7 +1587,7 @@ export function App() {
       const def = commandById(id);
       const h = handlerOf(id);
       if (!def || def.notInPalette || !h || h.available === false) return [];
-      return [{ id, label: h.label ?? commandLabel(def), run: () => { runCommand(id); }, group: def.group, icon: def.icon, keys: shownKey(keymap, id), ariaKeys: ariaKey(keymap, id), ...(def.plugin ? { plugin: { dev: def.plugin.dev }, label: commandLabel(def) } : {}) }];
+      return [{ id, label: h.label ?? commandLabel(def), run: () => { runCommand(id); }, group: def.group, icon: def.icon, keys: shownKey(keymap, id), ariaKeys: ariaKey(keymap, id), ...(def.movesFocus ? { movesFocus: true } : {}), ...(def.plugin ? { plugin: { dev: def.plugin.dev }, label: commandLabel(def) } : {}) }];
     };
     const objects = extras.filter((x) => !['pair', 'lock', 'settings'].includes(x.id));
     return [

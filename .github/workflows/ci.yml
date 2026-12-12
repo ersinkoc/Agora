@@ -284,6 +284,9 @@ jobs:
       - name: A new person's first window opens the shell on Home, with nothing stored but the sign-in (t-4097's leftovers)
         run: node scripts/e2e-first-load.mjs
         timeout-minutes: 5
+      - name: From a terminal, the keyboard reaches the "Agora was updated" notice through the palette (t-6414)
+        run: node scripts/e2e-update-notice-keys.mjs
+        timeout-minutes: 10
       - name: The owner hands a task on at its holder's checkpoint on a machine's own board (ADR-0156 slice 3, t-3205 S10a)
         run: node scripts/e2e-task-handon.mjs
         timeout-minutes: 5

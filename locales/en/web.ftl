@@ -1866,6 +1866,7 @@ keys-cmd-preset = Layout: { $name }
 keys-cmd-maximize = Maximize or restore the pane
 # t-4565: the command that moves the keyboard from a terminal to its typing OK bar.
 keys-cmd-typing-bar = Go to the typing OK bar
+keys-cmd-notice = Go to the notice
 keys-title = Keyboard
 keys-desc = Every action is a command in the command palette. Give it the keys you like; they are kept in this window.
 keys-changed-count = { $count ->

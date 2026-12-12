@@ -93,6 +93,7 @@ Keyboard.
 | `layout.preset-1x1`, `layout.preset-2x1`, `layout.preset-1x2`, `layout.preset-2x2`, `layout.preset-3x2`, `layout.preset-focus` | none |
 | `layout.close-pane` (the pane or tab in focus; its agent keeps running) | Ctrl+W; ⌘W in the macOS desktop app |
 | `layout.reopen` (the last closed tab, again) | Ctrl+Shift+T; ⇧⌘T in the macOS desktop app |
+| `notice.focus` (to the window's notice, Agora was updated, onto its Reload; offered while a notice is shown) | none |
 | `typing.focus-bar` (from a terminal to its typing OK bar; Tab stays inside the bar, Esc goes back) | Ctrl+Shift+X, ⇧⌘X |
 | `tabs.close-others`, `tabs.close-after`, `tabs.close-group`, `layout.close-all` (closing only closes the views) | none |
 | `layout.maximize`, `layout.split-right`, `layout.split-down`, `layout.move-out`, `layout.reset`, `agent.copy-name` | none |

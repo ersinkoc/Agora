@@ -1,8 +1,9 @@
-import { Component, lazy, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+import { Component, lazy, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { appUpdated } from '../net/preloadError';
 import { saveReloadDrafts } from '../net/reloadDrafts';
 import { Icon } from './Icon';
+import { useCommands } from '../keys/registry';
 import { Button, Callout } from './kit';
 
 // t-5444: a window left open while its hub was updated asks for parts of itself (a terminal, the Office) under file names the hub no
@@ -77,11 +78,15 @@ export function UpdatedNotice({ live = true }: { live?: boolean }) {
 /** The toast itself; `inline` draws it in the page's flow (the gallery), not over the window. */
 export function UpdatedToast({ onClose, inline }: { onClose: () => void; inline?: boolean }) {
   const { reload, problem } = useReload();
+  // t-6414: it is drawn after the panes, so Tab cannot reach it past a terminal (which keeps Tab for its program). "Go to the notice"
+  // (the command palette, which Ctrl+Shift+K opens from a terminal too) moves the keyboard to its Reload.
+  const box = useRef<HTMLDivElement>(null);
+  useCommands({ 'notice.focus': inline ? undefined : { run: () => box.current?.querySelector<HTMLButtonElement>('[data-updated-reload]')?.focus() } });
   return (
-    <div role="status" aria-live="polite" data-updated-notice="" className={`updated-notice${inline ? ' updated-notice--inline' : ''}`}>
+    <div ref={box} role="status" aria-live="polite" data-updated-notice="" className={`updated-notice${inline ? ' updated-notice--inline' : ''}`}>
       <Icon name="download" className="updated-notice__icon" />
       <span className="updated-notice__text">{problem ?? t('app-updated')}</span>
-      <Button variant="primary" size="sm" onClick={reload}>{t('app-updated-reload')}</Button>
+      <Button data-updated-reload="" variant="primary" size="sm" onClick={reload}>{t('app-updated-reload')}</Button>
       <button type="button" className="ide-iconbtn" aria-label={t('app-updated-close')} title={t('app-updated-close')} onClick={onClose}><Icon name="close" /></button>
     </div>
   );

@@ -27,6 +27,9 @@ A command is data (`apps/web/src/keys/commands.ts`):
 - **group and icon:** the palette's heading and icon.
 - **default keys:** none, one, or several alternatives (Ctrl+K and ⌘K).
 - **fixed:** its keys are not the person's to change (only safe mode).
+- **moves focus:** its handler moves the keyboard (`notice.focus`, `typing.focus-bar`). Chosen in the palette it runs as the palette
+  closes. Any other choice, and Esc, give the keyboard back to what had it when the palette opened (a terminal, a list row), unless
+  the choice put it somewhere else, such as a dialog it opened (t-6414).
 
 The **handler** is not in the list. The part of the window that can run a command registers it while it is on screen
 (`keys/registry.ts`), with whether it can act now (a tab that exists, a connected hub). The app registers the palette, Home, the pages,
@@ -58,6 +61,7 @@ registers its rail. On Settings or on a phone, the window's commands are not on 
 | `layout.close-pane` | Close the pane or tab in focus (its agent keeps running; a terminal keeps Ctrl+W, and a browser may keep it for itself: the desktop app does not). In the macOS desktop app, File → Close Pane, ⌘W, runs it, a terminal in focus too (t-3844) | Ctrl+W |
 | `tabs.close-others`, `tabs.close-after`, `tabs.close-group`, `layout.close-all` | Close other tabs, Close tabs to the right, Close all tabs here (the group in focus), Close all (t-3729; views only, the agents keep running) | none |
 | `layout.reopen` | Reopen closed tab: the newest pane closed in this visit, as a tab beside the pane in focus (one whose agent is gone is skipped). In the macOS desktop app, File → Reopen Closed Tab, ⇧⌘T, runs it | Ctrl+Shift+T |
+| `notice.focus` | Go to the notice (t-6414): move the keyboard to the window's notice, today **Agora was updated**, onto its Reload (then Tab reaches Close). The notice sits after the panes, and a terminal keeps Tab for its program, so Tab alone never reaches it past a terminal; the palette, which Ctrl+Shift+K opens from a terminal too, offers this while a notice is shown | none |
 | `typing.focus-bar` | Go to the typing OK bar (t-4565): when a machine asks for the owner's OK before it takes typing into a terminal, move the keyboard from that terminal to its bar, the bar itself and never Allow, so a key typed right after it answers nothing. There Tab and Shift+Tab go round the bar's choices, Not now and Allow, and stay inside it; Esc gives the keyboard back to the terminal with the keys still waiting (Not now drops them); no other key goes on to the terminal or the window, except one that reaches past a terminal (a ⌘ key, Ctrl+Shift+letter). A terminal program never receives these keys. With no bar on screen it does nothing and its key goes on | Ctrl+Shift+X, ⇧⌘X |
 | `agent.copy-name` | Copy the focused pane's agent's name | none |
 | `agent.mute-sounds` | Mute or unmute the sounds of the focused pane's agent (while sounds are on) | none |

@@ -1,0 +1,1 @@
+- From a terminal, the keyboard can reach the "Agora was updated" notice: the command palette (Ctrl+Shift+K) offers Go to the notice, which moves the keyboard to its Reload. Closing the palette, with Esc or a command, now gives the keyboard back to where it was, such as the terminal, instead of leaving it on nothing (t-6414).

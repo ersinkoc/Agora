@@ -90,6 +90,7 @@ const ELSEWHERE: Record<string, string> = {
   'window.lock': 'only with a screen password set',
   'machines.allow': 'only while this hub can open the window for new machines',
   'typing.focus-bar': 'only while a terminal shows its typing OK bar (t-4565)',
+  'notice.focus': 'only while the window shows a notice, Agora was updated (t-6414)',
 };
 
 describe('the command palette lists every command', () => {

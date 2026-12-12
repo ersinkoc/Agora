@@ -1811,6 +1811,7 @@ keys-cmd-side-named = Yan panel: { $name }
 keys-cmd-preset = Yerleşim: { $name }
 keys-cmd-maximize = Bölmeyi büyüt veya geri al
 keys-cmd-typing-bar = Yazma izni çubuğuna geç
+keys-cmd-notice = Bildirime geç
 keys-title = Klavye
 keys-desc = Her eylem komut paletinde bir komuttur. Ona istediğiniz tuşları verin; tuşlar bu pencerede saklanır.
 keys-changed-count = { $count } değişti

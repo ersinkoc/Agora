@@ -125,6 +125,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   A missing bundle shows one quiet notice below the top bar with **Reload**. The notice stays until closed or reloaded, and is hidden
   while disconnected. A part that cannot load still offers Reload in place. Reload keeps unsent Agent Chat and Team chat drafts in the
   same tab, and waits for an in-flight send to settle. When only a part's stylesheet is gone, the part draws without its styles.
+  The notice never takes the keyboard (an update is not the person's act). From a terminal, which keeps Tab, the command palette's
+  **Go to the notice** (Ctrl+Shift+K reaches past a terminal) moves the keyboard to its Reload (t-6414).
 - **Copy refused** (t-6414, t-6417): a copy chosen from a menu (a pane's ⋯ Copy agent address and Copy agent name, a card's Copy task
   id, a Team chat message's Copy text, a machine's Copy machine ID, a file's Copy path, the right-click Copy and Copy link), the palette,
   the trust command's Copy, or a terminal's copy key and Copy (t-6420; its copy on select stays silent, the selection still there to

@@ -27,6 +27,8 @@ export interface PaletteItem {
   ariaKeys?: string;
   /** A plugin's command (ADR-0114 Amendment B): drawn with the window's Plugin marker, so its words never stand alone as the window's. */
   plugin?: { dev: boolean };
+  /** It moves the keyboard (CommandDef.movesFocus): run once the palette has closed, instead of the keyboard going back to the opener. */
+  movesFocus?: boolean;
 }
 
 // The headings in the order an empty query lists them.
@@ -66,10 +68,16 @@ export function CommandPalette({ items, onClose }: { items: readonly PaletteItem
   // The highlighted row stays in view as the arrows move through a long list.
   useEffect(() => { if (current) document.getElementById(optionId(current.id))?.scrollIntoView?.({ block: 'nearest' }); }, [current]);
 
+  // t-6414: the keyboard goes back to what had it when the palette opened (a terminal, a list row), unless what was chosen put it somewhere:
+  // Radix's dialog would hand it to its trigger, and the palette has none, so it was left on nothing. A command that moves the keyboard
+  // (to the window's notice, a typing bar) cannot while the palette holds it, so it runs as the palette closes, before that hand-back.
+  const opener = useRef<Element | null>(typeof document === 'undefined' ? null : document.activeElement);
+  const later = useRef<PaletteItem | undefined>(undefined);
   const choose = (item: PaletteItem | undefined) => {
     if (!item) return;
+    if (item.movesFocus) later.current = item;
     onClose(item);
-    item.run();
+    if (!item.movesFocus) item.run();
   };
 
   let index = 0;
@@ -80,6 +88,14 @@ export function CommandPalette({ items, onClose }: { items: readonly PaletteItem
         <Dialog.Content
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => { e.preventDefault(); input.current?.focus(); }}
+          onCloseAutoFocus={(e) => {
+            const item = later.current;
+            later.current = undefined;
+            item?.run();
+            e.preventDefault();
+            const back = opener.current;
+            if ((!document.activeElement || document.activeElement === document.body) && back instanceof HTMLElement && back.isConnected) back.focus();
+          }}
           className="palette"
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(shown + 1, last)); }
