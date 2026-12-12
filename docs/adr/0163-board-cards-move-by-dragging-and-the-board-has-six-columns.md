@@ -155,7 +155,7 @@ All additions are append-only; no published message changes meaning.
 - A capability, `board.stage.v1`, that a hub sends and a window checks before it offers To do or Reopen. An older hub's window shows
   five columns (no To do) and offers no Reopen.
 - A machine's own board (ADR-0095 Amendment A, `local_board_node_id`) gets the stage and reopen in a later step. Until then it shows
-  Backlog, Doing, Review, Blocked and Done, and offers neither.
+  Backlog, Doing, Review, Blocked and Done, and offers neither. **Built** 2026-12-12 (t-6186): see Build order step 4.
 
 ## Security
 
@@ -208,6 +208,17 @@ All additions are append-only; no published message changes meaning.
    return to To do set the stage after their own question; reopen from Done (owner only); a Blocked card says it waits and offers no
    Give. The column word Blocked is allowed by name in the UI vocabulary check (an agent's state is still Needs you), and its tone is
    the idle grey, not amber (ADR-0102). Add task inside To do is not offered yet: a task is added to the Backlog and moved.
+4. **A machine's own board** (t-6186). **Built** 2026-12-12 (gmktec-ubuntu/agent-42):
+   - The node keeps a card's stage, place and creator in its own board's store (`valid_local_board_fields`), and the hub takes them,
+     with `waits`, in the node's rows (step 1).
+   - A node that writes its own board offers `board.stage.v1` and takes the owner's create, change, place and reopen there, sent by
+     the hub to that node (step 2). It refuses archive and Mark done or Send to review (left to t-6360: a person's report there names
+     no agent, which today's store refuses), and any edit whose card its store could not read back, so one edit never sets the whole
+     board aside.
+   - The node sends each card's `waits` as its keeper reads it, so the window's Blocked is the same on both boards.
+   - The hub publishes `board.stage.v1` to windows. The owner's window shows To do on that machine's board and offers To do, Reopen,
+     Add inside To do and Move up or down there, sent to that machine (step 3, `scripts/e2e-machine-board-edit.mjs`). No details,
+     Archive or history open there yet: they are the hub's.
 
 ## Open questions (recommended answers stand; accepted 2026-12-09)
 

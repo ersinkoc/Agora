@@ -5,13 +5,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { BOARD_EDIT_CAPABILITY, BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILITY, boardEditApi, type BoardEditApi } from '../net/boardEdit';
+import { BOARD_EDIT_CAPABILITY, BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILITY, boardEditApi, machineBoardEditApi, type BoardEditApi } from '../net/boardEdit';
 import { giveAsk, giveRequest } from '../net/give';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardEditContext, taskIsStale } from './BoardTaskDetails';
 import { BoardColumns } from './BoardView';
 import { ALL_TASKS, choreTasks } from './boardChores';
 import { GiveContext, type GiveApi } from './GiveTask';
+import { ContextMenuHost, closeContextMenu } from '../layout/ContextMenu';
 
 const task = (id: string, extra: Partial<BoardTaskModel> = {}): BoardTaskModel => ({
   id: `p/${id}`, taskId: id, title: `Task ${id}`, status: 'open', owner: '', ...extra,
@@ -209,6 +210,59 @@ it('adds a task inside To do from its column, where the hub keeps To do (ADR-016
   await act(async () => { inputValue(form.querySelector('input')!, 'Next up'); });
   await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   expect(edit).toHaveBeenCalledWith('p', { create: { title: 'Next up', detail: '', labels: [], priority: 0, dependsOn: [], stage: 1 } });
+});
+
+it('sends the owner\'s edits of a machine\'s own board to that machine, only where it takes them (ADR-0163, t-6186)', async () => {
+  const command = vi.fn(async () => ({}));
+  const machine = machineBoardEditApi(command, new Set(['n1']));
+  expect(machine('n2')).toBeUndefined();
+  const api = machine('n1');
+  expect(api).toBe(machine('n1'));
+  expect(Object.keys(api ?? {}).sort()).toEqual(['edit', 'stage']);
+  await api?.edit?.('p', { reopen: { taskId: 't-3', stage: 1 } });
+  expect(command).toHaveBeenLastCalledWith('n1', { boardEdit: { projectId: 'p', reopen: { taskId: 't-3', stage: 1 } } });
+});
+
+it('moves and adds cards on a machine\'s own board that takes the owner\'s edits, and nothing else there (ADR-0163, t-6186)', async () => {
+  const edit = vi.fn(async () => {});
+  const finish = vi.fn(async () => {});
+  const machine = vi.fn((nodeId: string): BoardEditApi | undefined => (nodeId === 'n1' ? { edit, stage: true } : undefined));
+  const own = (writer: string) => board([task('t-1'), task('t-2', { status: 'done' })], { shared: false, writer: { id: writer, name: writer } });
+  // The hub's own edits never reach a machine's board, and a machine that does not take them shows none.
+  const draw = (model: BoardModel, api: BoardEditApi) =>
+    act(() => root.render(<BoardEditContext.Provider value={api}><BoardColumns board={model} /><ContextMenuHost /></BoardEditContext.Provider>));
+  draw(own('n2'), { edit, stage: true, finish, machine });
+  expect(document.querySelector('[data-column="todo"]')).toBeNull();
+  expect(document.querySelector('[data-board-add-todo]')).toBeNull();
+  draw(own('n1'), { edit, stage: true, finish, machine });
+  expect(machine).toHaveBeenLastCalledWith('n1');
+  expect(document.querySelector('[data-column="todo"]')).not.toBeNull();
+  // No details there: its Archive and history are the hub's.
+  expect(button('Details for Task t-1')).toBeUndefined();
+  const menu = async (id: string) => {
+    act(() => { document.querySelector(`[data-task-id="p/${id}"]`)?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 9, clientY: 9 })); });
+    return [...document.body.querySelectorAll<HTMLElement>('[role=menu] [role^=menuitem]')];
+  };
+  const pick = async (id: string, label: string) => {
+    const open = (items: HTMLElement[], name: string) => items.find(b => b.textContent?.startsWith(name));
+    const move = open(await menu(id), 'Move to');
+    if (!move) throw new Error(`No Move to for ${id}`);
+    act(() => move.click());
+    const item = open([...document.body.querySelectorAll<HTMLElement>('[role=menu] [role^=menuitem]')], label);
+    if (!item) throw new Error(`No ${label} for ${id}`);
+    await act(async () => item.click());
+    act(() => closeContextMenu());
+  };
+  await pick('t-1', 'To do');
+  expect(edit).toHaveBeenLastCalledWith('p', { change: { taskId: 't-1', stage: 1 } });
+  await pick('t-2', 'To do');
+  expect(edit).toHaveBeenLastCalledWith('p', { reopen: { taskId: 't-2', stage: 1 } });
+  expect(finish).not.toHaveBeenCalled();
+  await act(async () => (document.querySelector('[data-board-add-todo]') as HTMLElement).click());
+  const form = document.querySelector('form')!;
+  await act(async () => { inputValue(form.querySelector('input')!, 'Next up'); });
+  await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(edit).toHaveBeenLastCalledWith('p', { create: { title: 'Next up', detail: '', labels: [], priority: 0, dependsOn: [], stage: 1 } });
 });
 
 it('moves against the whole backlog and archives only after confirmation', async () => {

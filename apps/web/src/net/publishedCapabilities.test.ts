@@ -28,7 +28,7 @@ const published = (() => {
 
 // Words the window reads only from the hub's own Welcome (what the hub does), never from a machine's published list.
 const FROM_WELCOME = new Set([
-  'board.edit.v1', 'board.finish.v1', 'board.recover.v1', 'board.stage.v1', 'clipboard.v1', 'hub.auto_takeover.v1',
+  'board.edit.v1', 'board.finish.v1', 'board.recover.v1', 'clipboard.v1', 'hub.auto_takeover.v1',
   'hub.releases.check.v1', 'hub.restart.v1', 'node.rename.v1', 'quota.share.v1', 'task.transfer.shared.v1', 'task.transfer.v1', 'team.v1',
   'team_chat.post.v1', 'usage.quota_view.v1',
 ]);

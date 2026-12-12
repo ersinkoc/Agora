@@ -3620,8 +3620,15 @@ transaction. The shared board budgets and give-back tool are described in [Mesh 
 
 ### To do, Blocked and Reopen (ADR-0163)
 
-A hub with `board.stage.v1` offers it in every window's `Welcome` (no node offers it). A window offers To do and Reopen only
+A hub with `board.stage.v1` offers it in every window's `Welcome`. A window offers To do and Reopen only
 when its hub sent it; an older hub's window shows no To do and offers no Reopen.
+
+A node that writes its own board (ADR-0095 Amendment A) offers `board.stage.v1` on its link too (t-6186): it takes the owner's
+`BoardEdit` for that board, sent by the hub to the node the command names (else `protocol.capability_missing`), under the grant's
+project. It takes `create`, `change`, `place` and `reopen`; it refuses `archive` and `finish` (`protocol.invalid_message`, `field:
+edit`), and an edit whose card its own store could not read back. The hub publishes the word to windows (`PUBLISHED_CAPABILITIES`),
+so the owner's window offers To do, Reopen, Add inside To do and Move up or down on that machine's board, and sends those edits to
+it. That board has no Mark done, Send to review, Archive or history yet.
 
 - **To do.** `TaskFields.stage` (9, `TaskStage`) is the column a person put an open task in: `TASK_STAGE_UNSPECIFIED` (0) is the
   Backlog, so every task stored before stays there; `TASK_STAGE_TODO` (1) is To do. A person sets it with `BoardTaskCreate.stage`
@@ -3648,7 +3655,7 @@ or a join) leaves those four behind rather than being refused (`transferred_task
 
 A person's own move of a task to Done or Review, without an agent's report. `BoardEdit.finish` (7, `BoardTaskFinish`: `task_id` 1,
 `target` 2, `claim_revision` 3, `reason` 4) with `TaskFinishTarget` `DONE` (1) or `REVIEW` (2). Only an unscoped owner sends it,
-from a window; a node takes no `BoardEdit` and no agent tool reaches it. `claim_revision` is the claim the window read (0 for a task
+from a window; a node takes no `finish` (on its own board, t-6186) and no agent tool reaches it. `claim_revision` is the claim the window read (0 for a task
 no agent holds); a changed state or claim is refused with `task.finish_stale`. Mark done takes an open or claimed task; a task in
 Review is decided by Accept (`TaskReviewDecide`), and Mark done is refused there with `task.finish_stale`. A parent with an
 unfinished subtask is refused with `task.finish_has_open_subtasks`. Send to review takes an open or claimed task and records a

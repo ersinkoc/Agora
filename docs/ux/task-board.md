@@ -8,7 +8,9 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   has a **+** ("Add a task to To do", at the top of its tab on a phone) that adds the new task there, while **Add task** adds to the
   Backlog. Blocked holds the open tasks that wait on a
   task that is not done, the same rule `task_claim` keeps; its cards say so, and keep the column a person put them in for when the wait
-  ends. A machine's own board has no To do yet. The columns follow the board's own width, not the window's (t-4304): they are one row,
+  ends. A machine's own board shows To do where that machine takes the owner's edits (`board.stage.v1`, t-6186): the owner moves cards
+  to To do, reopens them, adds inside To do and moves them up or down there; Mark done, Send to review, Archive and the details stay the
+  hub board's. The columns follow the board's own width, not the window's (t-4304): they are one row,
   each at least 15rem wide and sharing the rest, that scrolls sideways when they do not all fit; at 1440 px beside both sidebars about
   three show at once. Where two do not fit side by side (32.25rem of board) they are tabs with their counts, one whole column at a time,
   as on a phone (t-5499). So a holder chip names its agent whole (`scripts/e2e-board-fit.mjs` measures it from 1000 to 1920 px, with

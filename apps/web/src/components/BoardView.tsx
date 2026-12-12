@@ -430,12 +430,16 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   const headingPrefix = useId();
   const editing = useContext(BoardEditContext);
   const reviewApi = useContext(BoardReviewContext);
-  const api = board.writer ? undefined : editing;
+  // ADR-0163 (t-6186): a machine's own board takes the owner's edits where that machine offers them (`board.stage.v1`), sent to it.
+  const writerId = board.writer?.id;
+  const api = useMemo(() => writerId ? editing?.machine?.(writerId) : editing, [writerId, editing]);
+  // Where a person moves and adds cards: the hub's shared board, or a machine's own board that takes it.
+  const editable = !!board.shared || !!board.writer;
   // ADR-0155 point 10: each card says its holder's team role, and the Board filters by it.
   const tasks = useBoardCards(board);
   const [dialog, setDialog] = useState<{ task?: string; lookup?: boolean; intent?: TaskIntent; todo?: boolean; trigger: HTMLElement }>();
-  // ADR-0163: To do shows where the hub keeps the stage; a machine's own board has none yet.
-  const todo = !!board.shared && !!api?.stage;
+  // ADR-0163: To do shows where the board's writer keeps the stage: the hub, or a machine that offers it (t-6186).
+  const todo = editable && !!api?.stage;
   const [reviewMove, setReviewMove] = useState<{ task: string; ask: ReviewAsk }>();
   const [moveStatus, setMoveStatus] = useState('');
   const placePending = useRef(false);
@@ -502,7 +506,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   const rightsFor = (task: BoardCard): BoardMoveRights => {
     const recorded = !!task.taskId && !task.taskId.startsWith('local:');
     const review = !!task.taskId && task.review?.state === 'pending' && reviewMayDecide(reviewApi, board.writer?.id, board.frozen);
-    const shapes = recorded && !!board.shared && !!api?.edit && !board.frozen;
+    const shapes = recorded && editable && !!api?.edit && !board.frozen;
     // ADR-0163 Amendment A: the owner's own Mark done and Send to review, on a hub that takes them; Review needs a board with Review.
     // A machine's own board (a writer) keeps today's rule (decision 9).
     const finishes = recorded && !!board.shared && !board.writer && !!api?.finish && !board.frozen;
@@ -565,7 +569,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   }, `${board.projectId}:${board.writer?.id ?? ''}:${JSON.stringify(activeQuery)}`);
   // t-4357: with the second area holding the filter, Add task is its head's (the frame's one primary action), which asks for this dialog.
   const ask = useAddTaskAsk(queryKey);
-  const adds = !!board.shared && !!api?.edit;
+  const adds = editable && !!api?.edit;
   // ADR-0163: To do is the hub's (`board.stage.v1`): its column adds there.
   const addTodo = adds && api?.stage ? (trigger: HTMLElement) => setDialog({ todo: true, trigger }) : undefined;
   useEffect(() => {

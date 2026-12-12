@@ -1,0 +1,218 @@
+// ADR-0163 end to end (t-6186): the owner moves and adds cards on a machine's own board from the window, against a real hub and a real
+// node with a fake agent (agora-fake-agent). No real coding agent or account is used.
+// - The project lives on machine `desk`, on its own board (`board.local_review`). An agent there adds two cards; the second depends on
+//   the first.
+// - The window shows desk's board with To do (desk offers `board.stage.v1`, and the hub publishes it). The owner moves the first card to
+//   To do by drag, adds a third card inside To do, and drags it above the first (its place). The second card shows as Blocked,
+//   as desk reads it (it waits on the first).
+// - The agent claims the first card and reports it: it waits for the owner's review. The second still waits (Review is not done), and
+//   task_claim refuses it as the window says.
+// - desk restarts: the board keeps what the owner did (To do, the order, the third card), and nothing is set aside as unreadable.
+// - The card's menu has no Mark done, Send to review or Archive there (they stay the hub's).
+// - Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
+// Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist). Uses the window shell.
+// AGORA_SCREENSHOTS=<dir> also saves screenshots of the board in both themes.
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { startStack } from './browser-harness.mjs';
+import { goPlace, shellShown } from './e2e-frame.mjs';
+
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ADR-0158: only an agent's own processes speak on its mesh socket; the fake adapter's `--relay-session` carries the test's
+// connections from inside its tree (as e2e-flow.mjs).
+async function mesh(home, agent) {
+  const relay = join(home, 'r', `${agent}.sock`);
+  for (let i = 0; i < 150 && !existsSync(relay); i++) await sleep(100);
+  const sock = connect(relay);
+  await new Promise((resolve, reject) => { sock.once('connect', resolve); sock.once('error', reject); });
+  const pending = new Map();
+  let next = 0;
+  createInterface({ input: sock }).on('line', (line) => {
+    const reply = JSON.parse(line);
+    const done = pending.get(reply.id);
+    if (done) { pending.delete(reply.id); done(reply); }
+  });
+  sock.on('error', () => {});
+  const call = (method, params) => new Promise((resolve) => {
+    const id = ++next;
+    pending.set(id, resolve);
+    sock.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    setTimeout(() => { if (pending.delete(id)) resolve({ error: { message: 'timeout' } }); }, 15000);
+  });
+  await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e-machine-board-edit', version: '1' } });
+  sock.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  return {
+    tool: async (name, args = {}) => {
+      const r = await call('tools/call', { name, arguments: args });
+      if (r.error) return { rpcError: r.error };
+      const text = r.result.content.find((i) => i.type === 'text')?.text;
+      let v; try { v = JSON.parse(text); } catch { v = text; }
+      return r.result.isError ? { error: v } : v;
+    },
+    close: () => sock.destroy(),
+  };
+}
+
+// The project, made before the stack so its id (and the policy that puts it on its machine's board) is known when the node starts.
+const own = mkdtempSync(join(tmpdir(), 'agt-mbe-'));
+const rev = join(own, 'rev');
+const uuid = randomUUID();
+const pid = `id:${uuid}`;
+mkdirSync(rev);
+const genv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
+const git = (...a) => execFileSync('git', ['-C', rev, ...a], { env: genv, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+writeFileSync(join(rev, '.agent-project.json'), JSON.stringify({ project_id: uuid }) + '\n');
+git('init', '-q', '-b', 'main');
+git('add', '.');
+git('commit', '-q', '-m', 'init');
+
+let stack;
+const clients = [];
+try {
+  stack = await startStack({ groupBy: 'project', logDir: own, ...(process.env.AGORA_TEST_WEB ? { web: process.env.AGORA_TEST_WEB } : {}) });
+  const { page, bin, home, addNode, origin } = stack;
+  page.setDefaultTimeout(15000);
+  const fake = join(dirname(bin), 'agora-fake-agent');
+  writeFileSync(join(home, 'manifests/probe.toml'), `kind = "probe"\ndisplay_name = "probe"\nversion = "1"\nmin_engine = 1\n[adapter]\ncommand = [${JSON.stringify(fake)}, "--adapter", "--relay-session"]\n`);
+  const desk = await addNode({ id: 'desk', project: rev, policy: `board.local_review = ${pid}\n` });
+  const a = desk.run(['agent', 'start', 'probe', '--cwd', rev]).match(/agent-\d+/)?.[0];
+  const ma = await mesh(desk.home, a);
+  clients.push(ma);
+  const until = async (ok, ms = 20000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const v = await ok();
+      if (v) return v;
+      if (Date.now() > end) return false;
+      await sleep(300);
+    }
+  };
+
+  // ---- The agent's two cards: the second waits on the first.
+  const first = (await ma.tool('task_create', { title: 'Write the parser' }))?.task_id;
+  const second = (await ma.tool('task_create', { title: 'Ship the parser', depends_on: [first] }))?.task_id;
+  check(!!first && !!second, `the agent adds two cards on desk's own board (${first}, ${second})`);
+
+  // ---- The window: desk's own board, as its own card in All projects (the side lists the hub's copy).
+  const shots = process.env.AGORA_SCREENSHOTS;
+  const shoot = async (name) => {
+    if (!shots) return;
+    mkdirSync(shots, { recursive: true });
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(shots, `machine-board-edit-${name}-${theme}.png`), animations: 'disabled' });
+    }
+    await page.emulateMedia({ colorScheme: null });
+  };
+  const boardButton = page.locator(`button[data-project-id="${pid}"]:visible`).filter({ hasNotText: /One machine|machines/ });
+  const openBoard = async () => {
+    await page.goto(`${origin}/#/`);
+    for (let i = 0; i < 3 && (await page.getByRole('dialog').count()); i++) await page.keyboard.press('Escape');
+    await sleep(1000);
+    if (!(await shellShown(page))) throw new Error('e2e-machine-board-edit needs the window shell (AGORA_E2E_FRAME=shell or unset)');
+    await goPlace(page, 'Board');
+    const all = page.locator('aside.shell-side button').filter({ hasText: /^(All projects|Tüm projeler)/ });
+    await all.first().click();
+    await boardButton.first().waitFor({ timeout: 30000 });
+    await boardButton.first().click();
+    await page.locator('[data-project-tab="tasks"]').waitFor();
+  };
+  const card = (taskId) => page.locator(`[data-task-id="${JSON.stringify([pid, 'desk', taskId]).replace(/"/g, '\\"')}"]`);
+  const columnOf = async (taskId) => card(taskId).evaluate((el) => el.closest('[data-column]')?.getAttribute('data-column') ?? '').catch(() => '');
+  const todoOrder = async () => page.locator('[data-column="todo"] [data-task-id]').evaluateAll((l) => l.map((x) => JSON.parse(x.dataset.taskId)[2]));
+  // Cards move by drag, as a person's mouse does (as e2e-board-drag.mjs). The card's menu cannot be used inside the board's dialog yet:
+  // the dialog makes the rest of the page ignore the pointer and keeps the focus, the menu included (docs/backlog/follow-ups.md).
+  const point = async (loc, offset = 0.5) => {
+    const box = await loc.boundingBox();
+    return { x: box.x + box.width - 12, y: box.y + box.height * offset };
+  };
+  const drag = async (taskId, to, before) => {
+    const lane = page.locator(`[data-column="${to}"]`);
+    await lane.scrollIntoViewIfNeeded();
+    await card(taskId).scrollIntoViewIfNeeded();
+    const start = await point(card(taskId));
+    const end = await point(before ? card(before) : lane, before ? 0.25 : 0.5);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 10 });
+    await page.mouse.up();
+  };
+  const menuLabels = async (taskId) => {
+    await card(taskId).locator('[data-task-select]').press('Shift+F10');
+    await page.locator('[role=menu]').first().waitFor();
+    const labels = await page.locator('[role=menu] [role^=menuitem]').allTextContents();
+    await page.keyboard.press('Escape');
+    return labels;
+  };
+
+  await openBoard();
+  check(await until(async () => (await page.locator('[data-column="todo"]').count()) > 0, 30000), 'desk\'s board shows To do (desk takes the owner\'s edits)');
+  await card(first).waitFor({ timeout: 30000 });
+  check(await columnOf(second) === 'blocked', `the second card shows as Blocked: it waits on the first (${await columnOf(second)})`);
+  const labels = await menuLabels(first);
+  // Escape closes the menu and, here, the board's dialog with it: open it again if it went.
+  await page.locator('[role=menu]').waitFor({ state: 'detached' }).catch(() => {});
+  if (!(await card(first).isVisible())) await openBoard();
+  check(!labels.some((l) => /Mark done|Send to review|Archive/.test(l)), `the card menu has no Mark done, Send to review or Archive there (${labels.join(' | ')})`);
+
+  // ---- To do, from the card's menu.
+  await drag(first, 'todo');
+  check(await until(async () => (await columnOf(first)) === 'todo'), 'the owner drags the first card to To do');
+
+  // ---- A third card, added inside To do.
+  await page.locator('[data-column="todo"] [data-board-add-todo]').first().click();
+  const form = page.locator('[data-board-task-dialog] form');
+  await form.locator('input').first().fill('Review the grammar');
+  await form.locator('button[type="submit"]').click();
+  const third = await until(async () => (await todoOrder()).find((id) => id !== first));
+  check(!!third, `the owner adds a card inside To do (${third})`);
+
+  // ---- Its place: above the first.
+  const before = await todoOrder();
+  await drag(third, 'todo', first);
+  const moved = await until(async () => { const o = await todoOrder(); return o[0] === third && o.includes(first) ? o : false; });
+  check(!!moved, `the owner drags it above the first (${before.join(' ')} → ${(await todoOrder()).join(' ')})`);
+  await shoot('todo');
+
+  // ---- The agent takes the first card and reports it: it waits for review.
+  const claimed = await ma.tool('task_claim', { task_id: first });
+  const reported = await ma.tool('task_complete', { task_id: first, summary: 'parser written' });
+  check(!claimed?.error && !reported?.error, `the agent claims and reports the first card (${JSON.stringify(reported).slice(0, 120)})`);
+  check(await until(async () => (await columnOf(first)) === 'review'), 'the first card waits for the owner\'s review');
+  // Review is not done: the second card still waits, as task_claim judges it.
+  const refused = await ma.tool('task_claim', { task_id: second });
+  check(await columnOf(second) === 'blocked' && JSON.stringify(refused).includes('blocked'),
+    `the second card stays Blocked while the first waits for review, and task_claim refuses it too (${JSON.stringify(refused).slice(0, 120)})`);
+
+  // ---- desk restarts: the board keeps what the owner did.
+  await desk.restart();
+  await openBoard();
+  await card(third).waitFor({ timeout: 30000 });
+  const kept = await until(async () => { const o = await todoOrder(); return o[0] === third ? o : false; }, 30000);
+  check(!!kept, `after desk restarts, To do still holds the owner's card in its place (${(await todoOrder()).join(' ')})`);
+  const corrupt = (function find(dir) {
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? find(join(dir, e.name)) : e.name.endsWith('.corrupt') ? [join(dir, e.name)] : []);
+  })(desk.home);
+  check(corrupt.length === 0, `desk set nothing aside as unreadable (${corrupt.join(', ')})`);
+  await shoot('after-restart');
+} catch (e) {
+  console.log(`FAIL ${e.stack ?? e}`);
+  failed++;
+} finally {
+  for (const c of clients) c.close();
+  await stack?.close();
+  rmSync(own, { recursive: true, force: true });
+}
+console.log(failed ? `${failed} check(s) failed` : 'all checks passed');
+process.exit(failed ? 1 : 0);

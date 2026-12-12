@@ -482,6 +482,15 @@ impl LocalBoards {
     pub(super) fn public_row(&self, row: &super::Row) -> LocalTaskBoardRow {
         let mut public = row.public(&self.node);
         public.flow_run = self.flow_runs.get(&row.id).cloned();
+        // ADR-0163 (t-6186): whether the card waits on a card that is not done, as the board's keeper reads it (`Mesh::waits`, the
+        // same rule `task_claim` keeps): the window's Blocked. A card it depends on that retention removed is not done here either.
+        if row.dependencies.iter().any(|dep| {
+            self.committed_rows
+                .get(dep)
+                .is_none_or(|dep| dep.state != super::State::Done)
+        }) {
+            public.fields.get_or_insert_with(Default::default).waits = true;
+        }
         public
     }
 

@@ -154,6 +154,9 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // ADR-0172 (t-6009): the GitHub tab offers "Connect with <machine>'s GitHub login" only where that machine reads GitHub through its
     // own gh login (offered under its policy); its window step quotes the word.
     agora_protocol::handshake::GITHUB_GH_READ_V1,
+    // ADR-0163 (t-6186): the owner's window moves and adds cards on a machine's own board (To do, Reopen, Add inside To do, place) only
+    // where that machine takes the owner's edits there.
+    agora_protocol::handshake::BOARD_STAGE_V1,
 ];
 // ADR-0132: a node's published list is kept to 32 words (protocol.md). Raised from 16 with its 17th word (t-4606): nothing reads the
 // number, the list is a `repeated string`, and dropping a word would hide a feature an older window still offers by it.
@@ -4302,6 +4305,23 @@ mod tests {
         assert_eq!(
             published_capabilities(&names),
             [agora_protocol::handshake::GITHUB_GH_READ_V1]
+        );
+    }
+
+    /// ADR-0163 (t-6186): the window learns which machines take the owner's edits of a card on their own board.
+    #[test]
+    fn the_window_learns_which_machines_take_edits_on_their_own_board() {
+        let names: Vec<String> = [
+            agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1,
+            agora_protocol::handshake::BOARD_STAGE_V1,
+            agora_protocol::handshake::TASK_TRANSFER_V1,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            published_capabilities(&names),
+            [agora_protocol::handshake::BOARD_STAGE_V1]
         );
     }
 

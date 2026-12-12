@@ -37,6 +37,27 @@ export interface BoardEditApi {
   /** ADR-0163 Amendment A: the owner's Mark done or Send to review, naming the claim revision read (0 for a task no agent holds) and an
    *  optional reason. */
   finish?: (projectId: string, taskId: string, target: FinishTarget, claimRevision: ClaimRevision, reason: string) => Promise<void>;
+  /** ADR-0163 (t-6186): the owner's edits of a card on machine `nodeId`'s own board, sent to that machine where it offers `board.stage.v1`
+   *  ([`machineBoardEditApi`]); `undefined` for a machine that does not. */
+  machine?: (nodeId: string) => BoardEditApi | undefined;
+}
+
+/**
+ * ADR-0163 (t-6186): the owner's edits of a card on a machine's own board, for the machines in `stageNodes` (those offering
+ * `board.stage.v1`): a new card in a stage, a change, its place among the open cards and a reopen, each sent to that machine. Nothing
+ * else: no Mark done or Send to review (t-6360), no Archive (a machine's board keeps none) and no history there yet.
+ */
+export function machineBoardEditApi(command: Live['command'], stageNodes: ReadonlySet<string>): (nodeId: string) => BoardEditApi | undefined {
+  const apis = new Map<string, BoardEditApi>();
+  return (nodeId) => {
+    if (!stageNodes.has(nodeId)) return undefined;
+    let api = apis.get(nodeId);
+    if (!api) {
+      api = { stage: true, edit: async (projectId, edit) => { await command(nodeId, { boardEdit: { ...edit, projectId } }); } };
+      apis.set(nodeId, api);
+    }
+    return api;
+  };
 }
 
 export function boardEditApi(command: Live['command'], caps: readonly string[], role: 'owner' | 'member'): BoardEditApi {

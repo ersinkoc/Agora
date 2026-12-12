@@ -116,7 +116,7 @@ import { noticeRows, personalRows, readNoticeSettings, saveNoticeChannel, usePro
 import { BoardNoticesContext, type BoardNoticesApi } from './components/BoardNotices';
 import { BoardPickupContext, type BoardPickupApi } from './components/BoardPickup';
 import { BoardEditContext } from './components/BoardTaskDetails';
-import { BOARD_HISTORY_CAPABILITY, boardEditApi } from './net/boardEdit';
+import { BOARD_HISTORY_CAPABILITY, BOARD_STAGE_CAPABILITY, boardEditApi, machineBoardEditApi } from './net/boardEdit';
 import { BoardRecoverContext } from './components/BoardRecover';
 import { boardRecoverApi } from './net/boardRecover';
 import { markPickup, readPickup, savePickup } from './net/pickup';
@@ -1159,8 +1159,12 @@ export function App() {
     save: link === 'live' ? (projectId, next) => savePickup(api.command, projectId, next) : undefined,
     mark: link === 'live' ? (projectId, taskId, eligible) => markPickup(api.command, projectId, taskId, eligible) : undefined,
   } : undefined), [api, readPickupFor, boardList, agents, link]);
+  // ADR-0163 (t-6186): the machines whose own board takes the owner's edits, as one key, so the edit API changes only when that set does.
+  const stageNodesKey = useMemo(() => live ? machines(live).filter((m) => m.capabilities?.includes(BOARD_STAGE_CAPABILITY)).map((m) => m.id).sort().join('\n') : '', [live]);
   const boardEditing = useMemo(() => api && link === 'live' && (role === 'owner' || role === 'member')
-    ? boardEditApi(api.command, hubCapabilities, role) : undefined, [api, link, role, hubCapabilities]);
+    ? { ...boardEditApi(api.command, hubCapabilities, role),
+      ...(role === 'owner' && stageNodesKey ? { machine: machineBoardEditApi(api.command, new Set(stageNodesKey.split('\n'))) } : {}) }
+    : undefined, [api, link, role, hubCapabilities, stageNodesKey]);
   // ADR-0039 Amendment E: the hub offers `board.recover.v1` to the owner of the whole hub alone.
   const boardRecover = useMemo(() => api && link === 'live' && role === 'owner'
     ? boardRecoverApi(api.command, hubCapabilities) : undefined, [api, link, role, hubCapabilities]);

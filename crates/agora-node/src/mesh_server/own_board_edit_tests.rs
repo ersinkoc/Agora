@@ -238,3 +238,71 @@ fn an_edit_the_store_could_not_read_back_is_refused_and_never_written() {
     assert!(s.local_boards.lock().unwrap().is_some());
     assert_eq!(task(&s, &id).status, agora_mesh::broker::TaskStatus::Open);
 }
+
+/// The newest public row of card `task` the board has to send (its `LocalTaskBoardChanged` upserts since the last take).
+fn sent_row(server: &MeshServer, task: &str) -> Option<agora_protocol::v1::LocalTaskBoardRow> {
+    let mut boards = server.local_boards.lock().unwrap();
+    boards
+        .as_mut()
+        .unwrap()
+        .take_public_events(false)
+        .into_iter()
+        .filter_map(|body| match body {
+            agora_protocol::v1::event::Body::LocalTaskBoardChanged(c) => match c.task {
+                Some(agora_protocol::v1::local_task_board_changed::Task::Upsert(row))
+                    if row.task_id == task =>
+                {
+                    Some(row)
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .next_back()
+}
+
+/// t-6186: a card that depends on a card not done is sent to the hub as waiting (`waits`, the window's Blocked), as the board's keeper
+/// reads it; once that card is done, the card is sent again without it.
+#[test]
+fn a_card_waiting_on_an_unfinished_card_is_sent_as_waiting_until_that_card_is_done() {
+    let d = dir("waits");
+    let s = server(&d.0);
+    let first = s
+        .edit_own_board("q", create("first", TaskStage::Todo), 1)
+        .unwrap();
+    let second = s
+        .edit_own_board(
+            "q",
+            Edit::Create(BoardTaskCreate {
+                title: "second".into(),
+                stage: TaskStage::Todo as i32,
+                depends_on: vec![first.clone()],
+                ..Default::default()
+            }),
+            2,
+        )
+        .unwrap();
+    let waits = |row: Option<agora_protocol::v1::LocalTaskBoardRow>| {
+        row.unwrap().fields.unwrap_or_default().waits
+    };
+    assert!(waits(sent_row(&s, &second)));
+    let a = AgentId::new("a");
+    {
+        let mut boards = s.local_boards.lock().unwrap();
+        boards
+            .as_mut()
+            .unwrap()
+            .mutate(&s.mesh, "q", |m| {
+                m.task_claim(&a, &first)
+                    .map_err(|e| e.to_error(&m.limits()))?;
+                m.task_complete(&a, &first, "done")
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+    }
+    assert!(
+        !waits(sent_row(&s, &second)),
+        "sent again, no longer waiting"
+    );
+    assert_eq!(fields(&s, &second).stage, TaskStage::Todo as i32);
+}

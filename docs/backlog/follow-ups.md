@@ -55,6 +55,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   board's store (`Row::into_entry`, `validated_tasks`) quarantines the whole store and runs with no board of its own: every card, team
   and flow is gone until a release that reads it. Seen with a flow's review task (`created_by` `flow`), fixed in t-6186 step 1. A
   store read should drop or set aside only the bad row and say so.
+- **A board card's menu cannot be used inside the project dialog** (t-6186 step 3, gmktec-ubuntu/agent-42, 2026-12-12, seen in
+  `scripts/e2e-machine-board-edit.mjs`). The dialog (Radix, modal) sets `pointer-events: none` on the page and keeps the focus, and the
+  card's menu (`layout/Menu.tsx`, portaled from the app root's `ContextMenuHost`) is outside it. A click falls through to the lane and
+  Shift+F10's menu never gets the focus, so Move to, Move up or down, Open its agent and Copy task id do nothing there. Only a drag
+  moves a card. A plain `pointer-events: auto` is not enough: the press would count as outside and close the dialog. The menu must
+  open inside the dialog's layer. The e2e drags until then.
 - **A machine's card names its creator on that machine's word alone** (t-6186 step 1, agent-224, 2026-12-11). A machine's own board's
   row may carry `TaskFields.created_by` (a person's id, or `flow`), which the hub takes from the node unverified. When the window shows
   a creator on a machine's card, it must say it as that machine's claim, never as a verified person.
@@ -99,9 +105,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A flow's checks used this hour are not shown** (t-6005, ADR-0169 decision 7, 2026-12-11). The board's flow line and the Flow page say
   "up to 20 checks an hour" because no message carries how many checks the writer ran this hour (`FlowInfo` and `FlowChanged` hold the
   state and the end only); the tasks taken are counted from the cards. Show "6 of 20 checks this hour" once the schema carries the use.
-- **ADR-0163 leaves a machine's own board for later** (t-5512, 2026-12-11). A machine's own board (ADR-0095 Amendment A) has no To do
-  stage, reopen, Mark done or Send to review: the hub refuses a stage or `waits` from a node (`valid_agent_task_fields`), so the step that
-  brings them must loosen that check for a person-set stage (ADR-0163 Build order step 2). (Add inside To do on the hub's board is done.)
 - **Claude Code's todo tool is not yet a plan in its Chat view** (t-5520, ADR-0168, 2026-12-11). Its edit hunks are read (from
   `toolUseResult.structuredPatch`), but no session on gmktec uses a todo tool: Claude Code 2.1.345 offers none outside team mode, so
   its keys are unknown and a todo call shows as a plain step. When a Claude Code writes one again, capture one session's keys only (as
