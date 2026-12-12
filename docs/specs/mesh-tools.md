@@ -829,9 +829,10 @@ its own to that socket, and the node answers it and closes the connection:
   `session_id`. The command always exits 0 within 2 s, whatever happens, so a hook can never block or allow a tool. It prints nothing
   unless the node's answer has something to say of the run's mail (below).
 - ADR-0175 decision 1 (t-6330), mail through the agent's own hooks: the line also names the hook's event (`"event": "PostToolUse"`, a
-  word of `A-Za-z0-9_`, from `--event`) and, when the hook's input says so, `"stop_hook_active": true`. When the kind's manifest gives
-  that event a `mail` part (`docs/specs/agent-manifest.md`) and the report is accepted, the answer may carry
-  `"mail": {"say": "context" | "block", "count": N}`: N direct items wait for the run (never a channel post or a presence notice), and
+  word of `A-Za-z0-9_`, from `--event`) and `"stop_hook_active": true` when the hook's input says so, or when it cannot be read whole
+  (cut at 64 KiB, or not JSON), which is the safe side (t-6382). When the kind's manifest gives that event a `mail` part (`docs/specs/agent-manifest.md`) and the report is accepted, the answer may carry
+  `"mail": {"say": "context" | "block", "count": N}`: N direct items wait for the run (never a channel post, nor the hub's copy of
+  one, which carries its post id; nor a presence notice), and
   the node's rule says what to do. Never a body, a sender, a subject or an item's number. The command then prints the tool's hook
   output, with the node's fixed line, "You have N unread Agora mesh messages; read them with the inbox tool before you go on.", as its
   only text:

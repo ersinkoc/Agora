@@ -64,12 +64,14 @@ fn session_at(input: &[u8], path: &str) -> Option<String> {
 }
 
 /// ADR-0175 decision 1: whether the hook's input says the tool's stop hook is already active (`stop_hook_active`, Claude Code and
-/// Codex alike).
+/// Codex alike). t-6382 F1: an input that does not parse says nothing, and is taken as active, the side that never blocks the same
+/// items twice (a first block for newer items still happens). Codex's Stop input carries the agent's whole last reply, so a long one
+/// is cut at [`MAX_INPUT`]; so is one not read in time.
 fn stop_hook_active(input: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(input)
-        .ok()
-        .and_then(|v| v.get("stop_hook_active").and_then(Value::as_bool))
-        == Some(true)
+    match serde_json::from_slice::<Value>(input) {
+        Ok(v) => v.get("stop_hook_active").and_then(Value::as_bool) == Some(true),
+        Err(_) => true,
+    }
 }
 
 /// A hook event's name as the node takes it: a plain word, as the manifest allows (`A-Za-z0-9_`, at most 64).
@@ -344,7 +346,8 @@ mod tests {
         ));
         assert!(!stop_hook_active(br#"{"stop_hook_active":false}"#));
         assert!(!stop_hook_active(br#"{"stop_hook_active":"true"}"#));
-        assert!(!stop_hook_active(b""));
+        // t-6382 F1: nothing read says nothing, and is taken as active.
+        assert!(stop_hook_active(b""));
     }
 
     /// ADR-0175 decision 1: the hook output is the tool's own keys and the node's fixed line with its count, nothing else; an answer
@@ -412,6 +415,30 @@ mod tests {
         )
         .unwrap()
         .contains("You have 9999 unread"));
+    }
+
+    /// t-6382 F1: Codex's Stop input carries the agent's whole last reply (`last_assistant_message`). One longer than the 64 KiB the
+    /// command reads is cut, and the cut input does not parse. It must still never say "not active" (the node would then block the
+    /// same items again): an input that does not parse is taken as active, the side that never blocks twice.
+    #[test]
+    fn t6382_f1_a_cut_or_unreadable_hook_input_never_says_the_stop_hook_is_inactive() {
+        let codex_stop = |active: bool, len: usize| {
+            format!(
+                r#"{{"session_id":"s","turn_id":"t","transcript_path":null,"cwd":"/w","hook_event_name":"Stop","model":"m","permission_mode":"default","stop_hook_active":{active},"last_assistant_message":"{}"}}"#,
+                "x".repeat(len)
+            )
+            .into_bytes()
+        };
+        let cap = usize::try_from(MAX_INPUT).unwrap();
+        let cut = |b: Vec<u8>| b[..b.len().min(cap)].to_vec();
+        // Read whole: the tool's own word.
+        assert!(stop_hook_active(&cut(codex_stop(true, 100))));
+        assert!(!stop_hook_active(&cut(codex_stop(false, 100))));
+        // Cut at the limit: active either way.
+        assert!(stop_hook_active(&cut(codex_stop(true, 70 * 1024))));
+        assert!(stop_hook_active(&cut(codex_stop(false, 70 * 1024))));
+        // Not JSON, or nothing read in time.
+        assert!(stop_hook_active(b"{\"stop_hook_active\":"));
     }
 
     #[test]
