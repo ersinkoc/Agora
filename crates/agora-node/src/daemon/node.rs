@@ -1103,6 +1103,8 @@ impl Node {
                     let mut processes: std::collections::HashMap<AgentId, u32> = Default::default();
                     // ADR-0147: when the running agents' unread messages were last looked at.
                     let mut notices_looked = Instant::now();
+                    // ADR-0175 decision 6: when senders whose mail waits unread were last looked for.
+                    let mut overdue_looked = Instant::now();
                     // ADR-0155 (t-2125 slice 2a-3): when the team bindings of ended runs were last cleared.
                     let mut teams_swept = Instant::now();
                     // ADR-0147 Amendment A: what the hub was told of each running agent's unread count.
@@ -1412,6 +1414,11 @@ impl Node {
                             notices_looked = Instant::now();
                             look_for_notices(&sup, &mesh, &chat, &views);
                             look_for_unread(&mut unread_feed, &mesh, &ev, &views, notices_looked);
+                        }
+                        // ADR-0175 decision 6 (t-6332): a sender whose direct items wait unread ten minutes is told once.
+                        if overdue_looked.elapsed() >= OVERDUE_LOOK_EVERY {
+                            overdue_looked = Instant::now();
+                            mesh.tell_overdue(now_ms());
                         }
                         spawner.tick();
                         // ADR-0122: the hub's shared items, asked for and verified; what this node refused is said.

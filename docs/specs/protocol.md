@@ -3320,7 +3320,12 @@ schema only; nobody offers `mesh.reach.v1` or `mesh.notice.v1` (hubcli `RESERVED
 Fixtures: `schema/fixtures/mesh-reach/` (`tests/mesh_reach.rs`). A sender on the recipient's own machine is told by its broker as
 `delivery_failed` is, with no schema.
 
-The broker's part (t-6332 B1; nothing calls it until the node's step B2):
+The broker's part (t-6332 B1) and the node's (B2). The node looks once a minute (`MeshServer::tell_overdue`) and tells each sender
+of its own: `route=hook reason=not_read` when the agent's hook gave it the mail line for those items (`HookReports::report_mail`
+calls `Mesh::told` with each verdict's newest); else the notice rule's last try of the run, `typed` (a terminal agent) or `prompt` (a
+structured one) with the skip's word of its audit line (`not_ready`, `busy`, `no_leader`, `budget`, ...) or `not_read` once it
+reached it; else `route=none reason=not_tried` (the machine's policy does not wake it). A sender on another machine is not told
+until the step that carries `MeshPost.node_notice`.
 - **States.** An item the inbox tool handed is `read` (the read mark, ADR-0147); one up to the newest the agent's hook gave the fixed
   mail line for is `delivered` (`Mesh::told`, a high mark: the line says "read your inbox", so it covers every older item, one
   `mesh.wake_terminal = leader` did not wake for too); any other unread one is `waiting`. Delivered is not read.

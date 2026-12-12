@@ -181,6 +181,24 @@ pub enum Skip {
 }
 
 impl Skip {
+    /// The skip's word (`skipped reason=<word>`), also the reason a sender is told its items wait (ADR-0175 decision 6).
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Busy => "busy",
+            Self::NotReady(_) => "not_ready",
+            Self::Typed(_) => "typed",
+            Self::Gone => "gone",
+            Self::Narrow => "narrow",
+            Self::InTurn => "in_turn",
+            Self::Failed => "failed",
+            Self::Fault => "fault",
+            Self::Consent => "consent",
+            Self::Budget => "budget",
+            Self::Input => "input",
+            Self::NoLeader => "no_leader",
+        }
+    }
+
     fn from_refusal(refusal: StartupRefusal, seen: Option<ScreenCheck>) -> Self {
         match refusal {
             // t-6193: a screen that waits for the person is not ready for a notice either; the look says what it showed.
@@ -189,6 +207,15 @@ impl Skip {
             StartupRefusal::Gone => Self::Gone,
             StartupRefusal::Narrow => Self::Narrow,
         }
+    }
+}
+
+/// ADR-0175 decision 6 (t-6332): a route's word in a sender's notice: `typed` (a terminal agent), `prompt` (a structured one), `none`.
+fn route_word(route: Option<Route>) -> &'static str {
+    match route {
+        Some(Route::Terminal) => "typed",
+        Some(Route::Structured) => "prompt",
+        None => "none",
     }
 }
 
@@ -343,6 +370,9 @@ struct PerRun {
     seen_at: Option<Instant>,
     /// t-6321: the newest direct item a `skipped reason=no_leader` was recorded for (0: none).
     no_leader_noted: u64,
+    /// ADR-0175 decision 6 (t-6332): how the node last tried to reach the run and why it did not, as the words a sender is told
+    /// ([`Notices::tried`]).
+    tried: Option<(&'static str, &'static str)>,
     /// ADR-0175 decision 1 (t-6330): what the rule of the run's own hooks keeps ([`crate::hook_mail`]); its blocks count in
     /// [`Self::wakes`].
     hook: crate::hook_mail::HookRun,
@@ -535,6 +565,12 @@ impl Notices {
     }
 
     /// t-2555: whether `agent` is noted as having an old notice left in its box.
+    /// ADR-0175 decision 6 (t-6332): how this node last tried to reach `agent`'s current run with a notice and why it did not reach
+    /// it (`typed`, `prompt` or `none`, and a skip's word, or `not_read` when it reached it), `None` when it has not tried yet.
+    pub fn tried(&self, agent: &AgentId) -> Option<(&'static str, &'static str)> {
+        self.s().runs.get(agent).and_then(|r| r.tried)
+    }
+
     pub fn old_notice_left(&self, agent: &AgentId) -> bool {
         self.left().holds(agent)
     }
@@ -649,6 +685,7 @@ impl Notices {
             match v.no_leader.filter(|_| standby && v.machine && !v.enrolled) {
                 Some((count, newest)) if count > 0 && newest > r.no_leader_noted => {
                     r.no_leader_noted = newest;
+                    r.tried = Some((route_word(v.route), Skip::NoLeader.word()));
                     no_leader.push((v.id.clone(), count));
                 }
                 Some(_) => {}
@@ -717,6 +754,7 @@ impl Notices {
                     // Recorded once for the window; nothing is tried until a wake leaves it.
                     if !r.budget_noted {
                         r.budget_noted = true;
+                        r.tried = Some((route_word(v.route), Skip::Budget.word()));
                         over_budget.push((v.id.clone(), unread.count));
                     }
                     continue;
@@ -760,6 +798,16 @@ impl Notices {
                 .filter(|r| r.run == attempt.run)
             {
                 r.in_flight = false;
+                r.tried = Some((
+                    route_word(Some(attempt.route)),
+                    match outcome {
+                        Outcome::Skipped(skip) => skip.word(),
+                        // Reached it: what still waits was not read. (`Hook` is only audited, never a finished try.)
+                        Outcome::Typed | Outcome::Confirmed | Outcome::Sent | Outcome::Hook(_) => {
+                            "not_read"
+                        }
+                    },
+                ));
                 if matches!(outcome, Outcome::Typed | Outcome::Confirmed | Outcome::Sent) {
                     r.told = Some((now, attempt.newest));
                     r.newer_since = None;
@@ -1162,6 +1210,51 @@ mod tests {
         // A first prompt entered by the startup rule counts as the turn begun.
         restarted.turned = true;
         assert_eq!(n.tick(&[restarted], t0 + 101 * SEC, 101_000).len(), 1);
+    }
+
+    /// ADR-0175 decision 6 (t-6332): the rule keeps how it last tried a run, in the words a sender is told: the route and the skip's
+    /// word, or `not_read` once it reached it; each skip's word is the one its audit line says.
+    #[test]
+    fn the_last_try_is_kept_in_a_senders_words() {
+        let n = on();
+        let t0 = Instant::now();
+        let agent = seen(AgentState::Idle, unread(1, 4, 0));
+        assert_eq!(n.tried(&agent.id), None, "not tried yet");
+        n.tick(std::slice::from_ref(&agent), t0, 0);
+        let got = n.tick(std::slice::from_ref(&agent), t0 + 30 * SEC, 30_000);
+        assert_eq!(got.len(), 1);
+        n.finished(
+            &got[0],
+            Outcome::Skipped(Skip::NotReady(None)),
+            t0 + 31 * SEC,
+        );
+        let route = match got[0].route {
+            Route::Terminal => "typed",
+            Route::Structured => "prompt",
+        };
+        assert_eq!(n.tried(&agent.id), Some((route, "not_ready")));
+        n.finished(&got[0], Outcome::Sent, t0 + 32 * SEC);
+        assert_eq!(n.tried(&agent.id), Some((route, "not_read")));
+        for skip in [
+            Skip::Busy,
+            Skip::NotReady(None),
+            Skip::Typed(None),
+            Skip::Gone,
+            Skip::Narrow,
+            Skip::InTurn,
+            Skip::Failed,
+            Skip::Fault,
+            Skip::Consent,
+            Skip::Budget,
+            Skip::Input,
+            Skip::NoLeader,
+        ] {
+            assert_eq!(
+                Outcome::Skipped(skip).words(),
+                format!("skipped reason={}", skip.word())
+            );
+            assert!(agora_mesh::broker::notice_word_ok(skip.word()), "{skip:?}");
+        }
     }
 
     /// A resume whose new process got the same run id (none could be made for it, review of t-4524): the cleared first prompt starts

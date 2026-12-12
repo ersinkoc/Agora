@@ -723,6 +723,10 @@ pub(super) fn deliver_held(
 /// ADR-0147: how often the supervision loop looks at the running agents' unread mesh messages.
 pub(super) const NOTICE_LOOK_EVERY: Duration = Duration::from_secs(1);
 
+/// ADR-0175 decision 6 (t-6332): how often the supervision loop tells senders whose mail waits unread past ten minutes
+/// ([`crate::mesh_server::MeshServer::tell_overdue`]).
+pub(super) const OVERDUE_LOOK_EVERY: Duration = Duration::from_secs(60);
+
 /// ADR-0155 (t-2125 slice 2a-3): how often the team bindings of runs that ended are cleared (a look reads the board's bindings and,
 /// only when there are some, each agent's live run).
 pub(super) const TEAM_SWEEP_EVERY: Duration = Duration::from_secs(2);

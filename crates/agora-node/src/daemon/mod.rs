@@ -838,7 +838,13 @@ impl crate::mesh_server::StateReports for HookReports {
         if !events.is_empty() {
             self.events.supervisor_events(&events, &views);
         }
-        Ok(ask_rule(true))
+        let verdict = ask_rule(true);
+        // ADR-0175 decision 6 (t-6332): a verdict gives the model the fixed mail line, as context or a blocked Stop, for the items up
+        // to its newest: they are `delivered` until read.
+        if let (Some(v), Some(mesh)) = (&verdict, mesh.as_deref()) {
+            mesh.told(agent, v.newest);
+        }
+        Ok(verdict)
     }
 
     fn quota(

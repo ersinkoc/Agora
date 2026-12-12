@@ -1406,6 +1406,58 @@ impl MeshServer {
 
     /// ADR-0167 Amendment A: whether any of `agents` has an unread item addressed to it (one look under the broker's lock, never the
     /// supervisor's): with none, the machine's `mesh.wake_terminal` has nothing to wake.
+    /// ADR-0175 decision 6 (t-6332): the node's hook gave `agent`'s model the fixed mail line for its items up to `newest`
+    /// ([`agora_mesh::broker::Mesh::told`]).
+    pub fn told(&self, agent: &AgentId, newest: u64) {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .told(agent, newest);
+    }
+
+    /// ADR-0175 decision 6 (t-6332): tells each sender of this node whose direct items wait unread for an agent here past ten minutes,
+    /// once ([`agora_mesh::broker::Mesh::overdue`]): a `delivery_waiting` notice with how many wait, the route tried and why it did
+    /// not reach. `hook` / `not_read` when the agent's hook gave it the mail line for them (delivered, not read); else the notice
+    /// rule's last try of the run; else `none` / `not_tried` (no notice was tried: the machine's policy does not wake it). A sender on
+    /// another machine is not told yet (its machine is, by the step that carries `MeshPost.node_notice`). Returns how many were told.
+    pub fn tell_overdue(&self, now_ms: u64) -> usize {
+        use agora_mesh::broker::{WaitNotice, WaitWord};
+        // The broker's lock is let go before the notice rule's is taken, as everywhere else.
+        let found: Vec<(agora_mesh::broker::Overdue, bool)> = {
+            let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            m.overdue(now_ms)
+                .into_iter()
+                .filter(|o| o.local)
+                .map(|o| {
+                    let delivered = m.told_upto(&o.recipient) >= o.newest;
+                    (o, delivered)
+                })
+                .collect()
+        };
+        if found.is_empty() {
+            return 0;
+        }
+        let told: Vec<(agora_mesh::broker::Overdue, WaitNotice)> = found
+            .into_iter()
+            .filter_map(|(o, delivered)| {
+                let (route, reason) = if delivered {
+                    ("hook", "not_read")
+                } else {
+                    self.notices
+                        .tried(&o.recipient)
+                        .unwrap_or(("none", "not_tried"))
+                };
+                let notice = WaitNotice::new(WaitWord::Unread, o.count, route, reason)?;
+                Some((o, notice))
+            })
+            .collect();
+        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        for (o, notice) in &told {
+            m.notice_overdue(o, notice, now_ms);
+        }
+        told.len()
+    }
+
     pub fn any_direct_unread(&self, agents: &[AgentId]) -> bool {
         let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
         agents

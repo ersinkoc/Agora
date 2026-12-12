@@ -5373,6 +5373,64 @@ mod server_tests {
     }
 
     #[test]
+    fn a_sender_whose_mail_waits_ten_minutes_is_told_how_it_was_tried() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-overdue-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        server.register(notice_info("a1")).unwrap();
+        server.register(notice_info("b1")).unwrap();
+        let now = now_ms();
+        let send = |body: &str, at: u64| {
+            server
+                .mesh
+                .lock()
+                .unwrap()
+                .send_message(&b, "a1", body, &[], None, at)
+                .unwrap()
+        };
+        let notices = |server: &MeshServer| -> Vec<String> {
+            server
+                .mesh
+                .lock()
+                .unwrap()
+                .inbox(&b, None, 50)
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.kind == "delivery_waiting")
+                .map(|m| m.body)
+                .collect()
+        };
+        let newest = |server: &MeshServer| server.mesh.lock().unwrap().inbox_newest(&b);
+        send("one", now - 9 * 60_000);
+        assert_eq!(server.tell_overdue(now), 0, "not ten minutes yet");
+        let before = newest(&server);
+        assert_eq!(server.tell_overdue(now + 60_000), 1);
+        // A newer item in b1's inbox: an `inbox_wait` of b1 answers with it (`finish_inbox_wait` reads `inbox_newest`).
+        assert!(newest(&server) > before);
+        // No notice was tried for a1 (the machine's policy does not wake it).
+        assert_eq!(
+            notices(&server),
+            ["notice=unread count=1 route=none reason=not_tried"]
+        );
+        assert_eq!(server.tell_overdue(now + 120_000), 0, "once");
+        // Its hook gave it the mail line for a later item: delivered, not read.
+        let two = send("two", now);
+        server.told(&a, two[2..].parse().unwrap());
+        assert_eq!(server.tell_overdue(now + 11 * 60_000), 1);
+        assert_eq!(
+            notices(&server)[1],
+            "notice=unread count=2 route=hook reason=not_read"
+        );
+        // The notices are not unread for b1.
+        assert_eq!(unread_count(&server, &b), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_read_mark_survives_a_node_restart_and_a_new_run() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
             return;
