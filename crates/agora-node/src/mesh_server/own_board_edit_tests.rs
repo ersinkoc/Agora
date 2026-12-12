@@ -322,6 +322,7 @@ fn person_finish_open_card_done_and_review_and_version_6_round_trip() {
             target: TaskFinishTarget::Done as i32,
             reason: "already fixed".into(),
             claim_revision: 0,
+            authorization: None,
         }),
         3,
     )
@@ -341,6 +342,7 @@ fn person_finish_open_card_done_and_review_and_version_6_round_trip() {
             target: TaskFinishTarget::Review as i32,
             reason: "please verify".into(),
             claim_revision: 0,
+            authorization: None,
         }),
         4,
     )
@@ -464,6 +466,7 @@ fn person_finish_claimed_card_checks_claim_revision_and_releases_atomically() {
                 target: TaskFinishTarget::Done as i32,
                 reason: "done by owner".into(),
                 claim_revision: claim_rev,
+                authorization: None,
             }),
             4,
         )
@@ -588,6 +591,7 @@ fn every_edit_of_a_review_board_is_read_back_after_a_restart() {
                 target: target as i32,
                 reason: "by hand".into(),
                 claim_revision,
+                authorization: None,
             }),
             at,
         )

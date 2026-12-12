@@ -7823,6 +7823,7 @@ mod hub_tests {
                 target: target as i32,
                 claim_revision,
                 reason: reason.into(),
+                authorization: None,
             })
         };
         let read = |hub: &Hub, task: &str| {
@@ -7990,6 +7991,7 @@ mod hub_tests {
                 target: target as i32,
                 claim_revision,
                 reason: "by hand".into(),
+                authorization: None,
             })
         };
         let reopen = |id: &str| {

@@ -1699,6 +1699,7 @@ mod tests {
             target: target as i32,
             claim_revision: 0,
             reason: reason.into(),
+            authorization: None,
         })
     }
 

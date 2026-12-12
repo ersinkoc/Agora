@@ -1248,6 +1248,7 @@ mod tests {
                     target: v1::TaskFinishTarget::Done as i32,
                     reason: "done".into(),
                     claim_revision: revision,
+                    authorization: None,
                 })),
             },
         )

@@ -3729,6 +3729,13 @@ owner's window offers Mark done, and Send to review where that board has Review,
 Move to or a drop, asked in its details at the claim revision read from the machine (`task.read.local.v1`, below), for an open task
 and for a held one.
 
+Signed (ADR-0163 Amendment B): `BoardTaskFinish.authorization` (5, `DirectoryAuthorization`) carries the person's device signature
+over `agora_protocol::board_finish::signed_message`: the domain `agora-board-finish-v1`, one NUL, then each of the machine, the
+project, the task, the target (`done` or `review`), `claim_revision`, `reason`, the device, the nonce and the expiry as its byte
+length, `:`, the field (vectors in `schema/fixtures/signing/board-finish-v1.json`). A node that offers `board.finish.signed.v1`
+takes a finish on its own board only with it; the hub's own board does not read it. Named in the schema step: no node or hub offers
+the capability yet, and nothing signs or checks it until the node, window and hub steps.
+
 ### Shared task detail, history and claim control (ADR-0148)
 
 `board.history.v1` advertises `TaskRead` (182, result 81) and `TaskTakeBack` (183, empty success). They name a shared

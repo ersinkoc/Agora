@@ -2379,6 +2379,10 @@ message BoardTaskFinish {
   TaskFinishTarget target = 2;
   uint64 claim_revision = 3; // the claim it read; 0 for a task no agent holds. A stale one is refused (`task.finish_stale`).
   string reason = 4; // optional, bounded untrusted text: the history row's reason, or Send to review's note.
+  // ADR-0163 Amendment B: the person's device signs a finish sent to a machine's own board (`agora-board-finish-v1`, the machine, the
+  // project, the task, the target, `claim_revision`, `reason`, then the device, nonce and expiry), and a node that offers
+  // `board.finish.signed.v1` takes none without it. The hub's own board does not read it.
+  DirectoryAuthorization authorization = 5;
 }
 
 // The task the edit created or changed.

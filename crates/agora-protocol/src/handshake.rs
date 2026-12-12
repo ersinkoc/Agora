@@ -60,6 +60,13 @@ pub const TASK_READ_LOCAL_V1: &str = "task.read.local.v1";
 /// ADR-0163 Amendment A (t-5961): the hub answers the owner's `BoardTaskFinish` (Mark done, Send to review); a window offers the two
 /// moves only when its hub sent it. Offered to windows only.
 pub const BOARD_FINISH_V1: &str = "board.finish.v1";
+
+/// ADR-0163 Amendment B: this node takes a finish on its own board only signed by the person's device
+/// (`BoardTaskFinish.authorization`, `board_finish::signed_message`), and refuses an unsigned one. Offered on a node's link beside
+/// `board.finish.v1`; the hub forwards a finish to such a node only with the window's signature, and an unsigned one only to a node that
+/// offers `board.finish.v1` alone. Not published to windows.
+pub const BOARD_FINISH_SIGNED_V1: &str = "board.finish.signed.v1";
+
 /// ADR-0155: advertised once the project team writer is available.
 pub const TEAM_V1: &str = "team.v1";
 pub const BOARD_SUBTASKS_V1: &str = "board.subtasks.v1";
@@ -288,6 +295,7 @@ pub const NAMED: &[&str] = &[
     BOARD_STAGE_V1,
     TASK_READ_LOCAL_V1,
     BOARD_FINISH_V1,
+    BOARD_FINISH_SIGNED_V1,
     BOARD_TASK_ANCHORS_V1,
     BOARD_TAKE_NEXT_V1,
     TASK_DISPATCH_REF_V1,

@@ -1,0 +1,43 @@
+{
+  "cases": [
+    {
+      "name": "mark done of a claimed card",
+      "writer": "laptop",
+      "project": "p-a",
+      "task": "t-25",
+      "target": "done",
+      "claim_revision": "3",
+      "reason": "Fixed by hand",
+      "device": "web-1",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "expires_at_ms": "1796327000000",
+      "hex": "61676f72612d626f6172642d66696e6973682d763100363a6c6170746f70333a702d61343a742d3235343a646f6e65313a3331333a46697865642062792068616e64353a7765622d3133323a303031313232333334343535363637373838393961616262636364646565666631333a31373936333237303030303030"
+    },
+    {
+      "name": "send to review, UTF-8, no reason and a wide revision",
+      "writer": "white",
+      "project": "proje-☕",
+      "task": "t-400",
+      "target": "review",
+      "claim_revision": "9007199254740993",
+      "reason": "",
+      "device": "tui-2",
+      "nonce": "112233445566778899aabbccddeeff00",
+      "expires_at_ms": "1796327010000",
+      "hex": "61676f72612d626f6172642d66696e6973682d763100353a7768697465393a70726f6a652de29895353a742d343030363a72657669657731363a39303037313939323534373430393933303a353a7475692d3233323a313132323333343435353636373738383939616162626363646465656666303031333a31373936333237303130303030"
+    },
+    {
+      "name": "an open card, a reason with a colon and a newline",
+      "writer": "mac",
+      "project": "p",
+      "task": "t-7",
+      "target": "done",
+      "claim_revision": "0",
+      "reason": "done: see\nthe log",
+      "device": "web-1",
+      "nonce": "ffeeddccbbaa99887766554433221100",
+      "expires_at_ms": "1796327020000",
+      "hex": "61676f72612d626f6172642d66696e6973682d763100333a6d6163313a70333a742d37343a646f6e65313a3031373a646f6e653a207365650a746865206c6f67353a7765622d3133323a666665656464636362626161393938383737363635353434333332323131303031333a31373936333237303230303030"
+    }
+  ]
+}

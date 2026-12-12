@@ -344,7 +344,7 @@ paths are to dispatch the task to an agent and wait, or to archive it, which hid
 ## Amendment B. A person's Mark done on a machine's Review board is signed
 
 Status: Accepted 2026-12-12, with its schema as proposed (the maintainer's word: "11 öneriyi de kabul ediyorum", relayed by the lead
-agent-224 and recorded in 6721880e1). Proposed by agent-235 from the t-6485 audit (F2701). Not built yet.
+agent-224 and recorded in 6721880e1). Proposed by agent-235 from the t-6485 audit (F2701). Built: step 1, the schema step; steps 2 to 4 follow.
 
 **Context.** On a machine's own board the node verifies a person's Accept (`LocalTaskReviewDecide.authorization`, signed by an owner
 device under `agora-local-task-review-v1`, ADR-0125 Amendment A), but `BoardTaskFinish` has no field for a signature, so the node
@@ -356,7 +356,9 @@ verified on the node. The threat model records it as a residual until this is bu
 
 1. **Schema (append-only; needs the maintainer's OK):** `BoardTaskFinish.authorization` (5, `DirectoryAuthorization`, the shape
    `LocalTaskReviewDecide` uses: `device_id`, `nonce`, `expires_at_ms`, `signature`), signed over a new domain
-   `agora-board-finish-v1` that binds the machine, project, task, target, `claim_revision` and a hash of `reason`.
+   `agora-board-finish-v1` that binds the machine, project, task, target, `claim_revision` and `reason` (the reason itself, at most
+   512 bytes, rather than its hash: the same binding, with no hash in the builder the node and the terminal client share; an
+   implementation choice within the accepted decision, the lead's OK at the schema step).
 2. **The window** signs a Mark done or Send to review it sends to a machine's own board with the owner's device, as it signs a local
    Review decision. The hub's own board needs none: there the hub keeps the board.
 3. **The node** verifies it (owner key, nonce, expiry within 5 minutes) before `edit_own_board_with_release` for a Mark done on a
@@ -367,3 +369,14 @@ verified on the node. The threat model records it as a residual until this is bu
 
 **Alternative (not taken).** Keep it unsigned and leave the residual in the threat model: a node owner who wants the guard lists
 `task.board_edit` in `signed_commands`.
+
+**Build order.**
+
+1. **The schema step:** the field, `agora_protocol::board_finish::signed_message` with the shared vectors
+   (`schema/fixtures/signing/board-finish-v1.json`), the capability `board.finish.signed.v1` (named, offered by neither side), a golden
+   fixture of a signed finish, and protocol.md.
+2. **The node:** it verifies the signature (the owner's key, the nonce spent once, the expiry within 5 minutes), offers the capability,
+   and refuses an unsigned finish with `approval.signature_invalid`.
+3. **The window and the terminal client** sign a finish they send to a machine's own board.
+4. **The hub** forwards a finish to a node that offers the capability only with a signature, and an unsigned one to a node that offers
+   `board.finish.v1` alone.

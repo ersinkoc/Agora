@@ -2,7 +2,8 @@
 //! (`BoardEdit.finish` 7, `BoardTaskFinish`, `TaskFinishTarget`), the history kinds `MARKED_DONE` 18 and `SENT_TO_REVIEW` 19, and
 //! `TaskReview.reported_by_user_id` 7, in `schema/fixtures/board-finish/` as `agora.v1.<Message>.<case>.json` plus `.bin`. A fixture is
 //! never edited, only added. To create the `.bin` of a new JSON fixture:
-//! `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test board_finish`.
+//! `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test board_finish`. ADR-0163 Amendment B adds the signed finish
+//! (`BoardTaskFinish.authorization` 5) and the bytes signed for it (`schema/fixtures/signing/board-finish-v1.json`).
 #![allow(clippy::expect_used)] // expect is allowed in tests
 
 use std::path::PathBuf;
@@ -71,7 +72,7 @@ fn the_finish_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "{path:?}: typed re-encode differs"
         );
     }
-    assert_eq!(seen, 5, "one fixture per case");
+    assert_eq!(seen, 6, "one fixture per case");
 }
 
 fn finish(name: &str) -> v1::BoardTaskFinish {
@@ -179,4 +180,87 @@ fn the_finish_fields_have_their_numbers() {
         "board.finish.v1"
     );
     assert!(agora_protocol::handshake::NAMED.contains(&"board.finish.v1"));
+}
+
+/// ADR-0163 Amendment B: a finish carries the person's device signature (5), and an older finish decodes with none.
+#[test]
+fn a_signed_finish_carries_its_authorization_and_an_older_one_none() {
+    let signed = finish("agora.v1.CommandRequest.mark-done-signed.bin");
+    let authorization = signed.authorization.clone().expect("authorization");
+    assert_eq!(
+        (
+            authorization.device_id.as_str(),
+            authorization.nonce.as_str(),
+            authorization.expires_at_ms,
+            authorization.signature.len()
+        ),
+        (
+            "web-1",
+            "00112233445566778899aabbccddeeff",
+            1_796_327_000_000,
+            64
+        )
+    );
+    assert_eq!(
+        (
+            signed.task_id.as_str(),
+            signed.target(),
+            signed.claim_revision
+        ),
+        ("t-5", v1::TaskFinishTarget::Done, 3)
+    );
+    assert!(finish("agora.v1.CommandRequest.mark-done.bin")
+        .authorization
+        .is_none());
+}
+
+/// ADR-0163 Amendment B: the bytes signed for a finish equal the shared vectors (the node, the terminal client and the window check the
+/// same file); with no authorization or no known target there is nothing to sign.
+#[test]
+fn the_bytes_signed_for_a_finish_equal_the_shared_vectors() {
+    let text =
+        std::fs::read_to_string(dir("signing").join("board-finish-v1.json")).expect("vectors");
+    let vectors: serde_json::Value = serde_json::from_str(&text).expect("json");
+    let cases = vectors["cases"].as_array().expect("cases");
+    assert_eq!(cases.len(), 3);
+    let field = |case: &serde_json::Value, key: &str| case[key].as_str().expect(key).to_owned();
+    for case in cases {
+        let target = match field(case, "target").as_str() {
+            "done" => v1::TaskFinishTarget::Done,
+            "review" => v1::TaskFinishTarget::Review,
+            other => panic!("target {other}"),
+        };
+        let finish = v1::BoardTaskFinish {
+            task_id: field(case, "task"),
+            target: target as i32,
+            claim_revision: field(case, "claim_revision").parse().expect("revision"),
+            reason: field(case, "reason"),
+            authorization: Some(v1::DirectoryAuthorization {
+                device_id: field(case, "device"),
+                nonce: field(case, "nonce"),
+                expires_at_ms: field(case, "expires_at_ms").parse().expect("expiry"),
+                signature: Vec::new(),
+            }),
+        };
+        let bytes = agora_protocol::board_finish::signed_message(
+            &field(case, "writer"),
+            &field(case, "project"),
+            &finish,
+        )
+        .expect("bytes");
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, field(case, "hex"), "{}", field(case, "name"));
+    }
+    let unsigned = v1::BoardTaskFinish {
+        task_id: "t-1".into(),
+        target: v1::TaskFinishTarget::Done as i32,
+        ..Default::default()
+    };
+    assert!(agora_protocol::board_finish::signed_message("n", "p", &unsigned).is_none());
+    let unknown = v1::BoardTaskFinish {
+        target: v1::TaskFinishTarget::Unspecified as i32,
+        authorization: Some(v1::DirectoryAuthorization::default()),
+        ..unsigned
+    };
+    assert!(agora_protocol::board_finish::signed_message("n", "p", &unknown).is_none());
 }
