@@ -75,12 +75,7 @@ budget the hook shares with the typed wake; and a Codex vs Claude Code output mi
 
 ## Candidates not proved this round
 
-- **A verdict is kept when the hook never got it.** `HookReports::report_mail` keeps the rule's answer before the answer is written,
-  and the hook command gives up after 2 s. A node that took longer (`check_inside` may wait 2 s for a starting agent; a launch can
-  hold the supervisor) would keep a block the hook never printed. Its `told` then holds back the typed wake and the next context line
-  for those items until a newer one comes.
-  - It needs a gated node harness (hold the supervisor past the client's budget, then look at `Notices::tick`), so it is the next
-    round's first candidate.
+- **A verdict is kept when the hook never got it.** Proved and fixed in round 2 as F2632 (below).
 - **The mail work runs before the token check** (Low). `mail_seen` and the trial run of the rule run before `report_hook` judges the
   token. Only a process inside the agent's own tree gets there (`check_inside` runs first). The trial keeps nothing, and a refused
   report gets no mail, so there is nothing to prove.
@@ -88,6 +83,43 @@ budget the hook shares with the typed wake; and a Codex vs Claude Code output mi
   `working` but is let through; the screen corrects it after `trust_ms`. Low; no proof.
 - **The manifest lets `mail` sit on any event** (`stop` on a tool event, `context` on `Stop`), which would print an output the tool may
   refuse. The shipped manifests are right (`shipped_manifests`). This is hardening, not a broken contract.
+
+## Round 2 (t-6388)
+
+Baseline: `9f2d261e3`. The candidate round 1 left: a verdict kept that the hook never received.
+
+### F2632: a verdict is kept after the hook gave up (Medium, lifecycle)
+
+- **Where:** `agora-node::daemon::HookReports::report_mail`. It judged, kept and gave the rule's answer however long the report had taken.
+- **Contract:**
+  - ADR-0175 decision 1: the stop is blocked through the hook's answer;
+  - decision 2: the typed wake is the fallback for an idle agent whose stop was allowed;
+  - decision 6: `delivered` means "the hook said it";
+  - `docs/specs/mesh-tools.md`: the command "always exits 0 within 2 s".
+- **Reachability:** `agora agent report` waits 2 s in all. A node held up longer answers into a closed connection, but kept the
+  verdict anyway. Two things hold a node up that long: a launch holding the supervisor, and `check_inside` waiting up to 2 s for a
+  starting agent. The kept verdict then:
+  - counted a block (the 3-in-a-row row, the hourly budget) for a stop that went through;
+  - reported the run `working`;
+  - set `told`, which keeps the typed wake from those items until a newer one comes, so the agent sits idle with its mail unread.
+  - The same goes for a context line: it is held back for those items.
+- **Proof:** `crates/agora-node/tests/evidence_t6388_late_verdict.rs`, a real in-process node with a terminal agent whose shell sends
+  its Stop reports with the fake agent's `--send-report` (from inside its tree).
+  - The control: a waiting message, answered at once with a block, kept once.
+  - Then a newer message, with the test holding the supervisor for 3 s while the stop is reported: answered after 3.1 s with
+    `mail: block`, and a second `hook_block` in the audit.
+  - Twice, `PROBLEM CONFIRMED`.
+- **Fix:** a verdict is judged, kept and given only within `hook_mail::ANSWER_WITHIN` (1 s) of the report's arrival. The command
+  waits 2 s and spends at most 1 s of it reading its input before it sends, so within that second it still waits. A later answer
+  carries no mail, keeps nothing, and reports the hook's own state.
+  - The time counts from the start of the connection (`MailAsk::arrived`, set in `mesh_server::connection::serve`), not from the
+    judge. The connection's session waits on the supervisor (`bind_github_reporting_run`) before it reads the line. A first fix
+    timed from `report_mail` missed exactly that hold: the regression test stayed red.
+- **Regression test:** `crates/agora-node/tests/hook_mail_late.rs`
+  `a_verdict_answered_after_the_hooks_budget_is_neither_kept_nor_given`. Seen failing first (the late answer carried
+  `mail: block`), then passing three runs in a row; the proof now prints `PROBLEM NOT REPRODUCED`.
+- **Residual:** a node held up between the trial of the rule and its commit (after the first check) may report a stop `working`
+  that is let through. The screen corrects it after `trust_ms`.
 
 ## Checked and sound
 

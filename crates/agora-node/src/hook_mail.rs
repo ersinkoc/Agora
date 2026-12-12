@@ -21,6 +21,12 @@ pub use agora_adapters::manifest::HookMail as Role;
 /// The most stops blocked in a row for one run; the next one is let through.
 pub const MAX_BLOCKS_IN_A_ROW: u8 = 3;
 
+/// t-6388: how long after a hook's report reached the node its answer may still carry a verdict. `agora agent report` waits 2 s in all
+/// and may spend up to 1 s of it reading the hook's input before it sends, so an answer within 1 s of the report's arrival still finds it
+/// waiting. A later one is given, and kept, without a verdict: the hook may have given up (it printed nothing and the tool went on), and
+/// a verdict kept for it would count a block that never happened and keep the typed wake from those items.
+pub const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The node's fixed line, the only text a hook ever gives the model, with the count as its one variable. The same words for a line
 /// added during a turn and for a blocked stop's reason.
 pub fn line(count: usize) -> String {

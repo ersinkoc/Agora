@@ -806,6 +806,8 @@ impl crate::mesh_server::StateReports for HookReports {
         report: &crate::supervisor::HookReport<'_>,
         ask: &crate::mesh_server::MailAsk<'_>,
     ) -> Result<Option<crate::hook_mail::Verdict>, &'static str> {
+        // t-6388: the hook waits only so long; a verdict is judged, kept and given only while it still does.
+        let in_time = || ask.arrived.elapsed() < crate::hook_mail::ANSWER_WITHIN;
         self.check_inside(agent, peer)?;
         let facts = self
             .supervisor
@@ -826,7 +828,8 @@ impl crate::mesh_server::StateReports for HookReports {
                         .hook_mail(agent, *run, seen, now, now_ms(), commit)
                 })
         };
-        let blocks = ask_rule(false).is_some_and(|v| v.say == crate::hook_mail::Say::Block);
+        let blocks =
+            in_time() && ask_rule(false).is_some_and(|v| v.say == crate::hook_mail::Say::Block);
         let report = crate::supervisor::HookReport {
             state: if blocks { "working" } else { report.state },
             ..*report
@@ -844,7 +847,7 @@ impl crate::mesh_server::StateReports for HookReports {
         if !events.is_empty() {
             self.events.supervisor_events(&events, &views);
         }
-        let verdict = ask_rule(true);
+        let verdict = if in_time() { ask_rule(true) } else { None };
         // ADR-0175 decision 6 (t-6332): a verdict gives the model the fixed mail line, as context or a blocked Stop, for the items up
         // to its newest: they are `delivered` until read.
         if let (Some(v), Some(mesh)) = (&verdict, mesh.as_deref()) {

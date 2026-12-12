@@ -221,7 +221,7 @@ mod server_tests {
         }
         let agent = AgentId::new("agent-1");
         let answer = |line: &str, judge: Option<&dyn StateReports>| {
-            report_reply(line, &agent, Some(77), judge).map(|m| {
+            report_reply(line, &agent, Some(77), judge, Instant::now()).map(|m| {
                 serde_json::from_str::<Value>(&agora_protocol::jsonrpc::to_line(&m)).unwrap()
             })
         };
@@ -240,6 +240,7 @@ mod server_tests {
             &agent,
             None,
             Some(&Judge),
+            Instant::now(),
         )
         .map(|m| serde_json::from_str::<Value>(&agora_protocol::jsonrpc::to_line(&m)).unwrap())
         .unwrap();
@@ -325,7 +326,7 @@ mod server_tests {
             let line = format!(
                 r#"{{"jsonrpc":"2.0","id":1,"method":"agora/report_state","params":{params}}}"#
             );
-            report_reply(&line, &agent, Some(77), Some(&judge))
+            report_reply(&line, &agent, Some(77), Some(&judge), Instant::now())
                 .map(|m| {
                     serde_json::from_str::<Value>(&agora_protocol::jsonrpc::to_line(&m)).unwrap()
                 })

@@ -1262,6 +1262,8 @@ pub(super) fn serve(
     links: &Links<'_>,
     stop: &AtomicBool,
 ) {
+    // t-6388: a report's hook waits only so long, counted from here (the session below may wait on the supervisor before a line is read).
+    let arrived = Instant::now();
     let Ok(read_half) = stream.try_clone() else {
         return;
     };
@@ -1330,7 +1332,8 @@ pub(super) fn serve(
                 if std::mem::take(&mut first) {
                     // T80: the process that connected, which the node checks is inside the agent's own tree.
                     let peer = writer.peer().ok().map(|p| p.pid);
-                    if let Some(answer) = report_reply(&text, agent, peer, links.reports.as_deref())
+                    if let Some(answer) =
+                        report_reply(&text, agent, peer, links.reports.as_deref(), arrived)
                     {
                         let _ = send(&mut writer, &answer);
                         break;

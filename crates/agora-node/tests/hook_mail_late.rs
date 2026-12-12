@@ -1,0 +1,215 @@
+//! ADR-0175 decision 1 (t-6388): the node keeps a hook's mail verdict (a line in the turn, a blocked stop) only when it answers while the
+//! hook still waits. `agora agent report` waits at most 2 s in all (crates/agora/src/reportcmd.rs `BUDGET`): a node held up longer (a
+//! launch holds the supervisor) answers without mail and counts nothing. Otherwise the hook printed nothing and the tool's stop went
+//! through, yet the run's block, budget and `told` were counted, and `told` kept the typed wake (decision 2's fallback) from those
+//! items. The agent is a shell that sends its Stop reports with the fake agent's `--send-report`, from inside its own tree as a hook
+//! would; the test holds the supervisor for 3 s while the second one is sent.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use agora_core::AgentId;
+use agora_mesh::broker::AgentInfo;
+use agora_node::control::Client;
+use agora_node::daemon::{Node, NodeConfig};
+use agora_node::supervisor::NodeLimits;
+use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
+use serde_json::{json, Value};
+
+/// The hook command's whole budget (reportcmd.rs `BUDGET`).
+const HOOK_BUDGET: Duration = Duration::from_secs(2);
+
+fn git(dir: &Path, args: &[&str]) {
+    assert!(Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .status()
+        .unwrap()
+        .success());
+}
+
+fn q(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn stop_line(seq: u64) -> String {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "agora/report_state",
+        "params": {"token": "@TOKEN@", "state": "idle", "seq": seq, "event": "Stop"}})
+    .to_string()
+}
+
+/// The answer the agent's reporter wrote to `file`, and when it was seen.
+fn answer(file: &Path) -> (Value, Instant) {
+    let end = Instant::now() + Duration::from_secs(40);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            return (serde_json::from_str(&text).unwrap(), Instant::now());
+        }
+        assert!(Instant::now() < end, "no answer at {}", file.display());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A direct message to `to` from a mesh agent this test registers.
+fn send(n: &Node, from: &str, to: &str, body: &str) {
+    let sock = n
+        .mesh
+        .register(AgentInfo {
+            id: AgentId::new(from),
+            kind: "fixture".into(),
+            node: "node-t6388".into(),
+            project: "p".into(),
+            label: from.into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        })
+        .unwrap();
+    let mut w = agora_platform::local_connect(&sock).unwrap();
+    let r = w.try_clone().unwrap();
+    r.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut r = BufReader::new(r);
+    let mut call = |v: Value| -> Value {
+        w.write_all(format!("{v}\n").as_bytes()).unwrap();
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+    call(
+        json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}),
+    );
+    let a = call(json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"send_message","arguments":{"to": to, "body": body}}}));
+    assert_eq!(a["result"]["isError"], false, "{a}");
+}
+
+fn blocks_in_audit(dir: &Path) -> usize {
+    std::fs::read_to_string(dir.join("data").join(agora_node::mesh_notice::AUDIT_FILE))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.ends_with("hook_block"))
+        .count()
+}
+
+#[test]
+fn a_verdict_answered_after_the_hooks_budget_is_neither_kept_nor_given() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED
+        || !agora_platform::PTY_SUPPORTED
+        || !agora_platform::HOOK_COMMANDS_POSIX
+    {
+        eprintln!("skipped: no shell reporters on this system");
+        return;
+    }
+    let dir: PathBuf = std::env::temp_dir().join(format!("hmlate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let repo = dir.join("proj");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(dir.join("data/policy"), "mesh.wake_terminal = any\n").unwrap();
+    let fake = fake_agent_bin::path();
+    let gate = |n: u8| dir.join(format!("go{n}")).display().to_string();
+    let out = |n: u8| dir.join(format!("answer{n}"));
+    let step = |n: u8, seq: u64| {
+        format!(
+            "while [ ! -e {} ]; do sleep 0.02; done\n{} --send-report {} {}\n",
+            q(&gate(n)),
+            q(&fake),
+            q(&stop_line(seq)),
+            q(&out(n).display().to_string())
+        )
+    };
+    std::fs::write(
+        dir.join("agent.sh"),
+        format!("{}{}sleep 600\n", step(1, 1), step(2, 2)),
+    )
+    .unwrap();
+    let manifests = dir.join("manifests");
+    std::fs::create_dir_all(&manifests).unwrap();
+    std::fs::write(
+        manifests.join("mailed.toml"),
+        format!(
+            "kind = \"mailed\"\ndisplay_name = \"M\"\nversion = \"1\"\nmin_engine = 33\n[process]\nlaunch = [\"sh\", {}]\n\
+             [mcp]\nmethod = \"env\"\n[mcp.env]\nAGORA_MCP_SOCKET = \"{{socket}}\"\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\n\
+             [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\nmail = \"stop\"\n",
+            serde_json::to_string(&dir.join("agent.sh").display().to_string()).unwrap()
+        ),
+    )
+    .unwrap();
+    let n = Node::start(&NodeConfig {
+        resume_all: false,
+        node_id: "node-t6388".into(),
+        socket: dir.join("c.sock"),
+        data_dir: dir.join("data"),
+        worktree_root: dir.join("worktrees"),
+        manifests_dir: manifests,
+        projects: vec![repo],
+        limits: NodeLimits::default(),
+    })
+    .unwrap();
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let r = c
+        .call(Cmd::AgentStart(v1::AgentStart {
+            kind: "mailed".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let Some(Ok_::AgentStart(s)) = r.result else {
+        panic!("not started");
+    };
+    let agent = AgentId::new(&s.agent_id);
+    // Another agent started it (ADR-0147 Amendment C does not hold its stop), as `agent_start` does.
+    n.supervisor
+        .lock()
+        .unwrap()
+        .set_parent(&agent, &AgentId::new("parent-1"));
+
+    // Control: a message waits; the stop is answered at once with a block, and kept once.
+    send(&n, "sender-1", agent.as_str(), "one");
+    let sent = Instant::now();
+    std::fs::write(gate(1), "").unwrap();
+    let (a, at) = answer(&out(1));
+    assert_eq!(a["result"]["mail"]["say"], "block", "{a}");
+    assert!(
+        at.duration_since(sent) < HOOK_BUDGET,
+        "{:?}",
+        at.duration_since(sent)
+    );
+    assert_eq!(blocks_in_audit(&dir), 1);
+
+    // A newer message; the node is held (as a launch holds the supervisor) past the hook's whole budget while the stop is reported.
+    send(&n, "sender-2", agent.as_str(), "two");
+    let held = n.supervisor.lock().unwrap();
+    let sent = Instant::now();
+    std::fs::write(gate(2), "").unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    drop(held);
+    let (a, at) = answer(&out(2));
+    let late = at.duration_since(sent);
+    let kept = blocks_in_audit(&dir);
+    drop(n);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        late > HOOK_BUDGET,
+        "the hold did not outlast the hook's budget: {late:?}"
+    );
+    assert_eq!(a["result"]["accepted"], true, "{a}");
+    assert!(
+        a["result"].get("mail").is_none(),
+        "no verdict for a hook that gave up: {a}"
+    );
+    assert_eq!(kept, 1, "nothing counted for the late answer");
+}

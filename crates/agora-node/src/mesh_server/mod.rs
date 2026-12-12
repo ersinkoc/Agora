@@ -712,10 +712,13 @@ pub trait StateReports: Send + Sync {
 pub struct MailAsk<'a> {
     pub event: &'a str,
     pub stop_hook_active: bool,
+    /// t-6388: when the report's connection began, so a verdict is given only while the hook still waits
+    /// ([`crate::hook_mail::ANSWER_WITHIN`]); the node may hold the connection before it reads the line.
+    pub arrived: Instant,
 }
 
 /// The [`MailAsk`] of a report's params; `None` without an `event` that is a plain word (a hook event's name, as the manifest allows).
-fn mail_ask(p: Option<&Value>) -> Option<MailAsk<'_>> {
+fn mail_ask(p: Option<&Value>, arrived: Instant) -> Option<MailAsk<'_>> {
     let p = p?;
     let event = p.get("event")?.as_str()?;
     let word = !event.is_empty()
@@ -726,6 +729,7 @@ fn mail_ask(p: Option<&Value>) -> Option<MailAsk<'_>> {
     word.then(|| MailAsk {
         event,
         stop_hook_active: p.get("stop_hook_active").and_then(Value::as_bool) == Some(true),
+        arrived,
     })
 }
 
@@ -784,11 +788,13 @@ type ReportSlot = Mutex<Option<Arc<dyn StateReports>>>;
 
 /// The answer to a [`REPORT_STATE_METHOD`] line on `agent`'s socket; `None` when the line is not one. A refusal is a JSON-RPC error
 /// (-32001) whose data is `agent.report_refused` with its reason; nothing of the report is echoed.
+/// `arrived`: when the connection began (t-6388).
 fn report_reply(
     text: &str,
     agent: &AgentId,
     peer: Option<u32>,
     reports: Option<&dyn StateReports>,
+    arrived: Instant,
 ) -> Option<Message> {
     // A report line over the limit is refused unread (never parsed): only a look for the method's name decides it is one.
     if text.len() > MAX_REPORT_LINE {
@@ -831,7 +837,7 @@ fn report_reply(
                     seq,
                     session: str_of("session_id"),
                 };
-                match mail_ask(p) {
+                match mail_ask(p, arrived) {
                     // ADR-0175 decision 1: only the count and what to do with it; never a body, a sender or a subject.
                     Some(ask) => r.report_mail(agent, peer, &report, &ask),
                     None => r
