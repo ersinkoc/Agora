@@ -163,7 +163,8 @@ window's numbers for 100 instanced figures.
 **Cost.** (a) about 1 h. (b) about 20 min. (c) about 45 min.
 
 **Decision (2026-12-12, agent-224).** (a): past nine desks, a floor gains a hot-desk bench of instanced figures, one per agent,
-coloured by state, and the "+N" stays as it is now. (c) is not taken for now. Step 9 builds it.
+coloured by state, and the "+N" stays as it is now. (c) is not taken: the bench shows a crowded floor, and storeys by agent
+count would move buildings under the person as agents come and go. Step 9 builds (a).
 
 **Done in step 9.** Past nine desks, the meeting corner (table, chairs and the iguana's habitat) is a hot-desk bench. It is one to four
 long tables with a small crowd figure (body, head and state mark, as in step 8a) on each side, one per agent without a desk. Up to 64
@@ -477,19 +478,23 @@ and then a 10 s window. Before 5b the cat walked its round while the agent waite
 
 | # | Step | Findings | Files | Needs perf numbers |
 | --- | --- | --- | --- | --- |
-| 1 | Show what matters past the limits: pin needs-you agents, floors and machines; offline machines last; tags and scene read one list | O1, O6 | `directory.ts`, `scene.ts:305–312`, `Office.tsx:299,557`, tests | no |
-| 2 | Say what is left out, with a way there: "8 more machines · Show in Places", "+6 floors", no hint in a close-up | O2, O6 | `Office.tsx:521`, `web.ftl` en/tr | no |
-| 3 | "+N" counts the whole floor ("+5 · 21 more in Places") | O4 | `Office.tsx:299`, `scene.ts` placeLabels | no |
-| 4 | Phone campus with five or more machines: full tags for needs-you and the busiest two, state dots for the rest, "+N machines" | O3 | `Office.tsx`, `scene.ts` placeLabels, `office.css` | no (phone-frame e2e, both themes) |
+| 1 | Show what matters past the limits: pin needs-you agents, floors and machines; offline machines last; tags and scene read one list | O1, O6 | `directory.ts`, `scene.ts:305–312`, `Office.tsx:299,557`, tests | **done**: d156f3e36 |
+| 2 | Say what is left out, with a way there: "8 more machines · Show in Places", "+6 floors", no hint in a close-up | O2, O6 | `Office.tsx:521`, `web.ftl` en/tr | **done**: 14c9019a7 |
+| 3 | "+N" counts the whole floor ("+5 · 21 more in Places") | O4 | `Office.tsx:299`, `scene.ts` placeLabels | **done**: 43c2b1495 |
+| 4 | Phone campus with five or more machines: full tags for needs-you and the busiest two, state dots for the rest, "+N machines" | O3 | `Office.tsx`, `scene.ts` placeLabels, `office.css` | **done**: 0a829786e |
 | 5 | The loop stops when nothing moves (idle figures hold still, the cat sleeps) | M1, P1 (1) | `cat.ts`, `garden.ts`, `scene.ts` tick | **done**: counts above |
 | 5b | The cat goes to the agent who needs you | M1 | `cat.ts`, `scene.ts` | **done**: counts above |
 | 6 | Shadows re-render only on real movement | P1 (2) | `shadowPass.ts`, `scene.ts` tick | **done**: counts above |
 | 7 | Camera eases between poses, damping on | N1 | `scene.ts` reset | **done**: the ease came with t-6314; damping and one frame loop |
 | 8 | Campus level of detail past four buildings | P2 | `crowdDots.ts`, `scene.ts`, `scenery.ts` | **done**: WHITE numbers in P2 |
-| 9 | A crowded floor looks crowded: hot-desk bench (and storeys by agent count) | O5 | `scene.ts`, `floorPlan.ts`, `campus.ts` | **done**: (a), the bench; two calls at 100 |
+| 9 | A crowded floor looks crowded: hot-desk bench (and storeys by agent count) | O5 | `scene.ts`, `floorPlan.ts`, `campus.ts` | **done**: (a), the bench, 0160d27e7; still 50 calls at 100 |
 | 10 | Keyboard zoom, and the camera keys named in the legend | N2 | `scene.ts`, `Office.tsx`, `web.ftl` | **done**: N2 |
 | 11 | Finished and stalled poses | M2, M3 | `scene.ts`, `avatarMotion.ts` | **done**: M2, M3 |
-| 12 | "Labels" caption backing | O8 | `office.css` | no |
+| 12 | "Labels" caption backing | O8 | `office.css` | **done**: ff5d61550, 8cb34b12d |
+
+**Status (2026-12-12): every step is on main.** Steps 5 to 11: 5 749c13a46, 5b b8c12dcad, 6 1bf572dae, 7 251f7284a,
+8a 2918a5faf, 8b 016f6fb3f, 9 0160d27e7, 10 6d1142dcf, 11 7e5240203. Left, in [follow-ups](../backlog/follow-ups.md): the cat's own contact
+shadow, and the numbers still pending above (a mac real GPU, a phone's frame time). O5 (c) is decided: not taken.
 
 Steps 1 to 4 make the Office tell the truth at scale and need no numbers: they come first. Steps 5, 6 and 8 wait for the perf window,
 and 9 waits for 8.
