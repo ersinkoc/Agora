@@ -71,7 +71,7 @@ As built (t-3703): the places with a label under each icon (or icons only). Chan
 needs-you colour for Needs you), and a tooltip with the place's name on hover and focus in both variants.
 
 Above Settings, the **Health** ring sums up every machine's figures and shows Machine health in the second area without changing the
-main area ([main-window.md](main-window.md), t-1796985761731023).
+main area ([main-window.md](main-window.md), #1280).
 
 ## Second area
 

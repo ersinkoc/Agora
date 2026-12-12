@@ -115,6 +115,7 @@
    buttons never shrink, so the fold button stays inside; under 280 px a labelled button (Start an agent) shows its icon alone, its
    name kept as its accessible name and its tooltip. */
 .shell-side { container: shell-side / inline-size; }
+.shell-side[hidden] { display: none; }
 .shell-side__head > :not(h2) { flex: none; }
 /* Without the title (beside the labelled icon bar, t-4268) the fold button still keeps the head's far end. */
 .shell-side__head [data-side-fold] { margin-inline-start: auto; }
@@ -407,15 +408,18 @@
 .join-again__steps { margin: 0; padding: 0; display: grid; gap: var(--space-2); list-style: none; }
 .join-again__steps li { display: grid; gap: var(--space-1); justify-items: start; min-width: 0; }
 
-/* t-1796985761731023: the icon bar's machine health, above its foot. The ring's track is the line colour; its fill is the highest memory
-   or CPU use of an online machine, green while all is well (Finished green: online and fine), amber on a warning (a disk running low or
-   memory high, the needs-you colour a low disk already takes, ADR-0136), red when a disk or the memory is almost full. The fill moves
-   once per reading, not in a loop, and not at all with reduced motion. */
+/* #1280: the icon bar's machine health, above its foot. The ring's track is the line colour; its fill is the highest memory
+   or CPU use of an online machine, green while all is well (Finished green: online and fine), the text's own colour when memory is
+   high or CPU stays busy, amber only when a disk runs low (ADR-0102, ADR-0136), red when a disk or the memory is almost full. The fill
+   moves once per reading, not in a loop, and not at all with reduced motion. */
+/* The one amber of the health view: a disk running low, as the ring, as its reason in words and as its bar. */
+.machine-health[data-health='warn'], .machine-health-row__reasons [data-kind='disk-low'], .machine-health-meter[data-tone='low'] { --health-tone: var(--state-needs-you); }
 .machine-health__ring { overflow: visible; transform: rotate(-90deg); }
 .machine-health__track, .machine-health__fill { fill: none; stroke-width: 2.5; }
 .machine-health__track { stroke: var(--border); }
 .machine-health__fill { stroke: var(--state-finished); stroke-linecap: round; transition: stroke-dashoffset var(--motion-base) var(--ease-out); }
-.machine-health[data-health='warn'] .machine-health__fill { stroke: var(--state-needs-you); }
+.machine-health[data-health='busy'] .machine-health__fill { stroke: var(--text); }
+.machine-health[data-health='warn'] .machine-health__fill { stroke: var(--health-tone); }
 .machine-health[data-health='critical'] .machine-health__fill { stroke: var(--danger); }
 .machine-health[data-health='none'] .machine-health__fill { stroke: var(--state-idle); }
 .machine-health[data-health='critical'] { color: var(--danger); }
@@ -425,18 +429,19 @@
    area is still the one shown). */
 .machine-health[aria-pressed='true'] { color: var(--accent); background: var(--tint-accent); font-weight: 600; }
 .machine-health[aria-pressed='true'][data-health='critical'] { color: var(--danger); }
-/* Its second area: the reasons in words first (critical red, the rest amber), every machine's glance, then the way to Machines. */
+/* Its second area: the reasons in words first, every machine's glance, then the way to Machines. */
 .machine-health-side { flex: 1 1 auto; display: grid; align-content: start; gap: var(--space-2); padding: var(--space-1) var(--space-2) var(--space-3); overflow-y: auto; min-height: 0; }
 /* A machine is a row of the group, as an agent is in the Agents list (a tile, so they count at a glance): its name, its reasons in words
-   when it has any (critical red, the rest amber), then CPU, memory and its fullest disk side by side. */
+   when it has any (critical red, a low disk amber, the rest in the text's colour), then CPU, memory and its fullest disk side by side. */
 .machine-health-row { display: grid; gap: var(--space-1); width: 100%; text-align: start; font: inherit; color: inherit; cursor: pointer; }
 .machine-health-row__name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-13); }
 .machine-health-row__name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.machine-health-row__reasons { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: var(--text-12); }
-.machine-health-row__reasons li[data-kind$='critical'] { color: var(--danger); }
-.machine-health-row__reasons li:not([data-kind$='critical']) { color: var(--state-needs-you); }
+.machine-health-row__reasons { display: grid; gap: 2px; font-size: var(--text-12); }
+.machine-health-row__reasons [data-kind$='critical'] { color: var(--danger); }
+.machine-health-row__reasons [data-kind='disk-low'] { color: var(--health-tone); }
 .machine-health-meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
 .machine-health-meter { display: grid; gap: 3px; min-width: 0; font-size: var(--text-12); }
 .machine-health-meter__words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.machine-health-meter[data-tone='low'] .machine-meter__bar > span { background: var(--state-needs-you); }
+.machine-health-meter[data-tone='busy'] .machine-meter__bar > span { background: var(--text); }
+.machine-health-meter[data-tone='low'] .machine-meter__bar > span { background: var(--health-tone); }
 .machine-health-meter[data-tone='critical'] .machine-meter__bar > span { background: var(--danger); }

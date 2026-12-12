@@ -1,10 +1,12 @@
 import { diskLevel, type MachineModel } from './view';
 
-// t-1796985761731023: the icon bar's machine health ring. Every online machine's figures (ADR-0136) come down to one level, the fill
+// #1280: the icon bar's machine health ring. Every online machine's figures (ADR-0136) come down to one level, the fill
 // of the ring and the reasons in words. It is read from what the window already holds: no request, no timer. Offline machines are left
 // out: their figures are their last ones, and Machines shows them with when they were measured.
 
-export type HealthLevel = 'none' | 'ok' | 'warn' | 'critical';
+/** `busy`: memory high or CPU busy for a while, said in a neutral tone; `warn`: a disk running low, the one warning that is amber
+ *  (ADR-0102, ADR-0136). */
+export type HealthLevel = 'none' | 'ok' | 'busy' | 'warn' | 'critical';
 /** `machineId` groups a machine's reasons; `machine` is its name, for words. */
 export type HealthReason = { machineId: string; machine: string } & (
   | { kind: 'disk-low' | 'disk-critical'; mount: string; free: number }
@@ -44,7 +46,13 @@ export function nextCpuStreak(previous: CpuStreak, machines: readonly MachineMod
 }
 
 const RANK: Record<HealthReason['kind'], number> = { 'disk-critical': 0, 'ram-critical': 1, 'disk-low': 2, 'ram-high': 3, 'cpu-high': 4 };
-export const CRITICAL = new Set<HealthReason['kind']>(['disk-critical', 'ram-critical']);
+const CRITICAL = new Set<HealthReason['kind']>(['disk-critical', 'ram-critical']);
+
+/** The level a list of reasons comes to: the ring's over every machine, a tile's over its own. */
+export function levelOf(reasons: readonly HealthReason[]): 'ok' | 'busy' | 'warn' | 'critical' {
+  if (reasons.some((r) => CRITICAL.has(r.kind))) return 'critical';
+  return reasons.some((r) => r.kind === 'disk-low') ? 'warn' : reasons.length > 0 ? 'busy' : 'ok';
+}
 
 export function machineHealth(machines: readonly MachineModel[], cpu: CpuStreak): MachineHealth {
   const reasons: HealthReason[] = [];
@@ -59,10 +67,12 @@ export function machineHealth(machines: readonly MachineModel[], cpu: CpuStreak)
       if (level !== 'ok') reasons.push({ machineId: m.id, machine: m.name, kind: level === 'critical' ? 'disk-critical' : 'disk-low', mount: d.mount, free: d.free });
     }
     if (f.memTotal > 0) {
-      const ram = Math.round(((f.memTotal - f.memAvailable) / f.memTotal) * 100);
+      // The limits are met by the use itself, not by its rounded words: 91.6 % is not yet critical.
+      const used = ((f.memTotal - f.memAvailable) / f.memTotal) * 100;
+      const ram = Math.round(used);
       percent = Math.max(percent, ram);
-      if (ram >= RAM_CRITICAL) reasons.push({ machineId: m.id, machine: m.name, kind: 'ram-critical', percent: ram });
-      else if (ram >= RAM_WARN) reasons.push({ machineId: m.id, machine: m.name, kind: 'ram-high', percent: ram });
+      if (used >= RAM_CRITICAL) reasons.push({ machineId: m.id, machine: m.name, kind: 'ram-critical', percent: ram });
+      else if (used >= RAM_WARN) reasons.push({ machineId: m.id, machine: m.name, kind: 'ram-high', percent: ram });
     }
     if (f.cpuCount > 0) {
       const busy = Math.round(f.cpuBusy / 10);
@@ -71,6 +81,6 @@ export function machineHealth(machines: readonly MachineModel[], cpu: CpuStreak)
     }
   }
   reasons.sort((a, b) => RANK[a.kind] - RANK[b.kind]);
-  const level: HealthLevel = !measured ? 'none' : reasons.some((r) => CRITICAL.has(r.kind)) ? 'critical' : reasons.length > 0 ? 'warn' : 'ok';
+  const level: HealthLevel = !measured ? 'none' : levelOf(reasons);
   return { level, percent: Math.min(100, Math.max(0, percent)), reasons };
 }

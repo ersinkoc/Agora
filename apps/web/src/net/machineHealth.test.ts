@@ -1,6 +1,6 @@
-// t-1796985761731023: the icon bar's machine health comes down to one level from every online machine's figures (ADR-0136).
+// #1280: the icon bar's machine health comes down to one level from every online machine's figures (ADR-0136).
 import { describe, expect, it } from 'vitest';
-import { CPU_BUSY, RAM_CRITICAL, RAM_WARN, machineHealth, nextCpuStreak, type CpuStreak } from './machineHealth';
+import { CPU_BUSY, RAM_CRITICAL, RAM_WARN, levelOf, machineHealth, nextCpuStreak, type CpuStreak } from './machineHealth';
 import type { MachineFigures, MachineModel } from './view';
 
 const GB = 1024 ** 3;
@@ -37,6 +37,21 @@ describe('machine health', () => {
     expect(machineHealth([used(RAM_CRITICAL)], none)).toMatchObject({ level: 'critical', reasons: [{ kind: 'ram-critical' }] });
   });
 
+  it('keeps a low disk apart from high memory and a busy CPU, which are not amber', () => {
+    expect(levelOf([])).toBe('ok');
+    expect(machineHealth([machine('a', {}, { memAvailable: 16 * GB * 0.15 })], none).level).toBe('busy');
+    const both = machine('b', {}, { memAvailable: 16 * GB * 0.15, disks: [{ mount: '/', total: 500 * GB, free: 4 * GB, data: true, workspaces: false }] });
+    expect(machineHealth([both], none).level).toBe('warn');
+  });
+
+  it('meets a memory limit by the use itself, not by its rounded words', () => {
+    const of = (memAvailable: number) => machineHealth([machine('a', {}, { memTotal: 1000, memAvailable })], none);
+    expect(of(84).reasons).toMatchObject([{ kind: 'ram-high', percent: 92 }]);
+    expect(of(80).reasons).toMatchObject([{ kind: 'ram-critical', percent: 92 }]);
+    expect(of(204).reasons).toEqual([]);
+    expect(of(200).reasons).toMatchObject([{ kind: 'ram-high', percent: 80 }]);
+  });
+
   it('lists the worst first, across machines', () => {
     const h = machineHealth([
       machine('a', {}, { memAvailable: 16 * GB * 0.15 }),
@@ -52,13 +67,13 @@ describe('machine health', () => {
     // The same reading again (a later render) moves nothing, and keeps the very same streak.
     expect(nextCpuStreak(streak, busy(1))).toBe(streak);
     streak = nextCpuStreak(streak, busy(2));
-    expect(machineHealth(busy(2), streak)).toMatchObject({ level: 'warn', reasons: [{ kind: 'cpu-high', percent: 90 }] });
+    expect(machineHealth(busy(2), streak)).toMatchObject({ level: 'busy', reasons: [{ kind: 'cpu-high', percent: 90 }] });
     // A quiet reading ends it; a busy one after starts over.
     streak = nextCpuStreak(streak, busy(3, 100));
     streak = nextCpuStreak(streak, busy(4));
     expect(machineHealth(busy(4), streak).reasons).toEqual([]);
     // CPU alone is never critical.
-    expect(machineHealth(busy(5, 1000), nextCpuStreak(streak, busy(5, 1000))).level).toBe('warn');
+    expect(machineHealth(busy(5, 1000), nextCpuStreak(streak, busy(5, 1000))).level).toBe('busy');
   });
 
   it('forgets a machine that went away', () => {

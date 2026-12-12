@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// t-1796985761731023: the icon bar's machine health. A ring above the bar's foot says every machine's health in colour and in words; a
+// #1280: the icon bar's machine health. A ring above the bar's foot says every machine's health in colour and in words; a
 // click shows it in the second area, grouped, while the main area stays as it was; any place, or folding the area, gives it back.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -28,8 +28,8 @@ beforeEach(() => { setLanguage('en'); localStorage.clear(); ringDraws.n = 0; hos
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const machines = demoMachines as MachineModel[];
-const draw = (opts: { place?: PlaceId; side?: boolean; onSide?: (open: boolean) => void; go?: (place: PlaceId, item?: string) => void; list?: MachineModel[]; fleet?: PanelState['fleet'] } = {}) => {
-  const state: PanelState = { fleet: opts.fleet ?? demoAgents, machines: opts.list ?? machines, approvals: [], attention: [], changed: [], messages: [], boards: [], projects: [], now: 0, link: 'live' };
+const draw = (opts: { place?: PlaceId; side?: boolean; onSide?: (open: boolean) => void; go?: (place: PlaceId, item?: string) => void; list?: MachineModel[]; fleet?: PanelState['fleet']; link?: PanelState['link'] } = {}) => {
+  const state: PanelState = { fleet: opts.fleet ?? demoAgents, machines: opts.list ?? machines, approvals: [], attention: [], changed: [], messages: [], boards: [], projects: [], now: 0, link: opts.link ?? 'live' };
   const props: PlaceProps = { state, sources: {}, actions: { openAgent: () => {} } as unknown as HostActions,
     nav: { place: opts.place ?? 'agents', item: undefined, go: opts.go ?? (() => {}) },
     host: { workspace: () => <p data-work="">work</p>, panel: () => null, agentList: () => <p data-agent-list="">agents</p> } };
@@ -61,7 +61,7 @@ describe('the icon bar\'s machine health', () => {
     expect(ring().getAttribute('aria-pressed')).toBe('true');
     expect(host.querySelector('main')).toBe(main);
     expect(main.dataset.place).toBe('agents');
-    expect(host.querySelector('[data-agent-list]')).toBeNull();
+    expect(host.querySelector('[data-agent-list]')?.closest<HTMLElement>('.shell-side')?.hidden).toBe(true);
     const groups = [...side()!.querySelectorAll<HTMLElement>('[data-health-group]')].map((g) => g.dataset.healthGroup);
     expect(groups).toEqual(['attention', 'fine', 'offline']);
     const attention = side()!.querySelector('[data-health-group="attention"]')!;
@@ -87,7 +87,7 @@ describe('the icon bar\'s machine health', () => {
     act(() => ring().click());
     act(() => ring().click());
     expect(side()).toBeNull();
-    expect(host.querySelector('[data-agent-list]')).not.toBeNull();
+    expect(host.querySelector('[data-agent-list]')?.closest<HTMLElement>('.shell-side')?.hidden).toBe(false);
     act(() => ring().click());
     act(() => host.querySelector<HTMLButtonElement>('.shell-place[aria-current="page"]')!.click());
     expect(side()).toBeNull();
@@ -104,6 +104,61 @@ describe('the icon bar\'s machine health', () => {
     draw({ side: false, onSide });
     draw({ side: true, onSide });
     expect(side()).toBeNull();
+  });
+
+  it('keeps what was typed in the place\'s own area while it is covered', () => {
+    draw({ place: 'usage' });
+    const field = host.querySelector<HTMLInputElement>('.shell-usage__filter input')!;
+    act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'max'); field.dispatchEvent(new Event('input', { bubbles: true })); });
+    act(() => ring().click());
+    act(() => ring().click());
+    expect(host.querySelector('.shell-usage__filter input')).toBe(field);
+    expect(field.value).toBe('max');
+  });
+
+  it('gives Settings its find field back on Ctrl+F', () => {
+    draw({ place: 'settings' });
+    const field = host.querySelector<HTMLInputElement>('input[data-settings-find]')!;
+    act(() => ring().click());
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true })); });
+    expect(side()).toBeNull();
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('says the figures are the last known while the window is not connected', () => {
+    draw({ link: 'offline' });
+    expect(ring().dataset.health).toBe('none');
+    expect(ring().title).toBe('Machine health: Not connected, last known: Build server: Disk / is almost full, 2.4 GB free, and 1 more');
+    act(() => ring().click());
+    expect(side()!.querySelector('[data-health-stale]')).not.toBeNull();
+    expect(side()!.querySelector('.shell-dot--on')).toBeNull();
+  });
+
+  it('says when an offline machine was last seen, and nothing when it never was', () => {
+    const away = (id: string, lastSeenMs: number): MachineModel => ({ ...machines[0]!, id, name: id, online: false, lastSeenMs });
+    draw({ list: [away('never', 0), away('once', 1)] });
+    act(() => ring().click());
+    act(() => side()!.querySelector<HTMLButtonElement>('[data-health-group="offline"] .ide-group__head button')!.click());
+    expect(side()!.querySelector('[data-machine-health-row="never"]')!.textContent).toBe('never');
+    expect(side()!.querySelector('[data-machine-health-row="once"] [data-last-seen]')).not.toBeNull();
+  });
+
+  it('says a full disk has 0 B free, and puts only phrasing content in a row\'s button', () => {
+    const full = machines.filter((m) => m.online && m.machine).map((m) => ({ ...m, machine: { ...m.machine!, disks: m.machine!.disks.map((d) => ({ ...d, free: 0 })) } }));
+    draw({ list: full });
+    expect(ring().title).toContain('0 B free');
+    act(() => ring().click());
+    expect(side()!.querySelector('[data-machine-health-row] :is(ul, li, div, p)')).toBeNull();
+  });
+
+  it('counts a busy CPU once per reading, over however many draws', () => {
+    const busy = (atMs: number) => machines.filter((m) => m.online && m.machine).slice(0, 1).map((m) => ({ ...m, machine: { ...m.machine!, disks: [], memAvailable: m.machine!.memTotal, cpuBusy: 950, atMs } }));
+    draw({ list: busy(1) });
+    draw({ list: busy(1) });
+    expect(ring().dataset.health).toBe('ok');
+    draw({ list: busy(2) });
+    draw({ list: busy(2) });
+    expect(ring().dataset.health).toBe('busy');
   });
 
   it('draws the ring again only when what it shows changes', () => {

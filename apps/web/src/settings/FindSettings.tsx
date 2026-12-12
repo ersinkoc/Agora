@@ -6,14 +6,14 @@ import { findSettings, type SettingsSearchEntry } from './search';
 
 export const SETTINGS_FIND_INPUT = 'input[data-settings-find]';
 
-export function useSettingsFindShortcut(enabled: boolean, focus: () => void) {
+/** `focus` answers false when its field is not on screen, and leaves the key to whoever can show it. */
+export function useSettingsFindShortcut(enabled: boolean, focus: () => void | false) {
   useEffect(() => {
     if (!enabled) return;
     const find = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || !(event.ctrlKey || event.metaKey)
         || event.key.toLowerCase() !== 'f' || document.querySelector('[role="dialog"]')) return;
-      event.preventDefault();
-      focus();
+      if (focus() !== false) event.preventDefault();
     };
     document.addEventListener('keydown', find, true);
     return () => document.removeEventListener('keydown', find, true);
@@ -29,7 +29,11 @@ export function FindSettings({ entries, onChoose, children }: {
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
-  useSettingsFindShortcut(true, () => input.current?.focus());
+  useSettingsFindShortcut(true, () => {
+    // Covered by the shell's health view (#1280): the shell uncovers it first.
+    if (input.current?.closest('[hidden]')) return false;
+    input.current?.focus();
+  });
   const searching = query.trim() !== '';
   const matches = findSettings(entries, query);
   const groups = new Map<string, { label: string; entries: SettingsSearchEntry[] }>();
