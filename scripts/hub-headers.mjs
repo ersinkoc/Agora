@@ -17,9 +17,15 @@ function constant(name) {
 export const APP_CSP = constant('APP_CSP');
 export const PLUGIN_FRAME_CSP = constant('PLUGIN_FRAME_CSP');
 export const PLUGIN_FRAME_PATH = constant('PLUGIN_FRAME_PATH');
-// The app's pages and the frame page are `no-cache`; `private, no-store` is only for answers of the API (`Page::Private`), never a file.
-if (!/X-Frame-Options: \{frame_options\}/.test(rs) || !/Page::PluginFrame => \("SAMEORIGIN", PLUGIN_FRAME_CSP\)/.test(rs) || !/Page::App(?: \| Page::Private)? => \("DENY", APP_CSP\)/.test(rs)
-  || !/Cache-Control: \{cache\}/.test(rs) || !/Page::App \| Page::PluginFrame => "no-cache"/.test(rs)) {
+// The app's pages and the frame page are `no-cache`; `private, no-store` is only for answers of the API (`Page::Private`), never a file. A
+// file under `assets/` (named by its content's hash) is kept for good (`Page::Hashed`, t-6524). The hub also sends a file it stores
+// deflated as gzip to a browser that asks; a Node server here sends it as it is, which a browser reads the same.
+export const HASHED_CACHE = 'public, max-age=31536000, immutable';
+if (!/X-Frame-Options: \{frame_options\}/.test(rs) || !/Page::PluginFrame => \("SAMEORIGIN", PLUGIN_FRAME_CSP\)/.test(rs)
+  || !/Page::App(?: \| Page::Hashed)?(?: \| Page::Private)? => \("DENY", APP_CSP\)/.test(rs)
+  || !/Cache-Control: \{cache\}/.test(rs) || !/Page::App \| Page::PluginFrame => "no-cache"/.test(rs)
+  || !rs.includes(`Page::Hashed => ${JSON.stringify(HASHED_CACHE)},`)
+  || !/parts\.next\(\) == Some\(Component::Normal\("assets"\.as_ref\(\)\)\) && parts\.next\(\)\.is_some\(\)/.test(rs)) {
   throw new Error('web.rs: the per-path headers are not the ones this helper reproduces');
 }
 
@@ -75,6 +81,9 @@ export function appCsp(host) {
   return APP_CSP.replace("connect-src 'self' ws: wss:", `connect-src 'self' wss://${a} ws://${a}`);
 }
 
+/** `hashed_asset` of web.rs: a path inside the `assets/` folder, its empty and `.` parts dropped. */
+const isHashed = (path) => { const parts = path.split('?')[0].split('/').filter((p) => p && p !== '.'); return parts[0] === 'assets' && parts.length > 1; };
+
 /** Whether `path` is answered with the window's page: index.html, or a route without a file extension. */
 const isPage = (path) => { const p = path.split('?')[0]; if (p.startsWith('/api/') || p.startsWith('/probe')) return false; return p.endsWith('.html') && p.split('/').pop() !== PLUGIN_FRAME_PATH.slice(1) || !/\.[A-Za-z0-9]+$/.test(p); };
 
@@ -116,6 +125,7 @@ export function hubHeaders(path, framePage = true, host = undefined) {
     'referrer-policy': 'no-referrer',
     // The window's page (index.html, or a route the hub answers with it) names its own WebSocket origin; every other file is plain.
     'content-security-policy': frame ? frameCsp : (isPage(path) ? appCsp(host) : APP_CSP),
-    'cache-control': 'no-cache',
+    // A file found under `assets/` is kept for good; a page (the shell's answer to a route there too), the frame page and a 404 are not.
+    'cache-control': framePage && !frame && !isPage(path) && isHashed(path) ? HASHED_CACHE : 'no-cache',
   };
 }
