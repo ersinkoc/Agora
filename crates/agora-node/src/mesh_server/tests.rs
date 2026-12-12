@@ -5833,6 +5833,92 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-6459 (F2681, F2682): mail kept for a dormant agent is told of at its ten minutes, as a running agent's is: what it held when
+    /// its run ended (`route=resume reason=ended`), and what came while it was dormant and waits unread in the run resumed for it. A
+    /// sender told once is never told again for the same items, across the end, a "gone" and a resume.
+    #[test]
+    fn a_dormant_agents_mail_is_told_of_at_ten_minutes_and_never_twice() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-dormant-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        server.open_handoffs(&dir).unwrap();
+        server.open_inboxes(&dir).unwrap();
+        server.mesh.lock().unwrap().reserve_ids(10_000, 20_000);
+        server.register(notice_info("a1")).unwrap();
+        server.register(notice_info("b1")).unwrap();
+        server.register(notice_info("c1")).unwrap();
+        let (a, b, c) = (AgentId::new("a1"), AgentId::new("b1"), AgentId::new("c1"));
+        let now = now_ms();
+        let send = |from: &AgentId, at: u64| {
+            server
+                .mesh
+                .lock()
+                .unwrap()
+                .send_message(from, "a1", "hello", &[], None, at)
+                .unwrap();
+        };
+        let told = |to: &AgentId| -> Vec<String> {
+            server
+                .mesh
+                .lock()
+                .unwrap()
+                .inbox(to, None, 50)
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.kind == "delivery_waiting")
+                .map(|m| m.body)
+                .collect()
+        };
+        let end = |run: u8| {
+            server.bind_handoff_run(&a, "", None);
+            server.go_dormant(&a, "finished", [run; 16], now + 60 * 60_000);
+            assert!(server.is_dormant(&a));
+        };
+        let resume = |run: u8| {
+            server.mesh.lock().unwrap().register(notice_info("a1"));
+            server.bind_handoff_run(&a, "p", Some([run; 16]));
+            assert!(!server.is_dormant(&a));
+        };
+        server.bind_handoff_run(&a, "p", Some([2; 16]));
+        // F2682: b1's item waits when a1's run ends by itself; at its ten minutes b1 is told, once.
+        send(&b, now - 9 * 60_000);
+        end(2);
+        assert_eq!(server.tell_overdue(now), 0, "not ten minutes yet");
+        assert_eq!(server.tell_overdue(now + 60_000), 1);
+        assert_eq!(
+            told(&b),
+            ["notice=unread count=1 route=resume reason=ended"]
+        );
+        assert_eq!(server.tell_overdue(now + 120_000), 0, "once");
+        // F2681: c1 writes while a1 is dormant; c1 is told it is gone (not resumed for it). a1 comes back for other mail (a new run)
+        // and leaves both items unread: nobody is told twice.
+        send(&c, now + 120_000);
+        assert_eq!(server.tell_gone(&a, "ended"), 1, "c1 only: b1 was told");
+        resume(3);
+        assert_eq!(unread_count(&server, &a), 2);
+        assert_eq!(server.tell_overdue(now + 30 * 60_000), 0, "never twice");
+        assert_eq!(told(&b).len(), 1);
+        assert_eq!(told(&c), ["notice=gone count=1 route=resume reason=ended"]);
+        // A later item of b1's that came while a1 was dormant, and waits unread in the resumed run, is told of at its ten minutes.
+        end(3);
+        send(&b, now + 31 * 60_000);
+        resume(4);
+        assert_eq!(
+            server.tell_overdue(now + 40 * 60_000),
+            0,
+            "not ten minutes yet"
+        );
+        assert_eq!(server.tell_overdue(now + 41 * 60_000), 1);
+        assert_eq!(
+            told(&b)[1],
+            "notice=unread count=2 route=none reason=not_tried"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// One notice handed to the hub: from, to, word, body, `reply_to` and `reply_to_node`.
     type SentNotice = (String, String, String, String, String, String);
 

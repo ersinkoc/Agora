@@ -444,9 +444,6 @@ const UNREAD_KINDS: [&str; 5] = ["message", "ask", "reply", "handoff", "task_acc
 /// ADR-0175 decision 6 (t-6332): how long a direct item waits unread before its sender is told, once ([`Mesh::overdue`]).
 pub const UNREAD_NOTICE_AFTER_MS: u64 = 10 * 60 * 1000;
 
-/// ADR-0175 decision 6: the most senders a recipient's "already told" marks keep ([`Mesh::overdue`]); the lowest mark goes first.
-const NOTICED_SENDERS_MAX: usize = 64;
-
 /// ADR-0175 decision 6 (t-6332): what a `delivery_waiting` notice says of the recipient: its sender's direct items `unread` after
 /// [`UNREAD_NOTICE_AFTER_MS`], or its run `gone` (ended and not resumed, ADR-0167 Amendment B).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1241,10 +1238,15 @@ impl Mesh {
         };
         let inbox = self.inboxes.remove(agent).unwrap_or_default();
         let mark = self.read_marks.remove(agent);
+        // t-6459 (F2681): what its senders were told stays with the kept inbox, so a resume tells nobody twice.
+        let noticed = self.noticed.remove(agent);
         self.leave(agent, reason, now_ms);
         self.inboxes.insert(agent.clone(), inbox);
         if let Some(mark) = mark {
             self.read_marks.insert(agent.clone(), mark);
+        }
+        if let Some(noticed) = noticed {
+            self.noticed.insert(agent.clone(), noticed);
         }
         self.dormant.insert(agent.clone(), (info, until_ms));
     }
@@ -1267,6 +1269,7 @@ impl Mesh {
         }
         self.inboxes.remove(agent);
         self.read_marks.remove(agent);
+        self.noticed.remove(agent);
         self.dormant_arrivals.remove(agent);
         true
     }
@@ -2204,6 +2207,10 @@ impl Mesh {
                 by_number.insert(n, m);
             }
         }
+        // ADR-0175 decision 6: what the durable copy held when the node took the run up again is never told of (no notice twice).
+        // t-6459 (F2681): only that copy, not what the inbox holds beside it: a run resumed for mail starts with no copy, and the mail
+        // that came while it was dormant is told of at its ten minutes (its senders' marks were kept with it).
+        let held = by_number.keys().next_back().copied();
         for m in inbox.drain(..) {
             if let Some(n) = inbox_message_number(&m.id) {
                 by_number.insert(n, m);
@@ -2211,11 +2218,6 @@ impl Mesh {
         }
         let skip = by_number.len().saturating_sub(self.limits.inbox_capacity);
         inbox.extend(by_number.into_values().skip(skip));
-        // ADR-0175 decision 6: what the inbox held when the node took the run up again is never told of (no notice twice).
-        let held = inbox
-            .iter()
-            .filter_map(|m| inbox_message_number(&m.id))
-            .max();
         self.notice_floor(agent, held);
     }
 
@@ -2387,7 +2389,7 @@ impl Mesh {
     }
 
     /// ADR-0175 decision 6 (t-6332): each sender whose direct items (the kinds [`UNREAD_KINDS`] counts, never a channel post or a
-    /// hub's copy of one (`is_direct`, t-6382), a notice or the agent's own) wait unread for a registered agent, one of them for
+    /// hub's copy of one (`is_direct`, t-6382), a notice or the agent's own) wait unread for a registered or dormant agent, one of them for
     /// [`UNREAD_NOTICE_AFTER_MS`] or longer, and that was not told of it yet: its count and newest now. Each is marked told up to
     /// that newest, so a sender is told once for what waits; an item that arrives later and waits as long tells it again. Items held
     /// when the node took the run up again are never told of. The caller tells each: [`Mesh::notice_overdue`] for an agent of this
@@ -2396,10 +2398,20 @@ impl Mesh {
     /// later look with the link up tells it.
     pub fn overdue(&mut self, now_ms: u64, remote: bool) -> Vec<Overdue> {
         let mut found = Vec::new();
-        for recipient in self.agents.keys() {
-            found.extend(self.waiting_senders(recipient, now_ms, remote, UNREAD_NOTICE_AFTER_MS));
+        let mut waiting = BTreeMap::new();
+        // t-6459 (F2682): a dormant agent's kept inbox too: mail it held when its run ended waits as long as any other.
+        let dormant = self
+            .dormant
+            .keys()
+            .filter(|a| !self.agents.contains_key(*a));
+        for recipient in self.agents.keys().chain(dormant) {
+            let (due, senders) =
+                self.waiting_senders(recipient, now_ms, remote, UNREAD_NOTICE_AFTER_MS);
+            found.extend(due);
+            waiting.insert(recipient.clone(), senders);
         }
         self.mark_noticed(&found);
+        self.prune_noticed(&waiting);
         found
     }
 
@@ -2413,20 +2425,23 @@ impl Mesh {
         if !self.dormant.contains_key(agent) {
             return Vec::new();
         }
-        let found = self.waiting_senders(agent, now_ms, remote, 0);
+        let (found, senders) = self.waiting_senders(agent, now_ms, remote, 0);
         self.mark_noticed(&found);
+        self.prune_noticed(&BTreeMap::from([(agent.clone(), senders)]));
         found
     }
 
-    /// [`Self::overdue`]'s look at one recipient: the senders with an item waiting at least `min_age_ms` past what they were told.
+    /// [`Self::overdue`]'s look at one recipient: the senders with an item waiting at least `min_age_ms` past what they were told, and
+    /// every sender with an item waiting at all.
     fn waiting_senders(
         &self,
         recipient: &AgentId,
         now_ms: u64,
         remote: bool,
         min_age_ms: u64,
-    ) -> Vec<Overdue> {
+    ) -> (Vec<Overdue>, BTreeSet<(String, AgentId)>) {
         let mut found = Vec::new();
+        let mut senders = BTreeSet::new();
         {
             let mark = self.read_marks.get(recipient);
             let upto = mark.map_or(0, |m| m.upto);
@@ -2479,6 +2494,7 @@ impl Mesh {
                 (count, newest, newest_id, newest_remote, due, told_before, from_record),
             ) in by_sender
             {
+                senders.insert((node.clone(), sender.clone()));
                 let local = self.agents.contains_key(&sender);
                 // B3: a sender on another machine only while the link carries notices, and only for an item that came from it with its
                 // own id (a person's post, or one from an older machine, names none); otherwise it is left untold for a later look.
@@ -2501,7 +2517,7 @@ impl Mesh {
                 }
             }
         }
-        found
+        (found, senders)
     }
 
     /// Marks each of `found`'s senders told up to its newest ([`Self::overdue`]).
@@ -2511,16 +2527,16 @@ impl Mesh {
             noticed
                 .by_sender
                 .insert((o.sender_node.clone(), o.sender.clone()), o.newest);
-            while noticed.by_sender.len() > NOTICED_SENDERS_MAX {
-                let lowest = noticed
-                    .by_sender
-                    .iter()
-                    .min_by_key(|(_, n)| **n)
-                    .map(|(k, _)| k.clone());
-                match lowest {
-                    Some(k) => noticed.by_sender.remove(&k),
-                    None => break,
-                };
+        }
+    }
+
+    /// t-6459 F2680: a recipient keeps a sender's mark only while that sender has an item waiting for it, so the marks are bounded by
+    /// its inbox; a sender with nothing left loses nothing (any item it sends later is newer than its mark). Before, past 64 senders
+    /// the lowest mark went even while its items waited, and that sender was told again at every look.
+    fn prune_noticed(&mut self, waiting: &BTreeMap<AgentId, BTreeSet<(String, AgentId)>>) {
+        for (recipient, senders) in waiting {
+            if let Some(noticed) = self.noticed.get_mut(recipient) {
+                noticed.by_sender.retain(|k, _| senders.contains(k));
             }
         }
     }
@@ -6501,6 +6517,57 @@ mod tests {
 
     fn unread_notice(count: usize) -> WaitNotice {
         WaitNotice::new(WaitWord::Unread, count, "typed", "not_ready").unwrap()
+    }
+
+    /// t-6459 F2680: however many senders wait on one recipient, each is told once, a sender on another machine too (one machine can
+    /// name many senders); a sender whose items were all read keeps no mark.
+    #[test]
+    fn every_one_of_many_senders_is_told_once() {
+        for senders in [64usize, 65, 200] {
+            let mut m = Mesh::new(Limits::default());
+            m.join(agent("a", "p", "n"), 0);
+            for i in 0..senders {
+                let s = format!("s{i:03}");
+                m.join(agent(&s, "p", "n"), 0);
+                m.send_message(&id(&s), "a", "hi", &[], None, i as u64)
+                    .unwrap();
+            }
+            let looks: Vec<usize> = (10..14)
+                .map(|k| m.overdue(k * MIN + 1_000, true).len())
+                .collect();
+            assert_eq!(looks, [senders, 0, 0, 0], "{senders} local senders");
+            // All read: no mark is kept for anyone.
+            m.mark_read_upto(&id("a"), m.unread(&id("a")).unwrap().newest);
+            assert!(m.overdue(15 * MIN, true).is_empty());
+            assert!(m
+                .noticed
+                .get(&id("a"))
+                .is_none_or(|n| n.by_sender.is_empty()));
+        }
+        let mut win = Mesh::new(Limits::default());
+        win.join(agent("w1", "p", "win"), 0);
+        for i in 0..70 {
+            let message_id = format!("m-{}", i + 1);
+            let link = PostLink {
+                message_id: &message_id,
+                ..PostLink::default()
+            };
+            win.deliver_remote_linked(
+                "mac",
+                &format!("r{i:02}"),
+                &id("w1"),
+                "x",
+                &[],
+                &link,
+                "win",
+                i,
+            )
+            .unwrap();
+        }
+        let looks: Vec<usize> = (10..14)
+            .map(|k| win.overdue(k * MIN + 1_000, true).len())
+            .collect();
+        assert_eq!(looks, [70, 0, 0, 0], "70 senders of one other machine");
     }
 
     /// ADR-0175 decision 6 (t-6332): a sender whose direct items wait unread ten minutes is told once, coalesced; a later item that

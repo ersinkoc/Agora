@@ -3338,7 +3338,9 @@ The broker's part (t-6332 B1) and the node's (B2). The node looks once a minute 
 of its own: `route=hook reason=not_read` when the agent's hook gave it the mail line for those items (`HookReports::report_mail`
 calls `Mesh::told` with each verdict's newest); else the notice rule's last try of the run, `typed` (a terminal agent) or `prompt` (a
 structured one) with the skip's word of its audit line (`not_ready`, `busy`, `no_leader`, `budget`, ...) or `not_read` once it
-reached it; else `route=none reason=not_tried` (the machine's policy does not wake it).
+reached it; else `route=none reason=not_tried` (the machine's policy does not wake it). A dormant agent's kept mail (ADR-0167
+Amendment B), what it held when its run ended or what came since, is told of at its ten minutes too, with `route=resume reason=ended`
+(t-6459); what its senders were told stays with it, so a resume tells nobody twice.
 
 A sender on another machine (B3) is told through its machine, while messages may cross nodes (`mesh.remote`) and the hub agreed on
 `mesh.notice.v1`, and only for an item that came with its id there: the node posts `MeshPost.node_notice` `unread` from the
@@ -3352,8 +3354,9 @@ against that machine's rate and inbox room like its posts (F2530).
   `mesh.wake_terminal = leader` did not wake for too); any other unread one is `waiting`. Delivered is not read.
 - **The notice.** `Mesh::overdue` finds each sender whose direct items (the unread kinds, never a channel post, a notice or the
   agent's own) wait unread for an agent, one of them for 10 minutes or more, not told of yet: once per sender, coalesced, and again
-  only for an item after the last one told of that waits as long. Items the inbox held when the node took the run up again are never
-  told of, so a restart repeats no notice. A sender of the same broker gets a `delivery_waiting` notice from the recipient
+  only for an item after the last one told of that waits as long, however many senders wait (a sender keeps its mark while an item
+  of its waits, t-6459). Items the node's durable copy put back when it took the run up again after a restart are never told of, so a
+  restart repeats no notice; a run resumed for mail puts back no copy, and its mail is told of as any (t-6459). A sender of the same broker gets a `delivery_waiting` notice from the recipient
   (`Mesh::notice_overdue`), whose `reply_to` is the newest waiting item and whose body is words only,
   `notice=<unread|gone> count=<n> route=<word> reason=<word>` (`WaitNotice`, which refuses any word that is not 1 to 32 bytes of
   `[a-z_]`; the post's words parse back the same way). `route` is how the node tried (`hook` for a delivered item, with `reason`

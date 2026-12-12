@@ -1542,7 +1542,8 @@ impl MeshServer {
 
     /// ADR-0175 decision 6 (t-6332): tells each sender of this node whose direct items wait unread for an agent here past ten minutes,
     /// once ([`agora_mesh::broker::Mesh::overdue`]): a `delivery_waiting` notice with how many wait, the route tried and why it did
-    /// not reach. `hook` / `not_read` when the agent's hook gave it the mail line for them (delivered, not read); else the notice
+    /// not reach. `resume` / `ended` for a dormant agent (t-6459: its run ended by itself; the mail is kept for a resume); `hook` /
+    /// `not_read` when the agent's hook gave it the mail line for them (delivered, not read); else the notice
     /// rule's last try of the run; else `none` / `not_tried` (no notice was tried: the machine's policy does not wake it). A sender on
     /// another machine is told through its machine (B3: `MeshPost.node_notice`, only while messages may cross nodes and the hub agreed
     /// on `mesh.notice.v1`; one the hub could not take now is told again at a later look). Returns how many were told or handed on.
@@ -1550,13 +1551,24 @@ impl MeshServer {
         use agora_mesh::broker::{WaitNotice, WaitWord};
         let link = self.notice_remote();
         // The broker's lock is let go before the notice rule's is taken, as everywhere else.
-        let found: Vec<(agora_mesh::broker::Overdue, bool)> = {
+        let found: Vec<(
+            agora_mesh::broker::Overdue,
+            Option<(&'static str, &'static str)>,
+        )> = {
             let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-            m.overdue(now_ms, link.is_some())
+            let found = m.overdue(now_ms, link.is_some());
+            found
                 .into_iter()
                 .map(|o| {
-                    let delivered = m.told_upto(&o.recipient) >= o.newest;
-                    (o, delivered)
+                    // t-6459 (F2682): a dormant agent's run ended; its kept mail waits for a resume.
+                    let how = if m.is_dormant(&o.recipient, now_ms) {
+                        Some(("resume", "ended"))
+                    } else if m.told_upto(&o.recipient) >= o.newest {
+                        Some(("hook", "not_read"))
+                    } else {
+                        None
+                    };
+                    (o, how)
                 })
                 .collect()
         };
@@ -1565,14 +1577,12 @@ impl MeshServer {
         }
         let told: Vec<(agora_mesh::broker::Overdue, WaitNotice)> = found
             .into_iter()
-            .filter_map(|(o, delivered)| {
-                let (route, reason) = if delivered {
-                    ("hook", "not_read")
-                } else {
+            .filter_map(|(o, how)| {
+                let (route, reason) = how.unwrap_or_else(|| {
                     self.notices
                         .tried(&o.recipient)
                         .unwrap_or(("none", "not_tried"))
-                };
+                });
                 let notice = WaitNotice::new(WaitWord::Unread, o.count, route, reason)?;
                 Some((o, notice))
             })
