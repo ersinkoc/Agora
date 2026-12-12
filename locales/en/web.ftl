@@ -1784,6 +1784,7 @@ pane-views = Views
 # t-4359: the pane's head card. Restart opens the same confirm as ⋯'s "Restart…", Stop the one of "Close agent".
 pane-restart = Restart
 pane-stop = Stop
+pane-head-turn = Show the project large in every pane
 menu-why-no-history = This agent's folder has no history to show
 menu-why-one-tab = Only one tab here
 menu-why-no-focus = Click a pane first: none has the focus

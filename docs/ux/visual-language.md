@@ -101,6 +101,11 @@ Users see plain words; internal terms stay in code and docs (`glossary.md` lists
 | Unknown | muted | dashed ring | none |
 | Failed | danger red (ADR-0102) | cross in a ring | none |
 
+**As a ring** (`StateRing`, the pane's head card with its project first): the same colours around the agent's mark, each with its own shape:
+working a turning arc, in place of the breathing pulse (it says "at work", never a share of it), needs you a notched ring with a gentle
+fade, finished a whole ring, failed a heavy one, idle a thin one, unknown a dashed one. The state's word is always written beside it or,
+where there is no room, in its tooltip. Only `transform` and `opacity` move, and nothing moves with reduced motion.
+
 **Finished, not seen yet** (an agent that finished while the person was not looking at it) is the Finished green and its check, in a
 tinted disc on a row or a tab and a **New** pill on a tile, never amber, a dot on the avatar or a bar; it is not a state of its own and goes
 once the agent is seen ([main-window.md](main-window.md#sounds-and-a-finished-mark-that-lasts-until-seen)).
@@ -148,7 +153,7 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   means only "needs you" everywhere (PR 3).
 - **Motion:** three durations and two easings as tokens (`--duration-1/2/3` = 120/200/320 ms, `--ease-standard`, `--ease-emphasis`),
   only with a purpose (a place change, a new request, a count that changes, the working state, a success tick, a drag); never in the
-  terminal or a hot path; all of it off under reduced motion (the durations become 0). Nothing decorative loops except the working pulse
+  terminal or a hot path; all of it off under reduced motion (the durations become 0). Nothing decorative loops except the working pulse (or its ring)
   (t-3703).
 - **Icons:** one outline icon set, one stroke width: Lucide (ISC), vendored into `components/iconSet.ts` by `scripts/vendor-icons.mjs`
   with no runtime package, on its 24-unit grid. The marks of the systems a machine runs (Windows, macOS, Linux) are our own, on a
