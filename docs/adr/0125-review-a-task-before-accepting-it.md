@@ -215,3 +215,12 @@ owner's Review decision (ADR-0169) runs only on a board with Review, and Set up 
 - Numbers checked against `main` at the commit of this note (`CommandRequest` ends at 223, `Event` at 137) and the Proposed ADRs in
   flight (ADR-0176 claims `Event` 138).
 
+### Status of the build
+
+- Step 1, the schema (ef84f6354, with 3761142cc and 42b010b24 for hubcli's list and the audit words).
+- Step 2, the hub (2b95e5657): `TaskReviewSet` answered for the unscoped owner only, off refused while a report waits, one audit row
+  per answer, `task.review.set.v1` in that window's `Welcome`.
+- Step 3, the window (t-6479): the shared board's Settings show Review with a switch and a confirm that says what changes; Set up a
+  flow's "Review is off" reason offers "Turn Review on" with the same confirm. `scripts/e2e-flow-shared.mjs` turns Review on from
+  the window and checks the switch and its off confirm.
+

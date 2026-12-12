@@ -1,6 +1,6 @@
 // t-6005 S5b: what a live window knows of a board's flow (`flowOf`: its changes since the window opened, else the cards' runs), and the
 // owner's FlowEnable and FlowStop to the board's writer.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { toHex, type Device } from './approval';
 import { flowEnableMessage, signFlowEnable, type FlowEnableRequestFields } from './flowEnable';
@@ -104,6 +104,15 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect(liveFlowSource(inputs({ machines: [{ id: 'alpha', name: 'Laptop', online: true }] })).offered(alpha)).toBe(false);
     expect(src.machines(alpha)).toEqual([{ id: 'alpha', name: 'Laptop', choice: 'give' }]);
     expect(src.machines('p2')).toEqual([{ id: 'alpha', name: 'Laptop', choice: 'give' }, { id: 'beta', name: 'Server', choice: 'off' }]);
+  });
+
+  it('offers the Review switch for a shared board only, where the hub answers it (t-6479)', async () => {
+    const setReview = vi.fn(async () => {});
+    expect(liveFlowSource(inputs()).reviewSwitch?.('p2')).toBeUndefined();
+    const src = liveFlowSource(inputs({ setReview }));
+    expect(src.reviewSwitch?.(alpha)).toBeUndefined();
+    await src.reviewSwitch?.('p2')?.(true);
+    expect(setReview).toHaveBeenCalledWith('p2', true);
   });
 
   it('says whether each board has Review, from the board (t-6476)', () => {

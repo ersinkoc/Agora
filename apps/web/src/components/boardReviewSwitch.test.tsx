@@ -1,0 +1,56 @@
+// @vitest-environment jsdom
+// ADR-0125 Amendment C (t-6479): the owner's switch of a shared board's Review, on the board's settings.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CommandError } from '../net/live';
+import { BoardReviewSwitch, BoardReviewSwitchContext, type BoardReviewSwitchApi } from './BoardReviewSwitch';
+
+let host: HTMLDivElement;
+let root: Root;
+const mount = (api: BoardReviewSwitchApi | undefined, enabled: boolean) => {
+  host = document.createElement('div'); document.body.append(host);
+  root = createRoot(host);
+  act(() => root.render(<BoardReviewSwitchContext.Provider value={api}><BoardReviewSwitch projectId="p" enabled={enabled} /></BoardReviewSwitchContext.Provider>));
+};
+const q = <E extends Element = HTMLElement>(s: string) => document.querySelector<E>(s);
+afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+
+describe('the Review switch (t-6479)', () => {
+  it('is drawn only where the hub answers it, and says what Review does now', () => {
+    mount(undefined, false);
+    expect(q('[data-board-review]')).toBeNull();
+    act(() => root.unmount()); host.remove();
+    mount({ set: vi.fn(async () => {}) }, false);
+    expect(q('[data-board-review]')?.dataset.boardReview).toBe('off');
+    expect(q('[data-board-review]')?.textContent).toContain('done as soon as they are reported');
+    expect(q('[data-board-review-switch]')?.textContent).toBe('Turn Review on');
+  });
+
+  it('asks first, saying what changes, and only the confirm turns it on', async () => {
+    const set = vi.fn(async () => {});
+    mount({ set }, false);
+    act(() => q<HTMLButtonElement>('[data-board-review-switch]')!.click());
+    expect(q('[data-review-confirm]')?.dataset.reviewConfirm).toBe('on');
+    expect(q('[data-review-confirm]')?.textContent).toContain('waits in Review until you accept it or return it');
+    expect(set).not.toHaveBeenCalled();
+    await act(async () => q<HTMLButtonElement>('[data-review-confirm-go]')!.click());
+    expect(set).toHaveBeenCalledWith('p', true);
+  });
+
+  it('turns it off, and words a refusal that names a waiting task', async () => {
+    const set = vi.fn(async () => { throw new CommandError('task.review_pending', { task_id: 't-7' }); });
+    mount({ set }, true);
+    expect(q('[data-board-review-switch]')?.textContent).toBe('Turn Review off');
+    act(() => q<HTMLButtonElement>('[data-board-review-switch]')!.click());
+    expect(q('[data-review-confirm]')?.dataset.reviewConfirm).toBe('off');
+    await act(async () => q<HTMLButtonElement>('[data-review-confirm-go]')!.click());
+    expect(set).toHaveBeenCalledWith('p', false);
+    expect(q('[role="alert"]')?.textContent).toBe('Task t-7 is still waiting in Review. Accept or return the tasks waiting there before you turn Review off.');
+  });
+
+  it('is shown but not offered while the link is not live', () => {
+    mount({}, true);
+    expect(q<HTMLButtonElement>('[data-board-review-switch]')!.disabled).toBe(true);
+  });
+});

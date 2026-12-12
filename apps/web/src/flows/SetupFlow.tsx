@@ -4,6 +4,7 @@
 // stays off, with its reason beside it, while the text is refused or a part has no running agent (agent-224's review).
 import * as Dialog from '@radix-ui/react-dialog';
 import { useId, useMemo, useRef, useState } from 'react';
+import { ReviewConfirm, reviewRefusal } from '../components/BoardReviewSwitch';
 import { Icon } from '../components/Icon';
 import { Button, SegmentedControl } from '../components/kit';
 import { t } from '../i18n';
@@ -98,6 +99,10 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
   const asksReview = !!flow?.steps.some((s) => s.kind === 'ask' && s.on === 'review');
   // A setting of the project, not something waiting on the person: said in the neutral tone (amber only means "needs you", ADR-0102).
   const reviewOff = reading.ok && asksReview && !!source.review && !source.review(flowKey);
+  // ADR-0125 Amendment C: the owner turns the shared board's Review on from here, after the same confirm as the board's settings.
+  const turnOn = reviewOff ? source.reviewSwitch?.(flowKey) : undefined;
+  const [askingReview, setAskingReview] = useState(false);
+  const [reviewError, setReviewError] = useState<string>();
   const reason = !reading.ok ? t('flow-setup-text-refused')
     : reviewOff ? t('flow-setup-review-off')
     : idle ? t(idle.binding ? 'flow-setup-part-idle' : 'flow-setup-part-none', { part: slotWord(idle.slot, idle.binding && 'role' in idle.binding ? [idle.binding] : []) }) : undefined;
@@ -208,6 +213,12 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
           <div className="flow-setup__foot">
             <span className="flow-setup__note"><Icon name="lock" className="size-3.5 flex-none" />{t('flow-setup-only-these')}</span>
             {reason && <span className={`flow-setup__reason ${reviewOff ? 'text-muted' : 'text-needs-you'}`} data-flow-setup-reason="">{reason}</span>}
+            {turnOn && <Button size="sm" data-flow-review-on="" onClick={() => setAskingReview(true)}>{t('board-review-turn-on')}</Button>}
+            {reviewError && <span role="alert" className="text-caption text-danger">{reviewError}</span>}
+            <ReviewConfirm enabled open={askingReview} onCancel={() => setAskingReview(false)} onConfirm={() => {
+              setAskingReview(false); setReviewError(undefined);
+              turnOn?.(true).catch((e: unknown) => setReviewError(reviewRefusal(e)));
+            }} />
             <Button disabled={busy} onClick={onClose}>{t('team-cancel')}</Button>
             <Button variant="primary" disabled={busy || !!reason || !source.enable} data-flow-start="" onClick={start}>{t('flow-setup-start')}</Button>
           </div>

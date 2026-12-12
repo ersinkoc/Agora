@@ -57,11 +57,23 @@ describe('Set up a flow (t-6005)', () => {
     expect(q('[data-flow-setup-reason]')!.className).toContain('text-muted');
     expect(q('[data-flow-setup-reason]')!.className).not.toContain('text-needs-you');
     expect(q<HTMLButtonElement>('[data-flow-start]')!.disabled).toBe(true);
+    expect(q('[data-flow-review-on]')).toBeNull();
     // With Review on, nothing holds it back.
     host.remove(); document.body.innerHTML = '';
     mount({ ...fixedFlowSource('p', AT), team: () => team, review: () => true });
     expect(q('[data-flow-setup-reason]')).toBeNull();
     expect(q<HTMLButtonElement>('[data-flow-start]')!.disabled).toBe(false);
+  });
+
+  it('offers to turn a shared board’s Review on from the reason, after the confirm (t-6479)', async () => {
+    const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
+    const turn = vi.fn(async () => {});
+    mount({ ...fixedFlowSource('p', AT), team: () => team, review: () => false, reviewSwitch: () => turn });
+    act(() => q<HTMLButtonElement>('[data-flow-review-on]')!.click());
+    expect(document.querySelector('[data-review-confirm]')?.getAttribute('data-review-confirm')).toBe('on');
+    expect(turn).not.toHaveBeenCalled();
+    await act(async () => q<HTMLButtonElement>('[data-review-confirm-go]')!.click());
+    expect(turn).toHaveBeenCalledWith(true);
   });
 
   it('says a refused text in words, with the reading’s code, and keeps Start off', () => {

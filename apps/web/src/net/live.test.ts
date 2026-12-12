@@ -1016,6 +1016,11 @@ it('folds trusted Review metadata even when it follows a full snapshot at the sa
   applyEvent(v, 7, { producerId: 'hub', body: 'taskReviewEnabled', taskReviewEnabled: { projectId: 'p' } });
   applyEvent(v, 8, { producerId: 'n', body: 'taskChanged', taskChanged: { projectId: 'p', taskId: 't-1', title: 'Collision', done: true } });
   expect(boards(v)[0]).toMatchObject({ reviewEnabled: true, tasks: [{ title: 'Original', status: 'review' }] });
+  // ADR-0125 Amendment C: the owner turned it off; a machine's word for it counts for nothing.
+  applyEvent(v, 9, { producerId: 'n', body: 'taskReviewDisabled', taskReviewDisabled: { projectId: 'p' } });
+  expect(v.reviewProjects.has('p')).toBe(true);
+  applyEvent(v, 10, { producerId: 'hub', body: 'taskReviewDisabled', taskReviewDisabled: { projectId: 'p' } });
+  expect(v.reviewProjects.has('p')).toBe(false);
 });
 
 it('derives direct subtask progress from snapshot links and trusted positioned replay', () => {

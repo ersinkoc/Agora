@@ -1,8 +1,8 @@
 // ADR-0169 Amendment A end to end (t-6476, S3d-5): a shared project's flow, which the hub runs, set up and stopped from the owner's
 // window against a real hub and two real nodes with fake agents (agora-fake-agent). No real coding agent or account is used.
 // - The project has a clone on each of two machines, `desk` and `lap`, each with `flow = give_and_check`; it is on the hub's shared
-//   board (no machine's own board), whose Review the hub's owner turns on (`agora hub task-review enable`, ADR-0125): the template's
-//   last step asks for the owner's review. Three agents hold the team's roles from the CLI: L leads and R reviews on desk, D develops on lap.
+//   board (no machine's own board), whose Review the owner turns on from Set up a flow (ADR-0125 Amendment C, `TaskReviewSet`): the
+//   template's last step asks for the owner's review. Three agents hold the team's roles from the CLI: L leads and R reviews on desk, D develops on lap.
 // - The owner opens the shared board's Flow page (offered by the hub's own `flow.v1`, which only the unscoped owner's window gets), sets
 //   up the template `lead-dev-review` with its check changed to one that passes while the project holds a file `pass`
 //   (`git ls-files --error-unmatch pass`), and starts it: the window signs it with its own device key, which both machines trust.
@@ -177,15 +177,17 @@ try {
   const offReason = flat(await setup.locator('[data-flow-setup-reason]').innerText().catch(() => ''));
   check(/Review is off/.test(offReason) && await setup.locator('[data-flow-start]').isDisabled(), `without the board's Review, Start flow is off and says why (${offReason})`);
   await shoot('review-off', setup);
+  // The owner turns the board's Review on from the reason, after the confirm that says what changes (ADR-0125 Amendment C).
+  await setup.locator('[data-flow-review-on]').click();
+  const confirmReview = page.locator('[data-review-confirm="on"]');
+  await confirmReview.waitFor();
+  await shoot('review-confirm', confirmReview);
+  await confirmReview.locator('[data-review-confirm-go]').click();
+  const reviewOn = await until(async () => !(await setup.locator('[data-flow-review-on]').count())
+    && !/Review is off/.test(await setup.locator('[data-flow-setup-reason]').innerText().catch(() => '')), 15000);
+  check(!!reviewOn, 'the owner turns the shared board\'s Review on from Set up a flow, after its confirm');
   await page.keyboard.press('Escape');
   await setup.waitFor({ state: 'detached' }).catch(() => {});
-  // The shared board's Review, which the template's `ask` step needs (the hub publishes it within a second, the project being shared).
-  let reviewOn;
-  try { reviewOn = { ok: true, out: execFileSync(bin, ['hub', 'task-review', 'enable', pid, '--hub-dir', hubDir], { env, stdio: ['ignore', 'pipe', 'pipe'] }).toString() }; } catch (e) {
-    reviewOn = { ok: false, out: `${e.stdout}${e.stderr}` };
-  }
-  check(reviewOn.ok, `the owner turns on the shared board's Review (${flat(reviewOn.out)})`);
-  await sleep(2000);
   flowPage = await openFlow();
   await flowPage.locator('[data-flow-setup-open]').click();
   await setup.waitFor();
@@ -249,6 +251,21 @@ try {
   const stopped = await until(async () => (await page.locator('[data-flow-page]').first().getAttribute('data-flow-page').catch(() => null)) === 'stopped', 30000);
   check(!!stopped, 'Stop: the Flow page shows the shared flow stopped');
   await shoot('stopped', page.locator('[data-flow-page]').first());
+  // ---- The board's settings: Review is on, and turning it off asks first, saying what changes (kept as it is here).
+  await openBoard();
+  await page.locator('[data-project-tab="settings"]').click();
+  const reviewSwitch = page.locator('[data-board-review]');
+  await reviewSwitch.waitFor();
+  check(await reviewSwitch.getAttribute('data-board-review') === 'on', 'the board\'s settings say Review is on');
+  await shoot('board-review', reviewSwitch);
+  await reviewSwitch.locator('[data-board-review-switch]').click();
+  const askOff = page.locator('[data-review-confirm="off"]');
+  await askOff.waitFor();
+  check(/Accept or return the tasks waiting in Review first/.test(await askOff.innerText()), 'turning Review off asks first, saying what changes');
+  await shoot('board-review-off-confirm', askOff);
+  await askOff.getByRole('button', { name: 'Keep it as it is' }).click();
+  await askOff.waitFor({ state: 'detached' });
+  check(await reviewSwitch.getAttribute('data-board-review') === 'on', 'keeping it leaves Review on');
   const errors = stack.errors ?? [];
   check(errors.length === 0, `no page errors (${errors.slice(0, 3).join(' | ')})`);
 } catch (e) {

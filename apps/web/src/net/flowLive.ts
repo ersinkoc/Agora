@@ -78,6 +78,8 @@ export interface LiveFlowInputs<A extends TeamAgentLike & { name: string; machin
   agents: readonly A[];
   /** The owner's window: it alone enables and stops a flow (the writer checks it too). */
   owner: boolean;
+  /** ADR-0125 Amendment C: turns a shared project's Review on or off (the owner's window, where the hub answers it). */
+  setReview?: (projectId: string, enabled: boolean) => Promise<void>;
   /** This window's device: who set a flow up from here. */
   device?: { id: string; name: string };
   version: number;
@@ -127,6 +129,12 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
     },
     owner: () => o.owner,
     review: (key) => !!boardOf(key)?.reviewEnabled,
+    // ADR-0125 Amendment C: only a shared board's Review is switched here; a machine's own is that machine's policy.
+    reviewSwitch: (key) => {
+      const { projectId, writer } = flowKeyParts(key);
+      const set = o.setReview;
+      return set && !writer ? (enabled: boolean) => set(projectId, enabled) : undefined;
+    },
     team: (key): FlowTeam => {
       const rows = teamRows(team(key), o.agents, online);
       return {

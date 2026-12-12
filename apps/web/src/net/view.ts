@@ -759,7 +759,8 @@ function foldRecentMessages(v: View, recent: readonly agora.v1.PositionedEvent.$
 export function applyEvent(v: View, pos: number, ev: Ev): void {
   // The hub sends session options, board metadata, tasks and leases that did not fit at the snapshot's position.
   const hubMetadata = ev.producerId === 'hub' && (
-    ev.body === 'taskHandoffDeliveryChanged' || ev.body === 'taskReviewChanged' || ev.body === 'taskReviewEnabled' || ev.body === 'taskParentLinked'
+    ev.body === 'taskHandoffDeliveryChanged' || ev.body === 'taskReviewChanged' || ev.body === 'taskReviewEnabled'
+    || ev.body === 'taskReviewDisabled' || ev.body === 'taskParentLinked'
     || ev.body === 'taskPickupEligible' || ev.body === 'taskPickedUp' || ev.body === 'taskAnchorChanged'
     // G020: tasks and leases that did not fit in the snapshot's frame follow it at its position.
     || ev.body === 'taskFieldsChanged' || ev.body === 'taskChanged' || ev.body === 'leaseGranted'
@@ -1353,6 +1354,10 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       break;
     case 'taskReviewEnabled':
       if (producer === 'hub' && e.taskReviewEnabled.projectId) v.reviewProjects.add(e.taskReviewEnabled.projectId);
+      break;
+    // ADR-0125 Amendment C: the owner turned the shared board's Review off.
+    case 'taskReviewDisabled':
+      if (producer === 'hub' && e.taskReviewDisabled.projectId) v.reviewProjects.delete(e.taskReviewDisabled.projectId);
       break;
     case 'localTaskBoardChanged':
       if (ev.localTaskBoardChanged) recordLocalBoard(v, producer, ev.localTaskBoardChanged);

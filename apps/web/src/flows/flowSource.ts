@@ -69,6 +69,9 @@ export interface FlowSource {
   owner: (key: string) => boolean;
   /** Whether the board has Review: a flow that waits for the owner's review decision runs only there (its writer refuses it otherwise). */
   review?: (key: string) => boolean;
+  /** ADR-0125 Amendment C: what turns the board's Review on or off, for a shared board in the owner's window where the hub answers it;
+   *  `undefined` elsewhere (a machine's own board goes by that machine's policy). */
+  reviewSwitch?: (key: string) => ((enabled: boolean) => Promise<void>) | undefined;
   /** Stops the flow, or one task's run (`FlowStop`). */
   stop?: (key: string, sha: string, taskId?: string) => Promise<void>;
   /** The project's team, for Who does each part. */

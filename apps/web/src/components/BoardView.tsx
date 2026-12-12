@@ -20,6 +20,7 @@ import { BoardHandoffs } from './BoardHandoffs';
 import { BoardReview, BoardReviewContext, reviewMayDecide, type ReviewAsk } from './BoardReview';
 import { BoardPickup, BoardPickupContext, PickupMark } from './BoardPickup';
 import { BoardNotices, BoardNoticesContext } from './BoardNotices';
+import { BoardReviewSwitch, BoardReviewSwitchContext } from './BoardReviewSwitch';
 import { ProjectWorkspaces } from './ProjectBoard';
 import { ProjectTeam, TeamContext, useTeamTab } from './ProjectTeam';
 import { rolesByAgent, teamBoard, teamKey, type AgentRoleV, type TeamRoleName } from '../net/team';
@@ -702,13 +703,15 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
   const id = useId();
   const notices = useContext(BoardNoticesContext);
   const pickup = useContext(BoardPickupContext);
+  const review = useContext(BoardReviewSwitchContext);
   const github = useContext(ProjectGitHubContext);
   const team = useTeamTab(board);
   // t-6003 S3b-3c-3: a machine's own board is shown here only (Board's side lists the hub's copy), so its Flow page is a tab here.
   const flow = useProjectFlow(flowKeyOf(board)).offered;
   const tabs: ProjectTab[] = ['tasks', ...(team ? ['team' as const] : []), ...(flow ? ['flow' as const] : []), 'workspaces'];
   if (!board.writer && github) tabs.push('github');
-  if (!board.writer && board.reviewEnabled && (notices || pickup)) tabs.push('settings');
+  // ADR-0125 Amendment C: the owner turns a shared board's Review on or off there, so the tab is there with Review off too.
+  if (!board.writer && (review || (board.reviewEnabled && (notices || pickup)))) tabs.push('settings');
   const [selected, setSelected] = useState<ProjectTab>('tasks');
   const active = tabs.includes(selected) ? selected : 'tasks';
   return (
@@ -773,8 +776,9 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
               content.current?.querySelector<HTMLElement>('[data-project-tab="tasks"]')?.focus();
             }} />}
             {tab === 'settings' && tab === active && <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4">
-              <BoardNotices projectId={board.projectId} />
-              <BoardPickup projectId={board.projectId} />
+              <BoardReviewSwitch projectId={board.projectId} enabled={!!board.reviewEnabled} />
+              {board.reviewEnabled && <BoardNotices projectId={board.projectId} />}
+              {board.reviewEnabled && <BoardPickup projectId={board.projectId} />}
             </div>}
           </div>)}
         </Dialog.Content>

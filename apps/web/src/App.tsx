@@ -114,6 +114,8 @@ import { sessionsOf, type SessionRow } from './net/sessions';
 import { useUsageReport } from './net/useUsage';
 import { noticeRows, personalRows, readNoticeSettings, saveNoticeChannel, useProjectNotices, usePersonalNotices } from './net/notices';
 import { BoardNoticesContext, type BoardNoticesApi } from './components/BoardNotices';
+import { BoardReviewSwitchContext, type BoardReviewSwitchApi } from './components/BoardReviewSwitch';
+import { REVIEW_SET_CAPABILITY, setReview } from './net/reviewSet';
 import { BoardPickupContext, type BoardPickupApi } from './components/BoardPickup';
 import { BoardEditContext } from './components/BoardTaskDetails';
 import { BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILITY, BOARD_STAGE_CAPABILITY, TASK_READ_LOCAL_CAPABILITY, boardEditApi, machineBoardEditApi } from './net/boardEdit';
@@ -1184,6 +1186,11 @@ export function App() {
     save: link === 'live' ? (projectId, next) => savePickup(api.command, projectId, next) : undefined,
     mark: link === 'live' ? (projectId, taskId, eligible) => markPickup(api.command, projectId, taskId, eligible) : undefined,
   } : undefined), [api, readPickupFor, boardList, agents, link]);
+  // ADR-0125 Amendment C (t-6479): the owner turns a shared board's Review on or off, where the hub answers it (offered to that window only).
+  const reviewSwitch = !!api && role === 'owner' && hubCapabilities.includes(REVIEW_SET_CAPABILITY);
+  const boardReviewSwitch = useMemo<BoardReviewSwitchApi | undefined>(() => (api && reviewSwitch ? {
+    ...(link === 'live' ? { set: (projectId: string, enabled: boolean) => setReview(api.command, projectId, enabled) } : {}),
+  } : undefined), [api, reviewSwitch, link]);
   // ADR-0163 (t-6186, t-6360): the machines whose own board takes the owner's edits, as keys, so the edit API changes only when those sets do.
   const stageNodesKey = useMemo(() => live ? machines(live).filter((m) => m.capabilities?.includes(BOARD_STAGE_CAPABILITY)).map((m) => m.id).sort().join('\n') : '', [live]);
   const finishNodesKey = useMemo(() => live ? machines(live).filter((m) => m.capabilities?.includes(BOARD_FINISH_CAPABILITY)).map((m) => m.id).sort().join('\n') : '', [live]);
@@ -1216,6 +1223,8 @@ export function App() {
       ...(device ? { device: { id: device.id, name: browserName() } } : {}),
       ...(api && owner ? { send: (r: { node: string; body: CommandBody }) => api.command(r.node, r.body) } : {}),
       ...(device && owner ? { sign: (r: FlowEnableRequestFields) => signFlowEnable(device, r, hubNow()) } : {}),
+      ...(api && owner && hubCapabilities.includes(REVIEW_SET_CAPABILITY)
+        ? { setReview: (projectId: string, enabled: boolean) => setReview(api.command, projectId, enabled) } : {}),
     });
   }, [hub, live, link, api, role, device, boardList, hubCapabilities, agents, flowsHidden]);
   const flowSource = demoFlowSource ?? liveFlowSourceValue;
@@ -1775,6 +1784,7 @@ export function App() {
     } : undefined}>
     <ShowAcceptedTasks.Provider value={role === 'owner'}>
     <BoardNoticesContext.Provider value={boardNotices}>
+    <BoardReviewSwitchContext.Provider value={boardReviewSwitch}>
     <BoardPickupContext.Provider value={boardPickup}>
     <BoardEditContext.Provider value={boardEditing}>
     <BoardRecoverContext.Provider value={boardRecover}>
@@ -1875,6 +1885,7 @@ export function App() {
     </BoardRecoverContext.Provider>
     </BoardEditContext.Provider>
     </BoardPickupContext.Provider>
+    </BoardReviewSwitchContext.Provider>
     </BoardNoticesContext.Provider>
     </ShowAcceptedTasks.Provider>
     </BoardReviewContext.Provider>
