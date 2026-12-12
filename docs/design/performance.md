@@ -662,7 +662,9 @@ window did not: 1788, 1899 and 1986 ms cold and 837, 968 and 1122 ms cached for 
 ms and growing with the entry chunk. Loading only the chosen locale (t-6517) is the first cut. The protobuf code, measured next
 ([t-6563](../reviews/2026-12-12-protobuf-first-load.md)), costs about 100 ms at 4× and 43 ms at 1× to load, and is 99 kB of the entry
 chunk's gzip bytes. Splitting it so the first paint loads only what the snapshot and the event stream reach takes 37 to 85 ms off the
-demo window's ready time and 93 to 140 ms off the sign-in page's at 4×, with the decode unchanged.
+demo window's ready time and 93 to 140 ms off the sign-in page's at 4×, with the decode unchanged. Its first cut: `scripts/gen-ts.sh`
+no longer generates the hub-to-hub standby's `replica.proto`, which the window never uses: 19.7 kB of the entry chunk raw and 1.7 kB
+gzip.
 
 ### The hub sends the window's files cached and gzip (t-6524, 2026-12-12)
 
