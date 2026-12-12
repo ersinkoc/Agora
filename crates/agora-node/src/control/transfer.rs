@@ -413,7 +413,11 @@ pub(super) fn board_edit(ctx: &ControlContext, e: &v1::BoardEdit) -> Result<v1::
         Some(mesh) if mesh.has_local_boards() => mesh,
         _ => {
             return Err(capability_missing(
-                agora_protocol::handshake::BOARD_STAGE_V1,
+                if matches!(e.edit, Some(v1::board_edit::Edit::Finish(_))) {
+                    agora_protocol::handshake::BOARD_FINISH_V1
+                } else {
+                    agora_protocol::handshake::BOARD_STAGE_V1
+                },
             ))
         }
     };
@@ -421,7 +425,13 @@ pub(super) fn board_edit(ctx: &ControlContext, e: &v1::BoardEdit) -> Result<v1::
         return Err(invalid("project_id"));
     }
     let edit = e.edit.clone().ok_or_else(|| invalid("edit"))?;
-    let task_id = mesh.edit_own_board(&e.project_id, edit, crate::grants::now_ms())?;
+    let now_ms = crate::grants::now_ms();
+    let (task_id, released_holder) =
+        mesh.edit_own_board_with_release(&e.project_id, edit, now_ms)?;
+    if let Some(holder) = released_holder {
+        withdraw_task_prompts(ctx, mesh, &holder, &task_id, false);
+        mesh.notify_task_taken_back(&holder, &task_id, now_ms);
+    }
     Ok(v1::CommandOk {
         result: Some(Ok_::BoardEdit(v1::BoardEditResult { task_id })),
     })
@@ -1180,5 +1190,62 @@ mod tests {
         ));
         assert_eq!(withdraw_shared_task_prompts(&c.ctx, &agent, "t-9"), 0);
         assert!(!c.mesh.dispatches().is_empty());
+    }
+
+    /// t-6360: finishing a claimed card via `board_edit` withdraws any untyped prompt and sends the taken-back notice to the holder.
+    #[test]
+    fn board_edit_finish_withdraws_held_prompt_and_notifies_holder() {
+        let node = node("board-edit-finish");
+        let (task, revision) = node.mesh.claimed_card_for_test("a");
+        let a = AgentId::new("a");
+        let token = node
+            .mesh
+            .dispatches()
+            .reserve(&a, std::time::Instant::now())
+            .unwrap();
+        assert!(node.mesh.dispatches().fill(
+            token,
+            crate::task_dispatch::Held {
+                prompt: "write the parser".into(),
+                given: crate::task_dispatch::Given {
+                    agent: a.clone(),
+                    task_id: task.clone(),
+                    shared: false,
+                    anchor: None,
+                    leader: None,
+                },
+            }
+        ));
+        let ok = board_edit(
+            &node.ctx,
+            &v1::BoardEdit {
+                project_id: "p".into(),
+                edit: Some(v1::board_edit::Edit::Finish(v1::BoardTaskFinish {
+                    task_id: task.clone(),
+                    target: v1::TaskFinishTarget::Done as i32,
+                    reason: "done".into(),
+                    claim_revision: revision,
+                })),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            ok.result,
+            Some(Ok_::BoardEdit(v1::BoardEditResult { ref task_id })) if task_id == &task
+        ));
+        assert!(node.mesh.dispatches().is_empty());
+        let notices = node
+            .mesh
+            .mesh()
+            .lock()
+            .unwrap()
+            .inbox(&a, None, 10)
+            .unwrap();
+        assert!(
+            notices.iter().any(|m| m.kind == "task"
+                && m.refs == vec![task.clone()]
+                && m.body.contains("taken back by the project's owner")),
+            "{notices:?}"
+        );
     }
 }

@@ -1,0 +1,1 @@
+- Machine-owned task boards now support a person's **Mark done** and **Send to review** (`board.finish.v1` on the node, atomic claim release + prompt withdrawal at `claim_revision`, store `VERSION_6` only when needed, hub projection validation/routing, and window wiring).

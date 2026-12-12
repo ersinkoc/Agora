@@ -206,4 +206,28 @@ describe('a machine board that holds the project\'s team alone stands in for the
     expect(of(view).map((b) => [b.writer?.id, b.reviewEnabled, b.teamOnly])).toEqual([[undefined, undefined, undefined], ['alpha', true, undefined]]);
     expect(projectBoard(of(view), q)?.writer).toBeUndefined();
   });
+
+  it('maps a person-finished machine-board row ("owner" role marker) to review.byPerson without exposing "owner" (t-6360)', () => {
+    const view = fromSnapshot({
+      pos: 8,
+      localReviewBoards: [local('alpha', true)],
+      tasks: [{
+        projectId: q,
+        localBoardNodeId: 'alpha',
+        taskId: 't-owner',
+        title: 'Owner finished',
+        review: {
+          reportRevision: 1,
+          state: agora.v1.TaskReviewState.TASK_REVIEW_STATE_PENDING,
+          reportingAgentId: '',
+          reportedByUserId: 'owner',
+        },
+      }],
+    });
+    const card = boards(view).find((b) => b.projectId === q && b.writer?.id === 'alpha')?.tasks[0];
+    expect(card?.status).toBe('review');
+    expect(card?.owner).toBe('');
+    expect(card?.review).toEqual({ revision: 1, reportRevision: 1, state: 'pending', byPerson: true });
+    expect(JSON.stringify(card?.review)).not.toContain('owner');
+  });
 });

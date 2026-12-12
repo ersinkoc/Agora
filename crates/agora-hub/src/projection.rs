@@ -157,6 +157,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // ADR-0163 (t-6186): the owner's window moves and adds cards on a machine's own board (To do, Reopen, Add inside To do, place) only
     // where that machine takes the owner's edits there.
     agora_protocol::handshake::BOARD_STAGE_V1,
+    // ADR-0163 Amendment A (t-6360): and Mark done / Send to review there.
+    agora_protocol::handshake::BOARD_FINISH_V1,
 ];
 // ADR-0132: a node's published list is kept to 32 words (protocol.md). Raised from 16 with its 17th word (t-4606): nothing reads the
 // number, the list is a `repeated string`, and dropping a word would hide a feature an older window still offers by it.

@@ -157,34 +157,21 @@ fn the_owners_edits_of_a_machines_own_board_are_kept_across_a_restart() {
     assert_eq!(fields(&s, &done).stage, TaskStage::Todo as i32);
 }
 
-/// t-6186: a machine's board keeps no archive and this step takes no person's Mark done or Send to review, so each is refused and
-/// nothing changes; a project this board does not write is `board.unavailable`.
+/// t-6186, t-6360: a machine's board keeps no archive, so Archive is refused and nothing changes; a project this board does not write is
+/// `board.unavailable`.
 #[test]
-fn archive_and_finish_are_refused_on_a_machines_own_board() {
+fn archive_is_refused_on_a_machines_own_board() {
     let d = dir("refused");
     let s = server(&d.0);
     let id = s
         .edit_own_board("p", create("first", TaskStage::Todo), 1)
         .unwrap();
     let invalid = (ErrorCode::ProtocolInvalidMessage, "edit".to_owned());
-    for edit in [
-        Edit::Archive(BoardTaskArchive {
-            task_id: id.clone(),
-            archived: true,
-        }),
-        Edit::Finish(BoardTaskFinish {
-            task_id: id.clone(),
-            target: TaskFinishTarget::Done as i32,
-            ..Default::default()
-        }),
-        Edit::Finish(BoardTaskFinish {
-            task_id: id.clone(),
-            target: TaskFinishTarget::Review as i32,
-            ..Default::default()
-        }),
-    ] {
-        assert_eq!(code(s.edit_own_board("p", edit, 2)), invalid);
-    }
+    let archive = Edit::Archive(BoardTaskArchive {
+        task_id: id.clone(),
+        archived: true,
+    });
+    assert_eq!(code(s.edit_own_board("p", archive, 2)), invalid);
     assert_eq!(task(&s, &id).status, agora_mesh::broker::TaskStatus::Open);
     assert_eq!(
         code(s.edit_own_board("elsewhere", create("x", TaskStage::Todo), 3)).0,
@@ -207,8 +194,8 @@ fn archive_and_finish_are_refused_on_a_machines_own_board() {
     );
 }
 
-/// t-6186: an edit that would leave a card this store cannot read at its next start (here a person's Mark done, which names no agent)
-/// is refused before it is written, so the board stays readable after a restart.
+/// t-6186, t-6360: an edit that would leave a card this store cannot read at its next start (here a person's Send to review with an
+/// empty actor, which leaves `reported_by_user_id` empty) is refused before it is written, so the board stays readable after a restart.
 #[test]
 fn an_edit_the_store_could_not_read_back_is_refused_and_never_written() {
     let d = dir("unreadable");
@@ -224,7 +211,7 @@ fn an_edit_the_store_could_not_read_back_is_refused_and_never_written() {
                 "",
                 Edit::Finish(BoardTaskFinish {
                     task_id: id.clone(),
-                    target: TaskFinishTarget::Done as i32,
+                    target: TaskFinishTarget::Review as i32,
                     ..Default::default()
                 }),
                 2,
@@ -305,4 +292,200 @@ fn a_card_waiting_on_an_unfinished_card_is_sent_as_waiting_until_that_card_is_do
         "sent again, no longer waiting"
     );
     assert_eq!(fields(&s, &second).stage, TaskStage::Todo as i32);
+}
+
+/// t-6360: a machine's own board takes a person's Mark done / Send to review (`Edit::Finish`) on open cards, writes `VERSION_6` only
+/// when a person-finished ownerless Done/Review row is present, keeps `reporting_agent_id` empty in `LocalTaskBoardRow`, survives a
+/// restart, and refuses a `VERSION_6` row stamped at `version < 6`.
+#[test]
+fn person_finish_open_card_done_and_review_and_version_6_round_trip() {
+    let d = dir("person-finish-open");
+    let s = server(&d.0);
+    let done_id = s
+        .edit_own_board("p", create("mark-done", TaskStage::Todo), 1)
+        .unwrap();
+    let review_id = s
+        .edit_own_board("p", create("send-review", TaskStage::Todo), 2)
+        .unwrap();
+    let store_path = d.0.join("local-task-boards.json");
+    let before_json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+    assert!(
+        before_json["version"].as_u64().unwrap() < 6,
+        "store without person-finished rows stays below VERSION_6"
+    );
+
+    s.edit_own_board(
+        "p",
+        Edit::Finish(BoardTaskFinish {
+            task_id: done_id.clone(),
+            target: TaskFinishTarget::Done as i32,
+            reason: "already fixed".into(),
+            claim_revision: 0,
+        }),
+        3,
+    )
+    .unwrap();
+    let done_entry = task(&s, &done_id);
+    assert_eq!(done_entry.status, agora_mesh::broker::TaskStatus::Done);
+    assert!(done_entry.owner.is_none());
+    let done_row = sent_row(&s, &done_id).unwrap();
+    assert!(done_row.done);
+    assert!(done_row.claimed_by_agent_id.is_empty());
+    assert!(done_row.review.is_none());
+
+    s.edit_own_board(
+        "p",
+        Edit::Finish(BoardTaskFinish {
+            task_id: review_id.clone(),
+            target: TaskFinishTarget::Review as i32,
+            reason: "please verify".into(),
+            claim_revision: 0,
+        }),
+        4,
+    )
+    .unwrap();
+
+    let review_entry = task(&s, &review_id);
+    assert_eq!(review_entry.status, agora_mesh::broker::TaskStatus::Review);
+    assert!(review_entry.owner.is_none());
+    let review_row = sent_row(&s, &review_id).unwrap();
+    assert!(review_row.claimed_by_agent_id.is_empty());
+    let review_meta = review_row.review.unwrap();
+    assert_eq!(
+        review_meta.state,
+        agora_protocol::v1::TaskReviewState::Pending as i32
+    );
+    assert!(review_meta.reporting_agent_id.is_empty());
+    assert_eq!(review_meta.reported_by_user_id, "owner");
+
+    let v6_bytes = std::fs::read(&store_path).unwrap();
+    let v6_json: serde_json::Value = serde_json::from_slice(&v6_bytes).unwrap();
+    assert_eq!(v6_json["version"].as_u64(), Some(6));
+    drop(s);
+
+    // Restart reads VERSION_6 cleanly without setting it aside.
+    let s = server(&d.0);
+    assert!(s.local_boards.lock().unwrap().is_some());
+    assert!(!d.0.join("local-task-boards.json.corrupt").exists());
+    assert_eq!(
+        task(&s, &done_id).status,
+        agora_mesh::broker::TaskStatus::Done
+    );
+    assert_eq!(
+        task(&s, &review_id).status,
+        agora_mesh::broker::TaskStatus::Review
+    );
+    drop(s);
+
+    // Bidirectional guard: a store holding VERSION_6 rows stamped with version 5 is set aside.
+    let mut downgraded = v6_json;
+    downgraded["version"] = serde_json::json!(5);
+    std::fs::write(&store_path, serde_json::to_vec(&downgraded).unwrap()).unwrap();
+    let s = MeshServer::new(&d.0.join("m"), Limits::default()).unwrap();
+    s.open_local_boards(&d.0, "n", &["p".to_owned()].into());
+    assert!(s.local_boards.lock().unwrap().is_none());
+    assert!(d.0.join("local-task-boards.json.corrupt").exists());
+    drop(s);
+}
+
+/// t-6360: finishing a claimed card checks `claim_revision`, releases the holder's claim and finishes in one durable commit, and refuses
+/// a stale `claim_revision` with `task.finish_stale` and nothing changed.
+#[test]
+fn person_finish_claimed_card_checks_claim_revision_and_releases_atomically() {
+    let d = dir("person-finish-claimed");
+    let s = server(&d.0);
+    let id = s
+        .edit_own_board("q", create("claimed", TaskStage::Todo), 1)
+        .unwrap();
+    // `"q"` has review off, so Send to review is refused.
+    assert_eq!(
+        code(s.edit_own_board(
+            "q",
+            Edit::Finish(BoardTaskFinish {
+                task_id: id.clone(),
+                target: TaskFinishTarget::Review as i32,
+                ..Default::default()
+            }),
+            2,
+        ))
+        .0,
+        ErrorCode::ProtocolInvalidMessage
+    );
+    let a = AgentId::new("a");
+    {
+        let mut boards = s.local_boards.lock().unwrap();
+        boards
+            .as_mut()
+            .unwrap()
+            .mutate_with_anchor(
+                &s.mesh,
+                "q",
+                Some(&super::local_board::AnchorEdit::Assign {
+                    task: id.clone(),
+                    owner: a.clone(),
+                    anchor: None,
+                }),
+                |m| {
+                    m.task_claim(&a, &id).map_err(|e| e.to_error(&m.limits()))?;
+                    Ok(())
+                },
+            )
+            .unwrap();
+    }
+    let claim_rev = s.transfer_preview_for_test("q", &id).1;
+    for bad_rev in [0, claim_rev + 1] {
+        assert_eq!(
+            code(s.edit_own_board(
+                "q",
+                Edit::Finish(BoardTaskFinish {
+                    task_id: id.clone(),
+                    target: TaskFinishTarget::Done as i32,
+                    claim_revision: bad_rev,
+                    ..Default::default()
+                }),
+                3,
+            ))
+            .0,
+            ErrorCode::TaskFinishStale
+        );
+        assert_eq!(
+            task(&s, &id).status,
+            agora_mesh::broker::TaskStatus::Claimed
+        );
+        assert_eq!(task(&s, &id).owner.as_ref(), Some(&a));
+    }
+
+    let (finished_id, released) = s
+        .edit_own_board_with_release(
+            "q",
+            Edit::Finish(BoardTaskFinish {
+                task_id: id.clone(),
+                target: TaskFinishTarget::Done as i32,
+                reason: "done by owner".into(),
+                claim_revision: claim_rev,
+            }),
+            4,
+        )
+        .unwrap();
+    assert_eq!(finished_id, id);
+    assert_eq!(released.as_ref(), Some(&a));
+    assert_eq!(task(&s, &id).status, agora_mesh::broker::TaskStatus::Done);
+    assert!(task(&s, &id).owner.is_none());
+
+    // A retry after it finished is also `task.finish_stale`.
+    assert_eq!(
+        code(s.edit_own_board(
+            "q",
+            Edit::Finish(BoardTaskFinish {
+                task_id: id,
+                target: TaskFinishTarget::Done as i32,
+                claim_revision: claim_rev,
+                ..Default::default()
+            }),
+            5,
+        ))
+        .0,
+        ErrorCode::TaskFinishStale
+    );
 }

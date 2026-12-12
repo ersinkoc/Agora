@@ -67,9 +67,16 @@ fn valid_row(row: &LocalTaskBoardRow, writer: &str) -> bool {
             .as_ref()
             .is_none_or(|id| bounded_id(id, 128) && id != &row.task_id)
         && row.review.as_ref().is_none_or(|review| {
+            let reporter_ok = if review.reporting_agent_id.is_empty() {
+                row.claimed_by_agent_id.is_empty() && !review.reported_by_user_id.is_empty()
+            } else {
+                owned_agent(&review.reporting_agent_id, writer)
+            };
             review.report_revision != 0
                 && matches!(TaskReviewState::try_from(review.state), Ok(state) if state != TaskReviewState::Unspecified)
-                && owned_agent(&review.reporting_agent_id, writer)
+                && reporter_ok
+                && review.reported_by_user_id.len() <= 256
+                && !review.reported_by_user_id.chars().any(char::is_control)
                 && review.reviewer_id.len() <= 256
                 && !review.reviewer_id.chars().any(char::is_control)
         })
@@ -438,5 +445,54 @@ mod tests {
         send(&mut view, "a", task(3, "new"));
         send(&mut view, "a", task(3, "conflict"));
         assert_eq!(view.local_boards[&key].tasks["t-1"].title, "new");
+    }
+
+    /// t-6360: `valid_row` accepts ownerless Done/Review rows whose `reporting_agent_id` is empty and `reported_by_user_id` is set, and
+    /// rejects an empty `reporting_agent_id` when claimed or when `reported_by_user_id` is empty or holds control chars.
+    #[test]
+    fn valid_row_accepts_person_finished_ownerless_review_and_done_rows() {
+        use agora_protocol::v1::TaskReview;
+        let base_review = TaskReview {
+            report_revision: 1,
+            state: TaskReviewState::Pending as i32,
+            reporting_agent_id: String::new(),
+            reported_by_user_id: "owner".into(),
+            ..Default::default()
+        };
+        let ownerless = LocalTaskBoardRow {
+            task_id: "t-1".into(),
+            title: "Finished by person".into(),
+            done: false,
+            claimed_by_agent_id: String::new(),
+            review: Some(base_review.clone()),
+            ..Default::default()
+        };
+        assert!(valid_row(&ownerless, "a"));
+
+        let ownerless_done = LocalTaskBoardRow {
+            done: true,
+            review: Some(TaskReview {
+                state: TaskReviewState::Accepted as i32,
+                reviewer_id: "owner".into(),
+                ..base_review.clone()
+            }),
+            ..ownerless.clone()
+        };
+        assert!(valid_row(&ownerless_done, "a"));
+
+        let claimed_with_empty_reporter = LocalTaskBoardRow {
+            claimed_by_agent_id: "a/worker".into(),
+            ..ownerless.clone()
+        };
+        assert!(!valid_row(&claimed_with_empty_reporter, "a"));
+
+        let missing_user = LocalTaskBoardRow {
+            review: Some(TaskReview {
+                reported_by_user_id: String::new(),
+                ..base_review
+            }),
+            ..ownerless
+        };
+        assert!(!valid_row(&missing_user, "a"));
     }
 }

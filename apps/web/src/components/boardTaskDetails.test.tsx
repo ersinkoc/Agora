@@ -212,15 +212,20 @@ it('adds a task inside To do from its column, where the hub keeps To do (ADR-016
   expect(edit).toHaveBeenCalledWith('p', { create: { title: 'Next up', detail: '', labels: [], priority: 0, dependsOn: [], stage: 1 } });
 });
 
-it('sends the owner\'s edits of a machine\'s own board to that machine, only where it takes them (ADR-0163, t-6186)', async () => {
+it('sends the owner\'s edits of a machine\'s own board to that machine, only where it takes them (ADR-0163, t-6186, t-6360)', async () => {
   const command = vi.fn(async () => ({}));
-  const machine = machineBoardEditApi(command, new Set(['n1']));
+  const machine = machineBoardEditApi(command, new Set(['n1']), new Set(['n1', 'n3']));
   expect(machine('n2')).toBeUndefined();
   const api = machine('n1');
   expect(api).toBe(machine('n1'));
-  expect(Object.keys(api ?? {}).sort()).toEqual(['edit', 'stage']);
+  expect(Object.keys(api ?? {}).sort()).toEqual(['edit', 'finish', 'stage']);
   await api?.edit?.('p', { reopen: { taskId: 't-3', stage: 1 } });
   expect(command).toHaveBeenLastCalledWith('n1', { boardEdit: { projectId: 'p', reopen: { taskId: 't-3', stage: 1 } } });
+  await api?.finish?.('p', 't-4', 'review', 7, 'checked');
+  expect(command).toHaveBeenLastCalledWith('n1', {
+    boardEdit: { projectId: 'p', finish: { taskId: 't-4', target: agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_REVIEW, claimRevision: 7, reason: 'checked' } },
+  });
+  expect(Object.keys(machine('n3') ?? {}).sort()).toEqual(['finish']);
 });
 
 it('moves and adds cards on a machine\'s own board that takes the owner\'s edits, and nothing else there (ADR-0163, t-6186)', async () => {

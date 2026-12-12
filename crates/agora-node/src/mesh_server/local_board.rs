@@ -46,6 +46,9 @@ const VERSION_4: u32 = 4;
 /// ADR-0169 (t-6003): the store's version once a team holds a flow the owner enabled. A node that reads only [`VERSION_4`] sets the store
 /// aside instead of dropping the flow (and a release that reads it takes it back).
 const VERSION_5: u32 = 5;
+/// ADR-0163 Amendment A (t-6360): the store's version once a row holds a person-finished ownerless Done/Review card. A node that reads
+/// only [`VERSION_5`] sets the store aside instead of dropping it (and a release that reads it takes it back).
+const VERSION_6: u32 = 6;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TASKS: usize = 4096;
 /// Node-local board retention (G020 (b); decisions.md, the maintainer 2026-12-11; t-6162): a project keeps its newest this many
@@ -174,6 +177,15 @@ impl Row {
             || self.last_transfer.is_some()
             || self.transfer_receipts.is_some()
     }
+
+    /// Whether the row holds what only a [`VERSION_6`] store keeps (person-finished ownerless Done/Review).
+    fn has_person_finish(&self) -> bool {
+        (matches!(self.state, State::Done | State::Review) && self.owner.is_none())
+            || self.review.as_ref().is_some_and(|report| {
+                TaskReview::decode(report.metadata.as_slice())
+                    .is_ok_and(|metadata| metadata.reporting_agent_id.is_empty())
+            })
+    }
 }
 
 pub(super) enum AnchorEdit {
@@ -272,7 +284,9 @@ impl Row {
             title[..title.floor_char_boundary(Limits::default().max_title_bytes)].to_owned();
         let review = self.review.as_ref().and_then(|report| {
             let mut metadata = TaskReview::decode(report.metadata.as_slice()).ok()?;
-            metadata.reporting_agent_id = qualify(&metadata.reporting_agent_id);
+            if !metadata.reporting_agent_id.is_empty() {
+                metadata.reporting_agent_id = qualify(&metadata.reporting_agent_id);
+            }
             Some(metadata)
         });
         LocalTaskBoardRow {
@@ -359,21 +373,26 @@ impl Row {
             .map(|report| {
                 let metadata =
                     TaskReview::decode(report.metadata.as_slice()).map_err(|_| invalid())?;
-                if metadata.report_revision == 0 || metadata.reporting_agent_id.is_empty() {
+                if metadata.report_revision == 0
+                    || (metadata.reporting_agent_id.is_empty()
+                        && (self.owner.is_some() || metadata.reported_by_user_id.is_empty()))
+                {
                     return Err(invalid());
                 }
+                let expected_reporter = (!metadata.reporting_agent_id.is_empty())
+                    .then_some(metadata.reporting_agent_id.as_str());
                 let valid = match metadata.state() {
                     TaskReviewState::Pending => {
-                        status == TaskStatus::Review
-                            && self.owner.as_deref() == Some(&metadata.reporting_agent_id)
+                        status == TaskStatus::Review && self.owner.as_deref() == expected_reporter
                     }
                     TaskReviewState::Accepted => {
                         status == TaskStatus::Done
-                            && self.owner.as_deref() == Some(&metadata.reporting_agent_id)
+                            && self.owner.as_deref() == expected_reporter
                             && !metadata.reviewer_id.is_empty()
                     }
                     TaskReviewState::Returned => {
                         matches!(status, TaskStatus::Open | TaskStatus::Claimed)
+                            && !metadata.reporting_agent_id.is_empty()
                             && !metadata.reviewer_id.is_empty()
                     }
                     TaskReviewState::Unspecified => false,
@@ -388,9 +407,12 @@ impl Row {
                 })
             })
             .transpose()?;
-        if self.owner.is_some() == (status == TaskStatus::Open)
-            || (status == TaskStatus::Review && report.is_none())
-        {
+        let owner_ok = match status {
+            TaskStatus::Open => self.owner.is_none(),
+            TaskStatus::Claimed => self.owner.is_some(),
+            TaskStatus::Review | TaskStatus::Done => true,
+        };
+        if !owner_ok || (status == TaskStatus::Review && report.is_none()) {
             return Err(invalid());
         }
         Ok(TaskEntry {
@@ -532,7 +554,9 @@ impl LocalBoards {
                         stored.review_off.is_subset(&stored.projects)
                             && !stored.tasks.iter().any(Row::has_transfer_state)
                     }
-                    VERSION_4 | VERSION_5 => stored.review_off.is_subset(&stored.projects),
+                    VERSION_4 | VERSION_5 | VERSION_6 => {
+                        stored.review_off.is_subset(&stored.projects)
+                    }
                     _ => false,
                 };
                 if !version_ok || stored.node != node || stored.revision == 0 {
@@ -545,6 +569,10 @@ impl LocalBoards {
                 }
                 // A flow, likewise (ADR-0169), with what it has done.
                 if teams::any_flow(&boards.teams) && stored.version < VERSION_5 {
+                    return Err(invalid());
+                }
+                // Person-finished ownerless Done/Review cards require VERSION_6.
+                if stored.tasks.iter().any(Row::has_person_finish) && stored.version < VERSION_6 {
                     return Err(invalid());
                 }
                 boards.flows = flows::restore(stored.flows.clone(), &boards.teams)?;
@@ -1183,7 +1211,9 @@ impl LocalBoards {
     fn store_version(&self, rows: &[Row]) -> u32 {
         // With the team writer on, every write says version 2, so a version 1 store on disk only ever means one written before the
         // switch (whose cards' holders are unknown), never a board whose cards nobody held yet.
-        if teams::any_flow(&self.teams) {
+        if rows.iter().any(Row::has_person_finish) {
+            VERSION_6
+        } else if teams::any_flow(&self.teams) {
             VERSION_5
         } else if rows.iter().any(Row::has_transfer_state) {
             VERSION_4
@@ -1688,7 +1718,7 @@ mod tests {
         // What an older node does with it: refuse, set it aside, and from then on write no board.
         let later = String::from_utf8(v2.clone())
             .unwrap()
-            .replace("\"version\":2", "\"version\":6");
+            .replace("\"version\":2", "\"version\":7");
         std::fs::write(&file, &later).unwrap();
         let mut m = Mesh::new(Limits::default());
         let refused = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)

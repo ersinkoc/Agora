@@ -219,6 +219,11 @@ All additions are append-only; no published message changes meaning.
    - The hub publishes `board.stage.v1` to windows. The owner's window shows To do on that machine's board and offers To do, Reopen,
      Add inside To do and Move up or down there, sent to that machine (step 3, `scripts/e2e-machine-board-edit.mjs`). No details,
      Archive or history open there yet: they are the hub's.
+   - **A machine's own board, Mark done and Send to review** (t-6360): the node offers `board.finish.v1` and handles
+     `BoardEdit.finish` (releasing any active claim at `claim_revision`, withdrawing untyped prompts, and notifying the holder in one
+     durable commit), writing store `VERSION_6` only when person-finished ownerless Done/Review rows are present and keeping
+     `reported_by_user_id = "owner"` (role marker) with `reporting_agent_id` empty; the hub's `valid_row`, `router` and
+     `PUBLISHED_CAPABILITIES`, and the window's `machineBoardEditApi` route `finish` to nodes offering `board.finish.v1`.
 
 ## Open questions (recommended answers stand; accepted 2026-12-09)
 

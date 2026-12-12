@@ -315,40 +315,53 @@ mod idempotency_tests {
                 edit: Some(edit),
             })
         };
-        for cmd in [
-            edit(v1::board_edit::Edit::Change(v1::BoardTaskChange {
-                task_id: "t-1".into(),
-                stage: Some(v1::TaskStage::Todo as i32),
-                ..Default::default()
-            })),
-            edit(v1::board_edit::Edit::Reopen(v1::BoardTaskReopen {
-                task_id: "t-1".into(),
-                stage: v1::TaskStage::Todo as i32,
-            })),
-            edit(v1::board_edit::Edit::Create(v1::BoardTaskCreate {
-                title: "Next".into(),
-                stage: v1::TaskStage::Todo as i32,
-                ..Default::default()
-            })),
-            // ADR-0163 Amendment A: a person's own move to Done or Review is the hub's, never a node's or an agent's.
-            edit(v1::board_edit::Edit::Finish(v1::BoardTaskFinish {
-                task_id: "t-1".into(),
-                target: v1::TaskFinishTarget::Done as i32,
-                ..Default::default()
-            })),
-            edit(v1::board_edit::Edit::Finish(v1::BoardTaskFinish {
-                task_id: "t-1".into(),
-                target: v1::TaskFinishTarget::Review as i32,
-                ..Default::default()
-            })),
+        for (cmd, cap) in [
+            (
+                edit(v1::board_edit::Edit::Change(v1::BoardTaskChange {
+                    task_id: "t-1".into(),
+                    stage: Some(v1::TaskStage::Todo as i32),
+                    ..Default::default()
+                })),
+                agora_protocol::handshake::BOARD_STAGE_V1,
+            ),
+            (
+                edit(v1::board_edit::Edit::Reopen(v1::BoardTaskReopen {
+                    task_id: "t-1".into(),
+                    stage: v1::TaskStage::Todo as i32,
+                })),
+                agora_protocol::handshake::BOARD_STAGE_V1,
+            ),
+            (
+                edit(v1::board_edit::Edit::Create(v1::BoardTaskCreate {
+                    title: "Next".into(),
+                    stage: v1::TaskStage::Todo as i32,
+                    ..Default::default()
+                })),
+                agora_protocol::handshake::BOARD_STAGE_V1,
+            ),
+            // ADR-0163 Amendment A (t-6360): a node without its own board offers neither board.stage.v1 nor board.finish.v1.
+            (
+                edit(v1::board_edit::Edit::Finish(v1::BoardTaskFinish {
+                    task_id: "t-1".into(),
+                    target: v1::TaskFinishTarget::Done as i32,
+                    ..Default::default()
+                })),
+                agora_protocol::handshake::BOARD_FINISH_V1,
+            ),
+            (
+                edit(v1::board_edit::Edit::Finish(v1::BoardTaskFinish {
+                    task_id: "t-1".into(),
+                    target: v1::TaskFinishTarget::Review as i32,
+                    ..Default::default()
+                })),
+                agora_protocol::handshake::BOARD_FINISH_V1,
+            ),
         ] {
             let e = execute(&n.ctx, &cmd).unwrap_err();
             assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing, "{cmd:?}");
             assert_eq!(
                 e.params.get("capability"),
-                Some(&agora_protocol::ParamValue::Str(
-                    agora_protocol::handshake::BOARD_STAGE_V1.into()
-                ))
+                Some(&agora_protocol::ParamValue::Str(cap.into()))
             );
         }
     }

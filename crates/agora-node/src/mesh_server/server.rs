@@ -2335,23 +2335,35 @@ impl MeshServer {
         Ok(holder)
     }
 
-    /// ADR-0163 (t-6186): the owner's edit of a card on this node's own board, as the hub's board takes it on the shared board: a new
-    /// card (with its stage; it names no creator, since the forwarded command names no person), a change of its text, labels, priority or
-    /// stage, its place among the open cards, and a reopen. A machine's board keeps no archive (it trims its done cards), so Archive is
-    /// refused, as is a person's Mark done or Send to review, which this step does not take. A new card past the shared board's bound
-    /// is `board.full`: nothing is archived to make room. Made under the one board lock the flow driver reads, so a flow sees the change
-    /// at its next pass.
+    /// ADR-0163 (t-6186, t-6360): the owner's edit of a card on this node's own board, as the hub's board takes it on the shared board: a
+    /// new card (with its stage; it names no creator, since the forwarded command names no person), a change of its text, labels,
+    /// priority or stage, its place among the open cards, a reopen, and (t-6360) a person's Mark done or Send to review (`Edit::Finish`,
+    /// releasing any active claim at `claim_revision` in the same durable commit). A machine's board keeps no archive (it trims its done
+    /// cards), so Archive is refused. A new card past the shared board's bound is `board.full`: nothing is archived to make room. Made
+    /// under the one board lock the flow driver reads, so a flow sees the change at its next pass.
+    #[cfg(test)]
     pub(crate) fn edit_own_board(
         &self,
         project: &str,
         edit: agora_protocol::v1::board_edit::Edit,
         now_ms: u64,
     ) -> Result<String, agora_protocol::Error> {
+        self.edit_own_board_with_release(project, edit, now_ms)
+            .map(|(task_id, _)| task_id)
+    }
+
+    /// Same as [`Self::edit_own_board`], also returning any holder whose claim was released by `Edit::Finish`.
+    pub(crate) fn edit_own_board_with_release(
+        &self,
+        project: &str,
+        edit: agora_protocol::v1::board_edit::Edit,
+        now_ms: u64,
+    ) -> Result<(String, Option<AgentId>), agora_protocol::Error> {
         use agora_protocol::v1::board_edit::Edit;
         use agora_protocol::{Error, ErrorCode};
         let project = agora_core::fold_project_id(project);
         let project = project.as_ref();
-        if matches!(edit, Edit::Archive(_) | Edit::Finish(_)) {
+        if matches!(edit, Edit::Archive(_)) {
             return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "edit"));
         }
         if !self
@@ -2364,12 +2376,55 @@ impl MeshServer {
         }
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let boards = boards.as_mut().ok_or_else(|| board_unavailable(project))?;
-        boards.mutate_readable(&self.mesh, project, |m| {
-            if matches!(edit, Edit::Create(_)) {
-                m.check_shared_task_capacity(project, 1)?;
+        let release = if let Edit::Finish(ref finish) = edit {
+            if finish.task_id.is_empty() || finish.task_id.len() > 128 {
+                return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "task_id"));
             }
-            m.edit_board(project, "", edit, now_ms)
-                .map(|id| id.as_str().to_owned())
+            let stale =
+                || Error::new(ErrorCode::TaskFinishStale).with("task_id", finish.task_id.as_str());
+            let view = boards.transfer_view(project, &finish.task_id)?;
+            match view.holder {
+                Some(holder) => {
+                    if finish.claim_revision == 0
+                        || view.claim_revision != Some(finish.claim_revision)
+                    {
+                        return Err(stale());
+                    }
+                    Some(holder)
+                }
+                None => {
+                    if finish.claim_revision != 0 {
+                        return Err(stale());
+                    }
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        boards.mutate_readable(&self.mesh, project, |m| {
+            let actor = match &edit {
+                Edit::Create(_) => {
+                    m.check_shared_task_capacity(project, 1)?;
+                    ""
+                }
+                Edit::Finish(finish) => {
+                    if let Some(ref holder) = release {
+                        if !m.task_release(holder, &finish.task_id) {
+                            return Err(Error::new(ErrorCode::TaskFinishStale)
+                                .with("task_id", finish.task_id.as_str()));
+                        }
+                    }
+                    // Role marker (not a person id): CommandRequest / BoardEdit carries no acting user id.
+                    "owner"
+                }
+                _ => "",
+            };
+            let task_id = m
+                .edit_board(project, actor, edit, now_ms)?
+                .as_str()
+                .to_owned();
+            Ok((task_id, release))
         })
     }
 

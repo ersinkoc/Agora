@@ -1079,10 +1079,13 @@ impl Router {
             Some(
                 command_request::Command::FlowEnable(_) | command_request::Command::FlowStop(_),
             ) => Some(flow),
-            // ADR-0163 (t-6186): the owner's edit of a card on a machine's own board goes only to a node that takes it there.
-            Some(command_request::Command::BoardEdit(_)) => {
-                Some(agora_protocol::handshake::BOARD_STAGE_V1)
-            }
+            // ADR-0163 (t-6186, t-6360): the owner's edit of a card on a machine's own board goes only to a node that takes it there.
+            Some(command_request::Command::BoardEdit(edit)) => Some(match &edit.edit {
+                Some(agora_protocol::v1::board_edit::Edit::Finish(_)) => {
+                    agora_protocol::handshake::BOARD_FINISH_V1
+                }
+                _ => agora_protocol::handshake::BOARD_STAGE_V1,
+            }),
             // t-606: a sign-in goes only to a node that keeps pending sign-ins.
             Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
             Some(command_request::Command::AgentDefaultLogin(_)) => {
@@ -1899,6 +1902,34 @@ mod tests {
         assert!(r.send("edits", request).is_ok());
         assert!(older_rx.try_recv().is_err());
         assert!(matches!(edits_rx.try_recv(), Ok(ToNode::Command { .. })));
+
+        // t-6360: Edit::Finish requires `board.finish.v1` specifically, not only `board.stage.v1`.
+        let (_finish, mut finish_rx) = r.register_with_capabilities(
+            "finish",
+            vec![agora_protocol::handshake::BOARD_FINISH_V1.into()],
+        );
+        let finish_edit = command_request::Command::BoardEdit(v1::BoardEdit {
+            project_id: "p".into(),
+            edit: Some(v1::board_edit::Edit::Finish(v1::BoardTaskFinish {
+                task_id: "t-1".into(),
+                target: v1::TaskFinishTarget::Done as i32,
+                ..Default::default()
+            })),
+        });
+        let mut req_edits = req("edits");
+        req_edits.command = Some(finish_edit.clone());
+        let refused = r.send("edits", req_edits).err().unwrap();
+        assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+        assert!(
+            format!("{refused:?}").contains(agora_protocol::handshake::BOARD_FINISH_V1),
+            "{refused:?}"
+        );
+        assert!(edits_rx.try_recv().is_err());
+
+        let mut req_finish = req("finish");
+        req_finish.command = Some(finish_edit);
+        assert!(r.send("finish", req_finish).is_ok());
+        assert!(matches!(finish_rx.try_recv(), Ok(ToNode::Command { .. })));
     }
 
     /// ADR-0172: a GitHub connect, its plan and its removal go only to a node that offers `github.gh_read.v1`.

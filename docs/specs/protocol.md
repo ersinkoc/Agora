@@ -3680,6 +3680,13 @@ refuses the saved board as damaged (a done task with no agent, or a review with 
 record is kept untouched, nothing writes over it, and the board is read again once the newer hub runs. Recovering the board there
 (ADR-0039 Amendment E) sets that record aside, so do not recover it on the older hub.
 
+A node that writes its own board (ADR-0095 Amendment A) offers `board.finish.v1` on its link too (`t-6360`): the hub routes
+`BoardEdit.finish` only to nodes offering `board.finish.v1`, the node checks `claim_revision` and releases any active claim in the
+same durable commit as `Edit::Finish` (withdrawing untyped prompts and notifying the holder), and writes `reported_by_user_id` as the
+role marker `"owner"` (since `BoardEdit` carries no acting user id) with `reporting_agent_id` empty. The node store uses
+`VERSION_6` only when person-finished ownerless `Done`/`Review` rows are present, and the hub's `valid_row` accepts ownerless
+`LocalTaskBoardRow` reviews with empty `reporting_agent_id` and non-empty `reported_by_user_id`.
+
 ### Shared task detail, history and claim control (ADR-0148)
 
 `board.history.v1` advertises `TaskRead` (182, result 81) and `TaskTakeBack` (183, empty success). They name a shared

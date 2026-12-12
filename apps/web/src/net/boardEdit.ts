@@ -42,18 +42,35 @@ export interface BoardEditApi {
   machine?: (nodeId: string) => BoardEditApi | undefined;
 }
 
+function finishCaller(command: Live['command'], nodeId: string): NonNullable<BoardEditApi['finish']> {
+  return async (projectId, taskId, target, claimRevision, reason) => {
+    const finishTarget = target === 'review' ? agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_REVIEW : agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_DONE;
+    await command(nodeId, { boardEdit: { projectId, finish: { taskId, target: finishTarget, claimRevision, reason } } });
+  };
+}
+
 /**
- * ADR-0163 (t-6186): the owner's edits of a card on a machine's own board, for the machines in `stageNodes` (those offering
- * `board.stage.v1`): a new card in a stage, a change, its place among the open cards and a reopen, each sent to that machine. Nothing
- * else: no Mark done or Send to review (t-6360), no Archive (a machine's board keeps none) and no history there yet.
+ * ADR-0163 (t-6186, t-6360): the owner's edits of a card on a machine's own board, for the machines in `stageNodes` (those offering
+ * `board.stage.v1`: a new card in a stage, a change, its place among the open cards and a reopen) and `finishNodes` (those offering
+ * `board.finish.v1`: Mark done and Send to review), each sent to that machine. Nothing else: no Archive (a machine's board keeps none)
+ * and no history there yet.
  */
-export function machineBoardEditApi(command: Live['command'], stageNodes: ReadonlySet<string>): (nodeId: string) => BoardEditApi | undefined {
+export function machineBoardEditApi(
+  command: Live['command'],
+  stageNodes: ReadonlySet<string>,
+  finishNodes: ReadonlySet<string> = new Set(),
+): (nodeId: string) => BoardEditApi | undefined {
   const apis = new Map<string, BoardEditApi>();
   return (nodeId) => {
-    if (!stageNodes.has(nodeId)) return undefined;
+    const canStage = stageNodes.has(nodeId);
+    const canFinish = finishNodes.has(nodeId);
+    if (!canStage && !canFinish) return undefined;
     let api = apis.get(nodeId);
     if (!api) {
-      api = { stage: true, edit: async (projectId, edit) => { await command(nodeId, { boardEdit: { ...edit, projectId } }); } };
+      api = {
+        ...(canStage ? { stage: true, edit: async (projectId, edit) => { await command(nodeId, { boardEdit: { ...edit, projectId } }); } } : {}),
+        ...(canFinish ? { finish: finishCaller(command, nodeId) } : {}),
+      };
       apis.set(nodeId, api);
     }
     return api;
@@ -77,10 +94,7 @@ export function boardEditApi(command: Live['command'], caps: readonly string[], 
       edit: async (projectId, edit) => { await command('', { boardEdit: { ...edit, projectId } }); },
     } : {}),
     ...(owner && caps.includes(BOARD_EDIT_CAPABILITY) && caps.includes(BOARD_FINISH_CAPABILITY) ? {
-      finish: async (projectId, taskId, target, claimRevision, reason) => {
-        const finishTarget = target === 'review' ? agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_REVIEW : agora.v1.TaskFinishTarget.TASK_FINISH_TARGET_DONE;
-        await command('', { boardEdit: { projectId, finish: { taskId, target: finishTarget, claimRevision, reason } } });
-      },
+      finish: finishCaller(command, ''),
     } : {}),
     ...(owner && history ? {
       takeBack: async (projectId, taskId, claimRevision) => { await command('', { taskTakeBack: { projectId, taskId, claimRevision } }); },
