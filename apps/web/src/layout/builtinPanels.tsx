@@ -125,7 +125,8 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
       <CloseConfirm agent={a} where="pane" />
       {!asksUnderHeader(a) ? null : <ApprovalBanners approvals={approvals.filter((x) => x.agentId === a.id)} agent={a} guard={banners} onResolve={onResolve} />}
       {!a.closed && <FirstMessageLeft agentKey={a.id} />}
-      {/* ADR-0119 (review of d37ac8c9): a live grant is shown whether or not helpers are listed: it is what acts next. */}
+      {/* ADR-0119 (review of d37ac8c9): a live grant is shown whether or not helpers are listed: it is what acts next. A viewer's
+          window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
       {helperGrants && revokeGrant && !a.closed &&
         <HelperGrants view={a.id} list={() => helperGrants(a)} revoke={(g) => revokeGrant(a, g)} refresh={fleet.filter((c) => c.parentId === a.id && !c.closed).length} live={ctx.state.link === 'live'} />}
       {a.closed ? <ClosedSummary agent={a} now={now} source={a.terminal === false ? chatOf?.(a) : undefined}

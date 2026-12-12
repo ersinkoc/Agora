@@ -103,7 +103,8 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         {notice && <div className="border-b border-line px-3 py-2"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
         {agent.terminal === false ? null : <ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} />}
         <AgentAddress key={agent.id} agent={agent} />
-        {/* t-6434 (RM-21): a live "more like this" permission, with Revoke, wherever the agent is opened, as in its pane. */}
+        {/* t-6434 (RM-21): a live "more like this" permission, with Revoke, wherever the agent is opened, as in its pane; a viewer's
+            window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
         {helperGrants && revokeGrant && !agent.closed &&
           <HelperGrants view={agent.id} list={() => helperGrants(agent)} revoke={(g) => revokeGrant(agent, g)} refresh={helpers} live={!stale} />}
         <div className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>

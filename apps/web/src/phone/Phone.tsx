@@ -571,8 +571,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   /** What the agent changed (the review screen) and its files (the file browser), as on the desktop; absent without a hub. */
   loadDiff?: (agent: AgentTileModel, path?: string) => Promise<DiffSource>;
   filesOf?: (agent: AgentTileModel) => WorkspaceFiles | undefined;
-  /** ADR-0057 (t-6496): the agent's helper permissions and taking one back, as the full-size view has them; absent without a hub, and
-   *  Revoke absent for a viewer. */
+  /** ADR-0057 (t-6496): the agent's helper permissions and taking one back, as the full-size view has them; absent without a hub. Shown
+   *  only with Revoke: a viewer's window has neither, as the hub keeps a helper's grants from all but the owner (ADR-0106). */
   helperGrants?: (agent: AgentTileModel) => Promise<HelperGrant[]>;
   revokeGrant?: (agent: AgentTileModel, grant: HelperGrant) => Promise<void>;
   link?: 'connecting' | 'live' | 'offline';
