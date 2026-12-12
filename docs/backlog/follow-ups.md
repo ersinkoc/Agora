@@ -16,6 +16,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The TUI's "needs to join again" may follow an old certificate end** (t-6183, 2026-12-11). The window takes a fresh snapshot before
   it says so (`net/certLapse.ts`); the TUI reads only its snapshot's end. A TUI open without a break since before a machine renewed,
   whose machine went offline before the old end, says "needs to join again" after that old end until it reconnects.
+- **A remote sender of mail to a dormant agent is not told "gone" while the hub link carries no notices** (t-6322 step 4,
+  2026-12-12). `Mesh::dormant_overdue` leaves such a sender unmarked, as `overdue` does, but the resume thread looks once per batch
+  of items, not again: when the link comes back nothing tells it. Keep an untold batch and try again when `mesh.notice.v1` is agreed.
 - **Codex needs an installer that writes more than one program before it gets a first-party list entry** (t-6182, 2026-12-11). Its npm
   platform package fits rung 3 (no redirect, 156 MB), but Codex also needs the code-mode host, the voice host and its own `rg` from
   the same archive, and rung 3 writes one program only, so an install would start a Codex without code mode or voice.

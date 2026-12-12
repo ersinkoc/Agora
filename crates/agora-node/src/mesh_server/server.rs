@@ -1547,6 +1547,40 @@ impl MeshServer {
         local.len() + remote.len()
     }
 
+    /// t-6322 (ADR-0167 Amendment B point 6): the node did not resume dormant `agent` for what came (`reason`, the audit's word): each
+    /// of those items' senders is told once, as [`Self::tell_overdue`] tells (an agent of this node in its inbox, one on another
+    /// machine through its machine), with `notice=gone route=resume reason=<reason>` and the count. Returns how many were told.
+    pub fn tell_gone(&self, agent: &AgentId, reason: &str) -> usize {
+        use agora_mesh::broker::{WaitNotice, WaitWord};
+        let link = self.notice_remote();
+        let now_ms = now_ms();
+        let found = self
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .dormant_overdue(agent, now_ms, link.is_some());
+        let told: Vec<_> = found
+            .into_iter()
+            .filter_map(|o| {
+                let notice = WaitNotice::new(WaitWord::Gone, o.count, "resume", reason)?;
+                Some((o, notice))
+            })
+            .collect();
+        let (local, remote): (Vec<_>, Vec<_>) = told.into_iter().partition(|(o, _)| o.local);
+        {
+            let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            for (o, notice) in &local {
+                m.notice_overdue(o, notice, now_ms);
+            }
+        }
+        if let Some(link) = &link {
+            for (o, notice) in &remote {
+                self.post_notice(link, o, notice);
+            }
+        }
+        local.len() + remote.len()
+    }
+
     /// B3: the hub link, while it carries notices to other machines: messages may cross nodes (`mesh.remote`) and the hub agreed on
     /// `mesh.notice.v1`.
     fn notice_remote(&self) -> Option<Arc<dyn RemoteLink>> {

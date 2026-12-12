@@ -327,11 +327,17 @@ pub(super) fn mail_resume_round(
         let leader = (line == WakeTerminal::Leader)
             .then(|| mesh.leader_of_dormant(&due.agent))
             .flatten();
+        // Point 6: when the node does not resume it for these items, their senders are told it is gone, and why (`ended`: the line
+        // does not cover them).
         match crate::mail_resume::covers(line, &due.senders, leader.as_ref()) {
             Ok(true) => {}
-            Ok(false) => continue,
+            Ok(false) => {
+                mesh.tell_gone(&due.agent, "ended");
+                continue;
+            }
             Err(word) => {
                 notices.audit_resume(&due.agent, due.count, &format!("skipped reason={word}"));
+                mesh.tell_gone(&due.agent, word);
                 continue;
             }
         }
@@ -341,10 +347,12 @@ pub(super) fn mail_resume_round(
             .is_some_and(|kind| notices.plan_limit(&kind, now_ms()).is_some())
         {
             notices.audit_resume(&due.agent, due.count, "skipped reason=plan_limit");
+            mesh.tell_gone(&due.agent, "plan_limit");
             continue;
         }
         if let Err(word) = state.bounds(&due.agent, now) {
             notices.audit_resume(&due.agent, due.count, &format!("skipped reason={word}"));
+            mesh.tell_gone(&due.agent, word);
             continue;
         }
         // As a command is: counted while it runs, and not begun once the node is stopping (the agent stays dormant).
@@ -377,6 +385,7 @@ pub(super) fn mail_resume_round(
                     _ => "failed",
                 };
                 notices.audit_resume(&due.agent, due.count, &format!("skipped reason={word}"));
+                mesh.tell_gone(&due.agent, word);
                 // Operational log: the code only, never a folder or a session id.
                 crate::log_line!(
                     "resume: {}: for mail refused {}",

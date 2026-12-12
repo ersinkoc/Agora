@@ -5372,6 +5372,48 @@ mod server_tests {
             .map_or(0, |u| u.count)
     }
 
+    /// t-6322 (ADR-0167 Amendment B point 6): the senders of what came for a dormant agent the node did not resume are told it is gone,
+    /// with the reason word and the count only, once.
+    #[test]
+    fn the_senders_of_a_dormant_agents_mail_are_told_it_is_gone() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-tell-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        server.mesh.lock().unwrap().reserve_ids(10_000, 20_000);
+        server.register(notice_info("a1")).unwrap();
+        server.register(notice_info("b1")).unwrap();
+        let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
+        let now = now_ms();
+        {
+            let mut m = server.mesh.lock().unwrap();
+            m.leave_dormant(&a, "finished", now, now + 60_000);
+            m.send_message(&b, "a1", "private words", &[], None, now)
+                .unwrap();
+        }
+        assert_eq!(server.tell_gone(&a, "ended"), 1);
+        assert_eq!(server.tell_gone(&a, "ended"), 0, "once");
+        let got: Vec<String> = server
+            .mesh
+            .lock()
+            .unwrap()
+            .inbox(&b, None, 50)
+            .unwrap()
+            .into_iter()
+            .filter(|x| x.kind == "delivery_waiting")
+            .map(|x| x.body)
+            .collect();
+        assert_eq!(
+            got,
+            vec!["notice=gone count=1 route=resume reason=ended".to_string()]
+        );
+        server.unregister(&b);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// t-6322 (ADR-0167 Amendment B): a run's end makes it dormant only when the machine's `mesh.wake_resume` is not off, the ledger
     /// says it ended by itself with its run known, and the owner did not decline standby for that run; at a node's start the agents
     /// whose run ended by itself within the keep time (and are not running) are dormant again, and none under `off`.

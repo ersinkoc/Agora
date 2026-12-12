@@ -257,6 +257,11 @@ session); the quiet time, the empty box and the typed check still hold. Each try
 `<data>/mesh-notices.log`: `<ms> mesh_resume <ID> count=<n> resumed senders=<k> fresh=<0|1>` (how many distinct senders' items
 brought it back, and whether it began a new session) or `… skipped reason=<word>`. A person's stop, the owner's
 per-run `agora agent standby ID off`, forgetting the agent, or the line `off` keep an agent from going dormant or drop it.
+When the node does not resume a dormant agent for what came (the line does not cover the items, or a skip above), each sender of
+those items, an agent here or one on another machine (through its machine, as below), gets one `delivery_waiting` notice from the
+agent at once: `notice=gone count=<n> route=resume reason=<word>` (`ended` when the line does not cover them, else the skip's word),
+answering the newest item; a newer item tells it again. Words and a count only, never an item's text; never to a person. A failed
+start takes the agent off the mesh (its kept inbox goes), and mail to it is refused from then on.
 
 ## Safety rules
 

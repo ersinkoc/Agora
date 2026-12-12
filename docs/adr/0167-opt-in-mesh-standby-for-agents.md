@@ -162,7 +162,8 @@ data on existing messages. If the build finds otherwise, it stops and asks.
    agent stays `mesh.recipient_unknown` until a later step re-keys ADR-0109's run-keyed records);
 3. the resume on mail, with its gates, bounds and audit (built: `mesh.wake_resume`, `crate::mail_resume`, `resume_agent` `for_mail`;
    the plan limit read per kind from the windows the node last sent; Amendment C's first turn waived for that run's notice);
-4. the sender's notice, shared with t-6321's;
+4. the sender's notice, shared with t-6321's (built: ADR-0175's `delivery_waiting` notice, `notice=gone route=resume`, the reason
+   word as audited, `ended` when the line does not cover the items);
 5. the reach words, `agora doctor`, mesh-tools.md;
 6. an end-to-end check with `agora-fake-agent`: a run that ended by itself is resumed by its leader's message and reads it; a run a
    person stopped is not, and the sender is told.

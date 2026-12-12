@@ -1,0 +1,1 @@
+- When mail to an agent whose session ended does not bring it back (the policy covers only the leader's messages, no leader is known, or a limit holds it), each sender is told at once, with the reason, instead of waiting for an answer that cannot come (ADR-0167 Amendment B, t-6322).

@@ -1326,3 +1326,74 @@ fn a_message_resumes_an_agent_whose_run_ended_by_itself_and_not_one_a_person_sto
         ..Default::default()
     }));
 }
+
+/// t-6322 (ADR-0167 Amendment B point 6): under `mesh.wake_resume = leader` with no leader known here (no team), mail to an agent whose
+/// run ended by itself does not resume it: its sender is told it is gone and why, in words and a count only.
+#[test]
+fn the_sender_is_told_when_mail_does_not_resume_an_ended_agent() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("gone-mail", "mesh.wake_resume = leader\n");
+    let ended = env.launch_by_person("once");
+    env.wait("the ready box", || {
+        env.screen(&ended).ends_with("BOOT-FOOTER>")
+    });
+    env.prompt(&ended, "first");
+    env.wait("its own end", || {
+        env.node().mesh.is_dormant(&AgentId::new(ended.as_str()))
+    });
+    let sock = env
+        .node()
+        .mesh
+        .register(AgentInfo {
+            id: AgentId::new("sender-7"),
+            kind: "fixture".into(),
+            node: "node-notice".into(),
+            project: "p".into(),
+            label: "sender-7".into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        })
+        .unwrap();
+    let mut w = agora_platform::local_connect(&sock).unwrap();
+    let r = w.try_clone().unwrap();
+    r.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut r = BufReader::new(r);
+    let mut call = |v: Value| -> String {
+        w.write_all(format!("{v}\n").as_bytes()).unwrap();
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        line
+    };
+    call(
+        json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}),
+    );
+    let sent = call(json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"send_message","arguments":{"to": ended, "body": "private words"}}}));
+    assert!(sent.contains("\"isError\":false"), "{sent}");
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut n = 2;
+    let told = loop {
+        let got = call(json!({"jsonrpc":"2.0","id":n,"method":"tools/call",
+            "params":{"name":"inbox","arguments":{}}}));
+        n += 1;
+        if got.contains("notice=gone") {
+            break got;
+        }
+        assert!(Instant::now() < end, "no notice: {}", env.audit());
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    assert!(
+        told.contains("notice=gone count=1 route=resume reason=no_leader"),
+        "{told}"
+    );
+    assert!(!told.contains("private words"), "{told}");
+    assert!(env.audit().contains(&format!(
+        "mesh_resume {ended} count=1 skipped reason=no_leader"
+    )));
+    assert!(
+        env.node().mesh.is_dormant(&AgentId::new(ended.as_str())),
+        "not resumed"
+    );
+}

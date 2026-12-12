@@ -2325,6 +2325,35 @@ impl Mesh {
     pub fn overdue(&mut self, now_ms: u64, remote: bool) -> Vec<Overdue> {
         let mut found = Vec::new();
         for recipient in self.agents.keys() {
+            found.extend(self.waiting_senders(recipient, now_ms, remote, UNREAD_NOTICE_AFTER_MS));
+        }
+        self.mark_noticed(&found);
+        found
+    }
+
+    /// t-6322 (ADR-0167 Amendment B point 6): each sender whose direct items wait in dormant `agent`'s kept inbox and were not told of
+    /// yet, at once (no ten minutes: the node decided not to resume it for them), with the same rules as [`Self::overdue`] (the same
+    /// kinds, never a channel post, a person's post or the agent's own, a sender on another machine only when `remote`). Marked told,
+    /// so a sender hears once for what waits; [`Self::notice_unsent`] puts a mark back. Nothing for an agent that is not dormant.
+    pub fn dormant_overdue(&mut self, agent: &AgentId, now_ms: u64, remote: bool) -> Vec<Overdue> {
+        if !self.is_dormant(agent, now_ms) {
+            return Vec::new();
+        }
+        let found = self.waiting_senders(agent, now_ms, remote, 0);
+        self.mark_noticed(&found);
+        found
+    }
+
+    /// [`Self::overdue`]'s look at one recipient: the senders with an item waiting at least `min_age_ms` past what they were told.
+    fn waiting_senders(
+        &self,
+        recipient: &AgentId,
+        now_ms: u64,
+        remote: bool,
+        min_age_ms: u64,
+    ) -> Vec<Overdue> {
+        let mut found = Vec::new();
+        {
             let mark = self.read_marks.get(recipient);
             let upto = mark.map_or(0, |m| m.upto);
             let noticed = self.noticed.get(recipient);
@@ -2366,9 +2395,7 @@ impl Mesh {
                     e.2 = m.id.clone();
                     e.3 = m.remote.as_deref().cloned();
                 }
-                e.4 |= n > floor
-                    && n > told
-                    && now_ms.saturating_sub(m.at_ms) >= UNREAD_NOTICE_AFTER_MS;
+                e.4 |= n > floor && n > told && now_ms.saturating_sub(m.at_ms) >= min_age_ms;
                 e.5 = told;
             }
             for ((node, sender), (count, newest, newest_id, newest_remote, due, told_before)) in
@@ -2394,7 +2421,12 @@ impl Mesh {
                 }
             }
         }
-        for o in &found {
+        found
+    }
+
+    /// Marks each of `found`'s senders told up to its newest ([`Self::overdue`]).
+    fn mark_noticed(&mut self, found: &[Overdue]) {
+        for o in found {
             let noticed = self.noticed.entry(o.recipient.clone()).or_default();
             noticed
                 .by_sender
@@ -2411,7 +2443,6 @@ impl Mesh {
                 };
             }
         }
-        found
     }
 
     /// ADR-0175 decision 6 (t-6332 B3): the notice for `o` did not reach its sender's machine (the hub or that machine was not
@@ -2486,9 +2517,11 @@ impl Mesh {
     }
 
     /// ADR-0175 decision 6 (t-6332): tells `o`'s sender, an agent of this broker, that its items wait unread for `o.recipient`:
-    /// a `delivery_waiting` notice from the recipient, answering the newest item. Nothing when either left.
+    /// a `delivery_waiting` notice from the recipient, answering the newest item. Nothing when either left. t-6322: a dormant
+    /// recipient is named as it was when its run ended.
     pub fn notice_overdue(&mut self, o: &Overdue, notice: &WaitNotice, now_ms: u64) {
-        let Some(about) = self.agents.get(&o.recipient) else {
+        let dormant = self.dormant.get(&o.recipient).map(|(info, _)| info);
+        let Some(about) = self.agents.get(&o.recipient).or(dormant) else {
             return;
         };
         let about = Provenance {
@@ -6506,6 +6539,54 @@ mod tests {
         m.unregister(&id("a"), 11 * MIN);
         m.notice_overdue(&near, &unread_notice(1), 11 * MIN);
         assert!(waiting_notices(&m, "b").is_empty());
+    }
+
+    /// t-6322 (ADR-0167 Amendment B point 6): the senders of a dormant agent's waiting items are found at once, each once for what
+    /// waits (a newer item tells again), never for a channel post, a person's post or a hub's notice; the notice is from the agent as
+    /// it was, answers the newest item, and says only words and a count, never an item's text.
+    #[test]
+    fn a_dormant_agents_senders_are_told_once_and_never_its_text() {
+        let mut m = mesh();
+        m.join(agent("b2", "p", "server"), 0);
+        m.send_message(&id("a"), "b", "secret plan one", &[], None, 1)
+            .unwrap();
+        m.send_message(&id("a"), "b", "secret plan two", &[], None, 1)
+            .unwrap();
+        let newest = m.ordinary_after(&id("b"), 0).pop().unwrap().id;
+        m.leave_dormant(&id("b"), "finished", 2, 10 * MIN);
+        // Not dormant: nothing; nor for a running agent.
+        assert!(m.dormant_overdue(&id("a"), 3, false).is_empty());
+        m.send_message(&id("b2"), "b", "secret three", &[], None, 3)
+            .unwrap();
+        m.send_message(&id("a"), "#p", "to all", &[], None, 3)
+            .unwrap();
+        m.deliver_person("person:p1", "Ann", &id("b"), "hello", 3)
+            .unwrap();
+        let due = m.dormant_overdue(&id("b"), 4, false);
+        let by: Vec<(&str, usize)> = due.iter().map(|o| (o.sender.as_str(), o.count)).collect();
+        assert_eq!(by, vec![("a", 2), ("b2", 1)], "{due:?}");
+        let a = due.iter().find(|o| o.sender.as_str() == "a").unwrap();
+        let notice = WaitNotice::new(WaitWord::Gone, a.count, "resume", "ended").unwrap();
+        m.notice_overdue(a, &notice, 4);
+        let got = waiting_notices(&m, "a");
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            got[0],
+            (
+                "b".to_string(),
+                "notice=gone count=2 route=resume reason=ended".to_string(),
+                Some(newest)
+            )
+        );
+        assert!(!got[0].1.contains("secret"));
+        // Once; a newer item tells again; past the dormancy, nothing.
+        assert!(m.dormant_overdue(&id("b"), 5, false).is_empty());
+        m.send_message(&id("a"), "b", "secret four", &[], None, 6)
+            .unwrap();
+        assert_eq!(m.dormant_overdue(&id("b"), 7, false).len(), 1);
+        m.send_message(&id("a"), "b", "secret five", &[], None, 8)
+            .unwrap();
+        assert!(m.dormant_overdue(&id("b"), 10 * MIN, false).is_empty());
     }
 
     /// ADR-0175 decision 6 (t-6332 B3): a sender on another machine is found only while the link carries notices and for an item that
