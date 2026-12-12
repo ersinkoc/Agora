@@ -34,7 +34,7 @@ it('says the files uncommitted and for how long, and the commits not pushed', ()
   expect(host.textContent).toBe('2 commits not pushed');
   setLanguage('tr');
   act(() => root.render(<HeldTooLong agent={{ heldTooLong: { files: 1, commits: 0 } }} now={NOW} />));
-  expect(host.textContent).toBe('1 dosya commit edilmedi');
+  expect(host.textContent).toBe('commit edilmemiş 1 dosya');
 });
 
 it('shows nothing for a folder that keeps nothing', () => {

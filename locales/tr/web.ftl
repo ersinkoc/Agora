@@ -648,16 +648,16 @@ changes-files = { $count ->
    *[other] { $count } dosya değişti
 }
 held-too-long-files = { $count ->
-    [one] 1 dosya commit edilmedi
-   *[other] { $count } dosya commit edilmedi
+    [one] commit edilmemiş 1 dosya
+   *[other] commit edilmemiş { $count } dosya
 }
 held-too-long-files-for = { $count ->
-    [one] 1 dosya { $age } süredir commit edilmedi
-   *[other] { $count } dosya { $age } süredir commit edilmedi
+    [one] { $age } süredir commit edilmemiş 1 dosya
+   *[other] { $age } süredir commit edilmemiş { $count } dosya
 }
 held-too-long-commits = { $count ->
-    [one] 1 commit gönderilmedi
-   *[other] { $count } commit gönderilmedi
+    [one] gönderilmemiş 1 commit
+   *[other] gönderilmemiş { $count } commit
 }
 held-too-long-title = Hiçbir ajan tutmazken değişmiş ya da commit edilip gönderilmemiş; bu makinenin izin verdiğinden uzun süredir.
 diff-title = { $name } neleri değiştirdi
