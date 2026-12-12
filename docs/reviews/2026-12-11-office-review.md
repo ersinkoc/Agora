@@ -224,6 +224,9 @@ Reduced motion and "Pause motion" stop all of it, and the scene then draws only 
   - A needs-you chip cuts twice, campus → machine → agent, 700 ms apart, which reads as two jumps.
   - OrbitControls has no damping.
   - Fix: a 350 ms ease-out between the two poses (off under reduced motion), and `enableDamping` with 0.12. About 45 min.
+  - **Done.** t-6314 brought the ease (`easeCamera`), and step 7 turned damping on. A drag now glides about a second at 60 frames
+    a second, then the loop stops again. The probe also found that each frame of the ease started one more frame loop: 13 loops,
+    about 780 callbacks a second, for as long as the Office was open. 4a79daf96 (in 0.3.69) asks for one frame at a time.
 - **N2 — Keyboard zoom is missing, and keyboard rotate is hidden** (new, low).
   - The canvas takes focus (`tabIndex 0`). Arrows pan, and Shift, Ctrl or ⌘ with the arrows rotate (three 0.187's OrbitControls),
     but nothing says so. There is no zoom key.
@@ -399,7 +402,7 @@ shadow pass and the zeros do not.
 | 5 | The loop stops when nothing moves (idle figures hold still, the cat sleeps) | M1, P1 (1) | `cat.ts`, `garden.ts`, `scene.ts` tick | **done**: counts above |
 | 5b | The cat goes to the agent who needs you | M1 | `cat.ts`, `scene.ts` | no |
 | 6 | Shadows re-render only on real movement | P1 (2) | `shadowPass.ts`, `scene.ts` tick | **done**: counts above |
-| 7 | Camera eases between poses, damping on | N1 | `scene.ts` reset | no |
+| 7 | Camera eases between poses, damping on | N1 | `scene.ts` reset | **done**: the ease came with t-6314; damping and one frame loop |
 | 8 | Campus level of detail past four buildings | P2 | `scene.ts`, `campus.ts` | yes: sets the threshold |
 | 9 | A crowded floor looks crowded: hot-desk bench (and storeys by agent count) | O5 | `scene.ts`, `floorPlan.ts`, `campus.ts` | yes: 100 instanced figures |
 | 10 | Keyboard zoom, and the camera keys named in the legend | N2 | `scene.ts`, `Office.tsx`, `web.ftl` | no |

@@ -1,0 +1,1 @@
+- In the 3D Office, the camera glides to a stop after a drag instead of halting with the pointer.

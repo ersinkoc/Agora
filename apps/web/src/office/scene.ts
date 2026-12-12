@@ -36,6 +36,8 @@ const CAMPUS_TAG_ROOM = 96;
 // On a narrow stage the farthest building's tags are pushed up over the nearer ones' (placeLabels): one more row of room.
 const CAMPUS_TAG_ROW = 56;
 const MAX_FLIGHTS = 12;
+/** t-6313 step 7: the share of a drag's leftover motion the camera takes each frame as it glides to a stop. */
+const CAMERA_DAMPING = 0.12;
 const FLIGHT_MS = 2200;
 const BOARD_DWELL = 1.8;
 const BOARD_SPEED = 2.75;
@@ -281,6 +283,9 @@ export class OfficeScene {
     this.controls.maxDistance = 260;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
     this.controls.zoomToCursor = true;
+    // t-6313 step 7: a drag, a pan or a zoom glides to a stop instead of halting with the pointer (off under reduced motion).
+    this.controls.dampingFactor = CAMERA_DAMPING;
+    this.controls.enableDamping = !this.reduced.matches;
     this.controls.addEventListener('change', this.invalidate);
     this.controls.addEventListener('start', this.cameraMoved);
     this.walker = new WalkControls(canvas, this.invalidate, this.inspect, () => this.onWalkExit?.());
@@ -1089,6 +1094,7 @@ export class OfficeScene {
 
   private motionChanged = () => {
     this.syncFloorPulse();
+    this.controls.enableDamping = !this.reduced.matches;
     if (this.paused || this.reduced.matches) {
       for (const flight of this.flights) flight.model.visible = false;
       this.flights = [];
@@ -1181,7 +1187,12 @@ export class OfficeScene {
       const t = 1 - (1 - raw) ** 3;
       this.controls.target.lerpVectors(fromTarget, toTarget, t);
       this.camera.position.lerpVectors(fromPos, toPos, t);
+      // Step 7: the tween owns the camera. Without damping for this update, a drag's leftover glide is spent at once and cleared,
+      // so it cannot pull the camera off the tween's path.
+      const damping = this.controls.enableDamping;
+      this.controls.enableDamping = false;
       this.controls.update();
+      this.controls.enableDamping = damping;
       if (raw >= 1) this.cameraTween = undefined;
       else active = true;
     }
@@ -1192,7 +1203,9 @@ export class OfficeScene {
     this.raf = 0;
     const animate = !this.paused && !this.reduced.matches;
     const tweening = this.advanceTweens(now);
-    const changed = tweening || (this.walker.active && this.walker.advance(now)) || this.dirty;
+    // t-6313 step 7: the camera still gliding after a drag. OrbitControls moves it a step each update while damping is on.
+    const gliding = !tweening && this.controls.enabled && this.controls.enableDamping && this.controls.update();
+    const changed = tweening || gliding || (this.walker.active && this.walker.advance(now)) || this.dirty;
     if (changed || (animate && now - this.lastFrame >= 1000 / 30)) {
       this.dirty = false;
       this.lastFrame = now;
@@ -1209,7 +1222,7 @@ export class OfficeScene {
     // frame; a second request would start another loop beside this one, and each tween frame would add one more (t-6313 step 7).
     // t-6313 step 5: the loop runs while something moves; a quiet office with its cat asleep is drawn once and left still.
     const stirring = this.stirring || this.flights.length > 0 || (!!this.cat && !this.cat.patrol.asleep);
-    if (!this.raf && (tweening || (animate && stirring) || this.walker.moving)) {
+    if (!this.raf && (tweening || gliding || (animate && stirring) || this.walker.moving)) {
       this.raf = requestAnimationFrame(this.tick);
     }
   };
