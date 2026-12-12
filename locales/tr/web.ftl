@@ -2547,6 +2547,14 @@ machine-update-agents-keep = { $count ->
     [one] 1 ajanı çalışmaya devam eder.
    *[other] { $count } ajanı çalışmaya devam eder.
 }
+machine-update-agents-confined-stop = { $count ->
+    [one] Klasörüyle sınırlı 1 ajanı durur ve Sürdürme ayarının dediği gibi geri gelir.
+   *[other] Klasörüyle sınırlı { $count } ajanı durur ve Sürdürme ayarının dediği gibi geri gelir.
+}
+machine-update-agents-others-keep = { $count ->
+    [one] Diğer 1 ajanı çalışmaya devam eder.
+   *[other] Diğer { $count } ajanı çalışmaya devam eder.
+}
 machine-update-restarts = Makine üzerindeki Agora'yı yeniden başlatır; yeni sürüm ajanları yeniden üstlenir. Yeni sürüm başlamazsa makine şu an çalıştırdığı sürüme geri döner.
 machine-update-hub-here = Bu makine Agora'nızı da aynı Agora klasöründen çalıştırıyor: Agora'nız çalışmaya devam eder ve ikisi aynı programı kullanıyorsa bir sonraki açılışında { $version } ile başlar.
 machine-update-hub-note = Agora'nız da bu makinede çalışıyorsa ikisi aynı programı kullanır: Agora'nız çalışmaya devam eder ve bir sonraki açılışında { $version } ile başlar.
@@ -2585,6 +2593,14 @@ machine-restart-agents-kept = { $count ->
     [0] Şu an orada çalışan ajan yok.
     [one] Orada çalışan ajan çalışmaya devam eder; Agora geri gelince onu yeniden üstlenir.
    *[other] Orada çalışan { $count } ajan çalışmaya devam eder; Agora geri gelince onları yeniden üstlenir.
+}
+machine-restart-agents-confined-stop = { $count ->
+    [one] Oradaki, klasörüyle sınırlı ajan durur ve makinenin Sürdürme ayarının dediği gibi geri gelir.
+   *[other] Oradaki, klasörüyle sınırlı { $count } ajan durur ve makinenin Sürdürme ayarının dediği gibi geri gelir.
+}
+machine-restart-agents-others-kept = { $count ->
+    [one] Diğer ajan çalışmaya devam eder; Agora geri gelince onu yeniden üstlenir.
+   *[other] Diğer { $count } ajan çalışmaya devam eder; Agora geri gelince onları yeniden üstlenir.
 }
 machine-restart-agents-windows = { $count ->
     [0] Şu an orada çalışan ajan yok.

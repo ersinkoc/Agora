@@ -3,6 +3,7 @@
 // schema/fixtures/signing/node-restart-v1.json) and sends `NodeRestart` to that machine, which checks it again itself: the device, the
 // expiry, the nonce, its own policy, its supervisor and its own start time.
 import type { agora } from '../gen/agora';
+import { machineKey, type AgentTileModel } from '../model';
 import { toHex, type Device } from './approval';
 import type { MachineModel } from './view';
 
@@ -61,8 +62,46 @@ export function restartErrorKey(code: string | undefined): string {
   }
 }
 
-/** What happens to a machine's agents when its Agora restarts (D4): kept on Linux and macOS, where the terminal holder keeps them; on
- *  Windows they end and come back as the machine's Resume setting says. */
-export function restartAgentsKey(os: string): string {
-  return os.toLowerCase().startsWith('windows') ? 'machine-restart-agents-windows' : 'machine-restart-agents-kept';
+/** ADR-0160 Amendment A: the capability of a machine whose terminal holder keeps its confined agents through a restart or an update.
+ *  No machine offers it yet. */
+export const HOLDER_CONFINED_CAPABILITY = 'node.holder.confined.v1';
+
+/** F2662 (t-6439, t-6589): how many of a machine's running agents stop when its Agora restarts or updates, on any system: those
+ *  confined to their folder, which the node starts itself and which end with it, unless the machine says its holder keeps them
+ *  ([`HOLDER_CONFINED_CAPABILITY`]). Never more than the machine says run. */
+export function confinedStopping(
+  m: Pick<MachineModel, 'id' | 'agentsRunning' | 'capabilities'>,
+  agents: readonly AgentTileModel[],
+): number {
+  if (m.capabilities?.includes(HOLDER_CONFINED_CAPABILITY)) return 0;
+  const confined = agents.filter((a) => !a.closed && machineKey(a) === m.id
+    && (a.confinement === 'worktree' || a.confinement === 'worktree-offline')).length;
+  return Math.min(confined, m.agentsRunning);
+}
+
+/** A line of the words that say what happens to a machine's agents: its locale key and the count it takes. */
+export type AgentsLine = readonly [key: string, count: number];
+
+/** What happens to a machine's agents when its Agora restarts (D4): on Windows every one ends and comes back as the machine's Resume
+ *  setting says. On Linux and macOS the terminal holder keeps them, except the confined ones [`confinedStopping`] counts. */
+export function restartAgentsLines(
+  m: Pick<MachineModel, 'id' | 'os' | 'agentsRunning' | 'capabilities'>,
+  agents: readonly AgentTileModel[],
+): AgentsLine[] {
+  if (m.os.toLowerCase().startsWith('windows')) return [['machine-restart-agents-windows', m.agentsRunning]];
+  const stopping = confinedStopping(m, agents);
+  if (stopping === 0) return [['machine-restart-agents-kept', m.agentsRunning]];
+  const kept = m.agentsRunning - stopping;
+  return [['machine-restart-agents-confined-stop', stopping], ...(kept > 0 ? [['machine-restart-agents-others-kept', kept] as const] : [])];
+}
+
+/** The same for an update (ADR-0075, ADR-0079 decision 7): the machine's agents keep running, except the confined ones. */
+export function updateAgentsLines(
+  m: Pick<MachineModel, 'id' | 'agentsRunning' | 'capabilities'>,
+  agents: readonly AgentTileModel[],
+): AgentsLine[] {
+  const stopping = confinedStopping(m, agents);
+  if (stopping === 0) return [['machine-update-agents-keep', m.agentsRunning]];
+  const kept = m.agentsRunning - stopping;
+  return [['machine-update-agents-confined-stop', stopping], ...(kept > 0 ? [['machine-update-agents-others-keep', kept] as const] : [])];
 }

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { CommandError } from '../net/live';
 import { NODE_RESTART_CAPABILITY, RESTART_BACK_WITHIN_MS, restartable } from '../net/nodeRestart';
+import type { AgentTileModel } from '../model';
 import type { MachineModel } from '../net/view';
 import { machineMoreItems } from './NetworkView';
 import { RestartMachine, restartStage } from './RestartMachine';
@@ -37,6 +38,14 @@ it('says the agents keep running, then sends once and follows the machine away a
   render({ ...machine, linkGen: 5 });
   expect(document.querySelector('[data-restart-stage]')?.getAttribute('data-restart-stage')).toBe('back');
   expect(text()).toContain(t('machine-restart-back'));
+});
+
+it('says a confined agent stops and the others keep running (F2662)', () => {
+  const agents = [{ id: 'a1', name: 'claude · a1', accent: '', machine: 'Laptop', machineId: 'laptop', workspace: 'w', state: 'working', confinement: 'worktree' }] as AgentTileModel[];
+  act(() => root.render(<RestartMachine machine={machine} agents={agents} onRestart={async () => {}} onClose={() => {}} />));
+  expect(document.querySelector('[data-restart-agents]')?.textContent)
+    .toBe(`${t('machine-restart-agents-confined-stop', { count: 1 })} ${t('machine-restart-agents-others-kept', { count: 1 })}`);
+  expect(text()).not.toContain(t('machine-restart-agents-kept', { count: 2 }));
 });
 
 it('says the agents stop on Windows, and a refusal with the wait the machine asked for', async () => {

@@ -2,6 +2,8 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { compareVersions, localNetworkHint, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
+import type { AgentTileModel } from '../model';
+import { updateAgentsLines } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
@@ -23,8 +25,10 @@ export function updateFailureText(code: string, offer: UpdateOffer, hubVersion: 
 // the machine runs the new version, or says why it refused; the machine checks everything again itself. The window does not know which
 // machine runs the hub unless the hub marked it, so without that mark the dialog says what an update does there (ADR-0019 Amendment A,
 // decision 9); with it, only that machine's dialog says it.
-export function MachineUpdate({ machine, offer, hubVersion, hubMachine, actions, onClose }: {
+export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMachine, actions, onClose }: {
   machine: MachineModel;
+  /** The window's agents, for those of this machine that stop (F2662: confined ones). */
+  agents?: readonly AgentTileModel[];
   offer: UpdateOffer;
   hubVersion: string;
   /** The machine that runs the hub, when the window knows it (ADR-0019 Amendment A decision 9). */
@@ -106,7 +110,7 @@ export function MachineUpdate({ machine, offer, hubVersion, hubMachine, actions,
             <div><dt>{t('machine-update-machine')}</dt><dd><bdi>{machine.name}</bdi>{machine.name !== machine.id && <> <bdi className="font-mono muted">{machine.id}</bdi></>}</dd></div>
             <div><dt>{t('machine-update-version')}</dt><dd><bdi className="font-mono">{machine.build}</bdi> → <bdi className="font-mono">{offer.version}</bdi></dd></div>
             <div><dt>{t('machine-update-channel')}</dt><dd>{t(`machine-update-channel-${offer.channel}`)}</dd></div>
-            <div><dt>{t('machine-update-agents')}</dt><dd>{t('machine-update-agents-keep', { count: machine.agentsRunning })}</dd></div>
+            <div><dt>{t('machine-update-agents')}</dt><dd>{updateAgentsLines(machine, agents).map(([key, count]) => t(key, { count })).join(' ')}</dd></div>
           </dl>
           <p className="m-0">{t('machine-update-restarts')}</p>
           {hubMachine === machine.id

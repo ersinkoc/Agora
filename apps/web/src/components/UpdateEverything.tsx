@@ -5,6 +5,8 @@ import { alreadyThere, follow, type FleetStep } from '../net/fleetUpdate';
 import { keepFailureKey } from '../net/hubRelease';
 import { offerFor, updatable, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { HUB_TIMING, hubVerdict, othersOffered, type HubTiming } from '../net/updateEverything';
+import type { AgentTileModel } from '../model';
+import { updateAgentsLines } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
@@ -20,7 +22,7 @@ interface Part { state: PartState; text?: string }
 // by its own word (`follow`, as for one machine), and your Agora by the version it answers after the restart (`hubVerdict`). The first
 // part that fails stops the rest and says why; your Agora that did not start on the new version went back, with its machine. Once your
 // Agora runs the new version the other machines are handed to the whole-fleet run (`onMachines`), which starts at once.
-export function UpdateEverything({ version, kept, hubVersion, home, machines, live, actions, onMachines, onClose, timing = HUB_TIMING }: {
+export function UpdateEverything({ version, kept, hubVersion, home, machines, agents = [], live, actions, onMachines, onClose, timing = HUB_TIMING }: {
   /** The version to update to, newer than your Agora. */
   version: string;
   /** Whether your Agora keeps it already. */
@@ -30,6 +32,8 @@ export function UpdateEverything({ version, kept, hubVersion, home, machines, li
   home: MachineModel;
   /** The live machines. */
   machines: readonly MachineModel[];
+  /** The window's agents, for those of your machine that stop (F2662: confined ones). */
+  agents?: readonly AgentTileModel[];
   /** Whether this window's link to your Agora is up now (its drop after the restart's answer is the restart). */
   live: boolean;
   actions: UpdateActions & Required<Pick<UpdateActions, 'keep' | 'restartHub'>>;
@@ -173,7 +177,7 @@ export function UpdateEverything({ version, kept, hubVersion, home, machines, li
           <ol className="fleet-update__list m-0 list-none p-0">
             {!kept && row('keep', t('everything-row-keep', { version }), t('everything-row-keep-detail'), keep)}
             {row('home', <><bdi className="font-medium">{home.name}</bdi>{' '}<bdi className="font-mono text-xs">{home.build}</bdi> → <bdi className="font-mono text-xs">{version}</bdi></>,
-              `${t('everything-row-home-detail')} ${t('machine-update-agents-keep', { count: (homeNow() ?? home).agentsRunning })}`, homePart)}
+              `${t('everything-row-home-detail')} ${updateAgentsLines(homeNow() ?? home, agents).map(([key, count]) => t(key, { count })).join(' ')}`, homePart)}
             {row('hub', <>{t('everything-row-hub')}{' '}<bdi className="font-mono text-xs">{hubVersion}</bdi> → <bdi className="font-mono text-xs">{version}</bdi></>,
               t('everything-row-hub-detail'), hub)}
           </ol>

@@ -1377,7 +1377,8 @@
   .machine-update { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; width: min(32rem, calc(100vw - 2rem)); }
   .machine-update__facts > div { @apply flex flex-wrap items-baseline gap-x-2; }
   .machine-update__facts dt { @apply text-muted; min-width: 6rem; }
-  .machine-update__facts dd { @apply m-0 text-ink; }
+  /* t-6589: a value long enough to wrap (which agents stop) wraps beside its label, not under it; a narrow window still moves it under. */
+  .machine-update__facts dd { @apply m-0 text-ink; flex: 1 1 12rem; min-width: 0; }
   /* t-645 step 4: whether a machine updates itself and how its latest update by itself goes, one short block on its card. */
   .machine-self-update { @apply flex items-start gap-1.5; }
   /* ADR-0019 Amendment A decision 8 (t-645 step 3): the whole fleet, one machine at a time; a dot per machine says where it stands. */

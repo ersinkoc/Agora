@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { UpdateActions, UpdateOffer } from '../net/nodeUpdate';
+import type { AgentTileModel } from '../model';
 import type { MachineModel } from '../net/view';
 import { MachineUpdate } from './MachineUpdate';
 
@@ -39,11 +40,20 @@ describe('updating a machine', () => {
     expect(shown).toContain('0.3.49 → 0.3.50');
     expect(shown).toContain('Stable');
     expect(shown).toContain('Its 2 agents keep running.');
+    expect(shown).not.toContain('confined');
     expect(shown).toContain('restarts Agora on it');
     expect(shown).toContain('If this machine also runs your Agora'); // decision 9: the window does not know which machine runs it
     expect(shown).toContain('starts with 0.3.50 the next time it starts');
     expect(document.activeElement?.textContent).toBe('Cancel');
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it('says which of its agents stop: the confined ones (F2662)', async () => {
+    const agents = [{ id: 'a1', name: 'claude · a1', accent: '', machine: 'mac', machineId: 'mac', workspace: 'w', state: 'working', confinement: 'worktree-offline' }] as AgentTileModel[];
+    act(() => root.render(<MachineUpdate machine={machine()} agents={agents} offer={offer} hubVersion="0.3.50" actions={actions(vi.fn(async () => {}))} onClose={() => {}} />));
+    await settle();
+    expect(text()).toContain('Its 1 agent confined to its folder stops, and comes back as its Resume setting says. The other 1 keeps running.');
+    expect(text()).not.toContain('Its 2 agents keep running.');
   });
 
   it('sends exactly the offer, then follows the machine until it runs the new version', async () => {

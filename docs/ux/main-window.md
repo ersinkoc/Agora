@@ -319,8 +319,10 @@ does the same from the hub's machine.
 
 **Restart Agora on this machine** (ADR-0019 Amendment D, t-6297): for the owner of the whole Agora, an online machine's **⋯** menu offers
 it where the machine takes a restart from the window (it runs under a service that restarts it, and its policy keeps `node.restart`
-on). The confirm says what happens to its agents: on Linux and macOS they keep running and Agora takes them up again; on Windows they
-stop and come back as the machine's Resume setting says. **Cancel** is the focused answer; **Restart** signs the decision with this device,
+on). The confirm says what happens to its agents: on Linux and macOS they keep running and Agora takes them up again, except those
+confined to their folder, which stop and come back as the machine's Resume setting says (F2662, t-6589; they would keep running on a
+machine that offers `node.holder.confined.v1`, ADR-0160 Amendment A, which none does yet); on Windows they all stop and come back
+that way. **Cancel** is the focused answer; **Restart** signs the decision with this device,
 and the machine checks it itself. The dialog then follows the machine: "Restarting…" until its link is back as a new one, then
 "Restarted"; after 2 minutes, "not back yet" with where to look on that machine. A refusal is said in words (a restart within 2 minutes
 of its start says how long to wait). The same version runs again; nothing is downloaded. On the hub's own machine (`t-6340`), when the
@@ -369,7 +371,7 @@ machine itself.
 **Update to X** (ADR-0019 Amendment A, t-645): in a machine's **More** menu, for the owner, when the machine is online, takes updates
 from the hub (`node.update.v1`) and names its release target and update channel, and the hub keeps a release of that channel newer
 than what the machine runs and not newer than the hub itself. The dialog says what will happen before anything is sent: the version
-now and the new one, the channel, how many agents keep running, and that the machine restarts its node (and goes back to the version it
+now and the new one, the channel, how many agents keep running (and how many confined to their folder stop, as for a restart), and that the machine restarts its node (and goes back to the version it
 runs if the new one does not start). **Cancel** is first and focused; **Update to X** signs this device's decision over exactly that
 release and sends it. The dialog names the machine by its id too when that differs from its name, and, since the window does not know
 which machine runs the hub, always says that on the hub's machine the hub shares the program and starts with the new version next time

@@ -1,7 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
-import { RESTART_BACK_WITHIN_MS, restartAgentsKey, restartErrorKey, restartable } from '../net/nodeRestart';
+import type { AgentTileModel } from '../model';
+import { RESTART_BACK_WITHIN_MS, restartAgentsLines, restartErrorKey, restartable } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
@@ -20,11 +21,13 @@ export function restartStage(
 }
 
 // ADR-0019 Amendment D (t-6297 D5, t-6340): the owner restarts a machine's Agora (or the hub's own machine via HubRestartPlain)
-// from its card, without an update. Before anything is sent the dialog says what happens to its agents (D4: kept on Linux and macOS,
-// ended and resumed on Windows); Cancel is the focused answer. Once sent, the dialog follows the machine or hub link going away and
+// from its card, without an update. Before anything is sent the dialog says what happens to its agents (D4: kept on Linux and macOS
+// but the confined ones, F2662; ended and resumed on Windows); Cancel is the focused answer. Once sent, the dialog follows the machine or hub link going away and
 // coming back ("Restarted"), or says after 2 minutes that it is not back yet and where to look.
-export function RestartMachine({ machine, hubCanPlainRestart = false, linkLive = true, onRestart, onClose }: {
+export function RestartMachine({ machine, agents = [], hubCanPlainRestart = false, linkLive = true, onRestart, onClose }: {
   machine: MachineModel;
+  /** The window's agents, for those of this machine that stop (F2662: confined ones). */
+  agents?: readonly AgentTileModel[];
   hubCanPlainRestart?: boolean;
   linkLive?: boolean;
   onRestart: (node: string) => Promise<void>;
@@ -85,7 +88,7 @@ export function RestartMachine({ machine, hubCanPlainRestart = false, linkLive =
                 <p id="machine-restart-explain" className="muted m-0">{t(machine.hubLocal ? 'machine-restart-explain-hub' : 'machine-restart-explain')}</p>
               </div>
             </div>
-            <p className="m-0">{t(restartAgentsKey(machine.os), { count: machine.agentsRunning })}</p>
+            <p className="m-0" data-restart-agents>{restartAgentsLines(machine, agents).map(([key, count]) => t(key, { count })).join(' ')}</p>
             {sent && <p role={stage === 'late' ? 'alert' : 'status'} className="m-0" data-restart-stage={stage}>{stageText}</p>}
             {failure && <p role="alert" className="m-0 text-danger">
               {failure.code === 'node.restart_too_soon' && failure.retry

@@ -2624,6 +2624,14 @@ machine-update-agents-keep = { $count ->
     [one] Its 1 agent keeps running.
    *[other] Its { $count } agents keep running.
 }
+machine-update-agents-confined-stop = { $count ->
+    [one] Its 1 agent confined to its folder stops, and comes back as its Resume setting says.
+   *[other] Its { $count } agents confined to their folders stop, and come back as its Resume setting says.
+}
+machine-update-agents-others-keep = { $count ->
+    [one] The other 1 keeps running.
+   *[other] The other { $count } keep running.
+}
 machine-update-restarts = The machine restarts Agora on it; the new version takes its agents up again. If the new version does not start, the machine goes back to the one it runs now.
 machine-update-hub-here = This machine also runs your Agora, from the same Agora home: your Agora keeps running, and when both use the same program it starts with { $version } the next time it starts.
 machine-update-hub-note = If this machine also runs your Agora, both use one program: your Agora keeps running and starts with { $version } the next time it starts.
@@ -2662,6 +2670,14 @@ machine-restart-agents-kept = { $count ->
     [0] No agents run there now.
     [one] The agent running there keeps running, and Agora takes it up again once it is back.
    *[other] The { $count } agents running there keep running, and Agora takes them up again once it is back.
+}
+machine-restart-agents-confined-stop = { $count ->
+    [one] The agent there that is confined to its folder stops, and comes back as the machine's Resume setting says.
+   *[other] The { $count } agents there that are confined to their folders stop, and come back as the machine's Resume setting says.
+}
+machine-restart-agents-others-kept = { $count ->
+    [one] The other agent keeps running, and Agora takes it up again once it is back.
+   *[other] The other { $count } agents keep running, and Agora takes them up again once it is back.
 }
 machine-restart-agents-windows = { $count ->
     [0] No agents run there now.

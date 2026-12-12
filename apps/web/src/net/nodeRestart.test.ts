@@ -3,7 +3,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { toHex } from './approval';
-import { NODE_RESTART_CAPABILITY, RESTART_DECISION_MS, nodeRestartMessage, restartAgentsKey, restartErrorKey, restartable, signRestart } from './nodeRestart';
+import type { AgentTileModel } from '../model';
+import { HOLDER_CONFINED_CAPABILITY, NODE_RESTART_CAPABILITY, RESTART_DECISION_MS, confinedStopping, nodeRestartMessage, restartAgentsLines, restartErrorKey, restartable, signRestart, updateAgentsLines } from './nodeRestart';
 import { applyEvent, emptyView, machines } from './view';
 
 interface Case { name: string; node_id: string; expires_at_ms: number; nonce: string; signed_hex: string }
@@ -58,8 +59,55 @@ describe('a machine\'s restart from the window', () => {
     expect(restartErrorKey('protocol.capability_missing')).toBe('machine-restart-err-capability');
     expect(restartErrorKey('node.timeout')).toBe('machine-restart-err-offline');
     expect(restartErrorKey('something.else')).toBe('machine-restart-err-other');
-    expect(restartAgentsKey('windows')).toBe('machine-restart-agents-windows');
-    expect(restartAgentsKey('linux')).toBe('machine-restart-agents-kept');
-    expect(restartAgentsKey('macos')).toBe('machine-restart-agents-kept');
+  });
+});
+
+// F2662 (t-6589, ADR-0160 Amendment A): a confined agent is the node's own and ends with it, unless the machine's holder keeps it.
+describe('what a restart or an update does to a machine\'s agents', () => {
+  const agent = (id: string, over: Partial<AgentTileModel> = {}): AgentTileModel =>
+    ({ id, name: `claude · ${id}`, accent: '', machine: 'Laptop', machineId: 'laptop', workspace: 'w', state: 'working', ...over }) as AgentTileModel;
+  const agents = [
+    agent('a1', { confinement: 'worktree' }),
+    agent('a2', { confinement: 'worktree-offline' }),
+    agent('a3', { confinement: 'off' }),
+    agent('a4'),
+    agent('a5', { confinement: 'worktree', closed: true }),
+    agent('a6', { confinement: 'worktree', machineId: 'other' }),
+  ];
+  const m = (over: Partial<{ os: string; agentsRunning: number; capabilities: string[] }> = {}) =>
+    ({ id: 'laptop', os: 'linux', agentsRunning: 4, ...over });
+
+  it('counts the running confined agents of that machine only, never more than run there', () => {
+    expect(confinedStopping(m(), agents)).toBe(2);
+    expect(confinedStopping(m({ agentsRunning: 1 }), agents)).toBe(1);
+    expect(confinedStopping(m(), [])).toBe(0);
+    expect(confinedStopping(m({ capabilities: [HOLDER_CONFINED_CAPABILITY] }), agents)).toBe(0);
+  });
+
+  it('does not count a confined agent the window cannot match to the machine (a renamed one, another id)', () => {
+    // machineKey is the agent's machine id first, then its workspace's node, then the machine's name as the agent last saw it.
+    const renamed = agent('r1', { confinement: 'worktree', machineId: undefined, machine: 'Old laptop name' });
+    const byNode = agent('r2', { confinement: 'worktree', machineId: undefined, workspaceRef: { node: 'laptop', id: 'w' } });
+    const otherNode = agent('r3', { confinement: 'worktree', machineId: undefined, workspaceRef: { node: 'laptop-2', id: 'w' } });
+    expect(confinedStopping(m(), [renamed, otherNode])).toBe(0);
+    expect(confinedStopping(m(), [renamed, byNode, otherNode])).toBe(1);
+    expect(restartAgentsLines(m(), [renamed, otherNode])).toEqual([['machine-restart-agents-kept', 4]]);
+  });
+
+  it('says on Linux and macOS which stop and which keep running; on Windows that all stop', () => {
+    expect(restartAgentsLines(m(), agents)).toEqual([['machine-restart-agents-confined-stop', 2], ['machine-restart-agents-others-kept', 2]]);
+    expect(restartAgentsLines(m({ os: 'macos', agentsRunning: 2 }), agents)).toEqual([['machine-restart-agents-confined-stop', 2]]);
+    expect(restartAgentsLines(m({ os: 'macos' }), [])).toEqual([['machine-restart-agents-kept', 4]]);
+    expect(restartAgentsLines(m({ agentsRunning: 0 }), [])).toEqual([['machine-restart-agents-kept', 0]]);
+    expect(restartAgentsLines(m({ capabilities: [HOLDER_CONFINED_CAPABILITY] }), agents)).toEqual([['machine-restart-agents-kept', 4]]);
+    expect(restartAgentsLines(m({ os: 'windows' }), agents)).toEqual([['machine-restart-agents-windows', 4]]);
+  });
+
+  it('says the same for an update, on every system', () => {
+    expect(updateAgentsLines(m(), agents)).toEqual([['machine-update-agents-confined-stop', 2], ['machine-update-agents-others-keep', 2]]);
+    expect(updateAgentsLines(m({ agentsRunning: 2 }), agents)).toEqual([['machine-update-agents-confined-stop', 2]]);
+    expect(updateAgentsLines(m(), [])).toEqual([['machine-update-agents-keep', 4]]);
+    expect(updateAgentsLines(m({ capabilities: [HOLDER_CONFINED_CAPABILITY] }), agents)).toEqual([['machine-update-agents-keep', 4]]);
+    expect(updateAgentsLines(m({ os: 'windows' }), agents)).toEqual([['machine-update-agents-confined-stop', 2], ['machine-update-agents-others-keep', 2]]);
   });
 });

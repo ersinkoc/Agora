@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { alreadyThere, fits, fleetOrder, follow, stopAfter, wentBack, type FleetStep } from '../net/fleetUpdate';
 import type { UpdateActions, UpdateOffer } from '../net/nodeUpdate';
+import type { AgentTileModel } from '../model';
+import { updateAgentsLines } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
@@ -15,9 +17,11 @@ import { updateFailureText } from './MachineUpdate';
 // machine goes last (`hubMachine`); while the window cannot tell which machine that is, the dialog says what an update does there.
 // The machines and offers are frozen when the dialog opens; each machine is checked against its live self again before it is asked.
 // `autoStart` (ADR-0019 Amendment C, C3c): the rest of "Update everything", already confirmed there, starts at once with every machine.
-export function FleetUpdate({ machines, entries, hubVersion, hubMachine, actions, onClose, autoStart = false }: {
+export function FleetUpdate({ machines, agents = [], entries, hubVersion, hubMachine, actions, onClose, autoStart = false }: {
   /** The live machines (their progress and versions as they come). */
   machines: readonly MachineModel[];
+  /** The window's agents, for those of each machine that stop (F2662: confined ones). */
+  agents?: readonly AgentTileModel[];
   /** The machines and their offers as they were when the dialog opened. */
   entries: readonly { machine: MachineModel; offer: UpdateOffer }[];
   hubVersion: string;
@@ -163,7 +167,7 @@ export function FleetUpdate({ machines, entries, hubVersion, hubMachine, actions
                       {m.name !== m.id && <> <bdi className="font-mono text-xs text-muted">{m.id}</bdi></>}
                       {' '}<bdi className="font-mono text-xs">{s.machine.build}</bdi> → <bdi className="font-mono text-xs">{s.offer.version}</bdi>
                     </span>
-                    <span className="text-xs text-muted">{t('machine-update-agents-keep', { count: m.agentsRunning })}</span>
+                    <span className="text-xs text-muted">{updateAgentsLines(m, agents).map(([key, count]) => t(key, { count })).join(' ')}</span>
                     {hubKnown && s.machine.id === hubMachine && <span className="text-xs text-muted">{t('fleet-update-row-agora', { version: s.offer.version })}</span>}
                     <span role={failed ? 'alert' : undefined} className={failed ? 'text-xs text-danger' : 'text-xs'}>
                       {phase === 'choose' && !fitsNow ? t('fleet-update-row-stale') : stateText(s)}

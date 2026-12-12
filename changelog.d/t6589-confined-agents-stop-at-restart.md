@@ -1,0 +1,1 @@
+- The restart and update dialogs no longer say that an agent confined to its folder keeps running. Such an agent stops with Agora on its machine and comes back as the machine's Resume setting says, and the dialogs now say so; the other agents still keep running.

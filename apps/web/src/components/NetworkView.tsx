@@ -240,9 +240,9 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
       </ul>
       {onForget && <div className="flex justify-end"><Button onClick={() => setForgetting({ list: old, cleanup: true })}>{t('old-machines-cleanup')}</Button></div>}
     </details>}
-    {opened && updating && updates && <MachineUpdate machine={updating} offer={opened.offer} hubVersion={opened.hubVersion} hubMachine={hubHome} actions={updates} onClose={() => setOpened(undefined)} />}
-    {fleet && fleetActions && <FleetUpdate machines={all} entries={fleet.entries} hubVersion={fleet.hubVersion} hubMachine={hubHome} actions={fleetActions} autoStart={fleet.autoStart} onClose={() => setFleet(undefined)} />}
-    {everything && <UpdateEverything {...everything} machines={all} live={linkLive}
+    {opened && updating && updates && <MachineUpdate machine={updating} agents={agents} offer={opened.offer} hubVersion={opened.hubVersion} hubMachine={hubHome} actions={updates} onClose={() => setOpened(undefined)} />}
+    {fleet && fleetActions && <FleetUpdate machines={all} agents={agents} entries={fleet.entries} hubVersion={fleet.hubVersion} hubMachine={hubHome} actions={fleetActions} autoStart={fleet.autoStart} onClose={() => setFleet(undefined)} />}
+    {everything && <UpdateEverything {...everything} machines={all} agents={agents} live={linkLive}
       onMachines={(entries, hubVersion) => { setFleet({ entries, hubVersion, autoStart: true, actions: everything.actions }); setEverything(undefined); }}
       onClose={() => setEverything(undefined)} />}
     {cleaning && workspaces && <WorkspaceCleanup machine={cleaning} actions={workspaces} onClose={() => setCleaning(undefined)} />}
@@ -251,7 +251,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
     {starting && starting.ask.what !== 'set' && <StartGrantConfirm ask={starting.ask} onClose={() => setStarting(undefined)} onDone={starting.reload} />}
     {autoTakeover && <AutoTakeoverDialog machines={machines} now={now} off={autoTakeover === 'off'} onClose={() => setAutoTakeover(undefined)} />}
     {renaming && rename && <RenameMachine m={renaming} onRename={rename} onClose={() => setRenaming(undefined)} />}
-    {restartingMachine && restart && <RestartMachine machine={restartingMachine} hubCanPlainRestart={hubCanPlainRestart} linkLive={linkLive} onRestart={restart} onClose={() => setRestarting(undefined)} />}
+    {restartingMachine && restart && <RestartMachine machine={restartingMachine} agents={agents} hubCanPlainRestart={hubCanPlainRestart} linkLive={linkLive} onRestart={restart} onClose={() => setRestarting(undefined)} />}
     {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget} onClose={() => setForgetting(undefined)} />}
   </div>;
 }
