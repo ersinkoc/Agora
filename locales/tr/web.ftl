@@ -5204,6 +5204,7 @@ flow-refused-edge = “{ $key }” sınırı ya da çıktısıyla o yöne gideme
 flow-refused-branch = bir denetim kendi “Denetim geçtiyse” adımına gitmeli, ve yalnızca bir denetim gidebilir
 flow-refused-unreachable = hiçbir adım ona gitmiyor
 flow-setup-text-refused = Metin henüz bir akış değil
+flow-setup-review-off = Bu projede İnceleme kapalı, oysa bu akış senin İnceleme kararını bekliyor
 flow-setup-wider = Akış kurmak ya da değiştirmek için daha geniş bir pencere kullan.
 
 ## t-6175: Set up a flow's steps, editable (docs/ux/flows.md "Editing a flow").

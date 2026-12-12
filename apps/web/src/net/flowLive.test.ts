@@ -106,6 +106,13 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect(src.machines('p2')).toEqual([{ id: 'alpha', name: 'Laptop', choice: 'give' }, { id: 'beta', name: 'Server', choice: 'off' }]);
   });
 
+  it('says whether each board has Review, from the board (t-6476)', () => {
+    const boards = inputs().boards.map((b) => (b.projectId === 'p2' ? { ...b, reviewEnabled: true } : b));
+    const src = liveFlowSource(inputs({ boards }));
+    expect(src.review?.('p2')).toBe(true);
+    expect(src.review?.(alpha)).toBe(false);
+  });
+
   it('sends a signed statement for the next team version to the board\'s writer, which verifies', async () => {
     const d = await device();
     const sent: { node: string; body: agora.v1.CommandRequest.$Properties }[] = [];

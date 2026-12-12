@@ -4294,6 +4294,32 @@ mod release_list_tests {
         assert_eq!(err(&owner, restart(), "n").0, "protocol.invalid_message");
     }
 
+    /// ADR-0169 Amendment A (t-6269 S3d-5): only the unscoped owner's window is offered `flow.v1` by the hub (the shared board's Flow
+    /// page): `Route::SharedFlow` takes no other window's flow command.
+    #[test]
+    fn only_the_unscoped_owner_is_offered_the_shared_flow() {
+        let who = |role, projects: Option<std::collections::BTreeSet<String>>| Access {
+            role,
+            user: "u".into(),
+            projects,
+            session: String::new(),
+        };
+        let offered = |access: &Access| {
+            super::client::client_welcome(access, 0)
+                .capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::FLOW_V1)
+        };
+        assert!(offered(&who(Role::Owner, None)));
+        for w in [
+            who(Role::Owner, Some(["n/p".to_string()].into())),
+            who(Role::Member, None),
+            who(Role::Viewer, None),
+        ] {
+            assert!(!offered(&w), "{:?}", w.role);
+        }
+    }
+
     /// ADR-0019 Amendment C, C3 step 3 (t-5509): a hub told how to restart (under `agora supervise hub`) takes its unscoped owner's
     /// `HubRestart`: the check's answer (the version, or its refusal), one at a time (`update.busy` while one is ready), a refusal
     /// letting the next one try; anyone else, and a request naming a node, is left to `release_command`'s refusals. Only that owner's

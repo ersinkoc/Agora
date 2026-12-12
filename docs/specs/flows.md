@@ -6,7 +6,8 @@ the node with no I/O, are built (step 2, t-6002: `agora_core::flow::parse`); the
 gives (S3b-3b) and checks (S3b-3c), and its cards show their run (`LocalTaskBoardRow.flow_run`, S3b-3c). It offers `flow.v1`, and
 `flow.give.v1` and `flow.check.v1` under its policy, so the owner's window sets up and stops a flow on it through the hub (S3b-3c). The hub
 takes and stops a shared project's flow (S3d-1a) and tells the machines that agreed on `flow.shared.v1` (S3d-1b); it runs it
-(S3d-2b, [The hub's runner](#the-hubs-runner-of-a-shared-project)), and no window is offered it yet (S3d-5).
+(S3d-2b, [The hub's runner](#the-hubs-runner-of-a-shared-project)), and offers `flow.v1` to the unscoped owner's window, which sets
+up, watches and stops it from the shared board's Flow page (S3d-5); its cards' run line waits for `TaskChanged.flow_run`.
 
 A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
 whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language

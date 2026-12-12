@@ -67,6 +67,8 @@ export interface FlowSource {
   machines: (key: string) => readonly { id: string; name: string; choice: MachineFlowChoice }[];
   /** This window may set up and stop the project's flow (the owner, with a device key). */
   owner: (key: string) => boolean;
+  /** Whether the board has Review: a flow that waits for the owner's review decision runs only there (its writer refuses it otherwise). */
+  review?: (key: string) => boolean;
   /** Stops the flow, or one task's run (`FlowStop`). */
   stop?: (key: string, sha: string, taskId?: string) => Promise<void>;
   /** The project's team, for Who does each part. */

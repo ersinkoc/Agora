@@ -288,6 +288,12 @@ it, until the window has a place for it (the follow-up stays); when the project 
   a give is on its way (the claim with the lost reference refused, the card given again and carried out once); and a stop between
   a give's claim and its record (the give refused, no check after). A debug build's seam (`AGORA_TEST_FLOW_GIVE_PAUSE`, compiled out
   of a release build) holds a give at those points. T136 and T143 in the threat model.
+- Built (S3d-5, t-6476): the hub offers `flow.v1` in the unscoped owner's `Welcome` (the only window `Route::SharedFlow` takes), and
+  that window offers the shared board's Flow page by it: set up and signed, watched, stopped. Set up a flow keeps Start off, saying
+  why, while the flow waits for a Review decision on a board without Review (the writer refused it, worded as a refused text).
+  `scripts/e2e-flow-shared.mjs` runs it through the window against a real hub and two nodes with fake agents: the give to the
+  developer on the other machine, the check passing there, the review given to the reviewer on the first, the owner's Accept, Stop.
+  The run line on shared cards (`TaskSnapshot.flow_run`) waits for the maintainer's decision on `TaskChanged.flow_run`.
 
 ### Build order
 

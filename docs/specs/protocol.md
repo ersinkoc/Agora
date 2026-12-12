@@ -4159,7 +4159,8 @@ flow on the team, stores it with the board and records `FlowChanged` (`REPLACED`
 the owner's Stop, `flow.not_enabled` for any other flow or one task's run); any other project's is `protocol.capability_missing`
 `capability` `flow.v1`. It runs the flow (S3d-2b, `docs/specs/flows.md`), each step stored with its card change and its `FLOW_STEP`
 history, gives its tasks to machines that agreed on `flow.shared.v1` (S3d-3b; the router sends a `TaskDispatch` with `flow_give` to
-no other), and does not offer `flow.v1` for it yet (S3d-5). A node's own board's goes only to a node
+no other), and offers `flow.v1` in the unscoped owner's `Welcome` only (S3d-5, t-6476), the word that window offers the shared
+board's Flow page by; a machine's own board goes by that machine's `flow.v1`. A node's own board's goes only to a node
 that agreed on `flow.v1`. A node told everything again (a new link, or team changes dropped) states each kept flow
 as it stands in a `FlowChanged` after the teams. A client's `FlowCheckRun` is never forwarded, whoever sends it: it is the writer's own
 request. The TOML format of a flow is `docs/specs/flows.md`.

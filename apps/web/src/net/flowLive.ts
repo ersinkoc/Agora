@@ -69,7 +69,7 @@ export function flowRefusal(error: unknown): string {
 export interface LiveFlowInputs<A extends TeamAgentLike & { name: string; machine: string }> {
   changes?: ReadonlyMap<string, FlowChangedV>;
   boards: readonly { projectId: string; writer?: { id: string }; teamWriter?: string | null; folders: readonly { nodeId: string }[];
-    tasks: readonly { flowRun?: TaskFlowRun }[] }[];
+    reviewEnabled?: boolean; tasks: readonly { flowRun?: TaskFlowRun }[] }[];
   hubCapabilities: readonly string[];
   machines: readonly { id: string; name: string; online: boolean; capabilities?: readonly string[] }[];
   teams?: ReadonlyMap<string, TeamV>;
@@ -124,6 +124,7 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
       });
     },
     owner: () => o.owner,
+    review: (key) => !!boardOf(key)?.reviewEnabled,
     team: (key): FlowTeam => {
       const rows = teamRows(team(key), o.agents, online);
       return {

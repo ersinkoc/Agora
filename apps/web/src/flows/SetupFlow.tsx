@@ -94,7 +94,12 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
   const parts = slots.map((slot) => ({ slot, binding: bindings.find((b) => b.slot === slot), ...partRuns(bindings.find((b) => b.slot === slot), team) }));
   const idle = parts.find((p) => !p.runs);
   const checks = flow ? flow.steps.flatMap((s, i) => (s.kind === 'check' ? [i + 1] : [])) : [];
+  // A flow that waits for the owner's review decision runs only on a board with Review (the writer refuses it otherwise).
+  const asksReview = !!flow?.steps.some((s) => s.kind === 'ask' && s.on === 'review');
+  // A setting of the project, not something waiting on the person: said in the neutral tone (amber only means "needs you", ADR-0102).
+  const reviewOff = reading.ok && asksReview && !!source.review && !source.review(flowKey);
   const reason = !reading.ok ? t('flow-setup-text-refused')
+    : reviewOff ? t('flow-setup-review-off')
     : idle ? t(idle.binding ? 'flow-setup-part-idle' : 'flow-setup-part-none', { part: slotWord(idle.slot, idle.binding && 'role' in idle.binding ? [idle.binding] : []) }) : undefined;
   const replacing = current && current.state === 'enabled' ? current : undefined;
   const start = () => {
@@ -202,7 +207,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
           {error && <p role="alert" className="m-0 text-sm text-danger">{t(error)}</p>}
           <div className="flow-setup__foot">
             <span className="flow-setup__note"><Icon name="lock" className="size-3.5 flex-none" />{t('flow-setup-only-these')}</span>
-            {reason && <span className="flow-setup__reason text-needs-you" data-flow-setup-reason="">{reason}</span>}
+            {reason && <span className={`flow-setup__reason ${reviewOff ? 'text-muted' : 'text-needs-you'}`} data-flow-setup-reason="">{reason}</span>}
             <Button disabled={busy} onClick={onClose}>{t('team-cancel')}</Button>
             <Button variant="primary" disabled={busy || !!reason || !source.enable} data-flow-start="" onClick={start}>{t('flow-setup-start')}</Button>
           </div>
