@@ -445,6 +445,24 @@ impl MeshServer {
         gives.receive(dispatch)
     }
 
+    /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3a): the hub's dispatch of a flow's give on a shared project, to whoever carries out
+    /// gives here ([`LeaderGives::receive_flow`]); without one it is refused as a missing capability.
+    pub(crate) fn receive_flow_give(
+        &self,
+        dispatch: &agora_protocol::v1::TaskDispatch,
+    ) -> Result<agora_protocol::v1::CommandOk, agora_protocol::Error> {
+        let gives = self
+            .leader_gives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| {
+                agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolCapabilityMissing)
+                    .with("capability", agora_protocol::handshake::FLOW_SHARED_V1)
+            })?;
+        gives.receive_flow(dispatch)
+    }
+
     /// t-3205 S11a: the hub's probe and dispatch of a leader's hand-on on a shared project, to whoever carries out gives here
     /// ([`LeaderGives::probe_transfer`], [`LeaderGives::receive_transfer`]); without one it is refused as a missing capability.
     pub(crate) fn receive_leader_transfer(

@@ -338,6 +338,7 @@ flow-budget_spent = Akış duraklatıldı: { $limit ->
     } Devam etmesi için yeniden açın.
 flow-policy_off = { $policy ->
         [give] Bu makine bir akışın ajanlarına iş vermesine izin veriyor, ama akışın denetimlerini çalıştırmıyor.
+        [skip_permissions] Akış, sormadan çalışan bir ajana iş veremez.
        *[off] Bu makine akışlara katılmıyor.
     }
 flow-check_refused = Bu makine akışın denetimini çalıştırmadı{ $reason ->

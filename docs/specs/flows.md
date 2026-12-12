@@ -206,7 +206,8 @@ task's history, kind `FLOW_STEP` (decision 5): the actor is the person who enabl
 (`taken`, `moved`, `messaged`, `blocked`) or how the run ended (`next`, `returned`, `task_gone`, …). A spent budget or the expiry is
 recorded as `FlowChanged` with no person, and the machines are told it as a stop. A `message` goes to the team's agent on its machine
 as a mesh post from `flow` (`[flow <name>] <text>`), best effort; one to the person is kept in the hub's log. A give or a check waits
-for the machines (S3d-3, S3d-4): the run pauses, refused. A shared card does not show its run yet: that needs a field the maintainer
+for the machines (S3d-3b, S3d-4): the run pauses, refused. The machine that takes a give the hub carries checks it against the
+owner's statement it keeps (S3d-3a, `docs/specs/protocol.md` "A shared project's flow"), never against the hub's word. A shared card does not show its run yet: that needs a field the maintainer
 decides (`docs/backlog/decisions.md`).
 
 ## How a node runs a check

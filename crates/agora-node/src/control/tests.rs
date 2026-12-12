@@ -402,11 +402,11 @@ mod idempotency_tests {
         );
     }
 
-    /// ADR-0169 Amendment A (t-6269 schema step): this node does not check a flow's give yet (S3d-3), so a dispatch carrying one is the
-    /// missing capability `flow.shared.v1`, answered before anything else is looked at: never carried out as a person's dispatch, with
-    /// or without a leader's give beside it.
+    /// ADR-0169 Amendment A (t-6269 S3d-3a): a dispatch carrying a flow's give goes only to whoever checks a flow's give here; a node with
+    /// none answers the missing capability `flow.shared.v1`, before anything else is looked at: never carried out as a person's
+    /// dispatch, with or without a leader's give beside it.
     #[test]
-    fn a_flows_give_is_a_missing_capability_until_this_node_checks_it() {
+    fn a_flows_give_with_nobody_to_check_it_is_a_missing_capability() {
         let dir = forget_dir("flow-give-off");
         let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
         let n = Forgetting::new("flow-give-off", bare_supervisor(), Vec::new(), ledger, dir);

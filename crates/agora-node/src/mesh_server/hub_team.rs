@@ -72,7 +72,45 @@ pub(crate) struct Kept {
     /// hub relayed it, hex. Absent from a file written before it: no flow is kept until the hub relays one again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<String>,
+    /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3a): the statement's team, so a flow's give the hub carries here is held to the
+    /// slot's role without asking the hub. Absent from a file written before it: no role-bound give is taken until the next statement.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<KeptMember>,
+    /// ADR-0169 Amendment A decision 2: each give of the kept flow this node delivered, the holder a check of it is for (decision 4);
+    /// dropped with the flow. At most [`MAX_FLOW_GIVEN`], the oldest forgotten first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flow_given: Vec<FlowGiven>,
 }
+
+/// One member of a kept statement's team, as the statement said it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct KeptMember {
+    pub node: String,
+    pub agent: String,
+    /// The agent's first run, hex.
+    pub first_run: String,
+    /// `TeamRole`, as on the wire.
+    pub role: i32,
+}
+
+/// A flow's give this node delivered: card `task` to its agent `agent`, under the flow whose hash is `flow` (hex).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct FlowGiven {
+    pub task: String,
+    pub agent: String,
+    pub flow: String,
+}
+
+/// The shared flow a project keeps, as a carried give is checked against it.
+#[derive(Debug, Clone)]
+pub(crate) struct SharedFlow {
+    pub statement: v1::FlowStatement,
+    pub team_version: u64,
+    pub members: Vec<KeptMember>,
+}
+
+/// The most gives of one kept flow remembered.
+pub(crate) const MAX_FLOW_GIVEN: usize = 256;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Saved {
@@ -290,6 +328,7 @@ impl HubTeams {
         }
         let after = Kept {
             flow: Some(hex(&bytes)),
+            flow_given: Vec::new(),
             ..before
         };
         let mut next = projects.clone();
@@ -320,9 +359,58 @@ impl HubTeams {
             project,
             Kept {
                 flow: None,
+                flow_given: Vec::new(),
                 ..before
             },
         );
+        self.write(&next)?;
+        *projects = next;
+        Ok(true)
+    }
+
+    /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3a): the flow `project` keeps, with the team version and the team it keeps.
+    pub(crate) fn shared_flow(&self, project: &str) -> Option<SharedFlow> {
+        let kept = self.kept(project)?;
+        Some(SharedFlow {
+            statement: flow_statement_of(&kept)?,
+            team_version: kept.team_version,
+            members: kept.members,
+        })
+    }
+
+    /// ADR-0169 Amendment A decision 2: records the give of card `task` to `agent` under the flow `sha256`, on disk before it returns,
+    /// while `project` still keeps that flow (`Ok(false)` otherwise: nothing recorded).
+    pub(crate) fn record_flow_give(
+        &self,
+        project: &str,
+        sha256: &[u8],
+        task: &str,
+        agent: &str,
+    ) -> Result<bool, Error> {
+        let project = agora_core::fold_project_id(project).into_owned();
+        let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(projects) = guard.as_mut() else {
+            return Err(Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.unreadable"));
+        };
+        let Some(before) = projects.get(&project).cloned() else {
+            return Ok(false);
+        };
+        if flow_statement_of(&before).is_none_or(|f| f.flow_sha256.as_slice() != sha256) {
+            return Ok(false);
+        }
+        let given = FlowGiven {
+            task: task.to_owned(),
+            agent: agent.to_owned(),
+            flow: hex(sha256),
+        };
+        let mut after = before.clone();
+        after.flow_given.retain(|g| g.task != given.task);
+        if after.flow_given.len() >= MAX_FLOW_GIVEN {
+            after.flow_given.remove(0);
+        }
+        after.flow_given.push(given);
+        let mut next = projects.clone();
+        next.insert(project, after);
         self.write(&next)?;
         *projects = next;
         Ok(true)
@@ -447,9 +535,23 @@ impl HubTeams {
                     hex(run.as_bytes()),
                 ))
             });
+        let members = change
+            .upserted
+            .iter()
+            .filter_map(|m| {
+                let a = m.agent.as_ref()?;
+                Some(KeptMember {
+                    node: a.node_id.clone(),
+                    agent: a.agent_id.clone(),
+                    first_run: hex(&a.first_run_id),
+                    role: m.role,
+                })
+            })
+            .collect();
         let mut after = Kept {
             team_version: change.team_version,
             leader,
+            members,
             ..before.clone()
         };
         match change.grant.as_deref() {
@@ -945,6 +1047,77 @@ mod tests {
         assert!(again.drop_flow("p", &three.flow_sha256).unwrap());
         assert_eq!(teams(&d.0).kept("p").unwrap().flow, None, "dropped on disk");
         assert!(!again.drop_flow("p", &three.flow_sha256).unwrap());
+    }
+
+    /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3a): a give of the kept flow is recorded, on disk, one per card (the newest), only
+    /// under the flow kept; a new flow or a stop forgets them all, and the statement's team is kept with its roles.
+    #[test]
+    fn a_flows_gives_are_kept_with_its_flow_and_go_with_it() {
+        let d = dir("given");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        let hour = NOW + 60 * 60 * 1000;
+        t.take(&statement(3, None), NOW).unwrap();
+        let given = |t: &HubTeams| -> Vec<(String, String)> {
+            t.kept("p")
+                .unwrap()
+                .flow_given
+                .into_iter()
+                .map(|g| (g.task, g.agent))
+                .collect()
+        };
+        let lead = lead();
+        assert_eq!(
+            t.kept("p").unwrap().members,
+            [KeptMember {
+                node: lead.node_id,
+                agent: lead.agent_id,
+                first_run: hex(&lead.first_run_id),
+                role: v1::TeamRole::Leader as i32,
+            }],
+            "the statement's team, with its roles"
+        );
+        let one = flow_statement(&owner, "d1", 2, b"one", hour);
+        assert!(
+            !t.record_flow_give("p", &one.flow_sha256, "t-1", "a")
+                .unwrap(),
+            "no flow kept"
+        );
+        t.take_flow(&one, NOW).unwrap();
+        assert!(
+            !t.record_flow_give("p", &[9; 32], "t-1", "a").unwrap(),
+            "another flow"
+        );
+        assert!(t
+            .record_flow_give("p", &one.flow_sha256, "t-1", "a")
+            .unwrap());
+        assert!(t
+            .record_flow_give("p", &one.flow_sha256, "t-2", "a")
+            .unwrap());
+        assert!(t
+            .record_flow_give("p", &one.flow_sha256, "t-1", "b")
+            .unwrap());
+        assert_eq!(
+            given(&teams(&d.0)),
+            [("t-2".into(), "a".into()), ("t-1".into(), "b".into())],
+            "on disk, the newest give of each card"
+        );
+        let shared = t.shared_flow("p").unwrap();
+        assert_eq!((shared.statement, shared.team_version), (one.clone(), 3));
+        let two = flow_statement(&owner, "d1", 3, b"two", hour);
+        t.take_flow(&two, NOW).unwrap();
+        assert!(
+            given(&t).is_empty(),
+            "a new flow forgets the old one's gives"
+        );
+        assert!(t
+            .record_flow_give("p", &two.flow_sha256, "t-3", "a")
+            .unwrap());
+        t.take(&statement(4, None), NOW).unwrap();
+        assert_eq!(given(&t).len(), 1, "a team statement keeps them");
+        assert!(t.drop_flow("p", &two.flow_sha256).unwrap());
+        assert!(given(&teams(&d.0)).is_empty(), "a stop forgets them");
     }
 
     /// t-2128 S7b (c1): the owner drops one project's kept numbers only while no node runs on the folder (its lock is free); the next

@@ -206,6 +206,33 @@ impl LeaderGives for ControlGives {
         })
     }
 
+    /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3a): a flow's give on a shared project as the hub carried it: this machine's policy
+    /// `flow`, read again for each give, then the control layer's checks ([`crate::control::hub_flow_dispatch`]), which ask the rates of
+    /// this machine's flows last.
+    fn receive_flow(
+        &self,
+        d: &agora_protocol::v1::TaskDispatch,
+    ) -> Result<agora_protocol::v1::CommandOk, Error> {
+        let ctx = self
+            .ctx
+            .upgrade()
+            .ok_or_else(|| Error::new(ErrorCode::Internal))?;
+        let now = crate::grants::now_ms();
+        crate::control::hub_flow_dispatch(
+            &ctx,
+            d,
+            now,
+            (self.flow_policy)().gives(),
+            &mut |giver, project| {
+                self.rates.lock().unwrap_or_else(|e| e.into_inner()).take(
+                    &AgentId::new(giver),
+                    project,
+                    now,
+                )
+            },
+        )
+    }
+
     /// t-3205 S11a: a leader's hand-on as the hub carried it, its probe: the policy by where the leader runs (checked again at each
     /// probe, the policy this node started with: having offered `team.move_on_quota.target.v1` is never trusted), then the control
     /// layer's checks before the look. A probe spends no rate; its dispatch does.

@@ -94,7 +94,7 @@ fn flow_enable(
 
 /// ADR-0169 decision 7 (t-6003 S3b-3b): the gives of flow `sha256` of `project` not typed yet are dropped and their cards given back,
 /// as a leader's are when its grant ends; one already typed into its agent stays with it.
-fn withdraw_flow_gives(ctx: &ControlContext, project: &str, sha256: &[u8]) -> usize {
+pub(super) fn withdraw_flow_gives(ctx: &ControlContext, project: &str, sha256: &[u8]) -> usize {
     super::withdraw_leader_gives(ctx, |t| {
         t.project == project && t.flow.is_some_and(|f| f.as_slice() == sha256)
     })

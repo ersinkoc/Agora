@@ -1,0 +1,643 @@
+//! ADR-0169 Amendment A decision 2 (t-6269 S3d-3a): a flow's give on a shared project, as the hub carries it to the target's machine
+//! (`TaskDispatch.flow_give`). The hub runs the flow and is the board's writer, but this node checks the give itself, against the
+//! owner's statement it keeps (decision 1, `hub-teams.json`) and never the hub's text:
+//!
+//! - the dispatch is a flow's give only: with a leader's give or hand-on beside it, a claim to replace, or a node's own board named, it
+//!   is malformed;
+//! - this machine's policy `flow` lets a flow give work to its agents (`flow.policy_off`);
+//! - the kept flow is the one given under, at the team version this node keeps (`flow.stale_version`; none kept: `flow.not_enabled`),
+//!   not expired by this node's clock and still vouched for by one of the owner's devices it trusts (`Grants::flow_statement_vouched`);
+//! - the target runs here in the project, under the identity the statement binds to the give's slot (an agent named there, or a member
+//!   of the kept team in the slot's role);
+//! - one that acts without asking only if the statement includes such agents;
+//! - the rates of this machine's flows, asked last.
+//!
+//! The routed-command gate ran before (`approval.grant_required` where typing is gated: an enabled flow is no person's grant). The give
+//! then goes as a flow's give on this node's own board does (`by_user` `flow:<name>`), through the shared board's claim with the hub's
+//! reference, and is recorded as delivered (decision 4's holder) while the flow is kept. A flow that ended meanwhile takes it back.
+
+use super::*;
+
+/// The hub's dispatch `d` of a flow's give (`d.flow_give` set), checked here; `now_ms` by this node's clock, `gives` this machine's
+/// policy `flow` (it lets a flow give work). `within_rates` is asked last, with the giver (`flow:<name>`) and the project.
+pub(crate) fn hub_flow_dispatch(
+    ctx: &ControlContext,
+    d: &v1::TaskDispatch,
+    now_ms: u64,
+    gives: bool,
+    within_rates: &mut dyn FnMut(&str, &str) -> bool,
+) -> Result<v1::CommandOk, Error> {
+    let give = d.flow_give.as_ref().ok_or_else(|| invalid("flow_give"))?;
+    if d.leader_give.is_some() || d.leader_transfer.is_some() {
+        return Err(invalid("flow_give"));
+    }
+    if d.replace_claim_revision != 0 {
+        return Err(invalid("replace_claim_revision"));
+    }
+    if !d.local_board_node_id.is_empty() {
+        return Err(invalid("local_board_node_id"));
+    }
+    let sha256: [u8; 32] = give
+        .flow_sha256
+        .as_slice()
+        .try_into()
+        .map_err(|_| invalid("flow_sha256"))?;
+    if !gives {
+        return Err(Error::new(ErrorCode::FlowPolicyOff).with("policy", "off"));
+    }
+    let project = agora_core::fold_project_id(&d.project_id).into_owned();
+    let missing = || capability_missing(agora_protocol::handshake::FLOW_SHARED_V1);
+    let mesh = ctx.mesh.as_ref().ok_or_else(missing)?;
+    let teams = mesh.hub_statements().ok_or_else(missing)?;
+    let kept = teams
+        .shared_flow(&project)
+        .ok_or_else(|| Error::new(ErrorCode::FlowNotEnabled))?;
+    let s = &kept.statement;
+    if s.flow_sha256.as_slice() != sha256.as_slice() || give.team_version != kept.team_version {
+        return Err(Error::new(ErrorCode::FlowStaleVersion));
+    }
+    // Checked again now (a device's trust can end after the statement was kept), with the expiry by this node's clock.
+    ctx.local_review_grants
+        .as_ref()
+        .ok_or_else(|| Error::new(ErrorCode::FlowNotEnabled))?
+        .flow_statement_vouched(s, now_ms)?;
+    let target = AgentId::new(d.agent_id.clone());
+    let first_run = ctx
+        .ledger
+        .as_ref()
+        .and_then(|ledger| ledger.get(target.as_str()))
+        .and_then(|entry| (!entry.ended).then_some(entry.first_run).flatten())
+        .ok_or_else(|| agent_not_found(&target))?;
+    let first_run = hex(&first_run);
+    if !bound_to_slot(
+        s,
+        &kept.members,
+        &give.slot,
+        &ctx.node_id,
+        &target,
+        &first_run,
+    ) {
+        return Err(invalid("agent_id"));
+    }
+    let skips =
+        {
+            let sup = ctx.sup();
+            if !sup.list().iter().any(|v| {
+                v.id == target && v.running && agora_core::same_project(&v.project, &project)
+            }) {
+                return Err(agent_not_found(&target));
+            }
+            sup.skips_permissions_now(&target)
+        };
+    if skips && !s.include_skip_permissions {
+        return Err(Error::new(ErrorCode::FlowPolicyOff).with("policy", "skip_permissions"));
+    }
+    let giver = format!("flow:{}", s.name);
+    if !within_rates(&giver, &project) {
+        return Err(Error::new(ErrorCode::MeshRateLimited));
+    }
+    let ok = super::actions::task_dispatch_as(
+        ctx,
+        &v1::TaskDispatch {
+            by_user: giver,
+            flow_give: None,
+            ..d.clone()
+        },
+        Some(crate::task_dispatch::LeaderTag {
+            project: project.clone(),
+            grant_version: kept.team_version,
+            expires_at_ms: s.expires_at_ms,
+            flow: Some(sha256),
+        }),
+    )?;
+    match teams.record_flow_give(&project, &sha256, &d.task_id, target.as_str()) {
+        Ok(true) => {}
+        // The flow was dropped while the card was claimed: a give held or queued under it is taken back now; one typed stays.
+        Ok(false) => {
+            super::flow::withdraw_flow_gives(ctx, &project, &sha256);
+            return Err(Error::new(ErrorCode::FlowNotEnabled));
+        }
+        // Not recorded, so no check of it is taken here (decision 4): said in the log, the give itself stands.
+        Err(e) => crate::log_line!(
+            "flow: {project} {}: task {}: the give to {} was not recorded ({})",
+            s.name,
+            d.task_id,
+            target.as_str(),
+            e.code.as_str()
+        ),
+    }
+    if crate::grants::now_ms() >= s.expires_at_ms {
+        super::flow::withdraw_flow_gives(ctx, &project, &sha256);
+        return Err(Error::new(ErrorCode::FlowNotEnabled));
+    }
+    Ok(ok)
+}
+
+/// Whether `agent` of node `node`, first run `first_run` (hex), is bound to `slot` in statement `s`: named there, or a member of the kept
+/// team in the slot's role. A slot the statement does not bind binds no one.
+fn bound_to_slot(
+    s: &v1::FlowStatement,
+    members: &[crate::mesh_server::hub_team::KeptMember],
+    slot: &str,
+    node: &str,
+    agent: &AgentId,
+    first_run: &str,
+) -> bool {
+    use v1::flow_role_binding::To;
+    let member = |m: &&crate::mesh_server::hub_team::KeptMember| {
+        m.node == node && m.agent == agent.as_str() && m.first_run == first_run
+    };
+    match s
+        .bindings
+        .iter()
+        .find(|b| b.slot == slot)
+        .and_then(|b| b.to.as_ref())
+    {
+        Some(To::Role(role)) => {
+            *role != v1::TeamRole::Unspecified as i32
+                && members.iter().filter(member).any(|m| m.role == *role)
+        }
+        Some(To::Agent(named)) => {
+            named.node_id == node
+                && named.agent_id == agent.as_str()
+                && hex(&named.first_run_id) == first_run
+                && members.iter().any(|m| member(&m))
+        }
+        None => false,
+    }
+}
+
+fn invalid(field: &str) -> Error {
+    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
+}
+
+fn agent_not_found(agent: &AgentId) -> Error {
+    Error::new(ErrorCode::AgentNotFound).with("agent_id", agent.as_str())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+    use v1::flow_role_binding::To;
+
+    const P: &str = "p";
+    const NOW: u64 = 1_800_000_000_000;
+    const HOUR: u64 = 60 * 60 * 1000;
+
+    struct Nobody;
+    impl crate::approvals::Verifier for Nobody {
+        fn verify(&self, _device: &str, _message: &[u8], _signature: &[u8]) -> bool {
+            false
+        }
+    }
+
+    struct Node {
+        ctx: ControlContext,
+        mesh: Arc<crate::mesh_server::MeshServer>,
+        grants: Arc<crate::grants::Grants>,
+        dir: PathBuf,
+        owner: EcdsaKeyPair,
+    }
+
+    impl Drop for Node {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn supervisor() -> crate::supervisor::Supervisor {
+        crate::supervisor::Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        })
+    }
+
+    fn dir_of(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("agora-flow-give-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// Node `n` with project `p` checked out at `root`, the owner's device `dev-1` trusted and a ledger; the hub's statements of
+    /// `project` are kept once [`statements`] opens them.
+    fn node_with(dir: PathBuf, sup: crate::supervisor::Supervisor, root: PathBuf) -> Node {
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let rng = ring::rand::SystemRandom::new();
+        let alg = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(alg, &rng).unwrap();
+        let owner = EcdsaKeyPair::from_pkcs8(alg, pkcs8.as_ref(), &rng).unwrap();
+        let trust = data.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        crate::device_trust::confirm(&trust, "dev-1", owner.public_key().as_ref(), true).unwrap();
+        let approvals = Arc::new(crate::approvals::NodeApprovals::new("n", Box::new(Nobody)));
+        let grants = Arc::new(
+            crate::grants::Grants::new("n", approvals, crate::grants::SignedCommands::default())
+                .with_owner_file(trust),
+        );
+        let mesh = Arc::new(
+            crate::mesh_server::MeshServer::new(
+                &dir.join("m"),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap(),
+        );
+        let ctx = ControlContext::new(
+            Arc::new(Mutex::new(sup)),
+            vec![crate::control::ProjectEntry {
+                id: P.into(),
+                name: P.into(),
+                root,
+            }],
+            dir.join("worktrees"),
+            "n".into(),
+            None,
+            Some(Arc::clone(&mesh)),
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        )
+        .with_local_review_grants(Arc::clone(&grants))
+        .with_ledger(Arc::new(crate::ledger::Ledger::in_memory()));
+        Node {
+            ctx,
+            mesh,
+            grants,
+            dir,
+            owner,
+        }
+    }
+
+    /// The hub's statements of `project` (its folded id, as the agents here name it) are kept from now on.
+    fn statements(n: &Node, project: &str) {
+        n.mesh
+            .set_hub_statements(Arc::new(crate::mesh_server::hub_team::HubTeams::open(
+                &n.dir.join("data"),
+                Arc::clone(&n.grants),
+                [project],
+            )));
+    }
+
+    fn node(tag: &str) -> Node {
+        let dir = dir_of(tag);
+        let root = dir.join(P);
+        let n = node_with(dir, supervisor(), root);
+        statements(&n, P);
+        n
+    }
+
+    fn identity(node: &str, agent: &str, run: u8) -> v1::TeamAgentIdentity {
+        v1::TeamAgentIdentity {
+            node_id: node.into(),
+            agent_id: agent.into(),
+            first_run_id: vec![run; 16],
+        }
+    }
+
+    /// The ledger's record of `agent`, first run `run`.
+    fn started(n: &Node, project: &str, agent: &str, run: u8) {
+        n.ctx.ledger.as_ref().unwrap().observe(
+            &v1::event::Body::AgentStarted(v1::AgentStarted {
+                agent_id: agent.into(),
+                run_id: vec![run; 16],
+                project_id: project.into(),
+                kind: "shell".into(),
+                ..Default::default()
+            }),
+            NOW,
+        );
+    }
+
+    /// The hub's statement at version 3: a leader on `n2`, and `agent` (first run 7) of this node as a developer.
+    fn team(project: &str, agent: &str) -> v1::TeamChanged {
+        v1::TeamChanged {
+            project_id: project.into(),
+            team_version: 3,
+            upserted: vec![
+                v1::TeamMember {
+                    agent: Some(identity("n2", "lead", 1)),
+                    role: v1::TeamRole::Leader as i32,
+                    bound_run_id: vec![2; 16],
+                },
+                v1::TeamMember {
+                    agent: Some(identity("n", agent, 7)),
+                    role: v1::TeamRole::Developer as i32,
+                    bound_run_id: Vec::new(),
+                },
+            ],
+            full: true,
+            ..Default::default()
+        }
+    }
+
+    /// The owner's flow at version 3, signed by `dev-1` an hour before it ends at `expires`: `developer` is the role, `named` names
+    /// `agent` of this node (first run 7), `stranger` names it with another first run, and `reviewer` is a role it does not have.
+    fn flow(
+        key: &EcdsaKeyPair,
+        project: &str,
+        agent: &str,
+        expires: u64,
+        skips: bool,
+    ) -> v1::FlowStatement {
+        let bytes = b"format = 1\nname = \"triage\"\n".to_vec();
+        let role = |slot: &str, role: v1::TeamRole| v1::FlowRoleBinding {
+            slot: slot.into(),
+            to: Some(To::Role(role as i32)),
+        };
+        let named = |slot: &str, run: u8| v1::FlowRoleBinding {
+            slot: slot.into(),
+            to: Some(To::Agent(identity("n", agent, run))),
+        };
+        let mut s = v1::FlowStatement {
+            project_id: project.into(),
+            name: "triage".into(),
+            flow_sha256: ring::digest::digest(&ring::digest::SHA256, &bytes)
+                .as_ref()
+                .to_vec(),
+            flow: bytes,
+            bindings: vec![
+                role("developer", v1::TeamRole::Developer),
+                named("named", 7),
+                role("reviewer", v1::TeamRole::Reviewer),
+                named("stranger", 8),
+            ],
+            include_skip_permissions: skips,
+            team_version: 3,
+            issued_at_ms: expires - HOUR,
+            expires_at_ms: expires,
+            nonce: "0123456789abcdef0123456789abcdef".into(),
+            signer_device_id: "dev-1".into(),
+            ..Default::default()
+        };
+        s.signature = key
+            .sign(
+                &ring::rand::SystemRandom::new(),
+                &agora_protocol::flow::message_of(&s),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        s
+    }
+
+    /// `n` keeps the team of [`team`] and the flow `s`.
+    fn keep(n: &Node, agent: &str, s: &v1::FlowStatement) {
+        n.mesh
+            .take_team_statement(&team(&s.project_id, agent))
+            .unwrap();
+        n.mesh.hub_statements().unwrap().take_flow(s, NOW).unwrap();
+    }
+
+    fn give(s: &v1::FlowStatement, slot: &str, agent: &str) -> v1::TaskDispatch {
+        v1::TaskDispatch {
+            project_id: s.project_id.clone(),
+            task_id: "t-1".into(),
+            agent_id: agent.into(),
+            by_user: "flow:anything".into(),
+            dispatch_ref: vec![0xAB; 24],
+            flow_give: Some(v1::FlowGive {
+                flow_sha256: s.flow_sha256.clone(),
+                slot: slot.into(),
+                team_version: 3,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn code(r: Result<v1::CommandOk, Error>) -> (String, String) {
+        let e = r.unwrap_err();
+        let said = ["field", "policy", "agent_id"]
+            .iter()
+            .find_map(|k| match e.params.get(*k) {
+                Some(agora_protocol::ParamValue::Str(s)) => Some(s.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        (e.code.as_str().to_string(), said)
+    }
+
+    fn pair(code: &str, said: &str) -> (String, String) {
+        (code.into(), said.into())
+    }
+
+    /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3a): a flow's give the hub carries is checked against the flow this node kept from
+    /// the owner's statement, never trusted from the carrier. Malformed beside a leader's give or hand-on, a claim to replace or a node's
+    /// own board; refused under the policy `flow = off`, with no flow kept, under another flow or team version, after the flow's end, for
+    /// an agent this node has no record of, one not bound to the slot (another role, another first run, a slot the flow does not bind),
+    /// and one that does not run. The rates are asked only after every check.
+    #[test]
+    fn a_carried_flow_give_is_held_to_the_flow_this_node_kept() {
+        let n = node("checks");
+        let s = flow(&n.owner, P, "b", NOW + HOUR, false);
+        let asked = std::cell::Cell::new(0);
+        let r = |d: &v1::TaskDispatch, now: u64, gives: bool| {
+            hub_flow_dispatch(&n.ctx, d, now, gives, &mut |giver, project| {
+                assert_eq!((giver, project), ("flow:triage", P));
+                asked.set(asked.get() + 1);
+                true
+            })
+        };
+        let plain = give(&s, "developer", "b");
+        let mut beside_leader = plain.clone();
+        beside_leader.leader_give = Some(Box::new(v1::TeamLeaderGive::default()));
+        let mut beside_hand_on = plain.clone();
+        beside_hand_on.leader_transfer = Some(Box::default());
+        let mut replacing = plain.clone();
+        replacing.replace_claim_revision = 4;
+        let mut bound = plain.clone();
+        bound.local_board_node_id = "n".into();
+        let mut short = plain.clone();
+        short.flow_give.as_mut().unwrap().flow_sha256.pop();
+        for (d, said) in [
+            (beside_leader, "flow_give"),
+            (beside_hand_on, "flow_give"),
+            (replacing, "replace_claim_revision"),
+            (bound, "local_board_node_id"),
+            (short, "flow_sha256"),
+        ] {
+            assert_eq!(
+                code(r(&d, NOW, true)),
+                pair("protocol.invalid_message", said)
+            );
+        }
+        assert_eq!(code(r(&plain, NOW, false)), pair("flow.policy_off", "off"));
+        assert_eq!(
+            code(r(&plain, NOW, true)),
+            pair("flow.not_enabled", ""),
+            "none kept"
+        );
+        started(&n, P, "b", 7);
+        keep(&n, "b", &s);
+        let mut other_flow = plain.clone();
+        other_flow.flow_give.as_mut().unwrap().flow_sha256 = vec![9; 32];
+        let mut other_version = plain.clone();
+        other_version.flow_give.as_mut().unwrap().team_version = 2;
+        for d in [other_flow, other_version] {
+            assert_eq!(code(r(&d, NOW, true)), pair("flow.stale_version", ""));
+        }
+        assert_eq!(
+            code(r(&plain, NOW + HOUR, true)),
+            pair("flow.not_enabled", ""),
+            "ended by this node's clock"
+        );
+        assert_eq!(
+            code(r(&give(&s, "developer", "c"), NOW, true)),
+            pair("agent.not_found", "c"),
+            "no record of the agent here"
+        );
+        for slot in ["reviewer", "stranger", "nobody"] {
+            assert_eq!(
+                code(r(&give(&s, slot, "b"), NOW, true)),
+                pair("protocol.invalid_message", "agent_id"),
+                "{slot}"
+            );
+        }
+        for slot in ["developer", "named"] {
+            assert_eq!(
+                code(r(&give(&s, slot, "b"), NOW, true)),
+                pair("agent.not_found", "b"),
+                "{slot}: bound, and not running"
+            );
+        }
+        assert_eq!(asked.get(), 0, "no rate spent on a give that fails a check");
+        assert!(n
+            .mesh
+            .hub_statements()
+            .unwrap()
+            .kept(P)
+            .unwrap()
+            .flow_given
+            .is_empty());
+    }
+
+    /// ADR-0169 Amendment A decision 2: on a machine whose `signed_commands` gates typing, a flow's give also needs a live person grant
+    /// covering its target, as any routed dispatch does; the owner's flow does not stand in for it.
+    #[test]
+    fn a_carried_flow_give_needs_a_person_grant_where_typing_is_gated() {
+        let n = node("gated");
+        let s = flow(&n.owner, P, "b", NOW + HOUR, false);
+        let gated = crate::grants::Grants::new(
+            "n",
+            Arc::new(crate::approvals::NodeApprovals::new("n", Box::new(Nobody))),
+            crate::grants::SignedCommands(vec!["terminal.input".into()]),
+        );
+        assert_eq!(
+            gated
+                .gate(&Cmd::TaskDispatch(give(&s, "developer", "b")), NOW)
+                .unwrap_err()
+                .code,
+            ErrorCode::ApprovalGrantRequired
+        );
+    }
+
+    /// ADR-0169 Amendment A decision 2: a running agent that acts without asking is given the flow's work only when the statement
+    /// includes such agents; with it, the give passes every check and asks the rates (here spent).
+    #[test]
+    fn a_carried_flow_give_to_an_agent_that_skips_permissions_needs_the_statement_to_say_so() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        if !std::process::Command::new("sh")
+            .args(["-c", "true"])
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            crate::log_line!("skipped: no `sh` on PATH");
+            return;
+        }
+        for skips in [false, true] {
+            let dir = dir_of(if skips { "skips-yes" } else { "skips-no" });
+            let repo = dir.join("proj");
+            std::fs::create_dir_all(&repo).unwrap();
+            for args in [
+                &["init", "-q", "-b", "main"][..],
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "maintenance.auto=false",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "init",
+                ][..],
+            ] {
+                assert!(std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .status()
+                    .unwrap()
+                    .success());
+            }
+            let mut sup = supervisor();
+            sup.register(
+                agora_adapters::Manifest::parse(
+                    "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = [\"sh\"]\n\
+                     [[launch.option]]\nid = \"skip\"\nlabel = \"option-skip\"\nargs = [\"-s\"]\nskips_permissions = true\n",
+                )
+                .unwrap(),
+            );
+            let n = node_with(dir, sup, repo);
+            let begun = super::super::execute::execute(
+                &n.ctx,
+                &Cmd::AgentStart(v1::AgentStart {
+                    project_id: P.into(),
+                    kind: "shell".into(),
+                    launch_options: vec!["skip".into()],
+                    confirmed_launch_options: vec!["skip".into()],
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            let Some(v1::command_ok::Result::AgentStart(begun)) = begun.result else {
+                panic!("not a start");
+            };
+            let target = begun.agent_id;
+            // The agent names the project by its checkout's id, as the hub's statements do.
+            let project = n
+                .ctx
+                .sup()
+                .list()
+                .into_iter()
+                .find(|v| v.id.as_str() == target)
+                .unwrap()
+                .project;
+            statements(&n, &project);
+            started(&n, &project, &target, 7);
+            let s = flow(&n.owner, &project, &target, NOW + HOUR, skips);
+            keep(&n, &target, &s);
+            let given = hub_flow_dispatch(
+                &n.ctx,
+                &give(&s, "developer", &target),
+                NOW,
+                true,
+                &mut |_, _| false,
+            );
+            let expected = if skips {
+                pair("mesh.rate_limited", "")
+            } else {
+                pair("flow.policy_off", "skip_permissions")
+            };
+            assert_eq!(code(given), expected, "include_skip_permissions = {skips}");
+            let _ = super::super::execute::execute(
+                &n.ctx,
+                &Cmd::AgentStop(v1::AgentStop {
+                    agent_id: target,
+                    ..Default::default()
+                }),
+            );
+        }
+    }
+}

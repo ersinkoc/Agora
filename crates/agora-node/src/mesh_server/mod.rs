@@ -951,6 +951,19 @@ pub trait LeaderGives: Send + Sync {
         )
     }
 
+    /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3a): a flow's give on a shared project as the hub carried it (`TaskDispatch.flow_give`):
+    /// this machine's policy `flow`, then the control layer's checks against the statement it kept. A carrier that takes none answers
+    /// `protocol.capability_missing` `flow.shared.v1`.
+    fn receive_flow(
+        &self,
+        _dispatch: &agora_protocol::v1::TaskDispatch,
+    ) -> Result<agora_protocol::v1::CommandOk, agora_protocol::Error> {
+        Err(
+            agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::FLOW_SHARED_V1),
+        )
+    }
+
     /// t-3205 S11a: then its replacing dispatch (`TaskDispatch.leader_transfer`): the policy again, the grant again, the rates.
     fn receive_transfer(
         &self,

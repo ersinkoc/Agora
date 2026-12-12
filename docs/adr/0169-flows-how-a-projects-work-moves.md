@@ -259,6 +259,9 @@ it, until the window has a place for it (the follow-up stays); when the project 
   `FLOW_STEP` history and the run in one `store_board`, the owner's device checked before each step, messages as mesh posts from
   `flow`, and a give or a check paused until S3d-3 and S3d-4. `TaskSnapshot.flow_run` on shared cards needs a field the events carry
   (`TaskChanged.flow_run`, in `docs/backlog/decisions.md`), so it waits for the maintainer.
+- Built (S3d-3a): the node's half of decision 2. A carried `flow_give` is checked against the statement and team the node kept
+  (`hub-teams.json` now keeps the statement's members and roles), dispatched as `flow:<name>` through the shared claim with the hub's
+  reference, and recorded as delivered beside the kept flow (the holder of decision 4), dropped with it. Dormant until S3d-4.
 
 ### Build order
 

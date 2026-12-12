@@ -329,6 +329,7 @@ flow-budget_spent = The flow is paused: { $limit ->
     } Turn it on again to go on.
 flow-policy_off = { $policy ->
         [give] This machine lets a flow give work to its agents, but does not run a flow's checks.
+        [skip_permissions] The flow cannot give work to an agent that acts without asking.
        *[off] This machine does not take part in flows.
     }
 flow-check_refused = This machine did not run the flow's check{ $reason ->

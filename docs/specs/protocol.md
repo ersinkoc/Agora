@@ -3933,7 +3933,8 @@ make it the only thing that gives a leader anything.
   `protocol.capability_missing` `team.statement.local`, as for `MeshPost`.
   It keeps per project, in `hub-teams.json` in its data folder and on disk before it answers `empty`, the highest team version it took
   (a lower one is `team.grant_refused` `reason` `version`, with `kept_version` and `team_version`, said once in its log), the newest grant version it saw, the last version it saw no grant in force,
-  and the grant in force as the owner's signed bytes. A grant is kept only when its project is the statement's, its shape holds, it
+  the grant in force as the owner's signed bytes, and the statement's members with their roles (ADR-0169 Amendment A, S3d-3a: a flow's
+  give the hub carries is held to the slot's role by them). A grant is kept only when its project is the statement's, its shape holds, it
   names the statement's leader bound to its run, its version is at most the statement's, at least the newest grant version and above
   the last end, the same bytes as a grant kept at that version, and one of the owner's devices this machine trusts vouches for it
   (which renews no trust). A grant refused only for its signature moves the newest grant version to its own, so the grant it replaced
@@ -4186,8 +4187,17 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
     `team_version` 3): the flow's give, set only by the hub beside `by_user` `flow:<name>`. The node checks it against the statement it
     keeps (its policy, the hash, the expiry by its own clock, the agent bound to the slot and running in the project, skip permissions,
     the routed-command gate), never against the hub's text; one carried with `leader_give`, `leader_transfer` or a non-zero
-    `replace_claim_revision` is refused. Until the build steps the hub refuses a client's dispatch carrying one, whatever its role
-    (`auth.forbidden`), and a node answers one `protocol.capability_missing` `capability` `flow.shared.v1`.
+    `replace_claim_revision` is refused. The hub refuses a client's dispatch carrying one, whatever its role (`auth.forbidden`). The
+    node's checks are built (S3d-3a, `control/hub_flow_give.rs`), in this order: malformed beside a leader's give or hand-on, a claim to
+    replace, a node's own board or a hash not 32 bytes (`protocol.invalid_message` `field`); the policy (`flow.policy_off` `policy`
+    `off`); a flow kept (`flow.not_enabled`) with that hash at the team version kept (`flow.stale_version`), not expired and still
+    vouched for (`flow.not_enabled`, `approval.signature_invalid`); the agent known to this node's ledger and running in the project
+    (`agent.not_found`), bound to the slot, as named in the statement or a member of the kept team in the slot's role, by its first run
+    (`protocol.invalid_message` `field` `agent_id`); one that acts without asking only with `include_skip_permissions` (`flow.policy_off`
+    `policy` `skip_permissions`); then the machine's flow rates (`mesh.rate_limited`). It then goes as a flow's give on a node's own board
+    does (`by_user` `flow:<name>`, taken back with its flow), through the shared board's claim with the hub's `dispatch_ref`, and the
+    node records it (task, agent, flow) beside the kept flow, dropped with it. A node that has no carrier of gives answers
+    `protocol.capability_missing` `capability` `flow.shared.v1`; no node offers it until S3d-4.
   - **`TaskHistoryKind.FLOW_STEP`** (20, t-6003 Q1): a step the flow in force took on the task, written by the board's writer: the
     actor `flow:<name>`, for the person who enabled it; `text` the step, why (the check's outcome or the board fact) and the loop count.
 - **Error codes**: `flow.not_enabled`, `flow.budget_spent` (`limit`), `flow.policy_off` (`policy`), `flow.check_refused` (`reason`),
