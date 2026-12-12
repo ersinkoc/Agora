@@ -948,6 +948,56 @@ pub fn over_budget(data_dir: &Path, now_ms: u64) -> Vec<String> {
     held.into_iter().collect()
 }
 
+/// t-6322 (ADR-0167 Amendment B point 7), for `agora doctor`: the resumes for mail the record holds ([`audit_resume`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ResumeRecord {
+    /// The latest `resumed` within the last day: the agent and when.
+    pub last: Option<(String, u64)>,
+    /// The agents a bound held back within the last hour (`resume_budget`, `machine_budget`, `plan_limit`) and not resumed since,
+    /// sorted.
+    pub held: Vec<String>,
+}
+
+/// t-6322: reads [`ResumeRecord`] from the audit file in `data_dir` as of `now_ms`.
+pub fn resume_record(data_dir: &Path, now_ms: u64) -> ResumeRecord {
+    let Ok(text) = std::fs::read_to_string(data_dir.join(AUDIT_FILE)) else {
+        return ResumeRecord::default();
+    };
+    let day = now_ms.saturating_sub(24 * 60 * 60 * 1000);
+    let hour = now_ms.saturating_sub(60 * 60 * 1000);
+    let mut out = ResumeRecord::default();
+    let mut held = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        let mut words = line.split(' ');
+        let (Some(at), Some("mesh_resume"), Some(id)) = (words.next(), words.next(), words.next())
+        else {
+            continue;
+        };
+        let Ok(at) = at.parse::<u64>() else {
+            continue;
+        };
+        let outcome = words.nth(1).unwrap_or("");
+        if outcome == "resumed" {
+            held.remove(id);
+            if at >= day && out.last.as_ref().is_none_or(|(_, t)| at >= *t) {
+                out.last = Some((id.to_string(), at));
+            }
+        } else if at >= hour
+            && [
+                " skipped reason=resume_budget",
+                " skipped reason=machine_budget",
+                " skipped reason=plan_limit",
+            ]
+            .iter()
+            .any(|w| line.ends_with(w))
+        {
+            held.insert(id.to_string());
+        }
+    }
+    out.held = held.into_iter().collect();
+    out
+}
+
 /// Delivers `attempt` on a thread of its own (a terminal agent's looks pause; an adapter's answer is waited for), then tells
 /// `notices`. A structured agent gets it as a prompt only while it is between turns (never queued behind one), shown in the
 /// conversation as the node's notice (ADR-0167); a terminal agent by the startup rule ([`crate::spawn::deliver_by_rule`]). Neither
@@ -1788,6 +1838,84 @@ mod tests {
             after.lines().filter(|l| l.ends_with("no_leader")).count(),
             2,
             "{after}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-6322: the record of resumes for mail reads the latest one within a day and the agents a bound held back within the hour and
+    /// not resumed since; a line of the notices is not one of them.
+    #[test]
+    fn the_resume_record_reads_the_last_resume_and_the_held_agents() {
+        let d = std::env::temp_dir().join(format!("agora-resume-record-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(resume_record(&d, 0), ResumeRecord::default(), "no file");
+        let hour = 60 * 60 * 1000;
+        let now = 100 * hour;
+        let path = d.join(AUDIT_FILE);
+        let id = |s: &str| AgentId::new(s);
+        audit_resume(
+            &path,
+            now - 30 * hour,
+            &id("agent-1"),
+            1,
+            "resumed senders=1 fresh=0",
+        );
+        audit_resume(
+            &path,
+            now - 2 * hour,
+            &id("agent-2"),
+            2,
+            "resumed senders=1 fresh=1",
+        );
+        audit_resume(
+            &path,
+            now - 2 * hour,
+            &id("agent-3"),
+            1,
+            "skipped reason=resume_budget",
+        );
+        audit_resume(
+            &path,
+            now - 10_000,
+            &id("agent-4"),
+            1,
+            "skipped reason=plan_limit",
+        );
+        audit_resume(
+            &path,
+            now - 9_000,
+            &id("agent-5"),
+            1,
+            "skipped reason=machine_budget",
+        );
+        audit_resume(
+            &path,
+            now - 8_000,
+            &id("agent-5"),
+            1,
+            "resumed senders=1 fresh=0",
+        );
+        audit_resume(
+            &path,
+            now - 7_000,
+            &id("agent-6"),
+            1,
+            "skipped reason=no_leader",
+        );
+        audit(
+            &path,
+            now - 6_000,
+            &id("agent-7"),
+            1,
+            Outcome::Skipped(Skip::Budget),
+        );
+        assert_eq!(
+            resume_record(&d, now),
+            ResumeRecord {
+                last: Some(("agent-5".into(), now - 8_000)),
+                held: vec!["agent-4".into()],
+            }
         );
         let _ = std::fs::remove_dir_all(&d);
     }

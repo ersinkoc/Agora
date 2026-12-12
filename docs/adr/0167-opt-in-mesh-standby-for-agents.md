@@ -164,7 +164,9 @@ data on existing messages. If the build finds otherwise, it stops and asks.
    the plan limit read per kind from the windows the node last sent; Amendment C's first turn waived for that run's notice);
 4. the sender's notice, shared with t-6321's (built: ADR-0175's `delivery_waiting` notice, `notice=gone route=resume`, the reason
    word as audited, `ended` when the line does not cover the items);
-5. the reach words, `agora doctor`, mesh-tools.md;
+5. the reach words, `agora doctor`, mesh-tools.md (built: a dormant agent is listed `ended` with reach `resume`, no word for an ended
+   agent that is not dormant; the window's line for `resume` is t-6332's; doctor's `mesh-wake-resume-*`, `mesh-resume-last`,
+   `mesh-resume-held`);
 6. an end-to-end check with `agora-fake-agent`: a run that ended by itself is resumed by its leader's message and reads it; a run a
    person stopped is not, and the sender is told.
 

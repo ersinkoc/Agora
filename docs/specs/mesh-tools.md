@@ -235,6 +235,11 @@ A running agent no mail can reach says `reach` `none` with `reach_reason` `no_me
 given no mesh tools (no `[mcp]`, as antigravity's) and nothing finished MCP `initialize` on its socket within 2 minutes of the node
 first seeing it. It clears as soon as something connects (a person may run an agent in a plain shell), and the node never types a
 wake into such an agent, since it could not read its inbox.
+A dormant agent (Amendment B, below) is listed too, in `agents_list` and `workspace_status` rows of this node's agents of its
+project, with `state` `ended` (`doing` `ended`) and `reach` `resume`: its run ended by itself, its mail is kept, and a direct item
+the machine's `mesh.wake_resume` covers brings it back (under `leader`, its leader's items, as `wake` reads). It is still no caller
+and in no `#channel`, and a `handoff`, an `ask` or a dispatch to it is refused with `mesh.recipient_unknown` (a handoff waits for
+step 2b-2). An agent that ended and is not dormant is not listed and has no reach: its mail is refused.
 
 **Resume for mail (Amendment B, t-6322).** The node policy line `mesh.wake_resume = off | leader | any` (default `leader`; any other
 value and an unreadable policy file are `off`; read when the node starts) is the owner's consent to resume an agent of this machine
@@ -255,7 +260,9 @@ where it has one, else a new process in that folder. Back on the mesh, the agent
 machine's `mesh.wake_terminal` covers gets the fixed notice as above, without waiting for a first turn (no person opened that
 session); the quiet time, the empty box and the typed check still hold. Each try is a line of
 `<data>/mesh-notices.log`: `<ms> mesh_resume <ID> count=<n> resumed senders=<k> fresh=<0|1>` (how many distinct senders' items
-brought it back, and whether it began a new session) or `… skipped reason=<word>`. A person's stop, the owner's
+brought it back, and whether it began a new session) or `… skipped reason=<word>`. `agora doctor` names the line's value
+(`mesh-wake-resume-off`, `-leader` or `-any`), the latest resume within a day (`mesh-resume-last`) and, as a warning, the agents a
+bound held back within the hour (`mesh-resume-held`). A person's stop, the owner's
 per-run `agora agent standby ID off`, forgetting the agent, or the line `off` keep an agent from going dormant or drop it.
 When the node does not resume a dormant agent for what came (the line does not cover the items, or a skip above), each sender of
 those items, an agent here or one on another machine (through its machine, as below), gets one `delivery_waiting` notice from the

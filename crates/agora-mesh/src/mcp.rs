@@ -1492,7 +1492,7 @@ impl McpConnection {
                 ) {
                     return bad();
                 }
-                let list = mesh.agents_list(project);
+                let list = mesh.listed_agents(project, now);
                 let rows: Vec<Value> = list
                     .iter()
                     .map(|a| crate::awareness::list_row(mesh, a, now))

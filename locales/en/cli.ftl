@@ -338,6 +338,14 @@ doctor-mesh-wake-terminal-leader = When its project's leader sends a message to 
 doctor-mesh-wake-terminal-any = When any agent sends a message to an idle agent in a terminal on this machine, Agora types one line telling it to read its messages, once no one has typed there for 2 minutes (policy: mesh.wake_terminal = any). "agora agent standby AGENT_ID off" leaves one agent out.
 doctor-mesh-wake-terminal-off = Agora does not type into agents in a terminal on this machine for messages sent to them, unless you put one in standby (policy: mesh.wake_terminal = off).
 doctor-mesh-standby-budget = These agents in standby were started for messages from other agents { $limit } times this hour, so Agora starts no more turns for them until the hour is over: { $detail }. Two agents answering each other can do this; their messages stay waiting.
+doctor-mesh-wake-resume-leader = When its project's leader sends a message to an agent on this machine whose session ended by itself (within 7 days), Agora brings it back in the same folder to read it (policy: mesh.wake_resume = leader). An agent you stopped or forgot is never brought back. "agora agent standby AGENT_ID off" leaves one agent out.
+doctor-mesh-wake-resume-any = When any agent sends a message to an agent on this machine whose session ended by itself (within 7 days), Agora brings it back in the same folder to read it (policy: mesh.wake_resume = any). An agent you stopped or forgot is never brought back. "agora agent standby AGENT_ID off" leaves one agent out.
+doctor-mesh-wake-resume-off = Agora does not bring back agents whose session ended for messages sent to them; their senders are refused (policy: mesh.wake_resume = off).
+doctor-mesh-resume-last = The last agent brought back for its messages: { $detail }, { $minutes ->
+    [one] 1 minute ago
+   *[other] { $minutes } minutes ago
+}.
+doctor-mesh-resume-held = Agora did not bring these agents back for their messages this hour because a limit holds (at most 3 per agent and 10 per machine an hour, or their plan is nearly used up): { $detail }. Their senders were told.
 doctor-policy-problems = { $detail ->
     [one] One line
    *[other] { $detail } lines

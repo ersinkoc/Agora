@@ -91,6 +91,8 @@ pub fn state_doing(state: &str, latest: Option<&str>) -> String {
         ("blocked", _) => "waiting for approval".into(),
         ("idle", _) => "idle".into(),
         ("done", _) => "finished".into(),
+        // t-6322: a dormant agent's row (its run ended by itself; mail brings it back).
+        ("ended", _) => "ended".into(),
         _ => "state unknown".into(),
     }
 }
@@ -293,7 +295,7 @@ pub fn local_status(mesh: &Mesh, caller: &AgentId, now_ms: u64) -> Result<Value,
         .ok_or_else(|| MeshError::UnknownAgent(caller.as_str().to_string()))?
         .clone();
     let agents: Vec<Value> = mesh
-        .agents_list(Some(&me.project))
+        .listed_agents(Some(&me.project), now_ms)
         .iter()
         .take(MAX_AGENTS)
         .map(|a| {

@@ -431,6 +431,11 @@ pub const REACH_UNREAD: &str = "unread";
 /// t-6321 (ADR-0175 decision 6): nothing reaches it: no mesh tools, so it cannot read its inbox whatever wakes it. Its reason is
 /// [`Mesh::reach_reason`].
 pub const REACH_NONE: &str = "none";
+/// t-6322 (ADR-0167 Amendment B point 7): its run ended by itself and it is dormant: its mail is kept, and a direct item the machine's
+/// `mesh.wake_resume` covers brings it back (under `leader`, its leader's items, as [`REACH_WAKE`] reads).
+pub const REACH_RESUME: &str = "resume";
+/// t-6322: the state a dormant agent's row says ([`Mesh::listed_agents`]): ended, not working, idle or waiting.
+pub const STATE_ENDED: &str = "ended";
 /// t-6321: why a run's reach is [`REACH_NONE`]: its kind is given no mesh tools and nothing connected to its mesh socket.
 pub const REASON_NO_MESH_TOOL: &str = "no_mesh_tool";
 
@@ -1700,6 +1705,27 @@ impl Mesh {
     }
 
     /// `agents_list`: peers in a project (all projects when `None`), the caller included.
+    /// t-6322 (ADR-0167 Amendment B point 7): the agents a listing shows ([`Self::agents_list`]) and the dormant ones of `project` (all
+    /// projects when `None`), each with the state [`STATE_ENDED`], so a sender sees before writing that its mail will bring one back
+    /// ([`Self::reach`] says [`REACH_RESUME`]). A dormant agent is still never a caller nor in a `#channel`.
+    pub fn listed_agents(&self, project: Option<&str>, now_ms: u64) -> Vec<AgentInfo> {
+        let mut list = self.agents_list(project);
+        list.extend(
+            self.dormant
+                .iter()
+                .filter(|(id, (info, until))| {
+                    *until > now_ms
+                        && !self.agents.contains_key(*id)
+                        && project.is_none_or(|p| info.project == p)
+                })
+                .map(|(_, (info, _))| AgentInfo {
+                    state: STATE_ENDED.into(),
+                    ..info.clone()
+                }),
+        );
+        list
+    }
+
     pub fn agents_list(&self, project: Option<&str>) -> Vec<AgentInfo> {
         self.agents
             .values()
@@ -2598,7 +2624,9 @@ impl Mesh {
     /// ADR-0167 point 4: how a message reaches `agent` now: `waiting` (an `inbox_wait` of its own is open), `wake` (its run is
     /// enrolled in standby: a direct item starts a turn) or `unread` (neither: it is only counted until the agent reads its inbox).
     pub fn reach(&self, agent: &AgentId) -> &'static str {
-        if self.no_route.contains_key(agent) {
+        if self.dormant.contains_key(agent) && !self.agents.contains_key(agent) {
+            REACH_RESUME
+        } else if self.no_route.contains_key(agent) {
             REACH_NONE
         } else if self.in_inbox_wait(agent) {
             REACH_WAITING
@@ -6539,6 +6567,59 @@ mod tests {
         m.unregister(&id("a"), 11 * MIN);
         m.notice_overdue(&near, &unread_notice(1), 11 * MIN);
         assert!(waiting_notices(&m, "b").is_empty());
+    }
+
+    /// t-6322 (ADR-0167 Amendment B point 7): a dormant agent is listed, ended, with the reach `resume`, in its project only and until
+    /// its time; it is never a caller, and a handoff or an ask to it is refused with the stable `mesh.recipient_unknown` until step 2b-2.
+    #[test]
+    fn a_dormant_agent_is_listed_as_ended_with_reach_resume_and_refuses_a_handoff_or_an_ask() {
+        let mut m = mesh();
+        m.leave_dormant(&id("b"), "finished", 1, 100);
+        let listed = m.listed_agents(Some("p"), 2);
+        let b = listed.iter().find(|a| a.id == id("b")).expect("listed");
+        assert_eq!(b.state, STATE_ENDED);
+        assert_eq!(m.reach(&id("b")), REACH_RESUME);
+        assert!(
+            m.agents_list(Some("p")).iter().all(|a| a.id != id("b")),
+            "not registered"
+        );
+        assert!(m
+            .listed_agents(Some("other"), 2)
+            .iter()
+            .all(|a| a.id != id("b")));
+        assert!(
+            m.listed_agents(None, 100).iter().all(|a| a.id != id("b")),
+            "past its time"
+        );
+        let row = crate::awareness::list_row(&m, b, 2);
+        assert_eq!(
+            (row["state"].as_str(), row["reach"].as_str()),
+            (Some("ended"), Some("resume"))
+        );
+        assert_eq!(row["doing"], "ended");
+        assert!(m.inbox(&id("b"), None, 10).is_err(), "never a caller");
+        for refused in [
+            m.handoff(&id("a"), "b", None, "take it", &[], 2),
+            m.ask(&id("a"), "b", "q?", None, 2),
+            m.dispatch("p", &id("b"), "t-1"),
+        ] {
+            let e = refused.unwrap_err();
+            assert!(matches!(e, MeshError::RecipientUnknown(_)), "{e:?}");
+            assert_eq!(
+                e.to_error(&Limits::default()).code,
+                ErrorCode::MeshRecipientUnknown
+            );
+        }
+        // Back on the mesh: listed as it runs, its reach no longer `resume`.
+        m.join(agent("b", "p", "server"), 3);
+        assert_ne!(m.reach(&id("b")), REACH_RESUME);
+        assert_eq!(
+            m.listed_agents(Some("p"), 3)
+                .iter()
+                .filter(|a| a.id == id("b"))
+                .count(),
+            1
+        );
     }
 
     /// t-6322 (ADR-0167 Amendment B point 6): the senders of a dormant agent's waiting items are found at once, each once for what

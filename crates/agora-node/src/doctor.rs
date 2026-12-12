@@ -668,6 +668,9 @@ fn now_ms() -> u64 {
 ///   warning; detail: the agents whose standby wakes stopped at the hour's budget, arg `limit`). With standby allowed,
 ///   `mesh-wake-terminal-off`, `-leader` or `-any` (ADR-0167 Amendment A): which terminal agents are woken without a per-run
 ///   enrollment.
+/// - `mesh-wake-resume-off`, `-leader` or `-any` (t-6322, ADR-0167 Amendment B): whether an agent whose session ended by itself is
+///   resumed for mail; `mesh-resume-last` (detail: the agent; arg `minutes`): the latest such resume within a day; `mesh-resume-held`
+///   (a warning; detail: the agents): those a bound held back within the hour.
 /// - `signed-commands-misspelled` (a warning; detail: the key as written): a line the node did not understand whose key reads as `signed_commands`
 ///   misspelled (`signed_command`, `Signed_Commands`, `signed-commands`); as written it gates nothing.
 /// - `policy-problems` (detail: how many lines the node did not understand; any of them forbids skipping permissions).
@@ -816,6 +819,30 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
             c.args = vec![("limit", crate::mesh_notice::STANDBY_BUDGET.to_string())];
             out.push(c);
         }
+    }
+    // t-6322 (ADR-0167 Amendment B): whether an agent whose session ended by itself is resumed for mail here, the latest one, and the
+    // ones a bound holds back.
+    out.push(check(
+        match policy.wake_resume {
+            crate::mesh_notice::WakeTerminal::Off => "mesh-wake-resume-off",
+            crate::mesh_notice::WakeTerminal::Leader => "mesh-wake-resume-leader",
+            crate::mesh_notice::WakeTerminal::Any => "mesh-wake-resume-any",
+        },
+        Status::Ok,
+        String::new(),
+    ));
+    let resumes = crate::mesh_notice::resume_record(data_dir, now_ms);
+    if let Some((id, at)) = resumes.last {
+        let mut c = check("mesh-resume-last", Status::Ok, id);
+        c.args = vec![("minutes", (now_ms.saturating_sub(at) / 60_000).to_string())];
+        out.push(c);
+    }
+    if !resumes.held.is_empty() {
+        out.push(check(
+            "mesh-resume-held",
+            Status::Warn,
+            resumes.held.join(", "),
+        ));
     }
     // t-2555: agents whose box still holds a counted notice an older node typed and never entered; the node never enters it, so
     // every notice after it waits until the person presses Enter there or clears the box. The running node keeps the note; with no
@@ -2679,6 +2706,64 @@ mod tests {
             c.iter().all(|c| !c.id.starts_with("mesh-wake-terminal")),
             "{c:?}"
         );
+    }
+
+    /// t-6322 (ADR-0167 Amendment B): the doctor says whether an agent whose session ended by itself is resumed for mail (by the
+    /// leader's messages by default, any, or none; a typo too), the latest such resume, and the agents a bound held back.
+    #[test]
+    fn the_resume_for_mail_is_shown_with_the_last_resume_and_the_held_agents() {
+        for (name, policy, id) in [
+            ("resume-default", "", "mesh-wake-resume-leader"),
+            (
+                "resume-any",
+                "mesh.wake_resume = any\n",
+                "mesh-wake-resume-any",
+            ),
+            (
+                "resume-off",
+                "mesh.wake_resume = off\n",
+                "mesh-wake-resume-off",
+            ),
+            (
+                "resume-typo",
+                "mesh.wake_resume = all\n",
+                "mesh-wake-resume-off",
+            ),
+        ] {
+            let c = authority_of(name, policy, "");
+            assert_eq!(find(&c, id).len(), 1, "{policy}: {c:?}");
+            assert!(
+                find(&c, "mesh-resume-last").is_empty() && find(&c, "mesh-resume-held").is_empty()
+            );
+        }
+        let d = tmp("resume-record");
+        let path = d.join(crate::mesh_notice::AUDIT_FILE);
+        let now = 10 * 60 * 60 * 1000;
+        crate::mesh_notice::audit_resume(
+            &path,
+            now - 5 * 60_000,
+            &agora_core::AgentId::new("agent-8"),
+            1,
+            "resumed senders=1 fresh=0",
+        );
+        crate::mesh_notice::audit_resume(
+            &path,
+            now - 60_000,
+            &agora_core::AgentId::new("agent-9"),
+            1,
+            "skipped reason=resume_budget",
+        );
+        let p = crate::daemon::read_policy(&d.join(crate::daemon::POLICY_FILE));
+        let c = authority(&d, &p, now);
+        let last = find(&c, "mesh-resume-last");
+        assert_eq!((last.len(), last[0].detail.as_str()), (1, "agent-8"));
+        assert_eq!(last[0].args, vec![("minutes", "5".to_string())]);
+        let held = find(&c, "mesh-resume-held");
+        assert_eq!(
+            (held[0].status, held[0].detail.as_str()),
+            (Status::Warn, "agent-9")
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
