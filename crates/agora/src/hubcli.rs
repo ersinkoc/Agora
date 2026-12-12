@@ -30,9 +30,8 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
-/// S3; it leaves with S6, the candidate) and ADR-0169 Amendment A's
-/// `flow.shared.v1` (t-6269 schema step; a node offers it under its policy, and the hub agrees on it, with the S3d build steps).
-/// Earlier ones left: ADR-0175's `mesh.reach.v1` with its hub step (t-6332 slice C; a node offers it with its node step), its
+/// S3; it leaves with S6, the candidate).
+/// Earlier ones left: ADR-0169 Amendment A's `flow.shared.v1` with t-6269 S3d-4c (a node offers it under its policy `flow`), ADR-0175's `mesh.reach.v1` with its hub step (t-6332 slice C; a node offers it with its node step), its
 /// `mesh.notice.v1` with B3 (t-6332, both sides offer it), ADR-0019 Amendment D's `hub.restart.plain.v1` with its hub step (t-6297 D2, offered under `agora supervise hub`),
 /// its `node.restart.v1` with its node step (t-6297, a node offers it under its supervisor and
 /// policy, with the hub's relay), ADR-0073 Amendment A's `node.rename.v1` with its hub step (t-6196), ADR-0172's `github.gh_read.v1` with its
@@ -55,9 +54,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
-    // ADR-0169 Amendment A (t-6269 schema step): a node offers `flow.shared.v1` under its policy `flow`, and the hub relays a shared
-    // project's flow, its gives and its checks only to a node that agreed on it, from the S3d build steps.
-    agora_protocol::handshake::FLOW_SHARED_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
@@ -83,6 +79,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::FLOW_V1,
     agora_protocol::handshake::FLOW_GIVE_V1,
     agora_protocol::handshake::FLOW_CHECK_V1,
+    // ADR-0169 Amendment A decision 3 (t-6269 S3d-4c): the hub runs a shared project's flow and relays its statement, gives and checks
+    // only to a node that agreed on `flow.shared.v1` (offered under its policy `flow = give | give_and_check`).
+    agora_protocol::handshake::FLOW_SHARED_V1,
     // ADR-0173 (t-5974 step 2b): the hub keeps the latest `WorkspaceHeldChanged` per folder and tells a shared project's leader; a
     // node offers it only under its policy `workspace.held_notice`, and records the event only on a link that agreed.
     agora_protocol::handshake::WORKSPACE_HELD_NOTICE_V1,
@@ -5227,6 +5226,16 @@ mod tests {
             assert!(!RESERVED_ON_BOTH_SIDES.contains(&c), "{c}");
             assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c), "{c}");
         }
+    }
+
+    /// ADR-0169 Amendment A decision 3 (t-6269 S3d-4c): the hub agrees on a shared project's flow, which a node with a mesh offers under
+    /// its policy `flow = give | give_and_check`; never in the fixed list.
+    #[test]
+    fn the_hub_agrees_on_shared_flows() {
+        let c = agora_protocol::handshake::FLOW_SHARED_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// ADR-0155 slice 2 (t-2128 S5a): the hub agrees on the leader's grant, which a node offers while its mesh writes teams.

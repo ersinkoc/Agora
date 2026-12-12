@@ -4176,7 +4176,7 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
     (`FlowEnable` and `FlowStop` for that project, vouched by its own trusted devices, never below the team version it keeps), checks a
     flow's give against it, and runs that project's `FlowCheckRun` only for the holder it recorded from the flow's give it delivered.
     Offered under the policy `flow = give | give_and_check`; the hub sends a shared project's flow, gives and checks only to a node that
-    agreed on it. Named in the schema step and offered by neither side yet (both refuse what it covers, below).
+    agreed on it. Offered by a node with a mesh under that policy, never in its fixed list, and agreed on by the hub since S3d-4c.
   - **The relay** (S3d-1b): after the team statement to such a node, once the node answered it (at each change and at its Welcome), the
     hub sends the owner's own `FlowEnable` (the signed statement, `expected_team_version` one below its version) while the flow is
     enabled, or its `FlowStop` once stopped. The node takes them on a link that agreed `flow.shared.v1` only, for one of its projects
@@ -4200,7 +4200,7 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
     `policy` `skip_permissions`); then the machine's flow rates (`mesh.rate_limited`). It then goes as a flow's give on a node's own board
     does (`by_user` `flow:<name>`, taken back with its flow), through the shared board's claim with the hub's `dispatch_ref`, and the
     node records it (task, agent, flow) beside the kept flow, dropped with it. A node that has no carrier of gives answers
-    `protocol.capability_missing` `capability` `flow.shared.v1`; no node offers it until S3d-4.
+    `protocol.capability_missing` `capability` `flow.shared.v1`.
   - **`TaskHistoryKind.FLOW_STEP`** (20, t-6003 Q1): a step the flow in force took on the task, written by the board's writer: the
     actor `flow:<name>`, for the person who enabled it; `text` the step, why (the check's outcome or the board fact) and the loop count.
 - **Error codes**: `flow.not_enabled`, `flow.budget_spent` (`limit`), `flow.policy_off` (`policy`), `flow.check_refused` (`reason`),

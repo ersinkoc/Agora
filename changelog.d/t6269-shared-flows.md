@@ -1,0 +1,1 @@
+- A project shared by several machines can now run its flow: the hub takes the next card, gives it to an agent on a machine whose policy allows flow work (`flow = give` or `give_and_check`), and runs the flow's checks on that machine; while the flow is giving a card, it cannot be taken by hand (ADR-0169 Amendment A).

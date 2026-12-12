@@ -277,15 +277,22 @@ it, until the window has a place for it (the follow-up stays); when the project 
 - Built (S3d-4a): the node's half of decision 4. The uplink takes the hub's `FlowCheckRun` for a shared project on a link that agreed
   `flow.shared.v1` and answers it when the check ends; the node's checks read the flow in force from the statement it keeps and the
   holder from its own record of the give, so a hub cannot aim a check at an agent the flow did not give the task to. Dormant until a
-  node offers `flow.shared.v1` (S3d-4c); the hub sends checks in S3d-4b.
+  node offers `flow.shared.v1` (S3d-4c, built); the hub sends checks in S3d-4b.
 - Built (S3d-4b): the hub's half of decision 4. The runner stores a check as sent with its history, then routes `FlowCheckRun` to the
   machine of the agent it gave the task to (`flow.shared.v1` only); the answer is taken once, for that check only, through
   `agora_mesh::flow_drive::check_answered`, which a machine's own board now uses too. A refusal pauses the run (refused); no answer in
   the check's time and a margin, a lost link or a hub restart pauses it as lost, never sent again by itself.
+- Built (S3d-4c): live. A node with a mesh offers `flow.shared.v1` under its policy `flow = give | give_and_check`, and the hub agrees
+  on it. `crates/agora/tests/shared_flow.rs` runs it end to end over real links (a hub on its database file, two nodes, fake agents):
+  a machine whose policy is off is never given work; a give, its report and the check on the holder's machine; a hub restart while
+  a give is on its way (the claim with the lost reference refused, the card given again and carried out once); and a stop between
+  a give's claim and its record (the give refused, no check after). A debug build's seam (`AGORA_TEST_FLOW_GIVE_PAUSE`, compiled out
+  of a release build) holds a give at those points. T136 and T143 in the threat model.
 
 ### Build order
 
 S3d-1 the hub's enable and stop with the relay (decision 1) and the node keeping the flow; S3d-2 the hub's runner (take, move, message,
-wait, ask, branch, history); S3d-3 the give (decision 2); S3d-4 the check (decision 4); S3d-5 the hub offers `flow.v1`, an end-to-end
-test with fake agents on two machines, the docs and the threat-model rows (T136 for a shared project, and a row for a hub-carried give).
+wait, ask, branch, history); S3d-3 the give (decision 2); S3d-4 the check (decision 4), and in S3d-4c an end-to-end
+test with fake agents on two machines, the docs and the threat-model rows (T136 for a shared project, T143 for a hub-carried give)
+before it goes live; S3d-5 the hub offers `flow.v1` to windows.
 The used counts on `FlowChanged` (tasks taken, checks this hour) stay a follow-up.

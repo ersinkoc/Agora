@@ -1509,6 +1509,12 @@ fn flow_capabilities(
     .flatten()
 }
 
+/// ADR-0169 Amendment A decision 3 (t-6269 S3d-4c): a node with a mesh takes part in a shared project's flow (it keeps the owner's
+/// statement the hub relays, checks its gives and runs its checks for the holder it recorded) while its policy lets a flow give here.
+fn flow_shared_capability(mesh: bool, policy: crate::daemon::FlowPolicy) -> Option<&'static str> {
+    (mesh && policy.gives()).then_some(agora_protocol::handshake::FLOW_SHARED_V1)
+}
+
 /// ADR-0175 decision 5 (t-6332): every node with a mesh keeps the hub's statement of a shared project's team (`hub-teams.json`, taken
 /// only on this link: [`team_statement_answer`]), whether or not it writes teams, so the project's leader is known on every machine.
 fn team_statement_capability(mesh: bool) -> Option<&'static str> {
@@ -1674,6 +1680,7 @@ where
         mesh.as_ref().is_some_and(|mesh| mesh.team_writer()),
         offers.flow,
     ));
+    capabilities.extend(flow_shared_capability(mesh.is_some(), offers.flow));
     // t-3205 S11a: an agent here can be the target of a leader's hand-on on a shared project, which this node checks itself; offered
     // only while its policy lets leaders give at all (the policy the node started with, checked again at each probe and dispatch).
     if mesh
@@ -4414,6 +4421,22 @@ mod tests {
         let read = crate::daemon::flow_policy_for(Some(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(read, GiveAndCheck);
+    }
+
+    /// ADR-0169 Amendment A decision 3 (t-6269 S3d-4c): a node with a mesh offers to take part in a shared project's flow while its
+    /// policy lets a flow give here, writer of a board or not; never in the fixed list.
+    #[test]
+    fn a_node_offers_shared_flows_as_its_policy_gives() {
+        use crate::daemon::FlowPolicy::{Give, GiveAndCheck, Off};
+        use agora_protocol::handshake::FLOW_SHARED_V1;
+        assert_eq!(flow_shared_capability(true, Off), None);
+        assert_eq!(flow_shared_capability(true, Give), Some(FLOW_SHARED_V1));
+        assert_eq!(
+            flow_shared_capability(true, GiveAndCheck),
+            Some(FLOW_SHARED_V1)
+        );
+        assert_eq!(flow_shared_capability(false, GiveAndCheck), None);
+        assert!(!CAPABILITIES.contains(&FLOW_SHARED_V1));
     }
 
     /// ADR-0175 decision 5 (t-6332): a node with a mesh offers to keep the hub's team statement, team writer or not; one without a mesh

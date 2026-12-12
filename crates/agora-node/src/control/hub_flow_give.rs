@@ -96,6 +96,7 @@ pub(crate) fn hub_flow_dispatch(
     if !within_rates(&giver, &project) {
         return Err(Error::new(ErrorCode::MeshRateLimited));
     }
+    test_pause("claim");
     let ok = super::actions::task_dispatch_as(
         ctx,
         &v1::TaskDispatch {
@@ -110,6 +111,7 @@ pub(crate) fn hub_flow_dispatch(
             flow: Some(sha256),
         }),
     )?;
+    test_pause("record");
     match teams.record_flow_give(&project, &sha256, &d.task_id, target.as_str()) {
         Ok(true) => {}
         // The flow was dropped while the card was claimed: a give held or queued under it is taken back now; one typed stays.
@@ -131,6 +133,44 @@ pub(crate) fn hub_flow_dispatch(
         return Err(Error::new(ErrorCode::FlowNotEnabled));
     }
     Ok(ok)
+}
+
+/// A test seam, compiled into a debug build only (a release build has neither the variable's name nor the code that reads it):
+/// `AGORA_TEST_FLOW_GIVE_PAUSE` names a file of lines `<at> <ms>`. A carried flow's give at `claim` (before this node claims the card)
+/// or `record` (after the claim, before the record) whose `at` the first line names takes that line off, adds `<at>` to the file
+/// `<name>.hit`, and waits `ms` (at most 30 s), so the end-to-end test can restart the hub or stop the flow in between
+/// (`crates/agora/tests/shared_flow.rs`).
+#[cfg(not(debug_assertions))]
+fn test_pause(_at: &str) {}
+
+/// The seam described above, in a debug build.
+#[cfg(debug_assertions)]
+fn test_pause(at: &str) {
+    let Some(file) = std::env::var_os("AGORA_TEST_FLOW_GIVE_PAUSE").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    let Ok(said) = std::fs::read_to_string(&file) else {
+        return;
+    };
+    let mut lines = said.lines();
+    let Some(ms) = lines
+        .next()
+        .and_then(|l| l.split_once(' '))
+        .filter(|(w, _)| *w == at)
+        .and_then(|(_, ms)| ms.trim().parse::<u64>().ok())
+    else {
+        return;
+    };
+    let rest: String = lines.map(|l| format!("{l}\n")).collect();
+    let _ = std::fs::write(&file, rest);
+    let mut hit = file.into_os_string();
+    hit.push(".hit");
+    let mut hits = std::fs::read_to_string(&hit).unwrap_or_default();
+    hits.push_str(at);
+    hits.push('\n');
+    let _ = std::fs::write(&hit, hits);
+    std::thread::sleep(std::time::Duration::from_millis(ms.min(30_000)));
 }
 
 /// Whether `agent` of node `node`, first run `first_run` (hex), is bound to `slot` in statement `s`: named there, or a member of the kept
