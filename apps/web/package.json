@@ -5,7 +5,8 @@
   "scripts": {
     "gen": "sh ../../scripts/gen-ts.sh",
     "dev": "vite",
-    "build": "tsc && tsc -p plugins && vite build",
+    "build": "tsc && tsc -p plugins && vite build && node ../../scripts/check-web-size.mjs",
+    "size": "node ../../scripts/check-web-size.mjs",
     "typecheck": "tsc && tsc -p plugins",
     "test": "vitest run"
   },

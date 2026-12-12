@@ -33,6 +33,7 @@ recalibrated at the Phase 2 and Phase 3 exits, never relaxed silently.
 | Hub on 2 vCPU / 2 GB | 100 nodes, 50 clients, 5,000 events/s sustained; ≤ 300 MB RSS |
 | Cold start | node ≤ 200 ms; hub ≤ 500 ms; client first useful paint ≤ 1.5 s (≤ 500 ms cached) |
 | Single binary incl. web assets | ≤ 48 MB on Windows, ≤ 40 MB on Linux and macOS (ADR-0022 Amendment A) |
+| Web bundle | entry chunk ≤ 1.10 MB gzip, the Office's chunk ≤ 213 kB gzip, the whole app ≤ 1.66 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
 
 ### Measured at the Phase 2 exit (node, Linux, development machine)
 
@@ -629,6 +630,35 @@ first request, so the hub serves the same bytes (checked file by file against `a
 estimated sizes after this change were 38.5 MB on Linux, 32.7 MB on macOS, and 44 MB on Windows.
 In the earlier 48.13 MB Windows x64 build, WHITE measured 4.6 MB in `.xdata` and 1.2 MB in `.pdata`. These PE tables carry the
 unwind metadata that ELF stores more compactly in `.eh_frame`.
+
+### The web bundle's size (t-6516, 2026-12-12)
+
+`scripts/check-web-size.mjs` runs at the end of `npm run build` in `apps/web` (so in the web gate, local-ci, CI and release builds)
+and fails when a size is over its budget. A change that must pass a budget raises it in the script and here, with the reason, in the
+same commit.
+
+| Size | Budget | 7d1b1984b (2026-12-08) | v0.3.68 | ac3c62e3a (2026-12-12) |
+| --- | ---: | ---: | ---: | ---: |
+| Entry chunk (`index-*.js`), gzip: every window loads and parses it before its first paint | 1,100,000 | 868,735 | 1,036,271 | 1,058,413 |
+| The 3D Office's chunk (`Office-*.js`), gzip: loaded when the Office opens | 213,000 | 192,644 | 196,320 | 203,704 |
+| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,660,000 | 1,377,090 | 1,556,635 | 1,586,500 |
+
+Bytes, decimal. Each build is a clean export with the same `node_modules`. The budgets were set about 4% (entry) and 5% over the last
+column.
+
+**Where the bytes are** (entry and Office chunks, minified, by source map, on 6721880e1, whose web differs from ac3c62e3a's only by
+t-6510): the generated protobuf code `src/gen/agora.js` 1.19 MB (29% of the JS; `scripts/gen-ts.sh` already drops verify, convert,
+delimited and type URLs), three.js 432 kB (Office chunk only), react-dom 207 kB, then the window's own modules, none over 55 kB. The
+entry chunk also carries both `web.ftl` files raw (en 302 kB, tr 320 kB). From 7d1b1984b to v0.3.68 the entry chunk grew 696 kB raw
+(166 kB gzip): the protobuf code 161 kB, the flows UI about 45 kB, smol-toml 11 kB and many features' few kB each. From v0.3.68 to
+6721880e1, 83 kB raw, spread thin (the Office's t-6313 and t-6314 steps 15 kB, the rest 1 to 6 kB a feature).
+
+**First load against the 1.5 s budget** (`vite preview` of each build, headless Chromium on blackview's GPU, 1440 × 900, ms from
+navigation to the first element drawn, medians of 3 to 7 rounds; load average 11 to 13 from cargo gates, so runs of one build differed
+by up to 2×). At full CPU every case was within budget: sign-in 444 to 505 ms cold (one run of 6721880e1 read 980), the demo window 438 to 641 cold, 108 to 245
+cached. With the CPU throttled 4× (a slow laptop's proxy) the sign-in screen stayed under 1.5 s (1155, 1265, 1346 cold) but the full
+window did not: 1788, 1899 and 1986 ms cold and 837, 968 and 1122 ms cached for 7d1b1984b, v0.3.68 and 6721880e1, over 1.5 s and 500
+ms and growing with the entry chunk. Loading only the chosen locale (t-6517) is the first cut; the protobuf code is measured next.
 
 ### The desktop app on macOS (M2.5 performance gates, 2026-12-04)
 
