@@ -194,8 +194,10 @@ fn rig_in(
     let script_path = repo.join(".fake-script.toml");
     std::fs::write(&script_path, script).unwrap();
     let q = |s: &str| serde_json::to_string(s).unwrap();
-    // ADR-0091 step 4: `[status_line]` needs engine 10; ADR-0175 decision 1: `mail` needs engine 33.
-    let min_engine = if hooks.contains("mail = ") {
+    // ADR-0091 step 4: `[status_line]` needs engine 10; ADR-0175 decision 1: `mail` needs engine 33, `stand` 34 (t-6331).
+    let min_engine = if hooks.contains("stand = ") {
+        34
+    } else if hooks.contains("mail = ") {
         33
     } else if hooks.contains("[status_line]") {
         10
@@ -619,6 +621,120 @@ fn a_direct_message_reaches_the_agent_through_its_own_hooks_and_nothing_of_it_bu
             && audit.contains("mesh_notice agent-1 count=1 hook_block"),
         "{audit}"
     );
+}
+
+/// t-6331: [`MAIL_HOOKS`] with Claude Code's stand, in the shortest time a manifest may give it (the node holds it 50 s).
+fn stand_hooks(log: &Path) -> String {
+    MAIL_HOOKS
+        .replace("@LOG@", &log.display().to_string())
+        .replace(
+            "session = \"session_id\"\n",
+            "session = \"session_id\"\nstand = \"async_rewake\"\nstand_max_s = 60\n",
+        )
+}
+
+/// t-6331 end to end (ADR-0175 decision 1, third bullet), through a real node, the real `agora agent report` and the hooks file the
+/// node wrote, run as Claude Code runs an `async` `asyncRewake` hook: after a turn ends with nothing waiting, its background stand
+/// waits; a direct message wakes the agent with the node's fixed line (exit 2) and it works again. After the next turn's end (the
+/// stop hook active, the same message) the stand waits again, and a person's prompt ends it with nothing (exit 0).
+#[test]
+fn a_stand_in_stop_wakes_the_agent_for_a_direct_message_and_a_persons_prompt_ends_it_quietly() {
+    if !sh_on_path() || !agora_platform::HOOK_COMMANDS_POSIX || !agora_platform::PTY_SUPPORTED {
+        eprintln!("skipped: no `sh` on PATH, or hooks files are not written on this system");
+        return;
+    }
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = std::env::temp_dir().join(format!("agora-selfrep-stand-{}", std::process::id()));
+    let repo = home.join("demo");
+    let log = home.join("hook.log");
+    let go =
+        |n: u8| serde_json::to_string(&home.join(format!("go{n}")).display().to_string()).unwrap();
+    let script = format!(
+        "[[frame]]\ntext = \"Boot\"\nhook = \"Stop\"\n\
+         [[frame]]\ntext = \"Stopping again\"\nclear = false\nwait_file = {}\nhook = \"Stop\"\nhook_input = '{{\"stop_hook_active\": true}}'\n\
+         [[frame]]\ntext = \"Resting\"\nclear = false\nwait_file = {}\ndelay_ms = 120000\n",
+        go(1),
+        go(2)
+    );
+    let rig = rig_in(
+        home.clone(),
+        repo.clone(),
+        None,
+        "mesh.wake_terminal = any\n",
+        fake_agent(),
+        &stand_hooks(&log),
+        &script,
+        AGORA,
+    )
+    .unwrap();
+    // The turn ends with nothing waiting: its own stop is let through, and the stand waits in the background.
+    assert_eq!(wait_hook_lines(&log, 1), vec!["HOOK[Stop]:".to_string()]);
+    rig.wait_state("idle");
+    let (from, mut r, mut w) = sender(&rig);
+    let sent = Instant::now();
+    send_message(&mut r, &mut w, "agent-1", HOSTILE);
+    std::thread::sleep(Duration::from_secs(8));
+    eprintln!(
+        "DEBUG audit: {:?}",
+        find(&home, "mesh-notices.log")
+            .first()
+            .map(|p| std::fs::read_to_string(p).unwrap())
+    );
+    for f in find(&home, ".json") {
+        eprintln!(
+            "DEBUG {}: {}",
+            f.display(),
+            std::fs::read_to_string(&f).unwrap_or_default()
+        );
+    }
+    eprintln!("DEBUG log: {:?}", hook_log(&log));
+    let lines = wait_hook_lines(&log, 2);
+    let line_1 =
+        "You have 1 unread Agora mesh message; read it with the inbox tool before you go on.";
+    assert_eq!(lines[1], format!("REWAKE[Stop]:{line_1}"));
+    assert!(
+        sent.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        sent.elapsed()
+    );
+    // The stand's block is reported as working: the agent is woken.
+    assert_eq!(rig.state(), "working");
+    // The next turn ends with the stop hook active and the same message: let through, and the stand waits again.
+    std::fs::write(home.join("go1"), "").unwrap();
+    let lines = wait_hook_lines(&log, 3);
+    assert_eq!(lines[2], "HOOK[Stop]:");
+    rig.wait_state("idle");
+    // Its first look, two seconds in, parks it.
+    std::thread::sleep(Duration::from_secs(3));
+    let (code, _, err) = rig.cli(&["agent", "prompt", "agent-1", "hello"]);
+    assert_eq!(code, 0, "{err}");
+    let lines = wait_hook_lines(&log, 4);
+    assert_eq!(
+        lines[3], "ASYNC[Stop]:0",
+        "a person's prompt ends the stand with nothing"
+    );
+    let all = hook_log(&log).join("\n");
+    assert!(
+        !all.contains("approve") && !all.contains(&from) && !all.contains('\u{1b}'),
+        "{all}"
+    );
+    std::fs::write(home.join("go2"), "").unwrap();
+    let (code, _, err) = rig.cli(&["agent", "stop", &from]);
+    assert_eq!(code, 0, "{err}");
+    let audit = find(&home, "mesh-notices.log")
+        .first()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .unwrap_or_default();
+    for want in [
+        "mesh_notice agent-1 count=0 stand parked",
+        "mesh_notice agent-1 count=1 hook_block",
+        "mesh_notice agent-1 count=0 stand ended=item secs=",
+        "mesh_notice agent-1 count=0 stand ended=person secs=",
+    ] {
+        assert!(audit.contains(want), "{want}: {audit}");
+    }
 }
 
 /// ADR-0175 decision 4: with the machine's `mesh.wake_terminal = off` (and no run enrolled) the hooks say nothing of the mail.

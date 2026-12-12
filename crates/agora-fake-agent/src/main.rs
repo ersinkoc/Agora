@@ -253,6 +253,53 @@ fn main() -> ExitCode {
                 let Some(command) = h["command"].as_str() else {
                     continue;
                 };
+                // t-6331: as Claude Code runs an `async` hook: in the background, the turn going on at once. With `asyncRewake` an
+                // exit 2 wakes the agent with what the hook wrote to its standard error, logged (`AGORA_FAKE_HOOK_LOG`) as
+                // `REWAKE[<event>]:<its first line>`; any other end as `ASYNC[<event>]:<exit code>`.
+                if h["async"].as_bool() == Some(true) {
+                    let (command, event) = (command.to_string(), event.clone());
+                    let rewake = h["asyncRewake"].as_bool() == Some(true);
+                    let input =
+                        serde_json::json!({"session_id": "fake-session", "hook_event_name": event})
+                            .to_string();
+                    let _ = std::thread::Builder::new()
+                        .name("fake-async-hook".into())
+                        .spawn(move || {
+                            let child = std::process::Command::new("sh")
+                                .args(["-c", &command])
+                                .stdin(std::process::Stdio::piped())
+                                .stdout(std::process::Stdio::piped())
+                                .stderr(std::process::Stdio::piped())
+                                .spawn();
+                            let Ok(mut child) = child else {
+                                return;
+                            };
+                            if let Some(mut stdin) = child.stdin.take() {
+                                let _ = stdin.write_all(input.as_bytes());
+                            }
+                            let Ok(out) = child.wait_with_output() else {
+                                return;
+                            };
+                            let code = out.status.code().unwrap_or(-1);
+                            let said = if rewake && code == 2 {
+                                let text = String::from_utf8_lossy(&out.stderr);
+                                format!("REWAKE[{event}]:{}", text.lines().next().unwrap_or(""))
+                            } else {
+                                format!("ASYNC[{event}]:{code}")
+                            };
+                            // Logged only: the screen's writer is held by the frames' player.
+                            if let Some(log) = std::env::var_os("AGORA_FAKE_HOOK_LOG") {
+                                if let Ok(mut f) = std::fs::OpenOptions::new()
+                                    .create(true)
+                                    .append(true)
+                                    .open(log)
+                                {
+                                    let _ = writeln!(f, "{said}");
+                                }
+                            }
+                        });
+                    continue;
+                }
                 let child = std::process::Command::new("sh")
                     .args(["-c", command])
                     .stdin(std::process::Stdio::piped())

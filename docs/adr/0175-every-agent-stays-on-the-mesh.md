@@ -134,6 +134,23 @@ writers only.
   `claude_code_and_codex_mark_their_mail_events_without_changing_their_hook_commands`). Codex 0.175.0's embedded schemas take
   `hookSpecificOutput.additionalContext` on `UserPromptSubmit` and `PostToolUse`, and `decision`/`reason` on `Stop`; they refuse
   unknown keys. The real run is in the note above.
+- Step 3, both tools (t-6331, 2026-12-12; real runs still owed):
+  - **Manifest:** `[hooks] stand = "async_rewake" | "blocking_stop"` with `stand_max_s = 1800` (engine 34).
+  - **Claude Code:** a second, background `Stop` entry (`async`, `asyncRewake`, `timeout` 1800) runs
+    `agora agent report --stand 1800` beside the turn's own report. The turn ends at once and the person's box stays free; an item
+    makes the command exit 2 with the fixed line, which wakes the agent. This is the decision's wait without holding the stop.
+  - **Codex:** the `Stop` report itself stands by (`--stand 1800`, `timeout` 1800), and an item blocks the stop. Only that entry
+    changes, so Codex asks for one more review of its hooks per machine.
+  - **Node:** `mesh_server::stand_wait`, on the connection's own thread, with `hook_mail::judge_stand`, `stand_refusal` and
+    `stand_for`. It holds a stand for min(N, 1800) − 10 s and blocks only for an item newer than any line the run was given. It shares
+    the run's row of 3 and its hourly budget. It ends on a person's line or prompt, the run working again or ending, a newer stand,
+    or the hook going away. No stand begins within 120 s of a person's line or prompt, or before a person's run has finished its first
+    turn. Each stand writes `stand parked` and `stand ended=<word> secs=N` to the audit.
+  - **Tests:**
+    - `mesh_server::stand_tests` (on a test clock), `hook_mail` and the `reportcmd` unit tests;
+    - `agora-node` `tests/self_report.rs` `a_stand_needs_the_runs_token_its_own_session_and_a_stop_and_follows_the_last_report`;
+    - `shipped_manifests` `claude_code_and_codex_stand_by_in_stop_and_change_no_other_hook`;
+    - `agora` `tests/self_report.rs` `a_stand_in_stop_wakes_the_agent_for_a_direct_message_and_a_persons_prompt_ends_it_quietly`.
 
 ## Other options
 

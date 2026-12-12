@@ -550,6 +550,27 @@ fn hook_command_in(
     agora: &Path,
     shell: HookShell,
 ) -> String {
+    hook_words(spec, e, agora, shell, Stand::No)
+}
+
+/// t-6331: whether a report command stands by in its `Stop` hook, and how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stand {
+    No,
+    /// The report, then the stand (`--stand N` after the report's words).
+    AfterReport(u64),
+    /// The stand alone, no state (`--state` left out).
+    Only(u64),
+}
+
+/// [`hook_command_in`]'s words, with a stand (t-6331).
+fn hook_words(
+    spec: &crate::manifest::HooksSpec,
+    e: &crate::manifest::HookEvent,
+    agora: &Path,
+    shell: HookShell,
+    stand: Stand,
+) -> String {
     let quote = |w: &str| match shell {
         HookShell::Posix | HookShell::GitBash => sh_quote(w),
         HookShell::PowerShell => ps_quote(w),
@@ -572,19 +593,30 @@ fn hook_command_in(
         crate::manifest::HookState::Idle => "idle",
         crate::manifest::HookState::Done => "done",
     };
-    let mut words = vec![
-        program,
-        "agent".into(),
-        "report".into(),
-        "--state".into(),
-        state.into(),
-        "--event".into(),
-        quote(&e.name),
-    ];
+    let mut words = vec![program, "agent".into(), "report".into()];
+    if !matches!(stand, Stand::Only(_)) {
+        words.extend(["--state".to_string(), state.into()]);
+    }
+    words.extend(["--event".to_string(), quote(&e.name)]);
     if let Some(path) = &spec.session {
         words.extend(["--session-from".to_string(), quote(path)]);
     }
+    if let Stand::AfterReport(secs) | Stand::Only(secs) = stand {
+        words.extend(["--stand".to_string(), secs.to_string()]);
+    }
     words.join(" ")
+}
+
+/// t-6331: the event entry that ends a turn (`mail = "stop"`) of a kind that stands by `route`'s way, with its seconds.
+fn stands_at(
+    spec: &crate::manifest::HooksSpec,
+    e: &crate::manifest::HookEvent,
+    route: crate::manifest::HookStand,
+) -> Option<u64> {
+    spec.stand_route()
+        .filter(|(r, _)| *r == route)
+        .filter(|_| e.mail == Some(crate::manifest::HookMail::Stop))
+        .map(|(_, secs)| secs)
 }
 
 /// The manifest's events grouped by name, in the order each name first appears; events of one name keep the manifest's order.
@@ -609,17 +641,33 @@ fn hooks_value(
     let hooks: serde_json::Map<String, serde_json::Value> = events_by_name(spec)
         .into_iter()
         .map(|(name, list)| {
+            let entry = |e: &crate::manifest::HookEvent, hook: serde_json::Value| {
+                let mut entry = serde_json::Map::new();
+                if let Some(m) = &e.matcher {
+                    entry.insert("matcher".into(), json!(m));
+                }
+                entry.insert("hooks".into(), json!([hook]));
+                serde_json::Value::Object(entry)
+            };
+            // t-6331: the stand runs beside the turn's own report, in the background, and wakes the agent for an item.
+            let stand = list.iter().find_map(|e| {
+                stands_at(spec, e, crate::manifest::HookStand::AsyncRewake).map(|secs| {
+                    let command = hook_words(spec, e, agora, shell, Stand::Only(secs));
+                    entry(
+                        e,
+                        json!({"type": "command", "command": command, "timeout": secs, "async": true, "asyncRewake": true}),
+                    )
+                })
+            });
             let list = list
                 .into_iter()
                 .map(|e| {
-                    let hook = json!({"type": "command", "command": hook_command_in(spec, e, agora, shell), "timeout": 5});
-                    let mut entry = serde_json::Map::new();
-                    if let Some(m) = &e.matcher {
-                        entry.insert("matcher".into(), json!(m));
-                    }
-                    entry.insert("hooks".into(), json!([hook]));
-                    serde_json::Value::Object(entry)
+                    entry(
+                        e,
+                        json!({"type": "command", "command": hook_command_in(spec, e, agora, shell), "timeout": 5}),
+                    )
                 })
+                .chain(stand)
                 .collect();
             (name.to_string(), serde_json::Value::Array(list))
         })
@@ -653,9 +701,18 @@ pub fn codex_config_flags_for(
                         .as_deref()
                         .map(|m| format!("matcher={},", toml_string(m)))
                         .unwrap_or_default();
+                    // t-6331: the stop's own report stands by, with the stand's time as its timeout; every other entry is unchanged.
+                    let (command, timeout) =
+                        match stands_at(spec, e, crate::manifest::HookStand::BlockingStop) {
+                            Some(secs) => (
+                                hook_words(spec, e, agora, shell, Stand::AfterReport(secs)),
+                                secs,
+                            ),
+                            None => (hook_command_in(spec, e, agora, shell), 5),
+                        };
                     format!(
-                        "{{{matcher}hooks=[{{type=\"command\",command={},timeout=5}}]}}",
-                        toml_string(&hook_command_in(spec, e, agora, shell))
+                        "{{{matcher}hooks=[{{type=\"command\",command={},timeout={timeout}}}]}}",
+                        toml_string(&command)
                     )
                 })
                 .collect();

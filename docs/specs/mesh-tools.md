@@ -916,8 +916,8 @@ its own to that socket, and the node answers it and closes the connection:
   blocked only after a turn of it ended and while its terminal had no input for 120 s; the line during a turn is not held. Only a kind
   given the mesh tools (`[mcp]`) is told. The node writes each line it gave to `<data>/mesh-notices.log` (`hook_context`,
   `hook_block`). A report without `event` (an older command) is answered as before.
-- t-6331, standing by in the `Stop` hook (ADR-0175 decision 1, third bullet; node side only so far, no command or manifest sends it
-  yet): a `Stop` line may also carry `"stand_s": N`. The node then holds the connection, on its own thread, for at most
+- t-6331, standing by in the `Stop` hook (ADR-0175 decision 1, third bullet): a `Stop` line may also carry `"stand_s": N`
+  (`agora agent report --stand N`, written by the node for a kind with `[hooks] stand`, `docs/specs/agent-manifest.md`). The node then holds the connection, on its own thread, for at most
   min(N, 1800) − 10 seconds, counted from the connection's start (less than 20 s: answered at once, `stood` `short`). A line with
   `state` is reported first, and its verdict counts for that whole time, not 1 s; a refusal or a `mail` answer ends it there,
   otherwise it stands. A line without `state` only stands: it is checked as a report is (the process,
@@ -934,7 +934,9 @@ its own to that socket, and the node answers it and closes the connection:
     holds 32 stands already, of all its agents: the stop happens).
 
   The node writes `stand parked` and `stand ended=<word> secs=N` lines to `<data>/mesh-notices.log` (a stand's block also writes
-  `hook_block`).
+  `hook_block`). The command waits up to N seconds for the answer instead of 2. With `--state` (Codex's `Stop` entry) it prints a
+  block as above and nothing otherwise. Without it (Claude Code's background entry, which reports no state) a block makes it write
+  the node's fixed line to standard error and exit 2, which wakes the agent with it; anything else exits 0 with nothing.
 - A kind whose node chose the session id (`[session] id_args`) takes reports naming only that id; a kind that learns it from a file
   takes the first id no other agent holds and never another. A report naming another conversation is dropped whole (`session`).
 - Only a kind with `[hooks]` reports its state; the token a `[status_line]` kind is given (below) says no state.

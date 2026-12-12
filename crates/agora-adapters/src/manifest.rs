@@ -30,7 +30,9 @@ use serde::Deserialize;
 /// count (t-6193).
 /// 32: `[hooks] settings`, fixed on/off settings the node writes into a `claude_settings_json` hooks file (t-6321).
 /// 33: `[[hooks.event]] mail`, the event's part in telling the agent of its unread mesh mail (ADR-0175 decision 1, t-6330).
-pub const ENGINE_VERSION: u32 = 33;
+/// 34: `[hooks] stand` and `stand_max_s`, how the agent stands by in its `Stop` hook for its next direct item (ADR-0175 decision 1,
+/// t-6331).
+pub const ENGINE_VERSION: u32 = 34;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -1001,7 +1003,28 @@ pub struct HooksSpec {
     /// `hooks` or `statusLine`.
     #[serde(default)]
     pub settings: std::collections::BTreeMap<String, bool>,
+    /// t-6331 (engine 34, ADR-0175 decision 1): how the agent stands by in its `Stop` hook for its next direct item, up to
+    /// `stand_max_s` seconds (the tool's longest hook timeout the node uses, [`MIN_STAND_S`]..=[`MAX_STAND_S`]). Both or neither; it
+    /// needs the event whose `mail` is `stop`.
+    pub stand: Option<HookStand>,
+    pub stand_max_s: Option<u64>,
 }
+
+/// t-6331: how a kind's agent stands by in its `Stop` hook ([`HooksSpec::stand`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HookStand {
+    /// A second `Stop` entry of its own that runs in the background (Claude Code's `async` and `asyncRewake`): the turn ends at once,
+    /// and an item wakes the agent. `claude_settings_json` only.
+    AsyncRewake,
+    /// The `Stop` entry's own report stands by and its timeout is `stand_max_s` (Codex: a stop hook holds the turn until it answers);
+    /// an item blocks the stop. `codex_config_flags` only.
+    BlockingStop,
+}
+
+/// The shortest and longest `[hooks] stand_max_s` (t-6331): the node answers 10 s before it, and holds a stand at most 30 minutes.
+pub const MIN_STAND_S: u64 = 60;
+pub const MAX_STAND_S: u64 = 1800;
 
 /// The most `[hooks] settings` a manifest may name (t-6321).
 pub const MAX_HOOK_SETTINGS: usize = 16;
@@ -1037,6 +1060,11 @@ pub enum HookMail {
 }
 
 impl HooksSpec {
+    /// t-6331: how the kind stands by and for how long, when the manifest says so (both are there, checked at load).
+    pub fn stand_route(&self) -> Option<(HookStand, u64)> {
+        self.stand.zip(self.stand_max_s)
+    }
+
     /// ADR-0175 decision 1: the mail part of the hook event `name`, if the manifest gives it one (its entries agree, checked at load).
     pub fn mail_of(&self, name: &str) -> Option<HookMail> {
         self.event
@@ -2261,6 +2289,23 @@ impl Manifest {
                     .any(|k| !word(k, b"") || k.contains('_') || k == "hooks" || k == "statusLine"))
         {
             return Err(at("settings"));
+        }
+        // t-6331: engine 34, both or neither, the format its route is written for, and an event that ends a turn.
+        if h.stand.is_some() || h.stand_max_s.is_some() {
+            let format = match h.stand {
+                Some(HookStand::AsyncRewake) => "claude_settings_json",
+                Some(HookStand::BlockingStop) => "codex_config_flags",
+                None => "",
+            };
+            if self.min_engine < 34
+                || h.format != format
+                || !h
+                    .stand_max_s
+                    .is_some_and(|s| (MIN_STAND_S..=MAX_STAND_S).contains(&s))
+                || !h.event.iter().any(|e| e.mail == Some(HookMail::Stop))
+            {
+                return Err(at("stand"));
+            }
         }
         Ok(())
     }
@@ -4815,6 +4860,70 @@ mod hooks_tests {
             format!("{mailed}[[hooks.event]]\nname = \"Stop\"\nmatcher = \"x\"\nstate = \"idle\"\n"),
         ] {
             assert!(with(33, &bad).is_err(), "{bad}");
+        }
+    }
+
+    /// t-6331: `stand` needs engine 34, `stand_max_s` in 60..=1800 beside it, the format its route is written for, and an event whose
+    /// mail ends a turn.
+    #[test]
+    fn hook_stand_needs_engine_34_its_seconds_its_format_and_a_stop() {
+        let at = |engine: u32, format: &str, stand: &str, stop: bool| {
+            let flag = if format == "claude_settings_json" {
+                "flag = [\"--settings\", \"{hooks_file}\"]\n"
+            } else {
+                ""
+            };
+            let mail = if stop { "mail = \"stop\"\n" } else { "" };
+            Manifest::parse(&format!(
+                "{}[hooks]\nformat = \"{format}\"\n{flag}session = \"session_id\"\n{stand}\
+                 [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n{mail}",
+                BASE.replace("min_engine = 1", &format!("min_engine = {engine}"))
+            ))
+        };
+        let claude = "stand = \"async_rewake\"\nstand_max_s = 1800\n";
+        let codex = "stand = \"blocking_stop\"\nstand_max_s = 600\n";
+        let h = at(34, "claude_settings_json", claude, true)
+            .unwrap()
+            .hooks
+            .unwrap();
+        assert_eq!(h.stand_route(), Some((HookStand::AsyncRewake, 1800)));
+        let h = at(34, "codex_config_flags", codex, true)
+            .unwrap()
+            .hooks
+            .unwrap();
+        assert_eq!(h.stand_route(), Some((HookStand::BlockingStop, 600)));
+        assert_eq!(
+            at(34, "codex_config_flags", "", true)
+                .unwrap()
+                .hooks
+                .unwrap()
+                .stand_route(),
+            None
+        );
+        assert!(
+            at(33, "claude_settings_json", claude, true).is_err(),
+            "engine 34"
+        );
+        assert!(
+            at(34, "codex_config_flags", claude, true).is_err(),
+            "async_rewake is a settings file's"
+        );
+        assert!(
+            at(34, "claude_settings_json", codex, true).is_err(),
+            "blocking_stop is Codex's flags'"
+        );
+        assert!(
+            at(34, "claude_settings_json", claude, false).is_err(),
+            "no event ends a turn"
+        );
+        for bad in [
+            "stand = \"async_rewake\"\n",
+            "stand_max_s = 1800\n",
+            "stand = \"async_rewake\"\nstand_max_s = 59\n",
+            "stand = \"async_rewake\"\nstand_max_s = 1801\n",
+            "stand = \"forever\"\nstand_max_s = 1800\n",
+        ] {
+            assert!(at(34, "claude_settings_json", bad, true).is_err(), "{bad}");
         }
     }
 

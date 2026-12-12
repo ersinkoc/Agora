@@ -956,6 +956,11 @@ fn claude_code_and_codex_mark_their_mail_events_without_changing_their_hook_comm
         ] {
             assert_eq!(hooks.mail_of(quiet), None, "{kind} {quiet}");
         }
+        // t-6331: the stand (below) is the only change a mail part brings with it.
+        let mut hooks = hooks.clone();
+        hooks.stand = None;
+        hooks.stand_max_s = None;
+        let hooks = &hooks;
         let mut plain = hooks.clone();
         for e in &mut plain.event {
             e.mail = None;
@@ -971,4 +976,83 @@ fn claude_code_and_codex_mark_their_mail_events_without_changing_their_hook_comm
             "{kind}"
         );
     }
+}
+
+/// t-6331 (ADR-0175 decision 1): Claude Code stands by in a background `Stop` entry of its own, beside the turn's report; Codex's
+/// `Stop` report stands by itself. Every other entry is byte for byte what it was, so only Codex's `Stop` entry is new to review.
+#[test]
+fn claude_code_and_codex_stand_by_in_stop_and_change_no_other_hook() {
+    use agora_adapters::manifest::HookStand;
+    let agora = std::path::Path::new("/opt/agora/bin/agora");
+    let load = |kind: &str| {
+        let text = std::fs::read_to_string(root().join(format!("{kind}.toml"))).unwrap();
+        let m = Manifest::parse(&text).unwrap();
+        assert!(m.min_engine >= 34, "{kind}: stand needs engine 34");
+        let hooks = m.hooks.unwrap();
+        let mut before = hooks.clone();
+        before.stand = None;
+        before.stand_max_s = None;
+        (hooks, before)
+    };
+
+    let (hooks, before) = load("claude-code");
+    assert_eq!(hooks.stand_route(), Some((HookStand::AsyncRewake, 1800)));
+    let file = |h| {
+        serde_json::from_str::<serde_json::Value>(&agora_adapters::inject::claude_settings_json(
+            h, agora,
+        ))
+        .unwrap()
+    };
+    let (now, was) = (file(&hooks), file(&before));
+    for (name, entries) in was["hooks"].as_object().unwrap() {
+        if name != "Stop" {
+            assert_eq!(now["hooks"][name], *entries, "{name}");
+        }
+    }
+    let stop = now["hooks"]["Stop"].as_array().unwrap();
+    assert_eq!(stop.len(), 2);
+    assert_eq!(
+        stop[0], was["hooks"]["Stop"][0],
+        "the turn's own report is unchanged"
+    );
+    assert_eq!(
+        stop[1],
+        serde_json::json!({"hooks": [{
+            "type": "command",
+            "command": "'/opt/agora/bin/agora' agent report --event 'Stop' --session-from 'session_id' --stand 1800",
+            "timeout": 1800,
+            "async": true,
+            "asyncRewake": true
+        }]})
+    );
+    let mut rest = now.clone();
+    let mut rest_was = was.clone();
+    rest["hooks"] = serde_json::Value::Null;
+    rest_was["hooks"] = serde_json::Value::Null;
+    assert_eq!(rest, rest_was, "the file's other keys");
+
+    let (hooks, before) = load("codex");
+    assert_eq!(hooks.stand_route(), Some((HookStand::BlockingStop, 1800)));
+    let (now, was) = (
+        agora_adapters::inject::codex_config_flags(&hooks, agora),
+        agora_adapters::inject::codex_config_flags(&before, agora),
+    );
+    assert_eq!(now.len(), was.len());
+    let mut changed = 0;
+    for (n, w) in now.iter().zip(&was) {
+        if n == w {
+            continue;
+        }
+        changed += 1;
+        assert!(w.starts_with("hooks.Stop=["), "only Stop changes: {w}");
+        assert_eq!(
+            *n,
+            w.replace(
+                " --session-from 'session_id'\",timeout=5}",
+                " --session-from 'session_id' --stand 1800\",timeout=1800}"
+            ),
+            "its command gains --stand and its timeout is the stand's"
+        );
+    }
+    assert_eq!(changed, 1);
 }

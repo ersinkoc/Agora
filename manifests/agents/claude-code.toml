@@ -3,7 +3,7 @@ display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
 version = "2026.12.12.1"
-min_engine = 33
+min_engine = 34
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 # t-3219: a text of more than 800 UTF-16 code units typed at once shows in the box as one `[Pasted text #N]` (no `+K lines` for a
@@ -123,6 +123,11 @@ windows_shell = "git_bash"
 settings = { promptSuggestionEnabled = false }
 session = "session_id"
 trust_ms = 5000
+# t-6331 (engine 34, ADR-0175 decision 1): a second `Stop` entry runs in the background (`async`, `asyncRewake`) beside the turn's
+# own report: the turn ends at once, the entry stands by for the run's next direct item, and an item makes it exit 2 with the node's
+# fixed line, which wakes the agent. Its own `timeout` is `stand_max_s`; the node answers 10 s before it.
+stand = "async_rewake"
+stand_max_s = 1800
 # ADR-0175 decision 1 (engine 33, t-6330): `mail` says what the node's answer to an event's report tells the agent of its unread
 # direct mesh items: `context` adds one fixed line to the model's context (Claude Code 2.1.346 reads
 # `hookSpecificOutput.additionalContext` on `UserPromptSubmit` and `PostToolUse`), `stop` blocks the end of the turn with that line

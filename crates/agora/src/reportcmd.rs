@@ -7,6 +7,12 @@
 //! the tool says its stop hook is already active. When the node's answer has something to say of the run's unread mesh mail, the
 //! command prints the tool's hook output for it, built here from the node's fixed line ([`agora_node::hook_mail::line`]) and its count
 //! only: the line added to the model's context during a turn, or a blocked stop with it as the reason. Otherwise it prints nothing.
+//!
+//! t-6331 (ADR-0175 decision 1, third bullet): `--stand N` stands by in the `Stop` hook for the run's next direct item, up to N
+//! seconds (the hook entry's own timeout; the node answers 10 s before it). With `--state` (Codex's one blocking `Stop` entry) the
+//! report is sent as before and the node stands by after it: a block is printed as above, anything else prints nothing. Without
+//! `--state` (Claude Code's background `asyncRewake` entry) the line only stands: an item makes the command write the node's fixed
+//! line to standard error and exit 2, which wakes the agent; anything else exits 0 with nothing. Every error is silent, as for a report.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -30,7 +36,12 @@ struct Ask {
     event: Option<String>,
     session_from: Option<String>,
     seq: Option<u64>,
+    /// t-6331: stand by up to this many seconds (`--stand`).
+    stand: Option<u64>,
 }
+
+/// The longest `--stand` taken (a day: the node holds a stand at most 30 minutes whatever is asked).
+const MAX_STAND_S: u64 = 86_400;
 
 /// `None` for anything but the known flags, each with its value (`--event` is the hook's name, for the reader of the command line).
 fn parse(args: &[String]) -> Option<Ask> {
@@ -41,17 +52,28 @@ fn parse(args: &[String]) -> Option<Ask> {
             "--state" => ask.state = it.next()?.clone(),
             "--event" => ask.event = Some(it.next()?.clone()),
             "--session-from" => ask.session_from = Some(it.next()?.clone()),
-            "--seq" => {
-                let raw = it.next()?;
-                let seq = (!raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()))
-                    .then(|| raw.parse::<u64>().ok())
-                    .flatten()?;
-                ask.seq = Some(seq);
+            "--seq" => ask.seq = Some(digits(it.next()?)?),
+            "--stand" => {
+                ask.stand = Some(digits(it.next()?)?).filter(|s| (1..=MAX_STAND_S).contains(s))
             }
             _ => return None,
         }
     }
-    (!ask.state.is_empty()).then_some(ask)
+    // A stand needs its event, and stands without a state; anything else needs a state.
+    let stands = ask.stand.is_some() && ask.event.is_some();
+    let flags_agree = if ask.stand.is_some() || args.iter().any(|a| a == "--stand") {
+        stands
+    } else {
+        !ask.state.is_empty()
+    };
+    flags_agree.then_some(ask)
+}
+
+/// A whole number written as plain digits.
+fn digits(raw: &str) -> Option<u64> {
+    (!raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| raw.parse::<u64>().ok())
+        .flatten()
 }
 
 /// The string at the dotted `path` of the JSON `input` (`session_id`, `a.b`), if there is one.
@@ -134,7 +156,14 @@ fn read_input(wait: Duration) -> Vec<u8> {
 /// The report line: the token, the state, the order and (when found) the session id; ADR-0175 decision 1: the hook's event (a plain
 /// word) and, when the hook's input says so, `stop_hook_active`.
 fn line(token: &str, ask: &Ask, session: Option<&str>, seq: u64, active: bool) -> String {
-    let mut params = json!({"token": token, "state": ask.state, "seq": seq});
+    let mut params = json!({"token": token, "seq": seq});
+    // t-6331: a stand-only line (Claude Code's background entry) reports no state.
+    if !ask.state.is_empty() {
+        params["state"] = Value::String(ask.state.clone());
+    }
+    if let Some(secs) = ask.stand {
+        params["stand_s"] = json!(secs);
+    }
     if let Some(s) = session {
         params["session_id"] = Value::String(s.to_string());
     }
@@ -175,9 +204,19 @@ fn exchange(socket: &Path, text: &str, until: Instant) -> Option<Vec<u8>> {
     Some(answer)
 }
 
-fn run(args: &[String]) -> Option<()> {
-    let until = Instant::now() + BUDGET;
+/// What the command ends with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ends {
+    Quiet,
+    /// t-6331: a stand-only line that ended with an item: exit 2, so the tool wakes the agent with what was written.
+    Wake,
+}
+
+fn run(args: &[String]) -> Option<Ends> {
+    let start = Instant::now();
     let ask = parse(args)?;
+    // A stand waits for the node's answer up to its own time; the hook's input is still read within the report's budget.
+    let until = start + ask.stand.map_or(BUDGET, Duration::from_secs);
     let socket = std::env::var_os(agora_node::supervisor::REPORT_SOCKET_ENV)?;
     let token = std::env::var(agora_node::supervisor::REPORT_TOKEN_ENV).ok()?;
     let input = ask
@@ -205,6 +244,14 @@ fn run(args: &[String]) -> Option<()> {
         ),
         until,
     )?;
+    // t-6331: a stand-only line wakes the agent with the node's fixed line on standard error, and exit 2.
+    if ask.stand.is_some() && ask.state.is_empty() {
+        let line = wake_line(&answer)?;
+        let mut stderr = std::io::stderr().lock();
+        writeln!(stderr, "{line}").ok()?;
+        let _ = stderr.flush();
+        return Some(Ends::Wake);
+    }
     // ADR-0175 decision 1: the hook's output, when the node has something to say of the run's mail; a write that fails changes
     // nothing (the command still succeeds).
     if let Some(out) = ask
@@ -216,13 +263,32 @@ fn run(args: &[String]) -> Option<()> {
         let _ = writeln!(stdout, "{out}");
         let _ = stdout.flush();
     }
-    Some(())
+    Some(Ends::Quiet)
 }
 
-/// The command: always success, never a word.
+/// t-6331: the node's fixed line for a stand that ended with an item (a `block` answer), from its word and count only.
+fn wake_line(answer: &[u8]) -> Option<String> {
+    let v: Value = serde_json::from_slice(answer).ok()?;
+    let mail = v.get("result")?.get("mail")?;
+    if agora_node::hook_mail::Say::parse(mail.get("say")?.as_str()?)?
+        != agora_node::hook_mail::Say::Block
+    {
+        return None;
+    }
+    let count = mail
+        .get("count")?
+        .as_u64()
+        .filter(|n| *n > 0)?
+        .min(MAX_COUNT);
+    Some(agora_node::hook_mail::line(usize::try_from(count).ok()?))
+}
+
+/// The command: success and no word, except a stand that ended with an item (exit 2 and the node's line, t-6331).
 pub(crate) fn report(args: &[String]) -> ExitCode {
-    let _ = run(args);
-    ExitCode::SUCCESS
+    match run(args) {
+        Some(Ends::Wake) => ExitCode::from(2),
+        _ => ExitCode::SUCCESS,
+    }
 }
 
 #[cfg(test)]
@@ -251,9 +317,46 @@ mod tests {
                 state: "working".into(),
                 event: Some("PreToolUse".into()),
                 session_from: Some("session_id".into()),
-                seq: Some(7)
+                seq: Some(7),
+                stand: None,
             })
         );
+        // t-6331: a stand needs its event and may go without a state.
+        assert_eq!(
+            parse(&args(&[
+                "--stand",
+                "1800",
+                "--event",
+                "Stop",
+                "--session-from",
+                "session_id"
+            ])),
+            Some(Ask {
+                event: Some("Stop".into()),
+                session_from: Some("session_id".into()),
+                stand: Some(1800),
+                ..Ask::default()
+            })
+        );
+        assert_eq!(
+            parse(&args(&[
+                "--state", "idle", "--event", "Stop", "--stand", "1800"
+            ]))
+            .map(|a| (a.state, a.stand)),
+            Some(("idle".into(), Some(1800)))
+        );
+        assert_eq!(
+            parse(&args(&["--stand", "1800"])),
+            None,
+            "an event is needed"
+        );
+        for bad in ["0", "86401", "-1", "+5", "", "1e3"] {
+            assert_eq!(
+                parse(&args(&["--stand", bad, "--event", "Stop"])),
+                None,
+                "{bad:?}"
+            );
+        }
         assert_eq!(
             parse(&args(&["--event", "Stop"])),
             None,
@@ -445,5 +548,91 @@ mod tests {
     fn f477_report_parse_rejects_plus_in_seq() {
         assert!(parse(&["--state".into(), "idle".into(), "--seq".into(), "+1".into()]).is_none());
         assert!(parse(&["--state".into(), "idle".into(), "--seq".into(), "1".into()]).is_some());
+    }
+
+    /// t-6331: a stand's line asks `stand_s`; a stand-only line has no `state`.
+    #[test]
+    fn a_stands_line_asks_its_seconds_and_a_stand_only_line_reports_no_state() {
+        let stand = Ask {
+            event: Some("Stop".into()),
+            stand: Some(1800),
+            ..Ask::default()
+        };
+        let params = |a: &Ask| {
+            serde_json::from_str::<Value>(&line("t", a, Some("s"), 3, false)).unwrap()["params"]
+                .clone()
+        };
+        assert_eq!(
+            params(&stand),
+            json!({"token": "t", "seq": 3, "session_id": "s", "event": "Stop", "stand_s": 1800})
+        );
+        let reported = Ask {
+            state: "idle".into(),
+            ..stand
+        };
+        assert_eq!(
+            params(&reported),
+            json!({"token": "t", "state": "idle", "seq": 3, "session_id": "s", "event": "Stop", "stand_s": 1800})
+        );
+    }
+
+    /// t-6331: a stand wakes only for a block, with the node's fixed line and its count; anything else (a stand that ended, a
+    /// refusal, a context line) wakes nothing.
+    #[test]
+    fn a_stand_wakes_with_the_fixed_line_only_for_a_block() {
+        let answer = |result: Value| {
+            json!({"jsonrpc": "2.0", "id": 1, "result": result})
+                .to_string()
+                .into_bytes()
+        };
+        assert_eq!(
+            wake_line(&answer(json!({"accepted": true, "mail": {"say": "block", "count": 2}}))).as_deref(),
+            Some("You have 2 unread Agora mesh messages; read them with the inbox tool before you go on.")
+        );
+        for quiet in [
+            json!({"accepted": true, "stood": "deadline"}),
+            json!({"accepted": true, "stood": "person"}),
+            json!({"accepted": true}),
+            json!({"accepted": true, "mail": {"say": "context", "count": 2}}),
+            json!({"accepted": true, "mail": {"say": "block", "count": 0}}),
+        ] {
+            assert_eq!(wake_line(&answer(quiet.clone())), None, "{quiet}");
+        }
+        let refused = br#"{"jsonrpc":"2.0","id":1,"error":{"code":-32001,"data":{"code":"agent.report_refused","reason":"token"}}}"#;
+        assert_eq!(wake_line(refused), None);
+    }
+
+    /// t-6331: a stand waits for the node's answer past the report's 2 s budget, up to its own time.
+    #[test]
+    fn a_stand_waits_past_the_reports_budget_for_its_answer() {
+        let dir = std::env::temp_dir().join(format!("agora-rep-stand-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("s.sock");
+        let listener = agora_platform::local_listen(&socket).unwrap();
+        let server = std::thread::spawn(move || {
+            let stream = listener.accept().unwrap();
+            let mut got = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut got)
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(2500));
+            let mut w = stream;
+            w.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"accepted\":true,\"mail\":{\"say\":\"block\",\"count\":1}}}\n")
+                .unwrap();
+        });
+        let ask = Ask {
+            event: Some("Stop".into()),
+            stand: Some(5),
+            ..Ask::default()
+        };
+        let answer = exchange(
+            &socket,
+            &line("t", &ask, None, 1, false),
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(wake_line(&answer).is_some());
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

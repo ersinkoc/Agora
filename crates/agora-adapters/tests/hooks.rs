@@ -86,7 +86,12 @@ fn the_shipped_claude_code_manifest_reports_these_events() {
     assert_eq!(events.len(), want.len(), "{events:?}");
     for (event, state, matcher) in want {
         let entries = events[event].as_array().unwrap();
-        assert_eq!(entries.len(), 1, "{event}");
+        // t-6331: `Stop` also has the background stand, after the turn's own report.
+        assert_eq!(
+            entries.len(),
+            if event == "Stop" { 2 } else { 1 },
+            "{event}"
+        );
         assert_eq!(
             entries[0].get("matcher").and_then(|m| m.as_str()),
             matcher,
@@ -173,10 +178,16 @@ fn the_shipped_codex_manifest_reports_these_events() {
     assert_eq!(args.len(), want.len() * 2, "{args:?}");
     for (pair, (event, state)) in args.chunks(2).zip(want) {
         assert_eq!(pair[0], "-c");
+        // t-6331: the `Stop` report stands by, with the stand's time as its timeout.
+        let (stand, timeout) = if event == "Stop" {
+            (" --stand 1800", 1800)
+        } else {
+            ("", 5)
+        };
         assert_eq!(
             pair[1],
             format!(
-                "hooks.{event}=[{{hooks=[{{type=\"command\",command=\"'/usr/local/bin/agora' agent report --state {state} --event '{event}' --session-from 'session_id'\",timeout=5}}]}}]"
+                "hooks.{event}=[{{hooks=[{{type=\"command\",command=\"'/usr/local/bin/agora' agent report --state {state} --event '{event}' --session-from 'session_id'{stand}\",timeout={timeout}}}]}}]"
             )
         );
     }

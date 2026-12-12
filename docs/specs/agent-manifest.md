@@ -63,7 +63,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 33 with `[[hooks.event]] mail` (ADR-0175, t-6330), 32 with `[hooks] settings` (t-6321), 30 with `[reply] person_result_type` (t-5520 S4b), 29 with `[transcript] format = "wrongstack.jsonl.v1"` (ADR-0168, t-5520), 28 with `[transcript] format = "codex.rollout.v1"` (ADR-0168, t-5520), 27 with `[transcript]` (ADR-0168, t-5520), 26 with `[hooks] windows_shell = "git_bash"` (t-5183), 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 34 with `[hooks] stand` (ADR-0175, t-6331), 33 with `[[hooks.event]] mail` (ADR-0175, t-6330), 32 with `[hooks] settings` (t-6321), 30 with `[reply] person_result_type` (t-5520 S4b), 29 with `[transcript] format = "wrongstack.jsonl.v1"` (ADR-0168, t-5520), 28 with `[transcript] format = "codex.rollout.v1"` (ADR-0168, t-5520), 27 with `[transcript]` (ADR-0168, t-5520), 26 with `[hooks] windows_shell = "git_bash"` (t-5183), 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
@@ -195,6 +195,8 @@ session = "session_id"                  # optional: dotted path in the hook's in
 #                                       # written into the run's file beside the hooks; names of A-Za-z0-9, at most 16, never
 #                                       # `hooks` or `statusLine`
 trust_ms = 5000                         # 1000..=60000: how long the screen must read another state before it replaces a report
+# stand = "async_rewake"                # min_engine 34 (ADR-0175, t-6331): stand by in `Stop` for the run's next direct item;
+# stand_max_s = 1800                    # "async_rewake" (claude_settings_json) or "blocking_stop" (codex_config_flags), 60..=1800 s
 
 [[hooks.event]]
 name = "UserPromptSubmit"
@@ -867,4 +869,10 @@ most 16 `[[hooks.event]]`, each with `state` one of `working`, `blocked`, `idle`
 section (the old `install = "builtin:..."` was never read and is refused now). An event's `mail` (`min_engine = 33`, ADR-0175 decision
 1, t-6330) is `context` or `stop`; every entry of one event name says the same, and one event name at most says `stop`. The node reads
 it by the event's name when that event's hook reports (`docs/specs/mesh-tools.md`); the hook's command is the same with or without it,
-so a tool that reviews hooks by their text (Codex) is not asked again.
+so a tool that reviews hooks by their text (Codex) is not asked again. `stand` with `stand_max_s` (`min_engine = 34`, ADR-0175
+decision 1, t-6331; both or neither, 60..=1800, and an event whose `mail` is `stop`) makes the run stand by at the end of its turn for
+its next direct item (`docs/specs/mesh-tools.md`): `async_rewake` (`claude_settings_json` only) adds a second entry to that event,
+`{"type":"command","command":"<agora> agent report --event Stop --session-from <session> --stand <stand_max_s>","timeout":<stand_max_s>,
+"async":true,"asyncRewake":true}`, which runs in the background and exits 2 with the node's fixed line on an item (the tool wakes the
+agent with it); `blocking_stop` (`codex_config_flags` only) adds `--stand <stand_max_s>` to that event's own report and sets its
+`timeout` to it, so the tool holds the turn until the node answers. Every other entry stays the same.

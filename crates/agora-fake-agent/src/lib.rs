@@ -43,7 +43,9 @@ pub struct Frame {
     #[serde(default)]
     pub report: Option<String>,
     /// ADR-0118: after drawing, run this hook event's commands from the settings file the agent was started with (`--settings`), as
-    /// Claude Code would; `matcher` picks the entries with that matcher.
+    /// Claude Code would; `matcher` picks the entries with that matcher. t-6331: an `async` entry runs in the background, its end logged
+    /// (`AGORA_FAKE_HOOK_LOG`) as `REWAKE[<event>]:<the first line of its standard error>` (`asyncRewake` and exit 2) or
+    /// `ASYNC[<event>]:<exit code>`.
     #[serde(default)]
     pub hook: Option<String>,
     #[serde(default)]
