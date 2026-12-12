@@ -227,6 +227,141 @@ list's payload from reviewed entries (deterministic, checked as a node checks it
 - A reviewed entry that is wrong (a bad hash, a hostile package) is caught only by review: the assembly refuses what a node would
   refuse, never a well-formed but hostile entry. The list stays a reviewed pull request, as ADR-0092 decision 6 says.
 
+## Amendment C: an installer that writes a folder of files, for Codex (Proposed 2026-12-12, t-6469)
+
+Proposed 2026-12-12 by gmktec-ubuntu/agent-42 for t-6469, with blackview/agent-224 (the lead). It changes the signed list's format and
+the schema, so it waits for the maintainer's explicit OK, and nothing is built on it before that.
+
+### Context
+
+Codex has no first-party list entry ([follow-up](../backlog/follow-ups.md): "Codex needs an installer that writes more than one
+program", ADR-0087 "The first reviewed entry"). Rung 3 writes one program from an archive (`cmd`). Codex's npm platform package is a
+folder that must stay whole. In @openai/codex-linux-x64 0.175.0 (looked at read-only in a local npm install), `vendor/<triple>/` holds:
+
+- 43 files in 9 folders, no links: 156 MB to download, 393 MB unpacked;
+- five programs: `bin/codex`, `bin/codex-code-mode-host`, `codex-path/rg`, `codex-resources/bwrap`,
+  `codex-resources/voice/bin/codex-voice-host`;
+- 25 shared libraries of the voice host (`codex-resources/voice/lib/**.so*`), licences, and `codex-package.json` (`layoutVersion` 1,
+  `entrypoint` `bin/codex`, `resourcesDir`, `pathDir`).
+
+Codex looks for the rest beside its own program (its npm wrapper starts `bin/codex` inside that folder). Writing `bin/codex` alone starts a Codex without code mode, voice or its own `rg`.
+
+Today's list reader refuses the **whole** list for an installer kind or a field it does not know (`parse_installer`, `object()`). So an
+entry of a new kind in `agora-agent-list.json` would have these effects:
+
+- every node of 0.3.69 or older would keep its previous list and warn `agent-list-refused`;
+- an older hub's `agora hub releases add` would refuse the whole release (`update.signature`, `what` = `agent_list`).
+
+### Decision
+
+1. **A new installer kind, `archive-tree`.** Each platform names:
+   - `{ url, sha256, root, entrypoint, files: [{ path, exec? }] }`, with `signature_url` and `signature_key` as for `binary-download`;
+   - `root`, a folder in the archive, and each `path`, relative to `root`: relative paths under the rules of `cmd` (no `..`, no
+     absolute path, no drive);
+   - 1 to 256 files, unique even when case is folded (macOS and Windows), at most 16 folders deep;
+   - `entrypoint`: a listed file with `exec`, whose file name is the entry's single `provides` name (`.exe` added on Windows);
+   - `.tar.gz` only, as for `cmd`.
+
+   The download's SHA-256 (and its signature when there is one) already covers every byte of every file, so a file carries no hash of
+   its own.
+
+2. **The writer, all or nothing.** One pass over the archive, `archive::extract_tree`:
+   - Every whole-archive check of rung 3 stays: unsafe paths, links out, 100 000 entries, 800 MiB inflated.
+   - Under `root`, every regular file must be listed (`archive_unlisted`). A file the vendor adds after the review fails the install
+     loudly, rather than starting an agent without it.
+   - Each listed file must be a plain file (`archive_not_a_file`), appear once (`archive_duplicate`), be present
+     (`archive_program_missing`, with the file's index as the detail) and stay within the reader's bound (`archive_too_large`).
+   - Files marked `exec` are written `0700`, others `0600`, and folders `0700` (a protected ACL on Windows).
+   - Before extracting, and after the hash, the node checks that the version folder's disk has room for four times the download's
+     size, the reader's own inflated bound (`agent.install.disk_full`).
+   - The files go into `.tmp-<pid>` through `agora_platform::ConfinedDir`, which gains a handle-relative folder create (refusing a link).
+     Then verify, the rename into place, the launcher and `current` run exactly as in rung 3. Any failure removes the temporary folder,
+     so a machine never holds half a tree as a version.
+   - `verify` runs the entrypoint by its full path in the new folder.
+   - For a tree, the node starts `agents/<name>/<current>/<entrypoint>` by its full path on every OS. The launcher in `agents/bin` stays
+     for the person's own shell. On Windows it is a copy, which cannot find the folder's other files, so the node never starts it for a
+     tree.
+   - The new version and the one before it are kept, as today: about 800 MB for Codex.
+
+3. **A second signed list, so older nodes and hubs never see a tree.**
+   - A release publishes `agora-agent-list-2.json` and `agora-agent-list-2.json.sig`: an SSHSIG by the release key under the new
+     namespace `agora-agent-list-2`, so neither list's signature passes for the other.
+   - Its payload is today's with `"format": 2`, and it holds every entry of `agora-agent-list.json` plus the `archive-tree` entries.
+     `scripts/build-agent-list.sh` writes both from the same reviewed entries.
+   - **A format-2 reader skips an entry whose installer kind it does not know.** The entry is listed as
+     `AGENT_PACKAGE_STATE_NOT_OFFERED_HERE` with the detail word `format`. The reader still refuses any malformed field of a kind it
+     knows, and every other check of a list, so a later kind needs no third file.
+   - It has its own version record, `agents/first-party-list-2-state.json`, under the same rules as `first-party-list-state.json`.
+   - A node that holds a format-2 list offers from it. Otherwise it offers from `agora-agent-list.json`, as today.
+   - `agora update` takes `agora-agent-list-2.json` as it takes the first list (a clean 404: there is none).
+   - `agora hub releases add` keeps it beside the first list, under the same rules.
+   - **An older node or hub never fetches the second file.** It goes on offering what `agora-agent-list.json` holds (Claude Code) and
+     never learns of Codex, so it can neither refuse its list for it nor install half of it.
+   - The owner's own list (`agora agent source add`) may be either format. A newer node reads a payload with `format` 2 as above.
+
+4. **The window shows a tree before it is signed, and only a window that can show it gets one.** The signature must cover what the
+   person saw:
+   - A window offers the client capability `agent.install.tree.v1` and says so in the commands it sends: `AgentPackageList.tree = 1` and
+     `AgentInstallPlan.tree = 3`, both `bool`.
+   - To a list request without it, the node answers a tree entry as `AGENT_PACKAGE_STATE_NOT_OFFERED_HERE`, detail `window`.
+   - It refuses a plan request without it (`agent.install.not_offered`, detail `window`).
+   - The plan carries the tree:
+     - `AgentInstallAction.archive_root = 19`;
+     - `AgentInstallAction.files = 20`, a new `AgentInstallFile { path = 1; exec = 2; }`;
+     - `installer` = `archive-tree`, and `launcher` stays the `provides` name.
+   - The Add an agent card shows the number of files, the entrypoint and the folder, and opens the whole list on request.
+   - The action bytes of an `archive-tree` plan use the new domain `agent-install-action-v2`: every field of v1, then
+     `F(archive_root)`, `F(count)` and, per file, `F(path)` `F(exec as 0 or 1)`. A `binary-download` plan keeps `agent-install-action-v1`
+     byte for byte, so the existing vectors and hashes do not change. New vectors go in `schema/fixtures/signing/`.
+
+5. **The hub carries the second list to its nodes.** `ReleaseEntry.agent_list_2 = 12` and `agent_list_2_sig = 13`, under the rules of
+   fields 8 and 9: sent only to a node, on the newest entry that has one, and only when the answer stays well inside a frame, after the
+   first list and before the detection rules. Without them, a node updated through its hub would never get the second list.
+
+### Schema (needs the maintainer's explicit OK)
+
+Numbers checked free on `main` at 7d5301278:
+
+| Number | Where | Highest used today |
+| --- | --- | --- |
+| `AgentPackageList.tree = 1` | `commands.proto` | none (empty message) |
+| `AgentInstallPlan.tree = 3` | `commands.proto` | 2 |
+| `AgentInstallAction.archive_root = 19`, `files = 20` | `commands.proto` | 18 |
+| `AgentInstallFile { path = 1; exec = 2; }` | new message | none |
+| `ReleaseEntry.agent_list_2 = 12`, `agent_list_2_sig = 13` | `release.proto` | 11 |
+
+New error-code details: `archive_unlisted`, `format` and `window`. The codes themselves are existing ones. New words: the signing domain
+`agent-install-action-v2`, the SSHSIG namespace `agora-agent-list-2` and the capability `agent.install.tree.v1`.
+
+### The Codex entry's review (when built)
+
+- **Codex's own updater.** npm's wrapper (`bin/codex.js`) starts Codex with `CODEX_MANAGED_BY_NPM=1`; Agora starts it without that.
+  The review records what Codex's own `codex update` (its manifest's `[update].command`) does then. An Agora-installed kind is updated
+  by the list (ADR-0087 item 7). ADR-0166's self-update is not offered for it until the review shows that it writes nothing outside
+  Agora's folder, and the node never runs `npm` for it.
+- **Per-platform trees.** Each platform's `files` is listed from its own archive: linux x86_64 and aarch64 (musl), darwin x86_64 and
+  aarch64, windows x86_64 and aarch64. Every platform is installed and run once on a real machine before its entry ships: Linux on
+  gmktec-ubuntu, macOS on mac, Windows on WHITE. A platform that is not run stays out of the entry.
+- **Size.** The review checks every platform's download against the 200 MiB cap, as Claude Code's does.
+
+### Alternatives considered
+
+- **Several `binary-download` entries, one per program.** Each would be installed and versioned alone, so a machine could hold
+  mismatched halves of one release.
+- **Unpack the whole `root` without a list.** A file the vendor adds would be written unreviewed. With the list, it stops the install
+  instead.
+- **Make the current reader skip unknown kinds first, then add Codex later.** Nodes and hubs already released would still refuse the
+  whole list (and a hub, the whole release). The second file is the only form they ignore.
+- **Let an older window sign a tree plan.** It would sign files it never showed.
+
+### Build order (after the OK)
+
+1. The list format and the writer in `agora-adapters`, with archive fixtures: unlisted, missing, duplicate, link, case-folded clash, too
+   deep, the disk check.
+2. `agora agent install` for trees on Linux; then the second list in the release workflow, `agora update` and `agora hub releases add`.
+3. The schema, the v2 signing vectors, the node's gate and the window's Add an agent card (both themes).
+4. The reviewed Codex entry, per platform as above, and the follow-ups line removed.
+
 ## Consequences
 
 - `schema/agora/v1/commands.proto` gains three commands and their results; `events.proto` one event; one capability;
