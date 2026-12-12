@@ -216,6 +216,13 @@ fn plain_id(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_graphic())
 }
 
+/// Whether `m` was addressed to its recipient itself, not to a `#channel`. t-6382 F2: a channel post the hub fans out to this machine
+/// is filed with the recipient as its `to`; its copies carry the hub's post id (`MeshPost.post_id`, set for channel posts only), and
+/// so are not direct either.
+fn is_direct(m: &Message) -> bool {
+    !m.to.starts_with('#') && m.post_id.is_none()
+}
+
 /// ADR-0147 Amendment B: a post id as the hub writes it (32 lowercase hex characters) kept, any other value dropped.
 fn post_id(s: &str) -> Option<String> {
     agora_protocol::is_post_id(s).then(|| s.to_string())
@@ -418,7 +425,7 @@ pub struct Unread {
     pub oldest_at_ms: u64,
     /// ADR-0147 Amendment B: the newest unread items, at most [`agora_protocol::MAX_UNREAD_KEYS`], newest first; the node keys them.
     pub items: Vec<UnreadItem>,
-    /// ADR-0167: of these, the ones addressed to the agent itself (not to a `#channel`): how many, the newest one's number and when
+    /// ADR-0167: of these, the ones addressed to the agent itself (not to a `#channel`, nor a hub's copy of a channel post, t-6382): how many, the newest one's number and when
     /// the oldest was posted (0 when there are none). A standby wake counts only these.
     pub direct: usize,
     pub direct_newest: u64,
@@ -2068,7 +2075,7 @@ impl Mesh {
                     && !mark.is_some_and(|k| k.also.contains(n))
                     && UNREAD_KINDS.contains(&m.kind)
                     && m.provenance.from != *agent
-                    && !m.to.starts_with('#')
+                    && is_direct(m)
                     && from(&m.provenance)
             })
             .map(|(n, m)| (n, m.at_ms))
@@ -2112,10 +2119,7 @@ impl Mesh {
             return None;
         }
         items.sort_unstable_by_key(|(n, _)| *n);
-        let direct: Vec<&(u64, &Message)> = items
-            .iter()
-            .filter(|(_, m)| !m.to.starts_with('#'))
-            .collect();
+        let direct: Vec<&(u64, &Message)> = items.iter().filter(|(_, m)| is_direct(m)).collect();
         Some(Unread {
             direct: direct.len(),
             direct_newest: direct.last().map_or(0, |(n, _)| *n),
@@ -5680,6 +5684,44 @@ mod tests {
         m.mark_read_upto(&id("a"), newest);
         assert_eq!(m.unread_direct_from(&id("a"), from_b), (0, 0, 0));
         assert_eq!(m.unread_direct_from(&id("z"), |_| true), (0, 0, 0));
+    }
+
+    /// t-6382 F2: the hub fans a channel post (an agent's `#chan` post, a person's Team chat post to everyone) out as one copy per
+    /// recipient, filed here with the recipient as its `to` and the hub's post id. Such a copy is not mail addressed to the agent:
+    /// neither `Unread::direct` nor `unread_direct_from` counts it (ADR-0175 decision 1: never for a channel post; ADR-0167's typed
+    /// wake reads the same counts). It stays unread.
+    #[test]
+    fn t6382_f2_a_channel_copy_from_the_hub_is_not_direct_mail() {
+        const POST: &str = "5f0c2a9e7d3b41c8a6e1f4b2d9c07a13";
+        let link = PostLink {
+            post_id: POST,
+            ..PostLink::default()
+        };
+        let mut m = Mesh::new(Limits::default());
+        m.join(agent("a", "p", "n"), 0);
+        m.deliver_remote_linked("n2", "lead", &id("a"), "[#dev] all", &[], &link, "n", 10)
+            .unwrap();
+        m.deliver_person_post("person:x", "Deniz", &id("a"), "[#team] all", POST, 11)
+            .unwrap();
+        let u = m.unread(&id("a")).unwrap();
+        assert_eq!((u.count, u.direct), (2, 0));
+        let carried = |p: &Provenance| p.from.as_str() == "n2/lead";
+        assert_eq!(m.unread_direct_from(&id("a"), carried), (0, 0, 0));
+        // A direct post from the same sender (no post id) still is.
+        m.deliver_remote_linked(
+            "n2",
+            "lead",
+            &id("a"),
+            "you",
+            &[],
+            &PostLink::default(),
+            "n",
+            12,
+        )
+        .unwrap();
+        let u = m.unread(&id("a")).unwrap();
+        assert_eq!((u.count, u.direct, u.direct_newest), (3, 1, u.newest));
+        assert_eq!(m.unread_direct_from(&id("a"), carried).0, 1);
     }
 
     #[test]
