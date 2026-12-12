@@ -4,31 +4,14 @@
 //! task in hand. Both are written in the same durable commit, so a restart finds the flow as it was answered.
 
 use super::*;
-use agora_core::flow_run::{FlowUse, Pause, Phase, RunState};
+use agora_core::flow_run::FlowUse;
 use agora_core::team::{KeptFlow, TeamChange, TeamError};
-use agora_protocol::v1::{self, FlowState, LocalTaskBoardRow, TaskFlowRunState};
+use agora_protocol::v1::{self, FlowState, LocalTaskBoardRow};
 
 use super::teams::TeamWrite;
 
 /// The most checks of the last hour a store keeps (the most a statement may allow).
 const MAX_CHECKS: usize = agora_core::flow_run::MAX_CHECKS_PER_HOUR as usize;
-
-/// The most of a card's flow note (`TaskFlowRun.last_note`).
-const MAX_CARD_NOTE: usize = 1024;
-
-/// A card's flow note: the last edge's note and, when that edge keeps it for the next give, the check's output tail after a blank line
-/// (untrusted, already redacted by the node; the window shows what follows the first blank line as the output), at most
-/// [`MAX_CARD_NOTE`] bytes cut on a character.
-fn card_note(run: &RunState) -> String {
-    let mut note = run.last_note.clone().unwrap_or_default();
-    if let Some(tail) = run.carried.as_ref().and_then(|c| c.tail.as_deref()) {
-        note.push_str("\n\n");
-        note.push_str(tail);
-    }
-    let end = note.floor_char_boundary(MAX_CARD_NOTE);
-    note.truncate(end);
-    note
-}
 
 /// What a project's flow has done since it was enabled, as the board keeps it: shared with the hub's runner (t-6269 S3d-2a).
 pub(in crate::mesh_server) use agora_mesh::flow_drive::FlowRuntime;
@@ -50,7 +33,7 @@ pub(super) struct StoredFlow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     task: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    run: Option<super::run_store::StoredRun>,
+    run: Option<agora_mesh::flow_store::StoredRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     given_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,7 +86,7 @@ pub(super) fn store(flows: &BTreeMap<String, FlowRuntime>) -> Vec<StoredFlow> {
             checks: f.used.checks.clone(),
             next_take: f.used.next_take,
             task: f.task.clone(),
-            run: f.run.as_ref().map(super::run_store::store),
+            run: f.run.as_ref().map(agora_mesh::flow_store::store),
             given_agent: f.given_agent.clone(),
             review_task: f.review_task.clone(),
         })
@@ -136,10 +119,12 @@ pub(super) fn restore(
         }
         let run = match f.run {
             // A check out when the node stopped is lost, never sent again by itself (t-6003 Q4).
-            Some(run) => Some(super::run_store::restore(run).ok_or_else(invalid)?).map(|mut r| {
-                r.lose_check();
-                r
-            }),
+            Some(run) => {
+                Some(agora_mesh::flow_store::restore(run).ok_or_else(invalid)?).map(|mut r| {
+                    r.lose_check();
+                    r
+                })
+            }
             None => None,
         };
         flows.insert(
@@ -223,17 +208,8 @@ impl LocalBoards {
     ) -> Result<(), TeamWrite<TeamError>> {
         // The same flow enabled again: its paused runs go on (t-6003 Q4).
         let resumed = self.flow(project).map(|(kept, _)| kept.sha256) == Some(flow.sha256);
-        let mut runtime = FlowRuntime::enabled(flow.sha256);
-        if let (true, Some(old)) = (resumed, self.flows.get(project)) {
-            runtime.used.next_take = old.used.next_take;
-            runtime.task = old.task.clone();
-            runtime.run = old.run.clone().map(|mut run| {
-                run.resume();
-                run
-            });
-            runtime.given_agent = old.given_agent.clone();
-            runtime.review_task = old.review_task.clone();
-        }
+        let runtime =
+            FlowRuntime::enabled_again(flow.sha256, self.flows.get(project).filter(|_| resumed));
         let old = self.flow(project).map(|(kept, _)| kept);
         let previous = self.flows.insert(project.to_string(), runtime);
         let change = TeamChange::FlowSet { flow: flow.clone() };
@@ -278,15 +254,7 @@ impl LocalBoards {
         };
         let previous = runtime.clone();
         if let Some(r) = self.flows.get_mut(project) {
-            r.state = state;
-            // Its run waits where it stands; enabling the same flow again goes on with it (t-6003 Q4).
-            if let Some(run) = r.run.as_mut().filter(|run| run.paused.is_none()) {
-                run.paused = Some(match state {
-                    FlowState::Expired => Pause::Expired,
-                    FlowState::BudgetSpent => Pause::TasksSpent,
-                    _ => Pause::Stopped,
-                });
-            }
+            r.move_to(state);
         }
         let next = mesh.lock().unwrap_or_else(|e| e.into_inner()).next_id();
         let rows = self.committed_rows.values().cloned().collect();
@@ -484,33 +452,7 @@ impl LocalBoards {
             if kept.sha256 != rt.sha256 {
                 continue;
             }
-            let run = rt.run.as_ref();
-            let step_id = run
-                .and_then(|r| {
-                    let flow = agora_core::flow::parse(&statement.flow).ok()?;
-                    flow.steps.get(r.step).map(|s| s.id.clone())
-                })
-                .unwrap_or_default();
-            let state = match run {
-                _ if rt.state != FlowState::Enabled => TaskFlowRunState::Paused,
-                Some(r) if r.paused.is_some() => TaskFlowRunState::Paused,
-                Some(r) => match r.phase {
-                    Phase::Given { .. } | Phase::CheckSent { .. } | Phase::Blocking => {
-                        TaskFlowRunState::Running
-                    }
-                    Phase::At | Phase::Waiting { .. } => TaskFlowRunState::Waiting,
-                    Phase::Ended(_) => TaskFlowRunState::Ended,
-                },
-                None => TaskFlowRunState::Waiting,
-            };
-            let view = v1::TaskFlowRun {
-                name: statement.name,
-                flow_sha256: rt.sha256.to_vec(),
-                step_id,
-                loop_count: run.map_or(0, |r| r.loop_count),
-                last_note: run.map(card_note).unwrap_or_default(),
-                state: state as i32,
-            };
+            let view = rt.card(&statement);
             if let Some(review) = &rt.review_task {
                 runs.insert(review.clone(), view.clone());
             }

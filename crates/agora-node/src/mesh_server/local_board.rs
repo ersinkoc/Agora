@@ -17,7 +17,6 @@ use serde::{Deserialize, Serialize};
 mod checkpoints;
 pub(super) mod flows;
 mod promotion;
-mod run_store;
 mod task_transfers;
 pub(super) mod teams;
 pub(super) use checkpoints::CheckpointWrite;

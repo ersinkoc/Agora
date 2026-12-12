@@ -14,7 +14,7 @@ use agora_core::flow_run::{
 };
 use agora_core::team::{AgentIdentity, Role, TeamState};
 use agora_core::{AgentId, NodeId, RunId};
-use agora_protocol::v1::{self, flow_role_binding::To, FlowState};
+use agora_protocol::v1::{self, flow_role_binding::To, FlowState, TaskFlowRunState};
 
 use crate::broker::{Mesh, TaskStatus};
 
@@ -53,6 +53,86 @@ impl FlowRuntime {
             review_task: None,
         }
     }
+}
+
+impl FlowRuntime {
+    /// ADR-0169 decision 5: the run of a flow just enabled. The same flow enabled again (`same`, what it did before) keeps the task in
+    /// hand and where the next take starts, and its paused run goes on (t-6003 Q4); another one starts afresh, with a fresh budget.
+    pub fn enabled_again(sha256: [u8; 32], same: Option<&FlowRuntime>) -> Self {
+        let mut runtime = Self::enabled(sha256);
+        if let Some(old) = same {
+            runtime.used.next_take = old.used.next_take;
+            runtime.task = old.task.clone();
+            runtime.run = old.run.clone().map(|mut run| {
+                run.resume();
+                run
+            });
+            runtime.given_agent = old.given_agent.clone();
+            runtime.review_task = old.review_task.clone();
+        }
+        runtime
+    }
+
+    /// ADR-0169 decision 7: the flow's state moves (the owner's Stop, a spent budget, the expiry). Its run waits where it stands;
+    /// enabling the same flow again goes on with it (t-6003 Q4).
+    pub fn move_to(&mut self, state: FlowState) {
+        self.state = state;
+        if let Some(run) = self.run.as_mut().filter(|run| run.paused.is_none()) {
+            run.paused = Some(match state {
+                FlowState::Expired => Pause::Expired,
+                FlowState::BudgetSpent => Pause::TasksSpent,
+                _ => Pause::Stopped,
+            });
+        }
+    }
+
+    /// t-6003 S3b-3c (ADR-0169 decision 7): what the card of the task in hand, and of the review task the flow made for it, shows.
+    pub fn card(&self, statement: &v1::FlowStatement) -> v1::TaskFlowRun {
+        let run = self.run.as_ref();
+        let step_id = run
+            .and_then(|r| {
+                let flow = agora_core::flow::parse(&statement.flow).ok()?;
+                flow.steps.get(r.step).map(|s| s.id.clone())
+            })
+            .unwrap_or_default();
+        let state = match run {
+            _ if self.state != FlowState::Enabled => TaskFlowRunState::Paused,
+            Some(r) if r.paused.is_some() => TaskFlowRunState::Paused,
+            Some(r) => match r.phase {
+                Phase::Given { .. } | Phase::CheckSent { .. } | Phase::Blocking => {
+                    TaskFlowRunState::Running
+                }
+                Phase::At | Phase::Waiting { .. } => TaskFlowRunState::Waiting,
+                Phase::Ended(_) => TaskFlowRunState::Ended,
+            },
+            None => TaskFlowRunState::Waiting,
+        };
+        v1::TaskFlowRun {
+            name: statement.name.clone(),
+            flow_sha256: self.sha256.to_vec(),
+            step_id,
+            loop_count: run.map_or(0, |r| r.loop_count),
+            last_note: run.map(card_note).unwrap_or_default(),
+            state: state as i32,
+        }
+    }
+}
+
+/// The most of a card's flow note (`TaskFlowRun.last_note`).
+const MAX_CARD_NOTE: usize = 1024;
+
+/// A card's flow note: the last edge's note and, when that edge keeps it for the next give, the check's output tail after a blank line
+/// (untrusted, already redacted by the node; the window shows what follows the first blank line as the output), at most
+/// [`MAX_CARD_NOTE`] bytes cut on a character.
+fn card_note(run: &RunState) -> String {
+    let mut note = run.last_note.clone().unwrap_or_default();
+    if let Some(tail) = run.carried.as_ref().and_then(|c| c.tail.as_deref()) {
+        note.push_str("\n\n");
+        note.push_str(tail);
+    }
+    let end = note.floor_char_boundary(MAX_CARD_NOTE);
+    note.truncate(end);
+    note
 }
 
 /// Whether `rt`'s run waits on a check it sent.

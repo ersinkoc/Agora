@@ -9,4 +9,5 @@ pub mod awareness;
 pub mod broker;
 pub mod dispatch;
 pub mod flow_drive;
+pub mod flow_store;
 pub mod mcp;

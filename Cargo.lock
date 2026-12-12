@@ -136,6 +136,7 @@ version = "0.3.69"
 dependencies = [
  "agora-core",
  "agora-protocol",
+ "serde",
  "serde_json",
 ]
 

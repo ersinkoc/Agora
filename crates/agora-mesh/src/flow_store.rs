@@ -1,5 +1,6 @@
-//! ADR-0169 (t-6003 S3b-3a): a flow's run of its task in hand ([`agora_core::flow_run::RunState`]) as the board's store keeps it, beside
-//! the flow's budget use. The core keeps no serde; this is its stored form, read back only within the bounds a run can reach.
+//! ADR-0169 (t-6003 S3b-3a): a flow's run of its task in hand ([`agora_core::flow_run::RunState`]) as a board's store keeps it, beside
+//! the flow's budget use: a node's own board and the hub's shared one (t-6269 S3d-2b). The core keeps no serde; this is its stored form,
+//! read back only within the bounds a run can reach.
 
 use std::collections::BTreeMap;
 
@@ -13,7 +14,7 @@ const MAX_LOOPS: usize = 4 * agora_core::flow::MAX_STEPS;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
-pub(super) enum StoredPhase {
+pub enum StoredPhase {
     At,
     Given { claim_revision: u64 },
     CheckSent { run_id: String, at_ms: u64 },
@@ -24,7 +25,7 @@ pub(super) enum StoredPhase {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct StoredRun {
+pub struct StoredRun {
     step: usize,
     phase: StoredPhase,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -141,7 +142,7 @@ fn short(text: &Option<String>) -> bool {
     text.as_ref().is_none_or(|t| t.len() <= MAX_TEXT)
 }
 
-pub(super) fn store(run: &RunState) -> StoredRun {
+pub fn store(run: &RunState) -> StoredRun {
     StoredRun {
         step: run.step,
         phase: match &run.phase {
@@ -182,7 +183,7 @@ pub(super) fn store(run: &RunState) -> StoredRun {
 }
 
 /// A stored run, read back; `None` for one no run of a flow could be in (the store is then not this node's).
-pub(super) fn restore(s: StoredRun) -> Option<RunState> {
+pub fn restore(s: StoredRun) -> Option<RunState> {
     let steps = agora_core::flow::MAX_STEPS;
     if s.step >= steps
         || s.loops.len() > MAX_LOOPS
