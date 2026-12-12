@@ -81,7 +81,6 @@ try {
 
   const screenshots = process.env.AGORA_SCREENSHOTS;
   if (screenshots) {
-    const viewport = page.viewportSize();
     mkdirSync(screenshots, { recursive: true });
     const shot = (name) => page.screenshot({ path: join(screenshots, name), animations: 'disabled' });
     for (const theme of ['dark', 'light']) {
@@ -92,13 +91,6 @@ try {
       await page.waitForTimeout(300);
       await shot(`board-view-${theme}.png`);
     }
-    await page.setViewportSize({ width: 760, height: 844 });
-    await shot('board-view-narrow-light.png');
-    await page.evaluate(() => { document.documentElement.style.zoom = '1.5'; });
-    await page.setViewportSize({ width: 1024, height: 768 });
-    await shot('board-view-zoom150-light.png');
-    await page.evaluate(() => { document.documentElement.style.zoom = ''; });
-    await page.setViewportSize(viewport);
   }
 
   const hostile = col('backlog').locator('[data-task-id]').filter({ hasText: '<img src=x' });
@@ -127,12 +119,87 @@ try {
   assert.equal(await title.getAttribute('aria-pressed'), 'false');
   assert.equal(await col('backlog').locator('[data-task-id][data-selected]').count(), 1);
 
-  await page.setViewportSize({ width: 760, height: 844 });
-  assert.equal(await dialog.locator('[data-board-lanes]').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  // ADR-0163: the columns are one row, each at least 15rem wide, that scrolls sideways inside the board when they do not all fit; only
+  // where two do not fit side by side (a board under 32.25rem) is each column a tab, whose cards scroll by themselves. The page never
+  // scrolls sideways. Checked by the board's own width: at the window's size here, then at 760 px, where the window takes its narrower
+  // layout and the board is its own page (the Projects tab's dialog belongs to the wide one, from 1024 px): beside the page's list of
+  // projects it is too narrow for two columns, and with that list hidden its columns scroll sideways.
+  const measure = (lanes) => page.evaluate((selector) => {
+    const el = document.querySelector(selector);
+    if (!el) return undefined;
+    const box = (e) => e.getBoundingClientRect();
+    const cols = [...el.querySelectorAll(':scope > section')].filter((c) => box(c).height > 1);
+    const start = el.scrollLeft;
+    el.scrollLeft = el.scrollWidth;
+    const last = cols.length ? box(cols[cols.length - 1]) : undefined;
+    const shown = !!last && last.left >= box(el).left - 1 && last.right <= box(el).right + 1;
+    el.scrollLeft = start;
+    const frame = el.closest('[data-board-frame]') ?? el.parentElement;
+    const cards = cols[0]?.querySelector(':scope > [data-lane-scroll]');
+    return {
+      rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16,
+      columns: cols.map((c) => [c.dataset.column, Math.round(box(c).width)]),
+      overflowX: getComputedStyle(el).overflowX,
+      fits: el.scrollWidth <= el.clientWidth + 1,
+      lastShown: shown,
+      board: Math.round(box(frame).width),
+      tabs: frame.querySelectorAll('[role=tablist] [role=tab]').length,
+      cardsScroll: cards ? getComputedStyle(cards).overflowY : '',
+      pageSideways: document.scrollingElement.scrollWidth > innerWidth + 1,
+    };
+  }, lanes);
+  const checkBoard = (m, where) => {
+    assert.ok(m, `${where}: no board columns`);
+    assert.equal(m.pageSideways, false, `${where}: the page scrolls sideways`);
+    const tabsDue = m.board < 32.25 * m.rem;
+    if (tabsDue) {
+      assert.ok(m.tabs >= 4 && m.columns.length === 1, `${where}: a ${m.board} px board shows ${m.tabs} tabs and ${m.columns.length} columns`);
+      assert.equal(m.cardsScroll, 'auto', `${where}: the column's cards do not scroll`);
+    } else {
+      assert.equal(m.tabs, 0, `${where}: a ${m.board} px board shows tabs`);
+      assert.ok(m.columns.length >= 3, `${where}: ${JSON.stringify(m.columns)}`);
+      for (const [id, width] of m.columns) assert.ok(width >= 15 * m.rem - 1, `${where}: ${id} is ${width} px, under 15rem`);
+      assert.ok(/^(auto|scroll)$/.test(m.overflowX), `${where}: the columns' row does not scroll sideways (overflow-x ${m.overflowX})`);
+      assert.ok(m.lastShown, `${where}: the last column cannot be scrolled into view`);
+    }
+    console.log(`${where}: board ${m.board} px, ${tabsDue ? `${m.tabs} tabs` : `${m.columns.map(([id, w]) => `${id} ${w}`).join(', ')}${m.fits ? '' : ', scrolling sideways'}`}`);
+    return tabsDue;
+  };
+  checkBoard(await measure('[role=dialog] [data-board-lanes]'), `${page.viewportSize().width} px`);
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 760, height: 844 });
+  const bar = page.locator('nav.shell-bar').getByRole('button', { name: /^Board/ });
+  if ((await bar.getAttribute('aria-current')) !== 'page') await bar.click();
+  const lanes = '[data-board-frame] [data-board-lanes]';
+  await page.waitForFunction((l) => document.querySelector(`${l} [data-task-id]`), lanes);
+  for (const listed of [true, false]) {
+    if (!listed) {
+      const before = (await measure(lanes)).board;
+      await page.getByRole('button', { name: 'Hide this panel', exact: true }).click();
+      await page.waitForFunction(([l, b]) => document.querySelector(l)?.closest('[data-board-frame]')?.getBoundingClientRect().width > b + 100, [lanes, before]);
+    }
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      const where = `760 px ${listed ? 'beside the list' : 'without the list'} ${theme}`;
+      const m = await measure(lanes);
+      const tabs = checkBoard(m, where);
+      assert.equal(tabs, listed, `${where}: a ${m.board} px board ${tabs ? 'shows tabs' : 'shows its row'}`);
+      if (!listed) assert.equal(m.fits, false, `${where}: ${m.columns.length} columns fit, so nothing here scrolls sideways`);
+      if (screenshots) await page.screenshot({ path: join(screenshots, `board-view-narrow${listed ? '' : '-unlisted'}-${theme}.png`), animations: 'disabled' });
+    }
+  }
+  if (screenshots) {
+    // The same board with the text at 150 %.
+    await page.evaluate(() => { document.documentElement.style.zoom = '1.5'; });
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(screenshots, 'board-view-zoom150-light.png'), animations: 'disabled' });
+    await page.evaluate(() => { document.documentElement.style.zoom = ''; });
+  }
   assert.deepEqual(errors, []);
-  console.log('PASS: the board view shows Backlog, Doing and Done over real tasks, with inert task text, selectable cards, keyboard actions and a held-files disclosure.');
+  console.log('PASS: the board view shows Backlog, Doing and Done over real tasks, with inert task text, selectable cards, keyboard actions and a held-files disclosure; at 760 px its columns are tabs beside the list of projects and scroll sideways without it.');
 } finally {
   for (const c of clients) c.close();
   await stack?.close();
