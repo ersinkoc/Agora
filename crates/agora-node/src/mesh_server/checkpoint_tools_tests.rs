@@ -216,3 +216,61 @@ fn a_shared_projects_checkpoint_goes_to_the_hub_stamped_with_the_run() {
     drop((a, server));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// t-6322 (step 2b-2a): on this node's durable board, a task handed to a dormant agent is held for it; when the agent is forgotten
+/// (or dropped at its time) the task goes back to the board, written there, and the agent that handed it is told it is gone.
+#[test]
+fn a_task_handed_to_a_dormant_agent_goes_back_to_the_board_when_it_is_dropped() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("dormant-handoff-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let owner_of = |c: &mut Client, task: &str| -> Value {
+        let rows = c.tool("task_list", json!({"task_id": task})).unwrap();
+        let row = rows
+            .as_array()
+            .and_then(|r| r.first().cloned())
+            .unwrap_or_else(|| rows["tasks"][0].clone());
+        row["owner"].clone()
+    };
+    let task;
+    {
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &["p".to_owned()].into());
+        let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+        let _b = server.register(agent("b", "p")).unwrap();
+        task = a.tool("task_create", json!({"title": "parser"})).unwrap()["task_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        a.tool("task_claim", json!({"task_id": task})).unwrap();
+        let (b, now) = (AgentId::new("b"), now_ms());
+        server
+            .mesh
+            .lock()
+            .unwrap()
+            .leave_dormant(&b, "finished", now, now + 60_000);
+        a.tool(
+            "handoff",
+            json!({"to": "b", "task_id": task, "summary": "over to you"}),
+        )
+        .unwrap();
+        assert_eq!(owner_of(&mut a, &task), "b", "held for the dormant agent");
+        assert!(server.forget_dormant(&b));
+        assert!(owner_of(&mut a, &task).is_null(), "back on the board");
+        let inbox = a.tool("inbox", json!({})).unwrap().to_string();
+        assert!(
+            inbox.contains("notice=gone count=1 route=resume reason=ended"),
+            "{inbox}"
+        );
+        drop(a);
+    }
+    // Written on the board: a node that opens it again finds the task open.
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    server.open_local_boards(&dir, "n", &["p".to_owned()].into());
+    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+    assert!(owner_of(&mut a, &task).is_null(), "open after a reopen");
+    drop((a, server));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -158,8 +158,9 @@ data on existing messages. If the build finds otherwise, it stops and asks.
 
 **Build order** (each step to agent-224):
 1. the session ledger's end cause (built: `ledger::Entry::end`, `self` or `request`, only `self` resumable);
-2. the broker's dormant inbox, and what drops it (built: kept through a restart of the node; a handoff or task acceptance to an ended
-   agent stays `mesh.recipient_unknown` until a later step re-keys ADR-0109's run-keyed records);
+2. the broker's dormant inbox, and what drops it (built: kept through a restart of the node; a local handoff held for it, given back
+   through the board when it is dropped, its senders told (2b-2a); a cross-machine handoff or task acceptance stays
+   `mesh.recipient_unknown` until a later step re-keys ADR-0109's run-keyed records);
 3. the resume on mail, with its gates, bounds and audit (built: `mesh.wake_resume`, `crate::mail_resume`, `resume_agent` `for_mail`;
    the plan limit read per kind from the windows the node last sent; Amendment C's first turn waived for that run's notice);
 4. the sender's notice, shared with t-6321's (built: ADR-0175's `delivery_waiting` notice, `notice=gone route=resume`, the reason

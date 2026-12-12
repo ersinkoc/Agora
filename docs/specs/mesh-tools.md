@@ -238,16 +238,20 @@ wake into such an agent, since it could not read its inbox.
 A dormant agent (Amendment B, below) is listed too, in `agents_list` and `workspace_status` rows of this node's agents of its
 project, with `state` `ended` (`doing` `ended`) and `reach` `resume`: its run ended by itself, its mail is kept, and a direct item
 the machine's `mesh.wake_resume` covers brings it back (under `leader`, its leader's items, as `wake` reads). It is still no caller
-and in no `#channel`, and a `handoff`, an `ask` or a dispatch to it is refused with `mesh.recipient_unknown` (a handoff waits for
-step 2b-2). An agent that ended and is not dormant is not listed and has no reach: its mail is refused.
+and in no `#channel`, and an `ask` or a dispatch to it is refused with `mesh.recipient_unknown`. An agent that ended and is not dormant
+is not listed and has no reach: its mail is refused.
 
 **Resume for mail (Amendment B, t-6322).** The node policy line `mesh.wake_resume = off | leader | any` (default `leader`; any other
 value and an unreadable policy file are `off`; read when the node starts) is the owner's consent to resume an agent of this machine
 whose run **ended by itself** (its process exited, or the node gave up restarting it; the session ledger keeps why each run ended,
 `end` `self` or `request`), when a direct item comes for it. Such a run is kept *dormant* instead of leaving the mesh: its tasks,
 leases and asks are given back and the `presence` notice goes as before, but its inbox and read mark are kept for 7 days, and a direct
-message, a reply, another machine's post or a person's message is still filed there (never an `ask`, a `#channel` post, the hub's
-team or board notices, or for now a handoff: those stay `mesh.recipient_unknown`). A dormant agent is in no list and is not a
+message, a reply, another machine's post or a person's message is still filed there (never an `ask`, a `#channel` post or the hub's
+team or board notices: those stay `mesh.recipient_unknown`). A `handoff` from an agent of this node takes too (step 2b-2a): the task
+named is held for the dormant agent (on this node's board, durable or not) and the handoff is one of its items; when the agent is
+forgotten or kept past its time, the node gives what it held back to the board (through the board where it is written) and tells
+its senders it is gone (`reason=ended`, below). A cross-machine handoff or a task acceptance (ADR-0109, keyed by the run) and a
+handoff on a project's shared board stay refused until a later step. A dormant agent is in no list and is not a
 caller. Its kept inbox is written as a running one's is and comes back after a restart of the node. 20 s after an agent's first item,
 the node resumes it when the line covers its items (`any`; under `leader`, an item from the project's bound leader as the machine's
 line above reads it, `skipped reason=no_leader` with none known), never while a plan window of its kind not reset yet says

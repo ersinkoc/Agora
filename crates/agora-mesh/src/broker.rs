@@ -1194,8 +1194,15 @@ impl Mesh {
         if self.agents.contains_key(&info.id) {
             return;
         }
-        // t-6322: an inbox kept past its time is not handed back.
-        self.sweep_dormant(now_ms);
+        // t-6322: its own inbox kept past its time is not handed back (it runs again, so what it holds stays its own). Others' are
+        // dropped by the node's sweep, which gives their claims back through its board.
+        if self
+            .dormant
+            .get(&info.id)
+            .is_some_and(|(_, until)| *until <= now_ms)
+        {
+            self.forget_dormant(&info.id);
+        }
         self.activity.insert(
             info.id.clone(),
             Activity {
@@ -1240,7 +1247,6 @@ impl Mesh {
             self.read_marks.insert(agent.clone(), mark);
         }
         self.dormant.insert(agent.clone(), (info, until_ms));
-        self.sweep_dormant(now_ms);
     }
 
     /// t-6322: `info`'s agent is dormant until `until_ms` without having left here: a node that starts again puts back a dormant agent
@@ -1265,7 +1271,17 @@ impl Mesh {
         true
     }
 
-    /// t-6322: drops the dormant inboxes kept past their time.
+    /// t-6322 (step 2b-2a): the dormant agents kept past their time, with their project: the node drops each through its board, so
+    /// what they were handed goes back ([`Self::release_agent_claims`]) where the board is written.
+    pub fn expired_dormant(&self, now_ms: u64) -> Vec<(AgentId, String)> {
+        self.dormant
+            .iter()
+            .filter(|(_, (_, until))| *until <= now_ms)
+            .map(|(id, (info, _))| (id.clone(), info.project.clone()))
+            .collect()
+    }
+
+    /// t-6322: drops the dormant inboxes kept past their time (tests; the node drops them through its board).
     pub fn sweep_dormant(&mut self, now_ms: u64) {
         let gone: Vec<AgentId> = self
             .dormant
@@ -1276,6 +1292,13 @@ impl Mesh {
         for id in gone {
             self.forget_dormant(&id);
         }
+    }
+
+    /// t-6322 (step 2b-2a): the project of `agent`, dormant (kept past its time and not dropped yet too).
+    pub fn dormant_project(&self, agent: &AgentId) -> Option<String> {
+        self.dormant
+            .get(agent)
+            .map(|(info, _)| info.project.clone())
     }
 
     /// t-6322: whether `agent` is dormant now (its inbox kept until a time not reached at `now_ms`).
@@ -1981,7 +2004,7 @@ impl Mesh {
             }
         }
         // t-6322: a dormant agent takes a message or a reply, never an `ask`.
-        let dormant_ok = matches!(kind, "message" | "reply").then_some(now_ms);
+        let dormant_ok = matches!(kind, "message" | "reply" | "handoff").then_some(now_ms);
         let recipients = self.recipients(&info, to, dormant_ok)?;
         self.check_rate(from, now_ms)?;
         let m = Message {
@@ -2360,9 +2383,11 @@ impl Mesh {
     /// t-6322 (ADR-0167 Amendment B point 6): each sender whose direct items wait in dormant `agent`'s kept inbox and were not told of
     /// yet, at once (no ten minutes: the node decided not to resume it for them), with the same rules as [`Self::overdue`] (the same
     /// kinds, never a channel post, a person's post or the agent's own, a sender on another machine only when `remote`). Marked told,
-    /// so a sender hears once for what waits; [`Self::notice_unsent`] puts a mark back. Nothing for an agent that is not dormant.
+    /// so a sender hears once for what waits; [`Self::notice_unsent`] puts a mark back. Nothing for an agent that is not dormant (or
+    /// kept past its time and not dropped yet).
     pub fn dormant_overdue(&mut self, agent: &AgentId, now_ms: u64, remote: bool) -> Vec<Overdue> {
-        if !self.is_dormant(agent, now_ms) {
+        // Kept past its time counts too: its senders are told as it is dropped (step 2b-2a).
+        if !self.dormant.contains_key(agent) {
             return Vec::new();
         }
         let found = self.waiting_senders(agent, now_ms, remote, 0);
@@ -3052,6 +3077,13 @@ impl Mesh {
             .iter()
             .filter(|(_, agent)| agent.project == project)
             .map(|(id, agent)| (id.clone(), agent.clone()))
+            .collect();
+        // t-6322 (step 2b-2a): the project's dormant agents, so a staged handoff reaches one.
+        candidate.dormant = self
+            .dormant
+            .iter()
+            .filter(|(_, (agent, _))| agent.project == project)
+            .map(|(id, entry)| (id.clone(), entry.clone()))
             .collect();
         candidate.created = self
             .created
@@ -4007,8 +4039,9 @@ impl Mesh {
             return Err(MeshError::IdsUnreserved);
         }
         let to = self.local_address(&info, to);
-        // t-6322: never to a dormant agent: the task would be held by a run that is not there.
-        let target = self.recipients(&info, to, None)?;
+        // t-6322 (step 2b-2a): a dormant agent of this node takes a handoff: the task is held for it, and its mail resumes it (or its
+        // sender is told it is gone); dropped, what it holds goes back through the board.
+        let target = self.recipients(&info, to, Some(now_ms))?;
         let (Some(target), true) = (target.first().cloned(), !to.starts_with('#')) else {
             return Err(MeshError::RecipientUnknown(to.to_string()));
         };
@@ -4023,9 +4056,11 @@ impl Mesh {
                     return Err(MeshError::NotTaskOwner(id.to_string()));
                 }
                 // A task stays on its project's board: an agent of another project could neither see nor finish it.
+                let dormant = self.dormant_info(&target, now_ms);
                 if self
                     .agents
                     .get(&target)
+                    .or(dormant.as_ref())
                     .is_none_or(|a| a.project != info.project)
                 {
                     return Err(MeshError::RecipientUnknown(to.to_string()));
@@ -4198,13 +4233,10 @@ mod tests {
             .unwrap();
         m.deliver_person("person:p1", "Ann", &id("b"), "hello", 3)
             .unwrap();
-        // Refused: an ask, a handoff; a channel post reaches nobody dormant; the hub's fixed team notice is not filed.
+        // Refused: an ask; a channel post reaches nobody dormant; the hub's fixed team notice is not filed. (A handoff is taken since
+        // step 2b-2a: `a_handoff_to_a_dormant_agent_is_held_for_it_and_goes_back_when_it_is_dropped`.)
         assert!(matches!(
             m.ask(&id("a"), "b", "q?", None, 3),
-            Err(MeshError::RecipientUnknown(_))
-        ));
-        assert!(matches!(
-            m.handoff(&id("a"), "b", None, "take it", &[], 3),
             Err(MeshError::RecipientUnknown(_))
         ));
         m.send_message(&id("a"), "#p", "all", &[], None, 3).unwrap();
@@ -6569,10 +6601,71 @@ mod tests {
         assert!(waiting_notices(&m, "b").is_empty());
     }
 
-    /// t-6322 (ADR-0167 Amendment B point 7): a dormant agent is listed, ended, with the reach `resume`, in its project only and until
-    /// its time; it is never a caller, and a handoff or an ask to it is refused with the stable `mesh.recipient_unknown` until step 2b-2.
+    /// t-6322 (step 2b-2a): a local handoff to a dormant agent of the project holds the task for it and files the item as an arrival;
+    /// back on the mesh it still holds it; dropped (its time, a forget), what it holds goes back to the board and its sender can be
+    /// told it is gone. A staged handoff (a durable board's) reaches it too.
     #[test]
-    fn a_dormant_agent_is_listed_as_ended_with_reach_resume_and_refuses_a_handoff_or_an_ask() {
+    fn a_handoff_to_a_dormant_agent_is_held_for_it_and_goes_back_when_it_is_dropped() {
+        let mut m = mesh();
+        let task = m.task_create(&id("a"), "Task", "", &[]).unwrap();
+        m.task_claim(&id("a"), task.as_str()).unwrap();
+        m.leave_dormant(&id("b"), "finished", 1, 100);
+        m.handoff(&id("a"), "b", Some(task.as_str()), "over to you", &[], 2)
+            .unwrap();
+        let owner = |m: &Mesh| {
+            m.tasks.get(&task).and_then(|r| match r.task.state() {
+                TaskState::Claimed(a) => Some(a.as_str().to_string()),
+                _ => None,
+            })
+        };
+        assert_eq!(owner(&m).as_deref(), Some("b"), "held for it");
+        let arrivals = m.take_dormant_arrivals();
+        assert_eq!((arrivals.len(), arrivals[0].1.count), (1, 1));
+        // Another project's dormant agent is not handed a task of this one.
+        m.join(agent("c2", "other", "laptop"), 2);
+        m.leave_dormant(&id("c2"), "finished", 2, 100);
+        let t2 = m.task_create(&id("a"), "Task 2", "", &[]).unwrap();
+        m.task_claim(&id("a"), t2.as_str()).unwrap();
+        assert!(matches!(
+            m.handoff(&id("a"), "c2", Some(t2.as_str()), "no", &[], 3),
+            Err(MeshError::RecipientUnknown(_))
+        ));
+        // Past its time it is listed for the node's sweep, with its project; its sender can still be told (step 4).
+        assert!(m.expired_dormant(99).is_empty());
+        let expired = m.expired_dormant(100);
+        assert!(expired.contains(&(id("b"), "p".to_string())), "{expired:?}");
+        let told = m.dormant_overdue(&id("b"), 100, false);
+        assert_eq!((told.len(), told[0].sender.as_str()), (1, "a"));
+        // Dropped as the node drops it: what it held goes back.
+        m.release_agent_claims(&id("b"));
+        assert!(m.forget_dormant(&id("b")));
+        assert_eq!(owner(&m), None, "open again");
+        // A staged handoff (a durable board's) reaches a dormant agent too.
+        let mut m = mesh();
+        let task = m.task_create(&id("a"), "Task", "", &[]).unwrap();
+        m.task_claim(&id("a"), task.as_str()).unwrap();
+        m.leave_dormant(&id("b"), "finished", 1, 100);
+        let mut staged = m.stage_project_handoff("p", &id("a"));
+        staged
+            .handoff(&id("a"), "b", Some(task.as_str()), "staged", &[], 2)
+            .unwrap();
+        m.reserve_staged_handoff(&staged, &id("a")).unwrap();
+        m.publish_project_handoff("p", staged);
+        assert_eq!(owner(&m).as_deref(), Some("b"));
+        assert_eq!(
+            m.take_dormant_arrivals().len(),
+            1,
+            "filed in its kept inbox"
+        );
+        // Back on the mesh it still holds it.
+        m.join(agent("b", "p", "server"), 3);
+        assert_eq!(owner(&m).as_deref(), Some("b"));
+    }
+
+    /// t-6322 (ADR-0167 Amendment B point 7): a dormant agent is listed, ended, with the reach `resume`, in its project only and until
+    /// its time; it is never a caller, and an ask or a dispatch to it is refused with the stable `mesh.recipient_unknown`.
+    #[test]
+    fn a_dormant_agent_is_listed_as_ended_with_reach_resume_and_refuses_an_ask_or_a_dispatch() {
         let mut m = mesh();
         m.leave_dormant(&id("b"), "finished", 1, 100);
         let listed = m.listed_agents(Some("p"), 2);
@@ -6599,7 +6692,6 @@ mod tests {
         assert_eq!(row["doing"], "ended");
         assert!(m.inbox(&id("b"), None, 10).is_err(), "never a caller");
         for refused in [
-            m.handoff(&id("a"), "b", None, "take it", &[], 2),
             m.ask(&id("a"), "b", "q?", None, 2),
             m.dispatch("p", &id("b"), "t-1"),
         ] {
@@ -6660,13 +6752,18 @@ mod tests {
             )
         );
         assert!(!got[0].1.contains("secret"));
-        // Once; a newer item tells again; past the dormancy, nothing.
+        // Once; a newer item tells again; kept past its time and not dropped yet, it still tells (step 2b-2a: as the node drops it);
+        // dropped, nothing.
         assert!(m.dormant_overdue(&id("b"), 5, false).is_empty());
         m.send_message(&id("a"), "b", "secret four", &[], None, 6)
             .unwrap();
         assert_eq!(m.dormant_overdue(&id("b"), 7, false).len(), 1);
         m.send_message(&id("a"), "b", "secret five", &[], None, 8)
             .unwrap();
+        assert_eq!(m.dormant_overdue(&id("b"), 10 * MIN, false).len(), 1);
+        m.send_message(&id("b2"), "b", "secret six", &[], None, 8)
+            .unwrap();
+        assert!(m.forget_dormant(&id("b")));
         assert!(m.dormant_overdue(&id("b"), 10 * MIN, false).is_empty());
     }
 

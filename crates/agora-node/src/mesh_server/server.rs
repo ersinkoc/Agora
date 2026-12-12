@@ -2903,11 +2903,41 @@ impl MeshServer {
 
     /// t-6322: `agent` is forgotten or closed: what was kept for it while dormant goes, its durable copy too. Whether it was dormant.
     pub fn forget_dormant(&self, agent: &AgentId) -> bool {
-        let was = self
+        let Some(project) = self
             .mesh
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .forget_dormant(agent);
+            .dormant_project(agent)
+        else {
+            return false;
+        };
+        // Step 2b-2a: what it was handed (a task, mail) is not left waiting for nothing: its senders are told it is gone, and the tasks
+        // held for it go back to the board, through the board where the board is written (as an agent's leave gives them back).
+        self.tell_gone(agent, "ended");
+        let was = {
+            let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let durable = self
+                .mesh
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .durable_board(&project);
+            if let (Some(boards), true) = (boards.as_mut(), durable) {
+                if let Err(error) = boards.mutate(&self.mesh, &project, |m| {
+                    m.release_agent_claims(agent);
+                    Ok(())
+                }) {
+                    crate::log_line!(
+                        "local board: could not settle a dormant agent's claims: {}",
+                        error.code.as_str()
+                    );
+                }
+            }
+            let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            mesh.release_agent_claims(agent);
+            let was = mesh.forget_dormant(agent);
+            drop(boards);
+            was
+        };
         if was {
             if let Some(store) = self
                 .inbox_store
@@ -2919,6 +2949,20 @@ impl MeshServer {
             }
         }
         was
+    }
+
+    /// t-6322 (step 2b-2a): drops each dormant agent kept past its time as [`Self::forget_dormant`] does (its senders told, what it
+    /// held given back through the board). Returns how many.
+    pub fn sweep_dormants(&self) -> usize {
+        let expired = self
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .expired_dormant(now_ms());
+        expired
+            .iter()
+            .filter(|(agent, _)| self.forget_dormant(agent))
+            .count()
     }
 
     /// t-6322: at the node's start, before [`Self::sweep_inboxes`], with the machine's `mesh.wake_resume` not off: every agent whose

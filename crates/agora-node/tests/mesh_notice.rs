@@ -1397,3 +1397,91 @@ fn the_sender_is_told_when_mail_does_not_resume_an_ended_agent() {
         "not resumed"
     );
 }
+
+/// t-6322 (step 2b-2a): a task handed to an agent whose run ended by itself is held for it, and the handoff brings it back (under
+/// `any`), still holding the task.
+#[test]
+fn a_handoff_resumes_an_ended_agent_that_then_holds_the_task() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("handoff-resume", "mesh.wake_resume = any\n");
+    let ended = env.launch_by_person("once");
+    let project = env
+        .node()
+        .supervisor
+        .lock()
+        .unwrap()
+        .list()
+        .into_iter()
+        .find(|v| v.id.as_str() == ended)
+        .unwrap()
+        .project;
+    env.wait("the ready box", || {
+        env.screen(&ended).ends_with("BOOT-FOOTER>")
+    });
+    env.prompt(&ended, "first");
+    env.wait("its own end", || {
+        env.node().mesh.is_dormant(&AgentId::new(ended.as_str()))
+    });
+    let sock = env
+        .node()
+        .mesh
+        .register(AgentInfo {
+            id: AgentId::new("lead-1"),
+            kind: "fixture".into(),
+            node: "node-notice".into(),
+            project: project.clone(),
+            label: "lead-1".into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        })
+        .unwrap();
+    let mut w = agora_platform::local_connect(&sock).unwrap();
+    let r = w.try_clone().unwrap();
+    r.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut r = BufReader::new(r);
+    let mut n = 0;
+    let mut call = |name: &str, args: Value| -> Value {
+        n += 1;
+        let v = if name == "initialize" {
+            json!({"jsonrpc":"2.0","id":n,"method":"initialize","params":{"protocolVersion":"2025-06-18"}})
+        } else {
+            json!({"jsonrpc":"2.0","id":n,"method":"tools/call","params":{"name":name,"arguments":args}})
+        };
+        w.write_all(format!("{v}\n").as_bytes()).unwrap();
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        let answer: Value = serde_json::from_str(&line).unwrap();
+        agora_mesh::mcp::tool_result_value(&answer["result"]).unwrap_or(answer)
+    };
+    call("initialize", json!({}));
+    let task = call("task_create", json!({"title": "parser"}))["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    call("task_claim", json!({"task_id": task}));
+    let handed = call(
+        "handoff",
+        json!({"to": ended, "task_id": task, "summary": "over to you"}),
+    );
+    assert!(handed.pointer("/error").is_none(), "{handed}");
+    let end = Instant::now() + Duration::from_secs(60);
+    while !env
+        .audit()
+        .contains(&format!("mesh_resume {ended} count=1 resumed"))
+    {
+        assert!(Instant::now() < end, "no resume: {}", env.audit());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(!env.node().mesh.is_dormant(&AgentId::new(ended.as_str())));
+    let rows = call("task_list", json!({"task_id": task}));
+    assert!(
+        rows.to_string().contains(&format!("\"owner\":\"{ended}\"")),
+        "{rows}"
+    );
+    let _ = env.client().call(Cmd::AgentStop(v1::AgentStop {
+        agent_id: ended.clone(),
+        ..Default::default()
+    }));
+}

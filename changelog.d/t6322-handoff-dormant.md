@@ -1,0 +1,1 @@
+- A task can be handed to an agent of the same machine whose session ended by itself: it is held for that agent, and the handoff brings it back as a message does; if the agent is forgotten or not brought back within 7 days, the task returns to the board and the agent that handed it is told (ADR-0167 Amendment B, t-6322).
