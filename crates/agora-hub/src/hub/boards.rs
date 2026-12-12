@@ -1502,13 +1502,17 @@ impl Hub {
                     t.project_id == project && t.pickup_eligible && !t.done && t.owner.is_empty()
                 })
                 .filter_map(|(k, t)| {
-                    k.strip_prefix(&format!("{project}/")).map(|id| {
-                        (
-                            agora_mesh::broker::backlog_order(t.fields.as_ref()),
-                            t.board_position,
-                            id.to_owned(),
-                        )
-                    })
+                    k.strip_prefix(&format!("{project}/"))
+                        // t-6451 F2671 (ADR-0169 Amendment A): a card the shared flow is about to give is claimed only through that
+                        // give, never by automatic pickup.
+                        .filter(|id| !self.flow_gives_next(project, id))
+                        .map(|id| {
+                            (
+                                agora_mesh::broker::backlog_order(t.fields.as_ref()),
+                                t.board_position,
+                                id.to_owned(),
+                            )
+                        })
                 })
                 .collect();
             candidates.sort();

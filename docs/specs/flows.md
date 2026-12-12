@@ -185,7 +185,7 @@ check's own thread and the next step takes it, only for the check the run waits 
 an edge with `tail = true` keeps the output tail for the next give's prompt. A check this machine refuses or that runs past its time
 (`flow.policy_off`, `flow.check_refused`, `flow.check_timeout`, `flow.budget_spent`) pauses the run (refused, t-6003 Q5) at the check's step, so
 enabling the same flow again sends the check again (t-6269); the code is in the node's log. Stop, another flow in its place, the expiry and a run paused or ended otherwise end the check still running, and its
-answer is dropped (ADR-0169 decision 7).
+answer is dropped (ADR-0169 decision 7); the same flow enabled again sends the check again, with a new id (t-6451).
 
 A `message` reaches this machine's agents only: the project's leader, or the agents bound to a slot, as a notice of kind `flow`
 (`[flow <name>] <text>`). A message to the person has no inbox on a machine's own board yet: the node's log keeps it. Each step is a
@@ -218,8 +218,8 @@ passed over; when every agent the give could go to is, the give waits and the pr
 Until the machine answers, or the reference ends after two minutes, the flow gives nothing more. A refusal pauses the run, refused,
 written once; a machine that cannot take it yet (the agent busy or gone, the machine behind on the team or the flow, no answer) is
 given it again after 5 s. A hub restart forgets a give in flight with its reference; while the flow is about to give a card, it is claimed
-only through that give (S3b-3: the machine's claim with the lost reference, or an agent's own, is refused `flow.not_enabled`), so the
-runner gives it again. The step's note does not go with a shared give (`TaskDispatch` has no place for it).
+only through that give (S3b-3: the machine's claim with the lost reference, or an agent's own, is refused `flow.not_enabled`, and
+automatic pickup leaves it out, t-6451), so the runner gives it again. The step's note does not go with a shared give (`TaskDispatch` has no place for it).
 
 A check (S3d-4b) is stored as sent, with the steps the run took to it, and then goes as `FlowCheckRun` to the machine of the agent the
 run gave its task to, only one that agreed on `flow.shared.v1` (none: the check waits, said once in the log). That machine runs it only

@@ -2630,6 +2630,105 @@ mod hub_tests {
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);
 
+        // t-6451 F2670 (flows.md, ADR-0169 decision 7): the owner's Stop while a check is out ends it, and its answer is dropped. The
+        // same flow enabled again sends the check again, with a new id, and the ended check's late answer is not taken (before, the
+        // run waited for good on the ended check).
+        let (hub, _link, mut rx, dir, c) = reported("stop-check");
+        let ended: [u8; 16] = c.run_id.clone().try_into().unwrap();
+        let stop = v::CommandRequest {
+            command: Some(Cmd::FlowStop(v::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: sha.clone(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        hub.shared_flow_command(&stop, "owner", now + 3_000)
+            .unwrap()
+            .unwrap();
+        hub.flow_check_answered(
+            "p",
+            ended,
+            crate::hub::checked_of(None, &ended),
+            now + 4_000,
+        );
+        hub.shared_flow_command(&enable(3), "owner", now + 4_500)
+            .unwrap()
+            .unwrap();
+        assert_eq!(paused(&hub), None);
+        assert_eq!(hub.drive_shared_flows(now + 5_000), 1);
+        let again: Vec<v::FlowCheckRun> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|item| match item {
+                crate::router::ToNode::Command { request, .. } => match request.command {
+                    Some(Cmd::FlowCheckRun(c)) => Some(c),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(again.len(), 1, "the check sent again, once");
+        assert_ne!(again[0].run_id, ended.to_vec(), "with a new id");
+        hub.flow_check_answered(
+            "p",
+            ended,
+            crate::hub::checked_of(Some(&result(&ended, true)), &ended),
+            now + 5_500,
+        );
+        assert!(
+            sent_phase(&hub),
+            "the ended check's late answer is not taken"
+        );
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // t-6451 F2671 (ADR-0169 Amendment A): a card the flow is about to give is not taken by automatic pickup (ADR-0131) either,
+        // though it is marked for it; the flow's own give still claims it.
+        let mut caps = shared.clone();
+        caps.push(agora_protocol::handshake::BOARD_TAKE_NEXT_V1.to_string());
+        let (hub, _link, mut rx, dir) = open("pickup", caps);
+        hub.task_pickup_set(&v::TaskPickupSettingsSet {
+            project_id: "p".into(),
+            enabled: true,
+            node_ids: vec!["n2".into()],
+            agent_kinds: vec!["shell".into()],
+        })
+        .unwrap();
+        hub.store().enable_task_review("p").unwrap();
+        hub.refresh_task_review_projects(now).unwrap();
+        hub.task_pickup_eligible_set(
+            &v::TaskPickupEligibleSet {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                eligible: true,
+            },
+            now,
+        )
+        .unwrap();
+        assert_eq!(hub.drive_shared_flows(now), 1);
+        let d = gives(&mut rx).remove(0);
+        let mut take = call("dev", "task_take_next", "{}");
+        take.from_run_id = vec![4; 16];
+        take.request_seq = 1;
+        let took = hub.board_call("n2", &take, now + 1_000);
+        let crate::board::Verdict::Done { result, .. } = &took.verdict else {
+            panic!("{:?}", took.verdict);
+        };
+        assert!(
+            result.to_string().contains(r#"\"outcome\":\"empty\""#),
+            "{result}"
+        );
+        assert_eq!(
+            hub.boards.board_task("p", "t-1").unwrap().status,
+            TaskStatus::Open
+        );
+        assert!(ok(&claim(&hub, &d)), "the flow's give claims it");
+        assert_eq!(
+            hub.boards.board_task("p", "t-1").unwrap().status,
+            TaskStatus::Claimed
+        );
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
         let (hub, _link, _rx, dir, _) = reported("check-restart");
         drop(hub);
         let again = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();

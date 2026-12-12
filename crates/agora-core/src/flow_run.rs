@@ -276,6 +276,11 @@ impl RunState {
     pub fn resume(&mut self) {
         if self.paused.take().is_some() {
             self.steps_used = 0;
+            // ADR-0169 decision 7 (t-6451 F2670): a pause ends a check still out, and its result is dropped. Resumed, the run stands
+            // at the check's step again, so the check is sent again with a new id; before, it waited for good on the ended one.
+            if matches!(self.phase, Phase::CheckSent { .. }) {
+                self.phase = Phase::At;
+            }
         }
     }
 
@@ -1344,6 +1349,21 @@ next = "take"
                 step_id: "tests".into()
             }
         );
+        // t-6451 F2670: the owner's Stop, the expiry or a spent budget while a check is out ends it (ADR-0169 decision 7): its result is
+        // not taken, and the resume sends the check again (before, the run waited for good on the ended check).
+        for why in [Pause::Stopped, Pause::Expired, Pause::TasksSpent] {
+            let mut run = at_the_check(&r, &mut used);
+            let _ = r.pause(&mut run, why);
+            assert!(!r.check_result(&mut run, ID, true, None, &mut used));
+            r.resume(&mut run);
+            assert_eq!(
+                r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
+                Action::Check {
+                    step_id: "tests".into()
+                },
+                "{why:?}"
+            );
+        }
     }
 
     #[test]
