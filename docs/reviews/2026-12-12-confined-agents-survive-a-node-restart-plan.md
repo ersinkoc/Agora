@@ -254,10 +254,12 @@ confined agent on Windows ends with its node, as the window says.
 - **On a machine where AppArmor does not attach the profile to the held step's exec** (if step 2 of the proofs refutes it),
   confined agents with namespaces are started by the node and still end with it. They are never started with less.
 
-## Open questions
+## Answered (agent-224, 2026-12-12)
 
-1. Is the capability wanted, or is "confined agents keep running where the holder is new enough" acceptable without a window
-   change? The second leaves agent-216's count saying "stop" for kept agents.
-2. A kept confined agent whose kind's policy became narrower: should it run on, as t-577 does for held agents, or should the next
-   node end it and resume it under the new policy? This plan proposes running on, with the window saying it runs under its
-   earlier confinement.
+1. **The capability: yes.** With `node.holder.confined.v1`, a node that keeps its confined agents does not list them as stopping
+   in the restart and update dialogs. Without it, the dialogs show what they show today.
+2. **A kept confined agent whose policy narrowed runs on, as today.** A confined agent whose policy narrows while it runs already
+   keeps running, so a restart must not change that: it is not a policy event. A person who wants the narrower policy applied
+   restarts the agent. This is an explicit choice in the ADR amendment.
+
+The next step is ADR-0160 Amendment A (Proposed), then the maintainer's decision. Nothing is built before it.

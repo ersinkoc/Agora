@@ -216,3 +216,116 @@ Built under card t-3343 in steps of an hour or less, each reviewed; for 0.3.58.
   and console steps are gone from it: `start_piped` runs them on every system. `crates/agora/tests/node_start_step.rs` runs a real
   node with the fake agent's adapter confined by its kind's line: the adapter is the node's own child, runs with `NoNewPrivs`, and
   its agent becomes idle, before and after the program's file was replaced (seen failing with the step's pipes mode broken).
+
+## Amendment A (Proposed 2026-12-12, t-6584): a confined agent survives its node's restart: the holder is its parent, the node's own step confines it
+
+Proposed by gmktec-ubuntu/agent-41 on agent-224's card, from the plan
+[`docs/reviews/2026-12-12-confined-agents-survive-a-node-restart-plan.md`](../reviews/2026-12-12-confined-agents-survive-a-node-restart-plan.md),
+which agent-224 reviewed (3a70fd49d). This takes the decision on option (a) that this ADR left open, in a form that differs from
+(a) as written above. It waits for the maintainer's decision, and nothing of it is built before then.
+
+**Context.** A confined agent ends when its node's process ends, by a restart or an update: F2662 in
+[the restart audit](../reviews/2026-12-12-evidence-audit-restart-from-window.md), proved on a real node.
+
+- On Linux and macOS, the confinement itself does not end with the node: Landlock, `NoNewPrivs`, the namespaces and Seatbelt are
+  kept by the kernel in the agent's process. What ends is the agent's parent and the terminal or pipes the node holds.
+- On Windows, the node ends a confined agent on purpose (`end_confined`, ADR-0050).
+
+### Decision
+
+1. **The holder starts a confined agent on Linux, but never applies or reads its confinement.** The node:
+   - builds the plan as today: grants opened and checked, the folder held and checked last, the ruleset made, the namespaces
+     chosen;
+   - makes the terminal pair (or the pipes) and the step's socket pair;
+   - sends the holder a new link frame, `StartStep`. It carries no plan, and its attached descriptors are the node's own image
+     (opened from `/proc/self/exe`), the step's socket end, and the master (or the pipes' near ends).
+
+   The holder runs `start-step` from that image descriptor, with:
+   - the socket as standard input;
+   - an empty environment;
+   - no other descriptor;
+   - the parent-death signal.
+
+   It answers `Spawned { pid }`. The node then holds the step's conversation itself, unchanged (decision (c), steps 2 to 4b): the
+   step and its plan stay one build, the running node's. On success the node sends `Keep` with the final master (the agent's own
+   devpts master when the step sent it back), and the agent becomes a held terminal or pipe agent like any other.
+2. **Fail closed.** Before the node reports `Confined`, it checks the agent's process: the step's pid, `NoNewPrivs: 1`, and, when
+   namespaces were asked for, user and mount namespaces other than its own. Anything else ends the agent and fails the start.
+   A holder that does not know `StartStep` (older), or one that is full, gets no confined start. The node starts the agent itself,
+   as today, and it ends with the node.
+3. **macOS: `StartConfined`.** The Seatbelt profile is already in the argv the node builds (`sandbox-exec -p <profile> --
+   <program>`). The frame is version 4's `StartPassing` plus:
+   - the held folder by descriptor (the holder changes into it, not into its path);
+   - the terminal pair the node made, whose slave path the profile names.
+
+   The holder applies only what it applies to every start. Before reporting `Confined`, the node checks that the process is
+   sandboxed. A step on macOS, by path, is not chosen: macOS has no exec of a descriptor, and a path an update replaced gives the
+   skew decision (c) step 3 avoided.
+4. **Windows is not decided here.** Duplicating the restricted token into the holder and keeping the confinement ledger's grants
+   for a held agent change ADR-0050's taking back of grants. That gets its own card and amendment. Until then a confined agent on
+   Windows ends with its node.
+5. **Take-up.**
+   - **The record.** The node's session ledger (private format, its own fixtures) records a held launch's confinement: the sandbox
+     kind, how it was applied (`step` or `seatbelt`), and the generated Git file's path.
+   - **The next node** reads that record and checks the process again (pid and start time, then `NoNewPrivs` or the sandbox
+     check). A record that no longer checks out counts as unconfined.
+   - **The Git file** of a kept confined agent is kept at a clean stop, taken over by the next node, and removed when the agent
+     ends.
+6. **A kept agent runs under the confinement it started with (an explicit choice).** A restart is not a policy event. This applies
+   after a node restart or an update, even if the kind's sandbox policy became narrower, or the confinement code changed, while it
+   ran. Today a confined agent whose policy narrows keeps running too, and a person who wants the narrower policy applied restarts
+   the agent, as today. This matches what t-577 decided for held agents.
+7. **The window is told by a capability, `node.holder.confined.v1`.** The node offers it while its holder speaks the link version
+   with `StartStep` (Linux) or `StartConfined` (macOS).
+   - On such a node, the restart and update dialogs count confined agents as kept.
+   - Without it, they say what they say today.
+   - The count stays per machine: an agent the holder could not take (full, or an environment that is not UTF-8) still ends, as
+     unconfined agents do.
+   - **Schema:** none. The capability is a name in the handshake's list, and the holder link is private (link version 6, new tags
+     only, golden fixtures).
+
+### Wording this changes in other ADRs (once accepted)
+
+- **ADR-0093 decision 6** ("held only where the holder can enter the same sandbox, otherwise it is resumed"): becomes "held on
+  Linux and macOS through the holder (ADR-0160 Amendment A); on Windows it ends with the node and is resumed".
+- **ADR-0101 decision 7** ("unconfined for one ... run by the holder"): becomes "confined for one the holder runs after a confined
+  start the node checked (ADR-0160 Amendment A), as its ledger record says and a fresh check confirms; unconfined for any other
+  the holder runs".
+
+### Threat model
+
+- **The holder** receives descriptors over its link, which it already does since link version 4, and starts a program from one
+  of them with no environment. It can already start any program as the user, so it gains nothing.
+- **The confined agent is now the holder's child.** It holds none of the holder's descriptors: the holder's are close-on-exec, and
+  the step marks every descriptor from 3 close-on-exec first. It is not admitted on the link: it is not the lock holder or that
+  holder's child. It cannot open the holder's socket either: the home is closed to it (T16, T47). It signals only its own domain
+  (G017, Seatbelt's `same-sandbox`). One test per system checks each of these.
+- **T47's row** gains the descriptors of `StartStep` and `StartConfined`.
+- **Running without a node.** A confined agent kept with no node runs unsupervised, as held agents do. Approvals still need a node.
+
+### Not proved yet
+
+AppArmor's user-namespace profile on Ubuntu attaches by the program's path, and an `execveat` of a descriptor of the same file is
+expected to give it that path, as `/proc/self/exe` does. CI's namespace job proves or refutes this, as the build's first real run.
+If it is refuted, those starts fail in the step and the node starts the agent itself: never with less confinement.
+
+### Consequences
+
+- **The code:**
+  - link version 6 (`StartStep`, `Spawned`, `Keep`, `StartConfined`);
+  - `linuxstep::start` split into the spawn and the conversation;
+  - the holder's start from a descriptor;
+  - the ledger record and the Git file's take-over;
+  - the capability.
+- **Tests:**
+  - a confined held start applies every step;
+  - a refusing step runs nothing;
+  - an older holder leads to the node's own start;
+  - the take-up checks out;
+  - the descriptor, admission and signal tests.
+- **Real runs:**
+  - a node stopped as a restart stops it keeps its confined agent, and the next node takes it up still confined, on Linux and
+    macOS;
+  - the namespace job, under the AppArmor profile.
+- **Docs:** `docs/specs/holder-link.md`, the threat model's T47, ADR-0093 and ADR-0101 as above, and the window's dialogs.
+- **Build:** in steps of an hour or less, each reviewed (the plan's steps 1 to 8).
