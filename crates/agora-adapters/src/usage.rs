@@ -602,6 +602,27 @@ mod tests {
         assert!(r.take_quota().is_empty());
     }
 
+    /// M2.8: the shipped Codex manifest reads a `token_count` line in the shape codex-cli 0.175.0 writes (checked on a real rollout
+    /// file on 2026-12-12, keys only; the values here are made up): only the weekly window as `primary`, `secondary` null, and keys the
+    /// reader never takes (the limit's id and name, credits, the plan's type, what was reached).
+    #[test]
+    fn the_shipped_codex_manifest_reads_the_0_175_rate_limits() {
+        let m = crate::Manifest::parse(include_str!("../../../manifests/agents/codex.toml"))
+            .expect("codex manifest");
+        let file = m.usage.and_then(|u| u.file).expect("codex [usage.file]");
+        let mut r = FileReader::new(file).with_quota(m.quota);
+        r.line(
+            r#"{"timestamp":"2026-12-12T03:12:16.183Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex","limit_name":null,"primary":{"used_percent":42.5,"window_minutes":10080,"resets_at":1797322852},"secondary":null,"credits":{"has_credits":true,"unlimited":false,"balance":"7.5"},"individual_limit":null,"spend_control_reached":null,"plan_type":"x","rate_limit_reached_type":null}}}"#,
+        );
+        let q = r.take_quota();
+        assert_eq!(q.len(), 1, "{q:?}");
+        assert_eq!(
+            (q[0].percent, window_label(q[0].minutes), q[0].resets_ms),
+            (42.5, "seven_day".to_string(), 1_797_322_852_000)
+        );
+        assert!(q[0].line_ms.is_some(), "stamped with the line's own time");
+    }
+
     #[test]
     fn the_window_is_named_from_its_length_never_from_its_field_name() {
         assert_eq!(window_label(300), "five_hour");

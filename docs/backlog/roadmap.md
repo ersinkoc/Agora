@@ -335,6 +335,9 @@ checkpoint and retention decision.
   - [x] Windows support for the status line reporter (t-823, `2d2df3f63`): Git Bash, else PowerShell, with the person's own line
     chained. A real Claude Code reply on WHITE reported both plan windows through Git Bash
     ([live check](../reviews/2026-12-04-audit-t823-windows-status-line.md), `386bbfa96`).
+  - [x] Codex's windows checked on a real rollout (codex-cli 0.175.0, 2026-12-12): the shipped mapping reads them.
+  - [ ] Antigravity's windows, which it gives only through `agy usage --json`: ADR-0091 Amendment A (Proposed), waits for the
+    maintainer. WrongStack and OpenCode have no plan windows to read (tokens only; provider API keys).
 - [x] **M2.9 ACP registry** (ADR-0092): the reviewed registry feeds the release-signed first-party list used by "Add an agent".
   `scripts/update-acp-registry.sh` updates the registry and `scripts/build-agent-list.sh` assembles the reviewed entries
   (`manifests/agents/list/`) into the same bytes every run. ADR-0142 Amendment B is Accepted and built: the release signs the list

@@ -80,6 +80,11 @@ untrusted, clamped; the reporter rung: a settings file the agent trusts).
   only, at most one per tool and window every 5 seconds (the newest waits and is sent when due), at most 32 windows; only the agent's own file
   counts. The node advertises `usage.quota`. Threat model T50. The Codex mapping was written from this ADR's description and community sources;
   it was not checked against a real rollout file here (no real user data was read), so the first run on a real Codex is the check.
+  Checked 2026-12-12 (M2.8, agent-225): a real rollout of codex-cli 0.175.0 on blackview, read for its key paths and window numbers
+  only, has `payload.rate_limits.primary` with `used_percent`, `window_minutes` 10080 and `resets_at` in seconds, `secondary` null,
+  and keys the reader never takes (`limit_id`, `limit_name`, `credits`, `plan_type`, `individual_limit`, `spend_control_reached`,
+  `rate_limit_reached_type`). The shipped mapping reads it as `seven_day`
+  (`the_shipped_codex_manifest_reads_the_0_175_rate_limits`, made-up values in that shape).
 - Review follow-ups (same PR): a file read from its start sends only the newest report per window, stamped with the line's own time (`[quota] at`, RFC 3339) or
   the file's, never later than now; an observation older than the newest of its window is dropped; `five_hour` and `seven_day` are never evicted by invented
   `minutes:<n>` windows (30 of those, oldest offered goes first); the node prints a line at start when a folder manifest replaces a built-in kind.
@@ -102,3 +107,49 @@ untrusted, clamped; the reporter rung: a settings file the agent trusts).
   socket line `agora/report_quota` with its own rate, `source = "statusline"`, the person's own status line chained from their
   user-level settings only; `agents.self_report` covers it. Not in the shipped `claude-code` manifest until the maintainer checks it
   on a real version (stdin shape and `--settings` checked on Claude Code 2.1.332's help and documentation, no real session run).
+
+## Amendment A (Proposed, 2026-12-12): a tool's plan limits read from a command it offers
+
+Status: Proposed. Written for M2.8 by agent-225, at agent-224's request; it waits for the maintainer's acceptance by name, as step 4 did.
+
+### Context
+
+Of the shipped kinds after Codex and Claude Code, only Antigravity has plan windows, and it gives them only through a command:
+`agy usage --json` ("Show account quota usage", agy 1.5.28) prints `command.data.groups[].buckets[]`, each with `id`, `name`,
+`window` (`weekly`, `5h`), `remaining_fraction` (0 to 1) and `reset_time` (RFC 3339). A real reading on blackview on 2026-12-12 (key
+paths and window values only) had the group "Gemini Models" with `gemini-weekly` and `gemini-5h`. Nothing under `~/.gemini` holds it:
+the command asks Google's service each time. WrongStack (its session files hold tokens only; `wstack usage` is a token and cost
+summary) and OpenCode (provider API keys) have no plan windows to read.
+
+### Decision (proposed)
+
+1. **A command source.** A manifest may give `[quota.command]` instead of a file mapping: `argv` (the kind's own program and its
+   arguments, from the manifest only, never from a setting, a repository or the hub; a folder manifest that replaces a built-in kind
+   is already said at start), `select` (the path of the array of windows in its JSON output) and per window the same three numbers.
+2. **When it runs.** Only while an agent of that kind runs on the machine, at most once every 5 minutes for the kind (not per agent),
+   with a 10 second timeout (killed after it), stdout capped at 64 KiB (more is a failed reading), stderr dropped, no stdin, in the
+   person's home, with the environment an agent of that kind gets. A failed or timed-out run is "no reading", never retried sooner.
+3. **What is kept.** Exactly the allow-listed numbers, as from a file: a percentage, a window and a reset time per window, read as
+   numbers or an RFC 3339 time by the manifest's paths. The raw output is never stored, logged or sent; names, ids, descriptions and
+   anything else in it are dropped by construction. `remaining_fraction` is a new way to give the percentage
+   (`used = (1 − fraction) × 100`, a fraction outside 0..1 drops the window). The window's label comes from a fixed map of the words
+   the tool uses (`5h` → `five_hour`, `weekly` → `seven_day`), else `minutes:<n>` when a length is given, else the window is dropped.
+   The same `QuotaGate` bounds apply (percentage clamped, reset time a day back to 31 days ahead, 32 windows, on change only, one per
+   window every 5 seconds), with `source = "command"`. No schema change: `AgentQuotaObserved` carries it.
+4. **The network call.** The command makes a request to the tool's own service with the person's login, on their behalf, as the
+   person running `agy usage` would: one every 5 minutes at most, only while they use that tool here. Agora sends nothing of its own
+   and reads only what the command prints.
+5. **Antigravity first.** The shipped `antigravity` manifest gets `[quota.command] argv = ["agy", "usage", "--json"]` with the map
+   above, at an engine version that says so; an older node ignores it.
+
+### Threat model (proposed line for T50)
+
+A command source runs the kind's own program, named by the manifest only, on a timer while that kind runs: it can do nothing an agent
+of the kind could not, and it is bounded (5 minutes, 10 seconds, 64 KiB). Its output is untrusted as a file's is: only the
+allow-listed numbers leave the reader. **Residual:** a hostile program at the manifest's path runs every 5 minutes as the person (as
+it would at the agent's start); the tool's service learns of the polls, as of the person's own `agy usage`.
+
+### Open questions for the maintainer
+
+- Accept the command source and the Antigravity mapping (recommended), or keep plan limits to files and the status line (then
+  Antigravity shows none).

@@ -19,6 +19,12 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
+- **ADR-0091 Amendment A: plan limits read from a command a tool offers (M2.8).** Antigravity gives its weekly and five-hour windows only
+  through `agy usage --json`, which asks its service each time. Options: (a) a manifest `[quota.command]` source the node runs only
+  while an agent of that kind runs, at most every 5 minutes, 10 s timeout, 64 KiB of output, keeping only the allow-listed numbers
+  (`remaining_fraction` as a new way to give the percentage), the argv from the manifest only, no schema; (b) plan limits stay with
+  files and the status line, and Antigravity shows none. Recommendation: (a) (agent-225, agent-224).
+
 - **ADR-0169 Amendment A: where a shared card stands in its flow (t-6269, needed by S3d-5).** The hub runs a shared project's flow
   (S3d-2b), but a window's shared card cannot show the flow's place on it (`TaskSnapshot.flow_run`, which the amendment promises): a
   shared card is built from the hub's stored events (`TaskChanged`), which carry no run, while a machine's own card carries
