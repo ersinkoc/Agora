@@ -177,9 +177,14 @@ async function otherCase(scheme, width) {
   for (const [place, sel] of OTHER) {
     await page.evaluate((p) => { localStorage.setItem('agora.shell', 'on'); localStorage.setItem('agora.shell.place', p); localStorage.removeItem('agora.shell.item'); localStorage.setItem('agora.theme', document.documentElement.dataset.theme || 'dark'); }, place);
     await page.reload();
-    await page.waitForTimeout(1200);
-    const m = await page.evaluate(MEASURE, { sel, pane: false });
+    // The window is drawn by a chunk loaded after the entry (t-6575), slower on a busy machine: wait until the place is drawn (the
+    // shell's main area names it; the phone draws its bar), then for a tab where one is looked for, then fonts and two frames.
+    // Not a fixed time: 1.2 s was too short once the dev server served the window's modules after the entry under load.
     const label = `${engine} ${scheme} ${width} px ${place}`;
+    await page.waitForSelector(`[data-place="${place}"], .phone__bottom`, { timeout: 30000 }).catch(() => fail(`${label}: the place was not drawn`));
+    if (width >= 1024 && place !== 'board') await page.waitForFunction((q) => document.querySelectorAll(q).length > 0, sel, { timeout: 15000 }).catch(() => {});
+    await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+    const m = await page.evaluate(MEASURE, { sel, pane: false });
     console.log(`${label}: ${m.tabs} tabs, ${m.problems.length} problems`);
     if (width >= 1024 && place !== 'board' && m.tabs === 0) fail(`${label}: no tab found to check`);
     for (const p of m.problems) fail(`${label}: ${p}`);
