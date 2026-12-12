@@ -1188,7 +1188,11 @@ export class OfficeScene {
       this.renderer.render(this.scene, this.camera);
       this.placeLabels();
     }
-    if (tweening || (animate && (this.cat || this.figures.size || this.flights.length)) || this.walker.moving) this.raf = requestAnimationFrame(this.tick);
+    // One frame is asked for at a time. A tween's controls.update() fires 'change' → invalidate(), which may have asked already this
+    // frame; a second request would start another loop beside this one, and each tween frame would add one more (t-6313 step 7).
+    if (!this.raf && (tweening || (animate && (this.cat || this.figures.size || this.flights.length)) || this.walker.moving)) {
+      this.raf = requestAnimationFrame(this.tick);
+    }
   };
 
   private drawActors(now: number) {

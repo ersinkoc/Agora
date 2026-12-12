@@ -1,0 +1,1 @@
+- The 3D Office no longer keeps extra frame loops running after it opens, which used up CPU for as long as it was on screen.
