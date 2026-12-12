@@ -24,6 +24,7 @@ import { FloorPulse } from './floorPulse';
 import { LABEL_GAP, meets, placeOffBody, type Rect } from './labelPlace';
 import { WORK_LEAN, type AvatarPose } from './avatarMotion';
 import { ContactShadows, contactSurfaces, type ContactSurfaces } from './contactShadows';
+import { ShadowMarks } from './shadowPass';
 import { timeOfDayRig, type TimeOfDayPreset, type TimeOfDayRig } from './timeOfDay';
 import oakUrl from './assets/oak.webp';
 
@@ -89,6 +90,8 @@ interface SceneLift {
   use: LiftUse;
   cabin: LiftCabin;
   view: ReturnType<typeof officeGarden>;
+  /** Its key among the shadow casters (ShadowMarks), made once. */
+  shadowKey: string;
 }
 
 interface Flight {
@@ -192,6 +195,7 @@ export class OfficeScene {
   private catSurface?: CrowdSurface;
   private crowds: CrowdBody[][] = [];
   private lifts = new Map<string, SceneLift>();
+  private shadowMarks = new ShadowMarks();
   private activeBoards = new Set<Vector3>();
   private nextBoardVisitors = new Map<Vector3, Figure>();
   private point = new Vector3();
@@ -575,7 +579,7 @@ export class OfficeScene {
       });
       const view = officeGarden(b, p, base, style.facade, levels.length, landscape, building.online);
       this.model.add(view.car);
-      this.lifts.set(building.id, { use: lift, cabin, view });
+      this.lifts.set(building.id, { use: lift, cabin, view, shadowKey: `lift:${building.id}` });
       const port = new Vector3(base.x + 7.55, this.post.y, base.z + 4.65);
       this.buildingPorts.set(building.id, port);
       const topPort = port.clone().setY(1.33 + (levels.length - 1) * LEVEL_H);
@@ -1194,8 +1198,11 @@ export class OfficeScene {
       this.lastFrame = now;
       this.drawActors(now);
       if (this.walker.active && changed) this.updateWalkView();
-      if (animate && (this.figures.size > 0 || this.cat)) this.renderer.shadowMap.needsUpdate = true;
+      // t-6313 step 6: the shadow map follows real movement (shadowPass.ts), not every animated frame.
+      if (animate && this.castersMoved(now)) this.renderer.shadowMap.needsUpdate = true;
+      const shadowPass = this.renderer.shadowMap.needsUpdate;
       this.renderer.render(this.scene, this.camera);
+      if (shadowPass) this.shadowMarks.commit(now);
       this.placeLabels();
     }
     // One frame is asked for at a time. A tween's controls.update() fires 'change' → invalidate(), which may have asked already this
@@ -1277,6 +1284,17 @@ export class OfficeScene {
       }
     }
     return taken;
+  }
+
+  /** Whether a shadow caster that moves (a figure, the cat, a lift's cabin, a flight) moved enough since the last shadow pass. */
+  private castersMoved(now: number) {
+    const marks = this.shadowMarks;
+    marks.begin();
+    for (const [id, { human }] of this.figures) marks.note(id, human.position.x, human.position.y, human.position.z, human.rotation.y);
+    if (this.catBody) marks.note('cat:', this.catBody.position.x, this.catBody.position.y, this.catBody.position.z);
+    for (const { cabin, shadowKey } of this.lifts.values()) marks.note(shadowKey, 0, cabin.height, 0);
+    for (const flight of this.flights) if (flight.model.visible) marks.touch();
+    return marks.due(now);
   }
 
   private agentNearCat(anchor: Vector3) {

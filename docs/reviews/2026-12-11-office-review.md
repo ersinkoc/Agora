@@ -322,17 +322,69 @@ the tab hidden, with the Office moved off screen, and with the Office left for H
 - The loop draws about 22 times a second, not 30. The 30 fps gate (`now − lastFrame ≥ 33.3 ms`) on a 60 Hz rAF often waits a
   third frame.
 - **The shadow pass is about 40% of the draw calls and half the triangles of every render.** The paused render skips it: 174
-  against 281 calls at 12 machines. Step 6 (shadows only on real movement) is the cheapest large win.
+  against 281 calls at 12 machines. That reading said step 6 (shadows only on real movement) was the cheapest large win. It was
+  not: step 6 alone changed nothing, because something on the campus moved in every frame. Idle agents on a break walked their
+  garden loop for good, and the cat walked its circuit. Step 5 had to come first (below).
 - At 12 machines the page's own rAF falls from 60 to 41 a second, so the window's other work loses frames while the Office is on
   screen. Step 8 (campus level of detail) is what brings the 281 calls down.
 - Agent count still costs nothing past the desk limit.
+
+### After steps 5 and 6 (2026-12-12)
+
+**What moved.** With step 6 alone on 6b5084ed0, shadow passes stayed at about 22 a second. A per-frame count found movement in every
+frame: idle agents on a break walked their garden loop without end, and with every agent working, the cat's walk alone kept about 13
+shadow passes a second going. So step
+5 came first, and step 6 went on top of it:
+- **Step 5:** an agent on a break walks out to a free spot on its garden loop and stands there. The first to arrive takes the
+  farthest spot, so nobody walks through someone standing. When nothing moves, the cat stops at its next stop and dozes. The frame
+  loop runs only while something moves, a flight is in the air or the cat is awake. A figure's walking bob is not movement.
+- **Step 6:** the shadow map is drawn again only when a figure, the cat or a lift cabin moved more than 3 cm or turned more than
+  0.05 rad since the last shadow pass, when a flight is visible, or once a second.
+
+**Counts.** The same fixture, script, window and GPU as above, on 30 s of settling and then a 10 s window. The office code was
+6b5084ed0's, before t-6314 (time of day, Tour) landed; the clips below ran on f69336589 with both steps. The fixture forces every
+agent's state (`office-state`). With it set, no agent needs you and there is no approval. "Mixed" is the fixture's usual states,
+with one agent that needs you. Load average was 12 to 13 from cargo gates: the render rate and the rAF drop under it (12 machines), the share of renders with a
+shadow pass and the zeros do not.
+
+| View | Main: renders / shadow passes per s | Step 5 | Steps 5 + 6 |
+| --- | --- | --- | --- |
+| Campus, 1 machine, 1 agent, mixed | 22.6 / 22.6 | 22.5 / 22.5 | 22.6 / 16.5 |
+| Campus, 1 machine, 8 agents, mixed | 22.6 / 22.6 | 22.1 / 22.1 | 22.1 / 16.6 |
+| Campus, 5 machines, mixed | 22.6 / 22.6 | 22.0 / 22.0 | 22.8 / 16.0 |
+| Campus, 12 machines, mixed | 22.5 / 22.5 | 21.7 / 21.7 | 21.8 / 16.6 |
+| Campus, 1 machine, 8 agents, all idle | 22.3 / 22.3 | **0 / 0** | **0 / 0** |
+| Campus, 1 machine, 8 agents, all working | 22.2 / 22.2 | 21.9 / 21.9 | 22.0 / 16.3 |
+| Campus, 12 machines, all idle | 22.3 / 22.3 | **0 / 0** | **0 / 0** |
+| Campus, 12 machines, all working | 22.2 / 22.2 | 19.7 / 19.7 | 20.4 / 16.2 |
+| Floor, 8 agents, all idle | 22.1 / 22.1 | **0 / 0** | **0 / 0** |
+| Floor, 8 agents, all working | 22.4 / 22.4 | 20.8 / 20.8 | 22.1 / 11.2 |
+
+**Reading.**
+- **A quiet Office now draws nothing.** On a campus or floor where every agent is idle, the loop stops once the agents have walked
+  out and the cat is asleep, about 15 s after the Office opens. A probe at 12 machines found every resting agent at its spot when
+  the loop stopped. An agent counts as on its way by where it is on its trip, so a lift ride or a wait for the lift keeps the loop
+  going. It was 22 renders and 22 shadow passes a second, for good. The rAF
+  went from 60 a second to 0.
+- **Where agents work, the loop still runs.** Typing figures, the needs-you halo and a walking cat move. That is wanted.
+- **Step 6 saves about a quarter of the shadow passes there, not most of them.** The cat walks 0.69 m/s, about 3 cm a frame at 22
+  frames a second, just over the 3 cm mark. A floor clip with every agent working, both themes, is with the clips. So while it walks, almost every frame is due. Most of the passes left are the cat's.
+  On a floor, where it pauses more, half of the passes are gone. Typing figures don't move their roots, and they no longer cause
+  any pass.
+- **Clips and shots:** the quiet office settling, both themes, with the renders per 5 s: dark 109, 93, 1, 0, 0, 3, 0, 0; light
+  113, 94, 1, 0, 0, 3, 0, 0. The few after the stop are single frames every 15 s from the window's own updates (the scene's
+  `update` asks for one draw); the loop does not start again. Stills:
+  [dark](../ux/screens/office-audit/2026-12-12-t6313-quiet-office-dark.png),
+  [light](../ux/screens/office-audit/2026-12-12-t6313-quiet-office-light.png). The clips (webm, 5 to 6 MB) stay out of the repository.
+- **What is left for the cat.** Its shadow could be a contact shadow, like the figures' feet, so that its walk no longer needs the
+  shadow map. That is a follow-up, measured the same way.
 
 ### Pending numbers (marked in the plan)
 
 | Measurement | Where | Status |
 | --- | --- | --- |
 | Renders, shadow passes and rAF per 10 s: animating, paused, reduced, Office off screen, tab hidden, Office left; at 1 machine with 1, 8 and 100 agents, and at 5 and 12 machines | blackview perf window, real GPU | **done**: table above |
-| Same counts before and after steps 5, 6 and 8 | blackview, the same fixture and script | with each step |
+| Same counts before and after steps 5, 6 and 8 | blackview, the same fixture and script | **5 and 6 done**: table above; 8 with its step |
 | Same on a real GPU elsewhere | mac (agent-75), WHITE (agent-127) | asked, pending |
 | Frame time on a phone at 5 and 12 machines | a real phone or mac Safari | pending |
 
@@ -344,8 +396,9 @@ the tab hidden, with the Office moved off screen, and with the Office left for H
 | 2 | Say what is left out, with a way there: "8 more machines · Show in Places", "+6 floors", no hint in a close-up | O2, O6 | `Office.tsx:521`, `web.ftl` en/tr | no |
 | 3 | "+N" counts the whole floor ("+5 · 21 more in Places") | O4 | `Office.tsx:299`, `scene.ts` placeLabels | no |
 | 4 | Phone campus with five or more machines: full tags for needs-you and the busiest two, state dots for the rest, "+N machines" | O3 | `Office.tsx`, `scene.ts` placeLabels, `office.css` | no (phone-frame e2e, both themes) |
-| 5 | The loop stops when nothing moves (idle figures hold still, the cat sleeps) and the cat goes to the agent who needs you | M1, P1 (1) | `cat.ts`, `scene.ts` tick | yes: frames per 10 s before and after |
-| 6 | Shadows re-render only on real movement | P1 (2) | `scene.ts` tick, figures | yes |
+| 5 | The loop stops when nothing moves (idle figures hold still, the cat sleeps) | M1, P1 (1) | `cat.ts`, `garden.ts`, `scene.ts` tick | **done**: counts above |
+| 5b | The cat goes to the agent who needs you | M1 | `cat.ts`, `scene.ts` | no |
+| 6 | Shadows re-render only on real movement | P1 (2) | `shadowPass.ts`, `scene.ts` tick | **done**: counts above |
 | 7 | Camera eases between poses, damping on | N1 | `scene.ts` reset | no |
 | 8 | Campus level of detail past four buildings | P2 | `scene.ts`, `campus.ts` | yes: sets the threshold |
 | 9 | A crowded floor looks crowded: hot-desk bench (and storeys by agent count) | O5 | `scene.ts`, `floorPlan.ts`, `campus.ts` | yes: 100 instanced figures |
