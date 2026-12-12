@@ -1900,6 +1900,14 @@ mod hub_tests {
             }
             got
         };
+        // ADR-0176 (t-6467 step 3): the shared flow's use as the hub's view keeps it from its runner's own `FlowUseChanged`.
+        let used = |hub: &Hub| {
+            hub.view()
+                .0
+                .flow_use
+                .get(&(String::new(), "p".to_string()))
+                .map(|u| (u.tasks_taken, u.checks_this_hour))
+        };
         let card = |hub: &Hub, task: &str| {
             let t = hub.boards.board_task("p", task).unwrap();
             (
@@ -1961,6 +1969,7 @@ mod hub_tests {
                 )]
             );
             assert_eq!(hub.drive_shared_flows(now + 1000), 0, "it waits");
+            assert_eq!(used(&hub), Some((1, 0)), "one task taken");
             let (_, f) = hub.boards.flow("p").unwrap();
             assert_eq!(f.run.task.as_deref(), Some("t-1"));
         }
@@ -2007,6 +2016,7 @@ mod hub_tests {
             hub.boards.flow("p").map(|(_, f)| f.run.state),
             Some(v::FlowState::BudgetSpent)
         );
+        assert_eq!(used(&hub), Some((2, 0)), "paused, still in force");
         assert_eq!(
             flow_changes(&hub).last(),
             Some(&(v::FlowState::BudgetSpent as i32, String::new()))
@@ -2030,6 +2040,7 @@ mod hub_tests {
             .unwrap();
         assert_eq!(hub.drive_shared_flows(now + 13_000), 3);
         assert_eq!(steps(&hub, "t-3").len(), 2);
+        assert_eq!(used(&hub), Some((1, 0)), "a fresh budget");
         hub.drive_shared_flows(expires);
         assert_eq!(
             hub.boards.flow("p").map(|(_, f)| f.run.state),
@@ -2039,6 +2050,7 @@ mod hub_tests {
             flow_changes(&hub).last(),
             Some(&(v::FlowState::Expired as i32, String::new()))
         );
+        assert_eq!(used(&hub), None, "gone with the flow");
         // Enabled again, its run goes on; with the signing device gone from this hub, it waits for the owner, refused, and takes
         // nothing more.
         hub.shared_flow_command(&signed(4, real + 30 * 60 * 1000), "owner", now)

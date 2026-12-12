@@ -223,6 +223,22 @@ impl MeshServer {
                 }
             }
         }
+        // ADR-0176: then each flow in force's use, when it changed (at most every 5 s a flow), with no step needed for it. Which
+        // projects are shared is read with no board lock held, as above.
+        let shared: std::collections::BTreeSet<String> = {
+            let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            boards
+                .as_ref()
+                .map(|b| b.flow_projects())
+                .unwrap_or_default()
+        }
+        .into_iter()
+        .filter(|project| self.is_shared(project))
+        .collect();
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(board) = boards.as_mut() {
+            board.tell_uses(now_ms, |project| shared.contains(project));
+        }
         written
     }
 
@@ -725,6 +741,23 @@ impl MeshServer {
                 agora_protocol::v1::event::Body::FlowChanged(c) => Some(c),
                 _ => None,
             })
+            .collect()
+    }
+
+    /// ADR-0176: the flows' changes and uses the board would tell the hub now, in order (`full`: as when it is told everything again).
+    pub(crate) fn board_flow_events_for_test(
+        &self,
+        full: bool,
+    ) -> Vec<agora_protocol::v1::event::Body> {
+        use agora_protocol::v1::event::Body;
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(board) = boards.as_mut() else {
+            return Vec::new();
+        };
+        board
+            .take_public_events(full)
+            .into_iter()
+            .filter(|body| matches!(body, Body::FlowChanged(_) | Body::FlowUseChanged(_)))
             .collect()
     }
 

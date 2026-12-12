@@ -4243,7 +4243,7 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   left the flow `ENABLED`, or `BUDGET_SPENT` with the statement it was enabled with). A `STOPPED`, `EXPIRED` or `REPLACED` change of
   that version removes it; one of another version leaves it. Scoped and cut as the live `FlowChanged`. The hub keeps it in memory,
   rebuilt from the log.
-- **A flow's use** (ADR-0176; the hub keeps and scopes it, the node and window steps follow): `FlowUse { tasks_taken = 1, checks_this_hour = 2 }`,
+- **A flow's use** (ADR-0176; the window step follows): `FlowUse { tasks_taken = 1, checks_this_hour = 2 }`,
   the numbers the writer pauses the flow at, bounded by the budget the owner signed. **`FlowUseChanged`** (`Event` 138, capability
   `flow.use.v1`, gated: `gated_events::GATED`): `project_id`, `flow_sha256` (exactly 32 bytes, the flow in force) and `use`, written by
   the board's writer (the hub for a shared project, producer `hub`; the node for its own board) whenever either count changes, a check
@@ -4253,7 +4253,10 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   when the writer has said nothing. A window that is not told shows no count: "up to 20 checks an hour", and the tasks counted from the
   cards. The hub keeps a `FlowUseChanged` only when its `flow_sha256` is exactly 32 bytes and names the flow in force on that writer's
   board (`View::flow_use`, keyed as `View::flows`), and drops any other: a node's counts are for display, so one never makes a flow in
-  force. A pause keeps the count, the flow's end takes it. The hub agrees on `flow.use.v1`; no node offers it until the node step. Golden fixtures:
+  force. A pause keeps the count, the flow's end takes it. The hub agrees on `flow.use.v1` and a node offers it. Each writer tells a flow
+  in force (enabled, or paused with its budget spent) after its runner's pass, from the same hour the runner keeps the budget with
+  (`flow_drive::UseTold`, `wire_use`); a node states each flow in force's use as it is then, zero included, right after each flow a
+  restate states, since the hub starts the count again on every enable it is told. Golden fixtures:
   `schema/fixtures/flow-use/`.
 - **`TaskSnapshot.flow_run`** (18, `TaskFlowRun`): a card's place in a flow: the flow's `name` and `flow_sha256`, the current `step_id`,
   `loop_count` (how many times the task went back along a loop edge in this run), `last_note` (the last edge's note, at most 1 KiB,

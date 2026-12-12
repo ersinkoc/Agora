@@ -176,6 +176,11 @@ fn flow_changed(project: &str, kept: &KeptFlow, state: FlowState) -> Body {
     })
 }
 
+/// ADR-0176: a flow whose use is told: enabled, or paused with its budget spent (its checks still leave the hour).
+fn in_force(rt: &FlowRuntime) -> bool {
+    matches!(rt.state, FlowState::Enabled | FlowState::BudgetSpent)
+}
+
 impl LocalBoards {
     /// Tell the hub a flow's change with the team's changes (as many as the board keeps; past that it states the teams and flows again).
     fn tell_flow(&mut self, body: Body) {
@@ -504,6 +509,55 @@ impl LocalBoards {
                 (kept.sha256 == rt.sha256).then(|| flow_changed(project, kept, rt.state))
             })
             .collect()
+    }
+
+    /// ADR-0176: tells the hub, with the teams' and flows' changes, the use of each flow in force (enabled, or paused with its budget
+    /// spent, whose checks still leave the hour) that is due ([`agora_mesh::flow_drive::UseTold::due`]). `shared`: a project whose flow
+    /// is the hub's. Returns how many it told.
+    pub(in crate::mesh_server) fn tell_uses(
+        &mut self,
+        now_ms: u64,
+        shared: impl Fn(&str) -> bool,
+    ) -> usize {
+        let flows = &self.flows;
+        self.use_shared = flows.keys().filter(|p| shared(p)).cloned().collect();
+        self.use_told
+            .retain(|p| flows.get(p).is_some_and(in_force) && !shared(p));
+        let due: Vec<Body> = flows
+            .iter()
+            .filter(|(p, rt)| in_force(rt) && !shared(p))
+            .filter_map(|(p, rt)| {
+                let used = agora_mesh::flow_drive::wire_use(&rt.used, now_ms);
+                self.use_told.due(p, rt.sha256, used, now_ms)
+            })
+            .map(Body::FlowUseChanged)
+            .collect();
+        let told = due.len();
+        for body in due {
+            self.tell_flow(body);
+        }
+        told
+    }
+
+    /// ADR-0176: each flow in force's use at `now_ms` (zero included), to state right after the flows a restate states; what is told
+    /// is then that. A project the driver last saw shared is left out.
+    pub(super) fn uses_restated(&mut self, now_ms: u64) -> Vec<Body> {
+        let flows = &self.flows;
+        let shared = &self.use_shared;
+        let use_told = &mut self.use_told;
+        flows
+            .iter()
+            .filter(|(p, rt)| in_force(rt) && !shared.contains(*p))
+            .map(|(p, rt)| {
+                let used = agora_mesh::flow_drive::wire_use(&rt.used, now_ms);
+                Body::FlowUseChanged(use_told.restated(p, rt.sha256, used, now_ms))
+            })
+            .collect()
+    }
+
+    /// ADR-0176: the projects that keep a flow's run, whatever its state.
+    pub(in crate::mesh_server) fn flow_projects(&self) -> Vec<String> {
+        self.flows.keys().cloned().collect()
     }
 
     /// The projects whose flow is enabled, for the driver to look at.

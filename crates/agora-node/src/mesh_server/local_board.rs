@@ -99,6 +99,10 @@ pub(super) struct LocalBoards {
     /// version each), at most [`teams::MAX_TEAM_EVENTS`]; past that they are dropped and `team_restate` says each team in full instead.
     team_events: Vec<Body>,
     team_restate: bool,
+    /// ADR-0176: what this board last told the hub of each flow in force's use ([`Self::tell_uses`]), and the projects whose flow is
+    /// the hub's as the driver last saw them (no use of theirs is told).
+    use_told: agora_mesh::flow_drive::UseTold,
+    use_shared: BTreeSet<String>,
     /// t-6454: the cards this open set aside ([`rows_aside`]), until the server takes them ([`Self::take_set_aside`]).
     set_aside: Vec<Aside>,
 }
@@ -532,6 +536,8 @@ impl LocalBoards {
             team_writer: TEAM_WRITER,
             team_events: Vec::new(),
             team_restate: false,
+            use_told: agora_mesh::flow_drive::UseTold::default(),
+            use_shared: BTreeSet::new(),
             set_aside: Vec::new(),
         }
     }
@@ -1257,6 +1263,9 @@ impl LocalBoards {
             );
             // t-6003 S3b-3c: each kept flow as it stands, after the teams (a flow's change was told with them, and may be dropped).
             events.extend(self.flows_stated());
+            // ADR-0176: and each flow in force's use now, zero included, right after it: the hub starts a flow's count again on each
+            // enable it is told.
+            events.extend(self.uses_restated(super::now_ms()));
         } else {
             events.append(&mut self.team_events);
         }

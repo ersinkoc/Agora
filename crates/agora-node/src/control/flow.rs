@@ -648,6 +648,73 @@ next = "take"
         assert_eq!(again.flow_info(P), Some(paused));
     }
 
+    /// ADR-0176 (t-6467 step 3): a restate says a flow's use right after the flow, zero before anything is counted; the driver tells it
+    /// after its steps, at most every 5 s, then nothing while it stays the same; out of force, nothing is told or said again.
+    #[test]
+    fn the_driver_tells_a_flows_use_when_it_changes_and_again_after_a_restate() {
+        use v1::event::Body;
+        let n = led("flow-use");
+        guarded(&n);
+        agent_task(&n, "first");
+        agent_task(&n, "second");
+        // A third task left in its budget: it stays enabled, waiting for one.
+        let enable = signed(&n.owner, "dev-1", TRIAGE.into(), Vec::new(), 1, |s| {
+            s.name = "triage".into();
+            s.budget = Some(v1::FlowBudget {
+                tasks: 3,
+                ..Default::default()
+            });
+        });
+        let flow = info(&n, enable).unwrap();
+        let uses = |events: &[Body]| -> Vec<v1::FlowUseChanged> {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    Body::FlowUseChanged(c) => Some(c.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let zero = v1::FlowUse::default();
+        let restated = n.mesh.board_flow_events_for_test(true);
+        assert_eq!(uses(&restated).len(), 1, "{restated:?}");
+        assert_eq!(
+            uses(&restated)[0].r#use,
+            Some(zero),
+            "nothing counted yet: the zero"
+        );
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        // Within 5 s of the restate's count, the change waits.
+        n.mesh.drive_flows(now, &mut cache);
+        assert!(uses(&n.mesh.board_flow_events_for_test(false)).is_empty());
+        n.mesh.drive_flows(now + 5_000, &mut cache);
+        let told = uses(&n.mesh.board_flow_events_for_test(false));
+        assert_eq!(told.len(), 1, "one count a pass: {told:?}");
+        assert_eq!(told[0].project_id, P);
+        assert_eq!(told[0].flow_sha256, flow.flow_sha256);
+        let taken = v1::FlowUse {
+            tasks_taken: 2,
+            checks_this_hour: 0,
+        };
+        assert_eq!(told[0].r#use, Some(taken));
+        // The same count: nothing more.
+        n.mesh.drive_flows(now + 11_000, &mut cache);
+        assert!(uses(&n.mesh.board_flow_events_for_test(false)).is_empty());
+        // Told everything again: the flow, then its use as last told.
+        let restated = n.mesh.board_flow_events_for_test(true);
+        let at = |want: fn(&Body) -> bool| restated.iter().position(want).expect("in the restate");
+        let changed = at(|e| matches!(e, Body::FlowChanged(c) if c.project_id == P));
+        let used = at(|e| matches!(e, Body::FlowUseChanged(c) if c.project_id == P));
+        assert!(changed < used, "{restated:?}");
+        assert_eq!(uses(&restated)[0].r#use, Some(taken));
+        // Stopped, it is out of force: no count is told or said again.
+        info(&n, stop(&flow.flow_sha256)).unwrap();
+        n.mesh.drive_flows(now + 17_000, &mut cache);
+        assert!(uses(&n.mesh.board_flow_events_for_test(false)).is_empty());
+        assert!(uses(&n.mesh.board_flow_events_for_test(true)).is_empty());
+    }
+
     /// t-6003 S3b-3a (Q4): a run that stands at a give (S3b-3b gives) waits there through a restart; Stop pauses it and enabling the
     /// same flow again goes on with the same task; past its end the flow is EXPIRED.
     #[test]

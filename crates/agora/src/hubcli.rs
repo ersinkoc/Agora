@@ -201,8 +201,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     // No node offers it before its node step, so `an_agents_reach_is_kept_while_it_runs_in_words_only` is its own test.
     agora_protocol::handshake::MESH_REACH_V1,
     // ADR-0176 (t-6467, the hub step): a board's writer's count of its flow's use, kept in `FlowInForce.use` only for the flow in force
-    // named by its exact hash, never making one (`agora_hub::projection`), and scoped as the flow (`scope`). No node offers it before
-    // its node step.
+    // named by its exact hash, never making one (`agora_hub::projection`), and scoped as the flow (`scope`). A node offers it from its
+    // node step on (`agora_node::uplink_client::CAPABILITIES`).
     agora_protocol::handshake::FLOW_USE_V1,
     // ADR-0175 decision 6 (t-6332 B3): carries a node's notice about its agent (`MeshPost.node_notice`) to the sender's machine, only
     // between two nodes that agreed on it; refused, never passed on as a message, for any other (`agora_hub::server::node_calls`).
@@ -5196,13 +5196,13 @@ mod tests {
         }
     }
 
-    /// ADR-0176 (t-6467, the hub step): the hub agrees on a flow's use; no node offers it before its node step.
+    /// ADR-0176 (t-6467): the hub agrees on a flow's use, and a node offers it from its node step on.
     #[test]
-    fn the_hub_agrees_on_a_flows_use_before_any_node_offers_it() {
+    fn the_hub_and_a_node_agree_on_a_flows_use() {
         let c = agora_protocol::handshake::FLOW_USE_V1;
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
-        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
+        assert!(agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// ADR-0173 (t-5974 step 2b): the hub agrees on a folder's held work, which a node offers only under its policy (never in its

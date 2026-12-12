@@ -788,3 +788,171 @@ fn decide_step(
         taken,
     }))
 }
+
+/// ADR-0176: the least time between two `FlowUseChanged` of one flow; the last count is always sent once it passes.
+pub const USE_EVERY_MS: u64 = 5_000;
+
+/// ADR-0176: a flow's use as its writer tells it: the tasks it took since it was enabled and its checks of the last hour at `now_ms`.
+pub fn wire_use(used: &FlowUse, now_ms: u64) -> v1::FlowUse {
+    v1::FlowUse {
+        tasks_taken: used.tasks_taken,
+        checks_this_hour: used.checks_this_hour(now_ms),
+    }
+}
+
+/// ADR-0176: what a board's writer last told of each flow's use, so it tells a change at most every [`USE_EVERY_MS`] and always the
+/// last one. Kept in memory: after a restart the first pass tells each count once again.
+#[derive(Debug, Default)]
+pub struct UseTold {
+    told: std::collections::BTreeMap<String, Told>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Told {
+    sha256: [u8; 32],
+    used: v1::FlowUse,
+    at_ms: u64,
+}
+
+impl UseTold {
+    /// The `FlowUseChanged` to tell for `project`'s flow in force `sha256`, whose use at `now_ms` is `used`: `Some` when it differs
+    /// from the last told (another flow, or another count) and [`USE_EVERY_MS`] passed since that one, which it then becomes.
+    pub fn due(
+        &mut self,
+        project: &str,
+        sha256: [u8; 32],
+        used: v1::FlowUse,
+        now_ms: u64,
+    ) -> Option<v1::FlowUseChanged> {
+        if let Some(last) = self.told.get(project) {
+            if last.sha256 == sha256 && last.used == used {
+                return None;
+            }
+            if now_ms < last.at_ms.saturating_add(USE_EVERY_MS) && now_ms >= last.at_ms {
+                return None;
+            }
+        }
+        self.told.insert(
+            project.to_string(),
+            Told {
+                sha256,
+                used,
+                at_ms: now_ms,
+            },
+        );
+        Some(use_changed(project, sha256, used))
+    }
+
+    /// The `FlowUseChanged` to say again for `project`'s flow `sha256` right after its `FlowChanged` is stated again (a reader starts a
+    /// flow's count again on each enable it is told): its use now, zero included, whatever was told before, which it becomes.
+    pub fn restated(
+        &mut self,
+        project: &str,
+        sha256: [u8; 32],
+        used: v1::FlowUse,
+        now_ms: u64,
+    ) -> v1::FlowUseChanged {
+        self.told.insert(
+            project.to_string(),
+            Told {
+                sha256,
+                used,
+                at_ms: now_ms,
+            },
+        );
+        use_changed(project, sha256, used)
+    }
+
+    /// Forgets `project`'s flow, out of force: the next one is told from its first count.
+    pub fn forget(&mut self, project: &str) {
+        self.told.remove(project);
+    }
+
+    /// Keeps only the projects whose flow is in force.
+    pub fn retain(&mut self, mut in_force: impl FnMut(&str) -> bool) {
+        self.told.retain(|project, _| in_force(project));
+    }
+}
+
+fn use_changed(project: &str, sha256: [u8; 32], used: v1::FlowUse) -> v1::FlowUseChanged {
+    v1::FlowUseChanged {
+        project_id: project.to_string(),
+        flow_sha256: sha256.to_vec(),
+        r#use: Some(used),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod use_told_tests {
+    use super::*;
+
+    const HOUR: u64 = 60 * 60 * 1000;
+
+    fn counts(taken: u32, checks: u32) -> v1::FlowUse {
+        v1::FlowUse {
+            tasks_taken: taken,
+            checks_this_hour: checks,
+        }
+    }
+
+    // ADR-0176: the checks of the last hour, by the runner's own rule; one leaving the hour lowers the count with nothing else done.
+    #[test]
+    fn the_wire_use_counts_the_checks_of_the_last_hour() {
+        let used = FlowUse {
+            tasks_taken: 2,
+            checks: vec![1_000, 2_000, 3_000],
+            next_take: 0,
+        };
+        assert_eq!(wire_use(&used, 3_000), counts(2, 3));
+        assert_eq!(wire_use(&used, 1_000 + HOUR), counts(2, 2));
+        assert_eq!(wire_use(&used, 3_000 + HOUR), counts(2, 0));
+        // A time ahead of the writer's clock still counts.
+        assert_eq!(wire_use(&used, 500), counts(2, 3));
+    }
+
+    // ADR-0176: a change at most every 5 s, the last one always told, another flow at once after the 5 s; what was told is said again.
+    #[test]
+    fn a_flows_use_is_told_on_a_change_at_most_every_five_seconds_and_always_the_last() {
+        let mut told = UseTold::default();
+        let sha = [1; 32];
+        let first = told
+            .due("p", sha, counts(0, 0), 10_000)
+            .expect("first count");
+        assert_eq!(
+            (
+                first.project_id.as_str(),
+                first.flow_sha256.clone(),
+                first.r#use
+            ),
+            ("p", sha.to_vec(), Some(counts(0, 0)))
+        );
+        assert!(
+            told.due("p", sha, counts(0, 0), 20_000).is_none(),
+            "unchanged"
+        );
+        assert!(told.due("p", sha, counts(1, 0), 21_000).is_some());
+        // Within 5 s of the last told: held, then the latest one goes once they pass.
+        assert!(told.due("p", sha, counts(1, 1), 22_000).is_none());
+        assert!(told.due("p", sha, counts(1, 2), 25_999).is_none());
+        let late = told
+            .due("p", sha, counts(1, 2), 26_000)
+            .expect("the last count");
+        assert_eq!(late.r#use, Some(counts(1, 2)));
+        // Another project is its own; another flow of the project is a change.
+        assert!(told.due("q", sha, counts(1, 2), 26_000).is_some());
+        assert!(told.due("p", [2; 32], counts(0, 0), 31_000).is_some());
+        // Stated again: the count now, whatever was told, which then holds the next change for 5 s.
+        let again = told.restated("p", [2; 32], counts(0, 1), 31_500);
+        assert_eq!(again.r#use, Some(counts(0, 1)));
+        assert!(told.due("p", [2; 32], counts(0, 1), 31_600).is_none());
+        assert!(told.due("p", [2; 32], counts(0, 2), 36_499).is_none());
+        // Out of force: forgotten, told again from its first count.
+        told.forget("p");
+        told.retain(|project| project != "q");
+        assert!(told.due("q", [1; 32], counts(1, 2), 36_500).is_some());
+        assert!(told.due("p", [2; 32], counts(0, 0), 31_001).is_some());
+        // A clock that went back does not hold a change for good.
+        assert!(told.due("p", [2; 32], counts(1, 0), 1_000).is_some());
+    }
+}

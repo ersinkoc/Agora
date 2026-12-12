@@ -130,6 +130,19 @@ pub struct FlowUse {
     pub next_take: usize,
 }
 
+impl FlowUse {
+    /// ADR-0176: how many of its checks were sent in the hour before `now_ms`, by the rule the runner keeps the budget with (a check
+    /// time ahead of `now_ms`, another clock's, still counts).
+    pub fn checks_this_hour(&self, now_ms: u64) -> u32 {
+        let n = self
+            .checks
+            .iter()
+            .filter(|&&t| now_ms < t || now_ms - t < HOUR_MS)
+            .count();
+        u32::try_from(n).unwrap_or(u32::MAX)
+    }
+}
+
 /// Why a run, or the whole flow, stopped going on. The writer says so to the person; the budget ones pause the flow (decision 7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pause {
@@ -600,6 +613,7 @@ impl Runner<'_> {
                     _,
                 ) => return self.pause(run, Pause::Inconsistent),
                 (Kind::Check(_), Phase::At) => {
+                    // The same hour as `FlowUse::checks_this_hour`.
                     used.checks.retain(|&t| now_ms < t || now_ms - t < HOUR_MS);
                     if used.checks.len() >= self.budget.checks_per_hour as usize {
                         return self.pause(run, Pause::ChecksSpent);

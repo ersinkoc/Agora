@@ -506,6 +506,24 @@ impl super::Boards {
         Some((kept, flow))
     }
 
+    /// ADR-0176: each shared flow in force (enabled, or paused with its budget spent, whose checks still leave the hour) and its use
+    /// at `now_ms`, by project, for the hub's runner to tell.
+    pub(crate) fn flow_uses(
+        &self,
+        now_ms: u64,
+    ) -> Vec<(String, [u8; 32], agora_protocol::v1::FlowUse)> {
+        self.flows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(_, f)| matches!(f.run.state, FlowState::Enabled | FlowState::BudgetSpent))
+            .map(|(p, f)| {
+                let used = agora_mesh::flow_drive::wire_use(&f.run.used, now_ms);
+                (p.clone(), f.run.sha256, used)
+            })
+            .collect()
+    }
+
     /// t-6269 S3d-2b: the projects whose flow is enabled, for the runner to look at.
     pub(crate) fn enabled_flows(&self) -> Vec<String> {
         self.flows

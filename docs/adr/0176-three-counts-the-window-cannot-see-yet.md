@@ -149,3 +149,7 @@ Checked free on `main` at b99415865 and among the schema proposals in flight (AD
   in force. `FlowUseChanged` is admitted exactly where its board's `FlowChanged` is; `FlowInForce.use` and `Snapshot.workspace_held` are
   filled, the latter cut by the live `WorkspaceHeldChanged`'s own rule (`Scope::held_seen`) and fitted to the frame. The hub agrees on
   `flow.use.v1` (`HUB_CAPABILITIES`); no node offers it before step 3.
+- Step 3, the writers (t-6467): a node offers `flow.use.v1`. After each pass, the node's flow driver (for its own boards) and the hub's
+  runner (for a shared project) tell each flow in force's use when it changed, at most every 5 s a flow and always the last count
+  (`agora_mesh::flow_drive::UseTold`, the hour from `FlowUse::checks_this_hour`). The node tells it with the teams' and flows' changes
+  and states the count as it is then, zero included, right after a restate's `FlowChanged`; the hub stores its own. A failed hub store tells it again.

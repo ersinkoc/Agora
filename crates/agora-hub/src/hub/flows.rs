@@ -159,6 +159,8 @@ pub(crate) struct FlowGives {
     checks: Mutex<Vec<CheckSend>>,
     /// The last reason a project's give waited, said once in the log.
     said: Mutex<HashMap<String, &'static str>>,
+    /// ADR-0176: what the runner last told of each shared flow's use.
+    use_told: Mutex<agora_mesh::flow_drive::UseTold>,
 }
 
 /// The `FLOW_STEP` history of the steps `taken` of `project`'s flow `name`, enabled by `by`, at `now_ms`.
@@ -526,7 +528,45 @@ impl Hub {
                 stored += 1;
             }
         }
+        self.tell_flow_uses(now_ms);
         stored
+    }
+
+    /// ADR-0176: each shared flow in force's use, as the hub's own `FlowUseChanged`, when it changed (at most every 5 s a flow, the
+    /// last count always). A failed store tells it again on a later pass.
+    fn tell_flow_uses(&self, now_ms: u64) {
+        let uses = self.boards.flow_uses(now_ms);
+        let due: Vec<v1::FlowUseChanged> = {
+            let mut told = self
+                .flow_gives
+                .use_told
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            told.retain(|p| uses.iter().any(|(q, _, _)| q == p));
+            uses.into_iter()
+                .filter_map(|(project, sha256, used)| told.due(&project, sha256, used, now_ms))
+                .collect()
+        };
+        if due.is_empty() {
+            return;
+        }
+        let mut g = self.lock();
+        if self.superseded().is_some() {
+            return;
+        }
+        let projects: Vec<String> = due.iter().map(|c| c.project_id.clone()).collect();
+        let bodies = due.into_iter().map(Body::FlowUseChanged).collect();
+        if let Err(e) = self.store_hub_events(&mut g, bodies, &[], None, now_ms) {
+            crate::log_line!("flow: a shared flow's use not stored: {e:?}");
+            let mut told = self
+                .flow_gives
+                .use_told
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for project in &projects {
+                told.forget(project);
+            }
+        }
     }
 
     /// One step of `project`'s flow, under the hub's lock: decided, made on the board, and stored with its history in one
