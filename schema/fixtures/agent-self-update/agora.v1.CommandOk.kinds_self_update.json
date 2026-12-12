@@ -1,0 +1,30 @@
+{
+  "agentKinds": {
+    "kinds": [
+      {
+        "kind": "claude-code",
+        "displayName": "Claude Code",
+        "level": "INTEGRATION_LEVEL_L1_MANIFEST",
+        "installed": true,
+        "program": "claude",
+        "selfUpdate": true
+      },
+      {
+        "kind": "claude-acp",
+        "displayName": "Claude Agent",
+        "level": "INTEGRATION_LEVEL_L2_ACP",
+        "installed": true,
+        "program": "claude"
+      },
+      {
+        "kind": "wrongstack",
+        "displayName": "WrongStack",
+        "level": "INTEGRATION_LEVEL_L1_MANIFEST",
+        "installed": true,
+        "program": "wstack",
+        "selfUpdate": true,
+        "updateCheck": true
+      }
+    ]
+  }
+}

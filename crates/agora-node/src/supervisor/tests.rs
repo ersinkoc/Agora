@@ -3964,3 +3964,57 @@ mod flow_check_confinement_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod self_update_kind_tests {
+    use super::*;
+
+    /// ADR-0166 Amendment A: the kinds list says which kinds this node would update and check, from their manifests alone, as the
+    /// plan decides; never for a kind from the ACP registry.
+    #[test]
+    fn the_kinds_list_says_which_kinds_update_themselves_and_which_can_check() {
+        let manifest = |kind: &str, update: &str| {
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"{kind}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {}\n[process]\nlaunch = [\"{kind}\"]\n{update}",
+                agora_adapters::manifest::ENGINE_VERSION
+            ))
+            .unwrap()
+        };
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(manifest("plain", ""));
+        sup.register(manifest(
+            "upd",
+            "[update]\ncommand = [\"upd\", \"update\"]\n",
+        ));
+        sup.register(manifest(
+            "chk",
+            "[update]\ncommand = [\"chk\", \"update\"]\ncheck = [\"chk\", \"update\", \"--check\"]\n",
+        ));
+        sup.register_from_registry(manifest(
+            "reg",
+            "[update]\ncommand = [\"reg\", \"update\"]\ncheck = [\"reg\", \"check\"]\n",
+        ));
+        let kinds = sup.kinds();
+        let says = |k: &str| {
+            kinds
+                .iter()
+                .find(|x| x.kind == k)
+                .map(|x| (x.self_update, x.update_check))
+        };
+        assert_eq!(says("plain"), Some((false, false)));
+        assert_eq!(says("upd"), Some((true, false)));
+        assert_eq!(says("chk"), Some((true, true)));
+        // A registry kind the policy lists says neither; one it withholds is not listed at all.
+        assert!(matches!(says("reg"), None | Some((false, false))));
+        // The plan's view agrees: a kind it would update has one, one it would not has none.
+        assert!(sup.self_update_view("upd").is_some());
+        assert!(sup.self_update_view("plain").is_none());
+        assert!(sup.self_update_view("reg").is_none());
+    }
+}

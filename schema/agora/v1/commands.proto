@@ -1371,6 +1371,14 @@ message AgentKind {
   // session file its run is bound to (its manifest has `[transcript]`), and offers `chat.transcript.v1`. Old nodes send false, and a
   // window then shows no Chat view for the kind.
   bool transcript = 13;
+  // ADR-0166 Amendment A: the node would plan this kind's own update (`AgentSelfUpdatePlan`): its manifest has `[update]`, whose
+  // command's first word is the program `[process] launch` starts. From the manifest only: not the node's policy
+  // (`agents.self_update = off` withholds `agent.self_update.v1`) and not whether the program is found (`installed`). Always false
+  // for a kind from the ACP registry. Old nodes send false.
+  bool self_update = 14;
+  // ADR-0166 Amendment A: `self_update`, and the manifest's `[update] check` starts with that program too, so a plan with `check`
+  // set is not refused for want of one. Old nodes send false.
+  bool update_check = 15;
 }
 
 // ADR-0066: one `[[launch.setting]]` of a kind, as clients show it. The arguments it adds stay on the node.

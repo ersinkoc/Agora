@@ -712,6 +712,11 @@ impl Supervisor {
                     (None, None) => IntegrationLevel::L1Manifest,
                 };
                 let program = crate::manifests::program(m);
+                let (self_update, update_check) = if self.registry_kinds.contains(&m.kind) {
+                    (false, false)
+                } else {
+                    update_flags(m)
+                };
                 KindInfo {
                     kind: m.kind.clone(),
                     display_name: m.display_name.clone(),
@@ -734,6 +739,8 @@ impl Supervisor {
                         .is_some_and(|a| a.config_dir_env.is_some()),
                     last_reply: m.reply.is_some(),
                     transcript: transcript_of(m).is_some(),
+                    self_update,
+                    update_check,
                 }
             })
             .collect()
@@ -813,6 +820,18 @@ impl Supervisor {
     pub fn terminal_size(&self) -> Size {
         self.cfg.terminal.size
     }
+}
+
+/// ADR-0166 Amendment A: whether this node would plan a kind's own update, and a check of it, from its manifest alone (the caller
+/// answers false for a registry kind): `[update]`'s command, and its check, start with the program `[process] launch` starts. The same
+/// rule as [`Supervisor::self_update_view`] and the plan's first check (`self_updates`), so a window offers no button the plan refuses.
+fn update_flags(m: &agora_adapters::manifest::Manifest) -> (bool, bool) {
+    let (Some(u), Some(program)) = (m.update.as_ref(), m.process.launch.first()) else {
+        return (false, false);
+    };
+    let starts = |argv: &[String]| argv.first() == Some(program);
+    let update = starts(&u.command);
+    (update, update && starts(&u.check))
 }
 
 /// ADR-0168: the format a manifest's `[transcript]` names, its `[reply]` rules and its `[usage.file]` glob, when this node reads that

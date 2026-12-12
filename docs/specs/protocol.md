@@ -2651,6 +2651,14 @@ again, at most 400 per update and 100 at once then 50 a second per link; a windo
 not agree has its kind-8 frames ignored. `AgentSelfUpdateFinished` is kept in the log and sent to the owner's windows only. The node
 queues at most 256 lines for its link (more are dropped) and sends them after its events, 32 per turn of its loop.
 
+Which kinds update themselves (ADR-0166 Amendment A, t-6441): `AgentKind.self_update` (14) is true when the node would plan the kind's
+update, by the same rule as the plan: its manifest has `[update]` and the command's first word is the program `[process] launch`
+starts. `AgentKind.update_check` (15) is that, and `[update].check` starts with the same program, so a plan with `check` is not refused
+for want of one. Both come from the manifest only: not the node's policy (`agents.self_update = off` withholds the capability, so a
+window lists none) and not whether the program is found (`installed` says that). A kind from the ACP registry says neither, and they
+name no path and no version. Old nodes send both false, and a window that sees no kind of a machine say `self_update` keeps offering
+what it did before. Golden fixture: `schema/fixtures/agent-self-update/agora.v1.CommandOk.kinds_self_update.json`.
+
 ### A new folder or a clone from the Start an agent dialog (ADR-0171; t-5890, schema step)
 
 Three commands, client → hub → node, relayed by the hub from the people who may start an agent in that place (ADR-0171 decision 5:

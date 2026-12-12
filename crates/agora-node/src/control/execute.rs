@@ -392,6 +392,9 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                         sessions: keeps.contains(&k.kind),
                         // ADR-0168: a terminal agent of the kind has a Chat view, read from its session file.
                         transcript: k.transcript,
+                        // ADR-0166 Amendment A: the node would plan the kind's own update, and a check of it.
+                        self_update: k.self_update,
+                        update_check: k.update_check,
                         provider: k.provider,
                         kind: k.kind,
                         display_name: k.display_name,

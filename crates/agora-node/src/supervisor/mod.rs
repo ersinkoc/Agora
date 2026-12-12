@@ -1136,6 +1136,10 @@ pub struct KindInfo {
     pub last_reply: bool,
     /// ADR-0168: the manifest's `[transcript]` names a format this node reads, so a terminal agent of the kind has a Chat view.
     pub transcript: bool,
+    /// ADR-0166 Amendment A: this node would plan the kind's own update ([`Supervisor::self_update_view`]'s and the plan's rule).
+    pub self_update: bool,
+    /// ADR-0166 Amendment A: `self_update`, and its `[update] check` would not be refused for want of one.
+    pub update_check: bool,
 }
 
 struct KindEntry {

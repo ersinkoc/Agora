@@ -160,3 +160,9 @@ chat kind runs too). That row's choice of kind is inferred from the integration 
   step.
 - The window's row for one program stops depending on the integration level once the machine says which kind updates.
 - Cost: two bools per kind in an answer the window asks for when a machine's page opens or a start is chosen. Nothing on a hot path.
+
+### Built
+
+- Step 1, the schema and the node (t-6441): `AgentKind.self_update` (14) and `update_check` (15), set by the node from each kind's
+  manifest (`supervisor::report::update_flags`, the plan's own rule), with the golden fixture
+  `schema/fixtures/agent-self-update/agora.v1.CommandOk.kinds_self_update.json`. The window's step follows.

@@ -1,7 +1,8 @@
 //! ADR-0166's schema step (t-5518): golden fixtures for `AgentSelfUpdatePlan` / `AgentSelfUpdate` (CommandRequest 204 / 205), their
 //! answers `AgentSelfUpdatePlanResult` / `AgentSelfUpdateStarted` (CommandOk 95 / 96), the memory-only `AgentSelfUpdateOutput` (events
 //! frame kind 8) and `AgentSelfUpdateFinished` (Event 130) in `schema/fixtures/agent-self-update/` as
-//! `agora.v1.<Message>.<case>.json` plus `.bin`. A fixture is never edited, only added. To create the `.bin` of a new JSON fixture:
+//! `agora.v1.<Message>.<case>.json` plus `.bin`, and (ADR-0166 Amendment A) a kinds answer with `AgentKind.self_update` /
+//! `update_check` (14 / 15). A fixture is never edited, only added. To create the `.bin` of a new JSON fixture:
 //! `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test agent_self_update`.
 #![allow(clippy::expect_used)] // expect is allowed in tests
 
@@ -82,6 +83,7 @@ fn the_self_update_fixtures_round_trip_and_decode_in_the_typed_messages() {
         [
             "agora.v1.AgentSelfUpdateOutput.line.json",
             "agora.v1.AgentSelfUpdateOutput.stderr_cut.json",
+            "agora.v1.CommandOk.kinds_self_update.json",
             "agora.v1.CommandOk.plan_result.json",
             "agora.v1.CommandOk.plan_result_check.json",
             "agora.v1.CommandOk.started.json",
@@ -91,6 +93,31 @@ fn the_self_update_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "agora.v1.Event.finished.json",
             "agora.v1.Event.finished_check.json",
             "agora.v1.Event.finished_failed.json",
+        ]
+    );
+}
+
+/// ADR-0166 Amendment A: a kinds answer says which kinds update themselves (Claude Code, WrongStack) and which can check (WrongStack);
+/// the chat kind that runs the same program says neither.
+#[test]
+fn a_kinds_answer_says_which_kinds_update_themselves_and_which_can_check() {
+    use v1::command_ok::Result as Ok_;
+    let ok = v1::CommandOk::decode(fixture("agora.v1.CommandOk.kinds_self_update.bin").as_slice())
+        .expect("ok");
+    let Some(Ok_::AgentKinds(k)) = ok.result else {
+        panic!("not a kinds answer");
+    };
+    let says: Vec<_> = k
+        .kinds
+        .iter()
+        .map(|x| (x.kind.as_str(), x.self_update, x.update_check))
+        .collect();
+    assert_eq!(
+        says,
+        [
+            ("claude-code", true, false),
+            ("claude-acp", false, false),
+            ("wrongstack", true, true)
         ]
     );
 }
@@ -199,6 +226,9 @@ fn the_numbers_the_frame_kind_and_the_capability_are_the_reserved_ones() {
         96
     );
     assert_eq!(number("agora.v1.Event", "agent_self_update_finished"), 130);
+    // ADR-0166 Amendment A: which kinds the node would update and check, appended to `AgentKind`.
+    assert_eq!(number("agora.v1.AgentKind", "self_update"), 14);
+    assert_eq!(number("agora.v1.AgentKind", "update_check"), 15);
     assert_eq!(kinds::AGENT_SELF_UPDATE_OUTPUT, 8);
     assert_eq!(handshake::AGENT_SELF_UPDATE_V1, "agent.self_update.v1");
     assert!(handshake::NAMED.contains(&handshake::AGENT_SELF_UPDATE_V1));
