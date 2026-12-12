@@ -767,6 +767,9 @@ pub struct Mesh {
     noticed: BTreeMap<AgentId, Noticed>,
     /// ADR-0147: how many `inbox_wait` calls each agent has waiting now (its connections say so).
     inbox_waits: BTreeMap<AgentId, u32>,
+    /// t-6331 (ADR-0175 decision 1): how many stands in its `Stop` hook each agent has open now (the node says so); counted apart
+    /// from `inbox_waits`, which also decides whether the node types a notice.
+    stands: BTreeMap<AgentId, u32>,
     /// ADR-0167: the agents whose current run the machine's owner enrolled in standby, as the node last said
     /// ([`Mesh::set_standby`]).
     standby: BTreeSet<AgentId>,
@@ -814,6 +817,7 @@ impl Mesh {
             told: BTreeMap::new(),
             noticed: BTreeMap::new(),
             inbox_waits: BTreeMap::new(),
+            stands: BTreeMap::new(),
             standby: BTreeSet::new(),
             connected: BTreeSet::new(),
             no_route: BTreeMap::new(),
@@ -2681,6 +2685,19 @@ impl Mesh {
         }
     }
 
+    /// t-6331 (ADR-0175 decision 1): a stand of `agent` in its `Stop` hook parked (`true`) or ended (`false`). It makes its reach
+    /// `waiting` ([`Self::reach`]) and nothing else: a stand gives its own block, so the typed notice's paths are unchanged.
+    pub fn stand_changed(&mut self, agent: &AgentId, began: bool) {
+        if began {
+            *self.stands.entry(agent.clone()).or_default() += 1;
+        } else if let Some(n) = self.stands.get_mut(agent) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                self.stands.remove(agent);
+            }
+        }
+    }
+
     /// ADR-0147: whether `agent` waits in an `inbox_wait` now (that call receives its messages itself).
     pub fn in_inbox_wait(&self, agent: &AgentId) -> bool {
         self.inbox_waits.contains_key(agent)
@@ -2691,14 +2708,15 @@ impl Mesh {
         self.standby = agents;
     }
 
-    /// ADR-0167 point 4: how a message reaches `agent` now: `waiting` (an `inbox_wait` of its own is open), `wake` (its run is
+    /// ADR-0167 point 4: how a message reaches `agent` now: `waiting` (an `inbox_wait` of its own is open, or since t-6331 a stand in
+    /// its `Stop` hook), `wake` (its run is
     /// enrolled in standby: a direct item starts a turn) or `unread` (neither: it is only counted until the agent reads its inbox).
     pub fn reach(&self, agent: &AgentId) -> &'static str {
         if self.dormant.contains_key(agent) && !self.agents.contains_key(agent) {
             REACH_RESUME
         } else if self.no_route.contains_key(agent) {
             REACH_NONE
-        } else if self.in_inbox_wait(agent) {
+        } else if self.in_inbox_wait(agent) || self.stands.contains_key(agent) {
             REACH_WAITING
         } else if self.standby.contains(agent) {
             REACH_WAKE
@@ -7295,5 +7313,30 @@ mod tests {
         m.inbox_wait_changed(&id("a"), false);
         m.inbox_wait_changed(&id("a"), false);
         assert!(!m.in_inbox_wait(&id("a")));
+    }
+
+    /// t-6331: a stand in the agent's `Stop` hook makes its reach `waiting` while it is open, beside an `inbox_wait` or alone, and
+    /// the word it had before once it ends; it never counts as an `inbox_wait` (the typed notice's paths are unchanged).
+    #[test]
+    fn a_stand_makes_the_reach_waiting_while_it_is_open_and_is_no_inbox_wait() {
+        let mut m = mesh();
+        let a = id("a");
+        assert_eq!(m.reach(&a), REACH_UNREAD);
+        m.stand_changed(&a, true);
+        assert_eq!(m.reach(&a), REACH_WAITING);
+        assert!(!m.in_inbox_wait(&a), "a stand is no inbox_wait");
+        m.inbox_wait_changed(&a, true);
+        m.stand_changed(&a, false);
+        assert_eq!(m.reach(&a), REACH_WAITING, "the inbox_wait still waits");
+        m.inbox_wait_changed(&a, false);
+        assert_eq!(m.reach(&a), REACH_UNREAD);
+        m.set_standby([a.clone()].into());
+        m.stand_changed(&a, true);
+        m.stand_changed(&a, true);
+        m.stand_changed(&a, false);
+        assert_eq!(m.reach(&a), REACH_WAITING, "one stand is still open");
+        m.stand_changed(&a, false);
+        m.stand_changed(&a, false);
+        assert_eq!(m.reach(&a), REACH_WAKE, "back to the word it had");
     }
 }

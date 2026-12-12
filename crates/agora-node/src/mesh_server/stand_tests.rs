@@ -43,6 +43,7 @@ struct Scripted<F: Fn(usize, Option<u64>, bool) -> Result<StandLook, &'static st
     looks: Mutex<Vec<(Option<u64>, bool)>>,
     notes: Mutex<Vec<Option<(StandEnd, u64)>>>,
     refused: Mutex<Vec<&'static str>>,
+    reach: Mutex<Vec<bool>>,
 }
 
 impl<F: Fn(usize, Option<u64>, bool) -> Result<StandLook, &'static str> + Send + Sync> StateReports
@@ -78,6 +79,9 @@ impl<F: Fn(usize, Option<u64>, bool) -> Result<StandLook, &'static str> + Send +
     fn stand_refused(&self, _: &AgentId, word: &'static str) {
         self.refused.lock().unwrap().push(word);
     }
+    fn stand_reach(&self, _: &AgentId, began: bool) {
+        self.reach.lock().unwrap().push(began);
+    }
 }
 
 fn scripted<F: Fn(usize, Option<u64>, bool) -> Result<StandLook, &'static str> + Send + Sync>(
@@ -88,6 +92,7 @@ fn scripted<F: Fn(usize, Option<u64>, bool) -> Result<StandLook, &'static str> +
         looks: Mutex::new(Vec::new()),
         notes: Mutex::new(Vec::new()),
         refused: Mutex::new(Vec::new()),
+        reach: Mutex::new(Vec::new()),
     }
 }
 
@@ -522,4 +527,34 @@ fn a_node_holds_at_most_its_stands_and_one_more_is_answered_busy_at_once() {
     let r = scripted(|_, _, _| Err("token"));
     let _ = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
     assert_eq!(sig.open.load(Ordering::Acquire), 0);
+}
+
+/// t-6331 S4: a parked stand says `waiting` for its reach until it ends, however it ends (an item, its deadline, a person); one
+/// refused before it parked never does.
+#[test]
+fn a_parked_stand_makes_the_reach_waiting_until_it_ends_and_a_refused_one_never_does() {
+    // Ended by an item.
+    let r = scripted(|n, _, _| {
+        Ok(if n < 2 {
+            StandLook::Park(RUN, 4)
+        } else {
+            StandLook::Block(BLOCK)
+        })
+    });
+    let (sig, clock) = (Sig::new(), TestClock::new());
+    let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    assert_eq!(out["mail"]["say"], "block");
+    assert_eq!(*r.reach.lock().unwrap(), [true, false]);
+    // Ended by its deadline.
+    let r = scripted(|_, _, _| Ok(StandLook::Park(RUN, 4)));
+    let (out, _) = stand(&r, &ask(60, true), &sig.signals(), &mut || false, &clock);
+    assert_eq!(out["stood"], "deadline");
+    assert_eq!(*r.reach.lock().unwrap(), [true, false]);
+    // Refused at its first look: never parked, never waiting.
+    let r = scripted(|_, _, _| Ok(StandLook::Refused("consent")));
+    let _ = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    assert!(r.reach.lock().unwrap().is_empty());
+    let r = scripted(|_, _, _| Err("token"));
+    let _ = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
+    assert!(r.reach.lock().unwrap().is_empty());
 }

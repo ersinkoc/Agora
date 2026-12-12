@@ -703,6 +703,10 @@ pub trait StateReports: Send + Sync {
     /// t-6331: a stand of `agent` was parked (`end` `None`) or ended after `secs` seconds, for the audit.
     fn stand_noted(&self, _agent: &AgentId, _end: Option<(crate::hook_mail::StandEnd, u64)>) {}
 
+    /// t-6331 S4: a stand of `agent` parked (`true`) or ended (`false`), so its reach says `waiting` meanwhile. Each `true` is
+    /// followed by one `false`, also when the stand's thread unwinds.
+    fn stand_reach(&self, _agent: &AgentId, _began: bool) {}
+
     /// t-6331: a stand that its first look found the run's own was refused before it parked, and why (a word of
     /// [`crate::hook_mail::stand_refusal`], or `person`), for the audit.
     fn stand_refused(&self, _agent: &AgentId, _word: &'static str) {}
@@ -911,6 +915,8 @@ pub fn stand_wait(
     let mut next_look = start;
     // The run and its last report's seq at the first look.
     let mut run: Option<(Option<[u8; 16]>, u64)> = None;
+    // t-6331 S4: while it is parked its reach says `waiting`; given back however the stand ends.
+    let mut _reach: Option<StandReach<'_>> = None;
     let end = loop {
         if signals.stop.load(Ordering::Acquire) || hung_up() {
             break StandEnd::Closed;
@@ -964,6 +970,8 @@ pub fn stand_wait(
                     None => {
                         run = Some((r, seq));
                         reports.stand_noted(agent, None);
+                        reports.stand_reach(agent, true);
+                        _reach = Some(StandReach { reports, agent });
                     }
                     // Another run of the agent (a run id first seen unknown is taken as it becomes known).
                     Some((was, _)) if was.is_some() && was != r => break StandEnd::Gone,
@@ -992,6 +1000,18 @@ pub fn stand_wait(
         reports.stand_noted(agent, Some((end, secs)));
     }
     stood(end)
+}
+
+/// t-6331 S4: a parked stand's `waiting` reach, given back when it is dropped.
+struct StandReach<'a> {
+    reports: &'a dyn StateReports,
+    agent: &'a AgentId,
+}
+
+impl Drop for StandReach<'_> {
+    fn drop(&mut self) {
+        self.reports.stand_reach(self.agent, false);
+    }
 }
 
 /// Whether a person typed into the agent or prompted it within [`crate::mesh_notice::QUIET`].

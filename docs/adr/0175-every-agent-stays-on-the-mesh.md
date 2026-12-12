@@ -152,6 +152,12 @@ writers only.
     - `agora-node` `tests/self_report.rs` `a_stand_needs_the_runs_token_its_own_session_and_a_stop_and_follows_the_last_report`;
     - `shipped_manifests` `claude_code_and_codex_stand_by_in_stop_and_change_no_other_hook`;
     - `agora` `tests/self_report.rs` `a_stand_in_stop_wakes_the_agent_for_a_direct_message_and_a_persons_prompt_ends_it_quietly`.
+- Step 4 (t-6331 S4): a parked stand makes the agent's reach `waiting` (the broker's own count of stands, apart from `inbox_wait`'s,
+  so the typed notice is unchanged), and the hub's reach feed shows "Waiting for mail" while a run stands. A Codex run that stands
+  stays `idle` (its `Stop` line reports it before it stands), though its own screen says "Working · Running hook". Tests:
+  `broker` `a_stand_makes_the_reach_waiting_while_it_is_open_and_is_no_inbox_wait`, `stand_tests`
+  `a_parked_stand_makes_the_reach_waiting_until_it_ends_and_a_refused_one_never_does`, and `agora-node` `tests/hook_mail_late.rs`
+  `a_standing_run_is_idle_and_its_reach_waiting_until_the_stand_ends`.
 
 ## Other options
 

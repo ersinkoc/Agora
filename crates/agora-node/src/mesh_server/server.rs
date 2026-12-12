@@ -1532,6 +1532,14 @@ impl MeshServer {
 
     /// ADR-0167 Amendment A: whether any of `agents` has an unread item addressed to it (one look under the broker's lock, never the
     /// supervisor's): with none, the machine's `mesh.wake_terminal` has nothing to wake.
+    /// t-6331 S4: a stand of `agent` in its `Stop` hook parked or ended ([`agora_mesh::broker::Mesh::stand_changed`]).
+    pub fn stand_changed(&self, agent: &AgentId, began: bool) {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stand_changed(agent, began);
+    }
+
     /// ADR-0175 decision 6 (t-6332): the node's hook gave `agent`'s model the fixed mail line for its items up to `newest`
     /// ([`agora_mesh::broker::Mesh::told`]).
     pub fn told(&self, agent: &AgentId, newest: u64) {
