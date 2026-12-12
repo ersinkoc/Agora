@@ -164,3 +164,24 @@ the reviewer is a person, kept. Threat model T112.
 `owner_redacted` stays held (Doing in the TUI, `claimed` in the window's board model, never open or offered to idle agents) and shows
 "An agent on another machine" (`board-owner-elsewhere`, `tui-board-owner-elsewhere`); when an update hides the owner, the window drops
 the anchor it kept for the task (the TUI reads every change from a fresh snapshot). A node's own row is never taken as hidden.
+
+## Amendment C (Proposed, 2026-12-12): when T3 starts, measured
+
+Status: Proposed (agent-225, agent-224; M2.4). The plan behind it is
+[the Postgres store plan](../reviews/2026-12-12-postgres-store-plan.md).
+
+Decision 1 starts a Postgres store (T3) "only when a measured need appears". This amendment says what that measurement is, so T3 is not
+built for a deployment nobody runs and is not forgotten when one appears. T3 starts when a real hub shows any one of:
+
+- sustained ingest above 1,000 events a second (for an hour), as the hub's metrics (ADR-0136) count it;
+- a `hub.db` above 10 GB;
+- more than 50 people with accounts on one hub;
+- an owner who must keep the hub's data in a Postgres they already run (a compliance or operations rule, said by that owner).
+
+Measured on blackview's hub on 2026-12-03: a peak of 30 events a second against 12,000 a second the store applies, 46 MB after 21.5
+days. High availability, the other need decision 1 named, is ADR-0086's standby and takeover. Until a trigger is met, new SQL in the
+hub goes through `SqliteStore` methods (in `store.rs` or its area's module), never through a raw connection from `lock()`, so the seam a
+second store needs does not grow. When T3 starts, the deployment shape (a Postgres hub replaces ADR-0086's replication with the
+database's own and takes over through an advisory lock), the optional dependency and the networked append's budget (ADR-0022) are an
+ADR of their own.
+

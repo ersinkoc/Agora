@@ -13,5 +13,8 @@ human contributors too.
 Translations: add or edit files under `locales/<lang>/`. Keys come from `locales/en/`; never translate by
 changing English keys.
 
+Hub storage: new SQL in `agora-hub` goes through `SqliteStore` methods (in `store.rs` or its area's module), never through a raw
+connection from `store.lock()`, so a second store stays possible (ADR-0049 Amendment C).
+
 New agent support: add a manifest under `manifests/agents/` (see `docs/specs/agent-manifest.md`) with
 fixture screens, or build an adapter (see `docs/specs/adapter-protocol.md`).

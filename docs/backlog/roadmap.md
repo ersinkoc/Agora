@@ -317,7 +317,8 @@ checkpoint and retention decision.
   - [x] the Windows socket rule (ADR-0083 Amendment A, accepted and built 2026-12-01): the confinement refuses pipes and sockets an agent
     was not given, and `sandbox.sockets` grants an AF_UNIX socket file
 - [ ] **M2.4 Team mode** (ADR-0049, [P7-09](phase-7.md)): per-user devices and members' shared-board access are built.
-  Postgres (T3) and a two-person run on the LAN (**human**) remain open.
+  A two-person run on the LAN (**human**) remains open. Postgres (T3) is deferred on measurement: it starts when a real hub meets one of
+  ADR-0049 Amendment C's triggers (Proposed; [the plan](../reviews/2026-12-12-postgres-store-plan.md)).
 - [ ] **M2.5 Desktop app** (ADR-0048, P7-06): the remaining steps; signed and notarized builds wait on M4.2. Built for 0.3.61 (ADR-0048
   Amendment F): `agora desktop` / `agora --ui desktop` opens the installed app with the machine's hub filled in (t-4246, 245cb8e54), and
   every release publishes the NSIS, DMG, AppImage and `.deb` with `.sha256` and the release key's `.sig` (t-4247, ee28131d2).
