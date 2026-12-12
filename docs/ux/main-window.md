@@ -126,9 +126,10 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   while disconnected. A part that cannot load still offers Reload in place. Reload keeps unsent Agent Chat and Team chat drafts in the
   same tab, and waits for an in-flight send to settle. When only a part's stylesheet is gone, the part draws without its styles.
 - **Copy refused** (t-6414, t-6417): a copy chosen from a menu (a pane's ⋯ Copy agent address and Copy agent name, a card's Copy task
-  id, a Team chat message's Copy text, a machine's Copy machine ID, a file's Copy path, the right-click Copy and Copy link), the palette
-  or the trust command's Copy, where nothing else says it, that the browser refuses (the clipboard API and the copy command alike) shows
-  one quiet notice in the same place and look:
+  id, a Team chat message's Copy text, a machine's Copy machine ID, a file's Copy path, the right-click Copy and Copy link), the palette,
+  the trust command's Copy, or a terminal's copy key and Copy (t-6420; its copy on select stays silent, the selection still there to
+  copy), where nothing else says it, that the browser refuses (the clipboard API and the copy command alike) shows one quiet notice in
+  the same place and look:
   "Your browser did not allow copying. Select the text and copy it yourself." with the text, selectable, and Close. The focus moves to
   the text, already selected, so Ctrl+C copies it, and Tab reaches Close next; Escape or Close takes it away and gives the focus back. A
   new refusal replaces it, a copy that works closes it, and it stays until then.

@@ -2,6 +2,7 @@
 // choice is measured against the budgets in ADR-0022. Nothing outside this folder imports xterm.
 import { isContextMenuKey } from '../keys/strokes';
 import { writeClipboardText } from '../net/clipboard';
+import { copyOrSay } from '../net/copyRefused';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -165,7 +166,7 @@ export class XtermRenderer implements TerminalRenderer {
     this.term.unicode.activeVersion = '11';
     this.term.loadAddon(new WebLinksAddon(this.activateLink, { hover: this.hoverLink, leave: this.leaveLink }));
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
-    this.term.onSelectionChange(() => { if (this.copyOnSelect && this.term.hasSelection()) void this.copy(); });
+    this.term.onSelectionChange(() => { if (this.copyOnSelect && this.term.hasSelection()) void this.copy(false); });
     this.term.onScroll(() => this.scrollState());
     this.term.onResize(() => { if (this.gl) this.checkGpu(); });
     this.term.onWriteParsed(() => this.scrollState());
@@ -273,9 +274,13 @@ export class XtermRenderer implements TerminalRenderer {
     }, { capture: true, signal });
   }
 
-  private async copy(): Promise<boolean> {
+  // t-6420 (agent-224): an explicit copy (the copy key, the terminal's right-click Copy, a menu's Copy) that the browser refuses is said
+  // in the window's Copy refused notice, with the text to copy by hand (net/copyRefused.ts). Copy on select stays silent: it runs on
+  // every selection, and the selection is still there to copy.
+  private async copy(explicit: boolean): Promise<boolean> {
     const text = this.term.getSelection();
     if (!text) return false;
+    if (explicit) return copyOrSay(text);
     try { await writeClipboardText(text); return true; } catch { return false; }
   }
 
@@ -343,7 +348,7 @@ export class XtermRenderer implements TerminalRenderer {
     if (e.type !== 'keydown') return true;
     const sc = shortcut(e, MAC);
     if (sc === 'copy') {
-      if (this.term.hasSelection()) { void this.copy(); e.preventDefault(); return false; }
+      if (this.term.hasSelection()) { void this.copy(true); e.preventDefault(); return false; }
       // Nothing selected: Ctrl+Shift+C does nothing (the browser would open its inspector); Cmd+C is left to the browser.
       if (MAC) return true;
       e.preventDefault();
@@ -522,7 +527,7 @@ export class XtermRenderer implements TerminalRenderer {
   onScrollState(cb: (atBottom: boolean) => void): void { this.scrollCb = cb; }
   scrollToBottom(): void { this.term.scrollToBottom(); }
   onClipboardOffer(cb: (text: string) => void): void { this.clipboardCb = cb; }
-  copySelection(): boolean { if (!this.term.hasSelection()) return false; void this.copy(); return true; }
+  copySelection(): boolean { if (!this.term.hasSelection()) return false; void this.copy(true); return true; }
   onBell(cb: () => void): void { this.term.onBell(cb); }
   onLinkHover(cb: (url: string | undefined) => void): void { this.hoverCb = cb; }
   onFindRequest(cb: () => void): void { this.findCb = cb; }
