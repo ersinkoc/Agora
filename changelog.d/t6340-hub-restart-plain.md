@@ -1,1 +1,0 @@
-- **Restart Agora on this machine** now also restarts the hub's own machine (`HubRestartPlain`) when the hub's Welcome offers `hub.restart.plain.v1` (t-6340).

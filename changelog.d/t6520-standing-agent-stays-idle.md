@@ -1,1 +1,0 @@
-- An agent waiting for mail in its `Stop` hook stays idle even when its own screen shows the hook running (Codex 0.177 on macOS read as working).

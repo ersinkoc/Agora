@@ -1,1 +1,0 @@
-- A first prompt to Claude Code is entered when the person's own status line wraps to two or three rows under the input box; before, it was typed but not sent (`agent.blocked`, `typed`).

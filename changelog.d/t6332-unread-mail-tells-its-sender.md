@@ -1,1 +1,0 @@
-- When an agent's direct messages to another agent wait unread for 10 minutes, the sender gets one notice from that agent saying how many wait, how its machine tried to reach it and why that did not reach it, instead of waiting in silence; across machines once both machines and the hub carry these notices (ADR-0175, t-6332).

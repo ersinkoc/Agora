@@ -1,1 +1,0 @@
-- A 3D Office campus of more than four machines draws its agents as simple blocks in one batch and its trees coarser, so a large campus draws in about a third of the time.

@@ -1,1 +1,0 @@
-- In the 3D Office, the cat keeps only the soft shadow under it, so its walk no longer redraws the sun's shadow map and an office where agents work draws less.

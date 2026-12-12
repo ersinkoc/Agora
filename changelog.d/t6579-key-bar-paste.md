@@ -1,1 +1,0 @@
-- On a phone the terminal's Paste key is as wide as its word, so a longer word such as Turkish "Yapıştır" is not cut off (t-6579).

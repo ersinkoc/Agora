@@ -1,1 +1,0 @@
-- Mail an agent left unread when its run ended now tells its sender after ten minutes ("unread", the run ended), as for a running agent, and mail that came while it was ended is reported once it is back; a sender is told once even when many senders wait on one agent (t-6459).

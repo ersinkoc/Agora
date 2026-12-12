@@ -1,1 +1,0 @@
-- The 3D Office redraws its shadows only when something in it moves, about a quarter fewer shadow passes where agents work.

@@ -1,1 +1,0 @@
-- A machine's board whose store can't be read at start (an I/O error, or damaged and can't be set aside) no longer opens empty for that run. Its tasks answer `board.unavailable`, and the store is left as it was for a start that can read it.

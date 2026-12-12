@@ -1,1 +1,0 @@
-- On a busy machine, `agora remote` no longer fails a successful `tailscale` call, an agent install's version check no longer fails a good install with `no_match`, and an ACP agent that ended keeps its last error lines: the program's output is now read to its end rather than up to a short pause.

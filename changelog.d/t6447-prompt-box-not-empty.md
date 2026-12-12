@@ -1,1 +1,0 @@
-- A prompt sent to an agent whose input box already holds text (a paste or something a person typed) now says to finish or clear that text, instead of saying the agent is still starting (t-6447).

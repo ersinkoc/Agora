@@ -1,1 +1,0 @@
-- On a machine's own board, the owner can now reach Mark done and Send to review from a card's Move to or by dragging it, including a card an agent holds (t-6432).

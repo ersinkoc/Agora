@@ -1,1 +1,0 @@
-- The sign-in screen loads by itself, without the window behind it: about half the time on a slow laptop (837 to 414 ms at 4× CPU), and the window is fetched while the code is typed. A window opened with a signed-in session is not slower (t-6575).

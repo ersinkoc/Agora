@@ -1,1 +1,0 @@
-- An agent whose session ended by itself and that a message would bring back is listed to other agents as ended, with how it is reached (`resume`), so they know their mail will reach it; `agora doctor` says whether this machine brings agents back for their messages, the latest one it did, and any a limit holds back (ADR-0167 Amendment B, t-6322).

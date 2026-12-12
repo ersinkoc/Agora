@@ -6,6 +6,123 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.70
+
+- Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.69 keeps working with it.
+- The hub's store stays at version 28: going back to 0.3.69 needs no backup.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with
+  `install.sh --desktop` / `install.ps1 -Desktop`.
+- The window loads faster from another machine: the hub sends its files compressed (about a quarter of the bytes), and a browser
+  keeps them until an update changes them instead of downloading 4.5 MB again on every load (t-6524).
+- The sign-in screen loads by itself, without the window behind it: about half the time on a slow laptop (837 to 414 ms at 4× CPU), and the window is fetched while the code is typed. A window opened with a signed-in session is not slower (t-6575).
+- A project shared by several machines can now run its flow: the hub takes the next card, gives it to an agent on a machine whose policy allows flow work (`flow = give` or `give_and_check`), and runs the flow's checks on that machine; while the flow is giving a card, it cannot be taken by hand (ADR-0169 Amendment A).
+- The hub now tells every window that it passes on a finish's signature. A machine that takes Mark done and Send to review only when they're signed never gets an unsigned one through the hub (ADR-0163 Amendment B).
+- A Mark done or Send to review on a machine's own board is now signed by your device, and the machine takes it only signed, so your
+  Agora alone can no longer finish a card there. If your Agora is too old to pass the signature on, the window says to update it
+  (ADR-0163 Amendment B).
+- A flow can now send you a message: when it reaches a step that tells you something, the message shows in Team chat, in the window
+  and in the terminal client, with the flow's name and the task it is about. The words and who reads them come from the flow you
+  signed, never from a machine (ADR-0169, t-6526).
+- From a terminal, the keyboard can reach the "Agora was updated" notice: the command palette (Ctrl+Shift+K) offers Go to the notice, which moves the keyboard to its Reload. Closing the palette, with Esc or a command, now gives the keyboard back to where it was, such as the terminal, instead of leaving it on nothing (t-6414).
+- On a phone the terminal's Paste key is as wide as its word, so a longer word such as Turkish "Yapıştır" is not cut off (t-6579).
+- A flow that stopped or ended no longer shows a count of this hour's checks on its page (t-6579).
+- A running flow that has taken all its tasks, or used all of this hour's checks, says so on the board's line and its page, in the warning tone (t-6579).
+- The sidebar's Changes list keeps a folder's name and its count of changed files in view when the folder has kept work too long: that note gets a line of its own under the row instead of pushing the name out (t-6579).
+- An agent's helper permissions break a long folder path only where it must, so a short path moves to its own line whole (t-6579).
+- A machine's board whose store can't be read at start (an I/O error, or damaged and can't be set aside) no longer opens empty for that run. Its tasks answer `board.unavailable`, and the store is left as it was for a start that can read it.
+- A machine's board is no longer set aside as damaged when a card it cannot read cannot be kept in its file of cards set aside (that file full or unreadable, or the data folder unwritable or out of space). The store is left as it was, and that run's board answers `board.unavailable` instead of running empty. The next start that can keep the card opens it. `agora doctor` warns when that file is three quarters full.
+- The restart and update dialogs no longer say that an agent confined to its folder keeps running. Such an agent stops with Agora on its machine and comes back as the machine's Resume setting says, and the dialogs now say so; the other agents still keep running.
+- On a busy machine, `agora remote` no longer fails a successful `tailscale` call, an agent install's version check no longer fails a good install with `no_match`, and an ACP agent that ended keeps its last error lines: the program's output is now read to its end rather than up to a short pause.
+- The owner turns a shared project's Review on or off from its board's settings, or on from Set up a flow, after a confirm that says
+  what changes; turning it off waits until no task waits in Review (t-6479, ADR-0125).
+- An agent can read its own project's channel notices of the last 7 days with the new mesh tool `project_notices` (ids, the time and
+  the channel only, paged, at most one read a second), where the hub supports `board.project_notices.v1` (ADR-0130 Amendment C).
+- A flow's line and its Flow page now say "2 of 10 tasks taken · 6 of 20 checks this hour" from the board's own count, and a window that opens later shows a folder's held work at once (ADR-0176).
+- A card of a shared project's board now shows where it stands in the project's flow (its step, the times it went back, the last note, and whether it runs, waits or is paused), as a machine's own board already did (ADR-0169 Amendment A).
+- A first prompt to Claude Code is entered when the person's own status line wraps to two or three rows under the input box; before, it was typed but not sent (`agent.blocked`, `typed`).
+- An agent waiting for mail in its `Stop` hook stays idle even when its own screen shows the hook running (Codex 0.177 on macOS read as working).
+- Antigravity agents now show their plan limits (the weekly and 5-hour windows), read from `agy usage --json` at most every five minutes
+  while an Antigravity agent runs. (t-6515)
+- A machine's agent updates offer "Check for update" only for agents that have a check, and list only agents the machine would update; Claude Code and Codex keep Update (t-6441, ADR-0166 Amendment A).
+- An agent kept running by the terminal holder is no longer ended when its node stops or is killed right after starting it: the
+  next node takes it up from the holder, as it does every other held agent.
+- A project's shared board is no longer unavailable after the hub restarts once an accepted task was reopened (a board already hit
+  is read again, nothing lost), and Send to review works right after a hub restart. On a machine's own board a reviewed card can be
+  reopened or marked done, and a card a person sent to review and returned is no longer set aside at the machine's next start
+  (t-6485).
+- On a phone, an agent's screen now says when it can't receive mail or wakes on mail, with the reason in words, and lists what it may start without asking, with Revoke (t-6496).
+- In the 3D Office, the cat keeps only the soft shadow under it, so its walk no longer redraws the sun's shadow map and an office where agents work draws less.
+- An agent's helper permission line names the agent kind as its machine does ("Claude Code"), not by its id ("claude-code") (t-6495).
+- The window's notices (Agora updated, a new release, a copy the browser refused) no longer cover the right sidebar's buttons or its open panel; they sit just beside it (t-6494).
+- Claude Code and Codex agents now stand by for their next direct mesh message when a turn ends, for up to 30 minutes: Claude Code in
+  a background `Stop` hook that wakes the agent when a message comes, Codex in its own `Stop` hook, which then carries the turn on. A
+  line the person sends or a prompt ends the wait. It follows the machine's `mesh.wake_terminal` and the run's hourly wake budget. Meanwhile the agent shows "Waiting for mail". Codex
+  asks to review its hooks once after this update. (t-6331)
+- On a phone, a screen no longer runs off its right edge (in Turkish, the agent's "Next" button was cut off), a machine's agent updates keep each agent's name whole in Turkish, and the Turkish GitHub tab calls checks the same word everywhere (t-6477).
+- An agent started through a launcher (a script that hands over to the real program) just before its machine's Agora was killed is
+  now also found at the next start, and one that could not be ended then is tried again at the start after (t-6472).
+- The owner sets up, watches and stops a shared project's flow from its board's Flow page, as on a machine's own board; Set up a flow
+  says when the project's Review must be on first (t-6476, ADR-0169).
+- A node's restart no longer lets a dormant agent be resumed against a plan limit it kept, once any other plan reading arrives, nor after the clock was set back; a resume for mail is recorded before it starts (t-6472).
+- An agent started just before its machine's Agora was killed is no longer left running unnoticed: the next start lists it as still
+  running (so it can be stopped), or ends it when its stop was already asked for (t-6465).
+- Mail an agent left unread when its run ended now tells its sender after ten minutes ("unread", the run ended), as for a running agent, and mail that came while it was ended is reported once it is back; a sender is told once even when many senders wait on one agent (t-6459).
+- A card on a machine's own board now says who created it as that machine's word ("Created by Ada, as laptop says"), and a card its flow made as "Created by the flow", never as a verified person (t-6462).
+- A start grant's limit of starts per hour still counts the hour's starts after the machine's node restarts or updates, instead of
+  allowing a full hour's starts again (t-6456, ADR-0170).
+- A card on a machine's board that the local service cannot read no longer takes the whole board with it: that card (and the cards that depend on it) is set aside in `local-task-boards.rows-aside.json`, `agora doctor` counts them, an agent that held one is told it no longer holds it, and the rest of the board keeps working (t-6454).
+- A shared project's flow that was stopped while it checked a task now sends the check again when you enable it again; before, it
+  waited for good. Automatic pickup no longer takes a card the flow is giving to someone (t-6451).
+- A prompt sent to an agent whose input box already holds text (a paste or something a person typed) now says to finish or clear that text, instead of saying the agent is still starting (t-6447).
+- A hub restart you asked for from the window now goes ahead even when the window lost its connection while it was being checked.
+  Before, the hub stayed up and answered "already restarting" to every later restart or update until it was restarted by hand (t-6439).
+- The terminal console no longer says a machine "needs to join again" from a certificate end its machine may have renewed since: like the web window, it first takes a fresh snapshot after the end (t-6444).
+- An agent with a structured session (an adapter or ACP kind) whose session ended by itself, or that you ended with `/exit`, now shows as finished instead of being restarted as if it had crashed; a crash is still restarted (t-6430).
+- A machine's "Update agents on this machine" shows an agent whose terminal and chat versions run one program (WrongStack, Antigravity) as one row, instead of a second row whose Check and Update always failed (t-6441).
+- The owner can now disconnect a project's read-only GitHub binding from its GitHub tab, after a confirmation, instead of running `agora node github disconnect` on the machine (t-6435).
+- An agent's full view now shows what it may still start without asking, with Revoke, as its pane does, so a "More like this" permission can be ended wherever the agent is opened (t-6434).
+- Restarting or updating Agora no longer lets a message wake a sleeping agent more often than the hourly limit allows, or while its
+  plan is used up. An agent that can't be woken any more (its folder is gone) no longer takes mail it will never read (t-6413).
+- A task can be handed to an agent on another machine whose session ended by itself: the hub holds the task for it and delivers the handoff, which brings it back there with the task still its own; if it is not brought back, the task returns to the board and the agent that handed it is told (ADR-0167 Amendment B, t-6322).
+- On a machine's own board, the owner can now reach Mark done and Send to review from a card's Move to or by dragging it, including a card an agent holds (t-6432).
+- An agent you stopped, or whose standby you turned off, now stays stopped after Agora restarts or updates: a message no longer
+  brings it back. Stopping a sleeping agent after a restart works too, instead of saying it was not found (t-6413).
+- A card on a machine's own board now opens its details: the task's description and what it waits on, read from that machine, for the owner and for members who have the project there. They are read-only; that board's moves stay on the card (#1279).
+- A flow's check no longer runs when its flow is stopped or replaced at the moment the check was being started (t-6181).
+- Machine-owned task boards now support a person's **Mark done** and **Send to review** (`board.finish.v1` on the node, atomic claim release + prompt withdrawal at `claim_revision`, store `VERSION_6` only when needed, hub projection validation/routing, and window wiring).
+- A terminal copy by its copy key (Ctrl+Shift+C or ⌘C) or its right-click Copy that the browser refuses now says so and shows the
+  selection to copy by hand; copy on select stays quiet (t-6420).
+- In the 3D Office, a floor with more agents than its nine desks seats the rest at a hot-desk bench in its meeting room, one small figure per agent in its state colour. Select a figure to open its agent.
+- A refused copy of a card's task id, a Team chat message, a machine ID, a file path, a right-click Copy or Copy link, or the trust
+  command now says so too and shows the text to select by hand, instead of doing nothing (t-6417).
+- A closed agent whose run ended by itself and that a message from another agent would start again now says "Wakes on mail" on its card, its pane header and its Team row, until its machine no longer keeps it for mail (ADR-0167, t-6402).
+- When the browser refuses a copy from a pane's ⋯ (Copy agent address, Copy agent name) or the palette, the window now says so and
+  shows the text to select by hand, instead of doing nothing (t-6414).
+- In the 3D Office, an agent that finishes stretches once and its monitor shows a green tick, and a stalled agent stands at its desk with its head bent.
+- When Agora's node is slow to answer an agent's hook (for example while it starts another agent), it no longer counts a held turn
+  that the agent never saw. The agent is woken for its mail later instead (t-6388).
+- A task can be handed to an agent of the same machine whose session ended by itself: it is held for that agent, and the handoff brings it back as a message does; if the agent is forgotten or not brought back within 7 days, the task returns to the board and the agent that handed it is told (ADR-0167 Amendment B, t-6322).
+- **Restart Agora on this machine** now also restarts the hub's own machine (`HubRestartPlain`) when the hub's Welcome offers `hub.restart.plain.v1` (t-6340).
+- A card's right-click menu now works on a project's board, which opens in a dialog: with the mouse and from the keyboard (Shift+F10,
+  arrows, Enter). Escape closes only the menu, and the board stays open (t-6385).
+- The owner can now use To do on a machine's own board: move a card there or back, reopen a done card into it, add a card inside it
+  and change the cards' order, each kept by that machine across restarts. A card that waits on an unfinished card shows as Blocked
+  there too (t-6186).
+- A running agent that nothing on its machine can bring messages from other agents now shows "Can't receive mail" on its card and pane header, with why, and a project's Team tab says how mail reaches each live member ("Waiting for mail", "Woken by mail", "Reads mail when it looks"), once its machine and the hub are both on this version (ADR-0175, t-6332).
+- In the 3D Office, + and − or Page Up and Page Down zoom the camera, and "How to read the office" names the camera keys.
+- An agent whose session ended by itself and that a message would bring back is listed to other agents as ended, with how it is reached (`resume`), so they know their mail will reach it; `agora doctor` says whether this machine brings agents back for their messages, the latest one it did, and any a limit holds back (ADR-0167 Amendment B, t-6322).
+- In the 3D Office, the cat walks to an agent who needs you and waits beside it, then goes back to its round.
+- When mail to an agent whose session ended does not bring it back (the policy covers only the leader's messages, no leader is known, or a limit holds it), each sender is told at once, with the reason, instead of waiting for an answer that cannot come (ADR-0167 Amendment B, t-6322).
+- In the 3D Office, the camera glides to a stop after a drag instead of halting with the pointer.
+- A 3D Office campus of more than four machines draws its agents as simple blocks in one batch and its trees coarser, so a large campus draws in about a third of the time.
+- The 3D Office goes still when nothing happens: agents on a break walk out to the garden and stand, the cat dozes, and the Office stops drawing until something moves.
+- The 3D Office redraws its shadows only when something in it moves, about a quarter fewer shadow passes where agents work.
+- An agent whose session ended by itself is brought back when its project's leader sends it a message within 7 days: its messages are kept, and 20 seconds after the first it is resumed in the same folder, where it reads them. `mesh.wake_resume = any | off` in the node's policy widens or turns it off; an agent you stopped or forgot is never brought back this way (ADR-0167 Amendment B, t-6322).
+- An agent that cannot receive mesh mail (its kind has no mesh tools, as antigravity started from the snap) is said to be unreachable
+  in `agents_list` (`reach` `none`, `reach_reason` `no_mesh_tool`), so a sender knows not to wait for an answer (t-6321).
+- A flow paused because a machine refused to run its check now runs that check again when the owner turns the same flow on again, instead of waiting for it forever (ADR-0169).
+- When an agent's direct messages to another agent wait unread for 10 minutes, the sender gets one notice from that agent saying how many wait, how its machine tried to reach it and why that did not reach it, instead of waiting in silence; across machines once both machines and the hub carry these notices (ADR-0175, t-6332).
+
 ## 0.3.69
 
 - Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.68 keeps working with it.

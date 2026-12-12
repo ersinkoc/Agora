@@ -1,1 +1,0 @@
-- The window's notices (Agora updated, a new release, a copy the browser refused) no longer cover the right sidebar's buttons or its open panel; they sit just beside it (t-6494).

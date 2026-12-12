@@ -1,1 +1,0 @@
-- An agent's full view now shows what it may still start without asking, with Revoke, as its pane does, so a "More like this" permission can be ended wherever the agent is opened (t-6434).

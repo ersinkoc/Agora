@@ -1,1 +1,0 @@
-- A running flow that has taken all its tasks, or used all of this hour's checks, says so on the board's line and its page, in the warning tone (t-6579).

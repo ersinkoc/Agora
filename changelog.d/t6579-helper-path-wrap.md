@@ -1,1 +1,0 @@
-- An agent's helper permissions break a long folder path only where it must, so a short path moves to its own line whole (t-6579).

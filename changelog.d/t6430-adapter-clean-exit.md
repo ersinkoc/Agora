@@ -1,1 +1,0 @@
-- An agent with a structured session (an adapter or ACP kind) whose session ended by itself, or that you ended with `/exit`, now shows as finished instead of being restarted as if it had crashed; a crash is still restarted (t-6430).

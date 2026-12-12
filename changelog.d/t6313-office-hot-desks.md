@@ -1,1 +1,0 @@
-- In the 3D Office, a floor with more agents than its nine desks seats the rest at a hot-desk bench in its meeting room, one small figure per agent in its state colour. Select a figure to open its agent.

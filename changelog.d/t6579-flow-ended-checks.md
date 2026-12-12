@@ -1,1 +1,0 @@
-- A flow that stopped or ended no longer shows a count of this hour's checks on its page (t-6579).

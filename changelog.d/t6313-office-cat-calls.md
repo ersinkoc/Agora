@@ -1,1 +1,0 @@
-- In the 3D Office, the cat walks to an agent who needs you and waits beside it, then goes back to its round.

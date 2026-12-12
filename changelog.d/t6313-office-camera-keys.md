@@ -1,1 +1,0 @@
-- In the 3D Office, + and − or Page Up and Page Down zoom the camera, and "How to read the office" names the camera keys.
