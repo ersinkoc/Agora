@@ -64,14 +64,17 @@ Finding numbers start at F2670.
 
 ## Lows, recorded
 
-- **"Tell the leader once" is one in-memory slot per project** (`Hub::give_waits`). A bound agent that stops and starts again makes the
+- **"Tell the leader once" is one in-memory slot per project** (`Hub::give_waits`; in `docs/backlog/follow-ups.md`). A bound agent
+  that stops and starts again makes the
   reason alternate, and the leader is told again each time. A new task waiting on plan limits after the first left the run is never
   told. A failed send still uses up the "once".
-- **A spent budget is relayed to the machines as an enable** (`flow_relay` sends `FlowEnable` for `BudgetSpent`), where `flows.md`
-  says the machines are told it as a stop, and the owner's Stop is refused once the budget is spent. The hub itself takes no step
-  then, so this is defence in depth only.
+- **A spent budget was relayed to the machines as an enable** (`flow_relay` sent `FlowEnable` for `BudgetSpent`), where `flows.md`,
+  the runner's own comment and ADR-0169's "a stop only narrows" say the machines are told it as a stop, as the expiry is. Fixed in the
+  second commit: `flow_relay` sends `FlowStop` for a spent budget. Its test, in the hub's shared-flow run test, was red, then green
+  3/3. The owner's Stop of a flow whose budget is spent is still refused (`flow.not_enabled`); the machines no longer keep it, so
+  nothing runs there.
 - **After a hub restart** an enabled shared flow runs again only once something loads that project's board (a machine's board call).
-  Not proved; a note for the next look.
+  Not proved; in `docs/backlog/follow-ups.md`.
 
 ## Checked and sound
 

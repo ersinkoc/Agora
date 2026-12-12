@@ -288,12 +288,13 @@ fn bound_agent(agent: &v1::TeamAgentIdentity) -> Option<AgentIdentity> {
 
 impl Hub {
     /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): what the hub relays of `project`'s flow to its machines after the team
-    /// statement: the owner's own `FlowEnable` (the signed statement, at the version it made) while the flow is enabled or paused with its
-    /// budget spent, and the owner's `FlowStop` of it once stopped or expired. `None` when the team keeps no flow.
+    /// statement: the owner's own `FlowEnable` (the signed statement, at the version it made) while the flow is enabled, and the owner's
+    /// `FlowStop` of it once stopped, expired or its budget spent (`flows.md`: the machines are told a spent budget as a stop; a stop only
+    /// narrows, t-6451). `None` when the team keeps no flow.
     pub(super) fn flow_relay(&self, project: &str) -> Option<CommandRequest> {
         let (kept, flow) = self.boards.flow(project)?;
         let command = match flow.run.state {
-            FlowState::Enabled | FlowState::BudgetSpent => {
+            FlowState::Enabled => {
                 let statement: v1::FlowStatement =
                     prost::Message::decode(kept.statement.as_slice()).ok()?;
                 C::FlowEnable(v1::FlowEnable {

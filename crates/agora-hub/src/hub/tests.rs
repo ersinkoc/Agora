@@ -2011,6 +2011,15 @@ mod hub_tests {
             flow_changes(&hub).last(),
             Some(&(v::FlowState::BudgetSpent as i32, String::new()))
         );
+        // t-6451 (flows.md): a spent budget is told to the machines as a stop, as the expiry is, never as the owner's enable.
+        assert!(
+            matches!(
+                hub.flow_relay("p").and_then(|r| r.command),
+                Some(Cmd::FlowStop(ref s)) if s.project_id == "p"
+            ),
+            "{:?}",
+            hub.flow_relay("p")
+        );
         assert_eq!(hub.drive_shared_flows(now + 13_000), 0, "spent");
         // Enabled again (the same flow, at the next version, ending sooner): a fresh budget. A new card is taken; at its end the flow
         // expires.
