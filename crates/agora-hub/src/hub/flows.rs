@@ -68,6 +68,53 @@ pub(crate) struct FlowSend {
     pub(crate) reply: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
 }
 
+/// S3d-4b: how much longer than a check's own time the hub waits for its machine's answer, before it counts the answer lost.
+const CHECK_MARGIN: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The most of a check's output tail the hub keeps from a machine's answer (a node sends at most this, protocol.md "Flows").
+const MAX_CHECK_TAIL: usize = 4096;
+
+/// S3d-4b: a check routed to the holder's machine, its answer awaited outside the hub's lock for `wait`.
+pub(crate) struct CheckSend {
+    pub(crate) project: String,
+    pub(crate) run_id: [u8; 16],
+    pub(crate) wait: std::time::Duration,
+    pub(crate) reply: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
+}
+
+/// A check decided and written as sent, to route once it is stored.
+struct CheckOut {
+    node: String,
+    request: v1::FlowCheckRun,
+    run_id: [u8; 16],
+    wait: std::time::Duration,
+}
+
+/// S3d-4b: what a machine's answer to check `run_id` means for the run: the result of that check, a refusal (any error, or an answer
+/// that is not that check's result), or lost (no answer in time, the link gone).
+pub(crate) fn checked_of(
+    resp: Option<&v1::CommandResponse>,
+    run_id: &[u8; 16],
+) -> agora_mesh::flow_drive::Checked {
+    use agora_mesh::flow_drive::Checked;
+    use v1::{command_ok, command_response};
+    match resp.and_then(|r| r.result.as_ref()) {
+        None => Checked::Lost,
+        Some(command_response::Result::Ok(ok)) => match &ok.result {
+            Some(command_ok::Result::FlowCheckResult(r)) if r.run_id.as_slice() == run_id => {
+                let mut tail = r.output_tail.clone();
+                tail.truncate(tail.floor_char_boundary(MAX_CHECK_TAIL));
+                Checked::Ran {
+                    outcome: r.outcome,
+                    tail: (!tail.is_empty()).then_some(tail),
+                }
+            }
+            _ => Checked::Refused,
+        },
+        Some(command_response::Result::Err(_)) => Checked::Refused,
+    }
+}
+
 /// What a machine's answer to a flow's give means for the run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GiveAnswer {
@@ -108,6 +155,8 @@ impl GiveAnswer {
 pub(crate) struct FlowGives {
     pending: Mutex<HashMap<String, PendingGive>>,
     sends: Mutex<Vec<FlowSend>>,
+    /// S3d-4b: the checks routed since the drive last handed them on.
+    checks: Mutex<Vec<CheckSend>>,
     /// The last reason a project's give waited, said once in the log.
     said: Mutex<HashMap<String, &'static str>>,
 }
@@ -566,11 +615,21 @@ impl Hub {
         let Some(done) = stepped else {
             return false;
         };
+        let mut out = None;
         let done = match done {
             crate::board::teams::Stepped::Wrote(done) => *done,
             crate::board::teams::Stepped::Give(give) => {
                 self.flow_give(&g, project, &statement, &kept, &before, *give, now_ms);
                 return false;
+            }
+            crate::board::teams::Stepped::Check(check) => {
+                match self.flow_check(project, name, &flow, &before, *check) {
+                    Some((done, routed)) => {
+                        out = routed;
+                        done
+                    }
+                    None => return false,
+                }
             }
         };
         let mut bodies = done.events;
@@ -607,7 +666,201 @@ impl Hub {
         for n in &done.notices {
             self.flow_notice(n);
         }
+        if let Some(out) = out {
+            self.send_check(project, name, out, now_ms);
+        }
         true
+    }
+
+    /// S3d-4b: the check `check` decided for `project`'s flow `name`, to the agent the run gave its task to: the run with it recorded as
+    /// sent set (stored by the caller with the steps it took), and the check to route once stored. A machine that did not agree on
+    /// `flow.shared.v1` makes it wait (said once in the log); a run with no agent to aim it at pauses (refused). `None`: nothing to
+    /// write now.
+    fn flow_check(
+        &self,
+        project: &str,
+        name: &str,
+        flow: &agora_core::flow::Flow,
+        before: &crate::board::teams::HubFlow,
+        check: agora_mesh::flow_drive::Check,
+    ) -> Option<(crate::board::teams::FlowStepped, Option<CheckOut>)> {
+        let task = check.request.task_id.clone();
+        let target = crate::projection::split_key(&check.request.agent_id)
+            .filter(|(node, agent)| !node.is_empty() && crate::projection::plain_agent_id(agent))
+            .map(|(node, agent)| (node.to_string(), agent.to_string()));
+        let Some((node, agent)) = target else {
+            crate::log_line!(
+                "flow: {project} {name}: task {task}: the check has no agent to run for; the run waits for the owner"
+            );
+            let mut paused = before.run.clone();
+            paused.run.as_mut().filter(|r| r.paused.is_none())?.paused =
+                Some(agora_core::flow_run::Pause::Refused);
+            return Some((self.flow_set(project, before, paused, Vec::new()), None));
+        };
+        if !self
+            .router
+            .has_capability(&node, agora_protocol::handshake::FLOW_SHARED_V1)
+        {
+            self.waits(project, name, &task, "check", "machine");
+            return None;
+        }
+        self.flow_gives
+            .said
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(project);
+        let limit = flow
+            .check(&check.request.step_id)
+            .map_or(0, |c| u64::from(c.timeout_s));
+        let mut request = check.request;
+        request.agent_id = agent;
+        let out = CheckOut {
+            node,
+            request,
+            run_id: check.run_id,
+            wait: std::time::Duration::from_secs(limit) + CHECK_MARGIN,
+        };
+        Some((
+            self.flow_set(project, before, check.after, check.taken),
+            Some(out),
+        ))
+    }
+
+    /// Sets `run` as `project`'s flow (enabled by `before`'s person), as a step that made no card change and took `taken`.
+    fn flow_set(
+        &self,
+        project: &str,
+        before: &crate::board::teams::HubFlow,
+        run: FlowRuntime,
+        taken: Vec<agora_mesh::flow_drive::Taken>,
+    ) -> crate::board::teams::FlowStepped {
+        self.boards.set_flow(
+            project,
+            Some(crate::board::teams::HubFlow {
+                run: run.clone(),
+                by: before.by.clone(),
+            }),
+        );
+        crate::board::teams::FlowStepped {
+            events: Vec::new(),
+            run,
+            notices: Vec::new(),
+            taken,
+        }
+    }
+
+    /// S3d-4b: routes the check stored as sent; one that cannot leave is lost at once (the run pauses, never sent again by itself).
+    fn send_check(&self, project: &str, name: &str, out: CheckOut, now_ms: u64) {
+        let (task, step, agent) = (
+            out.request.task_id.clone(),
+            out.request.step_id.clone(),
+            out.request.agent_id.clone(),
+        );
+        let request = CommandRequest {
+            command: Some(C::FlowCheckRun(out.request)),
+            ..Default::default()
+        };
+        match self.router.send(&out.node, request) {
+            Ok(reply) => {
+                crate::log_line!(
+                    "flow: {project} {name}: task {task} step {step}: check sent to {}/{agent}",
+                    out.node
+                );
+                self.flow_gives
+                    .checks
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(CheckSend {
+                        project: project.to_string(),
+                        run_id: out.run_id,
+                        wait: out.wait,
+                        reply,
+                    });
+            }
+            Err(e) => {
+                crate::log_line!(
+                    "flow: {project} {name}: task {task}: the check to {}/{agent} was not sent ({:?})",
+                    out.node,
+                    e.code
+                );
+                self.flow_check_answered(
+                    project,
+                    out.run_id,
+                    agora_mesh::flow_drive::Checked::Lost,
+                    now_ms,
+                );
+            }
+        }
+    }
+
+    /// S3d-4b: the checks routed since the last call, for their answers to be awaited outside the hub's lock.
+    pub(crate) fn take_check_sends(&self) -> Vec<CheckSend> {
+        std::mem::take(
+            &mut *self
+                .flow_gives
+                .checks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
+    }
+
+    /// S3d-4b: the answer to check `run_id` of `project`'s flow, at `now_ms`: taken by the run only while it waits on that check
+    /// ([`agora_mesh::flow_drive::check_answered`]), and stored with the check's `FLOW_STEP` history; otherwise dropped.
+    pub(crate) fn flow_check_answered(
+        &self,
+        project: &str,
+        run_id: [u8; 16],
+        answer: agora_mesh::flow_drive::Checked,
+        now_ms: u64,
+    ) {
+        let mut g = self.lock();
+        if self.superseded().is_some() {
+            return;
+        }
+        let Some((kept, before)) = self.boards.flow(project) else {
+            return;
+        };
+        let Ok(statement) =
+            <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
+        else {
+            return;
+        };
+        let Ok(flow) = agora_core::flow::parse(&statement.flow) else {
+            return;
+        };
+        let what = match &answer {
+            agora_mesh::flow_drive::Checked::Ran { outcome: true, .. } => "passed",
+            agora_mesh::flow_drive::Checked::Ran { .. } => "failed",
+            agora_mesh::flow_drive::Checked::Refused => "refused there",
+            agora_mesh::flow_drive::Checked::Lost => "lost",
+        };
+        let mut run = before.run.clone();
+        let Some(taken) = agora_mesh::flow_drive::check_answered(
+            &mut run,
+            &flow,
+            &statement,
+            kept.expires_at_ms,
+            run_id,
+            answer,
+        ) else {
+            crate::log_line!("flow: {project}: a check's answer no run waits on, dropped");
+            return;
+        };
+        let Ok((key, notices)) = self.restore_board(&mut g, project, now_ms) else {
+            return;
+        };
+        for notice in &notices {
+            crate::server::board_notice(self, notice);
+        }
+        let name = statement.name.as_str();
+        crate::log_line!("flow: {project} {name}: check {what}");
+        let checkpoint = self.boards.checkpoint(project);
+        let done = self.flow_set(project, &before, run, taken);
+        let bodies = flow_step_bodies(project, name, &before.by, &done.taken, now_ms);
+        if let Err(e) = self.store_board(&mut g, project, &key, bodies, (&[], None), now_ms) {
+            self.boards.restore(project, checkpoint);
+            crate::log_line!("flow: shared board {project} not stored: {e:?}");
+        }
     }
 
     /// A flow's message to an agent of its team, as the hub's other notices go: on its machine's link, from `flow`, best effort (a
@@ -634,6 +887,19 @@ impl Hub {
 
     /// Says once in the log why `project`'s give waits (`why`), until it waits for another reason; `true` when it said it now.
     fn give_waits(&self, project: &str, name: &str, task: &str, why: &'static str) -> bool {
+        self.waits(project, name, task, "give", why)
+    }
+
+    /// Says once in the log why `project`'s `what` (give, check) waits (`why`), until it waits for another reason; `true` when it said
+    /// it now.
+    fn waits(
+        &self,
+        project: &str,
+        name: &str,
+        task: &str,
+        what: &'static str,
+        why: &'static str,
+    ) -> bool {
         let mut said = self
             .flow_gives
             .said
@@ -641,7 +907,7 @@ impl Hub {
             .unwrap_or_else(|e| e.into_inner());
         let new = said.insert(project.to_string(), why) != Some(why);
         if new {
-            crate::log_line!("flow: {project} {name}: task {task}: the give waits ({why})");
+            crate::log_line!("flow: {project} {name}: task {task}: the {what} waits ({why})");
         }
         new
     }

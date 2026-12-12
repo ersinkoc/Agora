@@ -625,6 +625,21 @@ pub(super) async fn run_shared_flows(hub: Arc<Hub>) {
                 .await;
             });
         }
+        // S3d-4b: each check it routed is answered by its machine when the check ends, or counted lost past its time and a margin.
+        for send in hub.take_check_sends() {
+            let hub = Arc::clone(&hub);
+            tokio::spawn(async move {
+                let resp = tokio::time::timeout(send.wait, send.reply)
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
+                let answer = crate::hub::checked_of(resp.as_ref(), &send.run_id);
+                let _ = tokio::task::spawn_blocking(move || {
+                    hub.flow_check_answered(&send.project, send.run_id, answer, now_ms());
+                })
+                .await;
+            });
+        }
     }
 }
 

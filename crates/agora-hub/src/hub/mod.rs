@@ -33,7 +33,7 @@ mod github_drafts;
 pub mod held_notices;
 mod ingest;
 pub(crate) mod leader_transfer;
-pub(crate) use flows::{GiveAnswer, FLOW_TICK};
+pub(crate) use flows::{checked_of, GiveAnswer, FLOW_TICK};
 pub(crate) use leader_transfer::moved_answer as leader_transfer_answer;
 mod project_quota;
 mod quota_view;

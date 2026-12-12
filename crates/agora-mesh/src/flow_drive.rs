@@ -143,6 +143,67 @@ fn card_note(run: &RunState) -> String {
     note
 }
 
+/// What a board's writer heard of the check its run sent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Checked {
+    /// The check ran: its outcome, and its output's last part (untrusted, redacted by the machine) when there was any.
+    Ran { outcome: bool, tail: Option<String> },
+    /// The machine refused it, or it ran past its time there.
+    Refused,
+    /// No answer will come (none in time, or the link to its machine went): as after a restart, the check is not sent again by itself.
+    Lost,
+}
+
+/// Takes the answer to the check `run_id` into `rt`'s run, only while the flow runs and its run waits on that check, unpaused. A check
+/// that ran moves the run along its branch, with the history entry of the check (`passed` or `failed`); a refused one pauses the run
+/// (refused), and a lost one pauses it as a restart does ([`agora_core::flow_run::Pause::CheckLost`]). `None` when nothing waits on
+/// it (the answer is dropped); else the history to record with the run, the same for a machine's own board and the hub's.
+pub fn check_answered(
+    rt: &mut FlowRuntime,
+    flow: &Flow,
+    statement: &v1::FlowStatement,
+    expires_at_ms: u64,
+    run_id: [u8; 16],
+    answer: Checked,
+) -> Option<Vec<Taken>> {
+    if !waits_on_check(rt) {
+        return None;
+    }
+    let task = rt.task.clone()?;
+    let run = rt.run.as_mut()?;
+    if !matches!(run.phase, Phase::CheckSent { run_id: sent, .. } if sent == run_id) {
+        return None;
+    }
+    match answer {
+        Checked::Ran { outcome, tail } => {
+            let b = statement.budget.unwrap_or_default();
+            let runner = Runner {
+                flow,
+                budget: Budget::resolve(b.tasks, b.steps_per_task, b.checks_per_hour)?,
+                expires_at_ms,
+                sends_reported_back: false,
+            };
+            let entry = Taken {
+                task,
+                step_id: flow.steps.get(run.step)?.id.clone(),
+                why: if outcome { "passed" } else { "failed" },
+                went_back: run.loop_count,
+            };
+            runner
+                .check_result(run, run_id, outcome, tail, &mut rt.used)
+                .then(|| vec![entry])
+        }
+        Checked::Refused => {
+            run.paused = Some(Pause::Refused);
+            Some(Vec::new())
+        }
+        Checked::Lost => {
+            run.lose_check();
+            Some(Vec::new())
+        }
+    }
+}
+
 /// Whether `rt`'s run waits on a check it sent.
 pub fn waits_on_check(rt: &FlowRuntime) -> bool {
     rt.state == FlowState::Enabled

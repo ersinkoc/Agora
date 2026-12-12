@@ -1026,6 +1026,11 @@ impl Router {
             }
             // ADR-0095: a node that cannot dispatch a task is never sent the command.
             Some(command_request::Command::TaskDispatch(_)) => Some("task.dispatch"),
+            // ADR-0169 Amendment A decisions 3 and 4 (t-6269 S3d-4b): a shared project's check goes only to a node that runs it for
+            // the holder it recorded.
+            Some(command_request::Command::FlowCheckRun(_)) => {
+                Some(agora_protocol::handshake::FLOW_SHARED_V1)
+            }
             Some(command_request::Command::GithubPollNow(_)) => {
                 Some(agora_protocol::handshake::GITHUB_TRACKING_V1)
             }

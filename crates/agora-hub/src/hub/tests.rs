@@ -2080,7 +2080,9 @@ mod hub_tests {
         let flow = b"format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
             [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
             [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"hold\"\n\n\
-            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"tests\"\n\n\
+            [[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = [\"true\"]\ntimeout_s = 30\nnext = \"passed\"\n\n\
+            [[steps]]\nid = \"passed\"\nkind = \"branch\"\nif_true = \"take\"\nif_false = \"take\"\n"
             .to_vec();
         assert!(agora_core::flow::parse(&flow).is_ok());
         let sha = ring::digest::digest(&ring::digest::SHA256, &flow)
@@ -2356,6 +2358,18 @@ mod hub_tests {
             carried.err().map(|e| e.code),
             Some(agora_protocol::ErrorCode::ProtocolCapabilityMissing)
         );
+        // Nor a check (S3d-4b).
+        let checked = hub.router().send(
+            "n2",
+            v::CommandRequest {
+                command: Some(Cmd::FlowCheckRun(v::FlowCheckRun::default())),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            checked.err().map(|e| e.code),
+            Some(agora_protocol::ErrorCode::ProtocolCapabilityMissing)
+        );
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);
 
@@ -2442,6 +2456,174 @@ mod hub_tests {
             TaskStatus::Open
         );
         drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // S3d-4b: once the developer reported the task, the check is stored as sent and goes to its machine; its answer, taken once,
+        // moves the run on with the check's history. A refusal pauses the run (refused), a lost answer and a hub restart pause it as lost.
+        let reported = |tag: &str| {
+            let (hub, link, mut rx, dir) = open(tag, shared.clone());
+            assert_eq!(hub.drive_shared_flows(now), 1);
+            let d = gives(&mut rx).remove(0);
+            let before = hub.boards.flow("p").unwrap().1.run;
+            assert!(ok(&claim(&hub, &d)));
+            hub.flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::Done, now);
+            assert_eq!(hub.drive_shared_flows(now + 1_000), 1, "held");
+            let mut report = call(
+                "dev",
+                "task_complete",
+                r#"{"task_id":"t-1","summary":"done"}"#,
+            );
+            report.from_run_id = vec![4; 16];
+            assert!(ok(&hub.board_call("n2", &report, now + 1_500)), "reported");
+            assert_eq!(
+                hub.drive_shared_flows(now + 2_000),
+                1,
+                "the check written as sent"
+            );
+            let mut checks = Vec::new();
+            while let Ok(item) = rx.try_recv() {
+                if let crate::router::ToNode::Command { request, .. } = item {
+                    if let Some(Cmd::FlowCheckRun(c)) = request.command {
+                        checks.push(c);
+                    }
+                }
+            }
+            assert_eq!(checks.len(), 1, "sent once");
+            (hub, link, rx, dir, checks.remove(0))
+        };
+        let sent_phase = |hub: &Hub| {
+            matches!(
+                hub.boards.flow("p").unwrap().1.run.run.map(|r| r.phase),
+                Some(agora_core::flow_run::Phase::CheckSent { .. })
+            )
+        };
+        let result = |run_id: &[u8], outcome: bool| v::CommandResponse {
+            result: Some(v::command_response::Result::Ok(v::CommandOk {
+                result: Some(v::command_ok::Result::FlowCheckResult(v::FlowCheckResult {
+                    run_id: run_id.to_vec(),
+                    outcome,
+                    output_tail: "x".repeat(5_000),
+                    ..Default::default()
+                })),
+            })),
+            ..Default::default()
+        };
+        let (hub, _link, mut rx, dir, c) = reported("checked");
+        assert_eq!(
+            (
+                c.project_id.as_str(),
+                c.task_id.as_str(),
+                c.agent_id.as_str(),
+                c.step_id.as_str()
+            ),
+            ("p", "t-1", "dev", "tests")
+        );
+        assert_eq!(c.flow_sha256, sha);
+        assert_eq!(
+            c.statement.as_ref().map(|s| s.flow_sha256.clone()),
+            Some(sha.clone())
+        );
+        let run_id: [u8; 16] = c.run_id.clone().try_into().unwrap();
+        assert!(sent_phase(&hub));
+        assert_eq!(
+            hub.drive_shared_flows(now + 3_000),
+            0,
+            "waits for its answer"
+        );
+        assert!(rx.try_recv().is_err(), "never sent again by itself");
+        // Not this check's answer: dropped.
+        let other = [9u8; 16];
+        hub.flow_check_answered(
+            "p",
+            other,
+            crate::hub::checked_of(Some(&result(&other, true)), &other),
+            now + 3_500,
+        );
+        assert!(sent_phase(&hub));
+        assert_eq!(
+            crate::hub::checked_of(Some(&result(&other, true)), &run_id),
+            agora_mesh::flow_drive::Checked::Refused,
+            "another check's result in the answer"
+        );
+        let Some(agora_mesh::flow_drive::Checked::Ran { tail, .. }) = Some(crate::hub::checked_of(
+            Some(&result(&run_id, true)),
+            &run_id,
+        )) else {
+            panic!("not ran");
+        };
+        assert_eq!(
+            tail.map(|t| t.len()),
+            Some(4096),
+            "the tail kept at most 4 KiB"
+        );
+        hub.flow_check_answered(
+            "p",
+            run_id,
+            crate::hub::checked_of(Some(&result(&run_id, true)), &run_id),
+            now + 4_000,
+        );
+        assert!(!sent_phase(&hub));
+        assert_eq!(paused(&hub), None);
+        assert_eq!(
+            given_steps(&hub).last().map(String::as_str),
+            Some("tests · passed · went back 0")
+        );
+        let written = hub.boards.flow("p").unwrap().1.run;
+        hub.flow_check_answered(
+            "p",
+            run_id,
+            crate::hub::checked_of(Some(&result(&run_id, false)), &run_id),
+            now + 5_000,
+        );
+        assert_eq!(hub.boards.flow("p").unwrap().1.run, written, "taken once");
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (hub, _link, _rx, dir, c) = reported("check-refused");
+        let run_id: [u8; 16] = c.run_id.clone().try_into().unwrap();
+        let refusal = v::CommandResponse {
+            result: Some(v::command_response::Result::Err(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::FlowCheckRefused).to_info(),
+            )),
+            ..Default::default()
+        };
+        hub.flow_check_answered(
+            "p",
+            run_id,
+            crate::hub::checked_of(Some(&refusal), &run_id),
+            now + 4_000,
+        );
+        assert_eq!(paused(&hub), Some(agora_core::flow_run::Pause::Refused));
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (hub, _link, _rx, dir, c) = reported("check-lost");
+        let run_id: [u8; 16] = c.run_id.clone().try_into().unwrap();
+        hub.flow_check_answered(
+            "p",
+            run_id,
+            crate::hub::checked_of(None, &run_id),
+            now + 4_000,
+        );
+        assert_eq!(paused(&hub), Some(agora_core::flow_run::Pause::CheckLost));
+        assert_eq!(
+            hub.drive_shared_flows(now + 5_000),
+            0,
+            "never sent again by itself"
+        );
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (hub, _link, _rx, dir, _) = reported("check-restart");
+        drop(hub);
+        let again = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        let _ = again.board_call("n2", &call("lead", "task_list", "{}"), now);
+        assert_eq!(
+            paused(&again),
+            Some(agora_core::flow_run::Pause::CheckLost),
+            "a check out at a restart is lost, never sent again"
+        );
+        drop(again);
         let _ = std::fs::remove_dir_all(dir);
 
         // A machine that refuses it: the run waits for the owner, refused, written once. One that cannot take it yet: given again later.

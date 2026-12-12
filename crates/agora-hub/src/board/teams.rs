@@ -95,6 +95,8 @@ pub(crate) enum Stepped {
     Wrote(Box<FlowStepped>),
     /// A give, decided and not made: the hub gives it to a machine, and the claim the machine makes stores its run.
     Give(Box<agora_mesh::flow_drive::Give>),
+    /// A check, decided and not written: the hub writes its run as sent, then sends it to the holder's machine (S3d-4b).
+    Check(Box<agora_mesh::flow_drive::Check>),
 }
 
 pub(crate) struct FlowStepped {
@@ -517,9 +519,9 @@ impl super::Boards {
 
     /// t-6269 S3d-2b: one step of `project`'s flow on its shared board, from `before` (what it has done, as read under the hub's lock),
     /// as [`agora_mesh::flow_drive::decide`] says: the card change it makes applied to the board, and what the flow has done set, both
-    /// not stored yet (the caller stores the board, or puts its checkpoint back). A give or a check pauses the run (refused) until the
-    /// machines take a shared project's flow (S3d-3, S3d-4); a card change the board refuses pauses it too, and one it cannot make now
-    /// waits. `None` when the flow waits.
+    /// not stored yet (the caller stores the board, or puts its checkpoint back). A give or a check is returned undone, for the hub to
+    /// send to a machine (S3d-3b, S3d-4b); a card change the board refuses pauses the run (refused), and one it cannot make now waits.
+    /// `None` when the flow waits.
     pub(crate) fn flow_step(
         &self,
         project: &str,
@@ -597,13 +599,7 @@ impl super::Boards {
                 }
             },
             Decision::Give(give) => return Some(Stepped::Give(give)),
-            // The machines run no shared project's check yet (`flow.shared.v1`, S3d-4).
-            Decision::Check(_) => {
-                log.push(format!(
-                    "flow: {project} {name}: a check waits for the machines (flow.shared.v1)"
-                ));
-                (refused(&before.run)?, Vec::new(), Vec::new())
-            }
+            Decision::Check(check) => return Some(Stepped::Check(check)),
         };
         let events = mesh.take_events();
         drop(g);

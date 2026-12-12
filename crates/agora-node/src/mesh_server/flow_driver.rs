@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use agora_core::flow::Flow;
-use agora_core::flow_run::{Budget, Note, Pause, Phase, Runner};
+use agora_core::flow_run::{Note, Pause};
 use agora_core::team::AgentIdentity;
 use agora_core::AgentId;
 use agora_mesh::broker::Mesh;
@@ -466,58 +466,43 @@ impl MeshServer {
             let Some((kept, mut rt)) = board.flow(project) else {
                 continue;
             };
-            let waited = rt.run.as_ref().is_some_and(|r| {
-                r.paused.is_none()
-                    && matches!(r.phase, Phase::CheckSent { run_id, .. } if run_id == a.run_id)
-            });
-            let Some(mut run) = rt.run.take().filter(|_| waited) else {
+            let answered = <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
+                .ok()
+                .and_then(|statement| {
+                    let flow = cache.get(kept.sha256, &statement.flow)?;
+                    let answer = match &a.result {
+                        Ok(r) => flow_drive::Checked::Ran {
+                            outcome: r.outcome,
+                            tail: (!r.output_tail.is_empty()).then(|| r.output_tail.clone()),
+                        },
+                        Err(_) => flow_drive::Checked::Refused,
+                    };
+                    flow_drive::check_answered(
+                        &mut rt,
+                        &flow,
+                        &statement,
+                        kept.expires_at_ms,
+                        a.run_id,
+                        answer,
+                    )
+                    .map(|_| statement.name)
+                });
+            let Some(name) = answered else {
                 crate::log_line!("flow: {project}: a check's answer no run waits on, dropped");
                 continue;
             };
             match a.result {
-                Ok(r) => {
-                    let Some(statement) =
-                        <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
-                            .ok()
-                    else {
-                        continue;
-                    };
-                    let Some(flow) = cache.get(kept.sha256, &statement.flow) else {
-                        continue;
-                    };
-                    let b = statement.budget.unwrap_or_default();
-                    let Some(budget) =
-                        Budget::resolve(b.tasks, b.steps_per_task, b.checks_per_hour)
-                    else {
-                        continue;
-                    };
-                    let runner = Runner {
-                        flow: &flow,
-                        budget,
-                        expires_at_ms: kept.expires_at_ms,
-                        sends_reported_back: false,
-                    };
-                    let tail = (!r.output_tail.is_empty()).then_some(r.output_tail);
-                    if !runner.check_result(&mut run, a.run_id, r.outcome, tail, &mut rt.used) {
-                        continue;
-                    }
-                    crate::log_line!(
-                        "flow: {project} {}: check answered ({})",
-                        statement.name,
-                        if r.outcome { "true" } else { "false" }
-                    );
-                }
-                Err(error) => {
-                    // The code and its parameters (the node's own words, such as `reason`), so the log says which refusal it was.
-                    crate::log_line!(
-                        "flow: {project}: check not run ({:?} {:?}): the run waits for the owner",
-                        error.code,
-                        error.params
-                    );
-                    run.paused = Some(Pause::Refused);
-                }
+                Ok(r) => crate::log_line!(
+                    "flow: {project} {name}: check answered ({})",
+                    if r.outcome { "true" } else { "false" }
+                ),
+                // The code and its parameters (the node's own words, such as `reason`), so the log says which refusal it was.
+                Err(error) => crate::log_line!(
+                    "flow: {project}: check not run ({:?} {:?}): the run waits for the owner",
+                    error.code,
+                    error.params
+                ),
             }
-            rt.run = Some(run);
             if board.write_flow(&self.mesh, project, rt, None).is_ok() {
                 written += 1;
             }

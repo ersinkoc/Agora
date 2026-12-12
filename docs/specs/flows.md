@@ -218,8 +218,14 @@ passed over; when every agent the give could go to is, the give waits and the pr
 Until the machine answers, or the reference ends after two minutes, the flow gives nothing more. A refusal pauses the run, refused,
 written once; a machine that cannot take it yet (the agent busy or gone, the machine behind on the team or the flow, no answer) is
 given it again after 5 s. A hub restart forgets a give in flight: the runner gives again, and a card its machine claimed meanwhile is
-refused there. The step's note does not go with a shared give (`TaskDispatch` has no place for it). A check waits for the machines
-(S3d-4): the run pauses, refused. A shared card does not show its run yet: that needs a field the maintainer decides
+refused there. The step's note does not go with a shared give (`TaskDispatch` has no place for it).
+
+A check (S3d-4b) is stored as sent, with the steps the run took to it, and then goes as `FlowCheckRun` to the machine of the agent the
+run gave its task to, only one that agreed on `flow.shared.v1` (none: the check waits, said once in the log). That machine runs it only
+for the agent it recorded giving the task to, under the flow it keeps (S3d-4a). Its result, taken once and only for that check, moves
+the run along the check's branch with the history entry `<check> · passed` or `failed`; a refusal pauses the run, refused; no answer
+by the check's own time and a minute more, a link gone, or a hub restart with the check out pauses it as lost: it is never sent again
+by itself, and the owner enabling the flow again resumes it. A shared card does not show its run yet: that needs a field the maintainer decides
 (`docs/backlog/decisions.md`).
 
 ## How a node runs a check

@@ -274,6 +274,10 @@ it, until the window has a place for it (the follow-up stays); when the project 
   `flow.shared.v1` and answers it when the check ends; the node's checks read the flow in force from the statement it keeps and the
   holder from its own record of the give, so a hub cannot aim a check at an agent the flow did not give the task to. Dormant until a
   node offers `flow.shared.v1` (S3d-4c); the hub sends checks in S3d-4b.
+- Built (S3d-4b): the hub's half of decision 4. The runner stores a check as sent with its history, then routes `FlowCheckRun` to the
+  machine of the agent it gave the task to (`flow.shared.v1` only); the answer is taken once, for that check only, through
+  `agora_mesh::flow_drive::check_answered`, which a machine's own board now uses too. A refusal pauses the run (refused); no answer in
+  the check's time and a margin, a lost link or a hub restart pauses it as lost, never sent again by itself.
 
 ### Build order
 

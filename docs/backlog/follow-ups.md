@@ -77,6 +77,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   every device needs a new clipboard command (schema: the maintainer's OK). After a reload, a copy this window sent is listed back
   under "From your other devices" (the window remembers its own item ids in memory only); a source label naming the sending device
   would need the device's own name in the sealed preview. **decision**
+- **A flow's run paused by a refused check stays at "check sent" when the owner resumes it** (suspected, t-6269 S3d-4b, 2026-12-12).
+  `check_answered` pauses a refused check's run `Refused` and leaves its phase `CheckSent`; `RunState::resume` only clears the pause,
+  so after the owner enables the same flow again the run waits on a check nobody runs until a restart makes it lost. Both the node's
+  board and the hub's behave so. Likely fix: a refusal also puts the phase back to the check step (as `lose_check` does), so a resume
+  sends it again.
 - **A shared flow's give carries no step note** (t-6269 S3d-3b, ADR-0169 Amendment A, 2026-12-12). On a machine's own board the node
   puts the give step's `note` (and a check's tail when the edge keeps it) into the agent's prompt; `TaskDispatch` has no field for it,
   so the hub's give of a shared card goes without it. Carrying it needs a schema field (a decision).

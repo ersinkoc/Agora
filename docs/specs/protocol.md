@@ -4151,7 +4151,7 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   `limit` `checks`), and answers **`FlowCheckResult`** (`CommandOk` 103: `run_id`, `outcome`, `has_metric`, `metric`, `exit_status`, `output_tail` of at most
   4 KiB with the node's known secret values replaced, untrusted text), or `flow.check_timeout` `limit_s`. The writer takes one result
   per `run_id`, from the machine it asked, once. For a shared project (ADR-0169 Amendment A decision 4) the hub's request is taken only
-  on a link that agreed `flow.shared.v1`: the flow in force is the owner's statement the node keeps from the hub's relay, and the holder
+  on a link that agreed `flow.shared.v1` (the router sends one to no other, S3d-4b): the flow in force is the owner's statement the node keeps from the hub's relay, and the holder
   (`checkout`) is the agent this node recorded giving the task to under that flow (decision 2's record), never the hub's board.
 - **`FlowChanged`** (`Event` 132): the writer's audit of a flow `ENABLED`, `STOPPED`, `BUDGET_SPENT`, `EXPIRED` or `REPLACED`, with the
   person and device who did it (empty for the writer's own change) and, when enabled, the statement in force. It goes where its board
