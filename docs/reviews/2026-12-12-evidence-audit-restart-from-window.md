@@ -12,7 +12,7 @@ in the hub), `25ecf765b` (D5, the machine card) and `2735e9542` (t-6340, the hub
 
 ## Method
 
-Finding numbers start at F2660.
+Finding numbers start at F2660. F2660 was fixed in `c4988af94`.
 
 - **Proofs** run on the baseline with a control and printed `PROBLEM CONFIRMED` in two runs before any change. The hub's are tests in
   `agora-hub` with a real WebSocket connection over an in-memory pipe and a stub restarter (nothing restarts).
@@ -47,31 +47,50 @@ Finding numbers start at F2660.
 
   It was red on `22c26ed01`, then green 3/3; the proof then printed `PROBLEM NOT REPRODUCED`.
 
-## Candidates not proved this round
+### F2661: the hub's own machine card restarts only the hub, and says both restart (Medium)
 
-- **The hub's own machine card (t-6340).**
-  - What it does: on the machine card marked `hubLocal`, **Restart Agora on this machine** sends only `HubRestartPlain`. The dialog
-    says "Both your Agora and this machine's Agora start again together", and `docs/ux/main-window.md` and the ADR's "Built" paragraph
-    say the same.
-  - What runs: `agora up` starts the hub and the node under two separate supervisors (`agora supervise hub` and
-    `agora supervise node`; blackview's process tree shows the same). The plain restart writes only `run/hub.restart`.
-  - So the node on the hub's machine is not restarted, and it cannot be restarted from the window at all: `restartable` ignores
-    `node.restart.v1` for a `hubLocal` machine. Amendment D's reason for a restart (a policy file read only at start) is therefore out
-    of reach on that machine.
-  - Not yet run: a proof that the node's pid stays the same, an extension of `scripts/e2e-hub-restart.mjs`. The choice between fixing
-    the wording and offering both restarts goes to the lead.
-- **Confined agents and the "agents keep running" sentence (D4, D5).**
-  - The dialog picks its sentence about agents from the OS alone. A confined agent is always the node's own, never the holder's
-    (ADR-0160), so it does not survive the node's stop on Linux or macOS. The window cannot tell a machine without a holder either.
-  - The reader's mechanism (`end_confined`) applies on Windows only: the confinement identity is `None` elsewhere.
-  - Not proved: this needs a run with a confined fake agent under a holder.
-- **Low, recorded only:**
-  - a window limited to projects still sees the menu item (the hub refuses it);
-  - the node's 2-minute rule uses the wall clock (`updates.rs`), the hub's a monotonic one;
-  - `HubRestartPlain` takes up whatever program is at the supervised path, without C3's put-back;
-  - `protocol.md` lists the busy check before the too-soon check, and the node checks them the other way round;
-  - the threat model has no rows yet for `HubRestartPlain` and `run/hub.restart`;
-  - Settings › About's **Restart your Agora** (D5) was not built.
+- **Contract:** Amendment D, D5. The machine menu restarts a machine that offers `node.restart.v1`, and the confirm says what happens.
+  The stated reason for a restart is a policy file the node reads only at start.
+- **What it does:** on the machine card marked `hubLocal`, **Restart Agora on this machine** sends only `HubRestartPlain`. The dialog
+  says "Both your Agora and this machine's Agora start again together", and `docs/ux/main-window.md` and the ADR's "Built" paragraph
+  say the same.
+- **What runs:** `agora up` starts the hub and the node under two separate supervisors, `agora supervise hub` and
+  `agora supervise node` (`frontdoor.rs` `up`). blackview's process tree shows the same. The plain restart writes only
+  `run/hub.restart`. So the node on the hub's machine is not restarted, and `restartable` ignores `node.restart.v1` for a `hubLocal`
+  machine: that node cannot be restarted from the window at all.
+- **Status:** established from the code and the running machine, with no runnable proof.
+- **Decided (agent-224):** the card offers both, the node's signed `NodeRestart` as on any other machine and the hub's restart as an
+  item of its own, each saying what it restarts. Built by agent-216 (t-6340's author), with an e2e check that the node's process is
+  the same after the hub's restart.
+
+### F2662: a confined agent ends at a node's restart, though the dialog says agents keep running (Medium-low)
+
+- **Contract:** Amendment D, D4 and D5. The confirm "says what happens to its agents (D4, by the machine's OS and holder)". On Linux
+  and macOS it says "The N agents running there keep running", counting every running agent.
+- **Root cause:** a confined agent is always started by the node, never by the holder (ADR-0160). It ends with the node's process.
+  On Windows, `end_confined` ends it on purpose. Elsewhere it ends because its terminal goes with the node.
+- **Proof** (on `22c26ed01`, twice; a temporary test in `crates/agora/tests`, not committed):
+  - Setup: a real `agora node run` in a home under the target folder (T16), its role lock naming it, so it starts agents through the
+    holder. Two kinds write their pid. `sandbox.kind.boxed = worktree` confines one.
+  - Stop: `kill -TERM` the node (`stop_keeping_agents`, as a restart's stop), wait for it to exit, look 2 s later.
+  - Result: "control: the unconfined agent runs after the node's restart stop: true"; "ACTUAL: the confined agent runs after the stop:
+    false".
+- **Decided (agent-224):** the window says which agents stop. On Linux and macOS it counts running agents confined `worktree` or
+  `worktree-offline`, and says those stop and come back as the machine's Resume setting says while the rest keep running. The same
+  rule applies to the update dialogs (`machine-update-agents-keep`). Built by agent-216 with F2661.
+- **Recorded:** making confined agents survive (the holder carrying a confinement, ADR-0079 decision 6) is in
+  `docs/backlog/follow-ups.md`.
+
+## Lows, recorded
+
+- A window limited to projects still sees the menu item (the hub refuses it). Given to agent-216.
+- The threat model has no rows yet for `HubRestartPlain` and `run/hub.restart`. Given to agent-216.
+- `protocol.md` lists the node's busy check before its too-soon check, and the node checks them the other way round. Given to
+  agent-216.
+- The node's 2-minute rule uses the wall clock (`updates.rs`), the hub's a monotonic one: a clock step back holds restarts off for as
+  long as the step. Kept as recorded.
+- `HubRestartPlain` takes up whatever program is at the supervised path, without C3's put-back. Kept as recorded.
+- Settings › About's **Restart your Agora** (D5) was not built; F2661's decision gives the hub's restart a place of its own instead.
 
 ## Checked and sound
 

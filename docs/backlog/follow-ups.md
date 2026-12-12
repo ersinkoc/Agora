@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A confined agent ends at a node's restart or update on Linux and macOS** (t-6439 F2662, 2026-12-12). The holder keeps only
+  unconfined agents: a confined one is always the node's own ([ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md)),
+  so it ends with the node's process. The proof is in [the review](../reviews/2026-12-12-evidence-audit-restart-from-window.md): a real
+  `agora node run` under the holder, stopped as a restart stops it. The window now says which agents stop (agent-216). Making them
+  survive needs the holder to carry a confinement, as ADR-0079 decision 6 planned.
 - **A remote sender of mail to a dormant agent is not told "gone" while the hub link carries no notices** (t-6322 step 4,
   2026-12-12). `Mesh::dormant_overdue` leaves such a sender unmarked, as `overdue` does, but the resume thread looks once per batch
   of items, not again: when the link comes back nothing tells it. Keep an untold batch and try again when `mesh.notice.v1` is agreed.
