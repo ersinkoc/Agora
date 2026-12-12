@@ -94,3 +94,36 @@ agent-3 stand ended=item secs=617
   footer while `[[ready]]` allowed any. Every such rule now takes up to three rows (`ready_status_*`, `typed_status_*` fixtures), and
   a refused prompt's counts go to the node's log (`agent prompt not entered: reason=typed …`).
 - Left behind: folder trust for the deleted scratch folder in Claude Code's and Codex's own settings, and Codex's "Trust all" hooks.
+
+### Windows (white/agent-108, 2026-12-12)
+
+The same recipe on Windows 11 Pro 10.0.26300, with Claude Code 2.1.346 and codex-cli 0.177.1 on the owner's existing logins. The
+scratch node was a debug build of main at 097e49b8c (S1–S4 and ef0a90c19 in), no hub, `mesh.wake_terminal = any`, started outside the
+tool's job; it was cleaned up after. Keys went through `agora terminal attach` inside a ConPTY of its own, never the machine's keyboard.
+The sender's message went in through its relay socket with `agora mesh stdio --socket <data>\r\agent-2.sock`. The audit lines, in
+order:
+
+```
+agent-1 stand refused=person
+agent-1 stand parked
+agent-1 count=1 hook_block
+agent-1 stand ended=item secs=11
+agent-1 stand parked
+agent-1 stand ended=person secs=9
+agent-1 stand refused=person
+agent-3 stand parked
+agent-3 count=1 hook_block
+agent-3 stand ended=item secs=647
+```
+
+| | Claude Code 2.1.346 | codex-cli 0.177.1 |
+|---|---|---|
+| The turn ends, the stand waits | yes; as on the Mac, the turn that only started `sleep 130` as a background task ended inside the 120 s (`refused=person`), and the task's own completion turn parked, the agent `idle` with its box free | "Working · Running hooks" while it stood; `stand parked`, and `agora agent list` said `idle` (ef0a90c19 holds on Windows) |
+| A direct message ends the stand | yes, about 0.5 s after it was sent (`ended=item`, the stand 11 s old): the session woke, read its inbox, and did not answer, as the item was another agent's, not the person's | yes, about 0.5 s after it was sent, the stand 647 s old: Codex's 1800 s `timeout` held past its 600 s default; the turn went on ("Blocked by hook … 1 unread Agora mesh message") until Codex asked its own MCP approval for the mesh tools, where the run was stopped (the approvals were cancelled, not given) |
+| A person's prompt ends the stand | yes, at once (`ended=person`), then `refused=person` for the turn it started | not tried |
+
+- **Seen, not of the stand:** the scratch folder was inside the Agora checkout, so Claude Code asked once whether to allow the
+  checkout's `CLAUDE.md` import of `AGENTS.md`, outside its folder (answered no). Folder trust took Down and Enter, as on Linux.
+- **Seen, not of the stand:** after the block, each of Codex's mesh tool calls showed "Calling agora-mesh.… · Running hooks" for about
+  a minute before its approval appeared. No hook process was running then, and every hook but `Stop` has a 5 s `timeout`.
+- Left behind: folder trust for the deleted scratch folder in Claude Code's and Codex's own settings, and Codex's "Trust all" hooks.
