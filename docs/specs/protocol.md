@@ -3300,14 +3300,15 @@ per-agent counts do not change.
 
 So that the window can say an agent cannot receive mail, and a sender on another machine can be told its message waits unread, the
 node states each agent's reach and may send a notice about its own agent (t-6332, the maintainer's OK 72190654a). Built so far: the
-schema, and the notices to a sender (B1 to B3): both sides offer `mesh.notice.v1`. Nobody offers `mesh.reach.v1` yet (hubcli
-`RESERVED_ON_BOTH_SIDES`).
+schema, and the notices to a sender (B1 to B3): both sides offer `mesh.notice.v1`; and the hub's keeping of the reach (slice C): the hub offers
+`mesh.reach.v1`, which a node offers from its node step.
 - **`AgentReachChanged`** (`Event` 137, capability `mesh.reach.v1`, gated: `gated_events::GATED`): `agent_id`, `reach` and `reason`,
   words never text. `reach` is the mesh's own word for the agent (`agents_list` `reach`): `waiting`, `wake`, `unread` or `none`, more
   may come; `reason` says why for `none` (`no_mesh_tool` first, later words such as `no_hook` or `no_ready_rule`) and is empty
   otherwise. Each is at most 32 bytes of `[a-z_]`. Content-free: no message, sender or count. Sent on a change only, at most once per
   agent every 5 s with the newest value, and only on a link that agreed `mesh.reach.v1`; on any other link the event goes without its
-  body. Scoped as the agent (whoever sees it). The hub's view keeps nothing of it until the hub step.
+  body. Scoped as the agent (whoever sees it). The hub keeps the last of a running agent of the producer in its view
+  (`agora_hub::projection`); a word that is not one clears it.
 - **`AgentSnapshot.mesh_reach`** (65) and **`mesh_reach_reason`** (66): the last `AgentReachChanged` of the agent's running process,
   kept by the hub from its step and cleared when the agent stops; empty from an older node or a link that did not agree. A word a
   window does not know shows nothing; `none` shows "Can't receive mail", and Team lists each member's reach.

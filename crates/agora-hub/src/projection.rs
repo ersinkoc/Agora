@@ -372,6 +372,11 @@ pub struct AgentView {
     /// ADR-0147 Amendment B (t-3966): that event's keys, one per newest unread item (at most 64, never more than the count; none from
     /// a node that sends none), kept and cleared with the count.
     pub unread_keys: Vec<u64>,
+    /// ADR-0175 decision 6 (t-6332 slice C): the last `AgentReachChanged` of its running process, how mail reaches it (`waiting`,
+    /// `wake`, `unread`, `none`, ...) and why for `none`; words only, each at most 32 bytes of `[a-z_]` (any other clears both).
+    /// Cleared with the unread count; empty from an older node or a link that did not agree on `mesh.reach.v1`.
+    pub mesh_reach: String,
+    pub mesh_reach_reason: String,
     /// ADR-0155 (slice 1 supplement, field 40): the first run of the agent as its node's ledger keeps it, as the agent's last
     /// `AgentStarted.first_run_id` states it (a start from an older node, which states none, sets it back to `None`: never kept from
     /// before), the identity a team names. Shown only to the unscoped owner's window: in its snapshot (`AgentSnapshot.first_run_id`,
@@ -1702,6 +1707,8 @@ impl View {
                     a.unread_messages = 0;
                     a.unread_since_ms = 0;
                     a.unread_keys.clear();
+                    a.mesh_reach.clear();
+                    a.mesh_reach_reason.clear();
                     // ADR-0161: an agent the node does not take up has no line any more. One it takes up keeps its line: the end of
                     // the old link already dropped what that link set, and this start can come after the new link sent the line
                     // again (read after a gap), which the node sends once per link.
@@ -2020,6 +2027,8 @@ impl View {
                         unread_messages: 0,
                         unread_since_ms: 0,
                         unread_keys: Vec::new(),
+                        mesh_reach: String::new(),
+                        mesh_reach_reason: String::new(),
                         first_run: e.first_run_id.as_slice().try_into().ok(),
                         state_since_ms,
                         resumed,
@@ -2075,6 +2084,8 @@ impl View {
                         unread_messages: 0,
                         unread_since_ms: 0,
                         unread_keys: Vec::new(),
+                        mesh_reach: String::new(),
+                        mesh_reach_reason: String::new(),
                         first_run: None,
                         state_since_ms: ev.at_ms,
                         resumed: None,
@@ -2089,6 +2100,8 @@ impl View {
                 a.unread_messages = 0;
                 a.unread_since_ms = 0;
                 a.unread_keys.clear();
+                a.mesh_reach.clear();
+                a.mesh_reach_reason.clear();
                 a.drop_activity(&mut self.activity_version);
                 a.session.config = None;
                 a.session.commands = None;
@@ -2269,6 +2282,8 @@ impl View {
                     a.unread_messages = 0;
                     a.unread_since_ms = 0;
                     a.unread_keys.clear();
+                    a.mesh_reach.clear();
+                    a.mesh_reach_reason.clear();
                     a.drop_activity(&mut self.activity_version);
                 }
             }
@@ -2512,8 +2527,25 @@ impl View {
                     self.workspace_held.insert(key, (kept, ev.at_ms));
                 }
             }
-            // ADR-0175 decision 6 (t-6332): the view keeps the last in `AgentSnapshot.mesh_reach` from the hub step; nothing yet.
-            Body::AgentReachChanged(_) => {}
+            // ADR-0175 decision 6 (t-6332 slice C): the last of a running agent of the producer, for `AgentSnapshot.mesh_reach`.
+            Body::AgentReachChanged(e) => {
+                if let Some(a) = self
+                    .agents
+                    .get_mut(&q(&e.agent_id))
+                    .filter(|a| a.running)
+                {
+                    let word = |w: &str| {
+                        w.len() <= 32 && w.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                    };
+                    if !e.reach.is_empty() && word(&e.reach) && word(&e.reason) {
+                        a.mesh_reach.clone_from(&e.reach);
+                        a.mesh_reach_reason.clone_from(&e.reason);
+                    } else {
+                        a.mesh_reach.clear();
+                        a.mesh_reach_reason.clear();
+                    }
+                }
+            }
             // ADR-0174: a machine refusing the hub's shared team, or no longer; only the hub writes it (`named_node`).
             Body::TeamStatementRefused(e) => {
                 if producer == RESERVED_HUB_ID && !e.node_id.is_empty() && !e.project_id.is_empty() {
@@ -5265,6 +5297,65 @@ mod tests {
             }),
         ));
         assert_eq!(shown(&v), "");
+    }
+
+    /// ADR-0175 decision 6 (t-6332 slice C): how mail reaches an agent, from `AgentReachChanged`: kept for a running agent of the
+    /// producer, in words only (anything else clears it), cleared with its process; another node cannot set it.
+    #[test]
+    fn an_agents_reach_is_kept_while_it_runs_in_words_only() {
+        use agora_protocol::v1::AgentReachChanged;
+        let reach = |agent: &str, reach: &str, reason: &str| {
+            Body::AgentReachChanged(AgentReachChanged {
+                agent_id: agent.into(),
+                reach: reach.into(),
+                reason: reason.into(),
+            })
+        };
+        let shown = |v: &View| {
+            v.agents
+                .get("n1/a")
+                .map(|a| (a.mesh_reach.clone(), a.mesh_reach_reason.clone()))
+                .unwrap_or_default()
+        };
+        let none = (String::new(), String::new());
+        let said = |r: &str, why: &str| (r.to_string(), why.to_string());
+        let mut v = View::default();
+        v.apply(&ev("n1", 1, started("a")));
+        assert_eq!(shown(&v), none);
+        v.apply(&ev("n1", 2, reach("a", "none", "no_mesh_tool")));
+        assert_eq!(shown(&v), said("none", "no_mesh_tool"));
+        v.apply(&ev("n2", 3, reach("a", "wake", "")));
+        assert_eq!(shown(&v), said("none", "no_mesh_tool"), "another node's");
+        v.apply(&ev("n1", 4, reach("a", "wake", "")));
+        assert_eq!(shown(&v), said("wake", ""));
+        for (r, why) in [
+            ("Can't receive", ""),
+            ("none", "no mesh tool"),
+            ("", "no_mesh_tool"),
+            (&"a".repeat(33)[..], ""),
+        ] {
+            v.apply(&ev("n1", 5, reach("a", "wake", "")));
+            v.apply(&ev("n1", 6, reach("a", r, why)));
+            assert_eq!(shown(&v), none, "{r:?} {why:?}");
+        }
+        // The end clears, and an ended agent takes none.
+        v.apply(&ev("n1", 7, reach("a", "unread", "")));
+        v.apply(&ev(
+            "n1",
+            8,
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: 0,
+            }),
+        ));
+        assert_eq!(shown(&v), none);
+        v.apply(&ev("n1", 9, reach("a", "unread", "")));
+        assert_eq!(shown(&v), none);
+        // A start clears.
+        v.apply(&ev("n1", 10, started("a")));
+        v.apply(&ev("n1", 11, reach("a", "waiting", "")));
+        v.apply(&ev("n1", 12, started("a")));
+        assert_eq!(shown(&v), none);
     }
 
     /// ADR-0147 Amendment A: an agent's unread Team chat count, from `AgentUnreadChanged`: kept for a running agent of the producer

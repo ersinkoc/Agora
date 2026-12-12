@@ -12,6 +12,7 @@ import { shortCount } from '../components/sessionChoice';
 import { AsksLessChip } from '../components/AllowAlways';
 import { ConfinedChip } from '../components/Confined';
 import { UnreadChip } from '../components/UnreadChip';
+import { NoMailChip } from '../components/NoMailChip';
 import { HeldTooLong } from '../components/HeldTooLong';
 import { AccountChip } from '../components/AccountChip';
 import { FirstMessageLeft } from '../components/FirstMessageLeft';
@@ -44,7 +45,7 @@ import { typingPlaces } from '../terminal/typingChoice';
 const Office = lazyPart(() => import('../office/Office'));
 /** t-2935: which header chips leave first when the row has no room: the account, the shared items, the model, then the rest; the
  *  "does not ask" mark and the unread count leave last. */
-const HEADER_CHIPS_CUT_FIRST = ['tokens', 'elapsed', 'started-by', 'account', 'shared', 'model', 'runs-inside', 'confined', 'asks-less', 'unread', 'no-ask'] as const;
+const HEADER_CHIPS_CUT_FIRST = ['tokens', 'elapsed', 'started-by', 'account', 'shared', 'model', 'runs-inside', 'confined', 'asks-less', 'unread', 'no-mail', 'no-ask'] as const;
 const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 /** The window's actions before they are given to one pane (which adds its own `rebind`). */
@@ -107,6 +108,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
             { key: 'asks-less', node: <AsksLessChip agent={a} /> },
             { key: 'confined', node: <ConfinedChip agent={a} /> },
             { key: 'unread', node: <UnreadChip agent={a} onOpen={showMessages ? () => showMessages(a.id) : undefined} /> },
+            { key: 'no-mail', node: <NoMailChip agent={a} /> },
             { key: 'account', node: <AccountChip agent={a} /> },
             { key: 'started-by', node: a.parentName ? <span className="ide-chip">{t('helper-started-by', { name: visible(a.parentName) })}</span> : null },
             { key: 'elapsed', node: !a.closed && a.startedMs !== undefined && ctx.state.link === 'live' ? <span className="ide-chip" title={t('session-elapsed-hint')}><Icon name="clock" className="size-3" />{duration(Math.max(0, now - a.startedMs))}</span> : null },

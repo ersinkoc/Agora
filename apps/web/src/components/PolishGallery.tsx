@@ -3,6 +3,7 @@ import { PartUpdated, UpdatedToast } from './UpdatedNotice';
 import { t } from '../i18n';
 import { drafts } from '../plugins/drafts';
 import type { AgentTileModel, SessionModel } from '../model';
+import { demoNoMail, withDemoReach } from '../fixtures';
 import type { ChatLine, ChatSource } from '../net/chat';
 import type { QuotaObs } from '../net/quota';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel } from '../net/view';
@@ -220,12 +221,13 @@ const teamSource: TeamSource = {
   // t-2128 follow-up: build does not trust the device that gave the permission, so the Team tab says it is not in force there.
   trusted: new Map([['laptop', ['web-01']], ['build', ['web-02']]]),
   teams: new Map([[teamKey('auth', ''), teamSample]]),
-  agents: [
+  // `?demo-no-mail` (screenshots only, t-6332 slice C): how mail reaches each member's live run.
+  agents: (demoNoMail() ? withDemoReach : (a: AgentTileModel[]) => a)([
     chatAgent({ id: 'laptop/a1', projectId: 'auth', firstRunId: teamHex(1), runId: teamRun(11), state: 'working' }),
     chatAgent({ id: 'laptop/a2', projectId: 'auth', name: 'codex · teal', kind: 'codex', accent: 'var(--agent-teal)', firstRunId: teamHex(2), runId: teamRun(12) }),
     chatAgent({ id: 'build/a3', projectId: 'auth', name: 'claude · violet', accent: 'var(--agent-violet)', machine: 'build', machineId: 'build', firstRunId: teamHex(3), runId: teamRun(13) }),
     chatAgent({ id: 'laptop/a4', projectId: 'auth', name: 'codex · rose', kind: 'codex', accent: 'var(--agent-rose)', firstRunId: teamHex(4), runId: teamRun(14) }),
-  ],
+  ]),
   online: new Set(['laptop']),
   speaks: () => true,
   send: async () => {},

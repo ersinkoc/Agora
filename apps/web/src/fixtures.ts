@@ -128,6 +128,22 @@ function demoJoinAgain(): boolean {
   try { return new URLSearchParams(location.search).has('demo-join-again'); } catch { return false; }
 }
 
+/** `?demo-no-mail` (screenshots only, ADR-0175 decision 6, t-6332 slice C): each running agent says how mail reaches it, and
+ * "wrongstack · rose" has no mesh tool, so its machine says nothing can reach it ("Can't receive mail"). */
+export function demoNoMail(): boolean {
+  try { return new URLSearchParams(location.search).has('demo-no-mail'); } catch { return false; }
+}
+const DEMO_REACH: Record<string, NonNullable<AgentTileModel['meshReach']>> = {
+  a1: { reach: 'unread', reason: '' }, a2: { reach: 'wake', reason: '' }, a4: { reach: 'none', reason: 'no_mesh_tool' }, a8: { reach: 'waiting', reason: '' },
+};
+/** `agents` with the reach `?demo-no-mail` shows; the ids are the demo window's (a1…) or a gallery's (`laptop/a1`…). */
+export function withDemoReach(agents: AgentTileModel[]): AgentTileModel[] {
+  return agents.map((a) => {
+    const reach = DEMO_REACH[a.id.split('/').pop() ?? ''];
+    return reach ? { ...a, meshReach: reach } : a;
+  });
+}
+
 // Development only (demo window without a hub): enough machines and folders to try the "Start an agent" window.
 /** `?demo-renamed` (screenshots only): the owner named the laptop "Build server" (its host name stays laptop; ADR-0073 Amendment A,
  * t-6196), and the window offers Rename with a stand-in hub that answers nothing went wrong. */

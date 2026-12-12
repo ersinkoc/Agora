@@ -30,10 +30,10 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
-/// S3; it leaves with S6, the candidate), ADR-0169 Amendment A's
-/// `flow.shared.v1` (t-6269 schema step; a node offers it under its policy, and the hub agrees on it, with the S3d build steps) and
-/// ADR-0175's `mesh.reach.v1` (t-6332 schema step; it leaves with its node and hub steps).
-/// Earlier ones left: ADR-0175's `mesh.notice.v1` with B3 (t-6332, both sides offer it), ADR-0019 Amendment D's `hub.restart.plain.v1` with its hub step (t-6297 D2, offered under `agora supervise hub`),
+/// S3; it leaves with S6, the candidate) and ADR-0169 Amendment A's
+/// `flow.shared.v1` (t-6269 schema step; a node offers it under its policy, and the hub agrees on it, with the S3d build steps).
+/// Earlier ones left: ADR-0175's `mesh.reach.v1` with its hub step (t-6332 slice C; a node offers it with its node step), its
+/// `mesh.notice.v1` with B3 (t-6332, both sides offer it), ADR-0019 Amendment D's `hub.restart.plain.v1` with its hub step (t-6297 D2, offered under `agora supervise hub`),
 /// its `node.restart.v1` with its node step (t-6297, a node offers it under its supervisor and
 /// policy, with the hub's relay), ADR-0073 Amendment A's `node.rename.v1` with its hub step (t-6196), ADR-0172's `github.gh_read.v1` with its
 /// node step (t-6009, a node offers it under its policy; the hub's relay came with the schema step), ADR-0169's `flow.v1`,
@@ -58,8 +58,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0169 Amendment A (t-6269 schema step): a node offers `flow.shared.v1` under its policy `flow`, and the hub relays a shared
     // project's flow, its gives and its checks only to a node that agreed on it, from the S3d build steps.
     agora_protocol::handshake::FLOW_SHARED_V1,
-    // ADR-0175 decision 6 (t-6332 schema step): a node sends `AgentReachChanged` and the hub keeps it from their steps.
-    agora_protocol::handshake::MESH_REACH_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
@@ -193,6 +191,10 @@ const HUB_CAPABILITIES: &[&str] = &[
     // agreed and cut to 64 and to the count (`agora_hub::session::bound_unread_keys`); every channel post's copies carry one
     // `MeshPost.post_id`. A node offers it from its node step on (`agora_node::uplink_client::CAPABILITIES`).
     agora_protocol::handshake::MESH_UNREAD_KEYS_V1,
+    // ADR-0175 decision 6 (t-6332 slice C, the hub step): a running agent's last `AgentReachChanged`, in words only, kept in
+    // `AgentSnapshot.mesh_reach` and `mesh_reach_reason` and cleared with its process (`agora_hub::projection`); scoped as the agent.
+    // No node offers it before its node step, so `an_agents_reach_is_kept_while_it_runs_in_words_only` is its own test.
+    agora_protocol::handshake::MESH_REACH_V1,
     // ADR-0175 decision 6 (t-6332 B3): carries a node's notice about its agent (`MeshPost.node_notice`) to the sender's machine, only
     // between two nodes that agreed on it; refused, never passed on as a message, for any other (`agora_hub::server::node_calls`).
     agora_protocol::handshake::MESH_NOTICE_V1,

@@ -197,6 +197,17 @@ export interface AgentV {
   // window's), while it runs; a count only, never who sent them or what they say. Amendment B: `keys`, an opaque key for each of the
   // newest unread items (at most 64) that one post's copies share on every machine, so Team chat counts a post once.
   unread?: { count: number; sinceMs: number; keys?: readonly string[] };
+  // ADR-0175 decision 6 (t-6332 slice C): how mail reaches it while it runs, as its machine says it (`AgentSnapshot.mesh_reach`,
+  // `AgentReachChanged`): a word (`waiting`, `wake`, `unread`, `none`, ...) and why for `none` (`no_mesh_tool`, ...); words only.
+  reach?: { reach: string; reason: string };
+}
+
+/** ADR-0175 decision 6: a reach as the machine said it, words only (at most 32 bytes of `[a-z_]` each, as the hub keeps it); none for
+ *  anything else. */
+export function reachOf(reach: string | null | undefined, reason: string | null | undefined): AgentV['reach'] {
+  const word = (w: string) => w.length <= 32 && /^[a-z_]*$/.test(w);
+  const r = reach ?? '', why = reason ?? '';
+  return r && word(r) && word(why) ? { reach: r, reason: why } : undefined;
 }
 
 /** ADR-0147 Amendment A: an unread count as the node said it, its time never later than this window's clock (a node's clock that
@@ -573,6 +584,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(runHex(a.firstRunId) ? { firstRunId: runHex(a.firstRunId) } : {}),
       ...(roleOf(a.teamRole) ? { teamRole: roleOf(a.teamRole) } : {}),
       ...(a.running && unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now()) ? { unread: unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now(), a.unreadKeys) } : {}),
+      ...(a.running && reachOf(a.meshReach, a.meshReachReason) ? { reach: reachOf(a.meshReach, a.meshReachReason) } : {}),
     });
     const modes = optionsOf(a.modes, true), models = optionsOf(a.models, false);
     const reported = a.costMicros !== undefined && a.costMicros !== null && !!a.currency;
@@ -834,7 +846,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       for (const a of v.agents.values()) if (a.nodeId === b.nodeId && a.running) {
         // As in the hub projection, only a new state takes the restart event's time.
         if (a.state !== 4 /* done */) a.sinceMs = at;
-        a.running = false; a.runId = undefined; a.state = 4 /* done */; a.alwaysAllowed = undefined; a.runsInside = undefined; a.unread = undefined;
+        a.running = false; a.runId = undefined; a.state = 4 /* done */; a.alwaysAllowed = undefined; a.runsInside = undefined; a.unread = undefined; a.reach = undefined;
         if (a.session) a.session = { ...a.session, config: undefined, commands: undefined };
       }
       for (const k of [...v.approvals.keys()]) if (k.startsWith(`${b.nodeId}/`)) v.approvals.delete(k);
@@ -1069,6 +1081,14 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       if (a && a.running && a.nodeId === producer) a.unread = unreadOf(b.count, b.oldestAtMs, Date.now(), b.keys);
       break;
     }
+    // ADR-0175 decision 6 (t-6332 slice C): as the hub keeps it, for a running agent of the machine that says it; anything but words
+    // clears it.
+    case 'agentReachChanged': {
+      const b = e.agentReachChanged;
+      const a = v.agents.get(q(b.agentId));
+      if (a && a.running && a.nodeId === producer) a.reach = reachOf(b.reach, b.reason);
+      break;
+    }
     case 'agentStateChanged': {
       const a = v.agents.get(q(e.agentStateChanged.agentId));
       if (a) {
@@ -1206,6 +1226,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       a.alwaysAllowed = undefined; // ADR-0101: the hub clears it too
       a.runsInside = undefined; // ADR-0094: the same
       a.unread = undefined; // ADR-0147 Amendment A: the hub clears it too
+      a.reach = undefined; // ADR-0175 decision 6: so does this
       a.sinceMs = num(b.interruptedAtMs) || at;
       a.resumed = undefined;
       a.interrupted = { resumable: !!b.resumable, atMs: num(b.interruptedAtMs), folder: b.folder ?? '', stillRunning: !!b.stillRunning };
@@ -1226,6 +1247,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         a.alwaysAllowed = undefined;
         a.runsInside = undefined; // ADR-0094: and so does the program run inside it
         a.unread = undefined; // ADR-0147 Amendment A: an ended agent is told nothing more
+        a.reach = undefined; // ADR-0175 decision 6: nor reached
         // ADR-0090: an ended agent can be asked nothing; its settings and commands are gone (the hub drops them too).
         if (a.session) a.session = { ...a.session, config: undefined, commands: undefined };
       }
@@ -1544,6 +1566,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...(a.sharedItems?.some((i) => i.notGiven) ? { notGivenItems: a.sharedItems.flatMap((i) => (i.notGiven ? [{ name: i.name, code: i.notGiven }] : [])) } : {}),
       ...(a.running && a.runsInside ? { runsInside: { kind: a.runsInside, name: kindName?.(a.nodeId, a.runsInside) || kindWords(a.runsInside) } } : {}),
       ...(a.running && a.unread ? { unreadMessages: a.unread.count, unreadSinceMs: a.unread.sinceMs, ...(a.unread.keys ? { unreadKeys: a.unread.keys } : {}) } : {}),
+      ...(a.running && a.reach ? { meshReach: a.reach } : {}),
     } as AgentTileModel;
   });
   const names = new Map(list.map((t) => [t.id, t.name]));

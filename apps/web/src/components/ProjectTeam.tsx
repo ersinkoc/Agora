@@ -2,6 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { createContext, useContext, useEffect, useId, useState } from 'react';
 import { refusedByMachines, type TeamRefusals } from '../net/teamRefused';
 import { TeamKeptNotices } from './KeptTeam';
+import { noMailWhy, reachWords, showsNoMail } from './NoMailChip';
 import { t } from '../i18n';
 import type { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
@@ -85,6 +86,9 @@ function Member({ row, machines, act }: { row: TeamRow<AgentTileModel>; machines
       {member.role !== 'leader' && <Tag>{t(`team-role-${member.role}`)}</Tag>}
       {/* A live run shows the agent's own state; the rest is a neutral fact (amber and blue stay with their states, ADR-0102). */}
       {row.state === 'live' && agent ? <StatusPill state={agent.state} /> : <Pill>{stateWords(row)}</Pill>}
+      {/* ADR-0175 decision 6: how mail reaches its live run, as its machine says it; why, when it cannot. */}
+      {row.state === 'live' && reachWords(agent) &&
+        <span data-team-reach={agent?.meshReach?.reach} title={showsNoMail(agent ?? {}) ? noMailWhy(agent ?? {}) : undefined}><Tag>{reachWords(agent)}</Tag></span>}
     </span>
     {/* Inline, not a pop-up menu: the Team tab is inside the project dialog, which keeps the pointer and focus within itself. */}
     {act && <button type="button" className="ide-iconbtn pointer-coarse:size-11" aria-expanded={open} aria-controls={actionsId} data-team-actions=""

@@ -21,7 +21,7 @@ import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { settingsPaletteEntries, settingsSelection } from './settings/search';
 import { ContextMenuHost } from './layout/ContextMenu';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
-import { demoAccounts, demoAgents, demoApprovals, demoBoards, demoLastReply, demoList, demoMachines, demoMailbox, demoMessages, demoPreviewActions, demoPreviewState, demoProjects, demoQuota, demoSessions, demoTeamChatPost, demoTeamPost, demoRenamed, demoRenameMachine, demoRestart, demoRestartMachine } from './fixtures';
+import { demoAccounts, demoAgents, demoApprovals, demoBoards, demoLastReply, demoList, demoMachines, demoMailbox, demoMessages, demoPreviewActions, demoPreviewState, demoProjects, demoQuota, demoSessions, demoTeamChatPost, demoTeamPost, demoRenamed, demoRenameMachine, demoRestart, demoRestartMachine, demoNoMail, withDemoReach } from './fixtures';
 import { QuotaProvider } from './components/Quota';
 import { DefaultLoginAccess, type LoginMachine } from './components/DefaultLogins';
 import { demoDiff, demoFiles } from './demoWorkspace';
@@ -1068,7 +1068,7 @@ export function App() {
   // The names the person gave agents in this window: a new one rebuilds everything named from `tiles()`.
   const agentNames = useAgentNamesVersion();
   const agents = useMemo(() => {
-    if (!hub) return withOwnNames(demoAgents, agentNames);
+    if (!hub) return withOwnNames(demoNoMail() ? withDemoReach(demoAgents) : demoAgents, agentNames);
     if (!live) return [];
     // ADR-0094: a kind's display name as its machine last reported it (Settings → Agents keeps that list), for "Claude Code in Shell".
     const kindOf = (node: string, kind: string) => knownKinds.get(node)?.kinds.find((k) => k.kind === kind);

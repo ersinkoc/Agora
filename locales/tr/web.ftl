@@ -4627,6 +4627,16 @@ agent-unread = { $count } okunmamış
 agent-unread-explain = Henüz okumadığı { $count } Ekip sohbeti mesajı
 # t-2314: bölme başlığındaki etiket, Ekip sohbetini o ajana yazılan mesajlarda açar.
 agent-unread-open = Ekip sohbetinde göster
+# ADR-0175 karar 6: makinesinin mesaj ulaştıramadığı çalışan ajan; açıklama, makinenin nedenine göre ipucudur.
+agent-no-mail = Posta alamıyor
+agent-no-mail-explain = { $reason ->
+    [no_mesh_tool] Agora posta aracı yok, bu yüzden diğer ajanlardan gelen mesajlar okunmadan bekliyor
+   *[other] Makinesinde ona diğer ajanlardan mesaj getirebilecek bir şey yok, bu yüzden mesajlar okunmadan bekliyor
+}
+# ADR-0175 karar 6: Ekip listesinde postanın bir üyenin çalışan ajanına nasıl ulaştığı (`none`, agent-no-mail olarak okunur).
+team-reach-waiting = Posta bekliyor
+team-reach-wake = Postayla uyanır
+team-reach-unread = Postasına kendisi bakar
 team-chat-for = { $name } ajanına yazılanlar
 team-chat-for-all = Tüm mesajlar
 team-chat-group-folders = Klasörler

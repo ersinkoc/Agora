@@ -14,6 +14,7 @@ import { RunsInsideChip } from './RunsInside';
 import { LimitChip } from './Quota';
 import { ModelChip } from './ModelChip';
 import { UnreadChip, showsUnread } from './UnreadChip';
+import { NoMailChip, showsNoMail } from './NoMailChip';
 import { FinishedMark, useFinishedUnseen } from './FinishedMark';
 import { AgentNumber } from './AgentNumber';
 import type { AgentNumberLabel } from '../net/agentNumber';
@@ -83,7 +84,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         type="button"
         className={`tile tile--${failed ? 'failed' : agent.state}`}
         onClick={() => onOpen?.(agent.id)} {...menu}
-        aria-label={`${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}`}
+        aria-label={`${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}`}
       >
         <Head agent={agent} failed={failed} />
         <RunsInsideChip agent={agent} nested />
@@ -91,6 +92,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         <AsksLessChip agent={agent} nested />
         <ConfinedChip agent={agent} nested />
         <UnreadChip agent={agent} nested />
+        <NoMailChip agent={agent} nested />
         <span className="muted">
           {t('agent-on-machine', { machine: visible(agent.machine) })} · {t('agent-workspace', { name: visible(agent.workspace) })}
         </span>
@@ -106,7 +108,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         type="button"
         className={`tile tile--short tile--${failed ? 'failed' : agent.state}${agent.closed ? ' tile--closed' : ''}`}
         onClick={() => onOpen?.(agent.id)} {...menu}
-        aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}` })}
+        aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}` })}
       >
         <Head agent={agent} failed={failed} number={context.number} />
         {line ? <span className="tile__line" dir="auto">{visible(line)}</span> : null}
@@ -133,7 +135,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
       type="button"
       className={`tile tile--compact tile--${failed ? 'failed' : agent.state}${agent.closed ? ' tile--closed' : ''}`}
       onClick={() => onOpen?.(agent.id)} {...menu}
-      aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}` })}
+      aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}` })}
     >
       <Head agent={agent} failed={failed} number={context.number} />
       {line ? <span className="tile__activity" dir="auto">{visible(line)}</span> : null}
@@ -143,6 +145,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         <AsksLessChip agent={agent} nested />
         <ConfinedChip agent={agent} nested />
         <UnreadChip agent={agent} nested />
+        <NoMailChip agent={agent} nested />
         <LimitChip agent={agent} />
         <ModelChip agent={agent} nested />
         {context.same && <ProjectChip spread={context.same} />}

@@ -4778,6 +4778,17 @@ agent-unread-explain = { $count ->
 }
 # t-2314: the pane header's chip opens Team chat at the messages written to that agent.
 agent-unread-open = Show them in Team chat
+# ADR-0175 decision 6: a running agent its machine cannot bring messages to, a neutral chip beside the unread one; the explanation is
+# its tooltip, by the machine's reason (a reason this window does not know reads as `other`).
+agent-no-mail = Can't receive mail
+agent-no-mail-explain = { $reason ->
+    [no_mesh_tool] It has no Agora mail tool, so messages from other agents wait unread
+   *[other] Nothing on its machine can bring it messages from other agents, so they wait unread
+}
+# ADR-0175 decision 6: Team's words for how mail reaches a member's live run (`none` reads as agent-no-mail).
+team-reach-waiting = Waiting for mail
+team-reach-wake = Woken by mail
+team-reach-unread = Reads mail when it looks
 team-chat-for = Messages to { $name }
 team-chat-for-all = All messages
 team-chat-group-folders = Folders
