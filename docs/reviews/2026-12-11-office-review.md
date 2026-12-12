@@ -533,8 +533,8 @@ GPU. Load average was 1.5 to 2.9, with no cargo running. "Paused" clicks Pause m
 - The render's CPU time stays near or under 1 ms at the 95th percentile at all sizes. The GPU's own frame time is not measured.
 - Calls and triangles are those of the last render, which had no shadow pass, so they are lower than counts taken on a render
   with one.
-- Chrome logged that three.js falls back from `PCFSoftShadowMap` to `PCFShadowMap` (0.187). The scene asks for the soft one
-  (`scene.ts`), so what is drawn is already the plain PCF map. That is in follow-ups.
+- Chrome logged that three.js falls back from `PCFSoftShadowMap` to `PCFShadowMap` (0.187). The scene asked for the soft one
+  (`scene.ts`), so what was drawn was already the plain PCF map. t-6510 asks for `PCFShadowMap`, and the stills show no change.
 
 ## 7. Plan, ranked (each step one push, under 1 h)
 

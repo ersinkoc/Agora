@@ -556,9 +556,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A phone's frame time in the 3D Office** (t-6313, 2026-12-12; **mac**). The review's "Pending numbers" still asks for a real
   phone's frame time at 5 and 12 machines (the mac GPU numbers are in). `scripts/perf-office-matrix.mjs` with `AGORA_PERF_PHONE=1`
   only emulates a phone's size on the desktop's GPU; a real device needs Safari's Web Inspector or Chrome's remote debugging.
-- **The 3D Office asks three.js for `PCFSoftShadowMap`, which 0.187 no longer has** (2026-12-12, from the mac numbers). three.js logs
-  that it falls back to `PCFShadowMap`, so the scene already draws the plain map. Asking for `PCFShadowMap` (`scene.ts`) ends the
-  warning and changes nothing drawn; check with a still in both themes.
 
 ## Windows (**win**)
 
