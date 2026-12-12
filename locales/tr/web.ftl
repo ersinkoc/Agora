@@ -1172,6 +1172,7 @@ audit-action-shareitemremove = Bir beceriyi ya da MCP sunucusunu paylaşmayı b�
 audit-action-shareitemget = Paylaşılan bir beceriyi ya da MCP sunucusunu okudu
 audit-action-taskreviewread = Bir görevin raporunu okudu
 audit-action-taskreviewdecide = Bir görevin raporu hakkında karar verdi
+audit-action-taskreviewset = Bir projenin İncelemesini açtı ya da kapattı
 audit-action-localtaskreviewread = Bir makinenin panosundaki görev raporunu okudu
 audit-action-localtaskreviewdecide = Bir makinenin panosundaki görev raporu hakkında karar verdi
 audit-action-delivertaskacceptancenotice = Bir görevin kabul edildiğini duyurdu

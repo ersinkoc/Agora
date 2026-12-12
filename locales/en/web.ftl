@@ -1235,6 +1235,7 @@ audit-action-shareitemremove = Stopped sharing a skill or MCP server
 audit-action-shareitemget = Read a shared skill or MCP server
 audit-action-taskreviewread = Read a task's report
 audit-action-taskreviewdecide = Decided on a task's report
+audit-action-taskreviewset = Turned a project's Review on or off
 audit-action-localtaskreviewread = Read a report on a machine's board
 audit-action-localtaskreviewdecide = Decided on a report on a machine's board
 audit-action-delivertaskacceptancenotice = Posted that a task was accepted
