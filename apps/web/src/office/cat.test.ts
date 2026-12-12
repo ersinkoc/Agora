@@ -105,3 +105,32 @@ describe('the office cat', () => {
     }
   });
 });
+
+describe('the cat in a quiet office (t-6313 step 5)', () => {
+  const hub = new Vector3(0, 0, 0);
+  const route = courtyardCatRoute(hub)!;
+  const at = new Vector3();
+
+  it('walks on to its next stop, stays there and falls asleep, then wakes and goes on when the office stirs', () => {
+    const patrol = new CatPatrol(route, 0);
+    for (let frame = 0; frame < 30 * 60 && !patrol.stopped; frame++) patrol.advance(1 / 30, at, true);
+    expect(patrol.stopped).toBe(true);
+    expect(patrol.asleep).toBe(false);
+    const stop = at.clone();
+    for (let frame = 0; frame < 30 * 10; frame++) patrol.advance(1 / 30, at, true);
+    expect(patrol.asleep).toBe(true);
+    expect(patrol.sleeping).toBe(1);
+    expect(at).toEqual(stop);
+    for (let frame = 0; frame < 30 * 10; frame++) patrol.advance(1 / 30, at, false);
+    expect(patrol.asleep).toBe(false);
+    expect(at.distanceTo(stop)).toBeGreaterThan(0.1);
+  });
+
+  it('never stays still while the office stirs', () => {
+    const patrol = new CatPatrol(route, 0);
+    const start = new Vector3();
+    patrol.advance(0, start);
+    for (let frame = 0; frame < 30 * 30; frame++) patrol.advance(1 / 30, at, false);
+    expect(patrol.asleep).toBe(false);
+  });
+});

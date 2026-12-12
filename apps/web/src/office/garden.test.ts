@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { AGENT_RADIUS, BASE_FLOOR_Y, BOARD_STOP, DESK_STANDING_Z, FLOOR_DOOR, deskPosition, floorObstacles, hasClearance } from './floorPlan';
 import { clearSegment } from './navigation';
 import { LEVEL_H } from './scenery';
-import { GARDEN_DECK_X, GARDEN_Z, LIFT_BRIDGE_END, LIFT_TREE, gardenFurniture, gardenLayout, gardenPosition, gardenRoutes, gardenSlot, inLift, moveInGarden, placeInGarden, placeOnBoardWalk, placeOnRecall, projectTrip, remainingRecall, type LiftUse } from './garden';
+import { GARDEN_DECK_X, GARDEN_Z, LIFT_BRIDGE_END, LIFT_TREE, aheadOnLoop, gardenFurniture, gardenLayout, gardenPosition, gardenRoutes, gardenSlot, gardenStop, inLift, moveInGarden, placeInGarden, placeOnBoardWalk, placeOnRecall, projectTrip, remainingRecall, type LiftUse } from './garden';
 import type { AgentTileModel } from '../model';
 import type { BoardModel, MachineModel } from '../net/view';
 import { officePlan, onBreak } from './model';
@@ -337,5 +337,44 @@ describe('the garden', () => {
     expect(available([board])).toEqual(['m/term']);
     expect(available([{ ...board, tasks: [{ ...board.tasks[0]!, ownerId: 'term' }] }])).toEqual(['m/acp']);
     expect(available([{ ...board, tasks: [{ ...board.tasks[0]!, status: 'done' }] }])).toEqual(['m/acp', 'm/term']);
+  });
+});
+
+describe('a resting agent stands still once its walk out is over (t-6313 step 5)', () => {
+  const lot = new Vector3(12, 0, 7);
+  const floor = new Vector3(lot.x, BASE_FLOOR_Y + LEVEL_H, lot.z - 0.9);
+  const routes = gardenRoutes(floor, lot, 3, 2);
+  const point = new Vector3();
+  const length = routes.loop.length;
+
+  it('gives the first arrival the farthest free spot and each later one the next, so nobody passes one who stands', () => {
+    const arrival = { commute: routes.commute.length, loop: 0 };
+    const first = gardenStop(routes, arrival, 3, []);
+    const second = gardenStop(routes, arrival, 3, [first]);
+    const third = gardenStop(routes, arrival, 3, [first, second]);
+    expect([first, second, third]).toEqual([2.5 / 3 * length, 1.5 / 3 * length, 0.5 / 3 * length]);
+    // One already on the loop (a rebuilt floor) takes the nearest free spot ahead, not a lap away.
+    expect(gardenStop(routes, { commute: routes.commute.length, loop: 0.6 / 3 * length }, 3, [first])).toBeCloseTo(1.5 / 3 * length);
+  });
+
+  it('walks out, along the loop to its stop and no farther, and strolls on without one', () => {
+    const position = { commute: 0, loop: 0 } as { commute: number; loop: number; stop?: number };
+    for (let frame = 0; frame < 30 * 60 && position.commute < routes.commute.length; frame++) moveInGarden(routes, position, true, 1 / 30);
+    expect(position.commute).toBe(routes.commute.length);
+    position.stop = gardenStop(routes, position, 3, []);
+    for (let frame = 0; frame < 30 * 60; frame++) moveInGarden(routes, position, true, 1 / 30);
+    expect(position.loop).toBeCloseTo(position.stop);
+    const standing = placeInGarden(routes, position, point).clone();
+    for (let frame = 0; frame < 300; frame++) moveInGarden(routes, position, true, 1 / 30);
+    expect(placeInGarden(routes, position, point)).toEqual(standing);
+    position.stop = undefined;
+    moveInGarden(routes, position, true, 0.1);
+    expect(placeInGarden(routes, position, point).distanceTo(standing)).toBeGreaterThan(0.05);
+  });
+
+  it('measures how far ahead a spot is along the loop, a hair behind counting as there', () => {
+    expect(aheadOnLoop(routes, 1, 3)).toBeCloseTo(2);
+    expect(aheadOnLoop(routes, 3, 1)).toBeCloseTo(length - 2);
+    expect(aheadOnLoop(routes, 2 + 0.00001, 2)).toBe(0);
   });
 });

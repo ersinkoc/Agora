@@ -113,7 +113,8 @@ export interface GardenRoutes {
   promenade?: number;
   lift?: LiftPath;
 }
-export interface GardenPosition { commute: number; loop: number }
+/** `stop` (t-6313 step 5): where on the loop a resting walker ends its walk and stands still; without one it strolls on. */
+export interface GardenPosition { commute: number; loop: number; stop?: number }
 interface LiftWalker { gardens: GardenRoutes; trip: GardenPosition; resting: boolean; home: Vector3 }
 export interface LiftUse { rider?: GardenPosition; walkers: LiftWalker[]; cabin?: LiftCabin }
 const LIFT_QUEUE_GAP = 0.91;
@@ -308,7 +309,8 @@ export function moveInGarden(routes: GardenRoutes, position: GardenPosition, res
     if (position.commute < routes.commute.length) {
       advanceCommute(routes, position, Math.min(routes.commute.length, position.commute + 3.1 * seconds), seconds, lift);
     } else {
-      const step = routes.promenade === undefined ? 1.14 * seconds : Math.min(1.14 * seconds, roomAroundCourt(lift, routes, position));
+      let step = routes.promenade === undefined ? 1.14 * seconds : Math.min(1.14 * seconds, roomAroundCourt(lift, routes, position));
+      if (position.stop !== undefined) step = Math.min(step, aheadOnLoop(routes, position.loop, position.stop));
       position.loop = (position.loop + step) % routes.loop.length;
     }
   } else if (position.loop > 0) {
@@ -316,6 +318,30 @@ export function moveInGarden(routes: GardenRoutes, position: GardenPosition, res
   } else {
     advanceCommute(routes, position, Math.max(0, position.commute - 4.6 * seconds), seconds, lift);
   }
+}
+
+/** How far forward along the loop `to` lies from `from`; a hair past it counts as there, not a lap away. */
+export function aheadOnLoop(routes: GardenRoutes, from: number, to: number) {
+  const { length } = routes.loop;
+  const ahead = (((to - from) % length) + length) % length;
+  return ahead > length - 0.0001 ? 0 : ahead;
+}
+
+/** The stop a resting walker arriving in its court takes (t-6313 step 5): of the `slots` evenly spread spots, the farthest along the
+ *  loop that no one else holds, so a later arrival never has to pass one who already stands; one already on the loop takes the
+ *  nearest free spot ahead. */
+export function gardenStop(routes: GardenRoutes, position: GardenPosition, slots: number, taken: readonly number[]) {
+  const { length } = routes.loop;
+  const count = Math.max(1, slots);
+  const spot = (index: number) => (index + 0.5) / count * length;
+  const held = (index: number) => taken.some((other) => Math.abs(other - spot(index)) < 0.0001);
+  let best: number | undefined;
+  for (let index = count - 1; index >= 0; index--) {
+    if (held(index)) continue;
+    if (position.loop <= 0.0001) return spot(index);
+    if (best === undefined || aheadOnLoop(routes, position.loop, spot(index)) < aheadOnLoop(routes, position.loop, best)) best = spot(index);
+  }
+  return best ?? position.loop;
 }
 
 function backToGate(routes: GardenRoutes, position: GardenPosition, distance: number, lift: LiftUse | undefined) {

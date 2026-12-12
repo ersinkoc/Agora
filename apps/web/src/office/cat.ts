@@ -8,6 +8,8 @@ export const CAT_RADIUS = 0.56; // Includes the tail and enough room for the cat
 const CAT_SPEED = 0.69;
 const WAKE_SECONDS = 0.55;
 const SLEEP_BLEND = 0.48;
+/** t-6313 step 5: how long a held cat takes to doze off at a stop that is not its nap. */
+const DOZE_SECONDS = 2.4;
 type CatStopKind = 'nap' | 'watch';
 interface CatWaypoint extends FloorPoint { stop?: CatStopKind }
 interface CatStop { kind: CatStopKind; distance: number; begins: number; duration: number }
@@ -65,6 +67,9 @@ export class CatPatrol {
   settling = 0;
   sleeping = 0;
   watching = 0;
+  /** t-6313 step 5: the office is quiet, so the cat stays at the stop it reached and dozes off there; how far asleep. */
+  private held = false;
+  private drowse = 0;
 
   constructor(private readonly route: CatRoute, elapsed = 0, motionTime = elapsed) {
     this.elapsed = elapsed % route.duration;
@@ -74,11 +79,31 @@ export class CatPatrol {
   get time() { return this.elapsed; }
   get animationTime() { return this.motionTime; }
   get stopped() { return this.stop !== undefined; }
+  /** Held at a stop and fully asleep: nothing about the cat moves any more (its breath aside), so the scene may stop drawing. */
+  get asleep() { return this.held && this.sleeping >= 1 && this.settling >= 1; }
 
-  advance(seconds: number, out: Vector3) {
-    this.elapsed = (this.elapsed + seconds) % this.route.duration;
+  /** `quiet` (t-6313 step 5): nothing else in the office moves. The cat walks on to its next stop, stays there and falls asleep; when
+   *  the office stirs again it wakes and goes on with its round. */
+  advance(seconds: number, out: Vector3, quiet = false) {
     this.motionTime += seconds;
+    if (quiet && this.stop) {
+      this.held = true;
+      this.drowse = Math.min(1, this.drowse + seconds / DOZE_SECONDS);
+      this.settling = Math.min(1, this.settling + seconds / 0.24);
+      this.sleeping = Math.max(this.stop.kind === 'nap' ? Math.min(1, this.sleeping + seconds / SLEEP_BLEND) : 0, ease(this.drowse));
+      this.watching = this.stop.kind === 'watch' ? this.settling * (1 - this.sleeping) : 0;
+      placeOnRoute(this.route, this.stop.distance, out);
+      return;
+    }
+    if (this.held) {
+      this.held = false;
+      // Waking from a doze at a stop that was not its nap: the stop's own remaining time is the wake-up.
+      if (this.stop && this.stop.kind !== 'nap' && this.drowse > 0) this.wake(out);
+    }
+    this.drowse = Math.max(0, this.drowse - seconds / WAKE_SECONDS);
+    this.elapsed = (this.elapsed + seconds) % this.route.duration;
     this.sample(out);
+    this.sleeping = Math.max(this.sleeping, ease(this.drowse));
   }
 
   wake(out: Vector3) {

@@ -1,0 +1,1 @@
+- The 3D Office goes still when nothing happens: agents on a break walk out to the garden and stand, the cat dozes, and the Office stops drawing until something moves.

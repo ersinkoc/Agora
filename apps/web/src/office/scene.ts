@@ -12,7 +12,7 @@ import { WalkControls, type WalkInput } from './walk';
 import { AGENT_RADIUS, BASE_FLOOR_Y, BOARD_STOP, FLOOR_D, FLOOR_W, deskPosition, floorObstacles } from './floorPlan';
 import { CrowdBody, CrowdSurface, arrangeCrowd } from './crowd';
 import {
-  GARDEN_Y, gardenLayout, gardenPosition, gardenRoutes, gardenSlot, inLift, moveInGarden,
+  GARDEN_Y, aheadOnLoop, gardenLayout, gardenPosition, gardenRoutes, gardenSlot, gardenStop, inLift, moveInGarden,
   placeInGarden, placeOnBoardWalk, projectTrip, type GardenPosition, type GardenRoutes, type LiftUse,
 } from './garden';
 import { LiftCabin, LIFT_LANDING_TOP, liftRideHeight } from './lift';
@@ -101,6 +101,12 @@ interface Flight {
 
 interface SceneTarget { location?: OfficeSelection; bounds: Box3; board?: string; walker?: Figure }
 export type WalkTarget = { kind: 'board' } | { kind: 'agent'; id: string };
+
+/** A resting trip placed at its garden spot stands there (t-6313 step 5): the spot is its stop. */
+function settledTrip(trip: GardenPosition) {
+  if (trip.commute > 0) trip.stop = trip.loop;
+  return trip;
+}
 
 export class OfficeScene {
   private scene = new Scene();
@@ -198,6 +204,10 @@ export class OfficeScene {
   private raf = 0;
   private lastFrame = 0;
   private lastActorFrame?: number;
+  /** t-6313 step 5: something in the office moved or is doing something on the last frame (a figure walked, works, needs you, goes to
+   *  the board, a flight flies). Without it the cat falls asleep and, once it sleeps, the loop stops until the next change. */
+  private stirring = false;
+  private stirNext = false;
   private dirty = true;
   private width = 1;
   private height = 1;
@@ -630,7 +640,7 @@ export class OfficeScene {
           const body = new CrowdBody(0.40, AGENT_RADIUS);
           crowd.push(body);
           const trip = previous ? projectTrip(previous.trip, previous.gardens, gardens)
-            : gardenPosition(gardens, onBreak(agent, building.online), stop.slot, stop.slots);
+            : settledTrip(gardenPosition(gardens, onBreak(agent, building.online), stop.slot, stop.slots));
           if (sameLot && previous) figure.human.position.copy(previous.human.position);
           else placeInGarden(gardens, trip, figure.human.position);
           const actor: Figure = { ...figure, paint: (state) => { paintDesk(state); figure.paint(state); }, home, board, agent, live: building.online, labelHeight,
@@ -1190,7 +1200,9 @@ export class OfficeScene {
     }
     // One frame is asked for at a time. A tween's controls.update() fires 'change' → invalidate(), which may have asked already this
     // frame; a second request would start another loop beside this one, and each tween frame would add one more (t-6313 step 7).
-    if (!this.raf && (tweening || (animate && (this.cat || this.figures.size || this.flights.length)) || this.walker.moving)) {
+    // t-6313 step 5: the loop runs while something moves; a quiet office with its cat asleep is drawn once and left still.
+    const stirring = this.stirring || this.flights.length > 0 || (!!this.cat && !this.cat.patrol.asleep);
+    if (!this.raf && (tweening || (animate && stirring) || this.walker.moving)) {
       this.raf = requestAnimationFrame(this.tick);
     }
   };
@@ -1201,13 +1213,14 @@ export class OfficeScene {
     this.lastActorFrame = now;
     const time = moving ? now / 1000 : 0;
     for (const { use } of this.lifts.values()) use.rider = undefined;
+    this.stirNext = this.flights.length > 0;
     this.prepareRoutes(seconds);
     for (const figure of this.figures.values()) this.advanceFigure(figure, seconds, moving);
     for (const { cabin, view } of this.lifts.values()) view.draw(cabin.height);
     if (this.cat && this.catBody) {
       const { patrol } = this.cat;
       const { anchor } = this.catBody;
-      patrol.advance(seconds, anchor);
+      patrol.advance(seconds, anchor, !this.stirring && !this.flights.length);
       if (seconds > 0 && this.catSurface && patrol.stopped && this.agentNearCat(anchor)) patrol.wake(anchor);
       this.catBody.surface = this.catSurface;
     }
@@ -1224,6 +1237,7 @@ export class OfficeScene {
     for (const [id, figure] of this.figures) {
       if (id !== follow) this.drawFigure(id, figure, time, moving, false);
     }
+    this.stirring = this.stirNext;
     this.shadows?.flush();
     this.recallTrail.endFrame();
     const previous = this.recallCues;
@@ -1252,6 +1266,17 @@ export class OfficeScene {
         flight.model.rotation.z = Math.sin(progress * Math.PI * 2) * 0.26;
       }
     }
+  }
+
+  /** The garden spots already held in a figure's court (its building's lift is the building's own). */
+  private heldStops(figure: Figure) {
+    const taken: number[] = [];
+    for (const other of this.figures.values()) {
+      if (other !== figure && other.lift === figure.lift && other.gardens.court === figure.gardens.court && other.trip.stop !== undefined) {
+        taken.push(other.trip.stop);
+      }
+    }
+    return taken;
   }
 
   private agentNearCat(anchor: Vector3) {
@@ -1297,10 +1322,15 @@ export class OfficeScene {
     figure.atBoard = false;
     figure.boardDistance = 0;
     crowd.surface = undefined;
+    if (!resting) figure.trip.stop = undefined;
     if (moving && live) {
+      // t-6313 step 5: a resting agent walks out and stands at a spot of its court's loop, not strolling on for good.
+      if (resting && figure.trip.stop === undefined && figure.trip.commute >= gardens.commute.length) {
+        figure.trip.stop = gardenStop(gardens, figure.trip, figure.gardenSlots, this.heldStops(figure));
+      }
       if (resting || figure.trip.commute > 0) moveInGarden(gardens, figure.trip, resting, seconds, figure.lift);
     } else if (!inLift(gardens, figure.trip)) {
-      figure.trip = gardenPosition(gardens, resting, figure.gardenSlot, figure.gardenSlots);
+      figure.trip = settledTrip(gardenPosition(gardens, resting, figure.gardenSlot, figure.gardenSlots));
     }
     if (figure.trip.commute > 0) {
       placeInGarden(gardens, figure.trip, crowd.anchor);
@@ -1333,6 +1363,19 @@ export class OfficeScene {
     const { home, human, agent, live, marker, resting } = figure;
     this.previousActorPosition.copy(human.position);
     human.position.copy(figure.crowd.position);
+    // t-6313 step 5: what keeps the office stirring. A figure on its way, typing, the needs-you mark, a board visit, the halo; an
+    // idle agent's sway at its desk and a finished one's turn are still.
+    const { trip, gardens } = figure;
+    // On its way by where it is on its trip, not by its step: a lift ride or a wait for the lift moves nothing across the ground,
+    // and the walk's bob moves it every frame.
+    const underway = live && gardens.commute.length > 0 && (resting
+      ? trip.commute < gardens.commute.length || trip.stop === undefined || aheadOnLoop(gardens, trip.loop, trip.stop) > 0.0001
+      : trip.commute > 0);
+    const stepX = human.position.x - this.previousActorPosition.x;
+    const stepZ = human.position.z - this.previousActorPosition.z;
+    if (moving && (underway || stepX * stepX + stepZ * stepZ > 0.000001 || figure.halo.visible ||
+        figure.visitSeconds !== undefined || figure.pendingVisit !== undefined ||
+        (live && (agent.state === 'working' || agent.state === 'needs-you')))) this.stirNext = true;
     human.rotation.set(0, 0, 0);
     let pose: AvatarPose = 'rest';
     const routeY = human.position.y;
