@@ -339,14 +339,15 @@ impl Node {
             // taken up keep theirs (they were started naming it).
             sweep_hooks_files(&cfg.data_dir.join("hooks"), &keep);
         }
-        // ADR-0039: every agent the holder kept has joined the mesh again and got its renewed leases back; the rest are not taken up.
-        mesh.forget_unadopted_lease_renewals();
-        mesh.release_unadopted_local_board_claims();
-        // t-6322 (ADR-0167 Amendment B): runs that ended by itself are dormant for mail again, their kept inboxes put back first.
+        // t-6322 (ADR-0167 Amendment B): runs that ended by itself are dormant for mail again, their kept inboxes put back first; before
+        // the board settles orphaned claims, so a task held for a dormant agent (step 2b-2a) stays its own.
         {
             let running: Vec<&str> = taken_up.iter().map(|(id, _)| id.as_str()).collect();
             mesh.restore_dormants(&ledger, &cfg.node_id, &running);
         }
+        // ADR-0039: every agent the holder kept has joined the mesh again and got its renewed leases back; the rest are not taken up.
+        mesh.forget_unadopted_lease_renewals();
+        mesh.release_unadopted_local_board_claims();
         // ADR-0079: the inboxes of runs no agent taken up runs as (they ended while no node was there) go.
         mesh.sweep_inboxes();
         let views = sup.list();

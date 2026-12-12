@@ -1,0 +1,1 @@
+- A task can be handed to an agent on another machine whose session ended by itself: the hub holds the task for it and delivers the handoff, which brings it back there with the task still its own; if it is not brought back, the task returns to the board and the agent that handed it is told (ADR-0167 Amendment B, t-6322).

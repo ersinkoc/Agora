@@ -78,11 +78,19 @@ impl BoardRuns {
                 continue;
             }
             let receiver = agora_core::AgentId::new(pending.receiver());
-            if pending.receiver_run(&g.view).is_some_and(|agent| {
-                (agent.running || agent.awaiting_restart_start)
-                    && !agent.forgotten
-                    && agent.run_since <= task.board_position
-            }) {
+            // t-6322 (step 2b-2b): or the receiver resumed for mail since, its new run carrying what it was handed while dormant.
+            let carried = || {
+                g.view.agents.get(&pending.receiver()).is_some_and(|agent| {
+                    agent.project_id == project
+                        && agent.carried_since.is_some()
+                        && agent.keeps_claims_from(task.board_position)
+                })
+            };
+            if pending
+                .receiver_run(&g.view)
+                .is_some_and(|agent| agent.keeps_claims_from(task.board_position))
+                || carried()
+            {
                 runs.retained.insert(agora_core::TaskId::new(id), receiver);
             } else {
                 runs.lost.push((id.clone(), receiver));
@@ -111,10 +119,7 @@ impl BoardRuns {
             }
             // A forgotten agent (or one of a forgotten machine) keeps nothing: its claims go back at the board's next look.
             if g.view.agents.get(&task.owner).is_some_and(|agent| {
-                agent.project_id == project
-                    && (agent.running || agent.awaiting_restart_start)
-                    && !agent.forgotten
-                    && agent.run_since <= task.board_position
+                agent.project_id == project && agent.keeps_claims_from(task.board_position)
             }) {
                 runs.retained.insert(
                     agora_core::TaskId::new(id),

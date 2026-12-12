@@ -427,6 +427,37 @@ impl Boards {
                 mesh.unregister(&id, now_ms);
             }
         }
+        // t-6322 (ADR-0167 Amendment B, step 2b-2b): the project's dormant agents (stopped by their own end, their node said
+        // `resume`) stay on the board as dormant, so a handoff can hold a task for one; when that ends (the word cleared: a start, a
+        // forget, the node's next start, the dormancy's time) it leaves, and what it held goes back to the board.
+        let dormant: BTreeMap<&String, &crate::projection::AgentView> = view
+            .agents
+            .iter()
+            .filter(|(_, a)| a.project_id == project && a.dormant())
+            .collect();
+        for (key, a) in &dormant {
+            let id = AgentId::new(key.as_str());
+            if !mesh.agent_ids().contains(&id) && mesh.dormant_project(&id).is_none() {
+                mesh.keep_dormant(
+                    AgentInfo {
+                        id,
+                        kind: a.kind.clone(),
+                        node: a.node_id.clone(),
+                        project: project.to_string(),
+                        label: key.to_string(),
+                        worktree: String::new(),
+                        state: "idle".into(),
+                    },
+                    u64::MAX,
+                );
+            }
+        }
+        for id in mesh.dormant_ids() {
+            if !dormant.contains_key(&id.as_str().to_string()) {
+                mesh.release_agent_claims(&id);
+                mesh.forget_dormant(&id);
+            }
+        }
     }
 
     /// `send_message` to `#channel`: the same limits as a local message, then one copy per other running agent.

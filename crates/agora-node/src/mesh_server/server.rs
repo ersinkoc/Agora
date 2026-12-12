@@ -1627,9 +1627,12 @@ impl MeshServer {
         o: &agora_mesh::broker::Overdue,
         notice: &agora_mesh::broker::WaitNotice,
     ) {
-        let Some(named) = &o.newest_remote else {
-            return;
-        };
+        // t-6322 (step 2b-2b): a durable record's sender (a cross-machine handoff) is named by no id of its own: the notice answers
+        // nothing then.
+        let (reply_to, reply_to_node) = o
+            .newest_remote
+            .as_ref()
+            .map_or(("", ""), |named| (named.id.as_str(), named.node.as_str()));
         let Some((_, agent)) = o.sender.as_str().split_once('/') else {
             return;
         };
@@ -1643,8 +1646,8 @@ impl MeshServer {
             &notice.post_body(),
             &agora_mesh::broker::PostLink {
                 message_id: "",
-                reply_to: &named.id,
-                reply_to_node: &named.node,
+                reply_to,
+                reply_to_node,
                 post_id: "",
             },
             Box::new(move |r| {

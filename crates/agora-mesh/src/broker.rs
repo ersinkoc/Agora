@@ -1294,6 +1294,11 @@ impl Mesh {
         }
     }
 
+    /// t-6322 (step 2b-2b): the dormant agents (a hub's board keeps the ones its view says are dormant on their node).
+    pub fn dormant_ids(&self) -> Vec<AgentId> {
+        self.dormant.keys().cloned().collect()
+    }
+
     /// t-6322 (step 2b-2a): the project of `agent`, dormant (kept past its time and not dropped yet too).
     pub fn dormant_project(&self, agent: &AgentId) -> Option<String> {
         self.dormant
@@ -2438,12 +2443,13 @@ impl Mesh {
                 .get(recipient)
                 .into_iter()
                 .flatten()
-                .map(|(n, m)| (*n, m.as_ref()));
+                .map(|(n, m)| (*n, m.as_ref(), true));
             // Per sender: count, newest number, id and id on its sender's machine, whether an item past the last told one waited long
-            // enough, and what it was told up to.
-            type Seen = (usize, u64, String, Option<RemoteId>, bool, u64);
+            // enough, what it was told up to, and whether one of its items is a durable record (a cross-machine handoff or task
+            // acceptance, ADR-0109: its sender is the agent of the machine that sent it, though the record names no id of its own).
+            type Seen = (usize, u64, String, Option<RemoteId>, bool, u64, bool);
             let mut by_sender: BTreeMap<(String, AgentId), Seen> = BTreeMap::new();
-            for (n, m) in ordinary.chain(durable) {
+            for (n, m, from_record) in ordinary.map(|(n, m)| (n, m, false)).chain(durable) {
                 if n <= upto
                     || mark.is_some_and(|k| k.also.contains(&n))
                     || !UNREAD_KINDS.contains(&m.kind)
@@ -2466,15 +2472,20 @@ impl Mesh {
                 }
                 e.4 |= n > floor && n > told && now_ms.saturating_sub(m.at_ms) >= min_age_ms;
                 e.5 = told;
+                e.6 |= from_record && m.provenance.from.as_str().contains('/');
             }
-            for ((node, sender), (count, newest, newest_id, newest_remote, due, told_before)) in
-                by_sender
+            for (
+                (node, sender),
+                (count, newest, newest_id, newest_remote, due, told_before, from_record),
+            ) in by_sender
             {
                 let local = self.agents.contains_key(&sender);
                 // B3: a sender on another machine only while the link carries notices, and only for an item that came from it with its
                 // own id (a person's post, or one from an older machine, names none); otherwise it is left untold for a later look.
-                let reachable =
-                    local || (remote && newest_remote.as_ref().is_some_and(|r| r.node == node));
+                // t-6322 (step 2b-2b): or a durable record's sender (a cross-machine handoff), whose machine the record names.
+                let reachable = local
+                    || (remote
+                        && (newest_remote.as_ref().is_some_and(|r| r.node == node) || from_record));
                 if due && reachable {
                     found.push(Overdue {
                         recipient: recipient.clone(),
@@ -3378,8 +3389,11 @@ impl Mesh {
             .tasks
             .iter()
             .filter_map(|(id, t)| match t.task.state() {
+                // t-6322 (step 2b-2b): a dormant agent's claim is its own while it is dormant (a handoff held it for it).
                 TaskState::Claimed(a)
-                    if !self.agents.contains_key(a) && self.retained_claims.get(id) != Some(a) =>
+                    if !self.agents.contains_key(a)
+                        && !self.dormant.contains_key(a)
+                        && self.retained_claims.get(id) != Some(a) =>
                 {
                     Some((id.clone(), a.clone()))
                 }
@@ -6678,6 +6692,43 @@ mod tests {
         // Back on the mesh it still holds it.
         m.join(agent("b", "p", "server"), 3);
         assert_eq!(owner(&m).as_deref(), Some("b"));
+    }
+
+    /// t-6322 (step 2b-2b): a cross-machine handoff (a durable record) held for a dormant agent resumes it as mail does, and its sender
+    /// on the other machine can be told it is gone through its machine (while the link carries notices), though the record names no
+    /// id of its own.
+    #[test]
+    fn a_durable_handoffs_sender_on_another_machine_can_be_told_a_dormant_agent_is_gone() {
+        let mut m = mesh();
+        m.leave_dormant(&id("b"), "finished", 1, 100);
+        let mut record = item(7, "take it");
+        record.kind = "handoff";
+        record.provenance.from = id("mac/x");
+        record.provenance.node = "mac".into();
+        record.to = "b".into();
+        m.publish_handoff(&id("b"), 7, record);
+        let arrivals = m.take_dormant_arrivals();
+        assert_eq!(
+            (arrivals.len(), arrivals[0].1.count),
+            (1, 1),
+            "noted as its mail"
+        );
+        assert!(
+            m.dormant_overdue(&id("b"), 2, false).is_empty(),
+            "no link for notices"
+        );
+        let due = m.dormant_overdue(&id("b"), 2, true);
+        assert_eq!(due.len(), 1, "{due:?}");
+        let o = &due[0];
+        assert_eq!(
+            (
+                o.sender.as_str(),
+                o.sender_node.as_str(),
+                o.local,
+                o.newest_remote.is_none()
+            ),
+            ("mac/x", "mac", false, true)
+        );
     }
 
     /// t-6322 (ADR-0167 Amendment B point 7): a dormant agent is listed, ended, with the reach `resume`, in its project only and until

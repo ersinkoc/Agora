@@ -35,6 +35,7 @@
 //!   `later.txt` (review of #1103, round 3). `hold:TEXT|REST` says REST too once `go.txt` appears, before it goes idle (words that
 //!   go on across a node's stop, ADR-0104 O2).
 //! - `crash`: exits abruptly with status 3 (a crashing adapter).
+//! - `exit`: ends by itself with status 0, as a session that finished does (t-6322: an agent the node may keep dormant for mail).
 //! - `mode:ID` (with `--modes`): switches itself to mode ID, as an agent may on its own (ACP `current_mode_update`), and reports its
 //!   options again with ID as the current mode.
 //! - `config:auto_approve=VALUE` (with `--modes`): sets its option `auto_approve` to VALUE on its own and reports its config options again.
@@ -316,6 +317,7 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                         json!({"sessionId": session, "text": {"text": json!({"cwd": std::env::current_dir().ok(), "session_cwd": selected_cwd}).to_string()}}),
                     )?,
                     "crash" => std::process::exit(3),
+                    "exit" => std::process::exit(0),
                     "mcp-servers" => note(
                         out,
                         "chat/append",

@@ -554,6 +554,7 @@ mod board_tests {
                     unread_keys: Vec::new(),
                     mesh_reach: String::new(),
                     mesh_reach_reason: String::new(),
+                    carried_since: None,
                     first_run: None,
                     state_since_ms: 0,
                     resumed: None,
@@ -1600,6 +1601,103 @@ mod board_tests {
         assert_eq!(code(&a), "", "{}", text(&a));
         let h = a.handoff.expect("the handoff must be accepted");
         assert_eq!((h.to_node.as_str(), h.to_agent.as_str()), ("alpha", "b"));
+    }
+
+    /// t-6322 (ADR-0167 Amendment B, step 2b-2b): an agent stopped by its own end whose node said `resume` for it stays on the board
+    /// as dormant: a handoff holds the task for it and is delivered to its node; when the word clears (its dormancy ended without a
+    /// resume) it leaves the board and the task is open again. Without the word, or from another node, a stopped agent takes nothing.
+    #[test]
+    fn a_task_handed_to_a_dormant_agent_on_another_node_is_held_until_its_dormancy_ends() {
+        let b = Boards::new();
+        let mut v = view(&["alpha", "beta"]);
+        let made = run(
+            &b,
+            &v,
+            "alpha",
+            "task_create",
+            json!({"title": "t", "depends_on": []}),
+            1,
+        );
+        let Verdict::Done { result, .. } = made.verdict else {
+            panic!()
+        };
+        let task = agora_mesh::mcp::tool_result_value(&result).unwrap()["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        run(&b, &v, "alpha", "task_claim", json!({"task_id": task}), 2);
+        // beta/a ended by itself; its node has not said `resume` yet: a stopped agent takes no handoff.
+        {
+            let beta = v.agents.get_mut("beta/a").unwrap();
+            beta.running = false;
+            beta.exit_code = Some(0);
+            beta.run_id = Some([7; 16]);
+        }
+        let refused = run(
+            &b,
+            &v,
+            "alpha",
+            "handoff",
+            json!({"to": "beta/a", "task_id": task, "summary": "s"}),
+            3,
+        );
+        assert_eq!(
+            code(&refused),
+            "mesh.recipient_unknown",
+            "{}",
+            text(&refused)
+        );
+        // Its node said `resume`: held for it, and the handoff goes to beta.
+        v.agents.get_mut("beta/a").unwrap().mesh_reach = agora_mesh::broker::REACH_RESUME.into();
+        let held = run(
+            &b,
+            &v,
+            "alpha",
+            "handoff",
+            json!({"to": "beta/a", "task_id": task, "summary": "s"}),
+            4,
+        );
+        assert_eq!(code(&held), "", "{}", text(&held));
+        let h = held.handoff.expect("delivered to its node");
+        assert_eq!((h.to_node.as_str(), h.to_agent.as_str()), ("beta", "a"));
+        let owner = |b: &Boards, v: &View, now| {
+            let listed = run(b, v, "alpha", "task_list", json!({"task_id": task}), now);
+            let Verdict::Done { result, .. } = listed.verdict else {
+                panic!()
+            };
+            agora_mesh::mcp::tool_result_value(&result)
+                .unwrap()
+                .to_string()
+        };
+        assert!(owner(&b, &v, 5).contains("beta/a"), "{}", owner(&b, &v, 5));
+        // The word cleared (a forget, the dormancy's time): it leaves the board and the task is open again.
+        v.agents.get_mut("beta/a").unwrap().mesh_reach.clear();
+        assert!(!owner(&b, &v, 6).contains("beta/a"), "{}", owner(&b, &v, 6));
+    }
+
+    /// t-6322 (step 2b-2b): a queued task acceptance is sent to its parent while it runs, or while it is dormant on its node for the
+    /// run the acceptance names; a stopped one without the word, or another run, waits.
+    #[test]
+    fn a_task_acceptance_is_sent_to_a_dormant_parent_for_its_run() {
+        let mut v = view(&["alpha", "beta"]);
+        let parent = agora_mesh::broker::ReviewParent {
+            node_id: "beta".into(),
+            agent_id: "a".into(),
+            run_id: [7; 16],
+            project_id: "p".into(),
+        };
+        let pending = crate::task_notice::Pending::new(&parent, "t-1", 2, 10);
+        {
+            let beta = v.agents.get_mut("beta/a").unwrap();
+            beta.run_id = Some([7; 16]);
+            beta.running = false;
+            beta.exit_code = Some(0);
+        }
+        assert!(!pending.ready(&v), "stopped, no word");
+        v.agents.get_mut("beta/a").unwrap().mesh_reach = agora_mesh::broker::REACH_RESUME.into();
+        assert!(pending.ready(&v), "dormant for its run");
+        v.agents.get_mut("beta/a").unwrap().run_id = Some([8; 16]);
+        assert!(!pending.ready(&v), "another run");
     }
 
     #[test]

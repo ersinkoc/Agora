@@ -160,8 +160,9 @@ data on existing messages. If the build finds otherwise, it stops and asks.
 1. the session ledger's end cause (built: `ledger::Entry::end`, `self` or `request`, only `self` resumable);
 2. the broker's dormant inbox, and what drops it (built: kept through a restart of the node; a local handoff held for it, given back
    through the board when it is dropped, its senders told (2b-2a); the node takes a cross-machine handoff or task acceptance for
-   the run that ended and carries that run into the next one, no ADR-0109 record rewritten (2b-2b, node); the hub's delivery to a
-   dormant agent comes with the reach it keeps for a stopped agent (t-6402));
+   the run that ended and carries that run into the next one, no ADR-0109 record rewritten (2b-2b, node); the hub holds a
+   shared-board task for a dormant agent its node said `resume` for, delivers to it, and carries the claim into the resumed run
+   (2b-2b, hub));
 3. the resume on mail, with its gates, bounds and audit (built: `mesh.wake_resume`, `crate::mail_resume`, `resume_agent` `for_mail`;
    the plan limit read per kind from the windows the node last sent; Amendment C's first turn waived for that run's notice);
 4. the sender's notice, shared with t-6321's (built: ADR-0175's `delivery_waiting` notice, `notice=gone route=resume`, the reason

@@ -154,11 +154,12 @@ impl Hub {
         }
 
         let receiver = format!("{}/{}", h.to_node, h.to_agent);
+        // t-6322 (step 2b-2b): a dormant receiver (its node said `resume` for it) takes it for its last run, on its own node only.
         let run = g
             .view
             .agents
             .get(&receiver)
-            .filter(|agent| agent.running && agent.project_id == h.project_id)
+            .filter(|agent| (agent.running || agent.dormant()) && agent.project_id == h.project_id)
             .and_then(|agent| agent.run_id)
             .ok_or_else(|| {
                 Error::new(ErrorCode::MeshRecipientUnknown).with("to", receiver.as_str())

@@ -169,16 +169,19 @@ impl Pending {
                     && agent
                         .run_id
                         .is_some_and(|run| run.as_slice() == self.notice.receiver_run_id)
-                    && (agent.running || agent.awaiting_restart_start)
+                    && (agent.running || agent.awaiting_restart_start || agent.dormant())
             })
     }
 
+    /// Sent now: to a running agent, or (t-6322, step 2b-2b) to one dormant on its node for the run it names.
     pub(crate) fn ready(&self, view: &View) -> bool {
         self.receiver(view) == Some(true)
             && view
                 .agents
                 .get(&qualified(&self.node, &self.notice.agent_id))
-                .is_some_and(|agent| agent.running && !agent.awaiting_restart_start)
+                .is_some_and(|agent| {
+                    (agent.running && !agent.awaiting_restart_start) || agent.dormant()
+                })
     }
 }
 

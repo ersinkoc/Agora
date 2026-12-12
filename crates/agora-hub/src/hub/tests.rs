@@ -7953,6 +7953,100 @@ mod hub_tests {
         remove_db(&path);
     }
 
+    /// t-6322 (ADR-0167 Amendment B, step 2b-2b): a task handed on the shared board to an agent that ended by itself and that its node
+    /// says is dormant (`resume`) is kept for it while it is dormant and after its node resumes it for mail (its new run carries it),
+    /// also after the hub's event log is replayed by a restart; a run started after a person's stop carries nothing.
+    #[test]
+    fn a_task_handed_to_a_dormant_agent_is_kept_through_its_resume_and_a_hub_restart() {
+        use agora_protocol::handshake::{MESH_REACH_V1, TASK_HANDOFF_V1};
+        use agora_protocol::v1::{AgentExited, AgentReachChanged};
+        let cap = vec![TASK_HANDOFF_V1.into(), MESH_REACH_V1.into()];
+        let (hub, path) = hub_on_file("dormant-carry");
+        let (id, _links) = stage_handoff(&hub, cap.clone());
+        let started = |hub: &Hub, seq: u64, run: u8| {
+            let mut ev = Event::decode(agent("receiver", seq, "a").as_slice()).unwrap();
+            let Some(Body::AgentStarted(a)) = ev.body.as_mut() else {
+                panic!("expected an agent start");
+            };
+            a.run_id = vec![run; 16];
+            let support = support();
+            let mut session = open_session(hub, &support, "receiver");
+            hub.ingest(&mut session, &ev.encode_to_vec()).unwrap();
+        };
+        let owner = |hub: &Hub| {
+            let rows = board_result(call_task_board(
+                hub,
+                "giver",
+                "task_list",
+                serde_json::json!({}),
+            ));
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["task_id"] == id)
+                .map(|t| t["owner"].clone())
+                .unwrap()
+        };
+        // The receiver's run ends by itself; its node keeps it dormant and says so.
+        emit_node_event(
+            &hub,
+            "receiver",
+            2,
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: 0,
+            }),
+        );
+        emit_node_event(
+            &hub,
+            "receiver",
+            3,
+            Body::AgentReachChanged(AgentReachChanged {
+                agent_id: "a".into(),
+                reach: agora_mesh::broker::REACH_RESUME.into(),
+                reason: String::new(),
+            }),
+        );
+        assert!(hub.view().0.agents["receiver/a"].dormant());
+        board_result(transfer(&hub, &id));
+        assert_eq!(owner(&hub), "receiver/a", "held for it while dormant");
+        assert_eq!(owner(&hub), "receiver/a", "and at the board's next look");
+        // Resumed for mail: a new run, which carries it.
+        started(&hub, 4, 9);
+        assert!(hub.view().0.agents["receiver/a"].carried_since.is_some());
+        assert_eq!(owner(&hub), "receiver/a", "carried into the resumed run");
+        drop(hub);
+        // The hub starts again: the same owner from the replayed log.
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        let _links: Vec<_> = ["giver", "receiver"]
+            .into_iter()
+            .map(|n| {
+                hub.board_join_settled(n, "p");
+                hub.node_link_opened(n, cap.clone(), 10).unwrap()
+            })
+            .collect();
+        assert!(
+            hub.view().0.agents["receiver/a"].carried_since.is_some(),
+            "rebuilt from the log"
+        );
+        assert_eq!(owner(&hub), "receiver/a", "after a hub restart");
+        // A person stops it; a later run carries nothing, and the task goes back.
+        emit_node_event(
+            &hub,
+            "receiver",
+            5,
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: i32::MIN,
+            }),
+        );
+        started(&hub, 6, 10);
+        assert!(hub.view().0.agents["receiver/a"].carried_since.is_none());
+        assert_eq!(owner(&hub), serde_json::Value::Null, "{}", owner(&hub));
+        drop(hub);
+        remove_db(&path);
+    }
+
     #[test]
     fn a_delivered_handoff_keeps_its_claim_after_the_restart_is_replayed() {
         use agora_protocol::handshake::TASK_HANDOFF_V1;

@@ -389,6 +389,10 @@ pub struct AgentView {
     /// Cleared with the unread count; empty from an older node or a link that did not agree on `mesh.reach.v1`.
     pub mesh_reach: String,
     pub mesh_reach_reason: String,
+    /// t-6322 (ADR-0167 Amendment B, step 2b-2b): a run started from dormancy (its node said `resume` for the agent, and it was
+    /// resumed for mail) carries the claims of its dormant runs: the run position where it first went dormant. Cleared by a run that did
+    /// not come from dormancy, a person's stop or a forget, so a carry never rides on past them.
+    pub carried_since: Option<u64>,
     /// ADR-0155 (slice 1 supplement, field 40): the first run of the agent as its node's ledger keeps it, as the agent's last
     /// `AgentStarted.first_run_id` states it (a start from an older node, which states none, sets it back to `None`: never kept from
     /// before), the identity a team names. Shown only to the unscoped owner's window: in its snapshot (`AgentSnapshot.first_run_id`,
@@ -411,6 +415,27 @@ pub struct AgentView {
 }
 
 impl AgentView {
+    /// t-6322 (ADR-0167 Amendment B, step 2b-2b): stopped by its own end and kept dormant by its node, which said `resume` for it (the
+    /// projection keeps that word only from the agent's own node, and only after its exit): mail, a handoff or a task acceptance for
+    /// its last run is still taken there.
+    pub(crate) fn dormant(&self) -> bool {
+        !self.running
+            && !self.forgotten
+            && self.exit_code.is_some()
+            && !self.awaiting_restart_start
+            && self.mesh_reach == RESUME_WORD
+            && self.run_id.is_some()
+    }
+
+    /// The claims this agent keeps on a shared board at a task changed at board position `pos` (ADR-0124 Amendment A): while it runs,
+    /// awaits its start, or (t-6322, step 2b-2b) is dormant on its node, and not forgotten, for a claim no older than its run, or no
+    /// older than where it first went dormant when its run was resumed for mail ([`Self::carried_since`]).
+    pub(crate) fn keeps_claims_from(&self, pos: u64) -> bool {
+        (self.running || self.awaiting_restart_start || self.dormant())
+            && !self.forgotten
+            && (self.run_since <= pos || self.carried_since.is_some_and(|c| c <= pos))
+    }
+
     /// ADR-0161: drops the agent's activity line, if it has one, at the next of `version`.
     pub(crate) fn drop_activity(&mut self, version: &mut u64) {
         if self.activity.take().is_some() {
@@ -1852,6 +1877,7 @@ impl View {
                 }
                 for a in self.agents.values_mut().filter(|a| a.node_id == e.node_id) {
                     a.forgotten = true;
+                    a.carried_since = None;
                 }
                 // #1150: its decisions are not remembered for it (a bounded aid against late requests, not history).
                 if self.resolved_approvals.contains_key(&e.node_id) {
@@ -1965,6 +1991,16 @@ impl View {
                     run_id.is_some() && a.run_id == run_id && a.project_id == e.project_id
                 });
                 let run_since = continuing.map_or(pos, |a| a.run_since);
+                // t-6322 (step 2b-2b): the same run said again keeps what it carries; a new run of an agent the view held dormant on
+                // this same node (it was resumed for mail) carries the claims of its runs since it first went dormant; any other run
+                // carries nothing.
+                let carried_since = match (continuing, self.agents.get(&q(&e.agent_id))) {
+                    (Some(a), _) => a.carried_since,
+                    (None, Some(a)) if a.node_id == producer && a.dormant() => {
+                        Some(a.carried_since.unwrap_or(a.run_since))
+                    }
+                    _ => None,
+                };
                 // The same run said again starts at idle like any start; an idle one keeps its time, and any other state keeps it for
                 // the node's next report of that state.
                 let (state_since_ms, resumed) = match continuing.map(|a| (a.state, a.state_since_ms)) {
@@ -2046,6 +2082,7 @@ impl View {
                         unread_keys: Vec::new(),
                         mesh_reach: String::new(),
                         mesh_reach_reason: String::new(),
+                        carried_since,
                         first_run: e.first_run_id.as_slice().try_into().ok(),
                         state_since_ms,
                         resumed,
@@ -2103,6 +2140,7 @@ impl View {
                         unread_keys: Vec::new(),
                         mesh_reach: String::new(),
                         mesh_reach_reason: String::new(),
+                        carried_since: None,
                         first_run: None,
                         state_since_ms: ev.at_ms,
                         resumed: None,
@@ -2203,6 +2241,7 @@ impl View {
             Body::AgentForgotten(e) if producer == RESERVED_HUB_ID => {
                 if let Some(a) = self.agents.get_mut(&e.agent_id) {
                     a.forgotten = true;
+                    a.carried_since = None;
                     a.session.config = None;
                     a.session.commands = None;
                 }
@@ -2293,6 +2332,10 @@ impl View {
                     a.exit_code = Some(e.exit_code);
                     a.awaiting_restart_start = false;
                     a.run_since = pos;
+                    // t-6322: a stop someone asked for (the node's `STOPPED_ON_REQUEST`, `i32::MIN`) ends any carry.
+                    if e.exit_code == i32::MIN {
+                        a.carried_since = None;
+                    }
                     a.set_state(AgentState::Done, ev.at_ms);
                     a.always_allowed.clear();
                     a.runs_inside.clear();
