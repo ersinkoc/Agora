@@ -1178,6 +1178,9 @@ pub struct ScreenCheck {
     /// t-6447: the `[[typed]]` rules match: the input box holds typed text (any, not only the text asked about; a kind's rules leave out
     /// its placeholder and dialogs). Read only when the look was asked about a text, as `shows` is.
     pub holds: bool,
+    /// t-6520: how many characters other than whitespace the input box held at this look (0 when it was not read). A count only, for
+    /// the node's log of a prompt it typed but did not enter; the text is never kept.
+    pub shown: usize,
 }
 
 /// An agent driven through an L3 adapter process instead of a terminal.

@@ -2395,6 +2395,7 @@ mod tests {
                 waits: None,
                 ready_after: Duration::ZERO,
                 holds: false,
+                shown: 0,
             })
         };
         let cases = [
@@ -2474,6 +2475,7 @@ mod tests {
                             waits: None,
                             ready_after: Duration::ZERO,
                             holds: false,
+                            shown: 0,
                         })));
                         audit(path, 1_796_000_000_000 + i, &agent, 1, outcome);
                     }

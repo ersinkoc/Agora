@@ -84,8 +84,13 @@ agent-3 stand ended=item secs=617
 | A person's prompt ends the stand | yes, at once (`ended=person`) | not tried |
 
 - **Seen, not a failure of the stand:** while Codex stood, `agora agent list` said `working`, where the Linux run said `idle` (the
-  `Stop` line reports `idle` before it stands; S4's test pins that). To be looked at on macOS: which report or screen reading set it.
+  `Stop` line reports `idle` before it stands; S4's test pins that). Cause (t-6520): Codex 0.177.3 kept "• Working (2m 20s • esc to
+  interrupt) · Running hook" on screen while it stood, which its `working` rule reads, and after `trust_ms` the screen replaced the
+  hook's `idle`. Fixed in ef0a90c19: while a stand is open, a screen `working` agrees with the hook's `idle`.
 - **Seen, not of the stand:** the first `agora agent prompt` to Claude Code right after its folder-trust screen was refused
   (`agent.blocked`, the text not confirmed in its input box); the text was in the box, and one Enter sent it. Later prompts were
-  confirmed.
+  confirmed. Likely cause (t-6520, from the run's counts: 80x24, the person's own status line of about 75 characters with emoji under
+  the box): the status line wrapped to two rows, and Claude Code's `[[typed]]` rules allowed one row between the box and its mode
+  footer while `[[ready]]` allowed any. Every such rule now takes up to three rows (`ready_status_*`, `typed_status_*` fixtures), and
+  a refused prompt's counts go to the node's log (`agent prompt not entered: reason=typed …`).
 - Left behind: folder trust for the deleted scratch folder in Claude Code's and Codex's own settings, and Codex's "Trust all" hooks.

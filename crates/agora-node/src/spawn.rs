@@ -332,8 +332,21 @@ pub fn deliver_at_startup(
     text: &str,
     typing: impl FnOnce(),
 ) -> Result<(), StartupRefusal> {
-    let (outcome, last) = deliver_by_rule_seen(supervisor, agent, text, false, typing);
+    let (outcome, last, after) = deliver_traced(supervisor, agent, text, false, typing);
     let outcome = outcome.map_err(|refusal| box_refusal(refusal, last));
+    // t-6520: a prompt typed but not entered says, in counts only, how far its text had come in the box and when it was last looked
+    // at, so a report of one brings its own evidence (never the text, the screen or the agent's words).
+    if outcome == Err(StartupRefusal::Typed) {
+        let squashed = text.chars().filter(|c| !c.is_whitespace()).count();
+        crate::log_line!(
+            "agent prompt not entered: reason=typed after_ms={} shown={} of={} state={:?} shows={}",
+            after.map_or(0, |d| d.as_millis()),
+            last.map_or(0, |c| c.shown),
+            squashed,
+            last.and_then(|c| c.state),
+            last.is_some_and(|c| c.shows)
+        );
+    }
     supervisor
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -379,12 +392,29 @@ pub fn deliver_by_rule_seen(
     one_line: bool,
     typing: impl FnOnce(),
 ) -> (Result<(), StartupRefusal>, Option<ScreenCheck>) {
+    let (outcome, last, _) = deliver_traced(supervisor, agent, text, one_line, typing);
+    (outcome, last)
+}
+
+/// [`deliver_by_rule_seen`], with how long after the text's typing its last look was taken (`None`: nothing was typed).
+fn deliver_traced(
+    supervisor: &Mutex<Supervisor>,
+    agent: &AgentId,
+    text: &str,
+    one_line: bool,
+    typing: impl FnOnce(),
+) -> (
+    Result<(), StartupRefusal>,
+    Option<ScreenCheck>,
+    Option<Duration>,
+) {
     let sup = || {
         supervisor
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
     let last = std::cell::Cell::new(None);
+    let after = std::cell::Cell::new(None);
     let look = |text: &str| {
         let check = sup().screen_check(agent, text);
         last.set(check);
@@ -454,12 +484,9 @@ pub fn deliver_by_rule_seen(
         let typed = Instant::now();
         loop {
             std::thread::sleep(LOOK_EVERY);
-            match prompt_step(
-                look(text),
-                Some(typed.elapsed()),
-                Duration::ZERO,
-                &mut agreed,
-            ) {
+            let seen = look(text);
+            after.set(Some(typed.elapsed()));
+            match prompt_step(seen, Some(typed.elapsed()), Duration::ZERO, &mut agreed) {
                 Step::Wait => {}
                 // The box shows the text while its write may still be on its way; Enter only after it ended, and a write that never
                 // ends within the settle time leaves the text for the person, as text that never showed does.
@@ -513,7 +540,7 @@ pub fn deliver_by_rule_seen(
     if state.load(Ordering::Acquire) == TEXT_WRITING {
         typing();
     }
-    (outcome, last.get())
+    (outcome, last.get(), after.get())
 }
 
 /// t-2542: the box already holds exactly `text` (typed by the node on an earlier try that got no Enter): its Enter, by the rule's own
@@ -2828,6 +2855,10 @@ mod tests {
                 (state, waits, ready, shows),
                 "{kind} {frame}"
             );
+            // t-6520: the box's characters are counted: some in one that holds the text (a ready box may hold its placeholder).
+            if check.shows {
+                assert!(check.shown > 0, "{kind} {frame}");
+            }
             let after = if kind == "codex" { 1500 } else { 0 };
             assert_eq!(
                 check.ready_after,
@@ -2863,6 +2894,7 @@ mod tests {
                 waits: None,
                 ready_after: Duration::ZERO,
                 holds: false,
+                shown: 0,
             })
         };
         let late = Some(ENTER_AFTER.max(TYPE_SETTLE));
@@ -2907,6 +2939,7 @@ mod tests {
                 waits,
                 ready_after: Duration::from_millis(1500),
                 holds: false,
+                shown: 0,
             })
         };
         let box_ = screen(Some(AgentState::Idle), true, None);
@@ -2968,6 +3001,7 @@ mod tests {
             waits: None,
             ready_after: Duration::ZERO,
             holds,
+            shown: 0,
         };
         let reason =
             |r: StartupRefusal| match r.error(&AgentId::new("agent-2")).params.get("reason") {
@@ -3035,6 +3069,7 @@ mod tests {
                 waits: None,
                 ready_after: Duration::ZERO,
                 holds: false,
+                shown: 0,
             })
         };
         let held = screen(Some(AgentState::Idle), true);
@@ -3087,6 +3122,7 @@ mod tests {
                 waits: None,
                 ready_after: Duration::ZERO,
                 holds: false,
+                shown: 0,
             })
         };
         let idle = Some(AgentState::Idle);

@@ -2,7 +2,7 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.12.1"
+version = "2026.12.12.2"
 min_engine = 34
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
@@ -293,12 +293,16 @@ regex = '^\s*❯'
 # may carry text and ends in `─`; and a background task adds `· ⧉ <task> ·` to the shells footer. The prompt suggestion Claude Code
 # shows dimmed in an empty box after a turn reads as text, so the node turns it off for the runs it starts (`[hooks]` settings file,
 # `promptSuggestionEnabled = false`); a box showing one is not taken for empty.
+# t-6520: the person's own status line sits between the box and its mode footer, and a wide one wraps (one with emoji at 80 columns,
+# agent-75's macOS run, Claude Code 2.1.346): every rule here, ready and typed alike, takes up to three rows there, so a box never reads
+# ready that typed text could then not be confirmed in. A status line of four rows or more is not read as ready, and a prompt is
+# refused as not ready (`ready_status_*`, `typed_status_*`, written from that run's counts).
 [[ready]]
 id = "empty_prompt_box"
 state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
-regex = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]*(Try "[^\n]*")?[^\S\n]*\n─{20,}$'
+regex = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]*(Try "[^\n]*")?[^\S\n]*\n─{20,}\n(?:[^\n]*\n){0,3}[^\n]*shift\+tab to cycle'
 all = [{ contains = "shift+tab to cycle" }]
 not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }]
 
@@ -312,7 +316,7 @@ id = "empty_prompt_box_shells"
 state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
-regex = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]*(Try "[^\n]*")?[^\S\n]*\n─{20,}\n(?:[^\n]*\n)?[^\S\n]*(?:⏵⏵ [^\n]* on · |⏸ manual mode on · )?[0-9]+ shells?(?: · ← for agents)?(?: · ⧉ [^\n]*?)?(?: · ↓ to manage)?(?: {2,}◐ [^\n]* · /effort)?[^\S\n]*$'
+regex = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]*(Try "[^\n]*")?[^\S\n]*\n─{20,}\n(?:[^\n]*\n){0,3}[^\S\n]*(?:⏵⏵ [^\n]* on · |⏸ manual mode on · )?[0-9]+ shells?(?: · ← for agents)?(?: · ⧉ [^\n]*?)?(?: · ↓ to manage)?(?: {2,}◐ [^\n]* · /effort)?[^\S\n]*$'
 not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }]
 
 
@@ -324,7 +328,7 @@ id = "empty_prompt_box_shortcuts"
 state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
-regex = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]*(Try "[^\n]*")?[^\S\n]*\n─{20,}\n(?:[^\n]*\n)?[^\S\n]*(?:⏵⏵ [^\n]* on · |⏸ manual mode on · )?\? for shortcuts(?: · ← for agents)?(?: {2,}◐ [^\n]* · /effort)?[^\S\n]*$'
+regex = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]*(Try "[^\n]*")?[^\S\n]*\n─{20,}\n(?:[^\n]*\n){0,3}[^\S\n]*(?:⏵⏵ [^\n]* on · |⏸ manual mode on · )?\? for shortcuts(?: · ← for agents)?(?: {2,}◐ [^\n]* · /effort)?[^\S\n]*$'
 not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }]
 
 # t-5271: with a status line set (the node always sets one, ADR-0091), Claude Code 2.1.340 in manual mode drops `? for shortcuts`, so an
@@ -344,8 +348,8 @@ id = "typed_prompt_box"
 state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
-# The footer is checked right under the box (the line below its closing rule, or the one after), not anywhere on screen.
-regex = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]+\S(?s:.*?)\n─{20,}\n(?:[^\n]*\n)?[^\n]*shift\+tab to cycle'
+# The footer is checked right under the box (the line below its closing rule, or up to three after: t-6520), not anywhere on screen.
+regex = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]+\S(?s:.*?)\n─{20,}\n(?:[^\n]*\n){0,3}[^\n]*shift\+tab to cycle'
 all = [{ contains = "shift+tab to cycle" }]
 # The placeholder (`Try "…"`) is not typed text.
 not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }, { contains = "Do you want" }, { regex = '^❯[^\S\n]*Try "' }]
@@ -356,7 +360,7 @@ state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
 # t-2311: the box with a shell running in the background (see `empty_prompt_box_shells`).
-regex = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]+\S(?s:.*?)\n─{20,}\n(?:[^\n]*\n)?[^\S\n]*(?:⏵⏵ [^\n]* on · |⏸ manual mode on · )?[0-9]+ shells?(?: · ← for agents)?(?: · ⧉ [^\n]*?)?(?: · ↓ to manage)?(?: {2,}◐ [^\n]* · /effort)?[^\S\n]*$'
+regex = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]+\S(?s:.*?)\n─{20,}\n(?:[^\n]*\n){0,3}[^\S\n]*(?:⏵⏵ [^\n]* on · |⏸ manual mode on · )?[0-9]+ shells?(?: · ← for agents)?(?: · ⧉ [^\n]*?)?(?: · ↓ to manage)?(?: {2,}◐ [^\n]* · /effort)?[^\S\n]*$'
 not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }, { contains = "Do you want" }, { regex = '^❯[^\S\n]*Try "' }]
 
 [[typed]]
@@ -375,7 +379,7 @@ state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
 # Manual mode with no shell: once text is in the box, the footer is `⏸ manual mode on` alone (`typed_manual.screen`, the same capture).
-regex = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]+\S(?s:.*?)\n─{20,}\n(?:[^\n]*\n)?[^\S\n]*⏸ manual mode on(?: · ← for agents)?(?: {2,}◐ [^\n]* · /effort)?[^\S\n]*$'
+regex = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]+\S(?s:.*?)\n─{20,}\n(?:[^\n]*\n){0,3}[^\S\n]*⏸ manual mode on(?: · ← for agents)?(?: {2,}◐ [^\n]* · /effort)?[^\S\n]*$'
 not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }, { contains = "Do you want" }, { regex = '^❯[^\S\n]*Try "' }]
 
 [[typed]]
@@ -385,7 +389,7 @@ priority = 100
 region = "bottom_non_empty_lines(12)"
 # t-3275: the box scrolled to the last rows of a tall text (`[box_scroll]`): its marked top rule, indented rows, a plain rule, and the mode
 # footer right under it. The node reads it from the marked rule down, over the screen's whole height.
-regex = '^─+ ↑ [0-9]+ more ─{10,}\n(?:  [^\n]*\n)+─{20,}\n(?:[^\n]*\n)?[^\n]*(?:shift\+tab to cycle|⏸ manual mode on|[0-9]+ shells?)'
+regex = '^─+ ↑ [0-9]+ more ─{10,}\n(?:  [^\n]*\n)+─{20,}\n(?:[^\n]*\n){0,3}[^\n]*(?:shift\+tab to cycle|⏸ manual mode on|[0-9]+ shells?)'
 not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }, { contains = "Do you want" }, { regex = '^❯[^\S\n]*Try "' }]
 
 # ADR-0166: the tool's own updater, run by the node only for a claude the owner installed outside Agora's folder, at the owner's signed

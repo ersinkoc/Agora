@@ -968,6 +968,9 @@ impl Supervisor {
             shows: shows || deep_shows,
             scrolled,
             holds,
+            shown: captured
+                .as_deref()
+                .map_or(0, |got| squash(got).chars().count()),
         })
     }
 

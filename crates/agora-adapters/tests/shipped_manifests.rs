@@ -209,10 +209,16 @@ fn check_screens(kind: &str, manifest: &Manifest) {
             || name == "ready_manual"
             || name == "ready_manual_statusline"
             || name == "ready_manual_statusline_linux"
-            || name.starts_with("ready_framed@"))
+            || name.starts_with("ready_framed@")
+            // t-6520: the person's status line under the box, up to three rows (a wide one wraps); four or more is not ready, as
+            // typed text in that box could not be confirmed (`typed_status_*`).
+            || name.starts_with("ready_status_2@")
+            || name.starts_with("ready_status_3@"))
             && !in_shell_only;
         let typed_text = match name.split('@').next() {
-            Some("typed" | "typed_manual_statusline") => Some("write the tests"),
+            Some("typed" | "typed_manual_statusline" | "typed_status_2" | "typed_status_3") => {
+                Some("write the tests")
+            }
             Some("typed_manual") => Some(MANUAL_TEXT),
             Some("typed_framed" | "typed_unframed" | "typed_shell" | "wrapped_framed") => {
                 Some(MESH_NOTICE)
