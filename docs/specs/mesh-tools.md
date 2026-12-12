@@ -284,8 +284,11 @@ back. A stop after a restart, of an agent the node keeps dormant but no longer r
 When the node does not resume a dormant agent for what came (the line does not cover the items, or a skip above), each sender of
 those items, an agent here or one on another machine (through its machine, as below), gets one `delivery_waiting` notice from the
 agent at once: `notice=gone count=<n> route=resume reason=<word>` (`ended` when the line does not cover them, else the skip's word),
-answering the newest item; a newer item tells it again. Words and a count only, never an item's text; never to a person. A failed
-start takes the agent off the mesh (its kept inbox goes), and mail to it is refused from then on.
+answering the newest item; a newer item tells it again. Words and a count only, never an item's text; never to a person. A sender on
+another machine whose notice cannot go now (the hub link carries no notices, or the hub or that machine cannot be reached) is told
+once the link carries notices again (a minute later when it could not be reached), also after the agent was dropped; the node keeps
+at most 256 such notices, the newest per sender, for a day, and a restart of the node loses them. A failed start takes the agent off
+the mesh (its kept inbox goes), and mail to it is refused from then on.
 
 ## Safety rules
 

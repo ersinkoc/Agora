@@ -1431,6 +1431,49 @@ fn acceptance_message(
     }
 }
 
+/// t-6452: the "gone" notices (ADR-0167 Amendment B point 6) for senders on other machines that are not told yet, because the hub link
+/// carried no notices then, or the hub or the sender's machine could not be reached. Each holds what its notice needs (the recipient
+/// may be dropped meanwhile), when it was first left untold and when it may be posted again (at once for one left while the link was
+/// down, [`UNTOLD_GONE_AGAIN_MS`] after the hub could not take it); posted again by [`MeshServer::retell_gone`] while the link carries
+/// notices. At most [`UNTOLD_GONE_MAX`] (the oldest go first), the newest per recipient and sender, each for [`UNTOLD_GONE_FOR_MS`]. Kept
+/// in memory only: a node's restart loses them, as it loses the told marks.
+pub(crate) type UntoldGone = std::collections::VecDeque<UntoldNotice>;
+
+/// t-6452: one of [`UntoldGone`]: the sender's look, its notice, when first left untold and when it may be posted again (ms).
+pub(crate) type UntoldNotice = (
+    agora_mesh::broker::Overdue,
+    agora_mesh::broker::WaitNotice,
+    u64,
+    u64,
+);
+
+/// t-6452: how long after the hub could not take an untold "gone" notice it is posted again.
+pub(crate) const UNTOLD_GONE_AGAIN_MS: u64 = 60_000;
+
+/// t-6452: how many untold "gone" notices a node keeps.
+pub(crate) const UNTOLD_GONE_MAX: usize = 256;
+
+/// t-6452: how long an untold "gone" notice is kept: a day.
+pub(crate) const UNTOLD_GONE_FOR_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// t-6452: keeps `item`'s notice in `batch`: an older one for the same recipient and sender gives way to it, and it gives way to a newer
+/// one already kept.
+pub(crate) fn keep_untold_gone(batch: &Mutex<UntoldGone>, item: UntoldNotice) {
+    let mut b = batch.lock().unwrap_or_else(|e| e.into_inner());
+    let o = &item.0;
+    let same = |k: &agora_mesh::broker::Overdue| {
+        k.recipient == o.recipient && k.sender_node == o.sender_node && k.sender == o.sender
+    };
+    if b.iter().any(|(k, ..)| same(k) && k.newest > o.newest) {
+        return;
+    }
+    b.retain(|(k, ..)| !same(k));
+    b.push_back(item);
+    while b.len() > UNTOLD_GONE_MAX {
+        b.pop_front();
+    }
+}
+
 pub struct MeshServer {
     /// ADR-0057: answers `agent_start`, `agent_wait` and `agent_output`; without it those tools are not listed.
     helpers: Arc<HelpersSlot>,
@@ -1453,6 +1496,8 @@ pub struct MeshServer {
     /// ADR-0175 decision 6 (t-6332 B3): the hub agreed on `mesh.notice.v1` in its last `Welcome`: it carries this node's notices to a
     /// sender's machine, and other machines' to here.
     notice_link: Arc<AtomicBool>,
+    /// t-6452: the "gone" notices for senders on other machines not told yet ([`MeshServer::retell_gone`]).
+    untold_gone: Arc<Mutex<UntoldGone>>,
     /// ADR-0155 (t-3069): whether the hub answers a shared project's team tools on its board (`HUB_TEAM_*`).
     team_hub: Arc<std::sync::atomic::AtomicU8>,
     /// t-6321: each shared project's bound leader as the hub's board last said it (`None`: none bound), and when, for a node that

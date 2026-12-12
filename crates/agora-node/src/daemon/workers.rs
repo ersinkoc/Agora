@@ -313,6 +313,8 @@ pub(super) fn mail_resume_round(
     let notices = mesh.notices();
     // Step 2b-2a: dormant agents kept past their time are dropped through the board.
     mesh.sweep_dormants();
+    // t-6452: senders on other machines left untold are told once the hub link carries notices again.
+    mesh.retell_gone();
     for (agent, arrivals) in mesh.take_dormant_arrivals() {
         // t-6321's look never waits for the hub: asked now, its answer is kept by the time the grace is over.
         if notices.wake_resume() == WakeTerminal::Leader {

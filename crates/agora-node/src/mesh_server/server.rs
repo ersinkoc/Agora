@@ -54,6 +54,7 @@ impl MeshServer {
             remote,
             subtasks_agreed: Arc::new(AtomicBool::new(false)),
             notice_link: Arc::new(AtomicBool::new(false)),
+            untold_gone: Arc::default(),
             team_hub: Arc::new(std::sync::atomic::AtomicU8::new(HUB_TEAM_OFF)),
             hub_leaders: Arc::default(),
             first_seen: Mutex::default(),
@@ -1565,7 +1566,7 @@ impl MeshServer {
         }
         if let Some(link) = &link {
             for (o, notice) in &remote {
-                self.post_notice(link, o, notice);
+                self.post_notice(link, o, notice, None);
             }
         }
         local.len() + remote.len()
@@ -1573,16 +1574,18 @@ impl MeshServer {
 
     /// t-6322 (ADR-0167 Amendment B point 6): the node did not resume dormant `agent` for what came (`reason`, the audit's word): each
     /// of those items' senders is told once, as [`Self::tell_overdue`] tells (an agent of this node in its inbox, one on another
-    /// machine through its machine), with `notice=gone route=resume reason=<reason>` and the count. Returns how many were told.
+    /// machine through its machine), with `notice=gone route=resume reason=<reason>` and the count. Returns how many were told. t-6452:
+    /// one on another machine while the hub link carries no notices is kept untold, and told by [`Self::retell_gone`] once it does.
     pub fn tell_gone(&self, agent: &AgentId, reason: &str) -> usize {
         use agora_mesh::broker::{WaitNotice, WaitWord};
         let link = self.notice_remote();
         let now_ms = now_ms();
+        // t-6452: senders on other machines are found also while the link carries no notices: theirs are kept untold for then.
         let found = self
             .mesh
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .dormant_overdue(agent, now_ms, link.is_some());
+            .dormant_overdue(agent, now_ms, true);
         let told: Vec<_> = found
             .into_iter()
             .filter_map(|o| {
@@ -1597,12 +1600,47 @@ impl MeshServer {
                 m.notice_overdue(o, notice, now_ms);
             }
         }
-        if let Some(link) = &link {
-            for (o, notice) in &remote {
-                self.post_notice(link, o, notice);
+        match &link {
+            Some(link) => {
+                for (o, notice) in &remote {
+                    self.post_notice(link, o, notice, Some(now_ms));
+                }
+            }
+            None => {
+                for (o, notice) in &remote {
+                    let item = (o.clone(), notice.clone(), now_ms, 0);
+                    super::keep_untold_gone(&self.untold_gone, item);
+                }
             }
         }
         local.len() + remote.len()
+    }
+
+    /// t-6452: posts again the "gone" notices kept untold for senders on other machines ([`super::UntoldGone`]), while the hub link
+    /// carries notices, each once its time to be posted again came; one kept for [`super::UNTOLD_GONE_FOR_MS`] goes untold. Run each
+    /// round of the resume for mail. Returns how many were posted (one the hub cannot take is kept again).
+    pub fn retell_gone(&self) -> usize {
+        self.retell_gone_at(now_ms())
+    }
+
+    /// [`Self::retell_gone`] at `now_ms`.
+    pub(crate) fn retell_gone_at(&self, now_ms: u64) -> usize {
+        let Some(link) = self.notice_remote() else {
+            return 0;
+        };
+        let due: super::UntoldGone = {
+            let mut b = self.untold_gone.lock().unwrap_or_else(|e| e.into_inner());
+            b.retain(|(_, _, at_ms, _)| now_ms.saturating_sub(*at_ms) < super::UNTOLD_GONE_FOR_MS);
+            let (due, later): (super::UntoldGone, super::UntoldGone) = std::mem::take(&mut *b)
+                .into_iter()
+                .partition(|(_, _, _, again)| *again <= now_ms);
+            *b = later;
+            due
+        };
+        for (o, notice, at_ms, _) in &due {
+            self.post_notice(&link, o, notice, Some(*at_ms));
+        }
+        due.len()
     }
 
     /// B3: the hub link, while it carries notices to other machines: messages may cross nodes (`mesh.remote`) and the hub agreed on
@@ -1620,12 +1658,14 @@ impl MeshServer {
 
     /// B3: hands `o`'s notice to the hub for the sender's machine, from the recipient, answering the newest item by the sender's own
     /// id for it. When the hub or that machine could not be reached the sender is left untold for a later look; any other refusal
-    /// (the machine does not take notices, the sender left) ends it.
+    /// (the machine does not take notices, the sender left) ends it. t-6452: a "gone" notice (`gone`: when it was first left untold) is
+    /// kept untold instead, for [`Self::retell_gone`]: nothing looks at its dormant recipient again.
     fn post_notice(
         &self,
         link: &Arc<dyn RemoteLink>,
         o: &agora_mesh::broker::Overdue,
         notice: &agora_mesh::broker::WaitNotice,
+        gone: Option<u64>,
     ) {
         // t-6322 (step 2b-2b): a durable record's sender (a cross-machine handoff) is named by no id of its own: the notice answers
         // nothing then.
@@ -1638,7 +1678,8 @@ impl MeshServer {
         };
         let to = format!("{}/{agent}", o.sender_node);
         let mesh = Arc::clone(&self.mesh);
-        let unsent = o.clone();
+        let untold = Arc::clone(&self.untold_gone);
+        let (unsent, again) = (o.clone(), notice.clone());
         link.post_notice(
             o.recipient.as_str(),
             &to,
@@ -1653,9 +1694,16 @@ impl MeshServer {
             Box::new(move |r| {
                 if let Err(code) = r {
                     if matches!(code.as_str(), "node.offline" | "node.timeout") {
-                        mesh.lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .notice_unsent(&unsent);
+                        match gone {
+                            Some(at_ms) => super::keep_untold_gone(
+                                &untold,
+                                (unsent, again, at_ms, now_ms() + super::UNTOLD_GONE_AGAIN_MS),
+                            ),
+                            None => mesh
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .notice_unsent(&unsent),
+                        }
                     }
                 }
             }),

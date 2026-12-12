@@ -5788,6 +5788,96 @@ mod server_tests {
         }
     }
 
+    /// t-6452: a sender on another machine of mail to a dormant agent the node did not resume is told it is gone once the hub link
+    /// carries notices: kept untold while it does not, posted when it does (also after the agent was dropped), posted again a minute
+    /// after the hub could not take it, once; one kept a day goes untold.
+    #[test]
+    fn a_remote_sender_is_told_gone_once_the_link_carries_notices() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-gone-later-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        let link = Arc::new(NoticeLink::default());
+        server.set_remote(link.clone());
+        let ended = |name: &str, from: &str, id: &str| {
+            let agent = AgentId::new(name);
+            server.register(notice_info(name)).unwrap();
+            let now = now_ms();
+            server
+                .mesh
+                .lock()
+                .unwrap()
+                .leave_dormant(&agent, "finished", now, now + 3_600_000);
+            server
+                .deliver_remote_linked(
+                    "mac",
+                    from,
+                    &agent,
+                    "ping",
+                    &[],
+                    &agora_mesh::broker::PostLink {
+                        message_id: id,
+                        ..Default::default()
+                    },
+                    "n",
+                )
+                .unwrap();
+            agent
+        };
+        let gone = |from: &str, id: &str| {
+            (
+                "a1".to_string(),
+                format!("mac/{from}"),
+                "gone".to_string(),
+                "count=1 route=resume reason=ended".to_string(),
+                id.to_string(),
+                "mac".to_string(),
+            )
+        };
+        // No link that carries notices: found and kept, nothing posted.
+        let a = ended("a1", "lead", "m-41");
+        assert_eq!(server.tell_gone(&a, "ended"), 1);
+        assert_eq!(server.tell_gone(&a, "ended"), 0, "kept once");
+        assert_eq!(server.retell_gone(), 0);
+        assert!(link.sent.lock().unwrap().is_empty());
+        // The link carries notices: posted; the hub could not take it, so it is posted again a minute later, then not again.
+        server.hub_welcomed(&[agora_protocol::handshake::MESH_NOTICE_V1.to_string()]);
+        link.answers.lock().unwrap().push("node.offline".into());
+        let now = now_ms();
+        assert_eq!(server.retell_gone_at(now), 1);
+        assert_eq!(server.retell_gone_at(now), 0, "not before a minute");
+        assert_eq!(server.retell_gone_at(now + 120_000), 1);
+        assert_eq!(server.retell_gone_at(now + 240_000), 0, "taken: once");
+        assert_eq!(
+            link.sent.lock().unwrap().clone(),
+            [gone("lead", "m-41"), gone("lead", "m-41")]
+        );
+        // Kept while the link is down, and the agent dropped meanwhile: still told.
+        server.hub_disconnected();
+        link.sent.lock().unwrap().clear();
+        let b = ended("b1", "dev", "m-42");
+        assert_eq!(server.tell_gone(&b, "ended"), 1);
+        server.forget_dormant(&b);
+        server.hub_welcomed(&[agora_protocol::handshake::MESH_NOTICE_V1.to_string()]);
+        assert_eq!(server.retell_gone(), 1);
+        let mut told = gone("dev", "m-42");
+        told.0 = "b1".into();
+        assert_eq!(link.sent.lock().unwrap().clone(), [told]);
+        // One kept a day goes untold.
+        server.hub_disconnected();
+        let c = ended("c1", "ops", "m-43");
+        assert_eq!(server.tell_gone(&c, "ended"), 1);
+        server.hub_welcomed(&[agora_protocol::handshake::MESH_NOTICE_V1.to_string()]);
+        assert_eq!(
+            server.retell_gone_at(now_ms() + super::super::UNTOLD_GONE_FOR_MS),
+            0
+        );
+        assert_eq!(server.retell_gone(), 0, "dropped");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0175 decision 6 (t-6332 B3): a sender on another machine is told through its machine, only while the hub agreed on
     /// `mesh.notice.v1`, answering its message by the id it knows; one the hub could not take is told again at the next look, one it
     /// refused is not; and another machine's notice is taken here only on such a link, as a notice, never as a message.
