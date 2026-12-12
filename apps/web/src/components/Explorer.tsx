@@ -18,6 +18,7 @@ import { GroupByControl, groupTitle } from './GroupByControl';
 import { ExplorerRows } from './ExplorerRows';
 import { ProjectChip, ProjectColourMenu, ProjectFolder } from './ProjectMark';
 import { useProjectColourOf } from '../net/projectColour';
+import { toggleFolded, useFoldedGroups } from '../net/foldedGroups';
 import { modelWords } from './ModelChip';
 import { ContextBar } from './SessionBar';
 import { plain } from './boardColumns';
@@ -134,7 +135,13 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   const windowed = fleet.length >= LARGE_FLEET && typeof IntersectionObserver === 'function' && typeof ResizeObserver === 'function';
   const rowWindow = { viewport, current, windowed };
-  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const foldedKeys = useFoldedGroups();
+  // A search opens every group, so a fold kept from another day hides no result; what is folded during it is its own and goes with it.
+  const searching = filter.trim() !== '';
+  const [searchFolds, setSearchFolds] = useState<readonly string[]>([]);
+  useEffect(() => { if (!searching) setSearchFolds([]); }, [searching]);
+  const folded = useMemo(() => new Set(searching ? searchFolds : foldedKeys), [searching, searchFolds, foldedKeys]);
+  const fold = (key: string) => (searching ? setSearchFolds((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key])) : toggleFolded(key));
   // t-571: a project's colour, the same function for the folder rows, the Project headings and an agent's header.
   const projectColour = useProjectColourOf(fleet);
   // Naming an agent (net/agentNames.ts): the card being named, kept here by id so a fleet update or a windowed row does not lose it,
@@ -157,7 +164,6 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>('[data-agent-row]')]
       .find((el) => el.dataset.agentRow === a.id && !!el.closest('[data-needs-you]') === (place === 'waiting'))?.focus());
   };
-  const fold = (key: string) => setFolded(cur => { const next = new Set(cur); if (!next.delete(key)) next.add(key); return next; });
   const tree = useMemo(() => {
     const q = filter.trim().toLowerCase();
     const groups = new Map<string, Map<string, AgentTileModel[]>>();

@@ -41,7 +41,8 @@ the list quicker to use, like the project list on the left of a desktop coding t
    kind,state}-{dark,light}.png` and the old frame's `sidebar-groups-old-project-{dark,light}.png` (`scripts/screenshots-sidebar-groups.mjs`,
    which also measures the cards at 220, 288 and 390 px, in both frames).
 2. **A project with no agent stays.** It says "No agents yet" with a button that starts its usual agent.
-3. **Search** finds projects and agents by name, machine or branch, as the filter does today.
+3. **Search** finds projects and agents by name, machine or branch, as the filter does today. It opens every group while it has words, so
+   a folded one hides no result; the folds are back when it is cleared.
 4. **Add a project** sits at the foot of the list and in the header (a folder icon).
 
 ## Start an agent in a project with one click
@@ -117,7 +118,7 @@ screen. The footer's **Add a project** moves into the header's folder button to 
 | What | Where | Why |
 | --- | --- | --- |
 | The projects in the list, their folders, pinned or not, removal marks | the hub, per person (`UserSettings` key `projects`, [ADR-0157](../adr/0157-a-persons-project-list-is-kept-on-the-hub.md)); the browser when the hub is older | the same list on the person's laptop, phone and second browser |
-| The kind and machine last used per project, folded projects, the list's height on a narrow window | this browser only (as launch settings are today) | they are habits of a device |
+| The kind and machine last used per project, folded projects (and the other groupings' folded groups, `agora.agentsList.folded.v1`: they stay folded after another place, a folded side area and a reload, until the person opens them), the list's height on a narrow window | this browser only (as launch settings are today) | they are habits of a device |
 | The projects themselves: folders, boards, teams, agents | unchanged: the machines and the hub | the list is a view and changes none of them |
 
 Nothing here needs a node change or a new protocol message. The hub change is one more key in its closed set of `UserSettings` keys,
