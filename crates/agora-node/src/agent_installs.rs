@@ -508,6 +508,8 @@ mod tests {
     #[test]
     fn a_tree_is_offered_only_to_a_window_that_shows_its_files() {
         let platform = agora_platform::platform_key().unwrap();
+        // The entrypoint is named as this system names a program (`.exe` on Windows), as a real list's entry for it is.
+        let main = format!("bin/fake-agent{}", agora_platform::EXECUTABLE_SUFFIX);
         let home = Home::with_policy(
             "tree-window",
             "1.0.0",
@@ -515,8 +517,8 @@ mod tests {
                 "format": 2,
                 "installer": {"kind": "archive-tree", "platforms": {platform: {
                     "url": "https://agents.example.com/fake-agent.tar.gz", "sha256": "00".repeat(32),
-                    "root": "pkg", "entrypoint": "bin/fake-agent",
-                    "files": [{"path": "bin/fake-agent", "exec": true}, {"path": "lib/data"}]}}},
+                    "root": "pkg", "entrypoint": main,
+                    "files": [{"path": main, "exec": true}, {"path": "lib/data"}]}}},
                 "agents_more": [{
                     "name": "later-agent", "display": "Later", "publisher": "fake-official",
                     "changelog": "https://agents.example.com/changes", "homepage": "https://agents.example.com",

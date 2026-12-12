@@ -2749,7 +2749,7 @@ fn tree_list(sha256: &str, files: &[(&str, bool)]) -> AgentList {
             "provides": ["fake-agent"],
             "verify": {"args": ["--version"], "regex": "fake-agent [0-9]+"},
             "installer": {"kind": "archive-tree", "platforms": {PLATFORM: {
-                "url": TREE_GZ, "sha256": sha256, "root": "pkg", "entrypoint": "bin/fake-agent", "files": files}}},
+                "url": TREE_GZ, "sha256": sha256, "root": "pkg", "entrypoint": TREE_ENTRY.as_str(), "files": files}}},
         }],
     })
     .to_string();
@@ -2758,16 +2758,23 @@ fn tree_list(sha256: &str, files: &[(&str, bool)]) -> AgentList {
     verify_list(&envelope, &hex(root.public_key().as_ref()), 1, 0).unwrap()
 }
 
-const TREE_FILES: &[(&str, bool)] = &[
-    ("bin/fake-agent", true),
-    ("lib/ver.sh", false),
-    ("share/notes.txt", false),
-];
+/// The tree's entrypoint: the entry's one program as this system names it (`.exe` on Windows), which is what the plan looks for.
+static TREE_ENTRY: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| format!("bin/fake-agent{}", agora_platform::EXECUTABLE_SUFFIX));
+
+fn tree_files() -> Vec<(&'static str, bool)> {
+    vec![
+        (TREE_ENTRY.as_str(), true),
+        ("lib/ver.sh", false),
+        ("share/notes.txt", false),
+    ]
+}
 
 fn tree_body(extra: &[(&str, &[u8])]) -> Vec<u8> {
+    let main = format!("pkg/{}", TREE_ENTRY.as_str());
     let mut files: Vec<(&str, &[u8])> = vec![
         ("README.md", b"outside the root"),
-        ("pkg/bin/fake-agent", TREE_MAIN.as_bytes()),
+        (main.as_str(), TREE_MAIN.as_bytes()),
         ("pkg/lib/ver.sh", b"V=1.2.3\n"),
         ("pkg/share/notes.txt", b"notes"),
     ];
@@ -2795,7 +2802,7 @@ fn a_tree_is_installed_whole_and_its_entrypoint_runs_in_its_folder() {
         return;
     }
     let home = Home::new();
-    let o = run_tree(&home, &tree_body(&[]), TREE_FILES).unwrap();
+    let o = run_tree(&home, &tree_body(&[]), &tree_files()).unwrap();
     assert_eq!(o.version, "1.2.3");
     assert_eq!(
         std::fs::read_to_string(o.dir.join("lib/ver.sh")).unwrap(),
@@ -2807,7 +2814,7 @@ fn a_tree_is_installed_whole_and_its_entrypoint_runs_in_its_folder() {
     );
     assert_eq!(
         std::fs::read_to_string(o.dir.join(".agora-entrypoint")).unwrap(),
-        "bin/fake-agent\n"
+        format!("{}\n", TREE_ENTRY.as_str())
     );
     assert!(
         !o.dir.join("README.md").exists(),
@@ -2830,7 +2837,7 @@ fn a_tree_is_installed_whole_and_its_entrypoint_runs_in_its_folder() {
     let found = agora_adapters::agent_install::installed_program(&home.0, "fake-agent").unwrap();
     assert_eq!(
         found.path,
-        std::fs::canonicalize(o.dir.join("bin/fake-agent")).unwrap()
+        std::fs::canonicalize(o.dir.join(TREE_ENTRY.as_str())).unwrap()
     );
     let out = std::process::Command::new(&found.path)
         .arg("--version")
@@ -2848,7 +2855,7 @@ fn a_tree_plan_names_every_file_and_has_no_kept_versions() {
     let body = tree_body(&[]);
     let l = tree_list(
         &hex(digest::digest(&digest::SHA256, &body).as_ref()),
-        TREE_FILES,
+        &tree_files(),
     );
     let p = plan(&l, "fake-agent", PLATFORM, &home.0).unwrap();
     let a = action(&p, "laptop", 3);
@@ -2859,7 +2866,7 @@ fn a_tree_plan_names_every_file_and_has_no_kept_versions() {
             .iter()
             .map(|f| (f.path.as_str(), f.exec))
             .collect::<Vec<_>>(),
-        TREE_FILES.to_vec()
+        tree_files()
     );
     assert!(agora_protocol::agent_install::tree_fields_agree(&a));
     assert!(
@@ -2876,22 +2883,22 @@ fn a_crafted_tree_installs_nothing() {
     for (extra, files, word) in [
         (
             vec![("pkg/lib/extra.so", b"x".as_slice())],
-            TREE_FILES.to_vec(),
+            tree_files(),
             "archive_unlisted",
         ),
         (
             vec![],
-            [TREE_FILES, &[("lib/missing.so", false)]].concat(),
+            [tree_files(), vec![("lib/missing.so", false)]].concat(),
             "archive_program_missing",
         ),
         (
             vec![("pkg/../escape", b"x".as_slice())],
-            TREE_FILES.to_vec(),
+            tree_files(),
             "archive_unsafe_path",
         ),
         (
             vec![("pkg/lib/ver.sh", b"V=6.6.6\n".as_slice())],
-            TREE_FILES.to_vec(),
+            tree_files(),
             "archive_duplicate",
         ),
     ] {
