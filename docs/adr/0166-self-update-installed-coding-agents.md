@@ -112,3 +112,51 @@ Amends [ADR-0087](0087-install-and-update-coding-agents-from-the-window.md) and 
 - Cross-platform implementation must resolve `.exe`/`.cmd`/`.bat` and `install_dirs` via `agora-platform`,
   enforce process-tree timeouts on Unix and Windows, and pass `agora-fake-agent` updater tests before
   real-machine verification on Linux, macOS, and Windows.
+
+## Amendment A: a machine says which of its kinds update themselves, and which can check (Proposed 2026-12-12, t-6441)
+
+Proposed 2026-12-12 by gmktec-ubuntu/agent-42 for t-6441, with blackview/agent-224 (the lead). It is a schema change, so it waits for
+the maintainer's explicit OK, and nothing is built on it before that.
+
+### Context
+
+The Linux real run (`docs/reviews/2026-12-11-agent-self-update-linux.md`, finding 2) found "Check for update" offered for Claude
+Code, Codex and Antigravity. They declare no `[update].check`, so the machine refuses the check at its plan with
+`agent.update.no_updater`, and the window says "This agent cannot update itself on this machine" though Update works. The window
+cannot know better today:
+
+- `AgentKinds` (`AgentKind`, fields 1 to 13) says what a kind runs (`program`) and its level, but nothing of `[update]`.
+- Only `AgentSelfUpdatePlan` says it, and asking a plan is not free. For a kind that has the command it runs the person's program (the
+  version probe), and it takes the machine's install slot, so an install running then makes it fail with `in_progress`. Asking every
+  kind's plan whenever a machine's page opens would run programs on every view and get in the way of installs.
+
+The window already shows one row per program (t-6441, from `AgentKind.program` and `level`: the terminal kind updates a program that a
+chat kind runs too). That row's choice of kind is inferred from the integration level; the machine knows it for certain.
+
+### Decision
+
+1. **Two append-only fields on `AgentKind`.** Both are false from an older node.
+   - `bool self_update = 14;` The node would plan this kind's update: its manifest has `[update]`, and `[update].command`'s first
+     word is the program `[process] launch` starts. This is exactly what `self_update_view` and the plan's first check require
+     today. A registry kind is always false.
+   - `bool update_check = 15;` The same, and `[update].check` is declared with the same first word, so a check plan would not be
+     refused for want of one.
+   - Both come from the manifest only. They do not depend on the node's policy (`agents.self_update = off` already withholds
+     `agent.self_update.v1`, so no list shows) or on whether the program is found (`installed` says that). They name no path and
+     no version.
+2. **The window.** When at least one kind of a machine says `self_update`, "Update agents on this machine" and "Update all" list only
+   kinds that say it, still one row per program. Their row's updater is the kind that says it, not the one inferred from the level.
+   **Check for update** shows only where `update_check` is true. When no kind says `self_update` (an older node), the window keeps
+   today's behaviour: every installed kind, both buttons, and the level-based choice.
+3. **No new capability word.** A current node always carries built-in kinds with `[update]` (Claude Code, Codex, WrongStack,
+   Antigravity), so "no kind says it" means an older node in practice. The one case it misreads is a newer node whose manifests
+   all lack `[update]`; there the window offers what it offers today, and the machine refuses each plan in its own words, as now.
+4. **Protocol docs.** `docs/specs/protocol.md` describes both fields in the step that adds them, with a golden fixture for an
+   `AgentKindsResult` that carries them. The fixtures already published stay as they are.
+
+### Consequences
+
+- Finding 2 is fixed with nothing run on the machine to find out. The follow-ups line "Check where there is none" goes in the window
+  step.
+- The window's row for one program stops depending on the integration level once the machine says which kind updates.
+- Cost: two bools per kind in an answer the window asks for when a machine's page opens or a start is chosen. Nothing on a hot path.
