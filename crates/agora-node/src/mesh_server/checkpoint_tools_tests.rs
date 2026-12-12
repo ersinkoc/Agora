@@ -274,3 +274,129 @@ fn a_task_handed_to_a_dormant_agent_goes_back_to_the_board_when_it_is_dropped() 
     drop((a, server));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// ADR-0130 Amendment C (t-6547): `project_notices` is listed while messages may cross nodes. Sent only to a hub that agreed on
+/// `board.project_notices.v1`, for the caller's own project (the registration's) and stamped with the connection's run; the hub's answer
+/// reaches the agent as written. Without the agreement (an older hub, or a reconnect to one that no longer agrees) the tool error
+/// `protocol.capability_missing`, and nothing is sent. Arguments the hub would refuse are refused first.
+#[test]
+fn project_notices_go_to_a_hub_that_agreed_for_the_callers_project_and_run() {
+    struct Run;
+    impl TakeNextGate for Run {
+        fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+            Ok([5; 16])
+        }
+    }
+    type Asked = (String, String, Value, [u8; 16]);
+    #[derive(Default)]
+    struct Hub(Mutex<Vec<Asked>>);
+    impl RemoteLink for Hub {
+        fn post(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+            done: Box<dyn FnOnce(Result<(), String>) + Send>,
+        ) {
+            done(Ok(()));
+        }
+        fn project_notices(
+            &self,
+            from: &str,
+            project: &str,
+            arguments: &str,
+            run: [u8; 16],
+            done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+        ) {
+            let args: Value = serde_json::from_str(arguments).unwrap();
+            self.0
+                .lock()
+                .unwrap()
+                .push((from.to_owned(), project.to_owned(), args, run));
+            done(Ok(BoardReply {
+                shared: true,
+                result_json: agora_mesh::mcp::ok_tool_result(
+                    &json!({"notices": [], "more": false, "inactive_reason": "no_channel"}),
+                )
+                .to_string(),
+            }));
+        }
+    }
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("notices-tool-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    let hub = Arc::new(Hub::default());
+    server.set_take_next_gate(Arc::new(Run) as Arc<dyn TakeNextGate>);
+    server.set_remote(Arc::clone(&hub) as Arc<dyn RemoteLink>);
+    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+    let listed = |c: &mut Client| {
+        let list = c.rpc("tools/list", json!({}));
+        list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "project_notices")
+    };
+
+    // An older hub: listed, refused with the capability, and nothing sent.
+    server.hub_welcomed(&[]);
+    assert!(listed(&mut a));
+    assert_eq!(
+        a.call("project_notices", json!({}))["result"]["content"][0]["text"]
+            .as_str()
+            .map(
+                |t| serde_json::from_str::<Value>(t).unwrap()["error"]["params"]["capability"]
+                    .clone()
+            ),
+        Some(json!("board.project_notices.v1"))
+    );
+    assert!(hub.0.lock().unwrap().is_empty());
+
+    server.hub_welcomed(&[agora_protocol::handshake::BOARD_PROJECT_NOTICES_V1.to_owned()]);
+    assert_eq!(
+        a.tool("project_notices", json!({"after": "n-1", "limit": 5}))
+            .unwrap(),
+        json!({"notices": [], "more": false, "inactive_reason": "no_channel"})
+    );
+    assert_eq!(
+        hub.0.lock().unwrap().as_slice(),
+        &[(
+            "a".to_owned(),
+            "p".to_owned(),
+            json!({"after": "n-1", "limit": 5}),
+            [5; 16]
+        )]
+    );
+    for bad in [
+        json!({"limit": 21}),
+        json!({"limit": 0}),
+        json!({"after": ""}),
+        json!({"project_id": "q"}),
+    ] {
+        assert_eq!(
+            a.tool("project_notices", bad.clone()).unwrap_err(),
+            "protocol.invalid_message",
+            "{bad}"
+        );
+    }
+    assert_eq!(hub.0.lock().unwrap().len(), 1, "a refused call is not sent");
+
+    // A reconnect to a hub that no longer agrees: refused again, and nothing more is sent.
+    server.hub_disconnected();
+    server.hub_welcomed(&[]);
+    assert_eq!(
+        a.tool("project_notices", json!({})).unwrap_err(),
+        "protocol.capability_missing"
+    );
+    assert_eq!(hub.0.lock().unwrap().len(), 1);
+
+    // Messages that may not cross nodes: not listed.
+    server.set_remote_allowed(false);
+    assert!(!listed(&mut a));
+    drop((a, server));
+    let _ = std::fs::remove_dir_all(dir);
+}

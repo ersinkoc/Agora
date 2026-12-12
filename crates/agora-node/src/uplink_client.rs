@@ -834,6 +834,31 @@ impl crate::mesh_server::RemoteLink for MeshOut {
         );
     }
 
+    fn project_notices(
+        &self,
+        from_agent: &str,
+        project: &str,
+        arguments_json: &str,
+        run: [u8; 16],
+        done: Box<
+            dyn FnOnce(Result<crate::mesh_server::BoardReply, crate::mesh_server::BoardError>)
+                + Send,
+        >,
+    ) {
+        // ADR-0130 Amendment C (t-6547): the calling run goes with the read, and the hub answers it only for that run of the caller.
+        self.board_request(
+            agora_protocol::v1::BoardCall {
+                project_id: project.to_string(),
+                from_agent: from_agent.to_string(),
+                tool: agora_mesh::mcp::PROJECT_NOTICES_TOOL.to_string(),
+                arguments_json: arguments_json.to_string(),
+                from_run_id: run.to_vec(),
+                ..Default::default()
+            },
+            done,
+        );
+    }
+
     fn claim_dispatched(
         &self,
         from_agent: &str,
@@ -1618,6 +1643,8 @@ where
     // `task_route_advice` and asks the hub for them.
     if mesh.as_ref().is_some_and(|mesh| mesh.quota_tools_allowed()) {
         capabilities.push(agora_protocol::handshake::QUOTA_VIEW_V1);
+        // ADR-0130 Amendment C (t-6547): an agent's `project_notices`, asked of the hub as the plan-limit tools are.
+        capabilities.push(agora_protocol::handshake::BOARD_PROJECT_NOTICES_V1);
     }
     // ADR-0119: offered only while the node's policy lets other machines ask it for helpers (`mesh.remote_helpers` with `mesh.remote`),
     // which is also what lets its own agents ask other machines.

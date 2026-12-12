@@ -281,6 +281,19 @@ pub trait RemoteLink: Send + Sync {
         done(Err(BoardError::Link("node.offline")));
     }
 
+    /// ADR-0130 Amendment C (t-6547): an agent's `project_notices` read of its own project `project`, stamped with the calling run `run`.
+    /// `done` is called once, with the hub's answer. Must not block.
+    fn project_notices(
+        &self,
+        _from_agent: &str,
+        _project: &str,
+        _arguments_json: &str,
+        _run: [u8; 16],
+        done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+    ) {
+        done(Err(BoardError::Link("node.offline")));
+    }
+
     /// ADR-0131: asks the hub's board for the next task for run `run` of `from_agent`, with the node's request sequence `seq` (0 asks
     /// only for what the hub committed). `done` is called once. Must not block.
     fn take_next(
@@ -1533,6 +1546,9 @@ struct Fleet {
     /// ADR-0156 slice 2 (t-2155): the hub agreed on `usage.quota_view.v1` in its last `Welcome`: the node lists `quota_status` and
     /// `task_route_advice` (while its messages may cross nodes) and answers them by asking the hub.
     quota: AtomicBool,
+    /// ADR-0130 Amendment C (t-6547): the hub agreed on `board.project_notices.v1` in its last `Welcome`: the node sends an agent's
+    /// `project_notices` to it; otherwise it answers the tool `protocol.capability_missing` and sends nothing.
+    notices: AtomicBool,
     /// ADR-0156 slice 3 (t-3205 S8): the hub agreed on `task.checkpoint.shared.v1` in its last `Welcome`: its board takes the holder's
     /// `task_checkpoint` on a shared project, so the node lists it there and forwards it, stamped with the calling run.
     checkpoint: AtomicBool,

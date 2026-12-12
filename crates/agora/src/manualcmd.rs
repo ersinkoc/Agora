@@ -704,6 +704,8 @@ mod tests {
         list.extend(agora_mesh::mcp::spawn_tools());
         // ADR-0131: listed when the node offers it, as the topic says.
         list.push(agora_mesh::mcp::take_next_tool());
+        // ADR-0130 Amendment C: listed while messages may cross machines, as the topic says.
+        list.push(agora_mesh::mcp::project_notices_tool());
         list
     }
 

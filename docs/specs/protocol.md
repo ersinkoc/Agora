@@ -275,6 +275,17 @@ and re-read after a hint (at most four pages). The rows appear in Team chat. On 
 `#name`s the project's agents wrote to in its recent messages, with the saved choice always available. A refusal stops reads until the
 next connection.
 
+An agent's read (ADR-0130 Amendment C, t-6547): `BoardCall {tool: "project_notices", arguments_json: {"after"?, "limit"?}}`, with
+`project_id` the calling agent's project and `from_run_id` its run, under the capability `board.project_notices.v1` (a node offers it
+while its mesh may cross nodes; the hub agrees and answers it, `Hub::project_notices_call`). Answered (`BoardResult.shared` true,
+`{"notices": [{"notice_id", "task_id", "accepted_ms", "channel"}], "more", "inactive_reason"?}`) only to a link that agreed it
+(`protocol.capability_missing` otherwise), for a running agent of that node in that project whose run is `from_run_id`, on a node that
+holds a folder of the project (`auth.forbidden`, `action` `project_notices`, otherwise); `after` is 1 to 64 printable characters and
+`limit` 1 to 20 (10 when absent), anything else `protocol.invalid_message` (`field` `arguments_json`). It reads the store the page above
+reads: the project's notices created in the last 7 days, oldest first, after the notice `after` names among them (from the oldest when it
+names none of them), and `inactive_reason` as the settings read says it, or `no_channel`. A run's second read within a second is given
+the first's answer again when it asks the same `after` and `limit`, else `mesh.rate_limited`, no parameter (memory only). Nothing is written.
+
 Dispatcher notices (ADR-0130 Amendment B, built 2026-11-29): `TaskDispatch.dispatch_ref` (field 5) is the hub's
 reference for a person's dispatch to a node that announced `task.dispatch_ref.v1`, and `BoardCall.dispatch_ref` (field 8) is the node
 carrying it into the `task_claim` it makes for that dispatch, with `from_run_id` naming the run. The reference never goes into

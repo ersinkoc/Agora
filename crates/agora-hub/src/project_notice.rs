@@ -315,6 +315,29 @@ pub fn personal_page(
     })
 }
 
+/// ADR-0130 Amendment C (t-6547): one page of `project`'s notices for an agent: those made at `since_ms` or later, oldest first, after the
+/// notice `after` (from the oldest when it is not among them: unknown, or expired), at most `limit`, and whether more follow.
+pub fn agent_page(
+    store: &SqliteStore,
+    project: &str,
+    after: Option<&str>,
+    limit: usize,
+    since_ms: u64,
+) -> Result<(Vec<v1::ProjectNotice>, bool), StoreError> {
+    let mut mine: Vec<v1::ProjectNotice> = of_project(store, project)?
+        .into_iter()
+        .filter(|n| n.created_ms >= since_ms)
+        .collect();
+    mine.sort_by(|a, b| (a.created_ms, &a.notice_id).cmp(&(b.created_ms, &b.notice_id)));
+    let start = after
+        .and_then(|a| mine.iter().position(|n| n.notice_id == a))
+        .map_or(0, |i| i + 1);
+    let mut page = mine.split_off(start);
+    let more = page.len() > limit;
+    page.truncate(limit);
+    Ok((page, more))
+}
+
 /// One page of `project`'s notices, oldest first after the cursor, at most `limit` (1 to 50), and whether more follow. Expired notices
 /// are not given.
 pub fn page(

@@ -635,6 +635,10 @@ impl Hub {
         {
             return self.quota_call(node, call, now_ms);
         }
+        // ADR-0130 Amendment C (t-6547): an agent's read of its project's channel notices belongs to no board; it takes the lock itself.
+        if call.tool == agora_mesh::mcp::PROJECT_NOTICES_TOOL {
+            return self.project_notices_call(node, call, now_ms);
+        }
         let mut g = self.lock();
         // #996: a machine that left while the store refused the record is offline before the board decides anything (a handoff
         // to it is refused), and the board's events come after that record in the log.

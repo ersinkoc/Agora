@@ -77,6 +77,10 @@ pub const BOARD_TASK_ANCHORS_V1: &str = "board.task_anchors.v1";
 /// ADR-0131: the link carries `BoardCall { tool: "task_take_next" }` (an idle agent's automatic pickup) with the node's run id and
 /// request sequence. Named in the schema step; no node or hub offers it until the build steps.
 pub const BOARD_TAKE_NEXT_V1: &str = "board.take_next.v1";
+/// ADR-0130 Amendment C (t-6547): the link carries `BoardCall { tool: "project_notices" }`, an agent's read of its own project's
+/// channel notices, stamped with the calling run. Offered by a node with a mesh whose messages may cross nodes, agreed by a hub that
+/// answers it; on any other link the node answers the tool `protocol.capability_missing` and sends nothing.
+pub const BOARD_PROJECT_NOTICES_V1: &str = "board.project_notices.v1";
 /// ADR-0130 Amendment B: the node carries the hub's `TaskDispatch.dispatch_ref` into the claim it makes (`BoardCall.dispatch_ref`), so the
 /// hub can tell the person who gave the task when it is accepted. Named in the schema step; offered by nobody until the build steps.
 pub const TASK_DISPATCH_REF_V1: &str = "task.dispatch_ref.v1";
@@ -306,6 +310,7 @@ pub const NAMED: &[&str] = &[
     TASK_REVIEW_SET_V1,
     BOARD_TASK_ANCHORS_V1,
     BOARD_TAKE_NEXT_V1,
+    BOARD_PROJECT_NOTICES_V1,
     TASK_DISPATCH_REF_V1,
     TASK_DISPATCH_LOCAL_WRITER_V1,
     TASK_ACCEPTANCE_NOTICE_V1,

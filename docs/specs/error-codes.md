@@ -117,7 +117,7 @@ would read cut short, is shown as its code. The code is the tooltip, and an unkn
 | `board.recover_mismatch` | `project_id` | ADR-0039 Amendment E: `BoardRecover` RESET named a SHA-256 that is not the kept record's (a stale click, or another window changed it); nothing was set aside. Export the saved copy again |
 | `mesh.recipient_unknown` | `to` | |
 | `mesh.recipient_remote` | `to` | An `ask` names a `<node>/<agent>` address that is not an agent of this node (another machine's, or a node name mistyped: the broker keeps no list of nodes): questions are answered only on the asker's machine; send a message to reach another one |
-| `mesh.rate_limited` | — | Too many messages from this agent in the rate window, or too many tasks it created (30 a minute, counted apart) |
+| `mesh.rate_limited` | — | Too many messages from this agent in the rate window, or too many tasks it created (30 a minute, counted apart); or a run's second `project_notices` within a second that asks for another page (ADR-0130 Amendment C: taken again under a second later) |
 | `mesh.body_too_large` | `limit` | Message body over the size limit; pass a reference instead. Also a task title over 512 bytes (G020) |
 | `mesh.too_many_refs` | `limit` | Too many references on one message (20), dependencies of one task (32), paths in one `lease_acquire` (64), or paths one agent holds under leases (256), or their bytes together (32 KiB, G020) |
 | `mesh.too_many_asks` | `limit` | Too many unanswered `ask`s from this agent |

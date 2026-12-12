@@ -64,6 +64,7 @@ impl MeshServer {
                 allowed: AtomicBool::new(true),
                 hub: AtomicBool::new(false),
                 quota: AtomicBool::new(false),
+                notices: AtomicBool::new(false),
                 checkpoint: AtomicBool::new(false),
                 give: AtomicBool::new(false),
                 transfer: AtomicBool::new(false),
@@ -582,6 +583,12 @@ impl MeshServer {
                 .any(|c| c == agora_protocol::handshake::QUOTA_VIEW_V1),
             Ordering::Release,
         );
+        self.fleet.notices.store(
+            capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::BOARD_PROJECT_NOTICES_V1),
+            Ordering::Release,
+        );
         self.hub_teams.store(
             self.team_writer()
                 && capabilities
@@ -660,6 +667,7 @@ impl MeshServer {
         self.take_next.agreed.store(false, Ordering::Release);
         self.fleet.hub.store(false, Ordering::Release);
         self.fleet.quota.store(false, Ordering::Release);
+        self.fleet.notices.store(false, Ordering::Release);
         self.fleet.checkpoint.store(false, Ordering::Release);
         self.fleet.give.store(false, Ordering::Release);
         self.fleet.transfer.store(false, Ordering::Release);

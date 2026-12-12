@@ -7400,6 +7400,220 @@ mod hub_tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// ADR-0130 Amendment C (t-6547): an agent's `project_notices` reads its own project's notices of the last 7 days, oldest first in
+    /// pages, only for the calling run of a machine that agreed and holds the project; `after` is matched only among the project's own
+    /// notices, a faster call than one a second gets the last answer again, and the reasons say why the project writes none now.
+    #[test]
+    fn an_agent_reads_its_own_projects_notices_paged_bounded_and_only_for_its_run() {
+        use agora_protocol::handshake::BOARD_PROJECT_NOTICES_V1;
+        use serde_json::json;
+        let (hub, path) = hub_on_file("agent-notices");
+        let (_task, links) = stage_handoff(&hub, vec![BOARD_PROJECT_NOTICES_V1.into()]);
+        let now = crate::server::now_ms();
+        let mut at = now + 10_000;
+        let mut call = |node: &str, run: u8, project: &str, args: serde_json::Value| {
+            at += 1000;
+            hub.board_call(
+                node,
+                &v1::BoardCall {
+                    from_agent: "a".into(),
+                    project_id: project.into(),
+                    tool: "project_notices".into(),
+                    arguments_json: args.to_string(),
+                    from_run_id: vec![run; 16],
+                    ..Default::default()
+                },
+                at,
+            )
+        };
+        let error = |a: crate::board::Answer| -> (String, serde_json::Value) {
+            let crate::board::Verdict::Done {
+                result,
+                is_error: true,
+            } = a.verdict
+            else {
+                panic!("expected a refusal: {:?}", a.verdict);
+            };
+            let v: serde_json::Value =
+                serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+            (
+                v["error"]["code"].as_str().unwrap().to_string(),
+                v["error"]["params"].clone(),
+            )
+        };
+        let page = board_result;
+        let ids = |p: &serde_json::Value| -> Vec<String> {
+            p["notices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|n| n["task_id"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        // Who may read: the machine must have agreed, the run must be the caller's, the project its own.
+        assert_eq!(
+            error(call("nobody", 1, "p", json!({}))),
+            (
+                "protocol.capability_missing".into(),
+                json!({"capability": BOARD_PROJECT_NOTICES_V1})
+            )
+        );
+        for (node, run, project) in [("giver", 2, "p"), ("receiver", 1, "p"), ("giver", 1, "q")] {
+            assert_eq!(
+                error(call(node, run, project, json!({}))).0,
+                "auth.forbidden",
+                "{node} {run} {project}"
+            );
+        }
+        for bad in [
+            json!({"limit": 21}),
+            json!({"limit": 0}),
+            json!({"project_id": "q"}),
+        ] {
+            assert_eq!(
+                error(call("giver", 1, "p", bad.clone())),
+                (
+                    "protocol.invalid_message".into(),
+                    json!({"field": "arguments_json"})
+                ),
+                "{bad}"
+            );
+        }
+
+        // Why none are written: Review first, then a channel.
+        let first = page(call("giver", 1, "p", json!({})));
+        assert_eq!(
+            first,
+            json!({"notices": [], "more": false, "inactive_reason": "review_off"})
+        );
+        hub.store().enable_task_review("p").unwrap();
+        hub.refresh_task_review_projects(20).unwrap();
+        assert_eq!(
+            page(call("giver", 1, "p", json!({})))["inactive_reason"],
+            "no_channel"
+        );
+        for project in ["p", "q"] {
+            crate::project_notice::set_settings(
+                hub.store(),
+                &v1::ProjectNoticesSettingsSet {
+                    project_id: project.into(),
+                    channel: "#dev".into(),
+                    ..Default::default()
+                },
+                project,
+            )
+            .unwrap()
+            .unwrap();
+        }
+        let notice = |project: &str, task: &str, made: u64| {
+            let (key, value) = crate::project_notice::pending(hub.store(), project, task, 1, made)
+                .unwrap()
+                .unwrap();
+            hub.store().set_setting(&key, &value).unwrap();
+        };
+        notice("p", "t-old", now - 8 * 24 * 3_600_000);
+        notice("p", "t-1", now - 3000);
+        notice("p", "t-2", now - 2000);
+        notice("p", "t-3", now - 1000);
+        notice("q", "t-q", now - 2500);
+
+        // The page: the last 7 days only, oldest first, no free text.
+        let all = page(call("receiver", 2, "p", json!({})));
+        assert_eq!(ids(&all), ["t-1", "t-2", "t-3"]);
+        assert_eq!(all["more"], false);
+        assert!(all.get("inactive_reason").is_none(), "{all}");
+        let row = all["notices"][0].as_object().unwrap();
+        let mut keys: Vec<&str> = row.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["accepted_ms", "channel", "notice_id", "task_id"]);
+        assert_eq!(row["channel"], "#dev");
+        assert_eq!(row["accepted_ms"], now - 3000);
+
+        // Paging by `after`, and an `after` that is not one of the project's own starts from the oldest kept.
+        let two = page(call("giver", 1, "p", json!({"limit": 2})));
+        assert_eq!(
+            (ids(&two), two["more"].clone()),
+            (vec!["t-1".to_string(), "t-2".into()], json!(true))
+        );
+        let after = two["notices"][1]["notice_id"].as_str().unwrap().to_string();
+        let rest = page(call("giver", 1, "p", json!({"after": after, "limit": 2})));
+        assert_eq!(
+            (ids(&rest), rest["more"].clone()),
+            (vec!["t-3".to_string()], json!(false))
+        );
+        let q = crate::project_notice::notice_id("q", "t-q", 1, "#dev");
+        let old = crate::project_notice::notice_id("p", "t-old", 1, "#dev");
+        for foreign in [q, old, "unknown".to_string()] {
+            assert_eq!(
+                ids(&page(call(
+                    "giver",
+                    1,
+                    "p",
+                    json!({"after": foreign, "limit": 1})
+                ))),
+                ["t-1"],
+                "{foreign}"
+            );
+        }
+
+        // One read a second per run: a faster call that asks the same gets the last answer, one that asks for another page is refused with
+        // when to retry (never the first page again as if it were the next); another run is not held back.
+        let at_once = |run: u8, node: &str, args: serde_json::Value, at: u64| {
+            page(hub.board_call(
+                node,
+                &v1::BoardCall {
+                    from_agent: "a".into(),
+                    project_id: "p".into(),
+                    tool: "project_notices".into(),
+                    arguments_json: args.to_string(),
+                    from_run_id: vec![run; 16],
+                    ..Default::default()
+                },
+                at,
+            ))
+        };
+        let t = at + 5000;
+        let first = at_once(1, "giver", json!({"limit": 1}), t);
+        assert_eq!(ids(&first), ["t-1"]);
+        assert_eq!(at_once(1, "giver", json!({"limit": 1}), t + 400), first);
+        let next = json!({"after": first["notices"][0]["notice_id"], "limit": 1});
+        let quick = |args: serde_json::Value, at: u64| {
+            error(hub.board_call(
+                "giver",
+                &v1::BoardCall {
+                    from_agent: "a".into(),
+                    project_id: "p".into(),
+                    tool: "project_notices".into(),
+                    arguments_json: args.to_string(),
+                    from_run_id: vec![1; 16],
+                    ..Default::default()
+                },
+                at,
+            ))
+        };
+        assert_eq!(
+            quick(next.clone(), t + 600),
+            ("mesh.rate_limited".into(), json!({}))
+        );
+        assert_eq!(quick(json!({}), t + 999).0, "mesh.rate_limited");
+        assert_eq!(
+            ids(&at_once(2, "receiver", json!({}), t + 999)),
+            ["t-1", "t-2", "t-3"]
+        );
+        assert_eq!(ids(&at_once(1, "giver", next, t + 1000)), ["t-2"]);
+
+        // A project held by one machine alone writes none.
+        let mut links = links;
+        hub.node_link_closed(links.remove(1), 1, false, t, t + 2000);
+        assert_eq!(
+            at_once(1, "giver", json!({}), t + 3000)["inactive_reason"],
+            "not_shared"
+        );
+        drop(hub);
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// ADR-0131 step 2: `task_take_next` at the hub. The run is the calling node's own (another node naming it is `unknown_run`), the
     /// owner's settings decide, the first marked open task in creation order is claimed with a `TaskPickedUp` and an outcome row in one
     /// transaction, a retry of the same sequence gets the same answer, an older one is stale, 0 recovers, a run that holds a claim gets

@@ -27,6 +27,7 @@ the node per MCP connection; agents cannot impersonate each other.
 | `team_role` | `{ language? }` (`en` or `tr`; default `en`) | `{ role, bound, team_version, identity_known, instructions, instructions_author, instructions_language }` (ADR-0155, see "Teams") |
 | `quota_status` | `{}` | `{ project_id, share, now_ms, routes: [{ route, kind, grouped, state, level, reason, node_id, window, observed_at_ms, resets_at_ms, attribution, source, ready }], not_shared, allowed: [{ route, kind, would_start_on }], agents: [{ agent_id, node_id, kind, role, worktree_id, route, give }] }` (ADR-0156 slice 2; listed only while the node's hub agreed `usage.quota_view.v1`, see "Plan limits") |
 | `task_route_advice` | `{ task_id, kind?, role? }` | `{ project_id, board_node_id, task_id, share, now_ms, ranked, listed, excluded: [{ agent_id, node_id, kind, role, route, place, kind_matches, role_matches, give, plan, reason }], holder_agent_id, holder_plan, holder_leases: [{ path, expires_at_ms }] }` (ADR-0156 slice 2, see "Plan limits") |
+| `project_notices` | `{ after?, limit? }` (`after` the last `notice_id` read; `limit` 1 to 20, default 10) | `{ notices: [{ notice_id, task_id, accepted_ms, channel }], more, inactive_reason? }` (ADR-0130 Amendment C, see "Project notices") |
 | `lease_acquire` | `{ paths: [path], ttl_s: number, reason }` (relative to the project root; a folder covers everything below it; a glob, `*` or `?`, is `lease.invalid_path`) | `{ lease_id, expires_at }` or `lease.held` |
 | `lease_release` | `{ lease_id }` | `{ ok }` |
 | `handoff` | `{ to, task_id?, summary, refs }` | `{ handoff_id }` |
@@ -973,6 +974,21 @@ statusline`, which reports the plan windows the tool gave its status line the sa
   the caller's own machine's local board.
 - The hub's notice `quota_changed` (origin `hub`, from `quota`) arrives in `inbox` with that kind when a route's state or level changes
   for an agent that holds a claimed task on it, or for the project's leader.
+
+## Project notices (ADR-0130 Amendment C)
+
+- A node lists `project_notices` while its messages may cross nodes (`mesh.remote`), and offers `board.project_notices.v1` to its hub
+  then. It answers the tool by asking the hub (`BoardCall`, at most 3 s) only while the hub's last `Welcome` agreed that word; otherwise
+  the tool error is `protocol.capability_missing` (`capability`: `board.project_notices.v1`) and nothing is sent. The project is the
+  caller's registration's and the run the connection's, never the arguments'; arguments other than `after` (1 to 64 printable
+  characters) and `limit` (1 to 20) are refused at once (`protocol.invalid_message`). Without the hub's answer the tool error is
+  `mesh.unavailable`; the hub's own tool errors reach the agent.
+- The answer is the hub's (`docs/specs/protocol.md`, "Channel notices"): the project's notices of the last 7 days, oldest first, after
+  `after` (from the oldest when `after` is not one of them: unknown, expired, or another project's), at most `limit`, with `more`;
+  `inactive_reason` (`review_off`, then `not_shared`, then `no_channel`) when the project writes no notices now.
+- A notice holds no free text: ids, a time, the channel's name. Reading marks, wakes, types and grants nothing; a faster call than one a
+  second for the run gets the last answer again when it asks the same, and the tool error `mesh.rate_limited` when it asks for another
+  page (taken again under a second later), so a fast pager waits instead of reading the first page again.
 
 ## Teams
 

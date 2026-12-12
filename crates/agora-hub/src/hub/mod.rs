@@ -26,6 +26,7 @@ use crate::session::{Ingest, NodeSession, SessionError};
 use crate::store::{Append, EventStore, SqliteStore, StoreError};
 
 mod activity;
+mod agent_notices;
 mod board_recover;
 mod boards;
 mod flows;
@@ -228,6 +229,8 @@ struct Inner {
     state_moved: std::collections::HashMap<String, u64>,
     /// ADR-0131: `task_take_next` requests of the current second (memory only).
     pickup_rate: crate::task_pickup::Rate,
+    /// ADR-0130 Amendment C (t-6547): each run's last `project_notices` answer of the current second (memory only).
+    notice_reads: agent_notices::Reads,
 }
 
 /// #1150: board notices for agents whose machine was not connected when they were made (a merge of an older hub's boards runs at
@@ -737,6 +740,7 @@ impl Hub {
                 fleet_agreed: std::collections::BTreeSet::new(),
                 state_moved: std::collections::HashMap::new(),
                 pickup_rate: crate::task_pickup::Rate::default(),
+                notice_reads: agent_notices::Reads::default(),
             }),
         };
         {

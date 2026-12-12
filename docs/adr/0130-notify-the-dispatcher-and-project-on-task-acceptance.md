@@ -203,8 +203,15 @@ already carries `dispatch_ref` into its claim. Tests: `hub/task_give.rs`
 
 ## Amendment C (Accepted 2026-12-12): an agent reads its project's channel notices
 
-Status: Accepted 2026-12-12 (the maintainer, 2026-12-12: "11 öneriyi de kabul ediyorum"); proposed by agent-225 at agent-224's request (M8.2's last open point). It waits for the maintainer's OK of the capability and the
-tool's contract; nothing is built on it.
+Status: Accepted 2026-12-12 (the maintainer, 2026-12-12: "11 öneriyi de kabul ediyorum"); proposed by agent-225 at agent-224's request (M8.2's last open point).
+Built 2026-12-12 (t-6547): the word `handshake::BOARD_PROJECT_NOTICES_V1`; `agora_mesh::mcp::project_notices_tool`; the node's
+`mesh_server::replies::notices_reply` (offered with the plan-limit tools, under `mesh.remote`; the hub's agreement kept per link and
+cleared on disconnect); the hub's `hub/agent_notices.rs` (`Hub::project_notices_call`) over `project_notice::agent_page`. An `after`
+the project does not hold, another project's id included, starts the page at the oldest kept. Decision 2's "a faster call answers the same page" holds for a call that asks the same `after`
+and `limit`; one that asks for another page within the second is refused `mesh.rate_limited` (agent-224's review; the code keeps its contract, no parameter: the wait is under a second),
+so a fast pager is never given the first page again as if it were the next. Tests: hub
+`an_agent_reads_its_own_projects_notices_paged_bounded_and_only_for_its_run`, node
+`project_notices_go_to_a_hub_that_agreed_for_the_callers_project_and_run`, `agora` `manualcmd`.
 
 ### Context
 

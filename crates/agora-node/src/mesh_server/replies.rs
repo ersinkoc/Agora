@@ -968,6 +968,112 @@ pub(super) fn quota_reply(
     })
 }
 
+/// ADR-0130 Amendment C (t-6547): `project_notices { after?, limit? }`, asked of the hub for the caller's own project (the registration's,
+/// never the arguments'), stamped with the connection's run. `offered` is `(listed, agreed)`: listed while messages may cross nodes;
+/// without the hub's agreement (`board.project_notices.v1`) the tool error `protocol.capability_missing` and nothing is sent. Arguments
+/// the hub would refuse are refused here first (`protocol.invalid_message`, the field). Without the hub's answer (no link, no run, no
+/// answer in time) `mesh.unavailable`; the hub's own tool errors reach the agent as it wrote them. `None` when the line is not this
+/// call, it is not listed, or the caller is not registered (the broker answers).
+pub(super) fn notices_reply(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Arc<Mutex<Mesh>>,
+    remote: &RemoteSlot,
+    (listed, agreed): (bool, bool),
+    connection_run: Option<[u8; 16]>,
+) -> Option<Message> {
+    if !listed || !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    if method != "tools/call"
+        || params.get("name").and_then(Value::as_str) != Some(agora_mesh::mcp::PROJECT_NOTICES_TOOL)
+    {
+        return None;
+    }
+    let project = mesh
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .agent_info(conn.agent())?
+        .project
+        .clone();
+    let refuse = |id: &Value, e: agora_protocol::Error| {
+        tool_reply(id, agora_mesh::mcp::protocol_error_result(&e))
+    };
+    let invalid = |field: &str| {
+        agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolInvalidMessage)
+            .with("field", field)
+    };
+    if !agreed {
+        return Some(refuse(
+            &id,
+            agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolCapabilityMissing).with(
+                "capability",
+                agora_protocol::handshake::BOARD_PROJECT_NOTICES_V1,
+            ),
+        ));
+    }
+    let args = match params.get("arguments") {
+        None | Some(Value::Null) => serde_json::Map::new(),
+        Some(Value::Object(a)) => a.clone(),
+        Some(_) => return Some(refuse(&id, invalid("arguments"))),
+    };
+    if let Some(field) = notices_arguments_refused(&args) {
+        return Some(refuse(&id, invalid(field)));
+    }
+    let unavailable = |id: &Value| {
+        refuse(
+            id,
+            agora_protocol::Error::new(agora_protocol::ErrorCode::MeshUnavailable),
+        )
+    };
+    let link = remote.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (Some(run), Some(link)) = (connection_run, link) else {
+        return Some(unavailable(&id));
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    link.project_notices(
+        conn.agent().as_str(),
+        &project,
+        &Value::Object(args).to_string(),
+        run,
+        Box::new(move |r| {
+            let _ = tx.send(r);
+        }),
+    );
+    let result = match rx.recv_timeout(STATUS_WAIT) {
+        Ok(Ok(r)) if r.shared => serde_json::from_str::<Value>(&r.result_json)
+            .ok()
+            .filter(|v| v.get("content").is_some()),
+        _ => None,
+    };
+    Some(match result {
+        Some(result) => tool_reply(&id, result),
+        None => unavailable(&id),
+    })
+}
+
+/// ADR-0130 Amendment C: the field of `project_notices`'s arguments that is refused, if any: only `after` (a notice id: 1 to 64 printable
+/// characters) and `limit` (an integer 1 to 20) are taken.
+pub(super) fn notices_arguments_refused(
+    args: &serde_json::Map<String, Value>,
+) -> Option<&'static str> {
+    for (key, value) in args {
+        match (key.as_str(), value) {
+            ("after", Value::String(s))
+                if (1..=64).contains(&s.len()) && !s.chars().any(char::is_control) => {}
+            ("after", _) => return Some("after"),
+            ("limit", v) if v.as_u64().is_some_and(|n| (1..=20).contains(&n)) => {}
+            ("limit", _) => return Some("limit"),
+            _ => return Some("arguments"),
+        }
+    }
+    None
+}
+
 /// ADR-0112: `machines_list {}`: every machine of the hub (`{ machines, partial }`). When the node does not offer the view (its hub is
 /// older, or its policy says `mesh.fleet = false`) the hub is never asked; then, or without the hub's answer, the list is this
 /// machine alone with `partial: true`. `None` when the line is not that call (or the caller is not registered: the broker answers).

@@ -290,6 +290,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::BOARD_TASK_ANCHORS_V1,
     // ADR-0131: answers an idle agent's `task_take_next` with the node's run and sequence (a node offers it only with `mesh.take_next`).
     agora_protocol::handshake::BOARD_TAKE_NEXT_V1,
+    // ADR-0130 Amendment C (t-6547): answers an agent's `project_notices`, its own project's channel notices, bounded and read only.
+    agora_protocol::handshake::BOARD_PROJECT_NOTICES_V1,
     // ADR-0119: the hub carries helper starts between machines that both agreed on it (a node offers it once its side is built).
     agora_protocol::handshake::MESH_SPAWN_REMOTE,
     // ADR-0122: keeps the owner's shared skills and MCP servers and hands a node the newest signed word (a node offers it once its

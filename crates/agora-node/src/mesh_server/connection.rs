@@ -662,6 +662,10 @@ pub(super) fn route(
     // ADR-0156 slice 2 (t-2155): the plan-limit tools, while the hub offers them and messages may cross nodes.
     let quota = links.fleet.quota.load(Ordering::Acquire) && allowed.load(Ordering::Acquire);
     s.conn.set_quota(quota);
+    // ADR-0130 Amendment C (t-6547): `project_notices` is listed while messages may cross nodes, and sent only to a hub that agreed.
+    let notices = allowed.load(Ordering::Acquire);
+    s.conn.set_project_notices(notices);
+    let notices_agreed = links.fleet.notices.load(Ordering::Acquire);
     // Subtasks come with Review; where the project's tasks are written is its durable board, with or without Review (ADR-0155).
     let (local_review, local_durable, project) = {
         let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
@@ -917,6 +921,16 @@ pub(super) fn route(
         .or_else(|| list_reply(&s.conn, text, mesh, remote, shares, fleet))
         .or_else(|| machines_reply(&s.conn, text, mesh, remote, fleet))
         .or_else(|| quota_reply(&s.conn, text, mesh, remote, quota))
+        .or_else(|| {
+            notices_reply(
+                &s.conn,
+                text,
+                mesh,
+                remote,
+                (notices, notices_agreed),
+                s.github_reporting_run,
+            )
+        })
         .or_else(|| {
             github_report_reply(
                 &s.conn,
