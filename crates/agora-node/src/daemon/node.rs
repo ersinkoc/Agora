@@ -338,7 +338,7 @@ impl Node {
         let spawn_record = Arc::new(crate::spawn_record::SpawnRecord::open(&cfg.data_dir));
         {
             let keep: Vec<&str> = taken_up.iter().map(|(id, _)| id.as_str()).collect();
-            let done = crate::spawn_record::reconcile(
+            let (done, left) = crate::spawn_record::reconcile(
                 spawn_record.take_all(),
                 &ledger,
                 &keep,
@@ -355,11 +355,21 @@ impl Node {
                     Reconciled::EndedStopped => {
                         "ended: its agent's stop or end was already recorded"
                     }
-                    Reconciled::EndedForgotten => "ended: its agent is forgotten",
+                    Reconciled::EndedForgotten => {
+                        "ended: the ledger holds no such agent (forgotten, or a sign-in's terminal)"
+                    }
                     Reconciled::EndedDuplicate => "ended: its agent runs as another process",
                 };
                 crate::log_line!("start: a process Agora started for {agent} {why}");
             }
+            // t-6472 (F2694): one that still runs but could not be handled now is kept for the next start.
+            for row in &left {
+                crate::log_line!(
+                    "start: a process Agora started for {} still runs and is kept for the next start: it could not be handled now",
+                    row.agent
+                );
+            }
+            spawn_record.keep(left);
             let record = Arc::clone(&spawn_record);
             sup.set_process_hook(Arc::new(move |id, pid, before_ms| {
                 if let Ok(p) = agora_platform::process_identity(pid) {

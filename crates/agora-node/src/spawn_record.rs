@@ -27,8 +27,8 @@ pub const MAX_ROWS: usize = 256;
 /// The largest file read back.
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 
-/// One spawned process: its agent, its identity as read just after the spawn (its name may still be the scope helper's, which becomes
-/// the agent's program in place) and a time in ms just before the spawn.
+/// One spawned process: its agent, its identity as read just after the spawn (its name may still be a launcher's, the scope helper's or a
+/// script's, which becomes the agent's program in place) and a time in ms just before the spawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spawned {
     pub agent: String,
@@ -115,7 +115,24 @@ impl SpawnRecord {
         }
     }
 
-    /// Every row, the record emptied (the next start's [`reconcile`]).
+    /// t-6472 (F2694): `rows` [`reconcile`] could not handle (their process still runs), kept for the next start (at most
+    /// [`MAX_ROWS`], the newest kept) beside any noted since.
+    pub fn keep(&self, left: Vec<Spawned>) {
+        if left.is_empty() {
+            return;
+        }
+        let mut rows = self.rows();
+        let mut all = left;
+        all.retain(|l| !rows.iter().any(|r| r.agent == l.agent));
+        all.append(&mut rows);
+        while all.len() > MAX_ROWS {
+            all.remove(0);
+        }
+        *rows = all;
+        self.write(&rows);
+    }
+
+    /// Every row, the record emptied (the next start's [`reconcile`]; what it could not handle is put back with [`Self::keep`]).
     pub fn take_all(&self) -> Vec<Spawned> {
         let mut rows = self.rows();
         let all = std::mem::take(&mut *rows);
@@ -175,14 +192,14 @@ fn decode(bytes: &[u8]) -> Option<Vec<Spawned>> {
         .collect()
 }
 
-/// Whether `now` is the process `recorded` names: the same pid, start time and boot, and the same name, unless the record was made while
-/// it was still its scope's helper (which becomes the agent's program in place, keeping its pid and start time).
+/// Whether `now` is the process `recorded` names: the same pid, start time and boot. t-6472 (F2693): not its name, read just after the
+/// spawn, which a launcher changes in place as it hands over to the agent's program (its scope's helper, an `env node` script, a
+/// shell's `exec`); the start time already tells a reused pid apart. The kill and the ledger use the identity read now.
 pub fn same_process(recorded: &ProcessIdentity, now: &ProcessIdentity) -> bool {
     recorded.pid > 1
         && now.pid == recorded.pid
         && now.started == recorded.started
         && now.boot == recorded.boot
-        && (now.name == recorded.name || agora_platform::is_scope_helper(&recorded.name))
 }
 
 /// What [`reconcile`] did with one row whose process still ran.
@@ -201,7 +218,8 @@ pub enum Reconciled {
 /// t-6465: at a node's start, after the holder's agents were taken up: each recorded process that still runs (matched by
 /// [`same_process`]) and whose agent the node does not run again (`taken_up`) is the interrupted agent's (written to the ledger as its
 /// process, with the time before its spawn) or is ended (`end`, only that very process): its agent was ended or forgotten, or runs as
-/// another process. A process that is gone is let go. Returns what was done with each that ran.
+/// another process. A process that is gone is let go. Returns what was done with each that ran, and (t-6472, F2694) the rows whose
+/// process still runs but could not be handled now (the ledger not written, the end refused), for the next start.
 pub fn reconcile(
     rows: Vec<Spawned>,
     ledger: &crate::ledger::Ledger,
@@ -210,8 +228,9 @@ pub fn reconcile(
     end: impl Fn(&ProcessIdentity) -> io::Result<bool>,
     alive: impl Fn(&ProcessIdentity) -> bool,
     now_ms: u64,
-) -> Vec<(String, Reconciled)> {
+) -> (Vec<(String, Reconciled)>, Vec<Spawned>) {
     let mut done = Vec::new();
+    let mut left = Vec::new();
     for row in rows {
         if taken_up.contains(&row.agent.as_str()) {
             continue;
@@ -231,16 +250,22 @@ pub fn reconcile(
                 _ => Reconciled::Adopted,
             },
         };
-        if outcome == Reconciled::Adopted {
-            if !ledger.set_process(&row.agent, Some(now), row.before_ms, now_ms) {
-                continue;
-            }
-        } else if !end(&now).unwrap_or(false) {
-            continue;
+        let handled = if outcome == Reconciled::Adopted {
+            ledger.set_process(&row.agent, Some(now.clone()), row.before_ms, now_ms)
+        } else {
+            end(&now).unwrap_or(false)
+        };
+        if handled {
+            done.push((row.agent, outcome));
+        } else if alive(&now) {
+            // Kept as it runs now, so the tick's look ([`SpawnRecord::settle`]) still finds it.
+            left.push(Spawned {
+                process: now,
+                ..row
+            });
         }
-        done.push((row.agent, outcome));
     }
-    done
+    (done, left)
 }
 
 #[cfg(test)]
@@ -288,6 +313,112 @@ mod tests {
         }
         let each = at.elapsed() / n;
         eprintln!("is_empty: {each:?} a tick ({empty} of {n})");
+    }
+
+    /// Spawns `sleep 30` and returns it with its identity read at once (as the spawn hook does).
+    #[cfg(unix)]
+    fn spawn_real() -> (std::process::Child, ProcessIdentity) {
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let id = agora_platform::process_identity(child.id()).unwrap();
+        (child, id)
+    }
+
+    /// t-6472 (F2693): a process whose name changed after the spawn (a launcher that hands over to the agent's program in place) is
+    /// still the one the node spawned: its forgotten agent's process is ended at the next start.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_renamed_itself_after_the_spawn_is_still_found() {
+        let d = std::env::temp_dir().join(format!("agora-spawned-renamed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let ledger = crate::ledger::Ledger::open(&d, 1).unwrap();
+        // A launcher that hands over to the program once told to: read before, as the hook does, then after.
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("read x; exec sleep 30")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let id = agora_platform::process_identity(child.id()).unwrap();
+        let record = SpawnRecord::in_memory();
+        record.note(&AgentId::new("agent-1"), id.clone(), 1);
+        {
+            use std::io::Write as _;
+            child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        }
+        let renamed = (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            agora_platform::process_identity(child.id()).is_ok_and(|now| now.name != id.name)
+        });
+        assert!(renamed, "the launcher handed over");
+        let (done, left) = reconcile(
+            record.take_all(),
+            &ledger,
+            &[],
+            agora_platform::process_identity,
+            agora_platform::kill_process_if_same,
+            agora_platform::process_still_running,
+            2,
+        );
+        let status = child.wait().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(done, [("agent-1".to_string(), Reconciled::EndedForgotten)]);
+        assert!(left.is_empty());
+        assert!(!status.success(), "ended by the node");
+    }
+
+    /// t-6472 (F2694): a row whose process still runs but could not be handled (the end refused) is kept for the next start, as the
+    /// process runs now; one whose process is gone is let go.
+    #[cfg(unix)]
+    #[test]
+    fn a_row_that_could_not_be_handled_is_kept_for_the_next_start() {
+        let d = std::env::temp_dir().join(format!("agora-spawned-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let ledger = crate::ledger::Ledger::open(&d, 1).unwrap();
+        let (mut child, id) = spawn_real();
+        let record = SpawnRecord::open(&d);
+        record.note(&AgentId::new("agent-1"), id, 1);
+        record.note(&AgentId::new("agent-2"), proc(999_999, "gone"), 1);
+        drop(record);
+        let record = SpawnRecord::open(&d);
+        let (done, left) = reconcile(
+            record.take_all(),
+            &ledger,
+            &[],
+            agora_platform::process_identity,
+            |_| Err(io::Error::other("refused")),
+            agora_platform::process_still_running,
+            2,
+        );
+        assert!(done.is_empty());
+        assert_eq!(left.len(), 1);
+        record.keep(left);
+        // The tick keeps it (it still runs), and the next start finds it and ends it.
+        record.settle(
+            &std::collections::HashMap::new(),
+            &[],
+            agora_platform::process_still_running,
+        );
+        drop(record);
+        let record = SpawnRecord::open(&d);
+        let (done, left) = reconcile(
+            record.take_all(),
+            &ledger,
+            &[],
+            agora_platform::process_identity,
+            agora_platform::kill_process_if_same,
+            agora_platform::process_still_running,
+            3,
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(done, [("agent-1".to_string(), Reconciled::EndedForgotten)]);
+        assert!(left.is_empty());
     }
 
     #[test]
@@ -410,7 +541,7 @@ mod tests {
             }
         };
         let ended = RefCell::new(Vec::new());
-        let done = reconcile(
+        let (done, left) = reconcile(
             rows,
             &ledger,
             &["agent-6"],
@@ -432,6 +563,7 @@ mod tests {
             ]
         );
         assert_eq!(*ended.borrow(), [22, 34, 55]);
+        assert!(left.is_empty());
         let adopted = ledger.get("agent-1").unwrap();
         assert_eq!(
             adopted.process().unwrap(),

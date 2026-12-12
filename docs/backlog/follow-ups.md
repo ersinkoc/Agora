@@ -209,6 +209,22 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A process a node killed mid-start may outlive it unrecorded, in one instant** (t-6088, narrowed by t-6465, 2026-12-12). Every
   terminal spawn is now written down before it returns (`spawn_record`), and the next start adopts or ends what it names. Only a kill
   between `SpawnPlan::spawn` getting the process back and that write (the pid is not known before the spawn) leaves one unrecorded.
+- **A held agent started just before its node was killed is ended at the take-up, not found as still running** (t-6472, 2026-12-12).
+  The ledger names an agent's holder only from the supervision tick (`set_holder`), so `take_up_held` finds no entry of that holder
+  and ends the agent before `spawn_record::reconcile` runs; nothing is left running, but the agent is not offered as interrupted with
+  `still_running` as without the holder. Adopting it would need the holder's identity in the spawn record (or the take-up to read the
+  record). Not proved: it needs a holder e2e (`crates/agora/tests/hold_node*.rs`).
+- **The spawn record's hook writes its file under the supervisor's lock on two paths** (t-6472, 2026-12-12). A terminal agent started
+  in a folder (`first_launch`) and a sign-in's terminal (`control/sign_in.rs`) spawn with the supervisor locked, so `SpawnRecord::note`
+  syncs a file while it is held, against `ProcessHook`'s "called without the supervisor's lock" (the folder case is the item below).
+  A sign-in's terminal is also recorded under the waiting agent's id, so after a crash it is ended as "the ledger holds no such agent".
+- **A process the spawn record kept after a refused end is dropped when its agent starts again** (t-6472, 2026-12-12).
+  `SpawnRecord::note` replaces every row of the agent, so a row kept for the next start (`keep`, its end refused) goes when the same
+  agent is started or resumed before that start. A refused end of a process the node spawned is not expected (same user); keying the
+  replace on agent and pid would keep it, at the cost of a row per earlier process until the tick lets it go.
+- **The spawn record's tick looks at a pid only** (t-6472, 2026-12-12). `SpawnRecord::settle` lets a row go when the ledger's map holds
+  its agent with the same pid, without the start time; the ledger takes a process again only when its pid changes
+  (`record_new_processes`). A pid given again to the same agent between two ticks is not reachable in practice (a row lives one tick).
 - **A terminal agent started in a folder still spawns under the node's supervisor lock** (t-5903, t-6088, 2026-12-11). Every
   adapter agent's start, resume, restart and stop, and a terminal agent's AgentStart, resume and restart, run their process's start
   or end without the lock since t-6088 (A, B1–B3b, B1b, B1c). A terminal agent's AgentLaunch and a terminal helper an agent starts

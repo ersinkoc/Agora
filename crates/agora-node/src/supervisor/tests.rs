@@ -3822,7 +3822,7 @@ mod split_start_tests {
         assert!(runs());
         drop(ledger);
         let ledger = crate::ledger::Ledger::open(&data, 3).unwrap();
-        let done = crate::spawn_record::reconcile(
+        let (done, _) = crate::spawn_record::reconcile(
             record.take_all(),
             &ledger,
             &[],

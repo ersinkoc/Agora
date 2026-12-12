@@ -108,3 +108,52 @@ Finding numbers start at F2690.
 - **rows-aside:** owner-only and durable, read no-follow with a 16 MiB cap. It is written before the store, so a crash in between sets
   the same rows aside again, once. Card text never reaches a log line or doctor.
 - **mail_resumes_ms:** at most 3 per agent on read and write. A running entry is never pruned by age.
+
+## Round 2: `spawned-processes.json` (t-6465, 65a9889ce)
+
+A fresh read-only reviewer hunted first. Each proof ran twice on 33099dcf6 with real `sleep` children (Linux), a control first.
+The file is agent-225's; they agreed to the fixes.
+
+### F2693 (Medium): a process renamed after its spawn was left running, unrecorded and unlogged
+
+- **Contract:** protocol.md (`agent.stop`, t-6465): a node killed before its next tick leaves the process "found at the next start".
+- **Root cause:** the hook reads the identity microseconds after the spawn, and `same_process` also asked for the same name (save the
+  Linux scope helper's). A launcher that hands over to the agent's program in place (an npm `#!/usr/bin/env node` script, a shell's
+  `exec`) is recorded under the launcher's name. At the next start the name differs, and `reconcile` let the row go silently.
+- **Reach:** macOS, and Linux without the scope helper; every agent started through a launcher.
+- **Proof:**
+  - control (`sleep` spawned as itself): `EndedForgotten`, the process ended;
+  - case (`sh -c 'sleep 0.3; exec sleep 30'`, recorded as `sh`): nothing done, the process still running.
+- **Fix:** the record matches on pid, start time and boot only; the start time already tells a reused pid apart. The kill and the
+  ledger use the identity read now (the program's own name), and the kill checks it again. The ledger's own take-up rule (ADR-0060)
+  is unchanged.
+- **Test:** `a_process_that_renamed_itself_after_the_spawn_is_still_found` (red on 33099dcf6).
+
+### F2694 (Low-Medium): a row whose handling failed was lost for good
+
+- **Root cause:** `take_all` empties the file before `reconcile`; a refused end, or a ledger that could not be written, dropped the row
+  with no log line. The process kept running with nothing left for the next start.
+- **Proof:**
+  - control (the end works): handled 1, rows left 0;
+  - case (the end refused): handled 0, rows left 0 (expected 1).
+- **Fix:** `reconcile` also returns the rows whose process still runs but could not be handled, as they run now; the node logs each and
+  keeps them (`SpawnRecord::keep`, at most 256, beside the rows noted since). A row whose process is gone is let go.
+- **Test:** `a_row_that_could_not_be_handled_is_kept_for_the_next_start` (red on 33099dcf6).
+
+### Lows
+
+- **Fixed:** the doc sentence for the holder (below) and the log words for a process whose agent the ledger does not hold (a sign-in's
+  terminal is one too, not only a forgotten agent).
+- **Recorded in `docs/backlog/follow-ups.md`:**
+  - with the holder, an agent started just before its node was killed is ended at the take-up (the ledger names its holder only from
+    the next tick), not found as still running;
+  - the hook writes its file under the supervisor's lock for a folder start and a sign-in's terminal;
+  - the tick's look matches the ledger on pid only.
+
+### Found sound
+
+- Nothing in the file can make the node signal a process it did not start: a row must match pid, start time and boot, the kill reads
+  the process again (one handle on Windows), the pid is a `u32` over 1, and the node's own group is never signalled.
+- The read is no-follow, regular files only, 256 KiB. At most 256 rows, written whole under one mutex, one writer per data folder.
+- A process cannot be both adopted and ended: agents taken up from the holder are skipped, and a pid the ledger already holds is let
+  go.
