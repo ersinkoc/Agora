@@ -89,6 +89,14 @@ pub(crate) struct HubFlow {
 }
 
 /// What a step of a shared project's flow did on its board ([`super::Boards::flow_step`]), to be stored.
+/// ADR-0169 Amendment A (t-6269 S3d-3b): what one step of a shared flow came to.
+pub(crate) enum Stepped {
+    /// Made on the board, the run set: to be stored.
+    Wrote(Box<FlowStepped>),
+    /// A give, decided and not made: the hub gives it to a machine, and the claim the machine makes stores its run.
+    Give(Box<agora_mesh::flow_drive::Give>),
+}
+
 pub(crate) struct FlowStepped {
     /// The board's own events of the card change it made.
     pub(crate) events: Vec<agora_protocol::v1::event::Body>,
@@ -518,7 +526,7 @@ impl super::Boards {
         step: &agora_mesh::flow_drive::StepIn<'_>,
         before: &HubFlow,
         log: &mut Vec<String>,
-    ) -> Option<FlowStepped> {
+    ) -> Option<Stepped> {
         use agora_mesh::flow_drive::{decide, Decision};
         use agora_protocol::ErrorCode;
         let name = step.statement.name.as_str();
@@ -588,10 +596,11 @@ impl super::Boards {
                     (refused(&before.run)?, Vec::new(), Vec::new())
                 }
             },
-            // The machines take no shared project's give or check yet (`flow.shared.v1`, S3d-3 and S3d-4).
-            Decision::Give(_) | Decision::Check(_) => {
+            Decision::Give(give) => return Some(Stepped::Give(give)),
+            // The machines run no shared project's check yet (`flow.shared.v1`, S3d-4).
+            Decision::Check(_) => {
                 log.push(format!(
-                    "flow: {project} {name}: a give or a check waits for the machines (flow.shared.v1)"
+                    "flow: {project} {name}: a check waits for the machines (flow.shared.v1)"
                 ));
                 (refused(&before.run)?, Vec::new(), Vec::new())
             }
@@ -605,12 +614,12 @@ impl super::Boards {
                 by: before.by.clone(),
             }),
         );
-        Some(FlowStepped {
+        Some(Stepped::Wrote(Box::new(FlowStepped {
             events,
             run,
             notices,
             taken,
-        })
+        })))
     }
 
     /// Puts `team` in place on `project`'s board, as a stored board's load does.

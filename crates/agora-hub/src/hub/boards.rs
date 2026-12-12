@@ -753,6 +753,25 @@ impl Hub {
             self.leader_grant_allows(project, leader, agora_core::team::GrantAction::Give, now_ms)
                 .is_ok()
         });
+        // ADR-0169 Amendment A decision 2 (t-6269 S3d-3b): a flow's give carries a reference bound to the run it was given from. At
+        // the claim, under the lock, the flow must still be the one enabled and its run that very run; otherwise nothing moves.
+        let flow_give = task.and_then(|task| {
+            self.dispatch_refs
+                .flow(&call.dispatch_ref, node, project, task, &call.from_agent)
+        });
+        if flow_give
+            .as_ref()
+            .is_some_and(|bound| !self.flow_claim_holds(project, bound))
+        {
+            let mut answer = crate::board::answer(crate::board::Verdict::Done {
+                result: agora_mesh::mcp::protocol_error_result(&agora_protocol::Error::new(
+                    agora_protocol::ErrorCode::FlowNotEnabled,
+                )),
+                is_error: true,
+            });
+            answer.notices = notices;
+            return answer;
+        }
         let replacement = task.filter(|_| give_holds).and_then(|task| {
             self.dispatch_refs.replacement(
                 &call.dispatch_ref,
@@ -1124,6 +1143,23 @@ impl Hub {
             moved_from = Some((holder, task.to_owned()));
         }
         settings.extend(draft);
+        // S3d-3b: the claim a flow's give made stores the run with the give in it, and the steps it took, in its own transaction.
+        if let (Some(bound), Some(task)) = (&flow_give, task) {
+            let agent = crate::projection::qualified(node, &call.from_agent);
+            let claimed = matches!(
+                a.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ) && events.iter().any(|e| {
+                matches!(e, Body::TaskChanged(c)
+                    if c.task_id == task && c.claimed_by_agent_id == agent && !c.done)
+            });
+            if claimed {
+                events.extend(self.flow_claimed(project, bound, claim_revision, now_ms));
+            }
+        }
         // Only once stored does anyone hear of it: the view, the windows and the nodes.
         match self.store_board(
             &mut g,

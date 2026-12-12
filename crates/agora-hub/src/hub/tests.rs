@@ -2059,6 +2059,340 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3b): the hub gives a shared flow's task to the first agent bound to the slot on a
+    /// machine that agreed on `flow.shared.v1` (none such: the give waits), with a reference bound to the run; until it is answered it
+    /// gives nothing more. The machine's claim with that reference stores the run with the give in it and the give's history; a claim
+    /// whose flow stopped meanwhile moves nothing. A refusal pauses the run, refused, once; a give that may go later is tried again.
+    #[test]
+    fn the_hub_gives_a_shared_flows_task_and_the_machines_claim_stores_the_run() {
+        use agora_mesh::broker::TaskStatus;
+        use agora_protocol::v1 as v;
+        use v::command_request::Command as Cmd;
+        let support = support();
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = runtime.enter();
+        let key = crate::devices::tests::Key::new();
+        let flow = b"format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
+            [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
+            [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"hold\"\n\n\
+            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+            .to_vec();
+        assert!(agora_core::flow::parse(&flow).is_ok());
+        let sha = ring::digest::digest(&ring::digest::SHA256, &flow)
+            .as_ref()
+            .to_vec();
+        let enable = || {
+            let mut s = v::FlowStatement {
+                project_id: "p".into(),
+                name: "triage".into(),
+                flow_sha256: sha.clone(),
+                flow: flow.clone(),
+                bindings: vec![v::FlowRoleBinding {
+                    slot: "developer".into(),
+                    to: Some(v::flow_role_binding::To::Role(
+                        v::TeamRole::Developer as i32,
+                    )),
+                }],
+                team_version: 3,
+                issued_at_ms: real,
+                expires_at_ms: real + 30 * 60 * 1000,
+                nonce: "0123456789abcdef0123456789abcdef".into(),
+                signer_device_id: "d1".into(),
+                ..Default::default()
+            };
+            s.signature = key.sign(&agora_protocol::flow::message_of(&s));
+            v::CommandRequest {
+                command: Some(Cmd::FlowEnable(v::FlowEnable {
+                    expected_team_version: 2,
+                    statement: Some(s),
+                })),
+                ..Default::default()
+            }
+        };
+        let call = |agent: &str, tool: &str, args: &str| v::BoardCall {
+            from_agent: agent.into(),
+            project_id: "p".into(),
+            tool: tool.into(),
+            arguments_json: args.into(),
+            ..Default::default()
+        };
+        let role =
+            |agent: &str, first: u8, run: u8, version: u64, role: v::TeamRole| v::CommandRequest {
+                command: Some(Cmd::TeamRoleSet(v::TeamRoleSet {
+                    project_id: "p".into(),
+                    expected_team_version: version,
+                    agent: Some(v::TeamAgentIdentity {
+                        node_id: "n2".into(),
+                        agent_id: agent.into(),
+                        first_run_id: vec![first; 16],
+                    }),
+                    expected_run_id: vec![run; 16],
+                    change: Some(v::team_role_set::Change::Role(role as i32)),
+                })),
+                ..Default::default()
+            };
+        // A hub whose machine n2 (with `caps`) runs the leader and a developer, the flow enabled on card t-1.
+        let open = |tag: &str, caps: Vec<String>| {
+            let dir =
+                std::env::temp_dir().join(format!("hub-flow-give-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+            let (link, rx) = hub.router().register_with_capabilities("n2", caps);
+            for node in ["n1", "n2"] {
+                let mut session = open_session(&hub, &support, node);
+                hub.ingest(&mut session, &online(node, 1)).unwrap();
+                let seen = Event {
+                    producer_id: node.into(),
+                    seq: 2,
+                    at_ms: 2,
+                    body: Some(Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                        checkout_id: format!("c-{node}"),
+                        node_id: node.into(),
+                        project_id: "p".into(),
+                        path: "/project".into(),
+                    })),
+                };
+                hub.ingest(&mut session, &seen.encode_to_vec()).unwrap();
+                if node == "n2" {
+                    for (seq, who, first, run) in [(3, "lead", 1, 2), (4, "dev", 3, 4)] {
+                        let mut started = Event::decode(agent("n2", seq, who).as_slice()).unwrap();
+                        if let Some(Body::AgentStarted(a)) = &mut started.body {
+                            a.first_run_id = vec![first; 16];
+                            a.run_id = vec![run; 16];
+                        }
+                        hub.ingest(&mut session, &started.encode_to_vec()).unwrap();
+                    }
+                }
+            }
+            let _ = hub.board_call("n2", &call("lead", "task_list", "{}"), now);
+            crate::devices::Devices::new(hub.store())
+                .register("owner", &key.register("d1", "phone", real), real)
+                .unwrap();
+            hub.shared_team_command(&role("lead", 1, 2, 0, v::TeamRole::Leader), "owner", now)
+                .unwrap()
+                .unwrap();
+            hub.shared_team_command(&role("dev", 3, 4, 1, v::TeamRole::Developer), "owner", now)
+                .unwrap()
+                .unwrap();
+            let _ = hub.board_call(
+                "n2",
+                &call("lead", "task_create", r#"{"title":"First"}"#),
+                now,
+            );
+            hub.shared_flow_command(&enable(), "owner", now)
+                .unwrap()
+                .unwrap();
+            (hub, link, rx, dir)
+        };
+        // The flow's gives a machine was sent since the last look.
+        let gives = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
+            let mut got = Vec::new();
+            while let Ok(sent) = rx.try_recv() {
+                if let crate::router::ToNode::Command { request, .. } = sent {
+                    if let Some(Cmd::TaskDispatch(d)) = request.command {
+                        got.push(d);
+                    }
+                }
+            }
+            got
+        };
+        let claim = |hub: &Hub, d: &v::TaskDispatch| {
+            let mut c = call("dev", "task_claim", r#"{"task_id":"t-1"}"#);
+            c.dispatch_ref.clone_from(&d.dispatch_ref);
+            c.from_run_id = vec![4; 16];
+            hub.board_call("n2", &c, now)
+        };
+        let ok = |a: &crate::board::Answer| {
+            matches!(
+                a.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            )
+        };
+        let given_steps = |hub: &Hub| -> Vec<String> {
+            hub.store()
+                .events_after(0, 10_000)
+                .unwrap()
+                .iter()
+                .filter_map(
+                    |row| match Event::decode(row.payload.as_slice()).unwrap().body {
+                        Some(Body::TaskHistoryRecorded(h)) if h.task_id == "t-1" => h.entry,
+                        _ => None,
+                    },
+                )
+                .filter(|e| e.kind() == v::TaskHistoryKind::FlowStep)
+                .map(|e| e.text)
+                .collect()
+        };
+        let paused = |hub: &Hub| {
+            hub.boards
+                .flow("p")
+                .and_then(|(_, f)| f.run.run.and_then(|r| r.paused))
+        };
+
+        // No machine agreed on `flow.shared.v1`: the task is taken, and its give waits.
+        let (hub, _link, mut rx, dir) = open("none", vec!["task.dispatch".to_string()]);
+        assert_eq!(hub.drive_shared_flows(now), 1, "the take");
+        assert_eq!(hub.drive_shared_flows(now + 1_000), 0);
+        assert!(gives(&mut rx).is_empty());
+        // Nor does the router carry one there.
+        let carried = hub.router().send(
+            "n2",
+            v::CommandRequest {
+                command: Some(Cmd::TaskDispatch(v::TaskDispatch {
+                    project_id: "p".into(),
+                    task_id: "t-1".into(),
+                    agent_id: "dev".into(),
+                    flow_give: Some(v::FlowGive::default()),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            carried.err().map(|e| e.code),
+            Some(agora_protocol::ErrorCode::ProtocolCapabilityMissing)
+        );
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        let shared = vec![
+            "task.dispatch".to_string(),
+            agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+        ];
+        // A machine that takes it: the give goes to the developer, and nothing more goes until it is answered.
+        let (hub, _link, mut rx, dir) = open("taken", shared.clone());
+        assert_eq!(hub.drive_shared_flows(now), 1);
+        let sent = gives(&mut rx);
+        assert_eq!(sent.len(), 1);
+        let d = &sent[0];
+        assert_eq!(
+            (d.task_id.as_str(), d.agent_id.as_str(), d.by_user.as_str()),
+            ("t-1", "dev", "flow:triage")
+        );
+        assert_eq!(
+            d.flow_give,
+            Some(v::FlowGive {
+                flow_sha256: sha.clone(),
+                slot: "developer".into(),
+                team_version: 3,
+            })
+        );
+        assert_eq!(d.dispatch_ref.len(), crate::dispatch_ref::REF_LEN);
+        assert_eq!(hub.drive_shared_flows(now + 1_000), 0);
+        assert!(gives(&mut rx).is_empty(), "one give in flight");
+        let before = hub.boards.flow("p").unwrap().1.run;
+        assert!(ok(&claim(&hub, d)), "the machine's claim");
+        assert_eq!(
+            hub.boards.board_task("p", "t-1").unwrap().status,
+            TaskStatus::Claimed
+        );
+        let after = hub.boards.flow("p").unwrap().1.run;
+        assert_eq!(after.given_agent.as_deref(), Some("n2/dev"));
+        assert_ne!(after, before);
+        assert_eq!(
+            given_steps(&hub).last().map(String::as_str),
+            Some("give · given · went back 0")
+        );
+        hub.flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::Done, now);
+        assert!(
+            matches!(
+                hub.boards.flow("p").unwrap().1.run.run.map(|r| r.phase),
+                Some(agora_core::flow_run::Phase::Given { claim_revision }) if claim_revision > 0
+            ),
+            "the claim's revision in the run"
+        );
+        // Held by its agent: the run waits for the report, and gives nothing more.
+        assert_eq!(hub.drive_shared_flows(now + 2_000), 1);
+        assert_eq!(
+            given_steps(&hub),
+            [
+                "take · taken · went back 0",
+                "give · given · went back 0",
+                "give · held · went back 0"
+            ]
+        );
+        assert_eq!(hub.drive_shared_flows(now + 3_000), 0);
+        assert!(gives(&mut rx).is_empty());
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // The flow stopped while the give was on its way: the claim moves nothing.
+        let (hub, _link, mut rx, dir) = open("stopped", shared.clone());
+        assert_eq!(hub.drive_shared_flows(now), 1);
+        let d = gives(&mut rx).remove(0);
+        let stop = v::CommandRequest {
+            command: Some(Cmd::FlowStop(v::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: sha.clone(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        hub.shared_flow_command(&stop, "owner", now)
+            .unwrap()
+            .unwrap();
+        let refused = claim(&hub, &d);
+        assert!(!ok(&refused));
+        assert_eq!(
+            hub.boards.board_task("p", "t-1").unwrap().status,
+            TaskStatus::Open
+        );
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // A machine that refuses it: the run waits for the owner, refused, written once. One that cannot take it yet: given again later.
+        let (hub, _link, mut rx, dir) = open("refused", shared);
+        assert_eq!(hub.drive_shared_flows(now), 1);
+        let d = gives(&mut rx).remove(0);
+        let before = hub.boards.flow("p").unwrap().1.run;
+        hub.flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::Wait, now + 1_000);
+        assert_eq!(
+            hub.drive_shared_flows(now + 2_000),
+            0,
+            "waits before it gives again"
+        );
+        assert!(gives(&mut rx).is_empty());
+        assert_eq!(hub.drive_shared_flows(now + 7_000), 0);
+        let again = gives(&mut rx);
+        assert_eq!(again.len(), 1, "given again");
+        assert_ne!(again[0].dispatch_ref, d.dispatch_ref);
+        hub.flow_give_answered(
+            "p",
+            &again[0].dispatch_ref,
+            &before,
+            GiveAnswer::Refused(agora_protocol::ErrorCode::FlowPolicyOff),
+            now + 8_000,
+        );
+        assert_eq!(paused(&hub), Some(agora_core::flow_run::Pause::Refused));
+        let written = hub.boards.flow("p").unwrap().1.run;
+        hub.flow_give_answered(
+            "p",
+            &again[0].dispatch_ref,
+            &before,
+            GiveAnswer::Refused(agora_protocol::ErrorCode::FlowPolicyOff),
+            now + 9_000,
+        );
+        assert_eq!(hub.drive_shared_flows(now + 10_000), 0);
+        assert!(gives(&mut rx).is_empty(), "a paused run gives nothing");
+        assert_eq!(hub.boards.flow("p").unwrap().1.run, written, "written once");
+        drop(hub);
+        // Stored: a hub opened again reads the run waiting, refused.
+        let again = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        let _ = again.board_call("n2", &call("lead", "task_list", "{}"), now);
+        assert_eq!(paused(&again), Some(agora_core::flow_run::Pause::Refused));
+        drop(again);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the hub relays the owner's own `FlowEnable` of a shared project's flow, and its
     /// `FlowStop`, to a machine of the project that agreed `flow.shared.v1`, each after that machine answered the team statement (at a
     /// change, and again at its Welcome); a machine without the capability gets the statement alone, and one that never answered gets no

@@ -205,10 +205,20 @@ task's history, kind `FLOW_STEP` (decision 5): the actor is the person who enabl
 `<step> · <why> · went back <n>`, why being the board fact it read (`open`, `reported`, `given_back`, `review_accepted`, …), the action
 (`taken`, `moved`, `messaged`, `blocked`) or how the run ended (`next`, `returned`, `task_gone`, …). A spent budget or the expiry is
 recorded as `FlowChanged` with no person, and the machines are told it as a stop. A `message` goes to the team's agent on its machine
-as a mesh post from `flow` (`[flow <name>] <text>`), best effort; one to the person is kept in the hub's log. A give or a check waits
-for the machines (S3d-3b, S3d-4): the run pauses, refused. The machine that takes a give the hub carries checks it against the
-owner's statement it keeps (S3d-3a, `docs/specs/protocol.md` "A shared project's flow"), never against the hub's word. A shared card does not show its run yet: that needs a field the maintainer
-decides (`docs/backlog/decisions.md`).
+as a mesh post from `flow` (`[flow <name>] <text>`), best effort; one to the person is kept in the hub's log.
+
+A give (S3d-3b) goes to the first agent bound to the step's slot that runs now, under that identity, on a machine that agreed on
+`flow.shared.v1` (none: the give waits, said once in the log), as a `TaskDispatch` with `flow_give` (the flow's hash, the slot, the
+team version) and a reference bound to the run as stored and to the run with the give in it. The machine checks it against the
+owner's statement it keeps (S3d-3a, `docs/specs/protocol.md` "A shared project's flow"), never against the hub's word, and claims the
+card with that reference: the claim goes on only while the flow is the one enabled and its run the one given from
+(`flow.not_enabled` otherwise, and nothing moves), and it stores the run with the give in it (`give · given`) in its own transaction.
+Until the machine answers, or the reference ends after two minutes, the flow gives nothing more. A refusal pauses the run, refused,
+written once; a machine that cannot take it yet (the agent busy or gone, the machine behind on the team or the flow, no answer) is
+given it again after 5 s. A hub restart forgets a give in flight: the runner gives again, and a card its machine claimed meanwhile is
+refused there. The step's note does not go with a shared give (`TaskDispatch` has no place for it). A check waits for the machines
+(S3d-4): the run pauses, refused. A shared card does not show its run yet: that needs a field the maintainer decides
+(`docs/backlog/decisions.md`).
 
 ## How a node runs a check
 

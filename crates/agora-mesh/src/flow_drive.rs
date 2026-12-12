@@ -231,6 +231,8 @@ pub struct Give {
     pub task: String,
     /// The team's agents bound to the step's slot, the ones to try first first.
     pub candidates: Vec<AgentIdentity>,
+    /// The give step's role slot, as the flow's TOML names it (the hub's `FlowGive.slot`).
+    pub slot: String,
     pub note: Option<Note>,
     /// The run as it is with the give recorded (its claim revision and agent filled in at the commit).
     pub after: FlowRuntime,
@@ -523,9 +525,12 @@ fn decide_step(
                     after.run = Some(given);
                     let mut candidates = slot_agents(s.team, statement, &slot, s.reach);
                     candidates.sort_by_key(|i| mesh.claimed_task(&i.agent).is_some());
+                    // Recorded with the claim that makes the give (the hub's history; a node's own board writes none yet).
+                    taken.push(acted("given", &run));
                     return Some(Decision::Give(Box::new(Give {
                         task,
                         candidates,
+                        slot,
                         note,
                         after,
                         taken,
@@ -571,9 +576,11 @@ fn decide_step(
                             mesh.claimed_task(&i.agent).is_some(),
                         )
                     });
+                    taken.push(acted("given", &run));
                     return Some(Decision::Give(Box::new(Give {
                         task: review,
                         candidates,
+                        slot,
                         note,
                         after,
                         taken,

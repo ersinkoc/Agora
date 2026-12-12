@@ -33,7 +33,7 @@ mod github_drafts;
 pub mod held_notices;
 mod ingest;
 pub(crate) mod leader_transfer;
-pub(crate) use flows::FLOW_TICK;
+pub(crate) use flows::{GiveAnswer, FLOW_TICK};
 pub(crate) use leader_transfer::moved_answer as leader_transfer_answer;
 mod project_quota;
 mod quota_view;
@@ -327,6 +327,8 @@ pub struct Hub {
     dispatches: crate::dispatch::DispatchRates,
     /// ADR-0130 Amendment B: the references of routed dispatches waiting for their claim and answer (memory only).
     dispatch_refs: Arc<crate::dispatch_ref::DispatchRefs>,
+    /// ADR-0169 Amendment A (t-6269 S3d-3b): the shared flows' gives in flight.
+    flow_gives: flows::FlowGives,
     /// ADR-0155 slice 2 (t-2128 S7c): the leaders' gives on shared projects counted against the writer's rates (memory only).
     leader_gives: Mutex<task_give::GiveRates>,
     /// t-2128 S7b: the machines' answers to the hub's team statements it waits for, and the refusals it said.
@@ -640,6 +642,7 @@ impl Hub {
             metrics_on: std::sync::atomic::AtomicBool::new(false),
             dispatches: crate::dispatch::DispatchRates::default(),
             dispatch_refs: Arc::default(),
+            flow_gives: flows::FlowGives::default(),
             leader_gives: Mutex::default(),
             statement_answers: Arc::default(),
             personal_hints: Mutex::new(std::collections::HashMap::new()),

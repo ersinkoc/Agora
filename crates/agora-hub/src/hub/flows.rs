@@ -9,8 +9,16 @@
 //! S3d-2b: the hub runs it ([`Hub::drive_shared_flows`], every [`FLOW_TICK`]) with the runner a node's board uses
 //! ([`agora_mesh::flow_drive::decide`], with the team's agents on any machine): each step is stored with the card change it makes and
 //! its `FLOW_STEP` history in one `store_board`, so a restart goes on from the last stored step; a failed store puts the board and the
-//! run back together. Before each step the owner who enabled it must still have the signing device on this hub. A give or a check
-//! pauses the run until the machines take a shared project's flow (S3d-3, S3d-4). No `flow.v1` is offered for a shared project yet.
+//! run back together. Before each step the owner who enabled it must still have the signing device on this hub. A check pauses the run
+//! until the machines run a shared project's checks (S3d-4). No `flow.v1` is offered for a shared project yet.
+//!
+//! S3d-3b: a give goes to the first agent bound to the step's slot that runs on a machine that agreed on `flow.shared.v1`, as a
+//! `TaskDispatch` carrying `flow_give` and a reference bound to the run as stored and the run with the give in it
+//! ([`crate::dispatch_ref::FlowBound`]). The machine checks it against the owner's statement it keeps and claims the card with that
+//! reference; the claim goes on only while the run is still the one given from, and stores the run with the give, and the give's
+//! history, in its own transaction ([`Hub::flow_claim`]). Until its machine answers, or its reference ends, the flow gives nothing more.
+//! A refusal pauses the run, refused (written once); a machine that cannot take it yet (busy, gone, behind on the team) is tried again.
+//! A hub restart forgets a give in flight: the runner gives again, and a card its machine claimed meanwhile is refused there.
 
 use agora_core::team::{AgentIdentity, KeptFlow, TeamChange, TeamError};
 use agora_core::{AgentId, NodeId, RunId};
@@ -19,6 +27,7 @@ use agora_protocol::v1::{self, command_request::Command as C, CommandRequest, Fl
 use agora_protocol::{Error, ErrorCode};
 
 use super::*;
+use std::collections::HashMap;
 
 fn invalid(field: &str) -> Error {
     Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
@@ -40,6 +49,95 @@ fn not_enabled() -> Error {
 pub(crate) const FLOW_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 /// The most steps one pass takes for one flow, each under the hub's lock for one store; the next tick goes on.
 const STEPS_PER_PASS: usize = 16;
+
+/// How long the runner waits before it gives again after a machine could not take a give yet.
+const GIVE_RETRY_MS: u64 = 5_000;
+
+/// A give the runner sent: the run it gave from, its reference (`None`: none in flight, a retry waits) and until when it waits.
+pub(crate) struct PendingGive {
+    before: FlowRuntime,
+    reference: Option<Vec<u8>>,
+    until_ms: u64,
+}
+
+/// A routed give whose answer the serving loop waits for ([`Hub::take_flow_sends`], [`Hub::flow_give_answered`]).
+pub(crate) struct FlowSend {
+    pub(crate) project: String,
+    pub(crate) reference: Vec<u8>,
+    pub(crate) before: FlowRuntime,
+    pub(crate) reply: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
+}
+
+/// What a machine's answer to a flow's give means for the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GiveAnswer {
+    /// Given: the claim stored the run.
+    Done,
+    /// Not taken yet, for a reason that may pass (the agent busy or gone, the machine behind on the team or the flow, no answer).
+    Wait,
+    /// Refused for good there: the run waits for the owner.
+    Refused(ErrorCode),
+}
+
+impl GiveAnswer {
+    /// The answer `resp` (`None`: none in time) to a routed give.
+    pub(crate) fn of(resp: Option<&v1::CommandResponse>) -> Self {
+        use v1::command_response::Result as R;
+        match resp.and_then(|r| r.result.as_ref()) {
+            Some(R::Ok(_)) => Self::Done,
+            Some(R::Err(info)) => {
+                let code = ErrorCode::parse(&info.code);
+                match code {
+                    ErrorCode::FlowStaleVersion
+                    | ErrorCode::FlowNotEnabled
+                    | ErrorCode::AgentNotFound
+                    | ErrorCode::MeshRateLimited
+                    | ErrorCode::NodeOffline
+                    | ErrorCode::BoardUnavailable
+                    | ErrorCode::Internal => Self::Wait,
+                    code => Self::Refused(code),
+                }
+            }
+            None => Self::Wait,
+        }
+    }
+}
+
+/// The gives the runner has in flight, and the routed ones the serving loop has not taken yet.
+#[derive(Default)]
+pub(crate) struct FlowGives {
+    pending: Mutex<HashMap<String, PendingGive>>,
+    sends: Mutex<Vec<FlowSend>>,
+    /// The last reason a project's give waited, said once in the log.
+    said: Mutex<HashMap<String, &'static str>>,
+}
+
+/// The `FLOW_STEP` history of the steps `taken` of `project`'s flow `name`, enabled by `by`, at `now_ms`.
+pub(crate) fn flow_step_bodies(
+    project: &str,
+    name: &str,
+    by: &str,
+    taken: &[agora_mesh::flow_drive::Taken],
+    now_ms: u64,
+) -> Vec<Body> {
+    taken
+        .iter()
+        .map(|t| {
+            Body::TaskHistoryRecorded(v1::TaskHistoryRecorded {
+                project_id: project.to_string(),
+                task_id: t.task.clone(),
+                entry: Some(v1::TaskHistoryEntry {
+                    kind: v1::TaskHistoryKind::FlowStep as i32,
+                    at_ms: now_ms,
+                    actor_user_id: by.to_string(),
+                    actor_agent_id: format!("flow:{name}"),
+                    assignee_agent_id: String::new(),
+                    text: format!("{} · {} · went back {}", t.step_id, t.why, t.went_back),
+                }),
+            })
+        })
+        .collect()
+}
 
 /// Whether `by`, who enabled the flow, still has the device that signed `s` on this hub, and its signature holds.
 fn still_vouched(store: &crate::store::SqliteStore, by: &str, s: &v1::FlowStatement) -> bool {
@@ -394,6 +492,21 @@ impl Hub {
         if before.run.state != FlowState::Enabled {
             return false;
         }
+        // A give in flight, or one to try again later, while the run is still the one it gave from: nothing more until it is answered.
+        {
+            let mut pending = self
+                .flow_gives
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            match pending.get(project) {
+                Some(p) if p.before == before.run && now_ms < p.until_ms => return false,
+                Some(_) => {
+                    pending.remove(project);
+                }
+                None => {}
+            }
+        }
         let Ok(statement) =
             <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
         else {
@@ -421,12 +534,14 @@ impl Hub {
                         run.paused = Some(agora_core::flow_run::Pause::Refused);
                         log.push(format!("flow: {project} {name}: halted here (signature)"));
                         self.boards.set_flow(project, Some(paused.clone()));
-                        Some(crate::board::teams::FlowStepped {
-                            events: Vec::new(),
-                            run: paused.run,
-                            notices: Vec::new(),
-                            taken: Vec::new(),
-                        })
+                        Some(crate::board::teams::Stepped::Wrote(Box::new(
+                            crate::board::teams::FlowStepped {
+                                events: Vec::new(),
+                                run: paused.run,
+                                notices: Vec::new(),
+                                taken: Vec::new(),
+                            },
+                        )))
                     }
                     None => None,
                 }
@@ -451,24 +566,24 @@ impl Hub {
         let Some(done) = stepped else {
             return false;
         };
+        let done = match done {
+            crate::board::teams::Stepped::Wrote(done) => *done,
+            crate::board::teams::Stepped::Give(give) => {
+                self.flow_give(&g, project, &statement, &kept, &before, *give, now_ms);
+                return false;
+            }
+        };
         let mut bodies = done.events;
         // The cards' own entries first, so the flow's step does not hide them (`board_history` notes a task once).
         let history = self.board_history(&g.view, project, &bodies, now_ms);
         bodies.extend(history);
-        for t in &done.taken {
-            bodies.push(Body::TaskHistoryRecorded(v1::TaskHistoryRecorded {
-                project_id: project.to_string(),
-                task_id: t.task.clone(),
-                entry: Some(v1::TaskHistoryEntry {
-                    kind: v1::TaskHistoryKind::FlowStep as i32,
-                    at_ms: now_ms,
-                    actor_user_id: before.by.clone(),
-                    actor_agent_id: format!("flow:{name}"),
-                    assignee_agent_id: String::new(),
-                    text: format!("{} · {} · went back {}", t.step_id, t.why, t.went_back),
-                }),
-            }));
-        }
+        bodies.extend(flow_step_bodies(
+            project,
+            name,
+            &before.by,
+            &done.taken,
+            now_ms,
+        ));
         // A spent budget or the expiry is the flow's own change: recorded with no person.
         let moved = done.run.state != before.run.state;
         if moved {
@@ -515,5 +630,276 @@ impl Hub {
                 e.code
             );
         }
+    }
+
+    /// Says once in the log why `project`'s give waits (`why`), until it waits for another reason.
+    fn give_waits(&self, project: &str, name: &str, task: &str, why: &'static str) {
+        let mut said = self
+            .flow_gives
+            .said
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if said.insert(project.to_string(), why) != Some(why) {
+            crate::log_line!("flow: {project} {name}: task {task}: the give waits ({why})");
+        }
+    }
+
+    /// S3d-3b: the give the step decided, under the hub's lock: to the first agent bound to its slot that runs now, under that very
+    /// identity, on a machine that agreed on `flow.shared.v1`. Its reference is bound to the run as stored (`before`) and the run with the
+    /// give in it; the routed dispatch's answer is waited for by the serving loop.
+    #[allow(clippy::too_many_arguments)] // the step's parts, as the runner read them under the lock
+    fn flow_give(
+        &self,
+        g: &Inner,
+        project: &str,
+        statement: &v1::FlowStatement,
+        kept: &KeptFlow,
+        before: &crate::board::teams::HubFlow,
+        give: agora_mesh::flow_drive::Give,
+        now_ms: u64,
+    ) {
+        let name = statement.name.as_str();
+        let target = give.candidates.iter().find(|i| {
+            self.router
+                .has_capability(i.node.as_str(), agora_protocol::handshake::FLOW_SHARED_V1)
+                && g.view
+                    .agents
+                    .get(&crate::projection::qualified(
+                        i.node.as_str(),
+                        i.agent.as_str(),
+                    ))
+                    .is_some_and(|a| {
+                        a.running
+                            && !a.forgotten
+                            && a.node_id == i.node.as_str()
+                            && agora_core::same_project(&a.project_id, project)
+                            && a.first_run == Some(*i.first_run.as_bytes())
+                    })
+        });
+        let Some(target) = target else {
+            self.give_waits(project, name, &give.task, "agent");
+            return;
+        };
+        let (node, agent) = (target.node.as_str(), target.agent.as_str());
+        let mut after = give.after.clone();
+        after.given_agent = Some(crate::projection::qualified(node, agent));
+        let bound = crate::dispatch_ref::FlowBound {
+            sha256: kept.sha256,
+            before: before.run.clone(),
+            after,
+            taken: give.taken.clone(),
+        };
+        let Some(reference) = self.dispatch_refs.issue_flow(
+            &before.by,
+            project,
+            &give.task,
+            node,
+            agent,
+            bound,
+            std::time::Instant::now(),
+        ) else {
+            self.give_waits(project, name, &give.task, "reference");
+            return;
+        };
+        let request = CommandRequest {
+            target_node: node.to_string(),
+            command: Some(C::TaskDispatch(v1::TaskDispatch {
+                project_id: project.to_string(),
+                task_id: give.task.clone(),
+                agent_id: agent.to_string(),
+                by_user: format!("flow:{name}"),
+                dispatch_ref: reference.clone(),
+                flow_give: Some(v1::FlowGive {
+                    flow_sha256: kept.sha256.to_vec(),
+                    slot: give.slot.clone(),
+                    team_version: self.boards.team(project).version(),
+                }),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let reply = match self.router.send(node, request) {
+            Ok(reply) => reply,
+            Err(e) => {
+                self.dispatch_answered(&reference, false);
+                crate::log_line!(
+                    "flow: {project} {name}: task {}: the give to {node}/{agent} was not sent ({:?})",
+                    give.task,
+                    e.code
+                );
+                self.flow_gives
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(
+                        project.to_string(),
+                        PendingGive {
+                            before: before.run.clone(),
+                            reference: None,
+                            until_ms: now_ms + GIVE_RETRY_MS,
+                        },
+                    );
+                return;
+            }
+        };
+        self.flow_gives
+            .said
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(project);
+        crate::log_line!(
+            "flow: {project} {name}: task {}: given to {node}/{agent}, waiting for its claim",
+            give.task
+        );
+        self.flow_gives
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                project.to_string(),
+                PendingGive {
+                    before: before.run.clone(),
+                    reference: Some(reference.clone()),
+                    until_ms: now_ms
+                        + u64::try_from(crate::dispatch_ref::DispatchRefs::FLOW_FOR.as_millis())
+                            .unwrap_or(u64::MAX),
+                },
+            );
+        self.flow_gives
+            .sends
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(FlowSend {
+                project: project.to_string(),
+                reference,
+                before: before.run.clone(),
+                reply,
+            });
+    }
+
+    /// The routed gives the serving loop waits on, taken once.
+    pub(crate) fn take_flow_sends(&self) -> Vec<FlowSend> {
+        std::mem::take(
+            &mut *self
+                .flow_gives
+                .sends
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
+    }
+
+    /// S3d-3b: the machine answered the give that carried `reference`, made from the run `before` of `project`'s flow, at `now_ms`. The
+    /// reference is spent (its claim's provenance verified only on a done answer). A refusal pauses that run, refused, once, while it is
+    /// still the run stored; a give that may go later is tried again after [`GIVE_RETRY_MS`].
+    pub(crate) fn flow_give_answered(
+        &self,
+        project: &str,
+        reference: &[u8],
+        before: &FlowRuntime,
+        answer: GiveAnswer,
+        now_ms: u64,
+    ) {
+        self.dispatch_answered(reference, answer == GiveAnswer::Done);
+        let mut g = self.lock();
+        {
+            let mut pending = self
+                .flow_gives
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if pending
+                .get(project)
+                .is_some_and(|p| p.reference.as_deref() == Some(reference))
+            {
+                pending.remove(project);
+                if answer == GiveAnswer::Wait {
+                    pending.insert(
+                        project.to_string(),
+                        PendingGive {
+                            before: before.clone(),
+                            reference: None,
+                            until_ms: now_ms + GIVE_RETRY_MS,
+                        },
+                    );
+                }
+            }
+        }
+        let GiveAnswer::Refused(code) = answer.clone() else {
+            return;
+        };
+        if self.superseded().is_some() {
+            return;
+        }
+        let Some((_, mut flow)) = self.boards.flow(project) else {
+            return;
+        };
+        if flow.run != *before {
+            return;
+        }
+        let Some(run) = flow.run.run.as_mut().filter(|r| r.paused.is_none()) else {
+            return;
+        };
+        run.paused = Some(agora_core::flow_run::Pause::Refused);
+        let Ok((key, notices)) = self.restore_board(&mut g, project, now_ms) else {
+            return;
+        };
+        for notice in &notices {
+            crate::server::board_notice(self, notice);
+        }
+        let checkpoint = self.boards.checkpoint(project);
+        crate::log_line!(
+            "flow: {project}: the give was refused there ({code:?}); the run waits for the owner"
+        );
+        self.boards.set_flow(project, Some(flow));
+        if let Err(e) = self.store_board(&mut g, project, &key, Vec::new(), (&[], None), now_ms) {
+            self.boards.restore(project, checkpoint);
+            crate::log_line!("flow: shared board {project} not stored: {e:?}");
+        }
+    }
+
+    /// S3d-3b: whether a claim carrying a flow's give reference bound to `bound` may go on, under the hub's lock: the flow it gave under
+    /// is still the one enabled on `project`, and its run is still the one it gave from (stopped, replaced or moved on: the claim is
+    /// refused, `flow.not_enabled`, and nothing moves).
+    pub(super) fn flow_claim_holds(
+        &self,
+        project: &str,
+        bound: &crate::dispatch_ref::FlowBound,
+    ) -> bool {
+        self.boards.flow(project).is_some_and(|(kept, flow)| {
+            kept.sha256 == bound.sha256
+                && flow.run.state == FlowState::Enabled
+                && flow.run == bound.before
+        })
+    }
+
+    /// S3d-3b: the claim of a flow's give is made (at `claim_revision`, when the board numbered it): the run with the give in it is set,
+    /// and the history of the steps it took is `project`'s to store with the claim (`by`: who enabled it).
+    pub(super) fn flow_claimed(
+        &self,
+        project: &str,
+        bound: &crate::dispatch_ref::FlowBound,
+        claim_revision: Option<u64>,
+        now_ms: u64,
+    ) -> Vec<Body> {
+        let Some((kept, flow)) = self.boards.flow(project) else {
+            return Vec::new();
+        };
+        let name = <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
+            .map(|s| s.name)
+            .unwrap_or_default();
+        let mut run = bound.after.clone();
+        if let (Some(agora_core::flow_run::Phase::Given { claim_revision: at }), Some(revision)) =
+            (run.run.as_mut().map(|r| &mut r.phase), claim_revision)
+        {
+            *at = revision;
+        }
+        self.boards.set_flow(
+            project,
+            Some(crate::board::teams::HubFlow {
+                run,
+                by: flow.by.clone(),
+            }),
+        );
+        flow_step_bodies(project, &name, &flow.by, &bound.taken, now_ms)
     }
 }

@@ -1011,7 +1011,7 @@ impl Router {
                 .with("capability", "directory.list"));
         }
         // ADR-0058: a node that cannot switch an agent's mode or model is never sent the command.
-        let switch = match request.command {
+        let switch = match &request.command {
             Some(command_request::Command::AgentSetMode(_)) => Some("agent.set_mode"),
             Some(command_request::Command::AgentSetModel(_)) => Some("agent.set_model"),
             // ADR-0060: a node that cannot resume agents is never sent the command.
@@ -1019,6 +1019,11 @@ impl Router {
             // ADR-0090: a node that cannot set an option or cancel a turn is never sent the command.
             Some(command_request::Command::AgentSetConfig(_)) => Some("agent.set_config"),
             Some(command_request::Command::AgentCancelTurn(_)) => Some("agent.cancel_turn"),
+            // ADR-0169 Amendment A decision 3 (t-6269 S3d-3b): a flow's give goes only to a node that checks it, which an older one,
+            // reading it as a person's dispatch, does not.
+            Some(command_request::Command::TaskDispatch(d)) if d.flow_give.is_some() => {
+                Some(agora_protocol::handshake::FLOW_SHARED_V1)
+            }
             // ADR-0095: a node that cannot dispatch a task is never sent the command.
             Some(command_request::Command::TaskDispatch(_)) => Some("task.dispatch"),
             Some(command_request::Command::GithubPollNow(_)) => {

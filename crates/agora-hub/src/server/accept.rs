@@ -602,8 +602,29 @@ pub(super) async fn run_shared_flows(hub: Arc<Hub>) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        let hub = Arc::clone(&hub);
-        let _ = tokio::task::spawn_blocking(move || hub.drive_shared_flows(now_ms())).await;
+        let driven = Arc::clone(&hub);
+        let _ = tokio::task::spawn_blocking(move || driven.drive_shared_flows(now_ms())).await;
+        // S3d-3b: each give it routed is answered by its machine, or not in time; the run reads the answer under the lock.
+        for send in hub.take_flow_sends() {
+            let hub = Arc::clone(&hub);
+            tokio::spawn(async move {
+                let resp = tokio::time::timeout(super::client::COMMAND_DEADLINE, send.reply)
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
+                let answer = crate::hub::GiveAnswer::of(resp.as_ref());
+                let _ = tokio::task::spawn_blocking(move || {
+                    hub.flow_give_answered(
+                        &send.project,
+                        &send.reference,
+                        &send.before,
+                        answer,
+                        now_ms(),
+                    );
+                })
+                .await;
+            });
+        }
     }
 }
 

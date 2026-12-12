@@ -262,6 +262,12 @@ it, until the window has a place for it (the follow-up stays); when the project 
 - Built (S3d-3a): the node's half of decision 2. A carried `flow_give` is checked against the statement and team the node kept
   (`hub-teams.json` now keeps the statement's members and roles), dispatched as `flow:<name>` through the shared claim with the hub's
   reference, and recorded as delivered beside the kept flow (the holder of decision 4), dropped with it. Dormant until S3d-4.
+- Built (S3d-3b-1): the hub's half of decision 2. The runner gives to the first bound agent running on a machine that agreed on
+  `flow.shared.v1` (the router carries a `flow_give` to no other), with a reference bound to the run (`dispatch_ref::FlowBound`); the
+  machine's claim with it goes on only while the run is the one given from and stores the run with the give in its own transaction.
+  One give in flight per flow; a refusal pauses the run, refused; a give that may go later is tried again. A hub restart forgets a
+  give in flight, so a card its machine claimed meanwhile is refused at the next give (the threat-model row comes with S3d-5). The
+  plan-limit route (critical or exhausted: the leader is told instead) is S3d-3b-2.
 
 ### Build order
 

@@ -47,6 +47,19 @@ struct Issued {
     transfer: Option<Transfer>,
     /// t-6239 (decision 13 a): the leader whose give this is, and the grant version it gave under (`None`: a person's own dispatch).
     give: Option<TransferLeader>,
+    /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3b): the flow whose give this is, and the run its claim stores.
+    flow: Option<FlowBound>,
+}
+
+/// ADR-0169 Amendment A decision 2 (t-6269 S3d-3b): what a flow's give reference is bound to besides its task, node and agent: the flow
+/// in force, the run as the board committed it when the hub gave (the claim goes on only while it still is), the run with the give in
+/// it, which the claim stores in its own transaction, and the steps it records in the task's history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FlowBound {
+    pub(crate) sha256: [u8; 32],
+    pub(crate) before: agora_mesh::flow_drive::FlowRuntime,
+    pub(crate) after: agora_mesh::flow_drive::FlowRuntime,
+    pub(crate) taken: Vec<agora_mesh::flow_drive::Taken>,
 }
 
 /// ADR-0156 slice 3 (t-3205 S8b, agora-ac): what a transfer's reference is bound to besides its task, node, agent and the claim revision
@@ -119,6 +132,7 @@ impl DispatchRefs {
                 ttl: ISSUED_FOR,
                 transfer: None,
                 give: None,
+                flow: None,
             },
         );
         Some(reference)
@@ -166,6 +180,52 @@ impl DispatchRefs {
         g.get_mut(&reference)?.give = Some(leader);
         Some(reference)
     }
+
+    /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3b): a new reference for the flow's give of `task` of `project` to `agent` on `node`;
+    /// its person is `by`, who enabled the flow. It waits [`TRANSFER_FOR`] only: the runner gives again once it has passed.
+    #[allow(clippy::too_many_arguments)] // each is one part the reference is bound to
+    pub(crate) fn issue_flow(
+        &self,
+        by: &str,
+        project: &str,
+        task: &str,
+        node: &str,
+        agent: &str,
+        bound: FlowBound,
+        now: Instant,
+    ) -> Option<Vec<u8>> {
+        let reference = self.issue(by, project, task, node, agent, now)?;
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let record = g.get_mut(&reference)?;
+        record.ttl = TRANSFER_FOR;
+        record.flow = Some(bound);
+        Some(reference)
+    }
+
+    /// ADR-0169 Amendment A decision 2: what a flow's give `reference` is bound to, when it is a flow's, unused, in time and issued for this
+    /// claim.
+    pub(crate) fn flow(
+        &self,
+        reference: &[u8],
+        node: &str,
+        project: &str,
+        task: &str,
+        agent: &str,
+    ) -> Option<FlowBound> {
+        let issued = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let record = issued.get(reference)?;
+        let bound = record.flow.clone()?;
+        (!record.consumed
+            && record.node == node
+            && record.project == project
+            && record.task == task
+            && record.agent == agent
+            && record.at.elapsed() < record.ttl)
+            .then_some(bound)
+    }
+
+    /// The time a flow's give reference waits for its claim.
+    pub(crate) const FLOW_FOR: Duration = TRANSFER_FOR;
 
     /// t-6239: the leader and grant version a give's `reference` is bound to, when it is a give's, unused, in time and issued for this
     /// claim.
