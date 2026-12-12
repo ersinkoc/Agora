@@ -5372,6 +5372,98 @@ mod server_tests {
             .map_or(0, |u| u.count)
     }
 
+    /// t-6322 (ADR-0167 Amendment B): a run's end makes it dormant only when the machine's `mesh.wake_resume` is not off, the ledger
+    /// says it ended by itself with its run known, and the owner did not decline standby for that run; at a node's start the agents
+    /// whose run ended by itself within the keep time (and are not running) are dormant again, and none under `off`.
+    #[test]
+    fn only_a_run_that_ended_by_itself_goes_dormant_and_comes_back_at_a_start() {
+        use crate::mesh_notice::WakeTerminal;
+        use agora_protocol::v1::{self, event::Body};
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-leave-ended-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ledger = crate::ledger::Ledger::in_memory();
+        let started = |id: &str, run: u8| {
+            Body::AgentStarted(v1::AgentStarted {
+                agent_id: id.into(),
+                project_id: "p".into(),
+                worktree_id: "/wt/a".into(),
+                kind: "fake".into(),
+                run_id: vec![run; 16],
+                ..Default::default()
+            })
+        };
+        let exited = |id: &str, code: i32| {
+            Body::AgentExited(v1::AgentExited {
+                agent_id: id.into(),
+                exit_code: code,
+            })
+        };
+        let now = now_ms();
+        for (id, run) in [("a1", 1), ("a2", 2), ("a3", 3), ("a4", 4)] {
+            ledger.observe(&started(id, run), now);
+        }
+        ledger.observe(&exited("a1", 0), now);
+        ledger.observe(&exited("a2", crate::ledger::STOPPED_ON_REQUEST), now);
+        ledger.observe(&exited("a3", 1), now);
+        ledger.observe(&exited("a4", 0), now);
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        server.mesh.lock().unwrap().reserve_ids(10_000, 20_000);
+        for id in ["a1", "a2", "a3", "a4", "b1"] {
+            server.register(notice_info(id)).unwrap();
+        }
+        let dormant = |s: &MeshServer, id: &str| s.is_dormant(&AgentId::new(id));
+        // Under `off` nothing goes dormant.
+        server.notices().set_wake_resume(WakeTerminal::Off);
+        server.leave_ended(&AgentId::new("a4"), "finished", &ledger);
+        assert!(!dormant(&server, "a4"));
+        server.notices().set_wake_resume(WakeTerminal::Leader);
+        server.leave_ended(&AgentId::new("a1"), "finished", &ledger);
+        server.leave_ended(&AgentId::new("a2"), "finished", &ledger);
+        server.leave_ended(&AgentId::new("a3"), "crashed", &ledger);
+        assert!(dormant(&server, "a1"), "its own end");
+        assert!(!dormant(&server, "a2"), "a stop someone asked for");
+        assert!(
+            dormant(&server, "a3"),
+            "a crash the node gave up on is its own end too"
+        );
+        // Its mail is kept: a message to it is taken, and noted for the resume.
+        let b = AgentId::new("b1");
+        server
+            .mesh
+            .lock()
+            .unwrap()
+            .send_message(&b, "a1", "hello", &[], None, now_ms())
+            .unwrap();
+        assert!(server
+            .mesh
+            .lock()
+            .unwrap()
+            .send_message(&b, "a2", "hello", &[], None, now_ms())
+            .is_err());
+        let arrivals = server.take_dormant_arrivals();
+        assert_eq!(arrivals.len(), 1);
+        assert_eq!(arrivals[0].0.as_str(), "a1");
+        // Forgotten: dropped.
+        assert!(server.forget_dormant(&AgentId::new("a3")));
+        assert!(!dormant(&server, "a3"));
+        drop(server);
+        // A node's start: those that ended by itself (and are not running now) are dormant again; none under `off`.
+        let again = MeshServer::new(&dir.join("m2"), Limits::default()).unwrap();
+        again.notices().set_wake_resume(WakeTerminal::Off);
+        again.restore_dormants(&ledger, "n", &[]);
+        assert!(!dormant(&again, "a1"));
+        again.notices().set_wake_resume(WakeTerminal::Any);
+        again.restore_dormants(&ledger, "n", &["a4"]);
+        assert!(dormant(&again, "a1") && dormant(&again, "a3"));
+        assert!(!dormant(&again, "a2"), "stopped on request");
+        assert!(!dormant(&again, "a4"), "running again");
+        drop(again);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// t-6322 (ADR-0167 Amendment B): a run that ended by itself and went dormant keeps its inbox and read mark through a restart of
     /// the node: what came while it was dormant is written with the run that ended, put back at the next start before the sweep, and
     /// the agent that comes back (a resume keeps its id) finds it all, read as far as it had read.

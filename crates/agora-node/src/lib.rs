@@ -58,6 +58,7 @@ pub mod limits;
 pub mod link_renewal;
 pub mod link_state;
 pub mod machine;
+pub mod mail_resume;
 pub mod manifests;
 pub mod mesh_notice;
 pub mod mesh_server;

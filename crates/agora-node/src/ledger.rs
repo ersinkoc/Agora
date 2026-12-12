@@ -957,6 +957,19 @@ impl Ledger {
         self.st().entries.values().cloned().collect()
     }
 
+    /// t-6322 (ADR-0167 Amendment B): the agents whose last run ended by itself, with that run known, and ended after `since_ms`:
+    /// those a node may keep dormant for mail.
+    pub fn ended_by_itself(&self, since_ms: u64) -> Vec<Entry> {
+        self.st()
+            .entries
+            .values()
+            .filter(|e| {
+                e.ended && e.end == END_SELF && e.run.is_some() && e.updated_at_ms > since_ms
+            })
+            .cloned()
+            .collect()
+    }
+
     /// The agents found interrupted and still offered, oldest id first.
     pub fn interrupted(&self) -> Vec<Entry> {
         let mut v: Vec<Entry> = self

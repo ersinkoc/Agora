@@ -145,6 +145,20 @@ pub struct Provenance {
     pub name: String,
 }
 
+/// t-6322 (ADR-0167 Amendment B): the direct items filed into a dormant agent's inbox since the node last asked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DormantArrivals {
+    pub count: usize,
+    /// The newest item's number.
+    pub newest: u64,
+    /// Who sent them, `(node, from)` as each item's provenance says, the first [`DORMANT_SENDERS_KEPT`] distinct ones: the node
+    /// resumes for its leader's items only under `mesh.wake_resume = leader`.
+    pub senders: Vec<(String, String)>,
+}
+
+/// t-6322: how many distinct senders [`DormantArrivals`] keeps.
+pub const DORMANT_SENDERS_KEPT: usize = 16;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskAcceptance {
     pub project_id: String,
@@ -744,7 +758,7 @@ pub struct Mesh {
     /// their inbox is kept. Their inbox and read mark stay in `inboxes` and `read_marks`; they are in no list and in no `#channel`.
     dormant: BTreeMap<AgentId, (AgentInfo, u64)>,
     /// t-6322: direct items filed into a dormant inbox since the node last asked: how many, and the newest one's number.
-    dormant_arrivals: BTreeMap<AgentId, (usize, u64)>,
+    dormant_arrivals: BTreeMap<AgentId, DormantArrivals>,
     /// ADR-0175 decision 6 (t-6332): the newest inbox item a hook's fixed mail line covered for each registered agent ([`Mesh::told`]).
     told: BTreeMap<AgentId, u64>,
     /// ADR-0175 decision 6 (t-6332): what each registered agent's senders were told of its unread items ([`Mesh::overdue`]).
@@ -1267,18 +1281,17 @@ impl Mesh {
     }
 
     /// t-6322: who a dormant agent was, while it is dormant at `now_ms`.
-    fn dormant_info(&self, agent: &AgentId, now_ms: u64) -> Option<AgentInfo> {
+    pub fn dormant_info(&self, agent: &AgentId, now_ms: u64) -> Option<AgentInfo> {
         self.dormant
             .get(agent)
             .filter(|(_, until)| *until > now_ms)
             .map(|(info, _)| info.clone())
     }
 
-    /// t-6322: the dormant agents that got direct items since the last call: `(agent, how many, newest item's number)`.
-    pub fn take_dormant_arrivals(&mut self) -> Vec<(AgentId, usize, u64)> {
+    /// t-6322: the dormant agents that got direct items since the last call.
+    pub fn take_dormant_arrivals(&mut self) -> Vec<(AgentId, DormantArrivals)> {
         std::mem::take(&mut self.dormant_arrivals)
             .into_iter()
-            .map(|(id, (n, newest))| (id, n, newest))
             .collect()
     }
 
@@ -1832,9 +1845,16 @@ impl Mesh {
             // t-6322: a dormant agent's mail is noted for the node, which may resume it.
             if self.dormant.contains_key(r) {
                 let n = inbox_message_number(&m.id).unwrap_or(0);
-                let e = self.dormant_arrivals.entry(r.clone()).or_insert((0, 0));
-                e.0 += 1;
-                e.1 = e.1.max(n);
+                let e = self.dormant_arrivals.entry(r.clone()).or_default();
+                e.count += 1;
+                e.newest = e.newest.max(n);
+                let sender = (
+                    m.provenance.node.clone(),
+                    m.provenance.from.as_str().to_string(),
+                );
+                if e.senders.len() < DORMANT_SENDERS_KEPT && !e.senders.contains(&sender) {
+                    e.senders.push(sender);
+                }
             }
             let inbox = self.inboxes.entry(r.clone()).or_default();
             inbox.push_back(m.clone());
@@ -4132,7 +4152,17 @@ mod tests {
             .is_err());
         let arrivals = m.take_dormant_arrivals();
         assert_eq!(arrivals.len(), 1);
-        assert_eq!((arrivals[0].0.as_str(), arrivals[0].1), ("b", 3));
+        assert_eq!((arrivals[0].0.as_str(), arrivals[0].1.count), ("b", 3));
+        assert_eq!(
+            arrivals[0].1.senders.len(),
+            3,
+            "{:?}",
+            arrivals[0].1.senders
+        );
+        assert!(arrivals[0]
+            .1
+            .senders
+            .contains(&("laptop".to_string(), "a".to_string())));
         assert!(m.take_dormant_arrivals().is_empty(), "taken once");
         // The same id comes back: its inbox and read mark are where they were.
         m.join(agent("b", "p", "server"), 4);

@@ -280,7 +280,7 @@ pub(super) fn resume_round(
         let Some(_running) = ctx.admit() else {
             return;
         };
-        match crate::control::resume_agent(ctx, &id, false, carry) {
+        match crate::control::resume_agent(ctx, &id, false, carry, false) {
             Ok(_) => {
                 ledger.mark_auto_resumed(&id, now_ms());
                 brought += 1;
@@ -296,6 +296,94 @@ pub(super) fn resume_round(
                     .collect::<Vec<_>>()
                     .join(",")
             ),
+        }
+    }
+}
+
+/// t-6322 (ADR-0167 Amendment B): one round of the resume for mail. What the broker filed for dormant agents is noted; each agent
+/// whose grace is over is resumed when the machine's `mesh.wake_resume` covers its items and the bounds allow it, under the same
+/// checks as any resume ([`crate::control::resume_agent`] `for_mail`). Each try is a line of the notices' record.
+pub(super) fn mail_resume_round(
+    ctx: &ControlContext,
+    mesh: &crate::mesh_server::MeshServer,
+    state: &mut crate::mail_resume::MailResume,
+) {
+    use crate::mesh_notice::WakeTerminal;
+    let now = Instant::now();
+    let notices = mesh.notices();
+    for (agent, arrivals) in mesh.take_dormant_arrivals() {
+        // t-6321's look never waits for the hub: asked now, its answer is kept by the time the grace is over.
+        if notices.wake_resume() == WakeTerminal::Leader {
+            let _ = mesh.leader_of_dormant(&agent);
+        }
+        state.note(agent, arrivals, now);
+    }
+    for due in state.take_due(now) {
+        if !mesh.is_dormant(&due.agent) {
+            state.forget(&due.agent);
+            continue;
+        }
+        let line = notices.wake_resume();
+        let leader = (line == WakeTerminal::Leader)
+            .then(|| mesh.leader_of_dormant(&due.agent))
+            .flatten();
+        match crate::mail_resume::covers(line, &due.senders, leader.as_ref()) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(word) => {
+                notices.audit_resume(&due.agent, due.count, &format!("skipped reason={word}"));
+                continue;
+            }
+        }
+        // Point 5: never while its kind's plan says `critical` or `exhausted` (the same items are looked at again after a newer one).
+        if mesh
+            .dormant_kind(&due.agent)
+            .is_some_and(|kind| notices.plan_limit(&kind, now_ms()).is_some())
+        {
+            notices.audit_resume(&due.agent, due.count, "skipped reason=plan_limit");
+            continue;
+        }
+        if let Err(word) = state.bounds(&due.agent, now) {
+            notices.audit_resume(&due.agent, due.count, &format!("skipped reason={word}"));
+            continue;
+        }
+        // As a command is: counted while it runs, and not begun once the node is stopping (the agent stays dormant).
+        let Some(_running) = ctx.admit() else {
+            return;
+        };
+        match crate::control::resume_agent_as(ctx, due.agent.as_str(), false, false, true) {
+            Ok((_, fresh)) => {
+                state.tried(&due, true, now);
+                notices.resumed_for_mail(&due.agent);
+                // Why it came back: how many senders' items, and whether it began a new session (its kind had none to continue).
+                notices.audit_resume(
+                    &due.agent,
+                    due.count,
+                    &format!(
+                        "resumed senders={} fresh={}",
+                        due.senders.len(),
+                        u8::from(fresh)
+                    ),
+                );
+                crate::log_line!("resume: {}: brought back for mail", due.agent.as_str());
+            }
+            Err(e) => {
+                state.tried(&due, false, now);
+                let word = match e.code {
+                    agora_protocol::ErrorCode::AgentFolderChanged
+                    | agora_protocol::ErrorCode::AgentSessionMissing
+                    | agora_protocol::ErrorCode::AgentParentNotRunning
+                    | agora_protocol::ErrorCode::AgentNotInterrupted => "not_resumable",
+                    _ => "failed",
+                };
+                notices.audit_resume(&due.agent, due.count, &format!("skipped reason={word}"));
+                // Operational log: the code only, never a folder or a session id.
+                crate::log_line!(
+                    "resume: {}: for mail refused {}",
+                    due.agent.as_str(),
+                    e.code.as_str()
+                );
+            }
         }
     }
 }
@@ -449,6 +537,7 @@ impl Node {
         for t in [
             self.ticker.take(),
             self.resume_wait.take(),
+            self.mail_resume.take(),
             self.git_watch.take(),
             self.held_watch.take(),
             self.github_watch.take(),

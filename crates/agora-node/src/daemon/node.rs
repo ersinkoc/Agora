@@ -120,6 +120,7 @@ impl Node {
         // ADR-0147: whether idle agents here are told of waiting messages, and the record of each notice.
         mesh.notices().set_policy(policy.tell_idle.clone());
         mesh.notices().set_wake_terminal(policy.wake_terminal);
+        mesh.notices().set_wake_resume(policy.wake_resume);
         mesh.notices().set_audit_dir(&cfg.data_dir);
         // ADR-0167: whether the owner may enroll agents here in standby, and where the requests and bound runs are kept.
         mesh.notices()
@@ -341,6 +342,11 @@ impl Node {
         // ADR-0039: every agent the holder kept has joined the mesh again and got its renewed leases back; the rest are not taken up.
         mesh.forget_unadopted_lease_renewals();
         mesh.release_unadopted_local_board_claims();
+        // t-6322 (ADR-0167 Amendment B): runs that ended by itself are dormant for mail again, their kept inboxes put back first.
+        {
+            let running: Vec<&str> = taken_up.iter().map(|(id, _)| id.as_str()).collect();
+            mesh.restore_dormants(&ledger, &cfg.node_id, &running);
+        }
         // ADR-0079: the inboxes of runs no agent taken up runs as (they ended while no node was there) go.
         mesh.sweep_inboxes();
         let views = sup.list();
@@ -1055,6 +1061,7 @@ impl Node {
         );
         resume_round(&ctx, &ledger, &mut waiting, carry_on);
         let resume_ctx = Arc::clone(&ctx);
+        let mail_ctx = Arc::clone(&ctx);
         let commands = Arc::clone(&ctx);
         let server = ControlServer::start(&cfg.socket, ctx)?;
 
@@ -1307,6 +1314,10 @@ impl Node {
                             )
                         }));
                         limits.extend(quota.due(at));
+                        // t-6322: a window's numbers sent changed; the resume for mail's plan-limit gate reads them.
+                        if !limits.is_empty() {
+                            mesh.notices().set_plan_windows(quota.sent());
+                        }
                         if !limits.is_empty() {
                             ev.record_bodies(
                                 limits.into_iter().map(Body::AgentQuotaObserved).collect(),
@@ -1340,12 +1351,12 @@ impl Node {
                                 SupervisorEvent::Exited { agent, status }
                                     if status.success() && !crate::stop_or_shutdown() =>
                                 {
-                                    mesh.unregister_because(agent, "finished");
+                                    mesh.leave_ended(agent, "finished", &ledger_tick);
                                 }
                                 SupervisorEvent::GaveUp { agent, .. }
                                     if !crate::stop_or_shutdown() =>
                                 {
-                                    mesh.unregister_because(agent, "crashed");
+                                    mesh.leave_ended(agent, "crashed", &ledger_tick);
                                 }
                                 _ => {}
                             }
@@ -1895,6 +1906,25 @@ impl Node {
                 None
             })
         };
+        // t-6322 (ADR-0167 Amendment B): the resume for mail, a look a second. Started with the other resumes, after every step that
+        // can fail.
+        let mail_resume = {
+            let (mesh, stop) = (Arc::clone(&mesh), Arc::clone(&stop));
+            Some(
+                std::thread::Builder::new()
+                    .name("agora-mail-resume".into())
+                    .spawn(move || {
+                        let mut state = crate::mail_resume::MailResume::default();
+                        while !stop.load(Ordering::Acquire) {
+                            mail_resume_round(&mail_ctx, &mesh, &mut state);
+                            let until = Instant::now() + MAIL_RESUME_EVERY;
+                            while Instant::now() < until && !stop.load(Ordering::Acquire) {
+                                std::thread::sleep(TICK);
+                            }
+                        }
+                    })?,
+            )
+        };
         // Started last, after every step that can fail: a node that did not start leaves nothing resuming behind it.
         let resume_wait = if waiting.is_empty() {
             None
@@ -1939,6 +1969,7 @@ impl Node {
             stop,
             ticker: Some(ticker),
             resume_wait,
+            mail_resume,
             git_watch: Some(git_watch),
             held_watch,
             github_watch,

@@ -236,6 +236,28 @@ given no mesh tools (no `[mcp]`, as antigravity's) and nothing finished MCP `ini
 first seeing it. It clears as soon as something connects (a person may run an agent in a plain shell), and the node never types a
 wake into such an agent, since it could not read its inbox.
 
+**Resume for mail (Amendment B, t-6322).** The node policy line `mesh.wake_resume = off | leader | any` (default `leader`; any other
+value and an unreadable policy file are `off`; read when the node starts) is the owner's consent to resume an agent of this machine
+whose run **ended by itself** (its process exited, or the node gave up restarting it; the session ledger keeps why each run ended,
+`end` `self` or `request`), when a direct item comes for it. Such a run is kept *dormant* instead of leaving the mesh: its tasks,
+leases and asks are given back and the `presence` notice goes as before, but its inbox and read mark are kept for 7 days, and a direct
+message, a reply, another machine's post or a person's message is still filed there (never an `ask`, a `#channel` post, the hub's
+team or board notices, or for now a handoff: those stay `mesh.recipient_unknown`). A dormant agent is in no list and is not a
+caller. Its kept inbox is written as a running one's is and comes back after a restart of the node. 20 s after an agent's first item,
+the node resumes it when the line covers its items (`any`; under `leader`, an item from the project's bound leader as the machine's
+line above reads it, `skipped reason=no_leader` with none known), never while a plan window of its kind not reset yet says
+`critical` or `exhausted` (`skipped reason=plan_limit`; per kind, so a machine with several accounts of a kind holds back for any of
+them), at most 3 times per agent and 10 per machine an hour
+(`skipped reason=resume_budget` / `machine_budget`), never again for the same items after a try failed (`not_resumable` for a folder
+gone or changed, a parent not running or a picked conversation with no session; `failed` otherwise). The resume is ADR-0060's, with
+every one of its checks: the same id, in the same folder and project, with its confinement and settings, its kind's own session
+where it has one, else a new process in that folder. Back on the mesh, the agent finds its items in its inbox; a terminal agent the
+machine's `mesh.wake_terminal` covers gets the fixed notice as above, without waiting for a first turn (no person opened that
+session); the quiet time, the empty box and the typed check still hold. Each try is a line of
+`<data>/mesh-notices.log`: `<ms> mesh_resume <ID> count=<n> resumed senders=<k> fresh=<0|1>` (how many distinct senders' items
+brought it back, and whether it began a new session) or `… skipped reason=<word>`. A person's stop, the owner's
+per-run `agora agent standby ID off`, forgetting the agent, or the line `off` keep an agent from going dormant or drop it.
+
 ## Safety rules
 
 **A big board (t-568).** A `task_list` answer carries at most 512 KiB of rows (`agora_mesh::mcp::TASK_LIST_BUDGET`, half the hub's

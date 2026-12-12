@@ -780,7 +780,7 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         }),
         Cmd::AgentResume(a) => {
             // A person pressed Resume: they are there and can say what they want, so no "carry on" message (ADR-0060 Amendment A).
-            resume_agent(ctx, &a.agent_id, a.new_session, false).map(|r| v1::CommandOk {
+            resume_agent(ctx, &a.agent_id, a.new_session, false, false).map(|r| v1::CommandOk {
                 result: Some(Ok_::AgentLaunch(r)),
             })
         }
@@ -1596,6 +1596,10 @@ pub(super) fn forget_agent(ctx: &ControlContext, agent_id: &str) -> Result<v1::C
             ledger.forget(agent_id);
         }
     };
+    // t-6322 (ADR-0167 Amendment B): a forgotten agent is never resumed for mail: what was kept for it goes.
+    if let Some(mesh) = &ctx.mesh {
+        mesh.forget_dormant(&id);
+    }
     // Written, and the files removed, after the lock is let go (no disk work under the supervisor's lock). No take-up comes meanwhile
     // (that happens only as the node starts) and no resume (the ledger no longer offers the agent).
     if let Some(ledger) = &ctx.ledger {
@@ -1639,21 +1643,39 @@ pub(super) fn stop_survivor(
 /// gone or changed identity (ADR-0052), for a helper whose parent does not run (ADR-0057; its grants and approvals are not restored),
 /// and by the same confinement and limits as a start. The routed path checks the device signature before this (`Grants`).
 /// `carry_on` (Amendment A, only for the node's own automatic resume of an agent that was working): the resume carries the kind's one
-/// "carry on" message when its manifest has one; the ledger then records that it was sent.
+/// "carry on" message when its manifest has one; the ledger then records that it was sent. `for_mail` (ADR-0167 Amendment B, only
+/// for the node's own resume of a dormant agent its mail came for): an agent whose run ended by itself (`end` `self`) is resumed as
+/// an interrupted one is; every other check holds.
 pub(crate) fn resume_agent(
     ctx: &ControlContext,
     agent_id: &str,
     new_session: bool,
     carry_on: bool,
+    for_mail: bool,
 ) -> Result<v1::AgentLaunchResult, Error> {
+    resume_agent_as(ctx, agent_id, new_session, carry_on, for_mail).map(|(r, _)| r)
+}
+
+/// [`resume_agent`], also saying whether the agent began a new session (t-6322: the resume for mail's audit says it).
+pub(crate) fn resume_agent_as(
+    ctx: &ControlContext,
+    agent_id: &str,
+    mut new_session: bool,
+    carry_on: bool,
+    for_mail: bool,
+) -> Result<(v1::AgentLaunchResult, bool), Error> {
     let ledger = ctx
         .ledger
         .as_ref()
         .ok_or_else(|| capability_missing("agent.resume"))?;
     let not_interrupted = || Error::new(ErrorCode::AgentNotInterrupted).with("agent_id", agent_id);
+    // t-6322: for mail, a run that ended by itself is resumed as an interrupted one is.
+    let resumable = |e: &crate::ledger::Entry| {
+        e.interrupted() || (for_mail && e.ended && e.end == crate::ledger::END_SELF)
+    };
     let entry = ledger
         .get(agent_id)
-        .filter(crate::ledger::Entry::interrupted)
+        .filter(resumable)
         .ok_or_else(not_interrupted)?;
     let id = AgentId::new(agent_id);
     let folder = PathBuf::from(&entry.folder);
@@ -1670,7 +1692,12 @@ pub(crate) fn resume_agent(
     {
         let sup = ctx.sup();
         let views = sup.list();
-        if views.iter().any(|v| v.id == id) {
+        // t-6322: a run that ended by itself while this node ran is still held by the supervisor, ended; only a resume for mail goes
+        // on with it (its ended entry is replaced below, under the lock). One it runs, or will restart, is never resumed.
+        if views
+            .iter()
+            .any(|v| v.id == id && (!for_mail || v.running || sup.live(&id)))
+        {
             return Err(not_interrupted());
         }
         if let Some(p) = &parent {
@@ -1681,10 +1708,16 @@ pub(crate) fn resume_agent(
             }
         }
         // The id goes on a command line for a terminal agent: checked here again, whatever the ledger holds.
-        if !new_session
-            && (!crate::session_files::argv_safe(&entry.session_id) || !sup.resumable(&entry.kind))
-        {
-            return Err(Error::new(ErrorCode::AgentSessionMissing).with("agent_id", agent_id));
+        let missing = !crate::session_files::argv_safe(&entry.session_id)
+            || !sup.resumable(&entry.kind)
+            || (for_mail && entry.session_id.is_empty());
+        if !new_session && missing {
+            // t-6322: for mail, a kind with no session to continue starts afresh in the same folder (ADR-0060), unless the person
+            // picked that conversation (ADR-0154: never replaced by a new one).
+            if !for_mail || entry.picked {
+                return Err(Error::new(ErrorCode::AgentSessionMissing).with("agent_id", agent_id));
+            }
+            new_session = true;
         }
     }
     // The folder must still be the one the agent worked in: there, a directory, with the same project identity (ADR-0052), and for a
@@ -1758,7 +1791,7 @@ pub(crate) fn resume_agent(
         // t-6088 B3: judged and prepared under the lock, its process started without it, then put back under it again.
         // ADR-0108: checked again under the supervisor's lock, under which a forget drops the agent from the ledger: a forget that came
         // after the check above is not undone by bringing the agent back (with the conversation it removed in its ring).
-        if !ledger.get(agent_id).is_some_and(|e| e.interrupted()) {
+        if !ledger.get(agent_id).is_some_and(|e| resumable(&e)) {
             return Err(not_interrupted());
         }
         // ADR-0047 decision 1: this agent's own confinement, by its project and kind.
@@ -1771,6 +1804,10 @@ pub(crate) fn resume_agent(
                     .to_protocol(),
             );
         }
+        // t-6322: a run that ended by itself while this node ran is still held by the supervisor, ended: it is resumed in place, as
+        // its own entry (the session, account, options and endpoint config of that run), and a failed try leaves it there as it was,
+        // ended. Any other resume restores the agent from the ledger first.
+        let held = for_mail && !sup.live(&id) && sup.list().iter().any(|v| v.id == id);
         if entry.directory && !entry.managed_worktree {
             sup.refuse_protected(
                 &restore.project.to_string(),
@@ -1780,14 +1817,18 @@ pub(crate) fn resume_agent(
             )
             .map_err(sup_err)?;
         }
-        sup.restore(restore).map_err(sup_err)?;
-        if let Some(p) = &parent {
-            sup.set_parent(&id, p);
+        if !held {
+            sup.restore(restore).map_err(sup_err)?;
+            if let Some(p) = &parent {
+                sup.set_parent(&id, p);
+            }
         }
         let mut step = match sup.prepare_resume(&id, checked) {
             Ok(step) => step,
             Err(e) => {
-                sup.unrestore(&id);
+                if !held {
+                    sup.unrestore(&id);
+                }
                 return Err(sup_err(e));
             }
         };
@@ -1795,7 +1836,7 @@ pub(crate) fn resume_agent(
         let spawned = step.spawn();
         let mut sup = ctx.sup();
         // ADR-0108 again: a forget while its process started drops it from the ledger; it is not brought back then.
-        if !ledger.get(agent_id).is_some_and(|e| e.interrupted()) {
+        if !ledger.get(agent_id).is_some_and(|e| resumable(&e)) {
             sup.cancel_starting(&id);
         }
         match sup.put_back_resume(*step, spawned, Instant::now()) {
@@ -1816,7 +1857,9 @@ pub(crate) fn resume_agent(
                 )
             }
             Err(failed) => {
-                sup.unrestore(&id);
+                if !held {
+                    sup.unrestore(&id);
+                }
                 drop(sup);
                 // Its new process is ended with the lock let go.
                 return Err(sup_err(failed.undo()));
@@ -1897,16 +1940,19 @@ pub(crate) fn resume_agent(
         ev.say_session_after_start(&ctx.supervisor, &id, None);
     }
     ctx.wake_git();
-    Ok(v1::AgentLaunchResult {
-        agent_id: agent_id.to_string(),
-        terminal_id: if has_terminal {
-            terminal_id_of(&id)
-        } else {
-            String::new()
+    Ok((
+        v1::AgentLaunchResult {
+            agent_id: agent_id.to_string(),
+            terminal_id: if has_terminal {
+                terminal_id_of(&id)
+            } else {
+                String::new()
+            },
+            workspace_id,
+            path,
         },
-        workspace_id,
-        path,
-    })
+        new_session,
+    ))
 }
 
 /// Git's own directory (or a file standing in for it in a linked worktree) is bookkeeping, not project content: its config

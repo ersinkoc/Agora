@@ -383,6 +383,12 @@ struct State {
     policy: TellIdle,
     /// ADR-0167 Amendment A: node policy `mesh.wake_terminal`.
     wake: WakeTerminal,
+    /// ADR-0167 Amendment B (t-6322): node policy `mesh.wake_resume`.
+    resume: WakeTerminal,
+    /// t-6322: each plan window's last numbers sent, `(kind, used_percent, resets_at_ms)` (`crate::usage_quota::QuotaGate::sent`).
+    plan_windows: Vec<(String, u32, u64)>,
+    /// t-6322: agents the node resumed for mail whose next run is not seen yet: that run's notice skips Amendment C's first turn.
+    for_mail: std::collections::HashSet<AgentId>,
     timing: Timing,
     runs: HashMap<AgentId, PerRun>,
     /// ADR-0167: standby wakes per run and window (`None`: [`STANDBY_BUDGET`] in [`STANDBY_WINDOW`]); tests shorten it.
@@ -441,6 +447,48 @@ impl Notices {
     /// ADR-0167 Amendment A: node policy `mesh.wake_terminal`.
     pub fn set_wake_terminal(&self, wake: WakeTerminal) {
         self.s().wake = wake;
+    }
+
+    /// t-6322: the plan windows' numbers as last sent.
+    pub fn set_plan_windows(&self, windows: Vec<(String, u32, u64)>) {
+        self.s().plan_windows = windows;
+    }
+
+    /// t-6322 (ADR-0167 Amendment B point 5): `critical` or `exhausted` when a window of `kind` not reset by `now_ms` says so (the
+    /// worst of them). Per kind: a machine with several accounts of a kind holds back for any of them.
+    pub fn plan_limit(&self, kind: &str, now_ms: u64) -> Option<&'static str> {
+        self.s()
+            .plan_windows
+            .iter()
+            .filter(|(k, _, resets)| k == kind && (*resets == 0 || *resets > now_ms))
+            .map(|(_, p, _)| *p)
+            .max()
+            .map(crate::quota_routes::level)
+            .filter(|l| matches!(*l, "critical" | "exhausted"))
+    }
+
+    /// t-6322 (ADR-0167 Amendment B point 4): the node resumed `agent` for mail; its next run's first notice does not wait for a first
+    /// turn (no person opened that session), the other gates hold.
+    pub fn resumed_for_mail(&self, agent: &AgentId) {
+        self.s().for_mail.insert(agent.clone());
+    }
+
+    /// ADR-0167 Amendment B (t-6322): node policy `mesh.wake_resume`.
+    pub fn set_wake_resume(&self, resume: WakeTerminal) {
+        self.s().resume = resume;
+    }
+
+    /// t-6322: the record of a resume for mail tried ([`audit_resume`]), where the notices' record goes.
+    pub fn audit_resume(&self, agent: &AgentId, count: usize, outcome: &str) {
+        let path = self.audit.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(path) = path {
+            audit_resume(&path, crate::daemon::now_ms(), agent, count, outcome);
+        }
+    }
+
+    /// ADR-0167 Amendment B (t-6322): the machine's consent to resume an agent whose run ended by itself for mail.
+    pub fn wake_resume(&self) -> WakeTerminal {
+        self.s().resume
     }
 
     /// ADR-0167 Amendment A: the machine's consent to wake its terminal agents, as it holds now: `off` too while `mesh.standby` is
@@ -632,6 +680,9 @@ impl Notices {
         let State {
             policy,
             wake: _,
+            resume: _,
+            plan_windows: _,
+            for_mail,
             timing,
             runs,
             budget,
@@ -648,6 +699,10 @@ impl Notices {
                     run: v.run,
                     ..PerRun::default()
                 };
+                // t-6322: a run the node resumed for mail counts as having had its first turn.
+                if v.run.is_some() && for_mail.remove(&v.id) {
+                    r.worked = true;
+                }
             }
             if r.turned && !v.turned {
                 r.worked = false;
@@ -837,6 +892,16 @@ impl Notices {
 /// stop a notice). Never any text of a message. Past [`AUDIT_MAX_BYTES`] the file is moved aside first (one older file kept). The line
 /// is written whole in one write on a file opened for appending, so lines of notices finishing at once never interleave (t-2311).
 pub fn audit(path: &Path, now_ms: u64, agent: &AgentId, count: usize, outcome: Outcome) {
+    audit_line(path, now_ms, "mesh_notice", agent, count, &outcome.words());
+}
+
+/// t-6322 (ADR-0167 Amendment B point 5): one line of a resume for mail tried, `<ms> mesh_resume <agent> count=<n> <outcome>`
+/// (`resumed senders=<n> fresh=<0|1>`, or `skipped reason=<why>`), in the same file and under the same rules as [`audit`].
+pub fn audit_resume(path: &Path, now_ms: u64, agent: &AgentId, count: usize, outcome: &str) {
+    audit_line(path, now_ms, "mesh_resume", agent, count, outcome);
+}
+
+fn audit_line(path: &Path, now_ms: u64, tag: &str, agent: &AgentId, count: usize, outcome: &str) {
     let id = agent.as_str();
     if id.is_empty()
         || !id
@@ -850,10 +915,7 @@ pub fn audit(path: &Path, now_ms: u64, agent: &AgentId, count: usize, outcome: O
         old.push(".1");
         let _ = std::fs::rename(path, PathBuf::from(old));
     }
-    let line = format!(
-        "{now_ms} mesh_notice {id} count={count} {}\n",
-        outcome.words()
-    );
+    let line = format!("{now_ms} {tag} {id} count={count} {outcome}\n");
     if let Ok(mut f) = agora_platform::open_append_owner_created(path) {
         let _ = f.write_all(line.as_bytes());
     }
@@ -1282,6 +1344,51 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// t-6322 (ADR-0167 Amendment B point 4): a run the node resumed for mail gets its notice without a first turn (no person opened
+    /// that session); any other new run still waits for its first turn, and the mark is used by one run only.
+    #[test]
+    fn a_run_resumed_for_mail_is_not_held_for_its_first_turn() {
+        let t0 = Instant::now();
+        let mut agent = seen(AgentState::Idle, unread(1, 4, 0));
+        agent.turned = false;
+        let plain = on();
+        plain.tick(std::slice::from_ref(&agent), t0, 0);
+        assert!(plain
+            .tick(std::slice::from_ref(&agent), t0 + 30 * SEC, 30_000)
+            .is_empty());
+        let n = on();
+        n.resumed_for_mail(&agent.id);
+        n.tick(std::slice::from_ref(&agent), t0, 0);
+        assert_eq!(
+            n.tick(std::slice::from_ref(&agent), t0 + 30 * SEC, 30_000)
+                .len(),
+            1
+        );
+        // Its next run is an ordinary one again.
+        agent.run = Some([2; 16]);
+        agent.unread = unread(2, 9, 0);
+        n.tick(std::slice::from_ref(&agent), t0 + 40 * SEC, 40_000);
+        assert!(n
+            .tick(std::slice::from_ref(&agent), t0 + 90 * SEC, 90_000)
+            .is_empty());
+    }
+
+    /// t-6322 (ADR-0167 Amendment B point 5): a kind's plan holds a resume back at `critical` or `exhausted` in a window not reset yet.
+    #[test]
+    fn the_plan_limit_is_the_worst_window_not_reset_yet() {
+        let n = Notices::default();
+        assert_eq!(n.plan_limit("codex", 1_000), None);
+        n.set_plan_windows(vec![
+            ("codex".into(), 50, 0),
+            ("codex".into(), 96, 5_000),
+            ("claude-code".into(), 100, 0),
+        ]);
+        assert_eq!(n.plan_limit("codex", 1_000), Some("critical"));
+        assert_eq!(n.plan_limit("codex", 5_000), None, "that window was reset");
+        assert_eq!(n.plan_limit("claude-code", 1_000), Some("exhausted"));
+        assert_eq!(n.plan_limit("gemini", 1_000), None);
     }
 
     #[test]

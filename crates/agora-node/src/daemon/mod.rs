@@ -622,6 +622,8 @@ pub const AUTO_RESUME_TOTAL: usize = 16;
 pub const AUTO_RESUME_COOLDOWN_MS: u64 = 10 * 60 * 1000;
 /// ADR-0062 item 4: the time between two rounds of agents brought back by themselves.
 pub const AUTO_RESUME_GAP: Duration = Duration::from_secs(5);
+/// t-6322 (ADR-0167 Amendment B): how often the resume for mail looks at what came for dormant agents.
+const MAIL_RESUME_EVERY: Duration = Duration::from_secs(1);
 
 /// ADR-0118 step 4: removes every `<agent>.json` in `dir` but those of `keep`.
 fn sweep_hooks_files(dir: &Path, keep: &[&str]) {
@@ -922,6 +924,8 @@ pub struct Node {
     ticker: Option<JoinHandle<()>>,
     /// ADR-0062 item 4: brings back, a round at a time, the agents still waiting after the first round.
     resume_wait: Option<JoinHandle<()>>,
+    /// t-6322 (ADR-0167 Amendment B): resumes dormant agents their mail came for.
+    mail_resume: Option<JoinHandle<()>>,
     git_watch: Option<JoinHandle<()>>,
     /// ADR-0173 (t-5974): the held-work watch, only while `workspace.held_notice` is on.
     held_watch: Option<JoinHandle<()>>,

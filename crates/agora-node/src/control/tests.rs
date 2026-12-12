@@ -835,7 +835,7 @@ mod idempotency_tests {
         let resuming = {
             let n = Arc::clone(&n);
             // "Start again" (a new session), so no session of the kind's own is needed.
-            std::thread::spawn(move || resume_agent(&n.ctx, "agent-6", true, false))
+            std::thread::spawn(move || resume_agent(&n.ctx, "agent-6", true, false, false))
         };
         // Long enough for the resume to have read the entry and checked the folder, and to wait for the lock.
         std::thread::sleep(Duration::from_millis(1500));
@@ -851,6 +851,165 @@ mod idempotency_tests {
             Some(ErrorCode::AgentNotInterrupted)
         );
         assert!(running.is_empty(), "nothing was brought back: {running:?}");
+    }
+
+    /// t-6322 (ADR-0167 Amendment B): a resume for mail brings back an agent whose run ended by itself, in its folder, afresh when its
+    /// kind has no session to continue; never one stopped on request, and a person's Resume still takes only an interrupted agent.
+    #[test]
+    fn a_resume_for_mail_brings_back_only_a_run_that_ended_by_itself() {
+        if !agora_platform::PTY_SUPPORTED || !sh_on_path() {
+            return;
+        }
+        let dir = forget_dir("for-mail");
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let project = git::discover_checkout(&repo).unwrap().project.to_string();
+        let data = dir.join("data");
+        let ledger = crate::ledger::Ledger::open(&data, 1).unwrap();
+        for (id, code) in [
+            ("agent-6", 0),
+            ("agent-7", crate::ledger::STOPPED_ON_REQUEST),
+        ] {
+            ledger.observe(
+                &v1::event::Body::AgentStarted(v1::AgentStarted {
+                    agent_id: id.into(),
+                    project_id: project.clone(),
+                    node_id: "n".into(),
+                    worktree_id: repo.to_string_lossy().into_owned(),
+                    kind: "shell".into(),
+                    level: 1,
+                    run_id: vec![6; 16],
+                    ..Default::default()
+                }),
+                1,
+            );
+            ledger.observe(
+                &v1::event::Body::AgentExited(v1::AgentExited {
+                    agent_id: id.into(),
+                    exit_code: code,
+                }),
+                2,
+            );
+        }
+        let mut sup = bare_supervisor();
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let n = Forgetting::new("for-mail", sup, Vec::new(), ledger, dir.clone());
+        let code = |r: Result<v1::AgentLaunchResult, Error>| r.err().map(|e| e.code);
+        assert_eq!(
+            code(resume_agent(&n.ctx, "agent-6", false, false, false)),
+            Some(ErrorCode::AgentNotInterrupted),
+            "a person's Resume takes only an interrupted agent"
+        );
+        assert_eq!(
+            code(resume_agent(&n.ctx, "agent-7", false, false, true)),
+            Some(ErrorCode::AgentNotInterrupted),
+            "stopped on request"
+        );
+        let r = resume_agent(&n.ctx, "agent-6", false, false, true);
+        let running: Vec<AgentId> = n.ctx.sup().list().into_iter().map(|v| v.id).collect();
+        for id in &running {
+            let _ = n.ctx.sup().stop(id);
+        }
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(running, vec![AgentId::new("agent-6")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-6322, review (agent-224, condition 1): a run that ended while this node ran is still held by the supervisor, ended; a resume
+    /// for mail brings it back in place, and one that fails (here its kind's program is gone) leaves it listed as it was, ended.
+    #[test]
+    fn a_failed_resume_for_mail_leaves_the_ended_agent_listed() {
+        if !agora_platform::PTY_SUPPORTED || !sh_on_path() {
+            return;
+        }
+        let dir = forget_dir("for-mail-held");
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let manifest = |program: &str| {
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"{program}\"]\n"
+            ))
+            .unwrap()
+        };
+        let mut sup = bare_supervisor();
+        sup.register(manifest("sh"));
+        let projects = vec![ProjectEntry {
+            id: "p".into(),
+            name: "proj".into(),
+            root: repo,
+        }];
+        let n = Forgetting::new(
+            "for-mail-held",
+            sup,
+            projects,
+            crate::ledger::Ledger::in_memory(),
+            dir.clone(),
+        );
+        let started = execute(
+            &n.ctx,
+            &Cmd::AgentStart(v1::AgentStart {
+                kind: "shell".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+            panic!("not a start");
+        };
+        let id = AgentId::new(&s.agent_id);
+        let view = |n: &Forgetting| n.ctx.sup().list().into_iter().find(|v| v.id == id);
+        let first = view(&n).unwrap();
+        // Its process ends; the supervisor holds it, ended. The ledger learns the run's own end (as the node's events would say it).
+        n.ctx.sup().stop(&id).unwrap();
+        let ended = view(&n).expect("held after its end");
+        assert!(!ended.running);
+        for body in [
+            v1::event::Body::AgentStarted(v1::AgentStarted {
+                agent_id: s.agent_id.clone(),
+                project_id: first.project.to_string(),
+                node_id: "n".into(),
+                worktree_id: first.worktree.to_string_lossy().into_owned(),
+                kind: "shell".into(),
+                level: 1,
+                run_id: vec![6; 16],
+                ..Default::default()
+            }),
+            v1::event::Body::AgentExited(v1::AgentExited {
+                agent_id: s.agent_id.clone(),
+                exit_code: 0,
+            }),
+        ] {
+            n.ledger.observe(&body, 1);
+        }
+        // Its kind's program is gone: the resume fails, and the agent is still listed, ended.
+        n.ctx
+            .sup()
+            .register(manifest("/nonexistent/agora-no-such-program-6322"));
+        let r = resume_agent(&n.ctx, &s.agent_id, false, false, true);
+        assert!(r.is_err(), "{r:?}");
+        let after = view(&n).expect("still listed after the failed try");
+        assert!(!after.running);
+        // With its program back, the same resume brings it back in place.
+        n.ctx.sup().register(manifest("sh"));
+        let r = resume_agent(&n.ctx, &s.agent_id, false, false, true);
+        let back = view(&n);
+        let _ = n.ctx.sup().stop(&id);
+        assert!(r.is_ok(), "{r:?}");
+        assert!(back.is_some_and(|v| v.running));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// ADR-0108: an id that is not a plain name is refused before anything is touched.

@@ -61,6 +61,10 @@ pub struct Policy {
     /// (`mesh.wake_terminal = off | leader | any`, default `leader`: items addressed to the agent by its project's bound leader). Any
     /// other value, and an unreadable file, are off: a typo never widens. Off too while `mesh.standby` is off.
     pub wake_terminal: crate::mesh_notice::WakeTerminal,
+    /// ADR-0167 Amendment B (t-6322): the owner's consent to resume an agent of this machine whose run ended by itself when a direct
+    /// item comes for it (`mesh.wake_resume = off | leader | any`, default `leader`: an item from its project's bound leader). Any
+    /// other value, and an unreadable file, are off: a typo never widens.
+    pub wake_resume: crate::mesh_notice::WakeTerminal,
     /// Routed commands that need a user-signed grant (`signed_commands = a, b*`; ADR-0041). Empty: none do.
     pub signed_commands: crate::grants::SignedCommands,
     /// ADR-0122: whether this node gives its agents the owner's shared skills and MCP servers (`share.items = off` gives none), and
@@ -228,6 +232,7 @@ impl Default for Policy {
             tell_idle: crate::mesh_notice::TellIdle::Off,
             mesh_standby: true,
             wake_terminal: crate::mesh_notice::WakeTerminal::Leader,
+            wake_resume: crate::mesh_notice::WakeTerminal::Leader,
             signed_commands: crate::grants::SignedCommands::default(),
             share: crate::shared_items::SharePolicy::default(),
             sandbox: crate::sandbox::Sandboxes::default(),
@@ -389,6 +394,7 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             // ...and may switch off Mesh standby (ADR-0167) and the wake of terminal agents (its Amendment A).
             p.mesh_standby = false;
             p.wake_terminal = crate::mesh_notice::WakeTerminal::Off;
+            p.wake_resume = crate::mesh_notice::WakeTerminal::Off;
             // ...and may refuse a leader's gives (ADR-0155 slice 2).
             p.leader_give = LeaderGive::Off;
             // ...and takes part in no flow (ADR-0169 decision 6).
@@ -544,6 +550,14 @@ pub fn policy_of(text: &str) -> Policy {
                     Some(w) => p.wake_terminal = w,
                     None => {
                         p.wake_terminal = crate::mesh_notice::WakeTerminal::Off;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                // ADR-0167 Amendment B (t-6322): the same words, the same rule.
+                "mesh.wake_resume" => match crate::mesh_notice::WakeTerminal::parse(unquote(v)) {
+                    Some(w) => p.wake_resume = w,
+                    None => {
+                        p.wake_resume = crate::mesh_notice::WakeTerminal::Off;
                         p.problems.push(line.chars().take(80).collect());
                     }
                 },

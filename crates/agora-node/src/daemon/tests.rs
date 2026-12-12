@@ -1410,6 +1410,22 @@ mod announce_tests {
         );
         let wake_typo = reg("mesh.wake_terminal = on\n");
         assert!(wake_typo.wake_terminal == WakeTerminal::Off && !wake_typo.problems.is_empty());
+        // t-6322 (ADR-0167 Amendment B): `mesh.wake_resume`, the same words and the same rule, apart from `mesh.wake_terminal`.
+        assert_eq!(
+            read_policy(&dir.join("absent")).wake_resume,
+            WakeTerminal::Leader
+        );
+        let resume_any = reg("mesh.wake_resume = any\nmesh.wake_terminal = off\n");
+        assert_eq!(
+            (resume_any.wake_resume, resume_any.wake_terminal),
+            (WakeTerminal::Any, WakeTerminal::Off)
+        );
+        assert_eq!(
+            reg("mesh.wake_resume = off\n").wake_resume,
+            WakeTerminal::Off
+        );
+        let resume_typo = reg("mesh.wake_resume = yes\n");
+        assert!(resume_typo.wake_resume == WakeTerminal::Off && !resume_typo.problems.is_empty());
         let fleet_typo = reg("mesh.fleet = flase\n");
         assert!(!fleet_typo.mesh_fleet && fleet_typo.problems.is_empty());
         assert!(reg("agents.registry = off\n").registry.off);
@@ -1493,6 +1509,8 @@ mod announce_tests {
         assert!(p.sandbox.is_unreadable());
         // ...and no terminal agent is woken by the machine's line (ADR-0167 Amendment A).
         assert_eq!(p.wake_terminal, crate::mesh_notice::WakeTerminal::Off);
+        // ...and no ended agent is resumed for mail (t-6322, Amendment B).
+        assert_eq!(p.wake_resume, crate::mesh_notice::WakeTerminal::Off);
         assert_eq!(
             p.sandbox.for_agent("p", "k").level,
             crate::sandbox::Level::WorktreeOffline

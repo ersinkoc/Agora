@@ -158,8 +158,10 @@ data on existing messages. If the build finds otherwise, it stops and asks.
 
 **Build order** (each step to agent-224):
 1. the session ledger's end cause (built: `ledger::Entry::end`, `self` or `request`, only `self` resumable);
-2. the broker's dormant inbox, and what drops it;
-3. the resume on mail, with its gates, bounds and audit;
+2. the broker's dormant inbox, and what drops it (built: kept through a restart of the node; a handoff or task acceptance to an ended
+   agent stays `mesh.recipient_unknown` until a later step re-keys ADR-0109's run-keyed records);
+3. the resume on mail, with its gates, bounds and audit (built: `mesh.wake_resume`, `crate::mail_resume`, `resume_agent` `for_mail`;
+   the plan limit read per kind from the windows the node last sent; Amendment C's first turn waived for that run's notice);
 4. the sender's notice, shared with t-6321's;
 5. the reach words, `agora doctor`, mesh-tools.md;
 6. an end-to-end check with `agora-fake-agent`: a run that ended by itself is resumed by its leader's message and reads it; a run a

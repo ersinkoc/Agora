@@ -2788,6 +2788,117 @@ impl MeshServer {
         }
     }
 
+    /// t-6322 (ADR-0167 Amendment B): `agent`'s run ended (`reason`, the presence word): it goes dormant when the machine's
+    /// `mesh.wake_resume` is not off, the ledger says the run ended by itself and which run it was, and the owner did not decline
+    /// standby for that run; otherwise it leaves the mesh as before. The ledger has learned the end already (the exit's event is
+    /// written before the supervision loop gets here).
+    pub fn leave_ended(
+        &self,
+        agent: &AgentId,
+        reason: &'static str,
+        ledger: &crate::ledger::Ledger,
+    ) {
+        let notices = self.notices();
+        let keep = (notices.wake_resume() != crate::mesh_notice::WakeTerminal::Off)
+            .then(|| ledger.get(agent.as_str()))
+            .flatten()
+            .filter(|e| e.ended && e.end == crate::ledger::END_SELF)
+            .and_then(|e| e.run)
+            .filter(|run| !notices.standby_declined(agent, Some(*run)));
+        match keep {
+            Some(run) => {
+                self.go_dormant(agent, reason, run, now_ms().saturating_add(DORMANT_KEEP_MS))
+            }
+            None => self.unregister_because(agent, reason),
+        }
+    }
+
+    /// t-6322: the dormant agents that got direct items since the last call (the resume thread's input).
+    pub fn take_dormant_arrivals(&self) -> Vec<(AgentId, agora_mesh::broker::DormantArrivals)> {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_dormant_arrivals()
+    }
+
+    /// t-6322: whether `agent` is dormant now.
+    pub fn is_dormant(&self, agent: &AgentId) -> bool {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_dormant(agent, now_ms())
+    }
+
+    /// t-6322: a dormant agent's kind.
+    pub fn dormant_kind(&self, agent: &AgentId) -> Option<String> {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .dormant_info(agent, now_ms())
+            .map(|i| i.kind)
+    }
+
+    /// t-6322: the bound leader of a dormant agent's project, read as Amendment A reads a running agent's ([`Self::leaders_of`]).
+    pub fn leader_of_dormant(&self, agent: &AgentId) -> Option<(String, String)> {
+        let project = self
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .dormant_info(agent, now_ms())?
+            .project;
+        self.bound_leader_of(&project)
+            .or_else(|| self.hub_leader_of(agent, &project))
+    }
+
+    /// t-6322: `agent` is forgotten or closed: what was kept for it while dormant goes, its durable copy too. Whether it was dormant.
+    pub fn forget_dormant(&self, agent: &AgentId) -> bool {
+        let was = self
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .forget_dormant(agent);
+        if was {
+            if let Some(store) = self
+                .inbox_store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+            {
+                store.unbind(agent);
+            }
+        }
+        was
+    }
+
+    /// t-6322: at the node's start, before [`Self::sweep_inboxes`], with the machine's `mesh.wake_resume` not off: every agent whose
+    /// last run ended by itself less than [`DORMANT_KEEP_MS`] ago (and is not running now) is dormant again ([`Self::restore_dormant`]).
+    pub fn restore_dormants(&self, ledger: &crate::ledger::Ledger, node: &str, running: &[&str]) {
+        let notices = self.notices();
+        if notices.wake_resume() == crate::mesh_notice::WakeTerminal::Off {
+            return;
+        }
+        let now = now_ms();
+        for e in ledger.ended_by_itself(now.saturating_sub(DORMANT_KEEP_MS)) {
+            let (Some(run), false) = (e.run, running.contains(&e.agent_id.as_str())) else {
+                continue;
+            };
+            let id = AgentId::new(&e.agent_id);
+            if notices.standby_declined(&id, Some(run)) {
+                continue;
+            }
+            let info = AgentInfo {
+                id,
+                kind: e.kind.clone(),
+                node: node.to_string(),
+                project: e.project_id.clone(),
+                label: e.agent_id.clone(),
+                worktree: e.folder.clone(),
+                state: "idle".into(),
+            };
+            self.restore_dormant(info, run, e.updated_at_ms.saturating_add(DORMANT_KEEP_MS));
+        }
+    }
+
     /// t-6322: at the node's start, before [`Self::sweep_inboxes`]: `info`'s agent, whose last run `run` ended by itself, is dormant
     /// again until `until_ms` with what that run's durable inbox and read mark hold.
     pub fn restore_dormant(&self, mut info: AgentInfo, run: [u8; 16], until_ms: u64) {
@@ -3071,6 +3182,9 @@ impl Drop for MeshServer {
 pub(super) const MAX_AGENT_CONNECTIONS: usize = 32;
 
 const INBOX_FLUSH_EVERY: Duration = Duration::from_millis(50);
+
+/// t-6322 (ADR-0167 Amendment B point 3): how long a run that ended by itself is kept dormant for mail after it ended.
+pub const DORMANT_KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// One pass of the inbox writer: under the store's lock, the new items of each bound run are copied out of the broker (under its lock,
 /// briefly, no file I/O) and then written.

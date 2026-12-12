@@ -1,0 +1,289 @@
+//! ADR-0167 Amendment B (t-6322): when the node resumes a dormant agent for its mail. Plain state, no I/O: the node's resume thread
+//! feeds it what the broker noted ([`agora_mesh::broker::DormantArrivals`]) and asks it which agents are due, whether the machine's
+//! line covers their items, and whether the bounds let a resume go; it runs the resume itself and says how it went.
+//!
+//! - **Grace** ([`GRACE`]): an agent's first item waits that long, so several items bring one resume.
+//! - **The line** (`mesh.wake_resume`): `any` covers every direct item; `leader` only those from the project's bound leader, as
+//!   Amendment A's wake reads it (`<id>` from the leader's node, or `<node>/<id>` carried over the hub).
+//! - **Bounds** (point 5): at most [`PER_AGENT`] resumes per agent and [`PER_MACHINE`] per machine in [`WINDOW`]; a resume that failed
+//!   is not tried again for the same items (only a newer item tries again).
+
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+use agora_core::AgentId;
+use agora_mesh::broker::DormantArrivals;
+
+use crate::mesh_notice::WakeTerminal;
+
+/// How long an agent's first item waits before it is resumed.
+pub const GRACE: Duration = Duration::from_secs(20);
+/// The window of the bounds.
+pub const WINDOW: Duration = Duration::from_secs(60 * 60);
+/// Resumes per agent in [`WINDOW`].
+pub const PER_AGENT: usize = 3;
+/// Resumes per machine in [`WINDOW`].
+pub const PER_MACHINE: usize = 10;
+
+/// What came for a dormant agent and waits for its resume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Due {
+    pub agent: AgentId,
+    pub count: usize,
+    pub newest: u64,
+    pub senders: Vec<(String, String)>,
+}
+
+#[derive(Debug)]
+struct Pending {
+    since: Instant,
+    due: Due,
+}
+
+/// The resume thread's state.
+#[derive(Debug)]
+pub struct MailResume {
+    grace: Duration,
+    pending: HashMap<AgentId, Pending>,
+    /// The newest item a failed resume was tried for, per agent.
+    failed: HashMap<AgentId, u64>,
+    per_agent: HashMap<AgentId, VecDeque<Instant>>,
+    machine: VecDeque<Instant>,
+}
+
+impl Default for MailResume {
+    fn default() -> Self {
+        Self::with_grace(GRACE)
+    }
+}
+
+impl MailResume {
+    /// With another grace (tests).
+    pub fn with_grace(grace: Duration) -> Self {
+        Self {
+            grace,
+            pending: HashMap::new(),
+            failed: HashMap::new(),
+            per_agent: HashMap::new(),
+            machine: VecDeque::new(),
+        }
+    }
+
+    /// Items the broker filed for `agent` while it was dormant. The grace runs from the first of them.
+    pub fn note(&mut self, agent: AgentId, arrivals: DormantArrivals, now: Instant) {
+        let p = self
+            .pending
+            .entry(agent.clone())
+            .or_insert_with(|| Pending {
+                since: now,
+                due: Due {
+                    agent,
+                    count: 0,
+                    newest: 0,
+                    senders: Vec::new(),
+                },
+            });
+        p.due.count += arrivals.count;
+        p.due.newest = p.due.newest.max(arrivals.newest);
+        for s in arrivals.senders {
+            if p.due.senders.len() < agora_mesh::broker::DORMANT_SENDERS_KEPT
+                && !p.due.senders.contains(&s)
+            {
+                p.due.senders.push(s);
+            }
+        }
+    }
+
+    /// The agents whose grace is over, taken out (oldest first). One already tried and failed for these same items is left out.
+    pub fn take_due(&mut self, now: Instant) -> Vec<Due> {
+        let ready: Vec<AgentId> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| now.saturating_duration_since(p.since) >= self.grace)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut out: Vec<(Instant, Due)> = ready
+            .into_iter()
+            .filter_map(|id| self.pending.remove(&id))
+            .filter(|p| {
+                self.failed
+                    .get(&p.due.agent)
+                    .is_none_or(|n| p.due.newest > *n)
+            })
+            .map(|p| (p.since, p.due))
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.agent.cmp(&b.1.agent)));
+        out.into_iter().map(|(_, d)| d).collect()
+    }
+
+    /// Whether the bounds let `agent` be resumed now: `Err` with the audit word when not.
+    pub fn bounds(&mut self, agent: &AgentId, now: Instant) -> Result<(), &'static str> {
+        let fresh = |q: &mut VecDeque<Instant>| {
+            while q
+                .front()
+                .is_some_and(|at| now.saturating_duration_since(*at) >= WINDOW)
+            {
+                q.pop_front();
+            }
+        };
+        fresh(&mut self.machine);
+        if let Some(q) = self.per_agent.get_mut(agent) {
+            fresh(q);
+            if q.len() >= PER_AGENT {
+                return Err("resume_budget");
+            }
+        }
+        if self.machine.len() >= PER_MACHINE {
+            return Err("machine_budget");
+        }
+        Ok(())
+    }
+
+    /// A resume of `due` was tried: counted against the bounds when it went, remembered so it is not tried again when it failed.
+    pub fn tried(&mut self, due: &Due, went: bool, now: Instant) {
+        if went {
+            self.per_agent
+                .entry(due.agent.clone())
+                .or_default()
+                .push_back(now);
+            self.machine.push_back(now);
+            self.failed.remove(&due.agent);
+        } else {
+            self.failed.insert(due.agent.clone(), due.newest);
+        }
+    }
+
+    /// The agent is no longer dormant (resumed by hand, forgotten, past its time): nothing waits for it.
+    pub fn forget(&mut self, agent: &AgentId) {
+        self.pending.remove(agent);
+        self.failed.remove(agent);
+    }
+}
+
+/// Whether the machine's line covers what came from `senders`: `Err` with the audit word (`no_leader`) when the line is `leader` and
+/// no leader is known; `Ok(false)` when it is not covered (nothing to say: items from others never resume under `leader`).
+pub fn covers(
+    line: WakeTerminal,
+    senders: &[(String, String)],
+    leader: Option<&(String, String)>,
+) -> Result<bool, &'static str> {
+    match line {
+        WakeTerminal::Off => Ok(false),
+        WakeTerminal::Any => Ok(true),
+        WakeTerminal::Leader => {
+            let (node, id) = leader.ok_or("no_leader")?;
+            let carried = format!("{node}/{id}");
+            Ok(senders
+                .iter()
+                .any(|(n, from)| n == node && (from == id || *from == carried)))
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn arrivals(count: usize, newest: u64, from: &str) -> DormantArrivals {
+        DormantArrivals {
+            count,
+            newest,
+            senders: vec![("n1".into(), from.into())],
+        }
+    }
+
+    #[test]
+    fn items_wait_out_the_grace_and_bring_one_resume() {
+        let t0 = Instant::now();
+        let mut r = MailResume::with_grace(Duration::from_secs(20));
+        let a = AgentId::new("agent-1");
+        r.note(a.clone(), arrivals(1, 5, "lead"), t0);
+        r.note(
+            a.clone(),
+            arrivals(2, 9, "other"),
+            t0 + Duration::from_secs(10),
+        );
+        assert!(r.take_due(t0 + Duration::from_secs(19)).is_empty());
+        let due = r.take_due(t0 + Duration::from_secs(20));
+        assert_eq!(due.len(), 1);
+        assert_eq!(
+            (due[0].count, due[0].newest, due[0].senders.len()),
+            (3, 9, 2)
+        );
+        assert!(
+            r.take_due(t0 + Duration::from_secs(40)).is_empty(),
+            "taken once"
+        );
+    }
+
+    #[test]
+    fn a_failed_resume_is_not_tried_again_for_the_same_items() {
+        let t0 = Instant::now();
+        let mut r = MailResume::with_grace(Duration::ZERO);
+        let a = AgentId::new("agent-1");
+        r.note(a.clone(), arrivals(1, 5, "x"), t0);
+        let due = r.take_due(t0).pop().unwrap();
+        r.tried(&due, false, t0);
+        r.note(a.clone(), arrivals(0, 5, "x"), t0);
+        assert!(r.take_due(t0).is_empty(), "the same newest item");
+        r.note(a.clone(), arrivals(1, 6, "x"), t0);
+        assert_eq!(r.take_due(t0).len(), 1, "a newer item tries again");
+    }
+
+    #[test]
+    fn the_bounds_hold_per_agent_and_per_machine_within_the_hour() {
+        let t0 = Instant::now();
+        let mut r = MailResume::with_grace(Duration::ZERO);
+        let due = |id: &str| Due {
+            agent: AgentId::new(id),
+            count: 1,
+            newest: 1,
+            senders: Vec::new(),
+        };
+        for _ in 0..PER_AGENT {
+            assert_eq!(r.bounds(&AgentId::new("a"), t0), Ok(()));
+            r.tried(&due("a"), true, t0);
+        }
+        assert_eq!(r.bounds(&AgentId::new("a"), t0), Err("resume_budget"));
+        for i in PER_AGENT..PER_MACHINE {
+            r.tried(&due(&format!("b{i}")), true, t0);
+        }
+        assert_eq!(r.bounds(&AgentId::new("c"), t0), Err("machine_budget"));
+        // The hour rolls.
+        let later = t0 + WINDOW;
+        assert_eq!(r.bounds(&AgentId::new("a"), later), Ok(()));
+        assert_eq!(r.bounds(&AgentId::new("c"), later), Ok(()));
+    }
+
+    #[test]
+    fn the_line_covers_any_item_or_only_the_leaders() {
+        let lead = ("n1".to_string(), "agent-9".to_string());
+        let from = |n: &str, f: &str| vec![(n.to_string(), f.to_string())];
+        assert_eq!(
+            covers(WakeTerminal::Off, &from("n1", "agent-9"), Some(&lead)),
+            Ok(false)
+        );
+        assert_eq!(covers(WakeTerminal::Any, &from("n2", "x"), None), Ok(true));
+        assert_eq!(
+            covers(WakeTerminal::Leader, &from("n1", "agent-9"), None),
+            Err("no_leader")
+        );
+        assert_eq!(
+            covers(WakeTerminal::Leader, &from("n1", "agent-9"), Some(&lead)),
+            Ok(true)
+        );
+        assert_eq!(
+            covers(WakeTerminal::Leader, &from("n1", "n1/agent-9"), Some(&lead)),
+            Ok(true)
+        );
+        assert_eq!(
+            covers(WakeTerminal::Leader, &from("n2", "agent-9"), Some(&lead)),
+            Ok(false)
+        );
+        assert_eq!(
+            covers(WakeTerminal::Leader, &from("n1", "agent-8"), Some(&lead)),
+            Ok(false)
+        );
+    }
+}

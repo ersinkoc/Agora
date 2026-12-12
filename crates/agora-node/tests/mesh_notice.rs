@@ -99,6 +99,9 @@ impl Env {
         // The rules, but no mesh tools: it could not read its inbox.
         kind("tell-nomesh", &rules("^>[^\\S\\n]+\\S"), &boxes, "");
         kind("plain", "", &boxes, MESH);
+        // t-6322: reads its first prompt and then ends by itself (exit 0), as a session that finished does; resumed, it does so again.
+        let once = script("once.toml", BOX.to_string());
+        kind("once", &rules("^>[^\\S\\n]+\\S"), &once, MESH);
         // ADR-0158: the test speaks on this agent's own mesh socket through the fake agent's relay (its socket from the configuration
         // file `--mcp-config` names).
         let relayed = serde_json::to_string(&vec![
@@ -1224,4 +1227,102 @@ fn the_machines_line_wakes_a_terminal_agent_a_person_started_unless_the_owner_tu
         env.screen(&declined)
     );
     assert!(!env.audit().contains(&declined), "{}", env.audit());
+}
+
+/// t-6322 (ADR-0167 Amendment B): a terminal agent whose run ended by itself keeps its mail; a direct message brings it back (the
+/// node's resume, in its folder, afresh: the kind has no session to continue), with the message in its inbox, and the try is a line of
+/// the record. One a person stopped is not kept: a message to it is refused.
+#[test]
+fn a_message_resumes_an_agent_whose_run_ended_by_itself_and_not_one_a_person_stopped() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("resume-mail", "mesh.wake_resume = any\n");
+    let ended = env.launch_by_person("once");
+    let stopped = env.launch_by_person("tell");
+    let running = |id: &str| {
+        env.node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .list()
+            .into_iter()
+            .any(|v| v.id.as_str() == id && v.running)
+    };
+    // Its first prompt read, it ends by itself.
+    env.wait("the ready box", || {
+        env.screen(&ended).ends_with("BOOT-FOOTER>")
+    });
+    env.prompt(&ended, "first");
+    env.wait("its own end", || {
+        !running(&ended) && env.node().mesh.is_dormant(&AgentId::new(ended.as_str()))
+    });
+    // A person stops the other one: it is not kept.
+    env.wait("the other ready box", || {
+        env.screen(&stopped).ends_with("BOOT-FOOTER>")
+    });
+    env.client()
+        .call(Cmd::AgentStop(v1::AgentStop {
+            agent_id: stopped.clone(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    env.wait("the stop", || !running(&stopped));
+    assert!(!env.node().mesh.is_dormant(&AgentId::new(stopped.as_str())));
+    // A message to the ended one is taken; after the grace (20 s) it is resumed.
+    env.send(&ended, &["come back"]);
+    let end = Instant::now() + Duration::from_secs(60);
+    while !env.audit().contains(&format!(
+        "mesh_resume {ended} count=1 resumed senders=1 fresh=1"
+    )) {
+        assert!(Instant::now() < end, "no resume: {}", env.audit());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    env.wait("it runs again", || running(&ended));
+    assert!(!env.node().mesh.is_dormant(&AgentId::new(ended.as_str())));
+    let unread = env
+        .node()
+        .mesh
+        .unread_of(&[AgentId::new(ended.as_str())])
+        .pop()
+        .and_then(|(_, u)| u)
+        .map_or(0, |u| u.count);
+    assert_eq!(unread, 1, "the message waits in its inbox");
+    // The stopped one refuses mail, as before.
+    let sock = env
+        .node()
+        .mesh
+        .register(AgentInfo {
+            id: AgentId::new("sender-9"),
+            kind: "fixture".into(),
+            node: "node-notice".into(),
+            project: "p".into(),
+            label: "sender-9".into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        })
+        .unwrap();
+    let mut w = agora_platform::local_connect(&sock).unwrap();
+    let r = w.try_clone().unwrap();
+    r.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut r = BufReader::new(r);
+    for v in [
+        json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}),
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"send_message","arguments":{"to": stopped, "body": "hello"}}}),
+    ] {
+        w.write_all(format!("{v}\n").as_bytes()).unwrap();
+    }
+    let mut line = String::new();
+    r.read_line(&mut line).unwrap();
+    line.clear();
+    r.read_line(&mut line).unwrap();
+    let a: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(a["result"]["isError"], true, "{a}");
+    assert!(!env.audit().contains(&format!("mesh_resume {stopped}")));
+    let _ = env.client().call(Cmd::AgentStop(v1::AgentStop {
+        agent_id: ended.clone(),
+        ..Default::default()
+    }));
 }

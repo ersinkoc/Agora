@@ -143,6 +143,15 @@ impl QuotaGate {
         }
     }
 
+    /// t-6322 (ADR-0167 Amendment B point 5): what was last sent of each window, `(tool, used_percent, resets_at_ms)`, for the resume
+    /// for mail's plan-limit gate.
+    pub fn sent(&self) -> Vec<(String, u32, u64)> {
+        self.windows
+            .iter()
+            .filter_map(|((tool, _), e)| e.sent.map(|((p, r), _)| (tool.clone(), p, r)))
+            .collect()
+    }
+
     /// The observations that waited for their time and whose time has come.
     pub fn due(&mut self, now: Instant) -> Vec<AgentQuotaObserved> {
         let mut ready = Vec::new();
