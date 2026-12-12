@@ -5,6 +5,18 @@ import { rootStepOf, type RootStep } from './rootStep';
 import type { TaskFlowRun } from '../flows/flow';
 import { applyFlowChanged, flowRunOf, type FlowChangedV } from './flowRun';
 /** A card's flow run as a spread: nothing when the task is in no flow. */
+/** ADR-0169 Amendment A: whether the hub's change `b` carries every field the card's own change would, its run aside; a field
+ * `TaskChanged` gains later is compared too (encoded), so a change carrying it is never read as a restatement. */
+const restatesCard = (b: agora.v1.TaskChanged.$Properties, card: TaskV): boolean => {
+  const own = agora.v1.TaskChanged.encode({ taskId: b.taskId, projectId: card.projectId, title: card.title, claimedByAgentId: card.ownerId,
+    done: card.done, ownerRedacted: !!card.ownerHidden }).finish();
+  const said = agora.v1.TaskChanged.encode({ ...b, flowRun: null }).finish();
+  return own.length === said.length && own.every((byte, i) => byte === said[i]);
+};
+/** Whether two cards' flow runs show the same. */
+const sameFlowRun = (a: TaskFlowRun | undefined, b: TaskFlowRun | undefined): boolean =>
+  a === b || (!!a && !!b && a.name === b.name && a.sha === b.sha && a.stepId === b.stepId && a.loopCount === b.loopCount
+    && a.lastNote === b.lastNote && a.state === b.state);
 const withFlowRun = (r: agora.v1.TaskFlowRun.$Properties | null | undefined): { flowRun?: TaskFlowRun } => {
   const run = flowRunOf(r);
   return run ? { flowRun: run } : {};
@@ -1405,6 +1417,14 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       if (producer !== 'hub' && (parentTaskId || v.reviews.has(key) || v.tasks.get(key)?.anchor || v.tasks.get(key)?.fields || v.tasks.get(key)?.shared)) break;
       const before = v.tasks.get(key);
       const ownerId = b.claimedByAgentId ? qb(b.claimedByAgentId) : '';
+      // ADR-0169 Amendment A: the hub states a shared card's run with each change of it (absent: in none), and states it again, the card
+      // otherwise as it stands, when only its run moved. That restatement moves the run only: the card's checkpoint and anchor stay.
+      const flowRun = producer === 'hub' ? flowRunOf(b.flowRun) : before?.flowRun;
+      if (producer === 'hub' && before && restatesCard(b, before) && !sameFlowRun(before.flowRun, flowRun)) {
+        const { flowRun: _old, ...rest } = before;
+        v.tasks.set(key, { ...rest, ...(flowRun ? { flowRun } : {}) });
+        break;
+      }
       const assigned = producer === 'hub' && !!ownerId && !b.done && before?.ownerId !== ownerId;
       // ADR-0049 Amendment B addendum: held by an agent out of this person's sight. The card stays held, and what was known of the
       // earlier owner's context (its anchor) goes.
@@ -1414,8 +1434,8 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         // ADR-0156 slice 3: a write of the task moves its claim revision, so its checkpoint goes (the hub's projection drops it too);
         // its last transfer stays.
         ...(before?.lastTransfer ? { lastTransfer: before.lastTransfer } : {}),
-        // t-6005 S5b: a write of the task does not move it in its flow; the next snapshot says where its run is.
-        ...(before?.flowRun ? { flowRun: before.flowRun } : {}) });
+        // ADR-0169 Amendment A: the hub's change says where the card stands in its flow; a machine's never moves a shared card's run.
+        ...(flowRun ? { flowRun } : {}) });
       break;
     }
     case 'taskCheckpointChanged': {

@@ -504,6 +504,27 @@ pub struct ApprovalView {
     pub signed_detail: bool,
 }
 
+/// ADR-0169 Amendment A: whether the hub's change `t` restates `row` with only its flow run moved: every field the card's own change
+/// would carry is equal, and the run is not. A field `TaskChanged` gains later is compared too, so a change carrying it is never read
+/// as a restatement.
+fn restates(t: &agora_protocol::v1::TaskChanged, row: &TaskView) -> bool {
+    let own = agora_protocol::v1::TaskChanged {
+        task_id: t.task_id.clone(),
+        project_id: row.project_id.clone(),
+        title: row.title.clone(),
+        claimed_by_agent_id: row.owner.clone(),
+        done: row.done,
+        // Never set in the hub's own view (a scoped window's cut only).
+        owner_redacted: false,
+        flow_run: None,
+    };
+    let said = agora_protocol::v1::TaskChanged {
+        flow_run: None,
+        ..t.clone()
+    };
+    said == own && t.flow_run != row.flow_run
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskView {
     /// Origin of the last legacy row. A local projection may retire only its own row.
@@ -530,6 +551,9 @@ pub struct TaskView {
     /// ADR-0156 slice 3 (t-3704): the card's last hand-on at its holder's checkpoint, read from the hub's own `TRANSFERRED` history line,
     /// which the hub stores in the move's transaction. It is kept through later writes, as a node board keeps it.
     pub(crate) last_transfer: Option<agora_protocol::v1::TaskTransferRecord>,
+    /// ADR-0169 Amendment A: the card's place in its project's shared flow, as the hub's last `TaskChanged` of it said; a node's change
+    /// never sets or clears it.
+    pub(crate) flow_run: Option<agora_protocol::v1::TaskFlowRun>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -2746,6 +2770,18 @@ impl View {
                     (false, false) => qualified(producer, &t.claimed_by_agent_id),
                 };
                 let key = format!("{}/{}", t.project_id, t.task_id);
+                // ADR-0169 Amendment A: the hub's restatement of a card in its shared flow (every field the card's own change would
+                // carry, its run otherwise) moves the run only: not the claim revision a checkpoint, a transfer or a handoff is held to.
+                if producer == RESERVED_HUB_ID {
+                    if let Some(row) = self
+                        .tasks
+                        .get_mut(&key)
+                        .filter(|row| row.legacy_writer.is_none() && restates(t, row))
+                    {
+                        row.flow_run = t.flow_run.clone();
+                        return;
+                    }
+                }
                 let before = self.tasks.get(&key).or_else(|| self.archived_tasks.get(&key));
                 let board_revision = if producer == RESERVED_HUB_ID {
                     Some(ev.seq)
@@ -2778,6 +2814,12 @@ impl View {
                         checkpoint: None,
                         // The last hand-on stays through later writes (t-3704).
                         last_transfer: before.and_then(|task| task.last_transfer.clone()),
+                        // ADR-0169 Amendment A: the hub states the card's run with each change of it, its absence meaning none.
+                        flow_run: if producer == RESERVED_HUB_ID {
+                            t.flow_run.clone()
+                        } else {
+                            before.and_then(|task| task.flow_run.clone())
+                        },
                     },
                 );
             }
@@ -3750,6 +3792,77 @@ mod tests {
             at_ms: seq * 10,
             body: Some(body),
         }
+    }
+
+    /// ADR-0169 Amendment A (agent-224): a hub change that restates a card (every field its own change would carry equal, its run
+    /// otherwise) moves the run only, a run that ended included; the card said again run and all, any other field differing, or a
+    /// machine's change is not a restatement.
+    #[test]
+    fn a_hub_restatement_of_a_cards_run_moves_no_claim_revision() {
+        let run = |step: &str| {
+            Some(TaskFlowRun {
+                name: "triage".into(),
+                step_id: step.into(),
+                ..Default::default()
+            })
+        };
+        let change = |title: &str, flow_run: Option<TaskFlowRun>| {
+            Body::TaskChanged(TaskChanged {
+                task_id: "t-1".into(),
+                project_id: "p".into(),
+                title: title.into(),
+                claimed_by_agent_id: "n2/dev".into(),
+                done: false,
+                owner_redacted: false,
+                flow_run,
+            })
+        };
+        let mut v = View::default();
+        let row = |v: &View| {
+            let r = &v.tasks["p/t-1"];
+            (
+                r.board_revision,
+                r.flow_run.as_ref().map(|f| f.step_id.clone()),
+            )
+        };
+        v.apply(&ev(RESERVED_HUB_ID, 1, change("Port", run("give"))));
+        assert_eq!(row(&v), (Some(1), Some("give".into())));
+        v.apply(&ev(RESERVED_HUB_ID, 2, change("Port", run("hold"))));
+        assert_eq!(
+            row(&v),
+            (Some(1), Some("hold".into())),
+            "the run moved alone"
+        );
+        v.apply(&ev(RESERVED_HUB_ID, 3, change("Port", None)));
+        assert_eq!(
+            row(&v),
+            (Some(1), None),
+            "out of the run, restated with none"
+        );
+        v.apply(&ev(RESERVED_HUB_ID, 4, change("Port", None)));
+        assert_eq!(
+            row(&v),
+            (Some(4), None),
+            "the card said again, run and all: a write"
+        );
+        v.apply(&ev(RESERVED_HUB_ID, 5, change("Port it", run("give"))));
+        assert_eq!(
+            row(&v),
+            (Some(5), Some("give".into())),
+            "another field: a write"
+        );
+        let mut redacted = change("Port it", run("hold"));
+        if let Body::TaskChanged(c) = &mut redacted {
+            c.owner_redacted = true;
+        }
+        v.apply(&ev(RESERVED_HUB_ID, 6, redacted));
+        assert_eq!(row(&v).0, Some(6), "a field the row never has: a write");
+        v.apply(&ev("n2", 7, change("Port it", run("tests"))));
+        assert_eq!(
+            row(&v).1,
+            Some("hold".into()),
+            "a machine's change moves no shared run"
+        );
     }
 
     /// ADR-0041 Amendment C (t-3922): the view keeps a machine's newest typing report under the machine that sent it, through its

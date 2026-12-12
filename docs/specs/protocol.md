@@ -4269,7 +4269,13 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
 - **`TaskChanged.flow_run`** (7, `TaskFlowRun`, ADR-0169 Amendment A): the same for a card of a shared project's board, as the hub's
   flow stands after the change, for the task the flow has in hand and the review task it made for it. Set by the hub only; a node's
   `TaskChanged` never carries it, and a client takes it only from the hub's. Absent when the card is in no flow, so an older hub's
-  change, which never has it, shows none. The build step that fills it follows the schema step; until then the hub sends none.
+  change, which never has it, shows none. The hub sets it on every change of the board it stores (`Hub::store_board`), and when the
+  run moved with no change of the card it states the card again at the end of that store, never a card its view has no row of. A hub
+  `TaskChanged` whose every field but `flow_run` equals the change the card as the reader holds it would make, and whose `flow_run`
+  differs (absent included, for a card that left the run), is such a restatement: it moves the card's run only, never its claim
+  revision (a checkpoint, a transfer or a handoff held to it stays). A field `TaskChanged` gains later is compared too. The hub reads what it last
+  stated from its view, so a restart states nothing again. A scoped window that sees the card gets it whole; `last_note` is untrusted
+  and drawn as plain text.
 - **A shared project's flow** (ADR-0169 Amendment A, t-6269 schema step; the hub runs it from the S3d build steps):
   - **`flow.shared.v1`**: a node takes part in a shared project's flow, which the hub runs. It keeps the owner's statement the hub relays
     (`FlowEnable` and `FlowStop` for that project, vouched by its own trusted devices, never below the team version it keeps), checks a

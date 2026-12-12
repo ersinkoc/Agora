@@ -610,6 +610,7 @@ impl Seen {
                             claimed_by_agent_id: t.claimed_by_agent_id.clone(),
                             done: t.done,
                             owner_redacted: t.owner_redacted,
+                            flow_run: t.flow_run.clone(),
                             ..Default::default()
                         },
                     );

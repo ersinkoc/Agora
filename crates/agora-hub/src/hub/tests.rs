@@ -2844,6 +2844,152 @@ mod hub_tests {
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);
 
+        // ADR-0169 Amendment A (`TaskChanged.flow_run`): each hub change of the flow's card carries its run, and a run that moved with no
+        // change of the card is stated again: a restatement that moves the run only, never the claim revision a checkpoint is held to.
+        // A hub opened again states nothing again; a run of another version than the kept statement shows none.
+        let (hub, _link, mut rx, dir) = open("cards", shared.clone());
+        let changes = |hub: &Hub| -> Vec<Event> {
+            hub.store()
+                .events_after(0, 10_000)
+                .unwrap()
+                .iter()
+                .map(|row| Event::decode(row.payload.as_slice()).unwrap())
+                .filter(|e| matches!(&e.body, Some(Body::TaskChanged(c)) if c.task_id == "t-1"))
+                .collect()
+        };
+        let shown = |e: &Event| match &e.body {
+            Some(Body::TaskChanged(c)) => c.flow_run.as_ref().map(|r| (r.step_id.clone(), r.state)),
+            _ => None,
+        };
+        let row = |hub: &Hub| hub.view().0.tasks["p/t-1"].clone();
+        assert_eq!(hub.drive_shared_flows(now), 1);
+        let d = gives(&mut rx).remove(0);
+        assert_eq!(
+            row(&hub).flow_run.map(|r| (r.name, r.step_id, r.state)),
+            Some((
+                "triage".to_string(),
+                "give".to_string(),
+                v::TaskFlowRunState::Waiting as i32
+            )),
+            "the take stated, the give not claimed yet"
+        );
+        let before = hub.boards.flow("p").unwrap().1.run;
+        assert!(ok(&claim(&hub, &d)));
+        let claimed = changes(&hub).pop().unwrap();
+        assert!(
+            matches!(&claimed.body, Some(Body::TaskChanged(c)) if c.claimed_by_agent_id == "n2/dev"),
+            "the claim"
+        );
+        assert_eq!(
+            shown(&claimed),
+            Some(("give".to_string(), v::TaskFlowRunState::Running as i32)),
+            "the claim carries the run"
+        );
+        let revision = row(&hub).board_revision;
+        let mut checkpoint = call(
+            "dev",
+            agora_mesh::mcp::TASK_CHECKPOINT_TOOL,
+            r#"{"task_id":"t-1","summary":"Half done.","commits":["1111111111111111111111111111111111111111"]}"#,
+        );
+        checkpoint.from_run_id = vec![4; 16];
+        let answered = hub.board_call("n2", &checkpoint, now + 500);
+        assert!(ok(&answered), "{:?}", answered.verdict);
+        assert!(row(&hub).checkpoint.is_some());
+        hub.flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::Done, now);
+        let count = changes(&hub).len();
+        assert_eq!(hub.drive_shared_flows(now + 1_000), 1, "held");
+        let restated = changes(&hub);
+        assert_eq!(restated.len(), count + 1, "the run's move stated once");
+        assert_eq!(
+            shown(restated.last().unwrap()),
+            Some(("hold".to_string(), v::TaskFlowRunState::Waiting as i32))
+        );
+        let after = row(&hub);
+        assert_eq!(
+            (
+                after.board_revision,
+                after.owner.as_str(),
+                after.checkpoint.is_some()
+            ),
+            (revision, "n2/dev", true),
+            "the claim revision and the checkpoint stay"
+        );
+        assert_eq!(after.flow_run.map(|r| r.step_id), Some("hold".to_string()));
+        // A scoped window that holds the project gets the restatement whole; one that holds none of it gets no change of the card.
+        let (view, _) = hub.view();
+        let mut sees =
+            crate::scope::Scope::from_view(["n2/p".into()].into(), &view).with_shared_boards();
+        let mut blind =
+            crate::scope::Scope::from_view(["n1/q".into()].into(), &view).with_shared_boards();
+        let last = restated.last().unwrap();
+        assert!(sees.admit(last));
+        assert_eq!(
+            sees.project_board_event(last).as_ref().and_then(shown),
+            shown(last)
+        );
+        assert!(restated.iter().all(|e| !blind.admit(e)));
+        // The owner stops the flow: the card stays the developer's, its run paused.
+        let stop = v::CommandRequest {
+            command: Some(Cmd::FlowStop(v::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: sha.clone(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        hub.shared_flow_command(&stop, "owner", now + 2_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row(&hub).flow_run.map(|r| (r.step_id, r.state)),
+            Some(("hold".to_string(), v::TaskFlowRunState::Paused as i32))
+        );
+        assert_eq!(row(&hub).board_revision, revision);
+        let stopped = changes(&hub).len();
+        drop(hub);
+        // Opened again: the view is rebuilt from the log, so the board's next store states the card nothing again.
+        let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        let _ = hub.board_call("n2", &call("lead", "task_list", "{}"), now + 3_000);
+        assert_eq!(
+            hub.boards.flow_runs_now("p").len(),
+            1,
+            "the board and its run read"
+        );
+        let mut bodies = Vec::new();
+        hub.state_flow_runs(&hub.lock(), "p", &mut bodies);
+        assert!(bodies.is_empty(), "nothing stated again: {bodies:?}");
+        assert_eq!(changes(&hub).len(), stopped);
+        assert_eq!(
+            row(&hub).flow_run.map(|r| r.state),
+            Some(v::TaskFlowRunState::Paused as i32)
+        );
+        // The run holding a card the hub's view has no row of: that card is never stated, and t-1, out of the run now, is restated
+        // with no run.
+        let kept = hub.boards.flow("p").unwrap().1;
+        let mut ghost = kept.clone();
+        ghost.run.task = Some("t-404".into());
+        hub.boards.set_flow("p", Some(ghost));
+        assert_eq!(hub.boards.flow_runs_now("p").len(), 1);
+        let mut bodies = Vec::new();
+        hub.state_flow_runs(&hub.lock(), "p", &mut bodies);
+        assert_eq!(
+            bodies
+                .iter()
+                .map(|b| match b {
+                    Body::TaskChanged(c) => (c.task_id.as_str(), c.flow_run.is_some()),
+                    _ => ("", true),
+                })
+                .collect::<Vec<_>>(),
+            [("t-1", false)]
+        );
+        // A run of another flow than the kept statement's shows none.
+        let mut other = kept;
+        other.run.sha256 = [9; 32];
+        hub.boards.set_flow("p", Some(other));
+        assert!(hub.boards.flow_runs_now("p").is_empty());
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
         // A machine that refuses it: the run waits for the owner, refused, written once. One that cannot take it yet: given again later.
         let (hub, _link, mut rx, dir) = open("refused", shared);
         assert_eq!(hub.drive_shared_flows(now), 1);

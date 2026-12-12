@@ -1,0 +1,1 @@
+- A card of a shared project's board now shows where it stands in the project's flow (its step, the times it went back, the last note, and whether it runs, waits or is paused), as a machine's own board already did (ADR-0169 Amendment A).

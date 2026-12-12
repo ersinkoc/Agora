@@ -257,8 +257,8 @@ it, until the window has a place for it (the follow-up stays); when the project 
 - Built (S3d-2): the decision of a step shared by a machine's driver and the hub (`agora_mesh::flow_drive`, S3d-2a; the stored run
   `agora_mesh::flow_store`, S3d-2b-1), and the hub's runner (S3d-2b-2): every second, each step stored with its card change, its
   `FLOW_STEP` history and the run in one `store_board`, the owner's device checked before each step, messages as mesh posts from
-  `flow`, and a give or a check paused until S3d-3 and S3d-4. `TaskSnapshot.flow_run` on shared cards needs a field the events carry
-  (`TaskChanged.flow_run`, in `docs/backlog/decisions.md`), so it waits for the maintainer.
+  `flow`, and a give or a check paused until S3d-3 and S3d-4. `TaskSnapshot.flow_run` on shared cards came with
+  `TaskChanged.flow_run` (below).
 - Built (S3d-3a): the node's half of decision 2. A carried `flow_give` is checked against the statement and team the node kept
   (`hub-teams.json` now keeps the statement's members and roles), dispatched as `flow:<name>` through the shared claim with the hub's
   reference, and recorded as delivered beside the kept flow (the holder of decision 4), dropped with it. Dormant until S3d-4.
@@ -293,7 +293,12 @@ it, until the window has a place for it (the follow-up stays); when the project 
   why, while the flow waits for a Review decision on a board without Review (the writer refused it, worded as a refused text).
   `scripts/e2e-flow-shared.mjs` runs it through the window against a real hub and two nodes with fake agents: the give to the
   developer on the other machine, the check passing there, the review given to the reviewer on the first, the owner's Accept, Stop.
-  The run line on shared cards (`TaskSnapshot.flow_run`) waits for the maintainer's decision on `TaskChanged.flow_run`.
+- Built (`TaskChanged.flow_run` = 7, accepted by the maintainer with its schema in the sixth round of `docs/backlog/decisions.md`): a
+  shared card shows its run. The hub states it on each change of the board it stores, and restates a card whose run alone moved
+  (`Hub::store_board`), the restatement moving no claim revision in the hub's view or the window's, so a checkpoint, a transfer or a
+  handoff held to it stays; what it last stated is read from its view, so a restart states nothing again. The snapshot's
+  `TaskSnapshot.flow_run` comes from the same view; a scoped window that sees the card gets it whole, and the window draws `last_note`
+  as plain text on both kinds of board.
 
 ### Build order
 

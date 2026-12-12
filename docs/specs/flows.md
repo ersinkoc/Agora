@@ -7,7 +7,8 @@ gives (S3b-3b) and checks (S3b-3c), and its cards show their run (`LocalTaskBoar
 `flow.give.v1` and `flow.check.v1` under its policy, so the owner's window sets up and stops a flow on it through the hub (S3b-3c). The hub
 takes and stops a shared project's flow (S3d-1a) and tells the machines that agreed on `flow.shared.v1` (S3d-1b); it runs it
 (S3d-2b, [The hub's runner](#the-hubs-runner-of-a-shared-project)), and offers `flow.v1` to the unscoped owner's window, which sets
-up, watches and stops it from the shared board's Flow page (S3d-5); its cards' run line waits for `TaskChanged.flow_run`.
+up, watches and stops it from the shared board's Flow page (S3d-5); each card in its run shows the run line, from the hub's
+`TaskChanged.flow_run`.
 
 A **flow** is a small declarative graph for one project: which task to take, whom to give it to, what to wait for, which check decides
 whether the work goes on or goes back, and what to tell whom. It is data, not code: no expressions, no variables, no general language
@@ -227,8 +228,9 @@ run gave its task to, only one that agreed on `flow.shared.v1` (none: the check 
 for the agent it recorded giving the task to, under the flow it keeps (S3d-4a). Its result, taken once and only for that check, moves
 the run along the check's branch with the history entry `<check> · passed` or `failed`; a refusal pauses the run, refused, at the check's step, so the owner enabling the flow again sends it again; no answer
 by the check's own time and a minute more, a link gone, or a hub restart with the check out pauses it as lost: it is never sent again
-by itself, and the owner enabling the flow again resumes it. A shared card does not show its run yet: that needs a field the maintainer decides
-(`docs/backlog/decisions.md`).
+by itself, and the owner enabling the flow again resumes it. A shared card shows its run as a machine's card does: the hub states it
+with each change of the card it stores (`TaskChanged.flow_run`), and again, the card otherwise as it stands, when only the run moved
+(a give answered, a check sent, a pause), a restatement that moves no claim revision, so the holder's checkpoint stays.
 
 ## How a node runs a check
 

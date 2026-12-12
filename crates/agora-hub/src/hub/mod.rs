@@ -183,6 +183,13 @@ struct Inner {
     /// t-3669: each project whose expired grant's end the store refused since the hub last stored one, with that grant's team
     /// version, so the grant sweep says so once per grant, not every 5 s. Memory only, at most one entry per loaded board.
     grant_end_unstored: std::collections::BTreeMap<String, u64>,
+    /// ADR-0169 Amendment A: what each card of a shared project's flow showed of its run in the last stored change of that board
+    /// (`Hub::store_board`), so a card whose run shows otherwise is stated again. Memory only, read from the view at a board's first
+    /// store after a restart.
+    flow_runs: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, agora_protocol::v1::TaskFlowRun>,
+    >,
     view: View,
     /// ADR-0161: the bell the windows' loops read for the agents' activity lines (the hub's `activity_bell`, shared).
     activity_bell: Arc<std::sync::atomic::AtomicU64>,
@@ -712,6 +719,7 @@ impl Hub {
                 #[cfg(test)]
                 grant_end_logs: 0,
                 grant_end_unstored: std::collections::BTreeMap::new(),
+                flow_runs: std::collections::BTreeMap::new(),
                 view,
                 activity_bell,
                 local_board_adopted_at,

@@ -524,6 +524,34 @@ impl super::Boards {
             .collect()
     }
 
+    /// ADR-0169 Amendment A: each card `project`'s shared flow holds (the task in hand and the review task it made for it) with what it
+    /// shows of the run, as a machine's board says it of its own (`LocalTaskBoardRow.flow_run`). Empty when the board keeps no flow, the
+    /// run holds no task, or what was run is not the kept statement's flow.
+    pub(crate) fn flow_runs_now(
+        &self,
+        project: &str,
+    ) -> std::collections::BTreeMap<String, agora_protocol::v1::TaskFlowRun> {
+        let mut runs = std::collections::BTreeMap::new();
+        let Some((kept, flow)) = self.flow(project) else {
+            return runs;
+        };
+        let rt = &flow.run;
+        let (Some(task), true) = (rt.task.as_ref(), rt.sha256 == kept.sha256) else {
+            return runs;
+        };
+        let Ok(statement) = <agora_protocol::v1::FlowStatement as prost::Message>::decode(
+            kept.statement.as_slice(),
+        ) else {
+            return runs;
+        };
+        let view = rt.card(&statement);
+        if let Some(review) = &rt.review_task {
+            runs.insert(review.clone(), view.clone());
+        }
+        runs.insert(task.clone(), view);
+        runs
+    }
+
     /// t-6269 S3d-2b: the projects whose flow is enabled, for the runner to look at.
     pub(crate) fn enabled_flows(&self) -> Vec<String> {
         self.flows

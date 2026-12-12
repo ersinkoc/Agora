@@ -784,8 +784,8 @@ fn fitted_window_snapshot(
         last_transfer: t.last_transfer.clone(),
         // ADR-0156 slice 3 (t-3205 S6b): a node board's only; the shared board's hand-on comes with S8.
         claim_revision: 0,
-        // ADR-0169 (t-6001): the hub runs no flow yet (its runner is build step 3).
-        flow_run: None,
+        // ADR-0169 Amendment A: the card's place in its project's shared flow.
+        flow_run: t.flow_run.clone(),
     }) {
         let size = element_size(8, task.encoded_len());
         if size <= MAX_INLINE_ITEM && size <= remaining {
@@ -875,7 +875,7 @@ fn fitted_window_snapshot(
             claimed_by_agent_id: task.claimed_by_agent_id.clone(),
             done: task.done,
             owner_redacted: task.owner_redacted,
-            flow_run: None,
+            flow_run: task.flow_run.clone(),
         }));
         task_omitted(view, &task, &mut overflow);
     }

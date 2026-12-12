@@ -140,6 +140,20 @@ describe('a flow on the board (t-6005)', () => {
     expect(host.querySelector('[data-flow-section] .flow-output pre')!.textContent).toBe('error: 1 failed');
   });
 
+  // ADR-0169 Amendment A (agent-224): a card's last note is untrusted (a check's output tail), so it is drawn as plain text on both kinds of
+  // board: no link, markup or element from it.
+  it('draws a last note and a check’s output as plain text only, in the fold and in the Flow section', () => {
+    const lastNote = '<a href="https://example.test">go</a> **bold** <img src=x>\n\n<script>x()</script> [link](https://example.test)';
+    const run = { ...runs.get(1)!, lastNote };
+    for (const node of [<FlowNoteFold run={run} />, <TaskFlowSection flowKey="p" task={{ ...board.tasks[0]!, flowRun: run }} />]) {
+      mount(fixedFlowSource('p', AT), node);
+      expect(host.querySelectorAll('a, img, script, strong').length).toBe(0);
+      expect(host.textContent).toContain('<a href="https://example.test">go</a> **bold** <img src=x>');
+      expect(host.querySelector('.flow-output pre')!.textContent).toBe('<script>x()</script> [link](https://example.test)');
+      host.remove();
+    }
+  });
+
   it('gives a board’s dialog a Flow tab, after Team, where flows are offered, and opens it from the flow line (t-6003)', () => {
     mount(fixedFlowSource('p', AT), <BoardView board={board} onClose={() => {}} />);
     const tabs = () => [...document.querySelectorAll('[data-project-tab]')].map((x) => x.getAttribute('data-project-tab'));

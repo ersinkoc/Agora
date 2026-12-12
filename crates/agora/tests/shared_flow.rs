@@ -285,6 +285,21 @@ impl Served {
         claims
     }
 
+    /// ADR-0169 Amendment A: the step each hub `TaskChanged` of `task` said the card stands at in its flow, in order (`None`: in none).
+    fn flow_runs(&self, task: &str) -> Vec<Option<String>> {
+        self.events()
+            .into_iter()
+            .filter_map(|e| match e.body {
+                Some(v1::event::Body::TaskChanged(c))
+                    if c.task_id == task && e.producer_id == "hub" =>
+                {
+                    Some(c.flow_run.map(|r| r.step_id))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The machines' `TaskDispatched` of `task`: each give a machine carried out (claimed and sent to its agent).
     fn dispatched(&self, task: &str) -> usize {
         self.events()
@@ -712,6 +727,16 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
             .iter()
             .any(|s| s.starts_with("tests · passed"))
     });
+    // ADR-0169 Amendment A: the card's changes carried its run while the flow had it, and once the run ended with it, none.
+    wait("the second card out of the run", || {
+        served.flow_runs(&second).last() == Some(&None)
+    });
+    let runs = served.flow_runs(&second);
+    assert!(
+        runs.iter().any(|r| r.as_deref() == Some("give"))
+            && runs.iter().any(|r| r.as_deref() == Some("tests")),
+        "{runs:?}"
+    );
 
     // 4. The owner stops the flow while beta holds the third card's give before its record.
     wait("the third card's give held on beta", || {

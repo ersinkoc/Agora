@@ -290,6 +290,66 @@ impl Hub {
 
     /// Stores `project`'s board under `key` with the hub's events `bodies` and the further `settings`, in one transaction, and
     /// publishes the events once stored.
+    /// ADR-0169 Amendment A: every change of a card of `project`'s shared flow in `bodies` carries the card's run as it stands, and a
+    /// card whose run shows otherwise than the board last stated (or that left the run) and is not in `bodies` is stated again at their
+    /// end, a restatement that moves the run only (`View`'s `TaskChanged`). Returns what each card shows now, to keep once stored.
+    pub(super) fn state_flow_runs(
+        &self,
+        g: &Inner,
+        project: &str,
+        bodies: &mut Vec<Body>,
+    ) -> std::collections::BTreeMap<String, agora_protocol::v1::TaskFlowRun> {
+        let runs = self.boards.flow_runs_now(project);
+        let mut stated = std::collections::BTreeSet::new();
+        for body in bodies.iter_mut() {
+            if let Body::TaskChanged(c) = body {
+                if c.project_id == project {
+                    c.flow_run = runs.get(&c.task_id).cloned();
+                    stated.insert(c.task_id.clone());
+                }
+            }
+        }
+        // What the board last stated, read from the view once per hub run (rebuilt from the log, so a restart states nothing again).
+        let seeded;
+        let before = match g.flow_runs.get(project) {
+            Some(kept) => kept,
+            None => {
+                let prefix = format!("{project}/");
+                seeded = g
+                    .view
+                    .tasks
+                    .range(prefix.clone()..)
+                    .take_while(|(key, _)| key.starts_with(&prefix))
+                    .filter(|(_, row)| row.project_id == project)
+                    .filter_map(|(key, row)| {
+                        let run = row.flow_run.clone()?;
+                        Some((key[prefix.len()..].to_string(), run))
+                    })
+                    .collect::<std::collections::BTreeMap<_, _>>();
+                &seeded
+            }
+        };
+        let moved: std::collections::BTreeSet<String> = runs
+            .iter()
+            .filter(|(task, view)| before.get(*task) != Some(*view))
+            .map(|(task, _)| task)
+            .chain(before.keys().filter(|task| !runs.contains_key(*task)))
+            .filter(|task| !stated.contains(*task))
+            // Never a card the hub's view holds no row of.
+            .filter(|task| g.view.tasks.contains_key(&format!("{project}/{task}")))
+            .cloned()
+            .collect();
+        if !moved.is_empty() {
+            for body in self.boards.task_changes(project, &moved) {
+                if let Body::TaskChanged(mut c) = body {
+                    c.flow_run = runs.get(&c.task_id).cloned();
+                    bodies.push(Body::TaskChanged(c));
+                }
+            }
+        }
+        runs
+    }
+
     pub(super) fn store_board(
         &self,
         g: &mut Inner,
@@ -308,6 +368,7 @@ impl Hub {
             .chain(settings.iter().map(|(k, v)| (k.as_str(), v.as_slice())))
             .collect();
         bodies.extend(self.board_history(&g.view, project, &bodies, now_ms));
+        let runs = self.state_flow_runs(g, project, &mut bodies);
         // ADR-0156 slice 3 (t-3205 S8b): a task archive retention purges takes its transfer receipts along, once the purge is stored:
         // the store's batch removes one key only. A crash in between leaves an orphan row, harmless, since a lookup is keyed by a
         // random transfer id (agora-ac N1).
@@ -319,6 +380,11 @@ impl Hub {
             })
             .collect();
         self.store_hub_events(g, bodies, &all, remove, now_ms)?;
+        if runs.is_empty() {
+            g.flow_runs.remove(project);
+        } else {
+            g.flow_runs.insert(project.to_string(), runs);
+        }
         for task in purged {
             // t-3205 S11b: the leader's receipts go with the owner's.
             for key in [
