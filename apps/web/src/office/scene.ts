@@ -1403,12 +1403,12 @@ export class OfficeScene {
     return taken;
   }
 
-  /** Whether a shadow caster that moves (a figure, the cat, a lift's cabin, a flight) moved enough since the last shadow pass. */
+  /** Whether a shadow caster that moves (a figure, a lift's cabin, a flight) moved enough since the last shadow pass. The cat casts no
+   *  shadow-map shadow (t-6425): its contact shadow follows it. */
   private castersMoved(now: number) {
     const marks = this.shadowMarks;
     marks.begin();
     for (const [id, { human }] of this.figures) marks.note(id, human.position.x, human.position.y, human.position.z, human.rotation.y);
-    if (this.catBody) marks.note('cat:', this.catBody.position.x, this.catBody.position.y, this.catBody.position.z);
     for (const { cabin, shadowKey } of this.lifts.values()) marks.note(shadowKey, 0, cabin.height, 0);
     for (const flight of this.flights) if (flight.model.visible) marks.touch();
     return marks.due(now);

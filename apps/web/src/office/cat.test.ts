@@ -1,6 +1,6 @@
 import { Color, InstancedMesh, Matrix4, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { CAT_RADIUS, CatPatrol, catPath, catSeatAtDesk, catSeatNear, circuitDistanceNear, courtyardCatRoute, officeCat, officeCatRoute } from './cat';
+import { CAT_RADIUS, CAT_SHADOW_OFFSET, CatPatrol, catPath, catSeatAtDesk, catSeatNear, circuitDistanceNear, courtyardCatRoute, officeCat, officeCatRoute } from './cat';
 import { pavilionFurniture, pavilionFront } from './campusPlan';
 import { BASE_FLOOR_Y, catCushion, floorObstacles, hasClearance, insideFloor, type WalkObstacle } from './floorPlan';
 import { Blocks, type Palette } from './scenery';
@@ -69,6 +69,38 @@ describe('the office cat', () => {
     expect(patrol.stopped).toBe(false);
     expect(position.distanceTo(cushion)).toBeGreaterThan(0);
     expect(position.distanceTo(cushion)).toBeLessThan(0.04);
+  });
+
+  it('casts no shadow-map shadow: its contact shadow lies under it, away from the sun, whichever way it walks (t-6425)', () => {
+    const route = officeCatRoute(new Vector3(), 9)!;
+    const b = new Blocks();
+    const color = new Color('#917e85');
+    const palette = { suit: [color, color], wood: color, ink: color, porcelain: color, accent: color, shadow: color } as Palette;
+    const cat = officeCat(b, palette, route, new CatPatrol(route));
+    const [shadow, body] = cat.model.children as InstancedMesh[];
+    expect(body!.castShadow).toBe(false);
+    expect(body!.receiveShadow).toBe(true);
+    expect(shadow!.castShadow).toBe(false);
+    const matrix = new Matrix4();
+    const under = new Vector3();
+    const centre = new Vector3();
+    const position = new Vector3();
+    const headings = new Set<number>();
+    for (let frame = 0; frame < 24; frame++) {
+      cat.patrol.advance(route.duration / 24, position);
+      cat.draw(position);
+      cat.model.updateMatrixWorld(true);
+      headings.add(Math.round(cat.model.rotation.y * 10));
+      shadow!.getMatrixAt(0, matrix);
+      under.setFromMatrixPosition(matrix.premultiply(shadow!.matrixWorld));
+      centre.set(0, 0, 0.02).applyMatrix4(cat.model.matrixWorld);
+      expect(under.x - centre.x).toBeCloseTo(CAT_SHADOW_OFFSET.x, 3);
+      expect(under.z - centre.z).toBeCloseTo(CAT_SHADOW_OFFSET.z, 3);
+      expect(under.y - position.y).toBeGreaterThan(0);
+      expect(under.y - position.y).toBeLessThan(0.01);
+    }
+    expect(headings.size).toBeGreaterThan(3);
+    b.dispose();
   });
 
   it('keeps animated body parts inside the navigation radius and above the ground', () => {

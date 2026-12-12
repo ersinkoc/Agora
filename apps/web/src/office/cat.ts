@@ -268,6 +268,11 @@ export class CatPatrol {
   }
 }
 
+const UP = new Vector3(0, 1, 0);
+/** Where the cat's soft shadow lies from it on the ground, in the world (away from the day sun, as the figures'), and its size. */
+export const CAT_SHADOW_OFFSET = { x: 0.07, z: -0.06 } as const;
+const CAT_SHADOW_SIZE = { x: 1.0, z: 1.3 } as const;
+
 export function officeCat(b: Blocks, p: Palette, route: CatRoute, previous?: CatPatrol) {
   const fur = p.suit[1]!.clone().lerp(p.wood, 0.28);
   const stripes = fur.clone().lerp(p.ink, 0.45);
@@ -293,6 +298,9 @@ export function officeCat(b: Blocks, p: Palette, route: CatRoute, previous?: Cat
     [0, 0.482, 0.398, 0.078, 0.061, 0.081, stripes],
   ] as const;
   const mesh = b.figure([...body, ...head, ...paws, ...tail], false, 'bevel');
+  // t-6425: the cat shows only its contact shadow (below), not one from the sun's shadow map, so its walk does not render that map
+  // again (shadowPass.ts). It still receives the room's shadows.
+  mesh.castShadow = false;
   mesh.instanceMatrix.setUsage(DynamicDrawUsage);
   mesh.computeBoundingSphere();
   if (mesh.boundingSphere) mesh.boundingSphere.radius += 0.12;
@@ -303,7 +311,15 @@ export function officeCat(b: Blocks, p: Palette, route: CatRoute, previous?: Cat
   const center = new Vector3();
   const scale = new Vector3();
   const shadow = b.contactShadowBatch(1, p.shadow);
-  shadow.setMatrixAt(0, matrix.makeScale(0.90, 1, 1.22).setPosition(0, 0.002, 0.02));
+  // The soft shadow lies a little away from the sun whichever way the cat faces, as the figures' do (contactShadows.ts), so that with
+  // no shadow-map shadow (t-6425) it still shows beside the body. It turns with the cat, which keeps it long along the body.
+  const shadowAt = new Vector3();
+  const placeShadow = (heading: number) => {
+    shadowAt.set(CAT_SHADOW_OFFSET.x, 0, CAT_SHADOW_OFFSET.z).applyAxisAngle(UP, -heading);
+    shadow.setMatrixAt(0, matrix.makeScale(CAT_SHADOW_SIZE.x, 1, CAT_SHADOW_SIZE.z).setPosition(shadowAt.x, 0.002, shadowAt.z + 0.02));
+    shadow.instanceMatrix.needsUpdate = true;
+  };
+  placeShadow(0);
   model.add(shadow, mesh);
   const next = new Vector3();
   const back = new Vector3();
@@ -323,7 +339,10 @@ export function officeCat(b: Blocks, p: Palette, route: CatRoute, previous?: Cat
       lastTime = time;
       lastAnimationTime = animationTime;
       const heading = patrol.heading(next, back);
-      if (heading !== undefined) model.rotation.y = heading;
+      if (heading !== undefined && heading !== model.rotation.y) {
+        model.rotation.y = heading;
+        placeShadow(heading);
+      }
       const cadence = distance * cadencePerUnit;
       const bodyHeight = 1 - 0.34 * sleeping;
       const breath = Math.sin(animationTime * 4.6) * 0.009 * sleeping;

@@ -443,7 +443,7 @@ shadow pass and the zeros do not.
   [dark](../ux/screens/office-audit/2026-12-12-t6313-quiet-office-dark.png),
   [light](../ux/screens/office-audit/2026-12-12-t6313-quiet-office-light.png). The clips (webm, 5 to 6 MB) stay out of the repository.
 - **What is left for the cat.** Its shadow could be a contact shadow, like the figures' feet, so that its walk no longer needs the
-  shadow map. That is a follow-up, measured the same way.
+  shadow map. t-6425 did that; the counts are under "The cat's contact shadow" below.
 
 ### After step 5b (2026-12-12)
 
@@ -465,6 +465,35 @@ and then a 10 s window. Before 5b the cat walked its round while the agent waite
   [light](../ux/screens/office-audit/2026-12-12-t6313-cat-waits-light.png).
 - On the campus it waits at the point of the forecourt nearest the building. The forecourt's walkable strip is in front of the
   pavilion, so on the campus it reads as a small cue at best; the halo and the tag carry the message there.
+
+### The cat's contact shadow (t-6425, 2026-12-12)
+
+The cat no longer casts a shadow-map shadow. It keeps the soft shadow it already had under it, now 1.0 × 1.3 and laid 7 cm along +x and
+6 cm along −z from its body whichever way it faces, so it still shows beside the body, away from the day sun, as the figures' do. Its walk
+is no longer a shadow caster that moves (`castersMoved`), so a walking cat no longer makes the shadow map due.
+
+**Counts.** `scripts/perf-office-matrix.mjs`, blackview's GPU (gl-egl), day, 20 s of settling and then a 10 s window. The base is
+4cb066e25's office code. Load average was 11 to 22 from cargo gates. The base's light floor row is from a second run: the first
+clicked before the building's tag showed and measured the campus, and the script now waits for the tag.
+
+| View, fleet one-8 | Base: renders / shadow passes per s | t-6425 |
+| --- | --- | --- |
+| Campus, mixed, dark | 22.5 / 1.0 | 22.3 / 0.9 |
+| Campus, mixed, light | 22.2 / 1.0 | 22.7 / 1.0 |
+| Floor, mixed, dark | 22.4 / 0.9 | 22.2 / 0.9 |
+| Floor, mixed, light | 21.0 / 0.9 | 22.9 / 0.9 |
+| Campus, all working, dark | 22.3 / 14.1 | 22.1 / **1.0** |
+| Campus, all working, light | 21.9 / 13.9 | 21.8 / **1.0** |
+| Floor, all working, dark | 20.1 / 17.8 | 22.1 / **0.9** |
+| Floor, all working, light | 21.6 / 17.2 | 22.1 / **0.9** |
+
+**Reading.**
+- Where agents work, the shadow passes go from 14 to 18 a second down to step 6's once a second. The loop still runs for the typing
+  figures and the cat, which is wanted. Mixed was already at one pass a second, because there the cat sits beside the agent who
+  needs you (step 5b).
+- Stills, before and after, close up on the floor of the agent who needs you: [dark](../ux/screens/office-audit/2026-12-12-t6425-cat-shadow-dark.png),
+  [light](../ux/screens/office-audit/2026-12-12-t6425-cat-shadow-light.png). Before, the shadow map laid a long soft shadow on the
+  mat to the cat's right. Now a short one lies there. The paws still read as standing on the floor.
 
 ### Pending numbers (marked in the plan)
 

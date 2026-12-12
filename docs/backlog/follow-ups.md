@@ -539,11 +539,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   0.175.0 the `PostToolUse` `additionalContext` became a `developer` message, but the model didn't name it in its reply. A blocked stop
   did keep the turn going ([the note](../reviews/2026-12-12-hook-mail-real-runs.md)). Re-check on the next Codex release. The real runs
   on Windows and macOS (Claude Code and Codex) are still owed (**win**, **mac**).
-- **The 3D Office cat still casts its shadow through the shadow map** (t-6313, 2026-12-12). With step 6 the shadow map redraws only
-  when a caster moves, so most of a working floor's shadow passes are now the walking cat's. A contact shadow, like the figures' feet
-  (`contactShadows.ts`), would end them. Measure it the same way ([the review](../reviews/2026-12-11-office-review.md), "After step 5b").
 - **The 3D Office's numbers on other machines** (t-6313, 2026-12-12; **mac**). The review's "Pending numbers" still asks for the
-  renders and shadow-pass counts on a mac real GPU, and for a phone's frame time at 5 and 12 machines. Use the review's fixture fleets.
+  renders and shadow-pass counts on a mac real GPU, and for a phone's frame time at 5 and 12 machines. `scripts/perf-office-matrix.mjs`
+  takes them (its header has the settings).
 
 ## Windows (**win**)
 

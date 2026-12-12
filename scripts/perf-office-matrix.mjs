@@ -14,6 +14,7 @@
 //   one floor opens on its floor). A phone's campus shows no tags, so there `entered` stays empty and the count is the campus's.
 // Environment:
 // - AGORA_PERF_THEME: dark (default), light, or both.
+// - AGORA_PERF_TIME: the Office's time of day, day (default), evening, night or auto (by the clock), so runs at different hours match.
 // - AGORA_PERF_VIEW: the viewport, default 1440x900. AGORA_PERF_PHONE=1 is a 390x844 phone at device scale 3 with touch, and opens the
 //   Office from the phone's own route.
 // - AGORA_PERF_GL: the ANGLE back end, e.g. gl-egl (Linux), metal (macOS), d3d11 (Windows); `none` leaves Chromium's own choice, and
@@ -41,6 +42,7 @@ const viewport = phone ? { viewport: { width: 390, height: 844 }, deviceScaleFac
   : { viewport: { width: vw, height: vh }, deviceScaleFactor: 1 };
 const theme = process.env.AGORA_PERF_THEME ?? 'dark';
 const themes = theme === 'both' ? ['dark', 'light'] : [theme];
+const timeOfDay = process.env.AGORA_PERF_TIME ?? 'day';
 
 // Counts every rAF callback of the page, and wraps the scene's renderer once the dev build exposes it (`window.__officeRenderer`):
 // a render counts as a shadow pass when the shadow map was due (`autoUpdate` or `needsUpdate`) as it began.
@@ -91,6 +93,7 @@ for (const s of only.split(',')) {
   for (const colorScheme of themes) {
     const ctx = await browser.newContext({ ...viewport, colorScheme });
     await ctx.addInitScript(probe);
+    await ctx.addInitScript((mode) => { try { localStorage.setItem('agora.office.timeOfDay', mode); } catch { /* about:blank */ } }, timeOfDay);
     const page = await ctx.newPage();
     const query = `?office-fleet=${fleet}${state === 'mixed' ? '' : `&office-state=${state}`}`;
     await page.goto(`${base}${query}${phone ? '#/office' : '#/'}`);
@@ -100,12 +103,13 @@ for (const s of only.split(',')) {
     const entered = [];
     if (floor) {
       const building = page.locator('.office-building-tag').first();
+      await building.waitFor({ timeout: 10000 }).catch(() => {});
       if (await building.isVisible()) { await building.click(); entered.push('building'); await page.waitForTimeout(1500); }
       const storey = page.locator('.office-floor-tag').first();
       if (await storey.isVisible()) { await storey.click(); entered.push('floor'); await page.waitForTimeout(1500); }
     }
     const row = await measure(page);
-    console.log(JSON.stringify({ scenario: s, view: floor ? 'floor' : 'campus', entered, theme: colorScheme, phone, angle, settle: Number(settle),
+    console.log(JSON.stringify({ scenario: s, view: floor ? 'floor' : 'campus', entered, theme: colorScheme, timeOfDay, phone, angle, settle: Number(settle),
       seconds: Number(secs), ...row }));
     await ctx.close();
   }

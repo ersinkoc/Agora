@@ -2,7 +2,7 @@
  *  the last pass, and at least once a second while motion runs (a pose that changes in place: sitting down, turning to the board).
  *  Before this every animated frame re-rendered it: about 40% of the draw calls and half the triangles of each frame (perf window,
  *  docs/reviews/2026-12-11-office-review.md). A figure typing at its desk moves its hands by millimetres; the contact shadows under
- *  the figures (contactShadows.ts) follow every frame anyway. */
+ *  the figures (contactShadows.ts) and under the cat (t-6425, which casts no shadow-map shadow) follow every frame anyway. */
 
 /** Metres a caster has to move since the last pass to need a new one. */
 export const SHADOW_MOVE = 0.03;
