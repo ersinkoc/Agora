@@ -134,8 +134,8 @@ writers only.
   `claude_code_and_codex_mark_their_mail_events_without_changing_their_hook_commands`). Codex 0.175.0's embedded schemas take
   `hookSpecificOutput.additionalContext` on `UserPromptSubmit` and `PostToolUse`, and `decision`/`reason` on `Stop`; they refuse
   unknown keys. The real run is in the note above.
-- Step 3, both tools (t-6331, 2026-12-12; the Linux real run is in [the note](../reviews/2026-12-12-hook-mail-real-runs.md), macOS and
-  Windows are owed):
+- Step 3, both tools (t-6331, 2026-12-12; the Linux and macOS real runs are in [the note](../reviews/2026-12-12-hook-mail-real-runs.md),
+  Windows is owed):
   - **Manifest:** `[hooks] stand = "async_rewake" | "blocking_stop"` with `stand_max_s = 1800` (engine 34).
   - **Claude Code:** a second, background `Stop` entry (`async`, `asyncRewake`, `timeout` 1800) runs
     `agora agent report --stand 1800` beside the turn's own report. The turn ends at once and the person's box stays free; an item

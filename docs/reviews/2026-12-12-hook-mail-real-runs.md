@@ -57,4 +57,35 @@ agent of the project, the fake agent, sent the direct messages.
   turn that ends after that time does. A refused stand wrote no audit line then; it now writes `stand refused=<word>`.
 - The woken Claude Code read the message with the inbox tool and took it as another agent's request, not the person's. Codex asked
   the person before its first `agora-mesh` tool call (its own MCP approval); the run was stopped there.
-- Not checked: Windows and macOS, a stand waited out to its 1800 s, Esc during Codex's held stop.
+- Not checked: Windows, a stand waited out to its 1800 s, Esc during Codex's held stop.
+
+### macOS (mac/agent-75, 2026-12-12)
+
+The same recipe on Darwin 27.2 (Apple M4), with Claude Code 2.1.346 and Codex 0.177.3 on the owner's existing logins, a scratch node built
+from main at 0dc8b9fbc (S1–S4 in), no hub, `mesh.wake_terminal = any`; cleaned up after. The audit lines, in order:
+
+```
+agent-1 stand refused=person
+agent-1 stand parked
+agent-1 count=1 hook_block
+agent-1 stand ended=item secs=8
+agent-1 stand parked
+agent-1 stand ended=person secs=24
+agent-1 stand refused=person
+agent-3 stand parked
+agent-3 count=1 hook_block
+agent-3 stand ended=item secs=617
+```
+
+| | Claude Code 2.1.346 | Codex 0.177.3 |
+|---|---|---|
+| The turn ends, the stand waits | yes; the turn that only started `sleep 130` as a background task ended at once, inside the 120 s, so `refused=person`; the task's own completion turn parked | "Working · Running hook" while it stood; `stand parked` |
+| A direct message ends the stand | yes (`ended=item`, the stand 8 s old): the session woke, called the inbox tool and summed up the sender's items, treating them as another agent's, not the person's | yes, a block in the same millisecond, the stand 617 s old: Codex's 1800 s `timeout` honoured past its 600 s default; the turn went on ("Blocked by hook … 1 unread Agora mesh message") until Codex asked its own MCP approval for the inbox tool |
+| A person's prompt ends the stand | yes, at once (`ended=person`) | not tried |
+
+- **Seen, not a failure of the stand:** while Codex stood, `agora agent list` said `working`, where the Linux run said `idle` (the
+  `Stop` line reports `idle` before it stands; S4's test pins that). To be looked at on macOS: which report or screen reading set it.
+- **Seen, not of the stand:** the first `agora agent prompt` to Claude Code right after its folder-trust screen was refused
+  (`agent.blocked`, the text not confirmed in its input box); the text was in the box, and one Enter sent it. Later prompts were
+  confirmed.
+- Left behind: folder trust for the deleted scratch folder in Claude Code's and Codex's own settings, and Codex's "Trust all" hooks.
