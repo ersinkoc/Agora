@@ -212,4 +212,14 @@ describe('a flow at its limits (t-6579)', () => {
     // Paused, its checks of this hour still count: the row stays.
     expect(host.querySelectorAll('[data-flow-use]')).toHaveLength(3);
   });
+
+  it('drops this hour\'s checks from the page once the flow stopped or ended', () => {
+    for (const state of ['stopped', 'expired'] as const) {
+      mount(fixedFlowSource('p', AT, { state }), <FlowPage board={board} />);
+      const uses = [...host.querySelectorAll('[data-flow-use]')].map((u) => u.textContent);
+      expect(uses).toHaveLength(2);
+      expect(uses.join(' ')).not.toContain('Checks this hour');
+      host.remove();
+    }
+  });
 });

@@ -81,7 +81,9 @@ export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean 
         </p>
         {!flow.known && <div className="flow-uses">
           <Use label={t('flow-use-tasks')} used={flow.used?.tasks ?? tasksTaken(board.tasks, flow)} limit={flow.limits.tasks} full={full.tasks} />
-          <Use label={t('flow-use-checks')} used={flow.used?.checksThisHour} limit={flow.limits.checksPerHour} full={full.checks} />
+          {/* t-6579: this hour's checks only while the flow is in force (running, or paused at its limits), not once it stopped or ended. */}
+          {(flow.state === 'enabled' || flow.state === 'budget_spent') &&
+            <Use label={t('flow-use-checks')} used={flow.used?.checksThisHour} limit={flow.limits.checksPerHour} full={full.checks} />}
           <Use label={t('flow-use-steps')} limit={flow.limits.stepsPerTask} note={flow.used?.mostSteps !== undefined ? t('flow-use-most-steps', { count: flow.used.mostSteps }) : undefined} />
         </div>}
         {phone && <StopFlowButton source={source} flow={flow} size="md" wide />}
