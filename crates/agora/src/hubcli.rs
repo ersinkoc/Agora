@@ -30,8 +30,9 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
-/// S3; it leaves with S6, the candidate), and ADR-0163 Amendment B's `board.finish.signed.v1` (its schema step; it leaves with its node
-/// and hub steps).
+/// S3; it leaves with S6, the candidate), ADR-0163 Amendment B's `board.finish.signed.v1` (its schema step; it leaves with its node
+/// and hub steps), and ADR-0125 Amendment C's `task.review.set.v1` (its schema step, t-6479; it leaves with its hub step, which offers it
+/// to the unscoped owner's window).
 /// Earlier ones left: ADR-0169 Amendment A's `flow.shared.v1` with t-6269 S3d-4c (a node offers it under its policy `flow`), ADR-0175's `mesh.reach.v1` with its hub step (t-6332 slice C; a node offers it with its node step), its
 /// `mesh.notice.v1` with B3 (t-6332, both sides offer it), ADR-0019 Amendment D's `hub.restart.plain.v1` with its hub step (t-6297 D2, offered under `agora supervise hub`),
 /// its `node.restart.v1` with its node step (t-6297, a node offers it under its supervisor and
@@ -58,6 +59,9 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0163 Amendment B (its schema step): a node takes a finish on its own board only signed, from its node step; the hub forwards
     // the window's signature to such a node from its hub step.
     agora_protocol::handshake::BOARD_FINISH_SIGNED_V1,
+    // ADR-0125 Amendment C (t-6479, its schema step): the hub answers the owner's `TaskReviewSet` and offers the word to that window
+    // from its hub step; no node offers it.
+    agora_protocol::handshake::TASK_REVIEW_SET_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
