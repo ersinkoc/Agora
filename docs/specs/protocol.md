@@ -3630,10 +3630,10 @@ when its hub sent it; an older hub's window shows no To do and offers no Reopen.
 
 A node that writes its own board (ADR-0095 Amendment A) offers `board.stage.v1` on its link too (t-6186): it takes the owner's
 `BoardEdit` for that board, sent by the hub to the node the command names (else `protocol.capability_missing`), under the grant's
-project. It takes `create`, `change`, `place` and `reopen`; it refuses `archive` and `finish` (`protocol.invalid_message`, `field:
-edit`), and an edit whose card its own store could not read back. The hub publishes the word to windows (`PUBLISHED_CAPABILITIES`),
-so the owner's window offers To do, Reopen, Add inside To do and Move up or down on that machine's board, and sends those edits to
-it. That board has no Mark done, Send to review, Archive or history yet.
+project. It takes `create`, `change`, `place` and `reopen`; it refuses `archive`, and `finish` unless it offers `board.finish.v1`
+(below) (`protocol.invalid_message`, `field: edit`), and an edit whose card its own store could not read back. The hub publishes the
+word to windows (`PUBLISHED_CAPABILITIES`), so the owner's window offers To do, Reopen, Add inside To do and Move up or down on that
+machine's board, and sends those edits to it. That board has no Archive or history.
 
 Such a node also offers `task.read.local.v1` (t-6381): it answers a `TaskRead` for a card on that board, sent by the hub to the node
 named as `target_node`, under the grant's project. The answer is the card's detail as plain text (at most 16 KiB, the node's secrets
@@ -3694,7 +3694,10 @@ A node that writes its own board (ADR-0095 Amendment A) offers `board.finish.v1`
 same durable commit as `Edit::Finish` (withdrawing untyped prompts and notifying the holder), and writes `reported_by_user_id` as the
 role marker `"owner"` (since `BoardEdit` carries no acting user id) with `reporting_agent_id` empty. The node store uses
 `VERSION_6` only when person-finished ownerless `Done`/`Review` rows are present, and the hub's `valid_row` accepts ownerless
-`LocalTaskBoardRow` reviews with empty `reporting_agent_id` and non-empty `reported_by_user_id`.
+`LocalTaskBoardRow` reviews with empty `reporting_agent_id` and non-empty `reported_by_user_id`. The hub publishes the word, and the
+owner's window offers Mark done, and Send to review where that board has Review, on such a machine's board (t-6432): from a card's
+Move to or a drop, asked in its details at the claim revision read from the machine (`task.read.local.v1`, below), for an open task
+and for a held one.
 
 ### Shared task detail, history and claim control (ADR-0148)
 

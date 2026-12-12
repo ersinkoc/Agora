@@ -268,11 +268,14 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
   const canEdit = edit && (board.shared || detail) && task.status === 'open';
   const canArchive = edit && (board.shared || detail) && (task.status === 'open' || task.status === 'done');
   const revision = detail?.claimRevision;
-  const canTakeBack = takeBack && task.status === 'claimed' && revision != null && revision.toString() !== '0';
+  // A claimed task's claim as read: what Take back and a person's finish name.
+  const held = task.status === 'claimed' && revision != null && revision.toString() !== '0';
+  const canTakeBack = !!takeBack && held;
   const ownerId = task.ownerId;
   // ADR-0163 Amendment A: an open task needs no claim; a claimed one is moved at the claim read, which ends it as Take back does.
+  // t-6432: the claim read is enough, so a machine's own board, which has no Take back from the window, finishes a claimed task too.
   const finish = api.finish;
-  const canFinish = !!finish && (task.status === 'open' || canTakeBack);
+  const canFinish = !!finish && (task.status === 'open' || held);
   useEffect(() => {
     const wanted = intentLeft.current;
     if (!wanted || !state) return;

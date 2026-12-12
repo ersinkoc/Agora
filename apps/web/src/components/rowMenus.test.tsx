@@ -157,6 +157,46 @@ describe("a board card's Move to", () => {
     expect(finish).toHaveBeenCalledWith('p', 't-7', 'review', 0, '');
   });
 
+  // t-6432: on a machine's own board, whose machine takes a person's finish (`board.finish.v1`, t-6360), sent to that machine at the
+  // claim read from it (t-6381): a held task too, though that board has no Take back from the window.
+  it('marks a held task done and sends an open one to review on a machine\'s own board that takes them', async () => {
+    const read = vi.fn(async () => ({ claimRevision: 5 }));
+    const finish = vi.fn(async () => undefined);
+    const hubFinish = vi.fn(async () => undefined);
+    const own = (task: BoardTaskModel, more: Partial<BoardModel> = {}) => boardOf(task, { shared: false, writer: { id: 'n1', name: 'n1' }, ...more });
+    const machine = (nodeId: string) => (nodeId === 'n1' ? { read, finish } : undefined) as BoardEditApi | undefined;
+    drawEdit(own(claimed, { reviewEnabled: true }), { read: vi.fn(), takeBack: vi.fn(), finish: hubFinish, machine } as unknown as BoardEditApi);
+    rightClick(card());
+    choose('Move to');
+    expect(names().filter(Boolean)).toEqual(['Review', 'Done']);
+    choose('Done');
+    await flush();
+    expect(read).toHaveBeenCalledWith('p', 't-7');
+    expect(document.body.textContent).toContain('Mark this task done yourself? Ada stops holding it');
+    // No Take back there: the hub board's own actions are not offered on a machine's board.
+    expect([...document.body.querySelectorAll('button')].some((b) => b.textContent === 'Take back')).toBe(false);
+    press('Mark done');
+    await flush();
+    expect(finish).toHaveBeenCalledWith('p', 't-7', 'done', 5, '');
+    expect(hubFinish).not.toHaveBeenCalled();
+
+    const open = { ...claimed, status: 'open', owner: '', ownerId: undefined } as unknown as BoardTaskModel;
+    read.mockResolvedValue({ claimRevision: 0 });
+    drawEdit(own(open, { reviewEnabled: true }), { finish: hubFinish, machine } as unknown as BoardEditApi);
+    rightClick(card());
+    choose('Move to');
+    choose('Review');
+    await flush();
+    press('Send to review');
+    await flush();
+    expect(finish).toHaveBeenLastCalledWith('p', 't-7', 'review', 0, '');
+    // A machine that does not take a finish offers neither.
+    act(() => closeContextMenu());
+    drawEdit(own(open, { reviewEnabled: true }), { machine: (id: string) => (id === 'n1' ? { read } : undefined) } as unknown as BoardEditApi);
+    rightClick(card());
+    expect(names()).not.toContain('Move to');
+  });
+
   it('is not offered on a frozen board, without take back, or for a done task', () => {
     drawEdit(boardOf(claimed, { frozen: true }), { read: vi.fn(), takeBack: vi.fn() } as unknown as BoardEditApi);
     rightClick(card());

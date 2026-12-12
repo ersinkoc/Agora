@@ -235,6 +235,12 @@ All additions are append-only; no published message changes meaning.
      `protocol.capability_missing`). A scoped window's answer comes back with `claim_revision` 0 and no actor in its history, as the
      hub's own read sends it. The hub publishes the word; the window opens such a card's details, read-only (no Edit task, Archive,
      Take back or backlog moves there), for the owner and for a member.
+   - **Mark done and Send to review in the window on a machine's own board** (t-6432; gmktec-ubuntu/agent-42, 2026-12-12). t-6360's
+     window half left both out of reach. Move to and the drop table kept `!board.writer` (decision 9's first-step scope), and the
+     details finished a held task only where Take back was offered, which a machine's board has none of. Now the owner's window offers
+     them on a machine's board whose machine offers `board.finish.v1`. They are asked in the details at the claim revision read from
+     that machine (t-6381), for an open task and for a held one. Archive and Take back stay off there. Checked through the window in
+     `scripts/e2e-machine-board-edit.mjs`.
 
 ## Open questions (recommended answers stand; accepted 2026-12-09)
 

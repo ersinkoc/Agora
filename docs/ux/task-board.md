@@ -9,8 +9,9 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   Backlog. Blocked holds the open tasks that wait on a
   task that is not done, the same rule `task_claim` keeps; its cards say so, and keep the column a person put them in for when the wait
   ends. A machine's own board shows To do where that machine takes the owner's edits (`board.stage.v1`, t-6186): the owner moves cards
-  to To do, reopens them, adds inside To do and moves them up or down there; Mark done, Send to review and Archive stay the hub
-  board's. Where that machine reads its cards for the window (`task.read.local.v1`, t-6381), a card there opens its details, read
+  to To do, reopens them, adds inside To do and moves them up or down there. Where that machine takes a person's finish
+  (`board.finish.v1`, t-6360, t-6432), Move to and a drop offer Mark done there too, and Send to review where the board has Review,
+  each asked in the card's details; Archive stays the hub board's. Where that machine reads its cards for the window (`task.read.local.v1`, t-6381), a card there opens its details, read
   from that machine and read-only, for the owner and for a member with the project on it. The columns follow the board's own width, not the window's (t-4304): they are one row,
   each at least 15rem wide and sharing the rest, that scrolls sideways when they do not all fit; at 1440 px beside both sidebars about
   three show at once. Where two do not fit side by side (32.25rem of board) they are tabs with their counts, one whole column at a time,

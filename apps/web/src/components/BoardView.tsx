@@ -454,7 +454,10 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   const dialogTask = dialog?.task ? board.tasks.find(task => task.id === dialog.task) : undefined;
   // t-6381 (#1279): a card on a machine's own board opens its details read from that machine, read-only: the hub board's edits
   // (Edit task, Archive, the backlog moves) are not offered there, since that board keeps no Archive and its moves are on the card.
-  const detailsApi = useMemo(() => writerId && api ? (api.read ? { read: api.read } : {}) : api, [writerId, api]);
+  // t-6432: a person's Mark done or Send to review moved there from the card is asked in them, at the claim revision read.
+  const detailsApi = useMemo(() => writerId && api
+    ? { ...(api.read ? { read: api.read } : {}), ...(api.finish ? { finish: api.finish } : {}) }
+    : api, [writerId, api]);
   const activeDialog = dialog && api && detailsApi && (!dialog.task || dialogTask) &&
     <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : dialog.todo ? 'create-todo' : 'create')} board={board} task={dialogTask} api={dialog.task ? detailsApi : api}
       lookup={dialog.lookup} intent={dialog.intent} todo={dialog.todo} returnFocus={dialog.trigger} fallbackFocus={() => root.current} onNavigate={onNavigate}
@@ -511,8 +514,9 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
     const review = !!task.taskId && task.review?.state === 'pending' && reviewMayDecide(reviewApi, board.writer?.id, board.frozen);
     const shapes = recorded && editable && !!api?.edit && !board.frozen;
     // ADR-0163 Amendment A: the owner's own Mark done and Send to review, on a hub that takes them; Review needs a board with Review.
-    // A machine's own board (a writer) keeps today's rule (decision 9).
-    const finishes = recorded && !!board.shared && !board.writer && !!api?.finish && !board.frozen;
+    // t-6432: on a machine's own board too, where that machine takes them (`board.finish.v1`, t-6360: its `finish` is the window's
+    // only there).
+    const finishes = recorded && (!!board.shared || !!board.writer) && !!api?.finish && !board.frozen;
     return { give: canGive && !board.frozen, 'take-back': recorded && !!api?.takeBack && !board.frozen,
       return: review, accept: review, place: shapes && inOrder, stage: shapes && todo, reopen: shapes && todo,
       'mark-done': finishes, 'send-to-review': finishes && !!board.reviewEnabled };

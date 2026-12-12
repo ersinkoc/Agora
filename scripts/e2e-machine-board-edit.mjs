@@ -8,8 +8,11 @@
 //   as desk reads it (it waits on the first).
 // - The agent claims the first card and reports it: it waits for the owner's review. The second still waits (Review is not done), and
 //   task_claim refuses it as the window says.
+// - t-6432: desk takes a person's finish (`board.finish.v1`), so the owner sends a card the agent holds to Review and marks an open card
+//   done, each from the card's Move to and asked in its details, at the claim read from desk; the agent's report on the card it no
+//   longer holds is refused.
 // - desk restarts: the board keeps what the owner did (To do, the order, the third card), and nothing is set aside as unreadable.
-// - The card's menu has no Mark done, Send to review or Archive there (they stay the hub's).
+// - The card's menu has no Archive there (a machine's board keeps none).
 // - Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist). Uses the window shell.
 // AGORA_SCREENSHOTS=<dir> also saves screenshots of the board in both themes.
@@ -159,7 +162,7 @@ try {
   await page.locator('[role=menu]').waitFor({ state: 'detached' });
   const focused = await page.evaluate(() => document.activeElement?.getAttribute('data-task-select') ?? '');
   check(await card(first).isVisible() && focused.includes(first), 'Escape closes only the card\'s menu: the board\'s dialog stays, and the card has the focus again');
-  check(!labels.some((l) => /Mark done|Send to review|Archive/.test(l)), `the card menu has no Mark done, Send to review or Archive there (${labels.join(' | ')})`);
+  check(!labels.some((l) => /Archive/.test(l)), `the card menu has no Archive there (${labels.join(' | ')})`);
 
   // ---- To do, from the card's menu with the mouse.
   await card(first).click({ button: 'right' });
@@ -208,6 +211,33 @@ try {
   const refused = await ma.tool('task_claim', { task_id: second });
   check(await columnOf(second) === 'blocked' && JSON.stringify(refused).includes('blocked'),
     `the second card stays Blocked while the first waits for review, and task_claim refuses it too (${JSON.stringify(refused).slice(0, 120)})`);
+
+  // ---- t-6432: a person's finish on desk's board, from the card's Move to, asked in its details.
+  const finishFromMenu = async (taskId, column, button) => {
+    await card(taskId).click({ button: 'right' });
+    await rows().filter({ hasText: 'Move to' }).first().click();
+    await rows().filter({ hasText: new RegExp(`^${column}`) }).first().click();
+    const ask = page.locator('[data-board-task-dialog]');
+    await ask.getByRole('button', { name: button, exact: true }).waitFor({ timeout: 15000 });
+    const text = await ask.textContent();
+    await ask.getByRole('button', { name: button, exact: true }).click();
+    await ask.waitFor({ state: 'detached', timeout: 15000 }).catch(() => {});
+    return text;
+  };
+  const fourth = (await ma.tool('task_create', { title: 'Bump the version' }))?.task_id;
+  const held = await ma.tool('task_claim', { task_id: fourth });
+  check(!!fourth && !held?.error && await until(async () => (await columnOf(fourth)) === 'doing'), `the agent holds a fourth card (${fourth})`);
+  const askedReview = await finishFromMenu(fourth, 'Review', 'Send to review');
+  check(/Send this task to Review yourself\?/.test(askedReview) && /stops holding it/.test(askedReview), `Send to review is asked in the details and says the agent stops holding the card (${askedReview.slice(0, 160)})`);
+  check(await until(async () => (await columnOf(fourth)) === 'review'), 'the owner sends the card the agent held to Review: desk moves it there');
+  const late = await ma.tool('task_complete', { task_id: fourth, summary: 'bumped' });
+  check(!!late?.error, `the agent's report on the card it no longer holds is refused (${JSON.stringify(late).slice(0, 120)})`);
+  const fifth = (await ma.tool('task_create', { title: 'Note the change' }))?.task_id;
+  check(!!fifth && await until(async () => (await columnOf(fifth)) === 'backlog'), `the agent adds an open fifth card (${fifth})`);
+  const askedDone = await finishFromMenu(fifth, 'Done', 'Mark done');
+  check(/Mark this task done yourself\?/.test(askedDone), `Mark done is asked in the details (${askedDone.slice(0, 120)})`);
+  check(await until(async () => (await columnOf(fifth)) === 'done'), 'the owner marks the open card done: desk moves it to Done');
+  await shoot('finished');
 
   // ---- desk restarts: the board keeps what the owner did.
   await desk.restart();
