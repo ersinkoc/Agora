@@ -29,6 +29,25 @@ approve actions on your machines.
 If the request expires or is denied, choose **Ask again**. If you have no signed-in window, choose
 **Use a code instead** and run `agora hub login` on the machine that runs your Agora.
 
+## Check the address and open it on a phone
+
+As the owner, open **Settings** → **Sign-in and lock**. Find **Reach from anywhere** below
+**Where you're signed in**.
+
+- **Screen password** shows whether you have set one. **Listening on** shows the address and port in use.
+- **Tailscale** shows the sign-in status. **Tailscale address Agora set up** shows the name and port
+  Agora configured. **Public names** lists the names configured for a proxy.
+- Under **Open it from another device**, check the address next to the QR code. Scan it with your phone
+  and sign in. For a Tailscale address, connect the phone to the same tailnet first.
+
+The QR code contains the address of the current window, without the page path or sign-in details.
+If you opened the window at `localhost` or `127.0.0.1`, there is no QR code. Open the window at the
+address your phone can reach, then return to the card.
+
+In 0.3.76 the card is read-only. Follow section A to set up Tailscale on the server. On newer versions,
+if the machine allows changes from this window, choose **Turn on Tailscale access** and wait for the
+address to appear. **Turn off Tailscale access** removes the access Agora set up.
+
 ## What you need
 
 - A server you can reach by SSH (Linux, with `systemd`; the commands below are for it), and the `agora` binary on its `PATH`.
@@ -211,8 +230,6 @@ the proxy is on, every signed-in window says "Reachable from the internet at …
 at a public name the hub lists cannot reach the hub's own ports and must not hand its name to a joining machine. So its "Add a machine"
 steps show `wss://HUB:7443` to fill in with the address the hub listens on (the one `agora hub code` prints) and say why, and a preview
 says in words that previews open only at the hub's own address and port, instead of "Previews are not available from this window".
-
-The owner's Settings, under Where you're signed in, has a read-only "Reach from anywhere" card (what the hub listens on, Tailscale, the address Agora set up, Funnel, public names) and, when the window is open at a name another device can use, a QR code of that address to open it from a phone. The code holds the address only, never a sign-in code or a token; a window at `localhost` shows none.
 
 **What was not tested against a real tunnel.** All of the above was tested with a fake proxy: a real `agora` hub process and
 real sockets on this machine, with the headers a proxy would send written by hand. Nobody has yet run it behind a real
