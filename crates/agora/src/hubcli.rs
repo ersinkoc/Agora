@@ -241,6 +241,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0164 (t-5567): the hub keeps the signed-in devices' encrypted clipboard; only windows use it (every window is offered it in
     // `agora_hub::server::client::client_welcome`, which the server test checks), no node offers it.
     agora_protocol::handshake::CLIPBOARD_V1,
+    // ADR-0039 Amendment F (t-6750): every window is offered it in `client_welcome` (the existence-only STATUS of a refused board); no node
+    // offers it.
+    agora_protocol::handshake::BOARD_RECOVER_NOTICE_V1,
     // ADR-0171 (t-5890 step 2b): a node's new folder and clone, relayed from the unscoped owner only (`agora_hub::dispatch`), a clone's
     // progress lines (`REPO_CLONE_PROGRESS` frames) to the window session that started it only (`agora_hub::clone_watch`).
     agora_protocol::handshake::FILES_FOLDER_CREATE_V1,
