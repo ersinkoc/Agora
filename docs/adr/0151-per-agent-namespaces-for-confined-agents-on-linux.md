@@ -228,7 +228,8 @@ and has no network access. The release key and the system administrator remain t
 ### Decision
 
 1. **One-time setup.** The administrator installs the helper, the system units, the fixed service account and channel, and a root-owned
-   copy of `docs/security/release-key.pub`. They establish the initial version and digest from a signed manifest that matches the bytes
+   copy of `docs/security/release-key.pub`. The pin is an OpenSSH allowed-signers line with principal `agora-release` and no options.
+   They establish the initial version and digest from a signed manifest that matches the bytes
    of the existing root copy, or install a verified release to establish that baseline. The helper validates the key, configuration, state,
    executable destination and their ancestors before use. They are under root control and closed to writes by any unprivileged user.
    An absent or invalid key or baseline refuses the run. The pin and baseline may be repaired by the administrator. The helper never

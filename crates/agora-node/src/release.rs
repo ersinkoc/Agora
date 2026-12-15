@@ -166,7 +166,7 @@ pub fn entry<'a>(
 }
 
 /// The SHA-256 of `path`, read once, refused past [`MAX_PROGRAM_BYTES`].
-fn file_sha256(path: &Path) -> Result<(u64, String), Error> {
+pub(crate) fn file_sha256(path: &Path) -> Result<(u64, String), Error> {
     let file = std::fs::File::open(path).map_err(|_| signature_error("binary"))?;
     let mut reader = file.take(MAX_PROGRAM_BYTES + 1);
     let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);

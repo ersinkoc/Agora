@@ -1150,6 +1150,92 @@ pub fn read_small_regular_file_no_follow(path: &std::path::Path, max: u64) -> io
     read_bounded_file(open_read_no_follow(path)?, max)
 }
 
+/// Verify the `file` SSH signature of a staged Linux root update. All three paths must be
+/// controlled by the updater for the duration of the check.
+pub fn verify_root_release_signature(
+    key: &std::path::Path,
+    signature: &std::path::Path,
+    program: &std::path::Path,
+) -> io::Result<bool> {
+    #[cfg(target_os = "linux")]
+    return linux::verify_root_release_signature(key, signature, program);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (key, signature, program);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Require a regular root-owned release pin under root-controlled ancestors.
+pub fn require_root_update_pin(path: &std::path::Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    return linux::require_root_update_pin(path);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// A locked Linux root update directory. The private stage and installed program share the
+/// destination filesystem. The inbox is the only directory writable by the service account.
+pub struct RootUpdateFiles {
+    staging: std::path::PathBuf,
+    destination: std::path::PathBuf,
+    inbox: std::fs::File,
+    submitter: u32,
+    stage_lock: std::fs::File,
+}
+
+impl RootUpdateFiles {
+    /// `destination` and `inbox` come from administrator setup. The helper uses only its
+    /// fixed installed-program path and cannot take either path from an update submission.
+    pub fn open(
+        destination: &std::path::Path,
+        inbox: &std::path::Path,
+        submitter: u32,
+    ) -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        return linux::open_root_update_files(destination, inbox, submitter);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (destination, inbox, submitter);
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+
+    pub fn staging(&self) -> &std::path::Path {
+        &self.staging
+    }
+
+    pub fn destination(&self) -> &std::path::Path {
+        &self.destination
+    }
+
+    /// Copy one fixed asset from its open inbox inode to the private stage, at most `max` bytes.
+    pub fn copy_asset(&self, name: &str, max: u64) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        return linux::copy_root_update_asset(self, name, max);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (&self.inbox, &self.stage_lock, self.submitter, name, max);
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+
+    /// Replace the installed program with an already verified asset in this locked stage.
+    /// The caller records the pending transaction durably before calling this method.
+    pub fn install_verified_asset(&self, name: &str) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        return linux::install_root_update_asset(self, name);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = name;
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+}
+
 fn read_bounded_file(file: std::fs::File, max: u64) -> io::Result<Vec<u8>> {
     use std::io::Read;
     let meta = file.metadata()?;

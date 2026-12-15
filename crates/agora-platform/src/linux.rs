@@ -3294,9 +3294,10 @@ fn probe_scopes(timeout: std::time::Duration) -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();
-    let Ok(mut child) = child else {
-        return false;
-    };
+    child.is_ok_and(|child| child_success_before(child, timeout))
+}
+
+fn child_success_before(mut child: std::process::Child, timeout: std::time::Duration) -> bool {
     let end = std::time::Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -6253,6 +6254,332 @@ pub(crate) fn enable_agent_namespaces(
         return Err(R::ProgramWritable);
     }
     install_profile(dir, name, &text, &parser)
+}
+
+pub(crate) fn verify_root_release_signature(
+    key: &std::path::Path,
+    signature: &std::path::Path,
+    program: &std::path::Path,
+) -> io::Result<bool> {
+    use std::process::{Command, Stdio};
+
+    let program = crate::open_read_no_follow(program)?;
+    if !program.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    // The pin is an OpenSSH allowed-signers line with principal `agora-release` and no options.
+    Command::new("/usr/bin/ssh-keygen")
+        .env_clear()
+        .current_dir("/")
+        .args(["-Y", "verify", "-f"])
+        .arg(key)
+        .args(["-I", "agora-release", "-n", "file", "-s"])
+        .arg(signature)
+        .stdin(program)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|child| child_success_before(child, std::time::Duration::from_secs(8)))
+}
+
+fn root_update_name(name: &str) -> io::Result<std::ffi::CString> {
+    if name.is_empty()
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    std::ffi::CString::new(name).map_err(|_| io::ErrorKind::InvalidInput.into())
+}
+
+fn root_update_open_at(dir: &fs::File, name: &std::ffi::CStr, flags: i32) -> io::Result<fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+
+    // SAFETY: the directory and name are live, and no caller supplies O_CREAT.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a successful openat returns a fresh descriptor owned by the caller.
+    Ok(unsafe { fs::File::from_raw_fd(fd) })
+}
+
+fn root_update_dir(path: &std::path::Path) -> io::Result<fs::File> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Component;
+
+    let mut parts = path.components();
+    if parts.next() != Some(Component::RootDir) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut dir = fs::File::open("/")?;
+    for part in parts {
+        let Component::Normal(name) = part else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        let name =
+            std::ffi::CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput)?;
+        dir = root_update_open_at(&dir, &name, libc::O_RDONLY | libc::O_DIRECTORY)?;
+        let meta = dir.metadata()?;
+        if meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    Ok(dir)
+}
+
+pub(crate) fn require_root_update_pin(path: &std::path::Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = root_update_dir(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    let name = path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let pin = root_update_open_at(&dir, &root_update_name(name)?, libc::O_PATH)?;
+    let meta = pin.metadata()?;
+    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o7022 != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+pub(crate) fn open_root_update_files(
+    destination: &std::path::Path,
+    inbox: &std::path::Path,
+    submitter: u32,
+) -> io::Result<crate::RootUpdateFiles> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::MetadataExt;
+
+    // SAFETY: geteuid has no arguments or pointer dereferences.
+    if unsafe { libc::geteuid() } != 0 || submitter == 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let parent = destination.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let parent_dir = root_update_dir(parent)?;
+    let program = root_update_open_at(&parent_dir, c"agora", libc::O_PATH)?;
+    let installed = program.metadata()?;
+    if destination.file_name() != Some(std::ffi::OsStr::new("agora"))
+        || !installed.is_file()
+        || installed.uid() != 0
+        || installed.mode() & 0o7022 != 0
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let staging = parent.join(".root-update");
+    let stage_lock = root_update_dir(&staging)?;
+    let stage_meta = stage_lock.metadata()?;
+    if stage_meta.mode() & 0o7777 != 0o700 || stage_meta.dev() != parent_dir.metadata()?.dev() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    // SAFETY: flock operates on the open directory and does not dereference pointers.
+    if unsafe { libc::flock(stage_lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let inbox_parent = root_update_dir(inbox.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    let inbox_name = inbox
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let inbox = root_update_open_at(
+        &inbox_parent,
+        &root_update_name(inbox_name)?,
+        libc::O_RDONLY | libc::O_DIRECTORY,
+    )?;
+    let meta = inbox.metadata()?;
+    if meta.uid() != submitter || meta.mode() & 0o077 != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(crate::RootUpdateFiles {
+        staging,
+        destination: destination.to_owned(),
+        inbox,
+        submitter,
+        stage_lock,
+    })
+}
+
+fn open_root_update_input(
+    inbox: &fs::File,
+    name: &str,
+    submitter: u32,
+    max: u64,
+) -> io::Result<fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::MetadataExt;
+
+    // Inspect the inode through O_PATH before opening it for reading, which could otherwise
+    // call a device driver or block on a FIFO. The descriptor pins the checked inode.
+    let file = root_update_open_at(inbox, &root_update_name(name)?, libc::O_PATH)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != submitter || meta.nlink() != 1 || meta.len() > max {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    fs::File::open(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+pub(crate) fn copy_root_update_asset(
+    files: &crate::RootUpdateFiles,
+    name: &str,
+    max: u64,
+) -> io::Result<()> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let source = open_root_update_input(&files.inbox, name, files.submitter, max)?;
+    let partial = files.staging.join(".copying");
+    // The stage is private and locked. An interrupted write leaves only this known partial.
+    match fs::remove_file(&partial) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let mut copy = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&partial)?;
+    let result = (|| {
+        if io::copy(&mut source.take(max.saturating_add(1)), &mut copy)? > max {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        copy.sync_all()?;
+        fs::rename(&partial, files.staging.join(name))?;
+        files.stage_lock.sync_all()
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    result
+}
+
+pub(crate) fn install_root_update_asset(
+    files: &crate::RootUpdateFiles,
+    name: &str,
+) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    root_update_name(name)?;
+    let staged = files.staging.join(name);
+    let file = crate::open_read_no_follow(&staged)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o7022 != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    file.set_permissions(fs::Permissions::from_mode(0o755))?;
+    file.sync_all()?;
+    let destination_dir = fs::File::open(
+        files
+            .destination
+            .parent()
+            .ok_or(io::ErrorKind::InvalidInput)?,
+    )?;
+    fs::rename(&staged, &files.destination)?;
+    destination_dir.sync_all()?;
+    files.stage_lock.sync_all()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod root_update_tests {
+    use super::*;
+    use std::io::Read;
+    use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt};
+
+    #[test]
+    fn the_signature_verifiers_child_deadline_ends_a_slow_process() {
+        use std::time::{Duration, Instant};
+
+        let child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let began = Instant::now();
+        assert!(!child_success_before(child, Duration::from_millis(20)));
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_replaced_inbox_name_does_not_change_the_open_input() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("agora-root-inbox-{}-{unique}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let dir_handle = fs::File::open(&dir).unwrap();
+        let user = dir_handle.metadata().unwrap().uid();
+        let name = dir.join("asset");
+        fs::write(&name, b"first file").unwrap();
+        let mut input = open_root_update_input(&dir_handle, "asset", user, 32).unwrap();
+        fs::rename(&name, dir.join("previous")).unwrap();
+        fs::write(&name, b"new file").unwrap();
+        let mut copied = Vec::new();
+        input.read_to_end(&mut copied).unwrap();
+        assert_eq!(copied, b"first file");
+        assert!(open_root_update_input(&dir_handle, "asset", user, 1).is_err());
+        symlink(&name, dir.join("link")).unwrap();
+        assert!(open_root_update_input(&dir_handle, "link", user, 32).is_err());
+        fs::create_dir(dir.join("folder")).unwrap();
+        assert!(open_root_update_input(&dir_handle, "folder", user, 32).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires root in an isolated container and a private AGORA_ROOT_UPDATE_TEST_DIR"]
+    fn linux_root_update_copies_privately_and_replaces_the_fixed_program() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = PathBuf::from(std::env::var_os("AGORA_ROOT_UPDATE_TEST_DIR").unwrap());
+        let inbox = dir.join("inbox");
+        fs::DirBuilder::new().mode(0o700).create(&inbox).unwrap();
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(dir.join(".root-update"))
+            .unwrap();
+        let submitter = 65534;
+        let submitted = inbox.join("test-asset");
+        fs::write(&submitted, b"new synthetic release").unwrap();
+        for path in [&inbox, &submitted] {
+            let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            // SAFETY: path points to a NUL-terminated name in the isolated test directory.
+            assert_eq!(
+                unsafe { libc::chown(path.as_ptr(), submitter, submitter) },
+                0
+            );
+        }
+        let installed = dir.join("agora");
+        fs::write(&installed, b"old synthetic release").unwrap();
+        let files = crate::RootUpdateFiles::open(&installed, &inbox, submitter).unwrap();
+        assert!(crate::RootUpdateFiles::open(&installed, &inbox, submitter).is_err());
+        files.copy_asset("test-asset", 64).unwrap();
+        let staged = files.staging().join("test-asset");
+        assert_eq!(fs::read(&staged).unwrap(), b"new synthetic release");
+        assert_eq!(
+            fs::metadata(&staged).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read(&installed).unwrap(), b"old synthetic release");
+        fs::write(&submitted, b"different bytes after staging").unwrap();
+        files.install_verified_asset("test-asset").unwrap();
+        assert_eq!(fs::read(&installed).unwrap(), b"new synthetic release");
+        assert_eq!(
+            fs::metadata(&installed).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
 }
 
 /// Writes `text` as `dir/name` and loads it with `parser` (the part of [`enable_agent_namespaces`] after its checks).

@@ -13,6 +13,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+pub mod install_state;
+pub mod signed_release;
+pub mod transaction;
+
 /// Where the note is, under the program's home (`AGORA_HOME`).
 pub const NOTE: &str = "update/root-step.json";
 
