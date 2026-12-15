@@ -413,9 +413,9 @@ Before implementation, demonstrate how the node distinguishes the primary hook f
 that inherits the run's environment. Verify both switch sources, stale and wrong-run tokens,
 a competing owner, and child and one-shot reports with fake agents.
 
-## Amendment C (Proposed) — attribute Windows conversation switches to the primary terminal
+## Amendment C (Accepted) — attribute Windows conversation switches to the primary terminal
 
-Status: Proposed, 2026-12-15 (t-7283).
+Status: Accepted 2026-12-15 by the maintainer, in the conversation with the leader (t-7283); the earlier status was Proposed.
 
 On WHITE with Windows 11 and Claude Code 2.1.347, the reporting process was three
 generations below its Claude process under Git Bash (20 of 20) and two under

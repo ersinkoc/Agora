@@ -858,9 +858,9 @@ No `schema/` change: the plugin messages are `postMessage` types and the hub's l
 3. **Grant count:** the 32-pattern window total (D1) is the cap.
 4. **Conversation links** wait for a later amendment. The terminal client has no plugins.
 
-## Amendment D, hub link grants (Proposed)
+## Amendment E, hub link grants (Accepted 2026-12-15)
 
-Status: Proposed, 2026-12-15 (t-6676).
+Status: Accepted 2026-12-15 by the maintainer, in the conversation with the leader (t-6676). Named Amendment E here because Amendment D (link handlers) is already Accepted above.
 
 D3 requires a person to review a changed link declaration. A local development grant
 can keep the declarations the person saw. A hub grant is shared across windows.
@@ -890,7 +890,7 @@ This changes the protocol only by appending an optional field. The remaining
 decisions in Amendment D are unaffected. Implementation starts after the maintainer
 accepts the amendment and explicitly approves the schema change.
 
-## Amendment D, status of the build (2026-12-15, t-6676)
+## Amendment D, status of the build (2026-12-15, t-6676) and Amendment E
 
 Step 3 is built for granted local development plugins. The provider matches only
 the hovered terminal row. A click opens the declared panel and delivers the
