@@ -7,9 +7,27 @@ described (the third, a tunnel, is section C). **Use Tailscale if you can**: onl
 the hub. A plain public address works too, but then anyone on the internet can reach it and only the screen password and the
 certificate protect it.
 
-Either way the rule is the same: **nothing is reachable from outside until you set a screen password**, and every sign-in from
-another machine needs it (plus a sign-in code). `agora remote tailscale`, a hub on a public address and the first run on a
-server all refuse without one, in words, and say what to type: `agora password set`.
+Set a screen password with `agora password set` before you allow access from outside. When you sign in from
+another machine with a code, enter both the code and the screen password.
+
+## Sign in by asking the owner
+
+Use this to open your own account on a second device. The new browser signs in as the owner who approves it.
+To give someone else their own account, follow [Work as a team](team.md).
+
+1. On the new device, open the address of your Agora and choose **Ask the owner to approve this browser**.
+   Leave the page open. It shows a six-digit number.
+2. In a window where you are already signed in as the owner, find **A browser wants to sign in**.
+   Compare all six digits with the new browser. If the windows show a fingerprint, compare that too.
+   Choose **Deny** if anything differs or you did not start the request.
+3. If both screens agree, choose **Numbers match…** and confirm. The new browser opens your account automatically.
+
+In 0.3.76 the card asks you to compare the number. Newer versions can also offer **Also trust it on my machines**.
+Leave it unchecked for sign-in alone. Select it only if the fingerprints match and you want the new browser to
+approve actions on your machines.
+
+If the request expires or is denied, choose **Ask again**. If you have no signed-in window, choose
+**Use a code instead** and run `agora hub login` on the machine that runs your Agora.
 
 ## What you need
 
