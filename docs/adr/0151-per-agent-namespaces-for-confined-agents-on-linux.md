@@ -211,3 +211,65 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
 
 - "so it waits for the maintainer's decision. Nothing here may be built before then" is stale: Accepted 2026-12-04 (option (a)) and built, except decision 3's machine card, which needs a schema field (cards t-6716 and t-6724, a decision).
 - Amendment A: the same sentence is stale: Accepted 2026-12-11 with its schema and built (`11f66d8bb`, `2a160970b`, `5ef5f8f7b`).
+
+## Amendment B (Accepted, 2026-12-15) — Update the Linux root copy with a signed release
+
+The maintainer accepted the signed updater (option 1, t-6726). t-8317 builds it in stages. The person installs it once as root on a
+machine using the root copy. Later updates can promote a verified release to that copy and restart the login services.
+
+### Trust boundary
+
+Assume the service account, its home, and every file it submits are under the control of a hostile user process. That process can
+request verification and withhold a submission. It can supply a newer release already signed for the configured channel and target,
+so installing that release and restarting the two login services are within the authority the person grants at setup. It cannot pick the
+trust key, the release channel, any privileged path, or a command or service to run. The root helper deals only with local release files
+and has no network access. The release key and the system administrator remain trusted.
+
+### Decision
+
+1. **One-time setup.** The administrator installs the helper, the system units, the fixed service account and channel, and a root-owned
+   copy of `docs/security/release-key.pub`. They establish the initial version and digest from a signed manifest that matches the bytes
+   of the existing root copy, or install a verified release to establish that baseline. The helper validates the key, configuration, state,
+   executable destination and their ancestors before use. They are under root control and closed to writes by any unprivileged user.
+   An absent or invalid key or baseline refuses the run. The pin and baseline may be repaired by the administrator. The helper never
+   consults the login account's release key, flags, environment, `PATH`, or service configuration.
+2. **Submission.** After a normal signed update the login account publishes the release binary, its signature and checksum, and the
+   signed release manifest in a dedicated local inbox. It publishes the ready marker after the files. A systemd path unit watches that
+   marker and starts a fixed verification unit. The marker carries no instructions. The inbox is under a protected parent at a fixed
+   path. The helper opens it and each fixed entry relative to trusted directory descriptors, refuses symlinks, non-regular inputs and
+   unexpected ownership, and copies from the open descriptors with bounded lengths. The request names no source file, executable
+   destination or service. The helper reads external data at most once into private staging, with the staged binary on the destination
+   filesystem. Incomplete submissions can be replaced and triggered again.
+3. **Verification.** Use the release checks from ADR-0019 Amendment A. Verify `agora-manifest.json.sig` in the `agora-release-manifest`
+   namespace under the root-owned pin before parsing the manifest. The entry must name the configured channel and the helper's Linux
+   target and match the staged binary's name, size and SHA-256. Verify the staged binary's `.sig` in the `file` namespace with the
+   same pin and require the checksum to agree. Bound the binary by `MAX_PROGRAM_BYTES` and the manifest by `MAX_MANIFEST_BYTES`.
+   Bound each signature and checksum input too. A missing or malformed input refuses the run. The helper compares the authenticated
+   version with its durable root-owned version floor using the shared release order. Older versions and a different digest at an equal
+   version are refused. An equal version and digest are a no-op, except to resume a recorded transaction. The helper never executes
+   the candidate to identify it.
+4. **Install and recover.** Serialize all runs. Record the verified pending version and digest durably before replacement. The pending
+   version also bounds what may be installed during recovery. Atomically replace only `/usr/libexec/agora-step/agora` with the staged
+   inode whose bytes were verified. Set the intended root ownership and executable mode on that inode, and sync it and the destination
+   directory. Recovery uses the root-owned record and actual destination digest to distinguish an update that still needs replacement
+   from one that just needs a restart. Missing or inconsistent state requires administrator repair. A retry or duplicate notification
+   cannot roll back the file or reapply a completed update.
+5. **Restart and report.** After replacement, restart only already-running `agora-node.service` and `agora-standby.service` in the
+   configured account's user manager. The restart client runs as that account, with a fixed program and unit names. Root never executes
+   the login account's unit files or shell. Keep restart intent until it is handed off successfully. A crash during handoff can repeat
+   the bounded restart attempt for the same installed version. Failed or deferred restarts remain visible. Coalesce triggers and bound
+   work and retry frequency, including repeated invalid submissions. Emit closed decision codes and authenticated version identifiers to
+   a root-controlled log and expose the last status in a root-written, node-readable record. Do not copy inbox text, paths supplied by
+   the account, or verifier stderr into these results. Doctor and the window word those codes through the locales. The existing
+   Amendment A manual path still applies on a machine without the helper.
+
+### Build order and checks
+
+1. Review this amendment and the threat model before implementation.
+2. Build the offline verifier and the protected replace/recovery logic. Use fixture keys and scratch paths. Cover wrong key, unsigned or
+   wrong target, digest or version mismatch, replay, changing files during submission, non-regular entries, unsafe permissions and
+   interruption around replacement. Assert that refusal leaves the root copy intact.
+3. Add the one-time setup, systemd activation and unprivileged restart handoff. Test fixed paths and account binding, bounded retries,
+   and interruption between replacement and restart. The maintainer performs the real gmktec root install.
+4. Publish the release from the normal signed update path and report the helper's decisions in doctor and the window. Update the manual
+   and install instructions. Any protocol fields or codes requiring schema changes get their own approval before implementation.
