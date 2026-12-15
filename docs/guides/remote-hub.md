@@ -23,8 +23,8 @@ To give someone else their own account, follow [Work as a team](team.md).
 3. If both screens agree, choose **Numbers match…** and confirm with **Yes, they match** when prompted.
    The new browser opens your account automatically.
 
-In 0.3.76 the card asks you to compare the number. Newer versions can also offer **Also trust it on my machines**.
-Leave it unchecked for sign-in alone. Select it only if the fingerprints match and you want the new browser to
+In 0.3.76 the card asks you to compare the number. From 0.3.77, a trusted device can also offer
+**Also trust it on my machines**. It starts unchecked. Select it only if the fingerprints match and you want the new browser to
 approve actions on your machines.
 
 If the request expires or is denied, choose **Ask again**. If you have no signed-in window, choose
@@ -45,9 +45,15 @@ The QR code contains the address of the current window, without the page path or
 If you opened the window at `localhost` or `127.0.0.1`, there is no QR code. Open the window at the
 address your phone can reach, then return to the card.
 
-In 0.3.76 the card is read-only. Follow section A to set up Tailscale on the server. On newer versions,
-if the machine allows changes from this window, choose **Turn on Tailscale access** and wait for the
-address to appear. **Turn off Tailscale access** removes the access Agora set up.
+**Open to the internet** warns that Tailscale Funnel is on. **Another Tailscale rule** means a rule
+you set up separately uses the same port.
+
+In 0.3.76 and 0.3.77 the card is read-only. Follow section A to set up Tailscale on the server.
+In builds with the access buttons, use a trusted device and choose **Turn on Tailscale access**.
+The device signs the change and the machine running the hub checks it. Wait for the address to appear.
+**Turn off Tailscale access** removes the access set up here. If the machine's policy sets
+`remote.from_window = off`, use the terminal steps in section A. If the change fails, check the
+screen password, Tailscale sign-in and port availability before trying again.
 
 ## What you need
 

@@ -140,6 +140,18 @@ version and gives the link only while the app is older than the release: on Wind
 AppImage named as it is built (`Agora_0.3.61_amd64.AppImage`) or from the installed `.deb`. The release's
 `agora-desktop-linux-x86_64.AppImage` name holds no version, so for it the link comes with "if it is older than" the release.
 
+## Update and restart
+
+Run `agora update` on the hub machine first, then on each connected machine. Update the desktop app
+separately using the installer or the script above. For the browser trust option and terminal link panels,
+use 0.3.77 or later on both sides.
+
+On its first start with 0.3.77, the hub reads its full history. It saves a private copy of its state
+beside the database in `*.replay.*` files on a clean shutdown and during use, about once an hour or
+every 50,000 events. The next restart can load that copy and read only later events. If the copy is
+missing or unusable, the hub reads the full history again. Keep your regular database backups.
+The copy speeds up restarts and cannot replace a backup.
+
 ## Every day
 
 - `agora` opens your interface again and starts Agora first if it is stopped.
@@ -157,6 +169,11 @@ AppImage named as it is built (`Agora_0.3.61_amd64.AppImage`) or from the instal
 - Closing the browser changes nothing: Agora and your agents keep running.
 
 ## If something goes wrong
+
+Run `agora doctor` on the affected machine. A disk warning identifies the data folder and remaining space
+when less than 10% or less than 5 GB is free. Free space on the disk that holds that folder. If startup
+reports a read-only disk or denied access, check that the account running the service can write to the
+named folder and that the disk is writable. Retry startup after fixing the reported problem.
 
 | You see | Do |
 | --- | --- |

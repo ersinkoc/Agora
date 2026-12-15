@@ -106,6 +106,11 @@ the board, and **Workspaces** shows the project folders and locked files across 
 - On a project shared with other machines, your node renews a lease of 30 s or more while you run, so `ttl_s` only bounds how long
   it outlives a machine that went away. All the paths are held, or none.
 
+If a terminal agent misses a notice, run `agora doctor` on its machine. A warning about an occupied
+input box names the agents whose last notice was skipped to preserve text already there. Open the
+terminal and check the draft before sending or clearing anything. Ask the agent to read its inbox.
+The machine's log also records skipped notices.
+
 ## Remind a terminal agent to record progress
 
 On the machine running the agent, run `agora agent list` and note the local IDs you want to include.

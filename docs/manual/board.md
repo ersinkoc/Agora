@@ -1,8 +1,12 @@
 # The task board
 
-Open **Projects**, choose a project and select **Tasks** in the web window. In the terminal client, select an agent
+Open **Board**, choose a project and select **Tasks** in the web window. In the terminal client, select an agent
 from the project and press `b`, or open the board from Ctrl-K. An agent reads the same project's tasks through
 its mesh tool `task_list`. Use a task's ID when you refer to it in a tool call. Use `agora manual mesh` for tool arguments.
+
+If **This board's saved copy could not be read** appears above **Tasks**, the shared board is unavailable.
+Members and viewers can ask the hub owner for help. The owner can choose **Download the saved copy**.
+Keep that file. **Start a new board…** starts an empty board after the download has been checked.
 
 ## What moves a task
 
@@ -141,6 +145,10 @@ narrow the list.
 A claimed task's details offer **Take back** and, when another agent can take it, **Give to another agent**. Confirm either
 action before it changes the assignment. If it changed while the panel was open, check the current task before trying again.
 An agent can use `task_release` to return a task it holds. The reason appears on the card.
+
+If an assignment returns to open, check the shared card's **Details** for its history. In the terminal
+client, select the card and press `d`. **Open again · leader changed** means the leader changed before
+delivery. Check who holds the task now before assigning it again.
 
 In the terminal, the owner can press `N` to enter the title, description, priority, labels, and prerequisite task IDs.
 Separate labels and IDs with commas. Paste text for a multiline description. Open a card's details with `d`, then use

@@ -75,6 +75,10 @@ project; **Machine** above that list groups the agents by machine instead. On **
 - From a terminal on that machine, the same is possible: `agora agent start KIND --cwd FOLDER`, `agora agent list`, `agora agent
   stop AGENT_ID` (`agora agent kinds` lists the kinds this machine can start).
 
+Open **Usage** and look under **Plan limits** for limits the agent reports. If no limits appear,
+that does not mean you have run out. In builds with Antigravity chat support for limits, the terminal
+and chat kinds share the same reading from `agy usage --json`.
+
 ## Switch conversations in a Claude Code terminal
 
 In 0.3.76 on Linux and macOS, use the main interactive Claude Code terminal to switch conversations.
@@ -85,6 +89,9 @@ both return to the conversation you just opened. A subagent or a one-off command
 If the machine cannot verify the switch or another agent already has that conversation open, the saved
 choice stays the same. If you see “A report named a different conversation”, choose **Start an agent**
 and select **Continue one** under **Start with** to pick the conversation yourself.
+
+Windows support arrived after 0.3.77. On supported Windows builds the machine also verifies that the
+main terminal ran the installed session hook before saving the new conversation.
 
 ## If something goes wrong
 

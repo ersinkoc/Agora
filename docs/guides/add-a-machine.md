@@ -119,11 +119,16 @@ Find the agent by name. **Installed version** is the version on that machine. **
 means the machine could not report a version. The agent may still be installed.
 
 - **Last checked** tells you when the updater looked for a newer version. **Last updated** tells you
-  when it last ran an update. A missing check tells you nothing about whether an update is available.
+  when it last ran an update. When both versions are available, newer builds show the change as
+  `previous → current` beside the time.
+- **No check recorded** and **No update recorded** mean there is no history for that action.
+  **No version check for this agent** means the machine cannot check that agent for updates.
+  The list skips agents with no installation or update information to show.
 - If the agent supports it, choose **Check for update**, then **Check**. Look for **Up to date** or
   **Version … available**. Checking leaves the installed program unchanged.
 - Choose **Update** to run the agent's own updater. A running agent keeps using its current program
   until you restart it. Some agents can report a version without offering an update button.
+  Codex skips its startup update prompt in a terminal, so check for updates here.
 
 ## Let a machine keep a standby copy
 
