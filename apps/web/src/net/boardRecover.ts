@@ -9,6 +9,9 @@ import { num } from './view';
 /** The hub offers it only to the windows of the owner of the whole hub (its `Welcome`); no other window shows recovery. */
 export const BOARD_RECOVER_CAPABILITY = 'board.recover.v1';
 
+/** ADR-0039 Amendment F: the hub offers it to every window; it lets a member, a viewer or a scoped owner ask whether a board is refused. */
+export const BOARD_RECOVER_NOTICE_CAPABILITY = 'board.recover.notice.v1';
+
 /** A uint64 as the generator gives it (number, Long or bigint). */
 type Num = Parameters<typeof num>[0];
 
@@ -155,4 +158,25 @@ export function recoverErrorKey(error: unknown): string {
     case 'auth.forbidden': return 'board-recover-forbidden';
     default: return 'board-recover-failed';
   }
+}
+
+/** What a window that is not the unscoped owner's can ask of a hub board: only whether its saved copy could not be read. */
+export interface BoardNoticeApi {
+  /** True while the hub says `board.unavailable` for this project; false for `board.recover_not_needed`, a refusal, an older hub or no answer. */
+  unreadable: (projectId: string) => Promise<boolean>;
+}
+
+/** ADR-0039 Amendment F: the existence-only question, for a window that cannot recover the board itself (the owner's has `boardRecoverApi`). */
+export function boardNoticeApi(command: Live['command'], caps: readonly string[]): BoardNoticeApi | undefined {
+  if (!caps.includes(BOARD_RECOVER_NOTICE_CAPABILITY) || caps.includes(BOARD_RECOVER_CAPABILITY)) return undefined;
+  return {
+    unreadable: async (projectId) => {
+      try {
+        await command('', { boardRecover: { projectId, action: Action.BOARD_RECOVER_ACTION_STATUS } });
+        return false;
+      } catch (e) {
+        return (e as { code?: string })?.code === 'board.unavailable';
+      }
+    },
+  };
 }

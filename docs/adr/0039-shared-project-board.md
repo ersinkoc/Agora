@@ -283,7 +283,7 @@ a `target_node`, an id that cannot name a project, EXPORT and RESET, `auth.forbi
 is kept for 10 s per project (`REFUSED_NOTICE_TTL_MS`, at most 512 entries, only grant-covered projects, never read by the owner's
 STATUS, EXPORT or RESET), because the parse runs under the hub lock on a record that may be several MB; a successful RESET forgets its
 project's entry, so a recovered board stops answering `board.unavailable` at once. `board.recover.notice.v1` is offered in every
-window's welcome. The window's side follows in its own commit.
+window's welcome. The window's side (t-6750, same day): `boardNoticeApi` (`net/boardRecover.ts`, offered only with the notice word and without `board.recover.v1`, so never beside the owner's recovery) and `BoardUnreadableNotice` under `BoardNoticeContext` (`components/BoardRecover.tsx`), shown at the top of the Tasks tab beside the owner's notice for `board.unavailable` only, with `board-recover-title` and `board-notice-line` and no buttons.
 
 ## Consequences
 - Hub: a board per project in the store, atomic task and lease operations, TTL expiry, a command handler on the node connection.

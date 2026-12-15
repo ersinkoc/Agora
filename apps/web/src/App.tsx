@@ -122,8 +122,8 @@ import { REVIEW_SET_CAPABILITY, setReview } from './net/reviewSet';
 import { BoardPickupContext, type BoardPickupApi } from './components/BoardPickup';
 import { BoardEditContext } from './components/BoardTaskDetails';
 import { BOARD_FINISH_CAPABILITY, BOARD_FINISH_SIGNED_CAPABILITY, BOARD_HISTORY_CAPABILITY, BOARD_STAGE_CAPABILITY, TASK_READ_LOCAL_CAPABILITY, boardEditApi, machineBoardEditApi } from './net/boardEdit';
-import { BoardRecoverContext } from './components/BoardRecover';
-import { boardRecoverApi } from './net/boardRecover';
+import { BoardNoticeContext, BoardRecoverContext } from './components/BoardRecover';
+import { boardNoticeApi, boardRecoverApi } from './net/boardRecover';
 import { markPickup, readPickup, savePickup } from './net/pickup';
 import { ChannelNotices } from './components/TeamChat';
 import { catalogAskFor, setCatalogSource } from './themes/catalog';
@@ -1297,6 +1297,8 @@ export function App() {
   // ADR-0039 Amendment E: the hub offers `board.recover.v1` to the owner of the whole hub alone.
   const boardRecover = useMemo(() => api && link === 'live' && role === 'owner'
     ? boardRecoverApi(api.command, hubCapabilities) : undefined, [api, link, role, hubCapabilities]);
+  // ADR-0039 Amendment F: every other person on a live hub may ask only whether a board of their project could not be read.
+  const boardNotice = useMemo(() => api && link === 'live' ? boardNoticeApi(api.command, hubCapabilities) : undefined, [api, link, hubCapabilities]);
   // ADR-0155: the Team tab, once the hub speaks `team.v1` (its `Welcome`): it routes a local board's team commands to that board's node
   // only when the node offers it, so the window never reads node capabilities for the team.
   // t-6005: flows. The demo window (`?demo-flow`) has its own source; a live window's offers a board's flow once its writer offers
@@ -1884,6 +1886,7 @@ export function App() {
     <BoardPickupContext.Provider value={boardPickup}>
     <BoardEditContext.Provider value={boardEditing}>
     <BoardRecoverContext.Provider value={boardRecover}>
+    <BoardNoticeContext.Provider value={boardNotice}>
     <ProjectGitHubContext.Provider value={projectGitHub}>
     <PublicNames.Provider value={publicNames}>
     <MemberStartTrust.Provider value={role === 'member'}>
@@ -1980,6 +1983,7 @@ export function App() {
     </MemberStartTrust.Provider>
     </PublicNames.Provider>
     </ProjectGitHubContext.Provider>
+    </BoardNoticeContext.Provider>
     </BoardRecoverContext.Provider>
     </BoardEditContext.Provider>
     </BoardPickupContext.Provider>

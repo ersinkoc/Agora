@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { BoardModel } from '../net/view';
 import { t } from '../i18n';
-import { downloadName, recoverErrorKey, type BoardRecoverApi, type ResetDone, type SavedCopy } from '../net/boardRecover';
+import { downloadName, recoverErrorKey, type BoardNoticeApi, type BoardRecoverApi, type ResetDone, type SavedCopy } from '../net/boardRecover';
 import { visible } from '../net/hidden';
 import { Button, Callout, ConfirmDialog } from './kit';
 
@@ -122,5 +122,30 @@ export function BoardRecoverNotice({ projectId, project }: { projectId: string; 
     <ConfirmDialog open={confirming} icon="board" title={t('board-recover-confirm-title', { project: visible(project) })}
       body={t('board-recover-confirm-body')} cancel={t('board-recover-cancel')} confirm={t('board-recover-confirm')}
       onCancel={() => setConfirming(false)} onConfirm={reset} />
+  </div>;
+}
+
+/** ADR-0039 Amendment F: given to the window of a member, a viewer or a scoped owner, while the hub offers `board.recover.notice.v1`. */
+export const BoardNoticeContext = createContext<BoardNoticeApi | undefined>(undefined);
+
+/**
+ * The notice a person sees when a shared board of their project could not be read: the sentence and that the owner can recover it, with no
+ * buttons (recovery is the owner's). Asked once when the panel opens; nothing shows for a board that reads, an older hub or no answer.
+ */
+export function BoardUnreadableNotice({ projectId }: { projectId: string }) {
+  const api = useContext(BoardNoticeContext);
+  const [unreadable, setUnreadable] = useState(false);
+  useEffect(() => {
+    setUnreadable(false);
+    if (!api) return;
+    let live = true;
+    api.unreadable(projectId).then(u => { if (live) setUnreadable(u); }, () => {});
+    return () => { live = false; };
+  }, [api, projectId]);
+  if (!api || !unreadable) return null;
+  return <div className="px-3 pt-3" data-board-unreadable="">
+    <Callout tone="danger" icon="warn" title={t('board-recover-title')}>
+      <p className="m-0">{t('board-notice-line')}</p>
+    </Callout>
   </div>;
 }

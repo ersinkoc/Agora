@@ -5,8 +5,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
-import type { BoardRecoverApi, Fetched, SavedCopy } from '../net/boardRecover';
-import { BoardRecoverContext, BoardRecoverNotice, asksRecovery } from './BoardRecover';
+import { boardNoticeApi, type BoardNoticeApi, type BoardRecoverApi, type Fetched, type SavedCopy } from '../net/boardRecover';
+import { BoardNoticeContext, BoardRecoverContext, BoardRecoverNotice, BoardUnreadableNotice, asksRecovery } from './BoardRecover';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -102,5 +102,51 @@ describe('the recovery notice', () => {
     await click(button(/Start a new board/));
     await click(button(/^Start the new board$/));
     expect(host.querySelector('[data-recover-said="board-recover-forbidden"]')).not.toBeNull();
+  });
+});
+
+// ADR-0039 Amendment F (t-6750): a member, a viewer or a scoped owner sees that the board could not be read, with no buttons.
+describe('the notice for a person who cannot recover the board', () => {
+  const show2 = async (api: BoardNoticeApi | undefined) => {
+    await act(async () => {
+      root.render(<BoardNoticeContext.Provider value={api}><BoardUnreadableNotice projectId="p1" /></BoardNoticeContext.Provider>);
+    });
+  };
+
+  it('says the board could not be read and that the owner can recover it, and offers no button', async () => {
+    const asked: string[] = [];
+    await show2({ unreadable: async (p) => { asked.push(p); return true; } });
+    const text = host.textContent ?? '';
+    expect(text).toContain("This board's saved copy could not be read");
+    expect(text).toContain('The owner can recover it.');
+    expect(host.querySelectorAll('button')).toHaveLength(0);
+    expect(asked).toEqual(['p1']);
+  });
+
+  it('shows nothing for a board that reads, an older hub or an answer that did not come', async () => {
+    await show2({ unreadable: async () => false });
+    expect(host.textContent).toBe('');
+    await show2(undefined);
+    expect(host.textContent).toBe('');
+    await show2({ unreadable: async () => { throw new Error('link lost'); } });
+    expect(host.textContent).toBe('');
+  });
+});
+
+describe('the existence-only question', () => {
+  const command = (code?: string) => vi.fn(async () => { if (code) throw Object.assign(new Error(code), { code }); return {}; });
+  it('is offered with the notice word and never beside the owner\'s recovery word', () => {
+    expect(boardNoticeApi(command(), ['board.recover.notice.v1'])).toBeDefined();
+    expect(boardNoticeApi(command(), [])).toBeUndefined();
+    expect(boardNoticeApi(command(), ['board.recover.notice.v1', 'board.recover.v1'])).toBeUndefined();
+  });
+  it('is true only for board.unavailable, and sends STATUS for the project', async () => {
+    const unavailable = command('board.unavailable');
+    expect(await boardNoticeApi(unavailable, ['board.recover.notice.v1'])!.unreadable('p1')).toBe(true);
+    expect(unavailable).toHaveBeenCalledWith('', { boardRecover: { projectId: 'p1', action: 3 } });
+    for (const code of ['board.recover_not_needed', 'auth.forbidden', 'internal']) {
+      expect(await boardNoticeApi(command(code), ['board.recover.notice.v1'])!.unreadable('p1')).toBe(false);
+    }
+    expect(await boardNoticeApi(command(), ['board.recover.notice.v1'])!.unreadable('p1')).toBe(false);
   });
 });

@@ -4760,6 +4760,7 @@ board-task-id-invalid = Geçerli bir görev kimliği girin.
 # ADR-0039 Amendment E: the Board panel of a shared board whose saved copy the hub cannot read (only the owner of the whole hub sees it).
 board-recover-title = Bu panonun kayıtlı kopyası okunamadı
 board-recover-line = Üzerinde hiçbir şey değiştirilmedi. Saklamak için kayıtlı kopyayı indirin; ardından bu projenin panosunu boş olarak yeniden başlatabilirsiniz.
+board-notice-line = Üzerinde hiçbir şey değiştirilmedi. Sahibi onu kurtarabilir.
 board-recover-download = Kayıtlı kopyayı indir
 board-recover-downloading = İndiriliyor…
 board-recover-downloaded = Kayıtlı kopya bu cihazda, doğrulandı.

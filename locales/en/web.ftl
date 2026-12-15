@@ -4923,6 +4923,7 @@ board-task-id-invalid = Enter a valid task ID.
 # ADR-0039 Amendment E: the Board panel of a shared board whose saved copy the hub cannot read (only the owner of the whole hub sees it).
 board-recover-title = This board's saved copy could not be read
 board-recover-line = Nothing on it was changed. Download the saved copy to keep it, then you can start this project's board again, empty.
+board-notice-line = Nothing on it was changed. The owner can recover it.
 board-recover-download = Download the saved copy
 board-recover-downloading = Downloading…
 board-recover-downloaded = The saved copy is on this device, checked.

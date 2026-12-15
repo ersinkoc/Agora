@@ -34,7 +34,7 @@ import { hubNow } from '../net/hubClock';
 import { ArchiveDone, archivableDone } from './ArchiveDone';
 import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi } from '../net/boardEdit';
 import { BoardEditContext, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
-import { BoardRecoverNotice, asksRecovery } from './BoardRecover';
+import { BoardRecoverNotice, BoardUnreadableNotice, asksRecovery } from './BoardRecover';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
 import { contextMenu, mergeHandlers } from '../layout/ContextMenu';
 import type { MenuItem } from '../layout/Menu';
@@ -768,6 +768,7 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
             className={tab === active ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : 'hidden'}>
             {/* ADR-0039 Amendment E: a hub board whose saved copy the hub cannot read; only the owner's window asks. */}
             {tab === 'tasks' && asksRecovery(board) && <BoardRecoverNotice projectId={board.projectId} project={board.project} />}
+            {tab === 'tasks' && asksRecovery(board) && <BoardUnreadableNotice projectId={board.projectId} />}
             {tab === 'tasks' && <BoardColumns board={board} onNavigate={() => { navigated.current = true; onClose(); onNavigate?.(); }}
               onOpenFlow={flow ? () => setSelected('flow') : undefined} />}
             {tab === 'team' && tab === active && <ProjectTeam board={board} machines={machines} />}
