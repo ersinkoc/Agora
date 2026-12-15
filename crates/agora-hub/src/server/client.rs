@@ -82,6 +82,11 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::CLIPBOARD_V1.to_owned());
+    // ADR-0039 Amendment F (t-6750): every window may ask whether a board of a project it holds could not be read (`BoardRecover`
+    // STATUS, existence only); the recovery itself stays the unscoped owner's (`board.recover.v1`, below).
+    welcome
+        .capabilities
+        .push(agora_protocol::handshake::BOARD_RECOVER_NOTICE_V1.to_owned());
     // t-3741: the owner and members write in Team chat (`dispatch::route` and `hub::team_chat` decide where); a viewer cannot, so their
     // window shows no composer.
     if access.role != Role::Viewer {
@@ -3547,6 +3552,28 @@ mod scoped_board_overflow_tests {
 mod board_recover_capability_tests {
     use super::*;
     use crate::users::{Access, Role};
+
+    /// ADR-0039 Amendment F (t-6750): the notice's word goes to every window, and no node or window needs more than that for it.
+    #[test]
+    fn every_window_is_offered_the_board_notice() {
+        let access = |role, projects: Option<std::collections::BTreeSet<String>>| Access {
+            role,
+            user: "u".into(),
+            projects,
+            session: String::new(),
+        };
+        for who in [
+            access(Role::Owner, None),
+            access(Role::Owner, Some(["a/p".to_string()].into())),
+            access(Role::Member, Some(["a/p".to_string()].into())),
+            access(Role::Viewer, Some(["a/p".to_string()].into())),
+        ] {
+            assert!(client_welcome(&who, 0)
+                .capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::BOARD_RECOVER_NOTICE_V1));
+        }
+    }
 
     #[test]
     fn the_owner_window_alone_is_offered_board_recovery() {

@@ -277,6 +277,14 @@ from people who can already see the project's board panel; its size and hash sta
 notice with the recovery buttons for members: rejected, recovery is a hub-wide owner act (Amendment E). Leave point 6 unbuilt: the harm
 it was written to remove (a member reading a refused board as an empty team) stays.
 
+**Built (t-6750, 2026-12-16).** Hub: `Hub::board_recover_command` takes the caller's scope; for STATUS by anyone but the unscoped owner,
+`refused_notice_answer` answers only for a project the grant covers (`Scope::has_shared_project` on the folded id; otherwise, and for
+a `target_node`, an id that cannot name a project, EXPORT and RESET, `auth.forbidden`, a refused RESET audited as before). The verdict
+is kept for 10 s per project (`REFUSED_NOTICE_TTL_MS`, at most 512 entries, only grant-covered projects, never read by the owner's
+STATUS, EXPORT or RESET), because the parse runs under the hub lock on a record that may be several MB; a successful RESET forgets its
+project's entry, so a recovered board stops answering `board.unavailable` at once. `board.recover.notice.v1` is offered in every
+window's welcome. The window's side follows in its own commit.
+
 ## Consequences
 - Hub: a board per project in the store, atomic task and lease operations, TTL expiry, a command handler on the node connection.
 - Node: the mesh server routes shared-project tool calls through the uplink (as `MeshPost` does) and renews leases; local-only

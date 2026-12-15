@@ -1734,6 +1734,74 @@ async fn a_remote_access_request_reaches_only_the_hubs_own_node_and_only_from_th
     }
 }
 
+/// ADR-0039 Amendment F (t-6750): over the wire, a member holding one project is told only that its saved board could not be read
+/// (`board.unavailable`, the project id and nothing else), is `auth.forbidden` for a project outside the grant, whether or not that
+/// board is damaged, and for EXPORT and RESET of their own; the saved bytes stay as they were.
+#[tokio::test]
+async fn a_member_learns_that_a_board_of_their_project_is_unreadable_and_nothing_of_another() {
+    use v1::BoardRecoverAction as A;
+    let st = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
+        support: support(),
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(Scoped),
+        assets: None,
+        sessions: None,
+    });
+    let damaged = br#"{"next":2,"tasks":[{"id":"t-1","title":"x","detail":"","depends_on":[],"done":false,"fields":[256]}],"leases":[]}"#.to_vec();
+    for project in ["mine", "hidden"] {
+        st.hub
+            .store()
+            .set_setting(&format!("board.{project}"), &damaged)
+            .unwrap();
+    }
+    let addr = start(Arc::clone(&st)).await;
+    let mut c = dial(addr, Some("good-token")).await;
+    subscribe(&mut c, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut c).await.kind, kinds::SNAPSHOT);
+    let ask = |id: &str, project: &str, action: A| {
+        f(
+            STREAM_COMMANDS,
+            0,
+            v1::CommandRequest {
+                request_id: id.into(),
+                idempotency_key: String::new(),
+                target_node: String::new(),
+                command: Some(command_request::Command::BoardRecover(v1::BoardRecover {
+                    project_id: project.into(),
+                    action: action as i32,
+                    ..Default::default()
+                })),
+            }
+            .encode_to_vec(),
+        )
+    };
+    for (id, project, action, want) in [
+        ("s1", "mine", A::Status, "board.unavailable"),
+        ("s2", "hidden", A::Status, "auth.forbidden"),
+        ("s3", "unknown", A::Status, "auth.forbidden"),
+        ("s4", "mine", A::Export, "auth.forbidden"),
+        ("s5", "mine", A::Reset, "auth.forbidden"),
+    ] {
+        c.send(&ask(id, project, action)).await.unwrap();
+        let r = response(&mut c).await;
+        assert_eq!((r.request_id.as_str(), err_code(&r)), (id, want), "{r:?}");
+        if let Some(command_response::Result::Err(e)) = &r.result {
+            if want == "board.unavailable" {
+                let named: Vec<_> = e.params.keys().map(String::as_str).collect();
+                assert_eq!(named, ["project_id"], "{e:?}");
+            }
+        }
+    }
+    for project in ["mine", "hidden"] {
+        assert_eq!(
+            st.hub.store().setting(&format!("board.{project}")).unwrap(),
+            Some(damaged.clone())
+        );
+    }
+}
+
 /// ADR-0095 Amendment A (t-2315): a dispatch bound to a node-local board's writer stops at the hub while the target machine has not
 /// offered `task.dispatch.local_writer.v1`: an older machine would ignore the writer and give from its current board. The machine here
 /// answers nothing, so an answer at all shows it was not forwarded.
@@ -2640,6 +2708,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         agora_protocol::handshake::TERMINAL_REPAINT_V1,
         // ADR-0164 (t-5567): every window may use the encrypted clipboard of its signed-in devices.
         agora_protocol::handshake::CLIPBOARD_V1,
+        // ADR-0039 Amendment F (t-6750): every window may ask whether a board of a project it holds could not be read.
+        agora_protocol::handshake::BOARD_RECOVER_NOTICE_V1,
     ];
     // t-3741: the owner and members write in Team chat; a viewer does not.
     if w.person_role() != v1::PersonRole::Viewer {

@@ -10,6 +10,12 @@ use agora_protocol::{Error, ErrorCode};
 /// Longest project id a `BoardRecover` names (a project id is at most this anywhere it is checked).
 const MAX_PROJECT_BYTES: usize = 256;
 
+/// ADR-0039 Amendment F (t-6750): how long a refused-board verdict given to a member, a viewer or a scoped owner is reused. The parse
+/// that decides it runs under the hub lock on a record that may be several MB, and any such person may ask on every request.
+const REFUSED_NOTICE_TTL_MS: u64 = 10_000;
+/// The most verdicts kept at once; past it a fresh one is given but not kept (grants name few projects, so this is never reached).
+const REFUSED_NOTICE_MAX: usize = 512;
+
 impl RecoverError {
     /// The audit row's outcome for a refusal: the error code the command answers with.
     pub(crate) fn outcome(&self) -> &'static str {
@@ -114,6 +120,7 @@ impl Hub {
     pub(crate) fn board_recover_command(
         &self,
         who: &crate::users::Access,
+        scope: Option<&crate::scope::Scope>,
         req: &v1::CommandRequest,
         now_ms: u64,
     ) -> Option<v1::CommandResponse> {
@@ -121,7 +128,7 @@ impl Hub {
         let Some(v1::command_request::Command::BoardRecover(r)) = &req.command else {
             return None;
         };
-        let result = match self.board_recover_answer(who, &req.target_node, r, now_ms) {
+        let result = match self.board_recover_answer(who, scope, &req.target_node, r, now_ms) {
             Ok(ok) => R::Ok(v1::CommandOk {
                 result: Some(v1::command_ok::Result::BoardRecover(ok)),
             }),
@@ -136,6 +143,7 @@ impl Hub {
     fn board_recover_answer(
         &self,
         who: &crate::users::Access,
+        scope: Option<&crate::scope::Scope>,
         target_node: &str,
         r: &v1::BoardRecover,
         now_ms: u64,
@@ -168,6 +176,12 @@ impl Hub {
             Err(e)
         };
         if !(who.role == crate::users::Role::Owner && who.projects.is_none()) {
+            // Amendment F: STATUS alone, inside a grant, says only whether the board is refused (never its size or hash).
+            if action == Some(A::Status) && target_node.is_empty() {
+                if let Some(answer) = self.refused_notice_answer(scope, &r.project_id, now_ms) {
+                    return answer;
+                }
+            }
             return refused(Error::new(ErrorCode::AuthForbidden).with("action", "BoardRecover"));
         }
         if !target_node.is_empty() {
@@ -218,6 +232,75 @@ impl Hub {
         answer.map_err(|e| e.error(project))
     }
 
+    /// ADR-0039 Amendment F (t-6750): a member's, a viewer's or a scoped owner's STATUS. `None`: not theirs to ask (no scope, an id that
+    /// is empty, too long or holds a control character, or a project outside their grant): the caller answers `auth.forbidden`, so no
+    /// one learns that a board they cannot see exists. Inside the grant the answer is an error that holds only the project id:
+    /// `board.unavailable` while the saved board is refused, `board.recover_not_needed` otherwise. Nothing of the record leaves the hub.
+    fn refused_notice_answer(
+        &self,
+        scope: Option<&crate::scope::Scope>,
+        project_id: &str,
+        now_ms: u64,
+    ) -> Option<Result<v1::BoardRecoverResult, Error>> {
+        if project_id.is_empty()
+            || project_id.len() > MAX_PROJECT_BYTES
+            || project_id.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let scope = scope?;
+        let project = agora_core::fold_project_id(project_id);
+        if !scope.has_shared_project(&project) {
+            return None;
+        }
+        let refused = match self.refused_notice(&project, now_ms) {
+            Ok(refused) => refused,
+            Err(_) => {
+                return Some(Err(
+                    Error::new(ErrorCode::Internal).with("incident_id", "board-recover")
+                ))
+            }
+        };
+        Some(Err(if refused {
+            Error::new(ErrorCode::BoardUnavailable).with("project_id", project.as_ref())
+        } else {
+            Error::new(ErrorCode::BoardRecoverNotNeeded).with("project_id", project.as_ref())
+        }))
+    }
+
+    /// The verdict [`Self::saved_board_refused`] would give, reused for [`REFUSED_NOTICE_TTL_MS`]. Only the notice path reads or fills it
+    /// (the owner's STATUS, EXPORT and RESET always look at the record); a RESET forgets its project's entry, so a recovered board
+    /// stops answering "unavailable" at once, and any other change is seen within the time-to-live.
+    fn refused_notice(&self, project: &str, now_ms: u64) -> Result<bool, StoreError> {
+        let key = agora_core::fold_project_id(project).into_owned();
+        {
+            let kept = self
+                .refused_notice
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some((at, refused)) = kept.get(&key) {
+                if now_ms.saturating_sub(*at) < REFUSED_NOTICE_TTL_MS && *at <= now_ms {
+                    return Ok(*refused);
+                }
+            }
+        }
+        // Read and kept under the hub lock, as RESET forgets it, so a verdict read before a reset is never stored after it.
+        let g = self.lock();
+        let refused = self.refused_under(&g, &key, now_ms)?;
+        let mut kept = self
+            .refused_notice
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        kept.retain(|_, (at, _)| {
+            now_ms.saturating_sub(*at) < REFUSED_NOTICE_TTL_MS && *at <= now_ms
+        });
+        if kept.len() < REFUSED_NOTICE_MAX {
+            kept.insert(key, (now_ms, refused));
+        }
+        drop(g);
+        Ok(refused)
+    }
+
     /// RESET: sets the refused record aside and starts the project's board afresh ([`recover::reset`], whose transaction writes the
     /// audit row). Checked and done under the hub lock, so no restore or board call runs in between. A refusal is audited too,
     /// `BoardRecoverReset[project=…]` with its code. The project's next board use finds no saved board and starts empty. `project` is
@@ -234,7 +317,17 @@ impl Hub {
         let answer = {
             let g = self.lock();
             match self.refused_under(&g, project, now_ms) {
-                Ok(true) => recover::reset(&self.store, project, expected_sha256, now_ms, asker),
+                Ok(true) => {
+                    let done = recover::reset(&self.store, project, expected_sha256, now_ms, asker);
+                    if done.is_ok() {
+                        // Amendment F: a recovered board stops answering "unavailable" to the others at once.
+                        self.refused_notice
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(project);
+                    }
+                    done
+                }
                 Ok(false) => Err(RecoverError::NotNeeded),
                 Err(e) => Err(RecoverError::Store(e)),
             }
@@ -521,7 +614,30 @@ mod tests {
         who: &crate::users::Access,
         req: &v1::CommandRequest,
     ) -> Result<v1::BoardRecoverResult, agora_protocol::v1::ErrorInfo> {
-        match hub.board_recover_command(who, req, 2003).unwrap().result {
+        ask_in(hub, who, None, req)
+    }
+
+    fn ask_in(
+        hub: &Hub,
+        who: &crate::users::Access,
+        scope: Option<&crate::scope::Scope>,
+        req: &v1::CommandRequest,
+    ) -> Result<v1::BoardRecoverResult, agora_protocol::v1::ErrorInfo> {
+        ask_at(hub, who, scope, req, 2003)
+    }
+
+    fn ask_at(
+        hub: &Hub,
+        who: &crate::users::Access,
+        scope: Option<&crate::scope::Scope>,
+        req: &v1::CommandRequest,
+        now_ms: u64,
+    ) -> Result<v1::BoardRecoverResult, agora_protocol::v1::ErrorInfo> {
+        match hub
+            .board_recover_command(who, scope, req, now_ms)
+            .unwrap()
+            .result
+        {
             Some(v1::command_response::Result::Ok(v1::CommandOk {
                 result: Some(v1::command_ok::Result::BoardRecover(r)),
             })) => Ok(r),
@@ -541,7 +657,9 @@ mod tests {
             command: Some(v1::command_request::Command::TaskRead(Default::default())),
             ..Default::default()
         };
-        assert!(hub.board_recover_command(&owner(), &other, 2003).is_none());
+        assert!(hub
+            .board_recover_command(&owner(), None, &other, 2003)
+            .is_none());
         for who in [
             crate::users::Access {
                 role: crate::users::Role::Member,
@@ -618,6 +736,174 @@ mod tests {
             invalid(recover_request(A::Status, &project), "project_id");
         }
         assert_eq!(hub.store().setting("board.p").unwrap(), Some(damaged()));
+    }
+
+    fn grant(projects: &[&str]) -> crate::scope::Scope {
+        crate::scope::Scope::from_view(
+            projects.iter().map(|p| (*p).to_string()).collect(),
+            &crate::projection::View::default(),
+        )
+    }
+
+    /// ADR-0039 Amendment F (t-6750): a member, a viewer and a scoped owner whose grant covers the project learn only that its board
+    /// could not be read (`board.unavailable`) or that nothing is wrong (`board.recover_not_needed`), with the project id and nothing of
+    /// the record; a project outside the grant, no scope at all and every other action stay `auth.forbidden` (a refused RESET audited),
+    /// and the unscoped owner's STATUS, EXPORT and RESET are unchanged.
+    #[test]
+    fn a_grant_inside_learns_only_that_a_board_is_refused() {
+        use v1::BoardRecoverAction as A;
+        let hub = connected_hub();
+        hub.store().set_setting("board.p", &damaged()).unwrap();
+        hub.store().set_setting("board.other", &healthy()).unwrap();
+        hub.store().set_setting("board.hidden", &damaged()).unwrap();
+        let scope = grant(&["alpha/p", "beta/other"]);
+        let who = |role, projects: Option<&[&str]>| crate::users::Access {
+            role,
+            projects: projects.map(|p| p.iter().map(|s| (*s).to_string()).collect()),
+            ..owner()
+        };
+        for access in [
+            who(crate::users::Role::Member, Some(&["alpha/p", "beta/other"])),
+            who(crate::users::Role::Viewer, Some(&["alpha/p", "beta/other"])),
+            who(crate::users::Role::Owner, Some(&["alpha/p", "beta/other"])),
+        ] {
+            let refused = ask_in(
+                &hub,
+                &access,
+                Some(&scope),
+                &recover_request(A::Status, "p"),
+            )
+            .unwrap_err();
+            assert_eq!(refused.code, "board.unavailable");
+            let healthy_one = ask_in(
+                &hub,
+                &access,
+                Some(&scope),
+                &recover_request(A::Status, "other"),
+            )
+            .unwrap_err();
+            assert_eq!(healthy_one.code, "board.recover_not_needed");
+            // An old spelling of a granted project is the folded project's.
+            for error in [&refused, &healthy_one] {
+                let named: Vec<_> = error.params.keys().map(String::as_str).collect();
+                assert_eq!(named, ["project_id"], "{error:?}");
+            }
+            // Outside the grant, an id that cannot name a project, another action and a target: forbidden, and nothing changed.
+            for req in [
+                recover_request(A::Status, "hidden"),
+                recover_request(A::Status, "missing"),
+                recover_request(A::Status, ""),
+                recover_request(A::Status, &"p".repeat(MAX_PROJECT_BYTES + 1)),
+                recover_request(A::Export, "p"),
+                recover_request(A::Reset, "p"),
+                v1::CommandRequest {
+                    target_node: "alpha".into(),
+                    ..recover_request(A::Status, "p")
+                },
+            ] {
+                assert_eq!(
+                    ask_in(&hub, &access, Some(&scope), &req).unwrap_err().code,
+                    "auth.forbidden"
+                );
+            }
+            // No scope at all is no grant.
+            assert_eq!(
+                ask_in(&hub, &access, None, &recover_request(A::Status, "p"))
+                    .unwrap_err()
+                    .code,
+                "auth.forbidden"
+            );
+        }
+        assert_eq!(hub.store().setting("board.p").unwrap(), Some(damaged()));
+        // The unscoped owner's answers keep their size and hash.
+        let status = ask(&hub, &owner(), &recover_request(A::Status, "p")).unwrap();
+        assert_eq!(status.sha256, recover::sha256_hex(&damaged()));
+        assert_eq!(status.total_bytes, damaged().len() as u64);
+        // Only a refused RESET is audited: one per role.
+        let rows = audit(&hub);
+        assert!(
+            rows.iter()
+                .all(|(a, o)| a.starts_with("BoardRecoverReset[") && o == "auth.forbidden"),
+            "{rows:?}"
+        );
+        assert_eq!(rows.len(), 3, "{rows:?}");
+    }
+
+    /// Amendment F's cache: the verdict is reused for [`REFUSED_NOTICE_TTL_MS`] (the record is read once), a RESET ends "unavailable"
+    /// for everyone at once, a change made any other way is seen once the time-to-live has passed, and the owner's STATUS never reads it.
+    #[test]
+    fn the_refused_verdict_is_reused_for_a_while_and_a_reset_ends_it() {
+        use v1::BoardRecoverAction as A;
+        let hub = connected_hub();
+        let scope = grant(&["alpha/p"]);
+        let member = crate::users::Access {
+            role: crate::users::Role::Member,
+            projects: Some(["alpha/p".to_string()].into()),
+            ..owner()
+        };
+        let status = |now| {
+            ask_at(
+                &hub,
+                &member,
+                Some(&scope),
+                &recover_request(A::Status, "p"),
+                now,
+            )
+            .unwrap_err()
+            .code
+        };
+        hub.store().set_setting("board.p", &damaged()).unwrap();
+        assert_eq!(status(10_000), "board.unavailable");
+        // Repaired by hand under the hub: still "unavailable" inside the time-to-live, "not needed" after it.
+        hub.store().set_setting("board.p", &healthy()).unwrap();
+        assert_eq!(
+            status(10_000 + REFUSED_NOTICE_TTL_MS - 1),
+            "board.unavailable"
+        );
+        assert_eq!(
+            status(10_000 + REFUSED_NOTICE_TTL_MS),
+            "board.recover_not_needed"
+        );
+        // The owner's STATUS reads the record, never the verdict kept for the others.
+        hub.store().set_setting("board.p", &damaged()).unwrap();
+        assert_eq!(status(30_000), "board.unavailable");
+        hub.store().set_setting("board.p", &healthy()).unwrap();
+        assert_eq!(
+            ask_at(
+                &hub,
+                &owner(),
+                None,
+                &recover_request(A::Status, "p"),
+                30_001
+            )
+            .unwrap_err()
+            .code,
+            "board.recover_not_needed"
+        );
+        assert_eq!(status(30_002), "board.unavailable");
+        // A RESET forgets it at once.
+        hub.store().set_setting("board.p", &damaged()).unwrap();
+        assert_eq!(status(50_000), "board.unavailable");
+        let sha = recover::sha256_hex(&damaged());
+        hub.board_recover_reset("p", &sha, &OWNER, 50_001).unwrap();
+        assert_eq!(status(50_002), "board.recover_not_needed");
+        // A clock that moved back is no reason to keep an old verdict.
+        hub.store().set_setting("board.p", &damaged()).unwrap();
+        assert_eq!(status(1_000), "board.unavailable");
+    }
+
+    /// The kept verdicts stay bounded and drop with time.
+    #[test]
+    fn the_kept_verdicts_are_bounded_and_expire() {
+        let hub = connected_hub();
+        for i in 0..REFUSED_NOTICE_MAX + 20 {
+            hub.refused_notice(&format!("p{i}"), 5_000).unwrap();
+        }
+        let kept = |hub: &Hub| hub.refused_notice.lock().unwrap().len();
+        assert_eq!(kept(&hub), REFUSED_NOTICE_MAX);
+        hub.refused_notice("fresh", 5_000 + REFUSED_NOTICE_TTL_MS)
+            .unwrap();
+        assert_eq!(kept(&hub), 1);
     }
 
     /// Amendment E's note and points 3-4 through the command: STATUS names the refused record (read only, not audited), EXPORT gives it,

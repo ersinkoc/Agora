@@ -361,7 +361,7 @@ where
         return Ok(());
     }
     // ADR-0039 Amendment E: the owner recovers one damaged board; the hub answers it itself, a RESET once a standby holds it.
-    if let Some(resp) = hub.board_recover_command(who, &req, now_ms()) {
+    if let Some(resp) = hub.board_recover_command(who, scope, &req, now_ms()) {
         return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
     // ADR-0086 Amendment B (t-947): the standby grant, the owner's to draft and set; the hub answers it itself.

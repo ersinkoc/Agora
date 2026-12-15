@@ -327,6 +327,10 @@ pub struct Hub {
     /// ADR-0067 Amendment A, A2: where `GET /api/reach` reads, and its last answer (never keyed by who asked).
     reach_source: std::sync::OnceLock<ReachSource>,
     reach_cache: tokio::sync::Mutex<Option<(std::time::Instant, String)>>,
+    /// ADR-0039 Amendment F (t-6750): the last verdict of "is this project's saved board refused" for a member's, a viewer's or a scoped
+    /// owner's STATUS, by folded project id: when it was read (ms) and what it said. Only a project the asker's grant covers is ever
+    /// stored, so it is bounded by what grants name; the unscoped owner's STATUS never reads it. See `board_recover.rs`.
+    refused_notice: Mutex<std::collections::HashMap<String, (u64, bool)>>,
     /// ADR-0086 step 3: the record this hub stepped down for (read from its settings once: the outer `None` until then), and when this
     /// process saw it.
     superseded: Mutex<Option<Option<(agora_protocol::v1::HubRecord, std::time::Instant)>>>,
@@ -734,6 +738,7 @@ impl Hub {
             record_facts: std::sync::OnceLock::new(),
             reach_source: std::sync::OnceLock::new(),
             reach_cache: tokio::sync::Mutex::new(None),
+            refused_notice: Mutex::new(std::collections::HashMap::new()),
             superseded: Mutex::new(None),
             hub_dir: std::sync::OnceLock::new(),
             lease: crate::lease_watch::LeaseGate::default(),

@@ -3877,7 +3877,7 @@ An older node omits it. Missing and unknown reasons keep the generic line in bot
 A saved shared board the hub cannot read is refused when restored: the board answers `board.unavailable` and the hub keeps its
 bytes untouched. `board.recover.v1`, offered only to a window of the owner of the whole hub, advertises `BoardRecover`
 (`CommandRequest` 185, result `BoardRecoverResult`, `CommandOk` 83), answered by the hub itself and never sent to a node. A member,
-a viewer or a scoped owner gets `auth.forbidden` before anything else is looked at; a `target_node`, an unspecified or unknown
+a viewer or a scoped owner gets `auth.forbidden` before anything else is looked at, except STATUS for a project their grant covers when the hub offers `board.recover.notice.v1` (to every window, Amendment F): that answers `board.unavailable` while the board is refused and `board.recover_not_needed` otherwise, each with `project_id` only, never the record's size or hash, and the hub reuses the verdict for 10 s (a RESET ends it at once); a `target_node`, an unspecified or unknown
 `action`, or a `project_id` that is empty, longer than 256 bytes or holds a control character is `protocol.invalid_message`. The id is
 folded (ADR-0115) and only the folded project's saved board is recovered. The command is taken only while that board is refused;
 for a board that reads, or a project with no saved board, it is `board.recover_not_needed` (`project_id`).

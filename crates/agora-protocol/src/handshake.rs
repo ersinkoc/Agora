@@ -39,6 +39,11 @@ pub const HUB_AUTO_TAKEOVER_V1: &str = "hub.auto_takeover.v1";
 /// windows only, which show no recovery buttons without it. Hub only.
 pub const BOARD_RECOVER_V1: &str = "board.recover.v1";
 
+/// ADR-0039 Amendment F (t-6750): a member, a viewer or a scoped owner may ask `BoardRecover` STATUS for a project their grant covers and
+/// is answered `board.unavailable` (the board is refused) or `board.recover_not_needed`, never its size or hash; offered to every
+/// window, which then shows the notice (no buttons) for a refused board. Hub only.
+pub const BOARD_RECOVER_NOTICE_V1: &str = "board.recover.notice.v1";
+
 /// ADR-0109: durable cross-node task handoff delivery on the hub/node link.
 pub const TASK_HANDOFF_V1: &str = "mesh.task_handoff.v1";
 
@@ -318,6 +323,7 @@ pub const NAMED: &[&str] = &[
     HUB_REPLICA_HEAD_V1,
     HUB_AUTO_TAKEOVER_V1,
     BOARD_RECOVER_V1,
+    BOARD_RECOVER_NOTICE_V1,
     TASK_HANDOFF_V1,
     FLEET_STATUS_V1,
     BOARD_SUBTASKS_V1,
