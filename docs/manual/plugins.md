@@ -38,6 +38,7 @@ One JSON file of at most 2 MiB: the manifest and every file, each as base64.
 | `panels` | one to four `{ "id", "kind", "name" }`: `id` lower-case, at most 20 characters; `kind` is `global` (the default) or `tool` (bound to an agent's folder); `name` optional |
 | `capabilities` | what it asks to read or do, from the lists below; an unknown name refuses the package |
 | `commands` | with `commands.add` only (one without the other refuses the package): one to sixteen `{ "id", "name", "panel" }`: `id` lower-case letters, digits and `-`, starting with a letter, at most 32 characters, never `request`, `approval`, `approve`, `deny` or `allow`; `name` one line of text, at most 60 characters; `panel` one of its panels (the first by default) |
+| `links` | with `links.handle`, a list of terminal text patterns. Each has an `id`, a `pattern`, the target `panel` id and a `label` for the person reviewing the pattern |
 | `entry` | the one script that runs: a `.js` file listed in `files` |
 | `files` | every other file with its SHA-256 |
 
@@ -65,6 +66,24 @@ These act on the window's layout, and only right after the person clicks or type
 | `agent.focus` | brings an agent to the front: the pane that follows the selection, the pane that shows it, or a new pane beside |
 | `prompt.prepare` | writes a message into a chat agent's box for the person to read and send; it never sends one |
 | `commands.add` | lists its `commands` in the command palette, where the person can give them keys |
+| `links.handle` | opens a panel when the person clicks matching terminal text |
+
+## Open a plugin panel from terminal text
+
+Terminal links arrived after 0.3.76. They work with **development** plugins loaded in this browser.
+Links for plugins installed on the hub are disabled.
+
+1. In **Plugins**, choose **Load from a file…** and select the package. Review the labels and patterns.
+   For example, the [Terminal ticket sample](../../apps/web/plugins/terminal-link) labels
+   `ENG-[0-9]{1,6}` as **Ticket number**. It matches `ENG-` followed by one to six digits.
+2. Select **Turn matching terminal text into links to the plugin’s panel** and choose **Add plugin**.
+3. In a desktop terminal, hover over `ENG-123`. Look for a dotted underline, the plugin name and **Ticket number**.
+   Click to open the ticket panel or bring it to the front. The panel's `agora.onLink((text, patternId) => …)`
+   receives only the clicked text (`ENG-123`) and pattern ID (`ticket`).
+
+HTTP and HTTPS links take priority. If two plugins match, the first one with permission in **Plugins** wins.
+To turn links off, open **What it can see and do**, clear the permission and choose **Save**.
+Safe mode also disables links. If a pattern changes, review it and grant permission again.
 
 ## The script
 
