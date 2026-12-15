@@ -1,0 +1,1 @@
+- Windows nodes can follow Claude Code `/clear` and `/resume` after verifying that the primary terminal ran the installed session hook.

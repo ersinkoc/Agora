@@ -23,6 +23,8 @@ pub use prepfolder::{
 mod held;
 #[cfg(not(unix))]
 mod nohold;
+#[cfg(any(windows, test))]
+mod session_hook;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -3648,6 +3650,20 @@ pub fn descends_from(pid: u32, root: u32, max_depth: usize) -> bool {
     {
         let _ = (pid, root, max_depth);
         false
+    }
+}
+
+/// ADR-0118 B and C: attribute a session change to the terminal's own hook.
+/// The Windows wrappers may add parents, so verify their command as well.
+pub fn primary_session_hook(pid: u32, root: u32, commands: &[String]) -> bool {
+    #[cfg(windows)]
+    {
+        procinfo::primary_session_hook(pid, root, commands)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = commands;
+        pid != root && descends_from(pid, root, 1)
     }
 }
 

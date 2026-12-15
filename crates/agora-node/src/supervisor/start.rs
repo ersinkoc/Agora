@@ -1145,7 +1145,7 @@ impl Supervisor {
         };
         let socket = endpoint.as_ref().map(|e| e.socket.clone());
         // ADR-0118 step 4: the hooks that report the agent's state, for a kind with `[hooks]`, with or without `[mcp]`.
-        let (hook_args, hook_reads) = self.hooks_for(id, project, kind, endpoint.as_ref())?;
+        let hooks = self.hooks_for(id, project, kind, endpoint.as_ref())?;
         let (Some(endpoint), Some(spec)) = (
             endpoint,
             self.kinds.get(kind).and_then(|k| k.manifest.mcp.clone()),
@@ -1174,12 +1174,13 @@ impl Supervisor {
                     }
                 }
             }
-            argv.extend(hook_args);
-            read.extend(hook_reads);
+            argv.extend(hooks.args);
+            read.extend(hooks.read);
             return Ok(Extras {
                 socket,
                 argv,
                 read,
+                session_hook_commands: hooks.session_commands,
                 ..none()
             });
         };
@@ -1300,8 +1301,8 @@ impl Supervisor {
                 }
             }
         }
-        argv.extend(hook_args);
-        read.extend(hook_reads);
+        argv.extend(hooks.args);
+        read.extend(hooks.read);
         Ok(Extras {
             prompt: None,
             read,
@@ -1313,6 +1314,7 @@ impl Supervisor {
             servers,
             not_held: false,
             one_file,
+            session_hook_commands: hooks.session_commands,
         })
     }
 }

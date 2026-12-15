@@ -423,8 +423,14 @@ PowerShell (5 of 5). Nested and one-shot sessions added seven to eight generatio
 between the reporter and the outer Claude process (30 of 30). A Git Bash tool
 invocation also produced the hook's three-generation depth and process names in
 one case. The nearest shell wrapper carried the installed command in the hook case
-and a generated shell snapshot command in the tool case. The current direct-parent
-check keeps the held id on Windows.
+and a generated shell snapshot command in the tool case. Before this amendment,
+the direct-parent check kept the held id on Windows.
+
+On WHITE, Claude Code 2.1.348 appended a line feed followed by
+`; if (-not $?) { if ($LASTEXITCODE -eq 2) { exit 2 } }` to its PowerShell
+`-Command` argument. The Windows check removes that exact suffix only for
+PowerShell and compares the remaining command with the installed hook. An
+unrecognized suffix leaves the held session unchanged.
 
 For a Windows `SessionStart` report with source `clear` or `resume`, require both
 pieces of process evidence:

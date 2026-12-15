@@ -91,8 +91,8 @@ impl Supervisor {
         self.report_hook_inner(id, report, now, None)
     }
 
-    /// The primary Claude reporter must be a direct child of the terminal process and report
-    /// the worktree this run opened. No paths from the hook are followed.
+    /// Attribute the report to the primary Claude hook and require the worktree
+    /// this run opened. No paths supplied by the reporter are followed.
     pub(crate) fn session_switch_candidate(
         &self,
         id: &AgentId,
@@ -107,7 +107,9 @@ impl Supervisor {
             return Err("token");
         }
         let root = terminal.pid();
-        if !peer.is_some_and(|pid| pid != root && agora_platform::descends_from(pid, root, 1)) {
+        if !peer.is_some_and(|pid| {
+            agora_platform::primary_session_hook(pid, root, &entry.extras.session_hook_commands)
+        }) {
             return Err("process");
         }
         let kind = &entry.agent.kind;

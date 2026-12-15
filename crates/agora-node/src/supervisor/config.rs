@@ -2,6 +2,13 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct HookLaunch {
+    pub(super) args: Vec<String>,
+    pub(super) read: Vec<PathBuf>,
+    pub(super) session_commands: Vec<String>,
+}
+
 impl Supervisor {
     /// ADR-0118 step 4: where each agent's hooks file is written (`<root>/<agent>.json`, readable by this user only and by that agent).
     pub fn set_hooks_root(&mut self, root: PathBuf) {
@@ -22,7 +29,7 @@ impl Supervisor {
         project: &str,
         kind: &str,
         endpoint: Option<&agora_adapters::inject::Endpoint>,
-    ) -> Result<(Vec<String>, Vec<PathBuf>), SupervisorError> {
+    ) -> Result<HookLaunch, SupervisorError> {
         let manifest = self.kinds.get(kind).map(|k| &k.manifest);
         let status = manifest.and_then(|m| {
             m.status_line.as_ref().and_then(|spec| {
@@ -75,7 +82,7 @@ impl Supervisor {
             confined,
             hooks.is_some() || status.is_some(),
         ) else {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(HookLaunch::default());
         };
         // t-2321: hooks given as arguments (Codex's `-c hooks.<Event>=[…]`) need no file; a confined agent runs the node's program.
         if let Some(h) = hooks
@@ -85,9 +92,13 @@ impl Supervisor {
                 "codex_config_flags" => {
                     agora_adapters::inject::codex_config_flags_for(h, &endpoint.command, hook_shell)
                 }
-                _ => return Ok((Vec::new(), Vec::new())),
+                _ => return Ok(HookLaunch::default()),
             };
-            return Ok((args, vec![endpoint.command.clone()]));
+            return Ok(HookLaunch {
+                args,
+                read: vec![endpoint.command.clone()],
+                ..HookLaunch::default()
+            });
         }
         let format = hooks.map_or_else(
             || status.as_ref().map(|(s, _)| s.format.as_str()),
@@ -104,7 +115,7 @@ impl Supervisor {
                     &endpoint.command,
                 )
             }
-            _ => return Ok((Vec::new(), Vec::new())),
+            _ => return Ok(HookLaunch::default()),
         };
         let file = root.join(format!("{}.json", id.as_str()));
         std::fs::create_dir_all(root).map_err(|e| SupervisorError::Spawn(e.to_string()))?;
@@ -124,7 +135,25 @@ impl Supervisor {
         .map_err(|e| SupervisorError::Spawn(format!("hooks: {e}")))?;
         // A confined agent reads the file and runs the node's program its commands name (also for a kind without `[mcp]`, whose
         // launch grants that program nowhere else); never a write: the file holds commands its tool runs.
-        Ok((args, vec![file, endpoint.command.clone()]))
+        // Keep the commands from the settings the node wrote. Never read a
+        // possibly edited settings file when attributing a report.
+        let session_commands = if hook_shell == agora_platform::HookShell::GitBash {
+            let settings: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|e| SupervisorError::Spawn(format!("hooks: {e}")))?;
+            settings["hooks"]["SessionStart"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry["hooks"][0]["command"].as_str().map(str::to_owned))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok(HookLaunch {
+            args,
+            read: vec![file, endpoint.command.clone()],
+            session_commands,
+        })
     }
 
     /// ADR-0118: the owner's `agents.self_report` policy (on unless the policy file says `off`). Applies to launches after it; a report

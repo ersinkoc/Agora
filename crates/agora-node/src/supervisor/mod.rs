@@ -203,6 +203,8 @@ struct Extras {
     /// ADR-0122 Amendment C: for a kind that takes one MCP file (`[mcp] shared_in_config`), what a relaunch needs to name the one
     /// file or the worktree file (`Supervisor::relaunch_one_file`).
     one_file: Option<OneFile>,
+    /// ADR-0118 C: the SessionStart commands the node installed for this launch.
+    session_hook_commands: Vec<String>,
 }
 
 /// ADR-0122 Amendment C: the two forms of a one-file kind's `[mcp] flag`, which lead `Extras::argv`.

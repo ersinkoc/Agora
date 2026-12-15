@@ -6,8 +6,9 @@ use std::io;
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, SetHandleInformation, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER,
-    FILETIME, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, STILL_ACTIVE, WAIT_OBJECT_0,
+    CloseHandle, GetLastError, LocalFree, SetHandleInformation, ERROR_ACCESS_DENIED,
+    ERROR_INVALID_PARAMETER, FILETIME, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+    STILL_ACTIVE, UNICODE_STRING, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -17,6 +18,7 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
@@ -27,6 +29,7 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
+use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
 
 fn last_error() -> io::Error {
     // SAFETY: plain call.
@@ -200,6 +203,126 @@ pub(crate) fn descends_from(pid: u32, root: u32, max_depth: usize) -> bool {
             _ => None,
         }
     })
+}
+
+pub(crate) fn primary_session_hook(pid: u32, root: u32, commands: &[String]) -> bool {
+    if commands.is_empty() {
+        return false;
+    }
+    let Ok(parents) = parent_table() else {
+        return false;
+    };
+    let parent_identity = std::cell::Cell::new(None);
+    crate::session_hook::attributed(
+        pid,
+        root,
+        commands,
+        |child| {
+            let parent = *parents.get(&child)?;
+            let born = start_time(parent)?;
+            if born > start_time(child)? {
+                return None;
+            }
+            parent_identity.set(Some((parent, born)));
+            Some(parent)
+        },
+        |wrapper_pid| {
+            let process = Process::open(wrapper_pid).ok()?;
+            if parent_identity.get() != Some((wrapper_pid, started_of(&process)?)) {
+                return None;
+            }
+            let name = name_of(&process).ok()?.to_ascii_lowercase();
+            match name.as_str() {
+                "bash" | "sh" | "powershell" | "pwsh" => {}
+                // A wrapper with a different calling convention is not evidence.
+                "cmd" => return None,
+                _ => return Some(None),
+            };
+            let arguments = command_line_arguments(&process)?;
+            let command = crate::session_hook::command_argument(&name, &arguments)?;
+            Some(Some(command.into_owned()))
+        },
+    )
+}
+
+fn command_line_arguments(process: &Process) -> Option<Vec<String>> {
+    // ProcessCommandLineInformation (60) returns a UNICODE_STRING followed by
+    // UTF-16 in our buffer. Resolve the optional Windows API at runtime.
+    type Query =
+        unsafe extern "system" fn(HANDLE, i32, *mut std::ffi::c_void, u32, *mut u32) -> i32;
+    // SAFETY: ntdll is loaded in the current process. The export's name and ABI
+    // are fixed. Unknown exports and rejected information classes fail closed.
+    let query: Query = unsafe {
+        let module = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+        if module.is_null() {
+            return None;
+        }
+        std::mem::transmute(GetProcAddress(
+            module,
+            c"NtQueryInformationProcess".as_ptr().cast(),
+        )?)
+    };
+    // Windows bounds a native command line at 32,767 UTF-16 units. Use aligned
+    // storage large enough for the returned header and complete command.
+    let mut buffer = vec![0u64; (65536 + std::mem::size_of::<UNICODE_STRING>()).div_ceil(8)];
+    let mut written = 0;
+    let size = (buffer.len() * 8) as u32;
+    // SAFETY: buffer is writable, aligned for the header, and valid for size bytes.
+    if unsafe {
+        query(
+            process.0,
+            60,
+            buffer.as_mut_ptr().cast(),
+            size,
+            &mut written,
+        )
+    } < 0
+        || written > size
+        || (written as usize) < std::mem::size_of::<UNICODE_STRING>()
+    {
+        return None;
+    }
+    // SAFETY: the successful call initialized the header inside the allocation.
+    let header = unsafe { &*buffer.as_ptr().cast::<UNICODE_STRING>() };
+    let length = usize::from(header.Length);
+    let offset = (header.Buffer as usize).checked_sub(buffer.as_ptr() as usize)?;
+    if length == 0
+        || length % 2 != 0
+        || offset % 2 != 0
+        || offset < std::mem::size_of::<UNICODE_STRING>()
+        || offset.checked_add(length)? > written as usize
+    {
+        return None;
+    }
+    // SAFETY: the checked region is aligned, initialized, and within buffer.
+    let mut line = unsafe {
+        std::slice::from_raw_parts(buffer.as_ptr().cast::<u16>().add(offset / 2), length / 2)
+    }
+    .to_vec();
+    if line.contains(&0) {
+        return None;
+    }
+    line.push(0);
+    let mut count = 0i32;
+    // SAFETY: line is NUL-terminated and count is writable.
+    let parsed = unsafe { CommandLineToArgvW(line.as_ptr(), &mut count) };
+    if parsed.is_null() {
+        return None;
+    }
+    // SAFETY: the API returned count pointers to NUL-terminated strings. LocalFree
+    // releases the pointer array and its strings together after the copies.
+    let arguments = unsafe {
+        let result = std::slice::from_raw_parts(parsed, count as usize)
+            .iter()
+            .map(|&arg| {
+                let len = (0..).take_while(|&i| *arg.add(i) != 0).count();
+                String::from_utf16(std::slice::from_raw_parts(arg, len)).ok()
+            })
+            .collect();
+        LocalFree(parsed.cast());
+        result
+    };
+    arguments
 }
 
 /// Every running process's listed parent, from one snapshot.
