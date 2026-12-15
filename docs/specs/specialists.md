@@ -84,6 +84,11 @@ expiry with the installed flow. The statement version must follow the
 expected team version. A later unrelated team edit leaves this check valid.
 Replacing the flow invalidates old pins even when the TOML is identical.
 
+Both writers run one rule, `agora_mesh::specialists::check_pins`, against the committed team: the installed flow
+(team version, digest, expiry, exact stored record), a nonempty pin list, every pin's slot bound to an agent in the statement, the
+member's exact assignment (specialist revision and run) and the run's liveness, as the writer sees it. It answers with the first
+stale pin by name (`Flow`, `Record`, `NoPins`, `Slot`, `Assignment`, `NotLive`), never with text.
+
 Recheck the exact assignment and live run before dispatch, alongside all
 existing permissions, budgets and reviewer independence checks. A stale
 pin requires confirmation. Never substitute another member by base role.

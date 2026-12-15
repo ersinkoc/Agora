@@ -122,47 +122,84 @@ pub fn change(action: Action) -> Result<Change, TeamError> {
     })
 }
 
-/// Check already verified pins against the committed team before each step.
-/// Use the flow's own version: unrelated team edits may advance the team,
-/// and a replacement can have the same TOML hash. The caller still checks
-/// expiry, reachability, policy and reviewer independence.
+/// Why a pin of an installed specialist flow no longer holds. Stable names for the writers' error codes, never text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinStale {
+    /// No flow is installed, or its team version, digest or expiry is not the signed statement's: it was replaced or expired.
+    Flow,
+    /// The installed record is not exactly this signed enable (a competing or stripped statement).
+    Record,
+    /// The enable carries no pins.
+    NoPins,
+    /// The pin's slot is not an agent binding of the signed statement.
+    Slot(String),
+    /// The member no longer holds this exact specialist revision for this run (edited, deleted, reassigned, role or run changed).
+    Assignment(String),
+    /// The bound run is not live.
+    NotLive(String),
+}
+
+/// The one rule both team writers run before every step of a specialist flow, against the committed team.
+/// Use the flow's own version: unrelated team edits may advance the team, and a replacement can have the same TOML hash. `run_live`
+/// answers whether the member's pinned run is running now (the writer's own view of its processes). The caller still checks expiry
+/// against its clock, reachability, policy and reviewer independence. A stale pin needs the owner's confirmation: never substitute
+/// another member by base role.
+pub fn check_pins(
+    team: &TeamState,
+    enable: &v1::SpecialistFlowEnable,
+    run_live: impl Fn(&AgentIdentity, RunId) -> bool,
+) -> Result<(), PinStale> {
+    let (Some(s), Some(kept)) = (&enable.statement, team.flow()) else {
+        return Err(PinStale::Flow);
+    };
+    if enable.expected_team_version.checked_add(1) != Some(s.team_version)
+        || s.team_version != kept.version
+        || s.flow_sha256 != kept.sha256
+        || s.expires_at_ms != kept.expires_at_ms
+    {
+        return Err(PinStale::Flow);
+    }
+    if kept.statement != agora_protocol::flow::specialist_record(enable) {
+        return Err(PinStale::Record);
+    }
+    if enable.pins.is_empty() {
+        return Err(PinStale::NoPins);
+    }
+    for pin in &enable.pins {
+        let slot = || pin.slot.clone();
+        let Some(v1::flow_role_binding::To::Agent(wire)) = s
+            .bindings
+            .iter()
+            .find(|b| b.slot == pin.slot)
+            .and_then(|b| b.to.as_ref())
+        else {
+            return Err(PinStale::Slot(slot()));
+        };
+        let (Some(id), Some(r), Ok(run)) = (
+            identity_of(wire),
+            pin.role.as_ref(),
+            <[u8; 16]>::try_from(pin.run_id.as_slice()),
+        ) else {
+            return Err(PinStale::Slot(slot()));
+        };
+        let run = RunId::new(run);
+        let held = Assignment {
+            role: revision(*r),
+            run,
+        };
+        if !team.holds_specialist(&id, &held) {
+            return Err(PinStale::Assignment(slot()));
+        }
+        if !run_live(&id, run) {
+            return Err(PinStale::NotLive(slot()));
+        }
+    }
+    Ok(())
+}
+
+/// [`check_pins`] without a liveness question: the flow, record and assignments only.
 pub fn pins_match(team: &TeamState, enable: &v1::SpecialistFlowEnable) -> bool {
-    let Some(s) = &enable.statement else {
-        return false;
-    };
-    let Some(kept) = team.flow() else {
-        return false;
-    };
-    enable.expected_team_version.checked_add(1) == Some(s.team_version)
-        && s.team_version == kept.version
-        && s.flow_sha256 == kept.sha256
-        && s.expires_at_ms == kept.expires_at_ms
-        && !enable.pins.is_empty()
-        && kept.statement == agora_protocol::flow::specialist_record(enable)
-        && enable.pins.iter().all(|pin| {
-            let Some(v1::flow_role_binding::To::Agent(wire)) = s
-                .bindings
-                .iter()
-                .find(|b| b.slot == pin.slot)
-                .and_then(|b| b.to.as_ref())
-            else {
-                return false;
-            };
-            let (Some(id), Some(r), Ok(run)) = (
-                identity_of(wire),
-                pin.role.as_ref(),
-                pin.run_id.as_slice().try_into(),
-            ) else {
-                return false;
-            };
-            team.holds_specialist(
-                &id,
-                &Assignment {
-                    role: revision(*r),
-                    run: RunId::new(run),
-                },
-            )
-        })
+    check_pins(team, enable, |_, _| true).is_ok()
 }
 
 #[cfg(test)]
@@ -311,5 +348,243 @@ mod tests {
         assert!(!pins_match(&edited, &enable));
         team.apply_specialist(5, Change::Delete(role)).unwrap();
         assert!(!pins_match(&team, &enable));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod pin_vectors {
+    //! t-8305 (ADR-0185 step 02): the vectors both writers' step checks must agree on.
+    use super::*;
+    use agora_core::team::{KeptFlow, TeamChange, TeamMember};
+
+    fn who(n: &str) -> AgentIdentity {
+        AgentIdentity {
+            agent: agora_core::AgentId::new(n),
+            node: agora_core::NodeId::new("node"),
+            first_run: RunId::new([1; 16]),
+        }
+    }
+
+    fn def(name: &str) -> v1::SpecialistDefinition {
+        v1::SpecialistDefinition {
+            name: name.into(),
+            icon: "palette".into(),
+            instructions: "Check it".into(),
+            base: TeamRole::Developer as i32,
+            role: None,
+        }
+    }
+
+    struct Setup {
+        /// The team before any flow is installed.
+        before: TeamState,
+        team: TeamState,
+        enable: v1::SpecialistFlowEnable,
+        ux: Revision,
+        a11y: Revision,
+    }
+
+    /// Two developers, two specialists on the same base role, one pinned slot each, flow installed at the team's version.
+    fn setup() -> Setup {
+        let members = [("ann", 2u8), ("bob", 3u8)].map(|(n, r)| {
+            (
+                who(n),
+                TeamMember {
+                    role: Role::Developer,
+                    binding: Some(RunId::new([r; 16])),
+                },
+            )
+        });
+        let mut team = TeamState::restore(1, members).unwrap();
+        team.apply_specialist(1, change(Action::Create(def("UX"))).unwrap())
+            .unwrap();
+        team.apply_specialist(2, change(Action::Create(def("Accessibility"))).unwrap())
+            .unwrap();
+        let ux = Revision { id: 2, revision: 2 };
+        let a11y = Revision { id: 3, revision: 3 };
+        for (v, n, r, run) in [(3, "ann", ux, 2u8), (4, "bob", a11y, 3u8)] {
+            team.apply_specialist(
+                v,
+                Change::Assign(
+                    who(n),
+                    Assignment {
+                        role: r,
+                        run: RunId::new([run; 16]),
+                    },
+                ),
+            )
+            .unwrap();
+        }
+        let agent = |n: &str| {
+            let c = catalogue("p", &team);
+            c.assignments
+                .iter()
+                .find(|a| a.agent.as_ref().is_some_and(|w| w.agent_id == n))
+                .and_then(|a| a.agent.clone())
+                .unwrap()
+        };
+        let enable = v1::SpecialistFlowEnable {
+            statement: Some(v1::FlowStatement {
+                team_version: 6,
+                signature: vec![7; 64],
+                flow_sha256: vec![7; 32],
+                expires_at_ms: 1000,
+                bindings: vec![
+                    v1::FlowRoleBinding {
+                        slot: "design".into(),
+                        to: Some(v1::flow_role_binding::To::Agent(agent("ann"))),
+                    },
+                    v1::FlowRoleBinding {
+                        slot: "review".into(),
+                        to: Some(v1::flow_role_binding::To::Agent(agent("bob"))),
+                    },
+                ],
+                ..Default::default()
+            }),
+            pins: vec![
+                v1::SpecialistFlowBinding {
+                    slot: "design".into(),
+                    role: Some(wire_revision(ux)),
+                    run_id: vec![2; 16],
+                },
+                v1::SpecialistFlowBinding {
+                    slot: "review".into(),
+                    role: Some(wire_revision(a11y)),
+                    run_id: vec![3; 16],
+                },
+            ],
+            expected_team_version: 5,
+        };
+        let before = team.clone();
+        install(&mut team, 6, &enable);
+        Setup {
+            before,
+            team,
+            enable,
+            ux,
+            a11y,
+        }
+    }
+
+    fn install(team: &mut TeamState, version: u64, e: &v1::SpecialistFlowEnable) {
+        let flow = KeptFlow {
+            version,
+            sha256: [7; 32],
+            expires_at_ms: 1000,
+            statement: agora_protocol::flow::specialist_record(e),
+        };
+        team.apply(team.version(), &TeamChange::FlowSet { flow })
+            .unwrap();
+    }
+
+    fn live(_: &AgentIdentity, _: RunId) -> bool {
+        true
+    }
+
+    #[test]
+    fn the_installed_flow_with_its_assignments_and_live_runs_passes() {
+        let s = setup();
+        assert_eq!(check_pins(&s.team, &s.enable, live), Ok(()));
+        assert!(pins_match(&s.team, &s.enable));
+    }
+
+    #[test]
+    fn a_pin_must_name_the_assigned_specialist_not_another_with_the_same_base_role() {
+        let mut s = setup();
+        s.enable.pins[0].role = Some(wire_revision(s.a11y));
+        assert_eq!(
+            check_pins(&s.team, &s.enable, live),
+            Err(PinStale::Record),
+            "a changed pin is not the record that was signed and installed"
+        );
+        // The record is installed with the swapped pin too: the assignment still says UX.
+        let mut team = s.before.clone();
+        install(&mut team, 6, &s.enable);
+        assert_eq!(
+            check_pins(&team, &s.enable, live),
+            Err(PinStale::Assignment("design".into()))
+        );
+    }
+
+    #[test]
+    fn an_edit_a_deletion_or_a_run_change_stales_only_the_pin_it_touches() {
+        let s = setup();
+        let mut edited = s.team.clone();
+        let mut d = edited.definition(s.ux).unwrap().clone();
+        d.instructions = "Check more".into();
+        edited
+            .apply_specialist(edited.version(), Change::Edit(s.ux, d))
+            .unwrap();
+        assert_eq!(
+            check_pins(&edited, &s.enable, live),
+            Err(PinStale::Assignment("design".into())),
+            "an edit clears the assignment to the old revision"
+        );
+        let mut deleted = s.team.clone();
+        deleted
+            .apply_specialist(deleted.version(), Change::Delete(s.a11y))
+            .unwrap();
+        assert_eq!(
+            check_pins(&deleted, &s.enable, live),
+            Err(PinStale::Assignment("review".into()))
+        );
+        let bob_stopped = |_: &AgentIdentity, run: RunId| run != RunId::new([3; 16]);
+        assert_eq!(
+            check_pins(&s.team, &s.enable, bob_stopped),
+            Err(PinStale::NotLive("review".into())),
+            "a stopped run is a stale pin, never another member"
+        );
+    }
+
+    #[test]
+    fn an_unrelated_team_edit_keeps_the_pins_and_a_reused_toml_does_not() {
+        let s = setup();
+        let mut later = s.team.clone();
+        later
+            .apply_specialist(
+                later.version(),
+                change(Action::Create(def("Docs"))).unwrap(),
+            )
+            .unwrap();
+        assert!(later.version() > s.team.version());
+        assert_eq!(check_pins(&later, &s.enable, live), Ok(()));
+        // The same TOML (same hash and expiry) replaced at a later team version, with a fresh signed record: old pins are stale.
+        let mut replaced = later.clone();
+        let mut again = s.enable.clone();
+        again.expected_team_version = later.version();
+        again.statement.as_mut().unwrap().team_version = later.version() + 1;
+        again.statement.as_mut().unwrap().signature = vec![9; 64];
+        install(&mut replaced, later.version() + 1, &again);
+        assert_eq!(check_pins(&replaced, &s.enable, live), Err(PinStale::Flow));
+        assert_eq!(check_pins(&replaced, &again, live), Ok(()));
+    }
+
+    #[test]
+    fn a_pin_without_its_slot_or_a_flow_without_pins_is_refused_by_name() {
+        let s = setup();
+        let mut no_slot = s.enable.clone();
+        no_slot.pins[1].slot = "ghost".into();
+        let mut team = s.before.clone();
+        install(&mut team, 6, &no_slot);
+        assert_eq!(
+            check_pins(&team, &no_slot, live),
+            Err(PinStale::Slot("ghost".into()))
+        );
+        let mut unpinned = s.enable.clone();
+        unpinned.pins.clear();
+        let mut team = s.before.clone();
+        install(&mut team, 6, &unpinned);
+        assert_eq!(check_pins(&team, &unpinned, live), Err(PinStale::NoPins));
+        assert_eq!(
+            check_pins(&s.team, &unpinned, live),
+            Err(PinStale::Record),
+            "pins stripped from the signed enable are not the installed record"
+        );
+        let bare = TeamState::restore(1, []).unwrap();
+        assert_eq!(
+            check_pins(&bare, &setup().enable, live),
+            Err(PinStale::Flow)
+        );
     }
 }
