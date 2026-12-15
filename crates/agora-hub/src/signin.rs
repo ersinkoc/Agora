@@ -2312,6 +2312,46 @@ mod tests {
             assert_eq!(api.reach(Some(&owner)).await, (200, body.clone()));
             assert_eq!(api.reach(Some(&owner)).await, (200, body));
             assert_eq!(runs.load(Ordering::SeqCst), 1);
+            // No machine of its own that offers a turn on or off of a way in: no button (ADR-0067 Amendment A3, t-6760 step 3).
+            assert_eq!(v["fromWindow"], false);
+        }
+
+        /// ADR-0067 Amendment A3 (t-6760 step 3): `fromWindow` is true only while the node on the hub's own machine is connected and
+        /// offers `remote.access.v1`; another machine's offer, or the same node without it, says false. It is read at each answer, not
+        /// taken from the reused text.
+        #[tokio::test]
+        async fn the_reach_answer_says_whether_the_hubs_own_machine_offers_the_button() {
+            use std::sync::Arc;
+            let (hub, api) = hub();
+            let owner = token(sign_in(&api, &code(&hub), None, &home()).await).unwrap();
+            hub.set_reach_source(Arc::new(|| serde_json::json!({ "passwordSet": true })));
+            let from_window = |body: String| {
+                serde_json::from_str::<serde_json::Value>(&body).unwrap()["fromWindow"].clone()
+            };
+            // The hub's own machine, `home`, by its id and certificate.
+            let ca = crate::ca::Ca::generate("hub ca").unwrap();
+            let mut e = crate::enroll::Enrollment::new(hub.store());
+            let code = e.create_code(crate::server::now_ms()).unwrap();
+            let (_, csr) = crate::ca::new_device_request().unwrap();
+            let home_cert = e
+                .redeem(&ca, &code, "home", &csr, crate::server::now_ms())
+                .unwrap()
+                .cert_pem;
+            hub.set_local_node_source(Box::new(move || {
+                Some((b"home".to_vec(), home_cert.clone().into_bytes()))
+            }));
+            let offer = || vec![agora_protocol::handshake::REMOTE_ACCESS_V1.to_string()];
+            // Another machine offers it, `home` is not connected: false.
+            let (_other, _rx) = hub.router().register_with_capabilities("desk", offer());
+            assert_eq!(from_window(api.reach(Some(&owner)).await.1), false);
+            // `home` connected without it: false.
+            let (_h, _rx2) = hub
+                .router()
+                .register_with_capabilities("home", vec!["agents.install".into()]);
+            assert_eq!(from_window(api.reach(Some(&owner)).await.1), false);
+            // `home` offers it: true, though the rest of the answer is the reused one.
+            let (_h2, _rx3) = hub.router().register_with_capabilities("home", offer());
+            assert_eq!(from_window(api.reach(Some(&owner)).await.1), true);
         }
 
         #[tokio::test]

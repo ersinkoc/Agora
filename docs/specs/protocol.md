@@ -461,8 +461,8 @@ own sessions (200 `{}`); an id that names none of theirs, another person's inclu
 WebSocket closes at its next check (10 s) and its previews at once; audit action `session_end` with the ended session's short id.
 How this hub can be reached (ADR-0067 Amendment A, A2; additive JSON, no protocol message): `GET /api/reach` with an owner session's bearer →
 `{"passwordSet","listen":{"addr","beyondLoopback","lan","tailnet","public"}|null,"tailscale":{"state":"ok|not_installed|logged_out|no_name|error","name"},
-"serve":{"name","port"}|null,"foreignServe","funnel","proxy":{"state":"off|on|damaged","hosts","header"},"names","publicUrlHost"}`, fixed words and
-host names the machine checked; 401 without a live session and 403 for a member or viewer, both with an empty body, decided before anything
+"serve":{"name","port"}|null,"foreignServe","funnel","proxy":{"state":"off|on|damaged","hosts","header"},"names","publicUrlHost","fromWindow"}`, fixed words and
+host names the machine checked (`fromWindow`, ADR-0067 Amendment A3: whether the node on the hub's own machine is connected and offers `remote.access.v1`, so the window may show the button; read at each answer, not taken from the reused text); 401 without a live session and 403 for a member or viewer, both with an empty body, decided before anything
 is computed; 404 on a hub started without the binary's probes. The answer is computed off the async threads, one at a time, and reused for
 10 s. Read only; `Cache-Control: private, no-store`. Both answers, `GET /api/audit`'s,
 and every answer to a `POST` of these routes (`/api/session`'s token, `/api/password`, `/api/passkey/*`, `/api/preview/enter`'s ticket)
@@ -4708,12 +4708,12 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
 ### Turn Tailscale access on or off from the window (ADR-0067 Amendment A3, t-6760)
 
 `CommandRequest.remote_access` (230, `RemoteAccess`) and its answer `CommandOk.remote_access` (110, `RemoteAccessResult`), capability
-`remote.access.v1`. Schema step only (t-6760 step 1): nothing offers the capability yet. The capability is named in
-`agora_protocol::handshake::NAMED` but not in the hub's published list (that list is full, 32 of 32): it is negotiated on a node's link and
-the hub reads it for its own machine's node, never a window.
+`remote.access.v1`. The capability is named in
+`agora_protocol::handshake::NAMED` and agreed on by the hub (`HUB_CAPABILITIES`) but not in the hub's published list (that list is full, 32 of 32): it is negotiated on a node's link and
+the hub reads it for its own machine's node, never a window; the window asks `GET /api/reach` (`fromWindow`) whether the button is there.
 
-- **Who and where.** Only an unscoped owner's request, and only to the node on the machine the hub runs on; any other node is refused
-  `remote.not_hub_machine` (`node_id`). The hub cannot make the request: it holds no device key. A session alone cannot either: the
+- **Who and where.** Only an unscoped owner's request, and only to the node on the machine the hub runs on; any other node (and a hub with no machine of its own, or a request naming none) is refused
+  `remote.not_hub_machine` (`node_id`, what the request named; hub step, t-6760 step 3), before anything is sent. The hub cannot make the request: it holds no device key. A session alone cannot either: the
   signature is a trusted device's.
 - **Signature.** ES256 (fixed 64 bytes, r then s) by `signer_device_id`, a device the node trusts (ADR-0061), over the bytes
   `agora-remote-access-v1`, one NUL, then `F(node_id) F(operation) F(port) F(expires_at_ms) F(nonce)` (`F(x)` is the decimal byte length of

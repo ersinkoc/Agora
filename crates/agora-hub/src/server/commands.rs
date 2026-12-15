@@ -1025,6 +1025,13 @@ where
             .await?;
         return Ok(());
     }
+    // ADR-0067 Amendment A3 (t-6760 step 3): a signed turn on or off of a way in goes only to the node on the hub's own machine.
+    if let Some(error) = crate::dispatch::remote_access_target(&req, hub.local_node().as_deref()) {
+        audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
+        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
     // ADR-0163 (t-6381, #1279): a read of a card on a machine's own board goes only to that board's writer, one that agreed on
     // `task.read.local.v1`.
     if let Some(error) = crate::dispatch::local_read_target(

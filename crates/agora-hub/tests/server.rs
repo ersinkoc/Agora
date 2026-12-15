@@ -1622,6 +1622,118 @@ impl ClientAuth for Demotable {
     }
 }
 
+/// ADR-0067 Amendment A3 (t-6760 step 3): a signed turn on or off of a way in reaches a node only from the unscoped owner and only when
+/// it names the node of the hub's own home. Another machine (that offers the capability too), no machine at all, a member and a viewer
+/// are refused at the hub (`remote.not_hub_machine`, `auth.forbidden`) and nothing is sent to any node.
+#[tokio::test]
+async fn a_remote_access_request_reaches_only_the_hubs_own_node_and_only_from_the_owner() {
+    use agora_hub::users::Role;
+    const CAP: &str = agora_protocol::handshake::REMOTE_ACCESS_V1;
+    let role = Arc::new(std::sync::Mutex::new(Role::Owner));
+    let st = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![CAP.into()],
+            required: vec![],
+        },
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(Demotable(Arc::clone(&role))),
+        assets: None,
+        sessions: None,
+    });
+    // The hub's own machine is `home`, by its id and a current certificate; `desk` is another machine.
+    let ca = Ca::generate("hub ca").unwrap();
+    let issue = |node: &str| {
+        let mut e = Enrollment::new(st.hub.store());
+        let code = e.create_code(1).unwrap();
+        let (_, csr) = new_device_request().unwrap();
+        e.redeem(&ca, &code, node, &csr, 1).unwrap().cert_pem
+    };
+    let home_cert = issue("home");
+    issue("desk");
+    st.hub.set_local_node_source(Box::new(move || {
+        Some((b"home".to_vec(), home_cert.clone().into_bytes()))
+    }));
+    let addr = start(Arc::clone(&st)).await;
+    let (mut home, _h) = node_conn(&st, "home").await;
+    handshake_offering(&mut home, &[CAP]).await;
+    let (mut desk, _d) = node_conn(&st, "desk").await;
+    handshake_offering(&mut desk, &[CAP]).await;
+    for (conn, name) in [(&mut home, "home"), (&mut desk, "desk")] {
+        conn.send(&f(
+            STREAM_EVENTS,
+            kinds::EVENT,
+            event(name, 1, online(name)),
+        ))
+        .await
+        .unwrap();
+        next_ack(conn).await;
+    }
+    let ask = |id: &str, target: &str| {
+        f(
+            STREAM_COMMANDS,
+            0,
+            v1::CommandRequest {
+                request_id: id.into(),
+                idempotency_key: String::new(),
+                target_node: target.into(),
+                command: Some(command_request::Command::RemoteAccess(
+                    v1::RemoteAccess::default(),
+                )),
+            }
+            .encode_to_vec(),
+        )
+    };
+    let silent = Duration::from_millis(400);
+
+    // The owner: another machine and no machine are refused, and neither node hears anything.
+    let mut owner = dial(addr, Some("good-token")).await;
+    subscribe(&mut owner, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut owner).await.kind, kinds::SNAPSHOT);
+    for (id, target) in [("a1", "desk"), ("a2", ""), ("a3", "nobody")] {
+        owner.send(&ask(id, target)).await.unwrap();
+        let r = response(&mut owner).await;
+        assert_eq!(
+            (r.request_id.as_str(), err_code(&r)),
+            (id, "remote.not_hub_machine"),
+            "{r:?}"
+        );
+    }
+    assert!(command_to_node(&mut desk, silent).await.is_none());
+    assert!(command_to_node(&mut home, silent).await.is_none());
+    // The hub's own node gets it.
+    owner.send(&ask("a4", "home")).await.unwrap();
+    let got = command_to_node(&mut home, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert!(matches!(
+        got.command,
+        Some(command_request::Command::RemoteAccess(_))
+    ));
+    assert!(command_to_node(&mut desk, silent).await.is_none());
+    drop(owner);
+
+    // A member and a viewer are refused before the machine is looked at, even when they name the hub's own node.
+    for (who, id) in [(Role::Member, "m1"), (Role::Viewer, "v1")] {
+        *role.lock().unwrap() = who;
+        let mut client = dial(addr, Some("good-token")).await;
+        subscribe(&mut client, v1::Subscribe::default().encode_to_vec()).await;
+        assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+        client.send(&ask(id, "home")).await.unwrap();
+        let r = response(&mut client).await;
+        assert_eq!(
+            (r.request_id.as_str(), err_code(&r)),
+            (id, "auth.forbidden")
+        );
+        assert!(
+            command_to_node(&mut home, silent).await.is_none(),
+            "{who:?}"
+        );
+    }
+}
+
 /// ADR-0095 Amendment A (t-2315): a dispatch bound to a node-local board's writer stops at the hub while the target machine has not
 /// offered `task.dispatch.local_writer.v1`: an older machine would ignore the writer and give from its current board. The machine here
 /// answers nothing, so an answer at all shows it was not forwarded.

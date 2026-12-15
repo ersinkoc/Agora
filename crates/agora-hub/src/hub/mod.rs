@@ -1233,16 +1233,34 @@ impl Hub {
     pub async fn reach_json(&self) -> Option<String> {
         let source = std::sync::Arc::clone(self.reach_source.get()?);
         let mut cache = self.reach_cache.lock().await;
-        if let Some((at, text)) = cache.as_ref() {
-            if at.elapsed() < REACH_TTL {
-                return Some(text.clone());
+        let text = match cache.as_ref() {
+            Some((at, text)) if at.elapsed() < REACH_TTL => text.clone(),
+            _ => {
+                let text = tokio::task::spawn_blocking(move || source().to_string())
+                    .await
+                    .ok()?;
+                *cache = Some((std::time::Instant::now(), text.clone()));
+                text
             }
-        }
-        let text = tokio::task::spawn_blocking(move || source().to_string())
-            .await
-            .ok()?;
-        *cache = Some((std::time::Instant::now(), text.clone()));
-        Some(text)
+        };
+        drop(cache);
+        // ADR-0067 Amendment A3 (t-6760 step 3): whether the window may offer the button now, read at each answer (a link, not a probe),
+        // so it is never older than the node's own offer.
+        let mut value: serde_json::Value = serde_json::from_str(&text).ok()?;
+        value.as_object_mut()?.insert(
+            "fromWindow".into(),
+            serde_json::Value::Bool(self.remote_access_offered()),
+        );
+        Some(value.to_string())
+    }
+
+    /// ADR-0067 Amendment A3 (t-6760 step 3): whether the node on this hub's own machine is connected and offers `remote.access.v1`
+    /// (it does while its policy `remote.from_window` is on), so a signed turn on or off of a way in has somewhere to go.
+    pub fn remote_access_offered(&self) -> bool {
+        self.local_node().is_some_and(|node| {
+            self.router
+                .has_capability(&node, agora_protocol::handshake::REMOTE_ACCESS_V1)
+        })
     }
 
     /// ADR-0086 step 2: this hub's name, addresses and CA now; `None` before they are known.

@@ -63,16 +63,12 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
-/// yet. Now: ADR-0067 Amendment A3's `remote.access.v1` (t-6760 step 2; it leaves with the hub step). Earlier ones left: ADR-0163 Amendment B's `board.finish.signed.v1` is agreed on since its hub step (t-6605); ADR-0173's `workspace.held_notice.v1` is agreed on since t-5974 step 2b; ADR-0171's `files.folder_create.v1` and
+/// yet. None now. Earlier ones left: ADR-0067 Amendment A3's `remote.access.v1` with its hub step (t-6760 step 3); ADR-0163 Amendment B's `board.finish.signed.v1` is agreed on since its hub step (t-6605); ADR-0173's `workspace.held_notice.v1` is agreed on since t-5974 step 2b; ADR-0171's `files.folder_create.v1` and
 /// `git.clone.v1` since t-5890 step 2b; ADR-0166's `agent.self_update.v1` since t-5518 step 3a; ADR-0156 slice 1's
 /// `usage.quota_routes.v1` since t-2809; ADR-0155 slice 2's `team.leader_give.target.v1` since t-2128 S7c; ADR-0156 slice 3's
 /// `team.move_on_quota.target.v1` since t-3205 S11b.
 #[cfg(test)]
-const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[
-    // ADR-0067 Amendment A3 (t-6760 step 2): the node on the hub's own machine offers it while its policy `remote.from_window` allows it;
-    // the hub agrees on it in its own step (then it reads it from its own machine's link only).
-    agora_protocol::handshake::REMOTE_ACCESS_V1,
-];
+const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's
@@ -123,6 +119,10 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0166 (t-5518 step 3a): running an agent's own updater (`AgentSelfUpdatePlan`, `AgentSelfUpdate`, owner only), its output
     // lines relayed memory-only to the owner's windows; a node offers it only under its policy (`agents.self_update`).
     agora_node::self_updates::CAPABILITY,
+    // ADR-0067 Amendment A3 (t-6760 step 3): the owner's signed `RemoteAccess` goes only to the node on the hub's own machine, and only
+    // while that node offers this under its policy `remote.from_window`. Not published to the windows (`PUBLISHED_CAPABILITIES`): the
+    // window asks `GET /api/reach` whether the button is there.
+    agora_protocol::handshake::REMOTE_ACCESS_V1,
     // ADR-0181 (t-7239): the owner's AgentVersions query goes only to a node that agreed to serve it.
     agora_protocol::handshake::AGENT_VERSIONS_V1,
     // t-606: the hub relays the owner's sign-ins to a node that keeps pending sign-ins (owner only, `dispatch`).
@@ -5416,6 +5416,19 @@ mod tests {
         assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
         assert!(!OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB.contains(&c));
         assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
+    }
+
+    /// ADR-0067 Amendment A3 (t-6760 step 3): the node on the hub's own machine offers `remote.access.v1` under its policy
+    /// `remote.from_window` (never in the fixed list); the hub agrees on it, and does not publish it to the windows (they ask
+    /// `GET /api/reach`, whose `fromWindow` says whether the button is there).
+    #[test]
+    fn the_hub_agrees_on_remote_access_but_does_not_publish_it() {
+        let c = agora_protocol::handshake::REMOTE_ACCESS_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
+        assert!(!agora_hub::projection::PUBLISHED_CAPABILITIES.contains(&c));
     }
 
     /// ADR-0156 slice 3 (t-3205 S5): the hub agrees on transfers, which a node offers while it has local boards.

@@ -633,6 +633,22 @@ pub fn transfer_target(
     None
 }
 
+/// ADR-0067 Amendment A3 (t-6760 step 3): for the owner's `RemoteAccess`, why the hub refuses it, or `None` to let it on (any other
+/// command too). Turning a way in on or off changes the machine that runs the hub, so the request must name exactly that machine
+/// (`local_node`, the node of the hub's own home, `Hub::local_node`): another machine, an empty `target_node` and a hub with no machine
+/// of its own are all `remote.not_hub_machine` (`node_id` names what the window asked, empty when it named none). The node still
+/// checks the device's signature, its policy and the clock; this is only where the request may go.
+pub fn remote_access_target(req: &CommandRequest, local_node: Option<&str>) -> Option<Error> {
+    if !matches!(req.command, Some(C::RemoteAccess(_))) {
+        return None;
+    }
+    let named = req.target_node.as_str();
+    match local_node {
+        Some(local) if !named.is_empty() && named == local => None,
+        _ => Some(Error::new(ErrorCode::RemoteNotHubMachine).with("node_id", named)),
+    }
+}
+
 /// ADR-0163 (t-6381, #1279): for a `TaskRead` that names a machine (`target_node`), why the hub refuses it, or `None` to let it on (any
 /// other command too). The machine must write that project's board (`writers`: the machines whose own board the hub folds for it), so a
 /// grant on another machine never reads this one's, and must have agreed on `task.read.local.v1` (`offers`).
@@ -727,6 +743,41 @@ pub fn prepare_dispatch(
 mod tests {
     use super::*;
     use agora_protocol::v1;
+
+    /// ADR-0067 Amendment A3 (t-6760 step 3): a signed turn on or off of a way in goes only to the node of the hub's own machine; any
+    /// other machine, a request naming none and a hub with no machine of its own are `remote.not_hub_machine` with what was named.
+    #[test]
+    fn remote_access_goes_only_to_the_hubs_own_machine() {
+        let ask = |node: &str| CommandRequest {
+            request_id: "r".into(),
+            target_node: node.into(),
+            command: Some(C::RemoteAccess(v1::RemoteAccess::default())),
+            ..Default::default()
+        };
+        assert!(remote_access_target(&ask("home"), Some("home")).is_none());
+        for (named, local) in [
+            ("desk", Some("home")),
+            ("", Some("home")),
+            ("home", None),
+            ("", None),
+            ("Home", Some("home")),
+        ] {
+            let e = remote_access_target(&ask(named), local).unwrap();
+            assert_eq!(
+                e.code,
+                ErrorCode::RemoteNotHubMachine,
+                "{named:?} {local:?}"
+            );
+            assert!(e.params.contains_key("node_id"), "{e:?}");
+        }
+        // Any other command is not its business, whatever it names.
+        let other = CommandRequest {
+            target_node: "desk".into(),
+            command: Some(C::AgentVersions(v1::AgentVersions::default())),
+            ..Default::default()
+        };
+        assert!(remote_access_target(&other, Some("home")).is_none());
+    }
 
     fn who(role: Role) -> Access {
         Access {
