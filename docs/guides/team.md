@@ -14,14 +14,16 @@ window's **Team** view or `agora manual team`.
 
 ## 1. Add the person
 
+Use the person's name in place of `Ayla`. For read-only access, use `--role viewer` and skip step 4.
+
 ```
 agora hub user add Ayla --role member
 ```
 You see:
 ```
-Added ayla as member. Their sign-in code: EFY2-J57V (valid for 10 minutes). Have them open the hub's address and enter it; `agora hub user login ayla` makes another.
+Added ayla as member. Their sign-in code: EFY2-J57V (valid for 10 minutes). …
 ```
-`ayla` is the person's id in the commands below. `agora hub user list` shows everyone and what they may work in.
+Copy the ID after `Added` and use it wherever the examples say `ayla`. `agora hub user list` shows team members and their projects.
 
 ## 2. Give them a project
 
@@ -29,7 +31,8 @@ Added ayla as member. Their sign-in code: EFY2-J57V (valid for 10 minutes). Have
 ```
 blackview/demo-app    /home/you/code/demo-app
 ```
-Give one:
+Replace `blackview/demo-app` below with the first column of the line for the folder you want to share.
+If the list is empty, [start an agent](add-an-agent.md) in that folder as the owner and run the list command again.
 ```
 agora hub user grant ayla blackview/demo-app
 ```
@@ -42,8 +45,14 @@ using the machine and project names from `agora hub user projects`.
 Send the person your Agora's address and the sign-in code, by a channel you trust. The address is the hub's machine's address on
 your network and its port, such as `https://192.168.2.111:7443/` (not `localhost`, which on their computer is their own). The hub
 must listen on the network for that: [Add a machine](add-a-machine.md), step 1. For a person outside your network, see
-[remote access](remote-hub.md). They open the address, accept the certificate warning after checking the fingerprint with you
-(`agora hub fingerprint`), and enter the code. If a screen password is set ([remote access](remote-hub.md)), they need it too.
+[remote access](remote-hub.md).
+
+1. Have the person open the address in their own browser. If a certificate warning appears, compare the
+   certificate authority's SHA-256 fingerprint with `agora hub fingerprint` on the hub machine before continuing.
+2. Enter the person's invitation in **Code**. If an approval request is already open, choose **Use a code instead**.
+   **Ask the owner to approve this browser** signs the browser into the owner's account, so keep that option for
+   the owner's own devices.
+3. Enter the **Screen password** if asked and choose **Sign in**.
 
 The code works once, for 10 minutes. `agora hub user login ayla` makes a new one.
 
@@ -59,14 +68,14 @@ On that machine, list the devices:
 ```
 agora node trust --from-hub
 ```
-Their browser is listed apart, with its person:
+Find the separate **Devices of other people** list. Check the user ID beside the browser.
 ```
-Devices of other people on this hub (1), trusted only with --include-others and their fingerprints:
 Chrome · Linux (web-b0f8493fef61aaee) · of ayla · registered 2026-12-03 16:58 UTC
 fingerprint 777f-5056-43aa-0a31-83fe-785b
 ```
 If asked whether to trust your own devices, answer `n`. Ask the person to read you the fingerprint their window shows in
-**Settings** > **Devices and trust**. If it is the same, trust it by that fingerprint:
+**Settings** > **Devices and trust**. If it matches, replace the example fingerprint below with theirs.
+Repeat this step on each machine where they will start agents.
 ```
 agora node trust --from-hub --include-others --yes --fingerprint 777f-5056-43aa-0a31-83fe-785b
 ```
@@ -95,7 +104,7 @@ them until the hub's next start links them.
 | You see | Do |
 | --- | --- |
 | `More than one project fits demo-app. Choose one by its machine and folder ...` | Several projects have that name: give the machine and the folder as the line suggests, `agora hub user grant ayla blackview /home/you/code/demo-app` |
-| `This hub knows no project called ... on blackview.` | Use a name `agora hub user projects` lists. A folder becomes a project once its machine reports it (start an agent there, or start Agora in it) |
+| `… has no project called … on blackview.` | Copy the machine and project from `agora hub user projects` (step 2) |
 | The person sees "Your role does not let you choose this folder. Ask the owner." | The folder is not in a project you gave them: grant it (step 2), or they chose another folder |
 | The person's code does not work | It was used or is older than 10 minutes: `agora hub user login ayla` |
-| `Nothing was trusted: these devices are not the hub owner's. ...` | Trust another person's browser only with `--include-others --yes --fingerprint FP` (step 4) |
+| `Nothing was trusted` and a request for `--include-others` | Compare the fingerprints and use the command in step 4 |
