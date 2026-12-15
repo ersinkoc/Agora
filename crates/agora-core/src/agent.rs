@@ -509,4 +509,15 @@ mod tests {
         assert!(!a.observe_at(AgentState::Working, StateSource::Screen, 2));
         assert_eq!(a.state(), AgentState::Idle);
     }
+
+    #[test]
+    fn input_without_a_hook_report_leaves_the_agent_unchanged() {
+        for source in [SCREEN, StateSource::Reported] {
+            let mut a = agent();
+            assert!(a.observe_at(B, source, 1));
+            let before = a.clone();
+            a.input_written();
+            assert_eq!(a, before, "{source:?}");
+        }
+    }
 }

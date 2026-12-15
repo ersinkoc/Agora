@@ -17,7 +17,6 @@ pub struct EventLog<E> {
     /// Sequence number of the first retained event.
     first_retained: u64,
     retained: Vec<E>,
-    acked: u64,
 }
 
 impl<E: Clone> Default for EventLog<E> {
@@ -31,7 +30,6 @@ impl<E: Clone> EventLog<E> {
         Self {
             first_retained: 1,
             retained: Vec::new(),
-            acked: 0,
         }
     }
 
@@ -52,17 +50,16 @@ impl<E: Clone> EventLog<E> {
     }
 
     pub fn acked(&self) -> u64 {
-        self.acked
+        self.first_retained - 1
     }
 
     /// Consumer acknowledged everything up to and including `seq`. Acks never move backwards and are
     /// clamped to what was actually produced.
     pub fn ack(&mut self, seq: u64) {
         let seq = seq.min(self.next_seq() - 1);
-        if seq <= self.acked {
+        if seq < self.first_retained {
             return;
         }
-        self.acked = seq;
         let drop = (seq + 1 - self.first_retained) as usize;
         self.retained.drain(..drop);
         self.first_retained = seq + 1;
@@ -249,6 +246,24 @@ mod tests {
         assert_eq!(log.acked(), 2);
         assert_eq!(log.next_seq(), 3);
         assert_eq!(log.append(()), 3);
+    }
+
+    #[test]
+    fn repeating_a_partial_ack_keeps_the_entire_unacknowledged_tail() {
+        let mut log = EventLog::new();
+        for event in ["one", "two", "three"] {
+            log.append(event);
+        }
+        log.ack(1);
+        log.ack(1);
+        assert_eq!(
+            (log.acked(), log.oldest_retained(), log.next_seq()),
+            (1, 2, 4)
+        );
+        assert_eq!(log.replay_from(2), Some(vec![(2, "two"), (3, "three")]));
+        log.ack(2);
+        assert_eq!(log.replay_from(2), None);
+        assert_eq!(log.replay_from(3), Some(vec![(3, "three")]));
     }
 
     #[test]

@@ -130,6 +130,11 @@ pub struct FlowUse {
     pub next_take: usize,
 }
 
+// Both the displayed count and the runner use this window. A future timestamp has age zero.
+fn in_last_hour(now_ms: u64, sent_ms: u64) -> bool {
+    now_ms.saturating_sub(sent_ms) < HOUR_MS
+}
+
 impl FlowUse {
     /// ADR-0176: how many of its checks were sent in the hour before `now_ms`, by the rule the runner keeps the budget with (a check
     /// time ahead of `now_ms`, another clock's, still counts).
@@ -137,7 +142,7 @@ impl FlowUse {
         let n = self
             .checks
             .iter()
-            .filter(|&&t| now_ms < t || now_ms - t < HOUR_MS)
+            .filter(|&&t| in_last_hour(now_ms, t))
             .count();
         u32::try_from(n).unwrap_or(u32::MAX)
     }
@@ -634,7 +639,7 @@ impl Runner<'_> {
                 ) => return self.pause(run, Pause::Inconsistent),
                 (Kind::Check(_), Phase::At) => {
                     // The same hour as `FlowUse::checks_this_hour`.
-                    used.checks.retain(|&t| now_ms < t || now_ms - t < HOUR_MS);
+                    used.checks.retain(|&t| in_last_hour(now_ms, t));
                     if used.checks.len() >= self.budget.checks_per_hour as usize {
                         return self.pause(run, Pause::ChecksSpent);
                     }
@@ -1662,5 +1667,34 @@ next = { to = "say", max = 2 }
             reduced.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
             Action::Paused(Pause::StepsSpent)
         );
+    }
+
+    #[test]
+    fn the_runner_keeps_exactly_the_checks_counted_against_the_hourly_budget() {
+        let flow = template();
+        let r = Runner {
+            budget: Budget::resolve(1, 0, 3).unwrap(),
+            ..runner(&flow)
+        };
+        let mut used = FlowUse::default();
+        let mut run = at_the_check(&r, &mut used);
+        assert!(r.check_result(&mut run, ID, false, None, &mut used));
+        r.complete(
+            &mut run,
+            Done::Given {
+                claim_revision: 2,
+                to: Holder::Task,
+            },
+            &mut used,
+            NOW,
+        );
+        let now = NOW + HOUR_MS;
+        used.checks = vec![NOW - 1, NOW, NOW + 1, now, u64::MAX];
+        assert_eq!(used.checks_this_hour(now), 3);
+        assert_eq!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, now),
+            Action::Paused(Pause::ChecksSpent)
+        );
+        assert_eq!(used.checks, [NOW + 1, now, u64::MAX]);
     }
 }

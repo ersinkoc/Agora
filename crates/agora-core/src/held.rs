@@ -162,10 +162,9 @@ impl FolderClocks {
         let changed = match &self.reported {
             None => !held.is_empty(),
             Some((last, last_steps)) => {
-                held.is_empty() != last.is_empty()
-                    || held.held_paths != last.held_paths
+                held.held_paths != last.held_paths
                     || held.ahead_commits != last.ahead_commits
-                    || (!held.is_empty() && steps != *last_steps)
+                    || steps != *last_steps
             }
         };
         if !changed {
@@ -287,14 +286,7 @@ fn listed(path: &str) -> String {
 
 /// `s` cut to at most `max` bytes, on a character boundary.
 fn cut(s: &str, max: usize) -> &str {
-    if s.len() <= max {
-        return s;
-    }
-    let mut end = max;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
+    &s[..s.floor_char_boundary(max)]
 }
 
 /// Which folders are shared: two or more agents run in one now, or did at some time in the last [`SHARED_FOR_MS`].
@@ -675,5 +667,30 @@ mod tests {
         clocks.look(42, ["a"], none, 0);
         assert_eq!(clocks.due(42, 0).expect("immediate report").held_paths, 1);
         assert_eq!(clocks.due(42 + EVENT_EVERY_MS, 0), None);
+    }
+
+    #[test]
+    fn clearing_the_last_path_or_commit_is_reported_once() {
+        for (paths, ahead) in [(vec!["a"], 0), (vec![], 1), (vec!["a"], 1)] {
+            let mut clocks = FolderClocks::new();
+            clocks.look(0, paths, none, ahead);
+            assert!(!clocks.due(T, T).expect("held").is_empty());
+            clocks.look(T + 1, [], none, 0);
+            assert_eq!(clocks.due(T + EVENT_EVERY_MS - 1, T), None);
+            assert_eq!(clocks.due(T + EVENT_EVERY_MS, T), Some(Held::default()));
+            assert_eq!(clocks.due(T + 2 * EVENT_EVERY_MS, T), None);
+        }
+    }
+
+    #[test]
+    fn cutting_a_path_keeps_the_longest_complete_utf8_prefix() {
+        let path = "aü🦀z";
+        for (limit, expected) in ["", "a", "a", "aü", "aü", "aü", "aü", "aü🦀", path, path]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(cut(path, limit), expected, "limit {limit}");
+        }
+        assert_eq!(cut("", PATH_BYTES), "");
     }
 }
