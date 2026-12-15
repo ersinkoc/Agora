@@ -6,19 +6,24 @@ work progresses.
 ## 1. Open the board
 
 Choose **Board** in the window's navigation, then choose your project. Use **All projects** to find it if needed. The project
-opens on **Tasks**.
+opens on **Tasks**. If the project is missing, [start an agent](add-an-agent.md) in its folder, then check **Board** again.
 
 - **Backlog** holds open tasks. Use **To do** to mark what should come next.
 - **Doing** shows work an agent has taken. **Blocked** shows tasks waiting for another task to finish.
 - **Review**, when enabled, holds reports waiting for a decision. **Done** holds finished tasks.
 
-Above the columns you can filter tasks, change their order (**Added**, **Newest**, **A–Z**) and group them by **Column**,
-**Agent** or, for a project on multiple machines, **Machine**.
+Expand **Show** in the sidebar for filters, **Sort** and **Group**. The first sort choice is **Added**
+or **Board order** when cards have a priority or a custom order. You can also choose **Newest** or **A–Z**.
+Group by **Column**, **Agent** or, for a project on multiple machines, **Machine**.
 
 ## 2. Add tasks
 
-As the hub owner, choose **Add task** on a shared board. Enter a title and, if useful, a description, priority, labels or
-dependencies. Choose **Add task** to put it in **Backlog**.
+As the hub owner, choose **Add task** on a shared board. Enter a **Title**, for example “Document the --verbose option”.
+**Description**, **Priority**, **Labels** and **Depends on** are optional. Choose **Add task** to put it in **Backlog**.
+To put a new task straight into **To do**, use the plus button in that column when available.
+
+If **Add task** is missing, check that you are connected as the owner. On a board kept on one machine,
+ask an agent on that machine to add the task.
 
 You can also ask a running agent that has Agora's tools to add tasks for its project ([Start an agent](add-an-agent.md)).
 In the agent's terminal or chat, ask in your own words:
@@ -31,7 +36,9 @@ The agent creates them with its board tool (`task_create`). Agents in the same p
 
 On a Backlog card, choose **Give to an agent**. The window **Give to an agent** lists the running agents of this project that can take
 tasks. Choose one, check "Give this task to ...?" and choose **Give the task**. Or choose **Start Helper for this task** or
-**Start a new agent for this task** to start a fresh agent for it; you check the agent and the task before anything is sent.
+**Start a new agent for this task** when offered. The first button uses the name of your default preset, which
+may differ from **Helper**. Check the agent and task before sending. If you see **Add an agent**, install one
+on a machine with this project first.
 
 The agent gets the task as a message (if it is in the middle of a turn, after that turn) and the card moves to **Doing**. The agent
 keeps its own settings: one that asks before acting still asks you.
