@@ -8,6 +8,22 @@ the way a restart stops it, keeps its unconfined agent running and ends its conf
 confined agents survive too, as [ADR-0079](../adr/0079-a-terminal-holder-keeps-agents-alive-when-the-node-stops.md) decision 6
 planned.
 
+## Status 2026-12-16 (t-6584, gmktec-ubuntu/agent-42, against main `6577f679d`)
+
+Still a plan. Nothing is built, and ADR-0160 Amendment A is still `Proposed`, waiting for the maintainer. What I re-checked against
+main:
+
+- **Link version.** The plan and the amendment said the new tags go in link version 6. Version 6 is now taken (`LINK_VERSION_VT`,
+  ADR-0183, terminal handoff), so the confined-start frames go in **version 7**. Both texts are corrected; the step list is
+  unchanged.
+- **Names that still match:** `config.rs` "the holder does not carry a confinement yet" (`supervisor/config.rs`),
+  `holder_link::StartRequest`, `Supervisor::end_confined` (`supervisor/report.rs`), `linuxstep::start` (`agora-platform/src/linuxstep.rs`),
+  `gitconfig::LaunchFile`, macOS `wrap(... own_terminal ...)`, the tests `hold_node.rs`, `hold_node_pipes.rs`, `start_step.rs`,
+  `start_step_piped.rs`, `node_start_step.rs`, and T47 in the threat model.
+- **Since the plan:** holder link versions 4 (login passing, ADR-0162 (b)), 5 (`StartAgent`, terminal agents) and 6 (VT handoff)
+  landed. Step 1 must negotiate 7 -> 6 -> 5 -> 4 in order, and `docs/specs/holder-link.md` gets a "Confined start (ADR-0160 A,
+  link version 7)" section beside the version 6 one. Step 5's take-up must not disturb the VT recording that version 6 keeps.
+
 ## Why a confined agent ends today
 
 - **Who starts it:** the node, never the holder. `config.rs` says "the holder does not carry a confinement yet", and the
@@ -266,7 +282,7 @@ confined agent on Windows ends with its node, as the window says.
 ## What needs a decision
 
 - **No `schema/` message.** The holder link is private, with frames append-only and golden fixtures. The new tags go in link
-  version 6.
+  version 7 (version 6 is ADR-0183's terminal handoff).
 - **One new capability name** for the window, if wanted. The other choice is a per-agent field in the snapshot, which is a schema
   change.
 - **An amendment to ADR-0160**, choosing (a) in this plan's form; the ADR says that choice was left for later. **ADR-0093**
@@ -278,7 +294,7 @@ confined agent on Windows ends with its node, as the window says.
 ## Steps (each under an hour, each reviewed)
 
 0. **ADR-0160 Amendment A** (Proposed): this design, the two wording changes, and the capability. Then stop for the decision.
-1. **Link version 6, the frames.**
+1. **Link version 7, the frames.**
    - `StartStep`, `Keep` and `Spawned` (Unix); `StartConfined` (macOS, sharing `Keep`).
    - Encoding, golden fixtures and version negotiation. An older holder is never sent them.
    - Unit tests in `holder_link.rs`.

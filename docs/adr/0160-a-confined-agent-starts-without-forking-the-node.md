@@ -281,7 +281,7 @@ which agent-224 reviewed (3a70fd49d). This takes the decision on option (a) that
    - Without it, they say what they say today.
    - The count stays per machine: an agent the holder could not take (full, or an environment that is not UTF-8) still ends, as
      unconfined agents do.
-   - **Schema:** none. The capability is a name in the handshake's list, and the holder link is private (link version 6, new tags
+   - **Schema:** none. The capability is a name in the handshake's list, and the holder link is private (link version 7, new tags
      only, golden fixtures).
 
 ### Wording this changes in other ADRs (once accepted)
@@ -312,7 +312,7 @@ If it is refuted, those starts fail in the step and the node starts the agent it
 ### Consequences
 
 - **The code:**
-  - link version 6 (`StartStep`, `Spawned`, `Keep`, `StartConfined`);
+  - link version 7 (`StartStep`, `Spawned`, `Keep`, `StartConfined`);
   - `linuxstep::start` split into the spawn and the conversation;
   - the holder's start from a descriptor;
   - the ledger record and the Git file's take-over;
