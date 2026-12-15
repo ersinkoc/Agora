@@ -242,6 +242,33 @@ pub enum StoredFlow {
     Specialist(crate::v1::SpecialistFlowEnable),
 }
 
+impl StoredFlow {
+    /// The flow statement a record carries, for readers that only display it (name, digest, bindings). It does not say which domain
+    /// signed it: a specialist's statement is signed in the specialist domain, so never verify it as an ordinary one.
+    pub fn statement(&self) -> &FlowStatement {
+        match self {
+            StoredFlow::Ordinary(s) => s,
+            StoredFlow::Specialist(e) => e.statement.as_ref().unwrap_or(&NO_STATEMENT),
+        }
+    }
+}
+
+static NO_STATEMENT: FlowStatement = FlowStatement {
+    project_id: String::new(),
+    name: String::new(),
+    flow: Vec::new(),
+    flow_sha256: Vec::new(),
+    bindings: Vec::new(),
+    budget: None,
+    include_skip_permissions: false,
+    team_version: 0,
+    issued_at_ms: 0,
+    expires_at_ms: 0,
+    nonce: String::new(),
+    signer_device_id: String::new(),
+    signature: Vec::new(),
+};
+
 /// Decode a local record without treating a specialist signature as an ordinary one.
 /// Check its shape at issue time so a restart can still load an expired flow for
 /// display. The writer must still verify the hash, signature and current validity.

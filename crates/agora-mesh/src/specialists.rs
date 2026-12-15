@@ -162,10 +162,21 @@ pub fn check_pins(
     if kept.statement != agora_protocol::flow::specialist_record(enable) {
         return Err(PinStale::Record);
     }
-    if enable.pins.is_empty() {
+    pin_assignments(team, s, &enable.pins, run_live)
+}
+
+/// The pins half of [`check_pins`], for a writer that has not installed the flow yet (the enable itself): nonempty, each slot an agent
+/// binding of `s`, each member holding exactly that specialist revision for that run in `team`, each run live.
+pub fn pin_assignments(
+    team: &TeamState,
+    s: &v1::FlowStatement,
+    pins: &[v1::SpecialistFlowBinding],
+    run_live: impl Fn(&AgentIdentity, RunId) -> bool,
+) -> Result<(), PinStale> {
+    if pins.is_empty() {
         return Err(PinStale::NoPins);
     }
-    for pin in &enable.pins {
+    for pin in pins {
         let slot = || pin.slot.clone();
         let Some(v1::flow_role_binding::To::Agent(wire)) = s
             .bindings

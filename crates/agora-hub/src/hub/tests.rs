@@ -1585,6 +1585,299 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0185 step 03 (t-8400): the hub takes a pinned flow for a shared project as an ordinary one, with the signature in the specialist
+    /// domain and the pins checked against the team before anything changes. Every refusal leaves the team, the flow and the log as they
+    /// were; the accepted record is the complete enable, passes the common pin rule, comes back after a restart, and the wire still says
+    /// the capability is missing.
+    #[test]
+    fn the_hub_installs_a_pinned_flow_only_whole_and_only_with_a_specialist_domain_signature() {
+        use agora_core::team::specialists::{Assignment, Change, Revision};
+        use agora_core::team::{AgentIdentity, Role, TeamChange};
+        use agora_protocol::v1 as v;
+        use agora_protocol::ErrorCode;
+        let dir = std::env::temp_dir().join(format!("hub-pinned-flow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hub.db");
+        let support = support();
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let key = crate::devices::tests::Key::new();
+        let lead = v::TeamAgentIdentity {
+            node_id: "n2".into(),
+            agent_id: "lead".into(),
+            first_run_id: vec![1; 16],
+        };
+        let ghost = v::TeamAgentIdentity {
+            agent_id: "ghost".into(),
+            ..lead.clone()
+        };
+        let flow = "format = 1\nname = \"lead-dev\"\nslots = [\"developer\"]\n\n\
+             [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give-developer\"\n\n\
+             [[steps]]\nid = \"give-developer\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"wait-developer\"\n\n\
+             [[steps]]\nid = \"wait-developer\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"tell-leader\"\n\n\
+             [[steps]]\nid = \"tell-leader\"\nkind = \"message\"\nto = \"leader\"\ntext = \"Done.\"\nnext = \"take\"\n"
+            .as_bytes()
+            .to_vec();
+        let ux = Revision { id: 2, revision: 2 };
+        let pin = |agent_run: u8, role: Revision| v::SpecialistFlowBinding {
+            slot: "developer".into(),
+            role: Some(v::SpecialistRevision {
+                id: role.id,
+                revision: role.revision,
+            }),
+            run_id: vec![agent_run; 16],
+        };
+        // `domain`: true signs the specialist message, false the ordinary one (a stripped-pins signature).
+        let pinned = |to: v::TeamAgentIdentity,
+                      pins: Vec<v::SpecialistFlowBinding>,
+                      expected: u64,
+                      device: &str,
+                      domain: bool| {
+            let mut s = v::FlowStatement {
+                project_id: "p".into(),
+                name: "lead-dev".into(),
+                flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                    .as_ref()
+                    .to_vec(),
+                flow: flow.clone(),
+                bindings: vec![v::FlowRoleBinding {
+                    slot: "developer".into(),
+                    to: Some(v::flow_role_binding::To::Agent(to)),
+                }],
+                budget: None,
+                include_skip_permissions: false,
+                team_version: expected + 1,
+                issued_at_ms: real,
+                expires_at_ms: real + 60 * 60 * 1000,
+                nonce: "0123456789abcdef0123456789abcdef".into(),
+                signer_device_id: device.into(),
+                signature: vec![0; 64],
+            };
+            let mut e = v::SpecialistFlowEnable {
+                statement: Some(s.clone()),
+                pins,
+                expected_team_version: expected,
+            };
+            s.signature = key.sign(&if domain {
+                agora_protocol::flow::specialist_message(&e, now).unwrap()
+            } else {
+                agora_protocol::flow::message_of(&s)
+            });
+            e.statement = Some(s);
+            e
+        };
+        let request = |e: &v::SpecialistFlowEnable| v::CommandRequest {
+            command: Some(v::command_request::Command::SpecialistFlowEnable(e.clone())),
+            ..Default::default()
+        };
+        let events_of = |hub: &Hub| hub.store().events_after(0, 100_000).unwrap().len();
+        let pinned_changes = |hub: &Hub| -> Vec<v::FlowChanged> {
+            hub.store()
+                .events_after(0, 100_000)
+                .unwrap()
+                .iter()
+                .filter_map(
+                    |row| match Event::decode(row.payload.as_slice()).unwrap().body {
+                        Some(Body::FlowChanged(c)) => Some(c),
+                        _ => None,
+                    },
+                )
+                .collect()
+        };
+        let list = v::BoardCall {
+            from_agent: "lead".into(),
+            project_id: "p".into(),
+            tool: "task_list".into(),
+            arguments_json: "{}".into(),
+            ..Default::default()
+        };
+        {
+            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+            crate::devices::Devices::new(hub.store())
+                .register("owner", &key.register("d1", "phone", real), real)
+                .unwrap();
+            let (mut n1, mut n2) = (
+                open_session(&hub, &support, "n1"),
+                open_session(&hub, &support, "n2"),
+            );
+            for (session, node) in [(&mut n1, "n1"), (&mut n2, "n2")] {
+                hub.ingest(session, &online(node, 1)).unwrap();
+                let checkout = Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                    checkout_id: "c".into(),
+                    node_id: node.into(),
+                    project_id: "p".into(),
+                    path: "/project".into(),
+                });
+                hub.ingest(
+                    session,
+                    &Event {
+                        producer_id: node.into(),
+                        seq: 2,
+                        at_ms: 2,
+                        body: Some(checkout),
+                    }
+                    .encode_to_vec(),
+                )
+                .unwrap();
+            }
+            let mut started = Event::decode(agent("n2", 3, "lead").as_slice()).unwrap();
+            if let Some(Body::AgentStarted(a)) = &mut started.body {
+                a.first_run_id = vec![1; 16];
+                a.run_id = vec![2; 16];
+            }
+            hub.ingest(&mut n2, &started.encode_to_vec()).unwrap();
+            let _ = hub.board_call("n2", &list, now);
+            assert!(hub.boards.has("p"), "the shared board");
+            // The team: lead is a bound developer who holds the UX specialist (version 3).
+            let who = AgentIdentity {
+                node: agora_core::NodeId::new("n2"),
+                agent: agora_core::AgentId::new("lead"),
+                first_run: agora_core::RunId::new([1; 16]),
+            };
+            let run = agora_core::RunId::new([2; 16]);
+            hub.boards
+                .change_team("p", |t| {
+                    t.apply(
+                        0,
+                        &TeamChange::SetRole {
+                            identity: who.clone(),
+                            role: Some(Role::Developer),
+                            run: Some(run),
+                        },
+                    )
+                })
+                .unwrap();
+            hub.boards
+                .change_team("p", |t| {
+                    t.apply_specialist(
+                        1,
+                        agora_mesh::specialists::change(
+                            agora_protocol::v1::specialist_request::Action::Create(
+                                v::SpecialistDefinition {
+                                    name: "UX".into(),
+                                    icon: "palette".into(),
+                                    instructions: "Check focus".into(),
+                                    base: v::TeamRole::Developer as i32,
+                                    role: None,
+                                },
+                            ),
+                        )
+                        .unwrap(),
+                    )
+                })
+                .unwrap();
+            hub.boards
+                .change_team("p", |t| {
+                    t.apply_specialist(2, Change::Assign(who.clone(), Assignment { role: ux, run }))
+                })
+                .unwrap();
+            assert_eq!(hub.boards.team("p").version(), 3);
+            let untouched = |hub: &Hub, events: usize| {
+                assert_eq!(hub.boards.team("p").version(), 3, "the team");
+                assert!(hub.boards.flow("p").is_none(), "no flow");
+                assert_eq!(events_of(hub), events, "nothing stored");
+            };
+            let events = events_of(&hub);
+            let good = pinned(lead.clone(), vec![pin(2, ux)], 3, "d1", true);
+            let code = |hub: &Hub, e: &v::SpecialistFlowEnable, user: &str| {
+                let mut g = hub.lock();
+                let r = hub.shared_specialist_enable(&mut g, "p", e, user, now);
+                drop(g);
+                let err = r.expect_err("refused");
+                let field = match err.params.get("field") {
+                    Some(agora_protocol::ParamValue::Str(f)) => f.clone(),
+                    _ => String::new(),
+                };
+                (err.code, field)
+            };
+            let bad_signature = (ErrorCode::ApprovalSignatureInvalid, String::new());
+            let invalid = |f: &str| (ErrorCode::ProtocolInvalidMessage, f.to_string());
+            // The signature: the ordinary domain, a device that is not the owner's, a person who is not the owner.
+            let stripped = pinned(lead.clone(), vec![pin(2, ux)], 3, "d1", false);
+            assert_eq!(code(&hub, &stripped, "owner"), bad_signature);
+            let other_device = pinned(lead.clone(), vec![pin(2, ux)], 3, "d2", true);
+            assert_eq!(code(&hub, &other_device, "owner"), bad_signature);
+            assert_eq!(code(&hub, &good, "member-1"), bad_signature);
+            untouched(&hub, events);
+            // Pins that the team does not hold: another run, another revision, a member the team does not have.
+            let wrong_run = pinned(lead.clone(), vec![pin(9, ux)], 3, "d1", true);
+            assert_eq!(code(&hub, &wrong_run, "owner"), invalid("pins"));
+            let wrong_role = pinned(
+                lead.clone(),
+                vec![pin(2, Revision { id: 3, revision: 3 })],
+                3,
+                "d1",
+                true,
+            );
+            assert_eq!(code(&hub, &wrong_role, "owner"), invalid("pins"));
+            let not_a_member = pinned(ghost.clone(), vec![pin(2, ux)], 3, "d1", true);
+            assert_eq!(code(&hub, &not_a_member, "owner"), invalid("flow"));
+            // A stale team: the owner signed against version 2, the team is at 3.
+            let stale = pinned(lead.clone(), vec![pin(2, ux)], 2, "d1", true);
+            assert_eq!(code(&hub, &stale, "owner"), invalid("team_version"));
+            // No pins is not a pinned flow.
+            let bare = pinned(lead.clone(), Vec::new(), 3, "d1", false);
+            assert_eq!(code(&hub, &bare, "owner"), invalid("flow"));
+            untouched(&hub, events);
+            // The wire: the capability is not advertised, so a pinned enable is refused outright, before the team is looked at.
+            let wire = hub
+                .shared_flow_command(&request(&good), "owner", now)
+                .unwrap()
+                .expect_err("not advertised");
+            assert_eq!(wire.code, ErrorCode::ProtocolCapabilityMissing);
+            untouched(&hub, events);
+            // Accepted: the complete enable is the kept record, and it passes the rule both writers share.
+            let info = {
+                let mut g = hub.lock();
+                hub.shared_specialist_enable(&mut g, "p", &good, "owner", now)
+                    .unwrap()
+            };
+            assert_eq!(
+                (info.team_version, info.state, info.name.as_str()),
+                (4, v::FlowState::Enabled as i32, "lead-dev")
+            );
+            let team = hub.boards.team("p");
+            assert_eq!(
+                team.flow().map(|f| f.statement.clone()),
+                Some(agora_protocol::flow::specialist_record(&good)),
+                "the complete signed enable is what the team keeps"
+            );
+            assert_eq!(
+                agora_mesh::specialists::check_pins(&team, &good, |_, _| true),
+                Ok(())
+            );
+            let said = pinned_changes(&hub);
+            assert_eq!(said.len(), 1);
+            assert_eq!(
+                (
+                    said[0].state,
+                    said[0].specialist_pins.clone(),
+                    said[0].statement.clone()
+                ),
+                (
+                    v::FlowState::Enabled as i32,
+                    good.pins.clone(),
+                    good.statement.clone()
+                )
+            );
+            let (view, pos) = hub.view();
+            assert_eq!(crate::server::snapshot_of(&view, pos).flows.len(), 1);
+        }
+        // Opened again: the board comes back with the pinned flow's record, not dropped as an unreadable statement.
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        let _ = hub.board_call("n2", &list, now);
+        let team = hub.boards.team("p");
+        let kept = team
+            .flow()
+            .expect("the pinned flow is restored with the board");
+        assert_eq!(kept.version, 4);
+        assert!(agora_protocol::flow::decode_record(&kept.statement)
+            .is_some_and(|r| matches!(r, agora_protocol::flow::StoredFlow::Specialist(_))));
+        drop(hub);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// t-2128 S7b: a machine that refuses the hub's team statement for keeping a newer version is said once per pair of versions, in the
     /// audit trail (and the log), off the router; a statement it takes clears it, so the same refusal later is said again. Any other
     /// answer, or none within the wait, says nothing.

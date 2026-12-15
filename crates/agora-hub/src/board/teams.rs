@@ -55,7 +55,16 @@ pub(crate) fn flow_from_statement(statement: &[u8]) -> Option<KeptFlow> {
     if statement.len() > MAX_FLOW_STATEMENT {
         return None;
     }
-    let s: agora_protocol::v1::FlowStatement = prost::Message::decode(statement).ok()?;
+    // An ADR-0185 pinned flow keeps its complete enable record (it starts with a zero byte, never a valid statement tag); the digest and
+    // version are the statement's inside it. Every other record is read exactly as before.
+    let s: agora_protocol::v1::FlowStatement = if statement.first() == Some(&0) {
+        match agora_protocol::flow::decode_record(statement)? {
+            agora_protocol::flow::StoredFlow::Specialist(e) => e.statement?,
+            agora_protocol::flow::StoredFlow::Ordinary(_) => return None,
+        }
+    } else {
+        prost::Message::decode(statement).ok()?
+    };
     let sha256: [u8; 32] = s.flow_sha256.as_slice().try_into().ok()?;
     if s.team_version == 0
         || ring::digest::digest(&ring::digest::SHA256, &s.flow).as_ref() != sha256

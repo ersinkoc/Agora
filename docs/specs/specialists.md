@@ -89,6 +89,13 @@ Both writers run one rule, `agora_mesh::specialists::check_pins`, against the co
 member's exact assignment (specialist revision and run) and the run's liveness, as the writer sees it. It answers with the first
 stale pin by name (`Flow`, `Record`, `NoPins`, `Slot`, `Assignment`, `NotLive`), never with text.
 
+The hub installs a verified pinned enable on a shared board in one step (`Hub::shared_specialist_enable`, not reachable from the
+wire while `SPECIALISTS_ENABLED` is false): the same checks as an ordinary enable, the owner's device signature taken over the
+specialist message only, the pins held by the team as it is before the install (`pin_assignments`), and the team, the hub's flow
+state and the stored events change together or not at all. The team keeps the complete enable record. The hub's step readers
+(`still_vouched`, the runner's decoders) still read ordinary statements only; they are adapted with the step checks, before the
+capability is advertised, so a pinned flow does not step on the hub until then.
+
 Recheck the exact assignment and live run before dispatch, alongside all
 existing permissions, budgets and reviewer independence checks. A stale
 pin requires confirmation. Never substitute another member by base role.

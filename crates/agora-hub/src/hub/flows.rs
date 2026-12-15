@@ -29,6 +29,9 @@ use agora_protocol::{Error, ErrorCode};
 use super::*;
 use std::collections::HashMap;
 
+/// ADR-0185 step 14 turns this on, with the capability both writers advertise. Until then no pinned flow is reachable from the wire.
+pub(crate) const SPECIALISTS_ENABLED: bool = false;
+
 fn invalid(field: &str) -> Error {
     Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
 }
@@ -240,9 +243,22 @@ fn still_vouched(store: &crate::store::SqliteStore, by: &str, s: &v1::FlowStatem
             })
 }
 
+/// The statement a kept flow record carries, for display: an ordinary record is read exactly as it always was; a pinned one (ADR-0185,
+/// starts with a zero byte) gives the statement inside its enable. It says nothing of which domain signed it.
+fn stored_statement(record: &[u8]) -> Option<v1::FlowStatement> {
+    if record.first() == Some(&0) {
+        match agora_protocol::flow::decode_record(record)? {
+            agora_protocol::flow::StoredFlow::Specialist(e) => e.statement,
+            agora_protocol::flow::StoredFlow::Ordinary(_) => None,
+        }
+    } else {
+        prost::Message::decode(record).ok()
+    }
+}
+
 /// What a flow's `FlowInfo` says of the flow `kept` for `project` in `state` (the node's `flow_info`).
 pub(crate) fn flow_info(project: &str, kept: &KeptFlow, state: FlowState) -> v1::FlowInfo {
-    let name = <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
+    let name = stored_statement(&kept.statement)
         .map(|s| s.name)
         .unwrap_or_default();
     v1::FlowInfo {
@@ -258,11 +274,17 @@ pub(crate) fn flow_info(project: &str, kept: &KeptFlow, state: FlowState) -> v1:
 /// The hub's record of a flow's change on its shared board (the node's `flow_changed`): the statement and the signing device go with
 /// `ENABLED` only, and the person who asked with every change the owner made (`actor`; empty for the hub's own).
 fn flow_changed(project: &str, kept: &KeptFlow, state: FlowState, actor: &str) -> v1::FlowChanged {
-    let statement = <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
-        .unwrap_or_default();
+    let record = agora_protocol::flow::decode_record(&kept.statement)
+        .filter(|r| matches!(r, agora_protocol::flow::StoredFlow::Specialist(_)));
+    let statement = stored_statement(&kept.statement).unwrap_or_default();
+    // ADR-0185: a pinned flow says its pins beside the signed statement, with `ENABLED` only, like the statement.
     let enabled = state == FlowState::Enabled;
+    let specialist_pins = match record {
+        Some(agora_protocol::flow::StoredFlow::Specialist(e)) if enabled => e.pins,
+        _ => Vec::new(),
+    };
     v1::FlowChanged {
-        specialist_pins: Vec::new(),
+        specialist_pins,
         project_id: project.to_string(),
         name: statement.name.clone(),
         flow_sha256: kept.sha256.to_vec(),
@@ -289,7 +311,22 @@ fn statement_checked(
     s: &v1::FlowStatement,
     now_ms: u64,
 ) -> Result<(KeptFlow, agora_core::flow::Flow), Error> {
-    use agora_protocol::flow::{message_of, shape, FlowShape};
+    statement_checked_as(store, user, expected, s, now_ms, || {
+        Ok(agora_protocol::flow::message_of(s))
+    })
+}
+
+/// [`statement_checked`] with the bytes the owner's device signed given by `signed` (an ordinary enable signs [`message_of`]; a
+/// specialist enable signs its own domain, ADR-0185), asked for only once the statement's shape holds.
+fn statement_checked_as(
+    store: &crate::store::SqliteStore,
+    user: &str,
+    expected: u64,
+    s: &v1::FlowStatement,
+    now_ms: u64,
+    signed: impl FnOnce() -> Result<Vec<u8>, agora_protocol::flow::FlowShape>,
+) -> Result<(KeptFlow, agora_core::flow::Flow), Error> {
+    use agora_protocol::flow::{shape, FlowShape};
     if expected.checked_add(1) != Some(s.team_version) {
         return Err(invalid("statement"));
     }
@@ -314,7 +351,12 @@ fn statement_checked(
     let key = crate::devices::Devices::new(store)
         .trusted_key_of(user, &s.signer_device_id)
         .map_err(|_| signature_invalid())?;
-    if !crate::devices::verifies(&key, &message_of(s), &s.signature) {
+    let message = signed().map_err(|e| match e {
+        FlowShape::Signature => signature_invalid(),
+        FlowShape::Expired => not_enabled(),
+        FlowShape::Invalid => flow_invalid(),
+    })?;
+    if !crate::devices::verifies(&key, &message, &s.signature) {
         return Err(signature_invalid());
     }
     Ok((kept, flow))
@@ -389,12 +431,16 @@ impl Hub {
         user: &str,
         now_ms: u64,
     ) -> Option<Result<v1::FlowInfo, Error>> {
-        // ADR-0185 transport only. Never reinterpret the differently signed command as a plain enable.
-        if matches!(req.command, Some(C::SpecialistFlowEnable(_))) {
+        // ADR-0185: until the capability is advertised, a pinned enable is refused outright. Never reinterpret the differently signed
+        // command as a plain enable. (The caller, `dispatch::route`, has already kept it from anyone but the unscoped owner.)
+        if matches!(req.command, Some(C::SpecialistFlowEnable(_))) && !SPECIALISTS_ENABLED {
             return Some(Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
                 .with("capability", agora_protocol::handshake::FLOW_SPECIALISTS_V1)));
         }
         let spelled = match req.command.as_ref()? {
+            C::SpecialistFlowEnable(e) => {
+                e.statement.as_ref().map_or("", |s| s.project_id.as_str())
+            }
             C::FlowEnable(e) => e.statement.as_ref().map_or("", |s| s.project_id.as_str()),
             C::FlowStop(s) => s.project_id.as_str(),
             _ => return None,
@@ -417,6 +463,9 @@ impl Hub {
             C::FlowEnable(enable) => {
                 self.shared_flow_enable(&mut g, &project, enable, user, now_ms)
             }
+            C::SpecialistFlowEnable(enable) => {
+                self.shared_specialist_enable(&mut g, &project, enable, user, now_ms)
+            }
             C::FlowStop(stop) => self.shared_flow_stop(&mut g, &project, stop, user, now_ms),
             _ => return None,
         })
@@ -430,16 +479,72 @@ impl Hub {
         user: &str,
         now_ms: u64,
     ) -> Result<v1::FlowInfo, Error> {
-        let s = enable
-            .statement
-            .as_ref()
-            .ok_or_else(|| invalid("statement"))?;
+        self.install_shared_flow(
+            g,
+            project,
+            enable.statement.as_ref(),
+            enable.expected_team_version,
+            None,
+            user,
+            now_ms,
+        )
+    }
+
+    /// ADR-0185 step 03 (t-8400): the unscoped owner's pinned flow for a shared project. Not reachable from the wire until the capability
+    /// is advertised ([`SPECIALISTS_ENABLED`]); the same checks as an ordinary enable, with the signature taken in the specialist domain
+    /// and the pins checked against the team as it is before the install. The team, the hub's flow state and the store change together or
+    /// not at all.
+    pub(super) fn shared_specialist_enable(
+        &self,
+        g: &mut Inner,
+        project: &str,
+        enable: &v1::SpecialistFlowEnable,
+        user: &str,
+        now_ms: u64,
+    ) -> Result<v1::FlowInfo, Error> {
+        self.install_shared_flow(
+            g,
+            project,
+            enable.statement.as_ref(),
+            enable.expected_team_version,
+            Some(enable),
+            user,
+            now_ms,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn install_shared_flow(
+        &self,
+        g: &mut Inner,
+        project: &str,
+        statement: Option<&v1::FlowStatement>,
+        expected_team_version: u64,
+        pinned: Option<&v1::SpecialistFlowEnable>,
+        user: &str,
+        now_ms: u64,
+    ) -> Result<v1::FlowInfo, Error> {
+        let s = statement.ok_or_else(|| invalid("statement"))?;
         // The statement names the project as the owner signed it: folded, as every writer keys it.
         if s.project_id != project {
             return Err(invalid("project_id"));
         }
-        let (kept, flow) =
-            statement_checked(&self.store, user, enable.expected_team_version, s, now_ms)?;
+        let (mut kept, flow) = match pinned {
+            None => statement_checked(&self.store, user, expected_team_version, s, now_ms)?,
+            Some(e) => {
+                statement_checked_as(&self.store, user, expected_team_version, s, now_ms, || {
+                    agora_protocol::flow::specialist_message(e, now_ms)
+                })?
+            }
+        };
+        if let Some(e) = pinned {
+            // Keep the complete verified enable, signature and pins, so a stripped statement can never run as an ordinary flow.
+            let record = agora_protocol::flow::specialist_record(e);
+            if record.len() > agora_protocol::flow::MAX_FLOW_BYTES + 16 * 1024 {
+                return Err(flow_invalid());
+            }
+            kept.statement = record;
+        }
         if self.superseded().is_some() {
             return Err(Error::new(ErrorCode::BoardUnavailable).with("project_id", project));
         }
@@ -465,13 +570,19 @@ impl Hub {
                 }
             }
         }
+        // The pins against the team as it is now, before anything changes. The hub has no process of its own to look at: a member's run
+        // is live as far as the team says it is bound (`holds_specialist` requires the binding to be the pinned run).
+        if let Some(e) = pinned {
+            agora_mesh::specialists::pin_assignments(&team, s, &e.pins, |_, _| true)
+                .map_err(|_| invalid("pins"))?;
+        }
         let old = self.boards.flow(project);
         let checkpoint = self.boards.checkpoint(project);
         let (before, after, _) = self
             .boards
             .change_team(project, |team| {
                 team.apply(
-                    enable.expected_team_version,
+                    expected_team_version,
                     &TeamChange::FlowSet { flow: kept.clone() },
                 )
             })
