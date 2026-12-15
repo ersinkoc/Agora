@@ -1,1 +1,0 @@
-- The hub keeps a private copy of its state beside its database and starts from it, so a restart of a hub with a long history takes a fraction of a second instead of most of one; if the copy is missing or does not fit, it reads the whole history as before. (ADR-0135)

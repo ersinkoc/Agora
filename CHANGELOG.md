@@ -6,6 +6,23 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.77
+
+- Update the hub first, then the machines: the hub serves the window, and the browser trust card, the hub's checkpoint and the terminal link panels need both sides on 0.3.77.
+- The first restart of the hub on this version replays its whole log as before and writes its private copy of the state when it stops cleanly (and about every hour or 50,000 events); the restart after that starts from it. The copies sit beside the database as `*.replay.*` files; an older hub ignores them.
+- The hub's store stays at version 28: going back to 0.3.76 needs no backup.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with
+  `install.sh --desktop` / `install.ps1 -Desktop`.
+- **Allow and trust in one press**: when a new browser asks the owner to sign it in, its card now shows the browser's fingerprint and, in a window whose device your machines trust, offers "Also trust it on my machines" (ticked): one press lets the browser in and signs the trust for your machines. The waiting browser shows the same fingerprint, so you can compare both before you approve; unticking the box allows the sign-in alone (ADR-0067 Amendment A5.2).
+- The hub keeps a private copy of its state beside its database and starts from it, so a restart of a hub with a long history takes a fraction of a second instead of most of one; if the copy is missing or does not fit, it reads the whole history as before. (ADR-0135)
+- A task handed to an agent on another machine now stays assigned when the handoff wakes the agent (ADR-0167).
+- `agora doctor` now warns when the disk that holds your local service's data folder (or this machine's Agora server folder) has under 10% or under 5 GB free, and says which folder and how much is left (t-8085).
+- Plugins loaded in the window can turn matching text in desktop terminals into links to their own panels (ADR-0114, t-6676).
+- When the local service or the Agora server cannot start because its folder has no space left, is on a read-only disk, or is closed to your user, the message now names the folder and what to do (English and Turkish), instead of only the system's error number (t-8007).
+- On a Mac, stopping a held agent that ignores `agora down` now ends the programs it started in groups of their own too (job control), as on Linux (t-7829).
+- The card that asks to trust a new browser now starts with "Also trust it on my machines" unticked, shows its number in one format on both screens, asks about the number and the fingerprint together, and the Reach card no longer shows stray backticks.
+- Machine page, agent versions: it no longer lists the public registry's agents that are not installed, nor an agent with nothing to show, and says in plain words what it has not recorded ("No check recorded", "No version check for this agent", "No update recorded") (t-6651).
+
 ## 0.3.76
 
 - Update the hub first, then the machines: the hub serves the window, and signing in by approval, the machine page's agent versions and the dispatch-failure reasons need both sides on 0.3.76.

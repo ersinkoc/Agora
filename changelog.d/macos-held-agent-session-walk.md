@@ -1,1 +1,0 @@
-- On a Mac, stopping a held agent that ignores `agora down` now ends the programs it started in groups of their own too (job control), as on Linux (t-7829).

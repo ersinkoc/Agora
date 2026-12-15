@@ -1,1 +1,0 @@
-- The card that asks to trust a new browser now starts with "Also trust it on my machines" unticked, shows its number in one format on both screens, asks about the number and the fingerprint together, and the Reach card no longer shows stray backticks.

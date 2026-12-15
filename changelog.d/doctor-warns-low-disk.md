@@ -1,1 +1,0 @@
-- `agora doctor` now warns when the disk that holds your local service's data folder (or this machine's Agora server folder) has under 10% or under 5 GB free, and says which folder and how much is left (t-8085).

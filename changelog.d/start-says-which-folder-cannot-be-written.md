@@ -1,1 +1,0 @@
-- When the local service or the Agora server cannot start because its folder has no space left, is on a read-only disk, or is closed to your user, the message now names the folder and what to do (English and Turkish), instead of only the system's error number (t-8007).
