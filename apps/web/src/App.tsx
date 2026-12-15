@@ -58,6 +58,7 @@ import { leftTyped, notSent, readyStarted, settleInstruction, takeDue, type Firs
 import { quotaObs, approvalList, boards, costByProject, projectBoard, projectChoices, projectChannels, projectLocations, recentMessages, HELD_MESSAGES, machines, machinesOnline, shown, tiles, type ApprovalModel, type MachineModel, type View } from './net/view';
 import { signUpdate, type UpdateActions } from './net/nodeUpdate';
 import { HUB_RESTART_PLAIN_CAPABILITY, NODE_RESTART_CAPABILITY, signRestart } from './net/nodeRestart';
+import { signRemoteAccess } from './net/remoteAccess';
 import { demoEverything, demoEverythingActions, demoHubRelease, demoRelease, demoUpdate, demoUpdateActions, withDemoUpdates } from './demoUpdate';
 import { approvalFailureKey, indexedDbStore, isUntrustedRefusal, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type RemoteGrantChoice } from './net/approval';
 import { answerFields, answerPlan } from './net/always';
@@ -712,6 +713,13 @@ export function App() {
     }
     if (!device) throw new CommandError('node.offline');
     await api.command(nodeId, { nodeRestart: await signRestart(device, nodeId) });
+  }, [api, device, live]);
+  // ADR-0067 Amendment A3 (t-6760 step 4): the owner's signed turn on or off of Tailscale access, to the machine that runs this Agora.
+  const setAccess = useCallback(async (on: boolean) => {
+    const hubNode = live ? machines(live).find((m) => m.hubLocal)?.id : undefined;
+    if (!api || !device || !hubNode) throw new CommandError('node.offline');
+    const ok = await api.command(hubNode, { remoteAccess: await signRemoteAccess(device, hubNode, on) });
+    return ok.remoteAccess ?? {};
   }, [api, device, live]);
   // ADR-0157 Amendment B: asks the hub to forget one known folder of a machine; undefined when it did, else the hub's code.
   const forgetFolder = useCallback(async (nodeId: string, path: string): Promise<string | undefined> => {
@@ -1800,7 +1808,7 @@ export function App() {
       onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined,
     sessions: hub ? <>
       <SignedInSettings load={loadSessions} end={endOwn} />
-      {role === 'owner' && <ReachSettings load={() => loadReach(hub.token)} address={openAddress()} />}
+      {role === 'owner' && <ReachSettings load={() => loadReach(hub.token)} address={openAddress()} toggle={device ? setAccess : undefined} />}
     </> : undefined,
   };
   // t-5518 step 2: a machine's page (#/machines/<id>) runs its agents' own updaters, with what Settings → Agents had for them.

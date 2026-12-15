@@ -1,20 +1,51 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { t } from '../i18n';
 import type { Reach } from '../net/hubReach';
+import { remoteAccessErrorKey } from '../net/remoteAccess';
 import { visible } from '../net/view';
+import { Button } from './kit';
 import { SettingsCard } from './SettingsCard';
 
 const QrAddress = lazy(() => import('./QrAddress'));
 
-// ADR-0067 Amendment A, A2: for the owner, read only: how this Agora can be reached from outside the machine. Nothing here changes it.
-export function ReachSettings({ load, address }: { load: () => Promise<Reach | undefined>; address?: string }) {
+/** What a signed turn on or off came back with (`RemoteAccessResult`): the machine's own refusal and its one parameter, or the address. */
+export interface AccessResult { address?: string | null; refusal?: string | null; refusalParam?: string | null }
+/** How long the hub reuses its reach answer (`REACH_TTL`): the card reads again after it. */
+const REACH_REUSE_MS = 11_000;
+
+// ADR-0067 Amendment A, A2: for the owner: how this Agora can be reached from outside the machine. A3: where the machine takes it
+// (`reach.fromWindow`), a button turns Tailscale access on or off, signed by this device.
+export function ReachSettings({ load, address, toggle }: { load: () => Promise<Reach | undefined>; address?: string; toggle?: (on: boolean) => Promise<AccessResult> }) {
   const [reach, setReach] = useState<Reach>();
   const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ error: boolean; text: string }>();
+  // What the last change did, until the hub's reused answer catches up.
+  const [now, setNow] = useState<boolean>();
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     let live = true;
     void load().then((r) => { if (live) { setReach(r); setFailed(!r); } }, () => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [load]);
+  }, [load, again]);
+  useEffect(() => {
+    if (now === undefined) return undefined;
+    const id = setTimeout(() => { setNow(undefined); setAgain((n) => n + 1); }, REACH_REUSE_MS);
+    return () => clearTimeout(id);
+  }, [now]);
+  const change = async (on: boolean) => {
+    if (!toggle || busy) return;
+    setBusy(true); setSaid(undefined);
+    try {
+      const r = await toggle(on);
+      if (r.refusal) setSaid({ error: true, text: t(remoteAccessErrorKey(r.refusal), { port: r.refusalParam ?? '' }) });
+      else { setNow(on); setSaid({ error: false, text: on ? t('reach-access-done-on', { address: visible(r.address ?? '') }) : t('reach-access-done-off') }); }
+    } catch (e) {
+      const err = e as { code?: string; params?: Record<string, string> };
+      setSaid({ error: true, text: t(remoteAccessErrorKey(err.code, err.params?.rule)) });
+    } finally { setBusy(false); }
+  };
+  const isOn = now ?? !!reach?.serve;
   const ts = reach?.tailscale;
   const rows: [string, string, boolean?][] = reach ? [
     [t('reach-password'), t(reach.passwordSet ? 'reach-password-set' : 'reach-password-not-set')],
@@ -47,6 +78,17 @@ export function ReachSettings({ load, address }: { load: () => Promise<Reach | u
           <span className="set-item__main">
             <span className="set-item__name">{t('reach-qr')}</span>
             <span className="set-item__meta mono"><bdi>{visible(address)}</bdi></span>
+          </span>
+        </div>
+      )}
+      {reach?.fromWindow && toggle && (
+        <div className="set-item" data-reach-access>
+          <span className="set-item__main">
+            <span className="set-item__meta">{t('reach-access-hint')}</span>
+            {said && <span role={said.error ? 'alert' : 'status'} className={said.error ? 'set-item__meta text-danger' : 'set-item__meta'}>{said.text}</span>}
+          </span>
+          <span className="set-item__end">
+            <Button variant={isOn ? 'danger-ghost' : 'primary'} size="sm" disabled={busy} onClick={() => void change(!isOn)}>{t(isOn ? 'reach-access-turn-off' : 'reach-access-turn-on')}</Button>
           </span>
         </div>
       )}

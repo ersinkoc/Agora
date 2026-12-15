@@ -9,6 +9,8 @@ export interface Reach {
   funnel: boolean;
   proxy: { state: 'off' | 'on' | 'damaged'; hosts: string[] };
   names: string[];
+  /** ADR-0067 Amendment A3: the machine that runs this Agora takes a signed turn on or off of Tailscale access from this window. */
+  fromWindow: boolean;
 }
 
 const STATES: readonly string[] = ['ok', 'not_installed', 'logged_out', 'no_name', 'error'];
@@ -27,6 +29,7 @@ export async function loadReach(token: string, fetcher: typeof fetch = fetch): P
     if (l && (typeof l.addr !== 'string' || typeof l.beyondLoopback !== 'boolean' || typeof l.public !== 'boolean')) return undefined;
     if (sv && (typeof sv.name !== 'string' || typeof sv.port !== 'number')) return undefined;
     return {
+      fromWindow: b.fromWindow === true,
       passwordSet: b.passwordSet, foreignServe: b.foreignServe, funnel: b.funnel, names, proxy: { state: px.state, hosts },
       tailscale: { state: ts.state, name: ts.name },
       ...(l ? { listen: { addr: l.addr, beyondLoopback: l.beyondLoopback, public: l.public } } : {}),

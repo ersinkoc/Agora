@@ -9,7 +9,7 @@ import { ReachSettings } from './ReachSettings';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const base: Reach = { passwordSet: true, listen: { addr: '0.0.0.0:7443', beyondLoopback: true, public: false }, tailscale: { state: 'ok', name: 'box.tail1234.ts.net' },
-  serve: { name: 'box.tail1234.ts.net', port: 8443 }, foreignServe: false, funnel: false, proxy: { state: 'off', hosts: [] }, names: [] };
+  serve: { name: 'box.tail1234.ts.net', port: 8443 }, foreignServe: false, funnel: false, proxy: { state: 'off', hosts: [] }, names: [], fromWindow: false };
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
@@ -65,5 +65,48 @@ describe('the reach card', () => {
     expect(host.querySelector('svg[data-qr]')).toBeNull();
     await show(async () => undefined, 'https://box.tail1234.ts.net');
     expect(host.querySelector('svg[data-qr]')).toBeNull();
+  });
+  describe('turning Tailscale access on or off (ADR-0067 Amendment A3)', () => {
+    const press = async (name: RegExp) => {
+      const b = [...host.querySelectorAll('button')].find((x) => name.test(x.textContent ?? ''));
+      await act(async () => { b?.click(); });
+      return b;
+    };
+    it('shows no button unless the machine takes it and this device can sign', async () => {
+      await show(async () => base);
+      expect(host.querySelector('[data-reach-access]')).toBeNull();
+      await act(async () => { root.render(<ReachSettings load={async () => ({ ...base, fromWindow: true })} />); });
+      expect(host.querySelector('[data-reach-access]')).toBeNull();
+    });
+    it('offers "turn off" while an address is set up, sends the decision, and says it is off', async () => {
+      const calls: boolean[] = [];
+      const toggle = async (on: boolean) => { calls.push(on); return {}; };
+      await act(async () => { root.render(<ReachSettings load={async () => ({ ...base, fromWindow: true })} toggle={toggle} />); });
+      expect(host.querySelector('[data-reach-access]')?.textContent).toContain('Turn off Tailscale access');
+      await press(/Turn off/);
+      expect(calls).toEqual([false]);
+      expect(host.querySelector('[role="status"]')?.textContent).toBe('Tailscale access is off.');
+      expect(host.querySelector('[data-reach-access]')?.textContent).toContain('Turn on Tailscale access');
+    });
+    it('offers "turn on" with no address, and says the address it is on at', async () => {
+      const toggle = async () => ({ address: 'https://box.tail1234.ts.net:8443' });
+      await act(async () => { root.render(<ReachSettings load={async () => ({ ...base, serve: undefined, fromWindow: true })} toggle={toggle} />); });
+      await press(/Turn on/);
+      expect(host.querySelector('[role="status"]')?.textContent).toContain('on at https://box.tail1234.ts.net:8443');
+    });
+    it('says a machine\'s refusal and a refused command in words, and changes nothing shown', async () => {
+      let next: () => Promise<{ refusal?: string; refusalParam?: string }> = async () => ({ refusal: 'remote.password_required' });
+      const toggle = () => next();
+      await act(async () => { root.render(<ReachSettings load={async () => ({ ...base, serve: undefined, fromWindow: true })} toggle={toggle} />); });
+      await press(/Turn on/);
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Set a screen password first');
+      next = async () => ({ refusal: 'remote.serve_port_in_use', refusalParam: '443' });
+      await press(/Turn on/);
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Port 443');
+      next = async () => { throw Object.assign(new Error('x'), { code: 'node.policy_denied', params: { rule: 'remote_from_window_off' } }); };
+      await press(/Turn on/);
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('remote.from_window');
+      expect(host.querySelector('[data-reach-access]')?.textContent).toContain('Turn on Tailscale access');
+    });
   });
 });

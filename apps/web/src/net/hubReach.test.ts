@@ -16,8 +16,12 @@ describe('loadReach', () => {
     expect(f).toHaveBeenCalledWith('/api/reach', { headers: { accept: 'application/json', authorization: 'Bearer tok' } });
     expect(r).toEqual({
       passwordSet: true, listen: { addr: '0.0.0.0:7443', beyondLoopback: true, public: false }, tailscale: { state: 'ok', name: 'box.tail1234.ts.net' },
-      serve: { name: 'box.tail1234.ts.net', port: 8443 }, foreignServe: false, funnel: false, proxy: { state: 'off', hosts: [] }, names: ['box.tail1234.ts.net'],
+      serve: { name: 'box.tail1234.ts.net', port: 8443 }, foreignServe: false, funnel: false, proxy: { state: 'off', hosts: [] }, names: ['box.tail1234.ts.net'], fromWindow: false,
     });
+  });
+  it('takes fromWindow only when it is exactly true', async () => {
+    expect((await loadReach('t', answer({ ...good, fromWindow: true }) as unknown as typeof fetch))?.fromWindow).toBe(true);
+    for (const v of ['true', 1, null]) expect((await loadReach('t', answer({ ...good, fromWindow: v }) as unknown as typeof fetch))?.fromWindow).toBe(false);
   });
   it('accepts a hub with no listener and no rule', async () => {
     const r = await loadReach('t', answer({ ...good, listen: null, serve: null }) as unknown as typeof fetch);
