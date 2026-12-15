@@ -479,4 +479,115 @@ mod tests {
             Err(SigError::Malformed)
         );
     }
+
+    fn armour_with_hash_and_version(
+        version: u32,
+        key_blob: &[u8],
+        namespace: &str,
+        hash: &[u8],
+        sig_type: &[u8],
+        sig: &[u8],
+        trailing: &[u8],
+    ) -> String {
+        let mut blob = MAGIC.to_vec();
+        blob.extend_from_slice(&version.to_be_bytes());
+        put_string(&mut blob, key_blob);
+        put_string(&mut blob, namespace.as_bytes());
+        put_string(&mut blob, b"");
+        put_string(&mut blob, hash);
+        let mut inner = Vec::new();
+        put_string(&mut inner, sig_type);
+        put_string(&mut inner, sig);
+        put_string(&mut blob, &inner);
+        blob.extend_from_slice(trailing);
+        let b64 = base64_encode(&blob);
+        format!("{BEGIN}\r\n{b64}\r\n{END}\r\n")
+    }
+
+    #[test]
+    fn verifies_sha256_with_crlf_and_rejects_malformed_versions_hashes_and_trailing_bytes() {
+        let p = pair();
+        let k = public(&p);
+        let msg = b"release-payload";
+        let digest256 = sha256(msg);
+        let raw_sig = p.sign(&signed_data("release", b"", b"sha256", &digest256));
+
+        // Valid sha256 signature with CRLF line endings and surrounding whitespace.
+        let crlf_sig = format!(
+            "  \r\n{}",
+            armour_with_hash_and_version(
+                1,
+                &k.blob(),
+                "release",
+                b"sha256",
+                KEY_TYPE.as_bytes(),
+                raw_sig.as_ref(),
+                b""
+            )
+        );
+        assert_eq!(verify(&k, "release", msg, &crlf_sig), Ok(()));
+
+        // Wrong version (2), unknown hash ("sha1"), wrong sig length (63 bytes), trailing bytes.
+        let bad_cases = [
+            armour_with_hash_and_version(
+                2,
+                &k.blob(),
+                "release",
+                b"sha256",
+                KEY_TYPE.as_bytes(),
+                raw_sig.as_ref(),
+                b"",
+            ),
+            armour_with_hash_and_version(
+                1,
+                &k.blob(),
+                "release",
+                b"sha1",
+                KEY_TYPE.as_bytes(),
+                raw_sig.as_ref(),
+                b"",
+            ),
+            armour_with_hash_and_version(
+                1,
+                &k.blob(),
+                "release",
+                b"sha256",
+                KEY_TYPE.as_bytes(),
+                &raw_sig.as_ref()[..63],
+                b"",
+            ),
+            armour_with_hash_and_version(
+                1,
+                &k.blob(),
+                "release",
+                b"sha256",
+                KEY_TYPE.as_bytes(),
+                raw_sig.as_ref(),
+                b"\x00",
+            ),
+        ];
+        for bad in bad_cases {
+            assert_eq!(verify(&k, "release", msg, &bad), Err(SigError::Malformed));
+        }
+    }
+
+    #[test]
+    fn allowed_signers_options_and_trailing_blob_bytes_in_public_key() {
+        let k = public(&pair());
+        let allowed = format!(
+            "# comment\n\nrelease@agora namespaces=\"release\" {} extra\n",
+            k.line()
+        );
+        assert_eq!(PublicKey::parse(&allowed), Ok(k.clone()));
+
+        // Two ssh-ed25519 pairs on one line is refused, even if the second is garbage.
+        let two = format!("{} ssh-ed25519 AAAA", k.line());
+        assert_eq!(PublicKey::parse(&two), Err(KeyError::Invalid));
+
+        // A valid key blob with a trailing byte appended must be rejected.
+        let mut extended = k.blob();
+        extended.push(0x01);
+        let bad_line = format!("{KEY_TYPE} {}", base64_encode(&extended));
+        assert_eq!(PublicKey::parse(&bad_line), Err(KeyError::Invalid));
+    }
 }

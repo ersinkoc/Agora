@@ -33,3 +33,50 @@ pub fn windows_plain(name: &str) -> bool {
         ));
     !reserved
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_ntfs_aliases_device_names_superscripts_and_short_names() {
+        for bad in [
+            "CON",
+            "con.rs",
+            "aux.txt",
+            "nul",
+            "prn.md",
+            "CONIN$",
+            "conout$.log",
+            "COM0",
+            "LPT9.rs",
+            "com\u{00b9}",
+            "lpt\u{00b2}.txt",
+            "COM\u{00b3}.rs",
+            "LONGFI~1.TXT",
+            "a~0.rs",
+            "a.rs.",
+            "a.rs ",
+            "a.rs::$DATA",
+            "bad\x1fname",
+        ] {
+            assert!(!windows_plain(bad), "{bad} must be rejected");
+        }
+    }
+
+    #[test]
+    fn allows_plain_names_and_non_alias_lookalikes() {
+        for ok in [
+            "COM10.rs",
+            "LPT.rs",
+            "console.rs",
+            "~tilde.txt",
+            "file~.txt",
+            "a~b.txt",
+            "pages/[id].tsx",
+            "résumé.md",
+        ] {
+            assert!(windows_plain(ok), "{ok} should be allowed");
+        }
+    }
+}

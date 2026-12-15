@@ -438,4 +438,66 @@ mod tests {
         assert_eq!(t.acquire("", &ag("a"), 0, 1), Err(LeaseError::InvalidPath));
         assert_eq!(t.acquire("x", &ag("a"), 0, 0), Err(LeaseError::ZeroTtl));
     }
+
+    #[test]
+    fn conflict_reports_latest_expiry_across_multiple_overlapping_leases() {
+        let mut t = LeaseTable::new();
+        assert!(t.acquire("src/a.rs", &ag("a"), 0, 50).is_ok());
+        assert!(t.acquire("src/b.rs", &ag("b"), 0, 120).is_ok());
+        assert_eq!(
+            t.acquire("src", &ag("c"), 10, 30),
+            Err(LeaseError::Conflict {
+                holder: ag("b"),
+                expires_at_ms: 120,
+            })
+        );
+        assert_eq!(
+            t.blocking_lease("src", &ag("c"), 10)
+                .map(|l| (&l.holder, l.expires_at_ms)),
+            Some((&ag("b"), 120))
+        );
+    }
+
+    #[test]
+    fn u64_max_clock_saturation_and_exact_expiry_boundary() {
+        let mut t = LeaseTable::new();
+        assert_eq!(
+            t.acquire("a.rs", &ag("a"), u64::MAX, 10),
+            Err(LeaseError::ZeroTtl)
+        );
+        assert_eq!(
+            t.acquire("a.rs", &ag("a"), u64::MAX - 5, 10)
+                .map(|l| l.expires_at_ms),
+            Ok(u64::MAX)
+        );
+
+        let mut t2 = LeaseTable::new();
+        assert!(t2.acquire("e100.rs", &ag("a"), 0, 100).is_ok());
+        assert!(t2.acquire("e101.rs", &ag("a"), 0, 101).is_ok());
+        let expired = t2.expire(100);
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].path, "e100.rs");
+        assert_eq!(t2.all().len(), 1);
+        assert_eq!(t2.all()[0].path, "e101.rs");
+    }
+
+    #[test]
+    fn rejects_nul_drive_relative_and_hidden_dotdot_paths() {
+        let mut t = LeaseTable::new();
+        for bad in [
+            "src/a\0b.rs",
+            "./C:foo",
+            "D:\\bar",
+            "src/./../etc/passwd",
+            ".",
+            "./.",
+            "///",
+        ] {
+            assert_eq!(
+                t.acquire(bad, &ag("a"), 0, 100),
+                Err(LeaseError::InvalidPath),
+                "{bad}"
+            );
+        }
+    }
 }

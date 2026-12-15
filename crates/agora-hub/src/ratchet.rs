@@ -130,4 +130,16 @@ mod tests {
             BASE + 8 * HOUR + 3_000
         );
     }
+
+    #[test]
+    fn non_monotonic_instant_and_u64_max_wall_clock_saturate_safely() {
+        let (mut r, t1) = (Ratchet::default(), Instant::now());
+        let t0 = t1.checked_sub(Duration::from_secs(5)).unwrap_or(t1);
+        assert_eq!(r.now(BASE, t1), BASE);
+        // Even if mono goes backward to t0, observed_ms never regresses.
+        assert_eq!(r.now(BASE - 10_000, t0), BASE);
+        // u64::MAX wall clock saturates cleanly on subsequent monotonic ticks.
+        assert_eq!(r.now(u64::MAX, t1), u64::MAX);
+        assert_eq!(r.now(0, t1 + Duration::from_secs(10)), u64::MAX);
+    }
 }

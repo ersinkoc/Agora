@@ -891,4 +891,60 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn wide_char_at_last_column_and_half_overwrite_do_not_corrupt_grid() {
+        let mut t = AlacrittyTerminal::new(Size { cols: 5, rows: 3 });
+        // 4 ASCII chars leave cursor at col 4 (last column); a width-2 char must wrap to row 1.
+        t.feed("abcd界".as_bytes());
+        assert_eq!(t.line(0), "abcd");
+        assert!(t.wrapped(0));
+        assert_eq!(t.line(1), "界");
+
+        // Overwriting the spacer cell (col 1) of a wide char at col 0..2 with 'x' must not leave a broken half.
+        let mut t2 = AlacrittyTerminal::new(Size { cols: 5, rows: 2 });
+        t2.feed("界z\r\x1b[Cx".as_bytes());
+        assert_eq!(t2.line(0), " xz");
+    }
+
+    #[test]
+    fn split_utf8_and_osc_cut_at_multibyte_boundary_never_panic() {
+        let mut t = AlacrittyTerminal::new(Size { cols: 10, rows: 2 });
+        let stream = b"\x1b[32m\xf0\x9f\xa6\x80\x1b[0mok";
+        for b in stream {
+            t.feed(std::slice::from_ref(b));
+        }
+        assert_eq!(t.line(0), "🦀ok");
+
+        // Place a 4-byte emoji so it straddles MAX_OSC (2 bytes of "0;" + 1020 'a' + 4-byte '🦀' = 1026 > MAX_OSC).
+        let mut t_osc = AlacrittyTerminal::new(Size { cols: 10, rows: 2 });
+        let title_payload = format!("{}🦀tail", "a".repeat(MAX_OSC - 4));
+        let osc = format!("\x1b]0;{title_payload}\x07$ ok");
+        for chunk in osc.as_bytes().chunks(3) {
+            t_osc.feed(chunk);
+        }
+        // Cutting mid-emoji at MAX_OSC either drops the invalid-UTF-8 title or keeps a bounded valid string; never panics or keeps "tail".
+        if let Some(title) = t_osc.title() {
+            assert!(title.len() <= MAX_OSC);
+            assert!(!title.contains("tail"));
+        }
+        assert_eq!(t_osc.line(0), "$ ok");
+    }
+
+    #[test]
+    fn carriage_return_progress_and_alt_screen_min_cols_resize() {
+        let mut t = AlacrittyTerminal::new(Size { cols: 20, rows: 3 });
+        t.feed(b"Downloading 100%\rDownloading 20% ");
+        assert_eq!(t.line(0), "Downloading 20%");
+
+        // Enter alternate screen, resize below MIN_COLS (clamped to 2), print a wide char at home, and return to main.
+        t.feed(b"\x1b[?1049h");
+        t.resize(Size { cols: 1, rows: 2 });
+        assert_eq!(t.size().cols, MIN_COLS);
+        t.feed("\x1b[H界".as_bytes());
+        assert_eq!(t.line(0), "界");
+        t.feed(b"\x1b[?1049l");
+        t.resize(Size { cols: 20, rows: 3 });
+        assert_eq!(t.line(0), "Downloading 20%");
+    }
 }

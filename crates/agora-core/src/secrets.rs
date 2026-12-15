@@ -22,13 +22,20 @@ const SECRET_NAMES: &[&str] = &[
 /// File name endings (an `id_rsa.pub` is not among them).
 const SECRET_SUFFIXES: &[&str] = &[".pem", ".key", ".p12", ".pfx", ".kdbx"];
 
+/// The name Windows opens for a component: it drops trailing dots and spaces (`a.pem ` opens `a.pem`, `a.rs.` opens `a.rs`), so
+/// those spellings name the same file and must get the same secret answer (t-581, measured on NTFS; the same rule
+/// [`crate::filename::windows_plain`] refuses for leases). Applied on every system, as with case, so one project has one rule.
+fn plain_name(part: &str) -> String {
+    part.to_lowercase().trim_end_matches(['.', ' ']).to_string()
+}
+
 /// Whether a path relative to the worktree (`/` or `\` separated) names a secret file: its own name matches ADR-0080's list, it is
 /// inside a folder named `.ssh`, `.aws` or `.gnupg`, or it is `.docker/config.json`.
 pub fn is_secret_path(rel: &str) -> bool {
     let parts: Vec<String> = rel
         .split(['/', '\\'])
         .filter(|c| !c.is_empty() && *c != ".")
-        .map(str::to_lowercase)
+        .map(plain_name)
         .collect();
     let Some((name, dirs)) = parts.split_last() else {
         return false;
@@ -44,7 +51,7 @@ pub fn is_secret_path(rel: &str) -> bool {
 
 /// [`is_secret_path`] for one file name.
 pub fn is_secret_name(name: &str) -> bool {
-    let n = name.to_lowercase();
+    let n = plain_name(name);
     if ENV_SHARED.contains(&n.as_str()) {
         return false;
     }
@@ -121,5 +128,43 @@ mod tests {
         ] {
             assert!(!is_secret_path(p), "{p}");
         }
+    }
+
+    /// t-581: Windows drops a trailing dot or space when a path is opened, so those spellings name the same file and get the same
+    /// secret answer here as the plain name, on every system (the one-rule approach already used for case).
+    #[test]
+    fn windows_alias_spellings_of_secret_names_are_secret() {
+        for p in [
+            ".env.",
+            ".env ",
+            "dir/.env.",
+            "dir/.ENV. ",
+            "id_rsa.",
+            "server.pem ",
+            "certs/tls.KEY.",
+        ] {
+            assert!(is_secret_path(p), "{p}");
+            assert!(
+                is_secret_name(p.rsplit(['/', '\\']).next().unwrap_or(p)),
+                "{p} as a name"
+            );
+        }
+        // Aliases of names that are meant to be shared stay shared.
+        for p in [
+            ".env.example.",
+            ".env.example ",
+            "id_rsa.pub ",
+            "config.JSON.",
+        ] {
+            assert!(!is_secret_path(p), "{p}");
+        }
+        // Controls: the plain spellings keep their answers.
+        assert!(is_secret_path(".env"));
+        assert!(is_secret_path("dir/.ssh/config"));
+        // Aliased secret folders still hide what is inside them.
+        assert!(is_secret_path(".ssh./config"));
+        assert!(is_secret_path(".aws /credentials"));
+        assert!(is_secret_path(".docker/config.json "));
+        assert!(!is_secret_path(".env.example"));
     }
 }

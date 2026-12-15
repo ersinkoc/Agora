@@ -530,4 +530,78 @@ mod tests {
         );
         assert_eq!(server.await.unwrap().as_deref(), Some("s3cret"));
     }
+
+    #[tokio::test]
+    async fn empty_binary_message_is_bad_frame_and_ping_is_transparent() {
+        let (mut s, mut c) = pair().await;
+        c.ws.send(Message::Binary(Vec::new())).await.unwrap();
+        assert!(matches!(s.recv().await, Err(TransportError::BadFrame)));
+
+        c.ws.send(Message::Ping(b"keepalive".as_slice().into()))
+            .await
+            .unwrap();
+        let expected = frame(2, b"after-ping");
+        c.send(&expected).await.unwrap();
+        assert_eq!(s.recv().await.unwrap(), Some(expected));
+    }
+
+    #[tokio::test]
+    async fn close_with_sanitizes_long_non_ascii_reason_and_empty_reason_is_ordinary_close() {
+        let (mut s, mut c) = pair().await;
+        let long_reason = format!("err.{}🦀", "x".repeat(200));
+        let srv = tokio::spawn(async move {
+            s.close_with(&long_reason).await;
+        });
+        match c.recv().await {
+            Err(TransportError::Refused(reason)) => {
+                assert_eq!(reason.len(), 123);
+                assert!(reason.is_ascii());
+                assert!(reason.starts_with("err."));
+            }
+            other => panic!("expected Refused, got {other:?}"),
+        }
+        c.close().await;
+        srv.await.unwrap();
+
+        let (mut s2, mut c2) = pair().await;
+        let srv2 = tokio::spawn(async move {
+            s2.close_with("").await;
+        });
+        assert_eq!(c2.recv().await.unwrap(), None);
+        c2.close().await;
+        srv2.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn authorization_header_takes_precedence_over_subprotocol_token() {
+        use tokio::io::AsyncWriteExt;
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            accept_with_token(s).await.unwrap().1
+        });
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer header-tok\r\n\
+             Sec-WebSocket-Protocol: agora.v1, agora.bearer.sub-tok\r\n\r\n"
+        );
+        c.write_all(request.as_bytes()).await.unwrap();
+        assert_eq!(server.await.unwrap().as_deref(), Some("header-tok"));
+    }
+
+    #[tokio::test]
+    async fn cork_flushes_immediately_when_single_frame_exceeds_cork_limit() {
+        let (mut s, mut c) = pair().await;
+        s.cork();
+        let big = frame(3, &vec![0x5A; CORK_LIMIT + 128]);
+        s.send(&big).await.unwrap();
+        let got = tokio::time::timeout(std::time::Duration::from_secs(2), c.recv())
+            .await
+            .expect("a single frame >= CORK_LIMIT must flush without uncork")
+            .unwrap();
+        assert_eq!(got, Some(big));
+        s.uncork().await.unwrap();
+    }
 }

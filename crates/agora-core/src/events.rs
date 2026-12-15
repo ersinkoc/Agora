@@ -250,4 +250,36 @@ mod tests {
         assert_eq!(log.next_seq(), 3);
         assert_eq!(log.append(()), 3);
     }
+
+    #[test]
+    fn boundary_seqs_zero_caught_up_and_future_replay_behave_cleanly() {
+        let mut log: EventLog<u64> = EventLog::new();
+        // Acking 0 or future seq on an empty log is a no-op.
+        log.ack(0);
+        log.ack(50);
+        assert_eq!(
+            (log.acked(), log.oldest_retained(), log.next_seq()),
+            (0, 1, 1)
+        );
+        assert_eq!(log.replay_from(0), None);
+        assert_eq!(log.replay_from(1), Some(Vec::new()));
+
+        // After acking everything, replay_from(next_seq) is caught up (Some([])), not None (snapshot).
+        log.append(10);
+        log.append(20);
+        log.ack(2);
+        assert_eq!(log.replay_from(2), None);
+        assert_eq!(log.replay_from(3), Some(Vec::new()));
+        assert_eq!(log.replay_from(99), Some(Vec::new()));
+
+        // Consumer receiving seq 0 treats it as duplicate without applying or corrupting state.
+        let mut c = Consumer::new();
+        let mut applied = Vec::new();
+        assert_eq!(
+            deliver(&mut c, &p("n"), 0, &mut applied),
+            Receive::Duplicate { acked: 0 }
+        );
+        assert!(applied.is_empty());
+        assert_eq!(c.acked(&p("n")), 0);
+    }
 }

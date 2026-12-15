@@ -130,9 +130,11 @@ fn strip<const AT: bool>(s: &str, style: Style, places: &[usize]) -> (String, Ve
         match c {
             '\u{1b}' | '\u{9b}' | '\u{9d}' | '\u{90}' | '\u{98}' | '\u{9e}' | '\u{9f}' => {
                 let kind = match c {
-                    // A line break right after an ESC is left for the text.
+                    // A line break right after an ESC is left for the text, and a second ESC starts a new escape sequence.
                     '\u{1b}' => match chars.peek() {
-                        Some(&c) if !line_break(c) => take::<AT>(&mut chars, &mut pos),
+                        Some(&c) if !line_break(c) && c != '\u{1b}' => {
+                            take::<AT>(&mut chars, &mut pos)
+                        }
                         _ => None,
                     },
                     '\u{9b}' => Some('['),
@@ -143,8 +145,8 @@ fn strip<const AT: bool>(s: &str, style: Style, places: &[usize]) -> (String, Ve
                     Some('[') => {
                         let mut taken = 0;
                         while let Some(&c) = chars.peek() {
-                            // A line break ends a sequence that was never closed (it is left for the text, #1113).
-                            if line_break(c) || taken >= ESCAPE_PAYLOAD_MAX {
+                            // A line break or a new ESC ends an unterminated CSI sequence (left for the text / next sequence, #1113).
+                            if line_break(c) || c == '\u{1b}' || taken >= ESCAPE_PAYLOAD_MAX {
                                 break;
                             }
                             take::<AT>(&mut chars, &mut pos);
@@ -233,4 +235,94 @@ pub fn balance_isolates(s: &str) -> String {
         .zip(keep)
         .filter_map(|(c, k)| k.then_some(c))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_csi_and_double_esc_do_not_leak_payload() {
+        // An aborted CSI followed by a reset or OSC must not swallow the next ESC and leak parameters.
+        assert_eq!(
+            strip_controls("\x1b[38;2;255\x1b[0mhello", Style::Prose),
+            "hello"
+        );
+        assert_eq!(
+            strip_controls("\x1b[38;2;255\x1b]0;evil\x07hello", Style::Prose),
+            "hello"
+        );
+        // Double ESC before CSI: the first ESC cancels, the second starts the CSI.
+        assert_eq!(
+            strip_controls("\x1b\x1b[31mred\x1b[0m", Style::Label),
+            "red"
+        );
+        // Trailing bare ESC at end of string or right before a newline.
+        assert_eq!(strip_controls("a\x1b\nb\x1b", Style::Prose), "a\nb");
+    }
+
+    #[test]
+    fn unterminated_escapes_stop_at_newline_or_payload_max() {
+        // Unterminated CSI and OSC stop at \n or \r instead of swallowing subsequent lines.
+        assert_eq!(strip_controls("\x1b[31;1\nnext", Style::Prose), "\nnext");
+        assert_eq!(
+            strip_controls("\x1b]0;unclosed\r\nnext", Style::Prose),
+            "\nnext"
+        );
+        // C1 controls (CSI 0x9B, OSC 0x9D, DCS 0x90) behave the same as 7-bit ESC forms.
+        assert_eq!(
+            strip_controls("\u{9b}32mok\u{9d}title\u{9c}!", Style::Label),
+            "ok!"
+        );
+        // An unterminated sequence longer than ESCAPE_PAYLOAD_MAX stops at the cap ("0;" takes 2 of 4096) and keeps the rest.
+        let flood = format!("\x1b]0;{}TAIL", "x".repeat(ESCAPE_PAYLOAD_MAX - 2));
+        assert_eq!(strip_controls(&flood, Style::Prose), "TAIL");
+    }
+
+    #[test]
+    fn bidi_overrides_are_always_stripped_and_isolates_are_balanced_by_style() {
+        // RLO filename spoofing ("invoice_gpj.exe" rendered as "invoice_exe.jpg").
+        let spoof = "invoice_\u{202e}gpj.exe";
+        for style in [Style::Prose, Style::Step, Style::Code, Style::Label] {
+            assert_eq!(strip_controls(spoof, style), "invoice_gpj.exe");
+        }
+        // Unmatched isolates are dropped in Prose/Step, balanced inner pair survives; Code/Label drop all.
+        let mixed = "\u{2069}a\u{2067}b\u{2066}c\u{2069}d\u{2068}e";
+        assert_eq!(strip_controls(mixed, Style::Prose), "ab\u{2066}c\u{2069}de");
+        assert_eq!(strip_controls(mixed, Style::Code), "abcde");
+        assert_eq!(strip_controls(mixed, Style::Label), "abcde");
+    }
+
+    #[test]
+    fn strip_core_at_tracks_places_across_escapes_crlf_and_utf8() {
+        // Byte offsets:
+        // 0..8: "\x1b]0;hi\x1b\\" (8 bytes)
+        // 8..12: "🦀" (4 bytes)
+        // 12..14: "\r\n" (2 bytes)
+        // 14..16: "ok" (2 bytes)
+        let s = "\x1b]0;hi\x1b\\🦀\r\nok";
+        let places = [0, 4, 7, 8, 12, 13, 14, 16, 99];
+        let (out, landed) = strip_core_at(s, Style::Prose, &places);
+        assert_eq!(out, strip_core(s, Style::Prose));
+        assert_eq!(out, "🦀\nok");
+        // Places inside ESC]..ESC\ land at 0; after 🦀 at 4; before/between \r\n at 4; after ok at 7.
+        assert_eq!(landed, vec![0, 0, 0, 0, 4, 4, 5, 7, 7]);
+        assert!(landed.iter().all(|&p| out.is_char_boundary(p)));
+    }
+
+    #[test]
+    fn cap_end_and_cap_middle_never_split_utf8_and_handle_tiny_bounds() {
+        let emojis = "🦀🦀".to_string(); // 8 bytes
+        assert_eq!(cap_end(emojis.clone(), 0), ("".into(), Some(0)));
+        assert_eq!(cap_end(emojis.clone(), 3), ("".into(), Some(0)));
+        assert_eq!(cap_end(emojis.clone(), 5), ("🦀".into(), Some(4)));
+
+        assert_eq!(cap_middle(emojis.clone(), 0), ("".into(), Some((0, 8))));
+        assert_eq!(cap_middle(emojis.clone(), 3), ("".into(), Some((0, 8))));
+        assert_eq!(
+            cap_middle("🦀a🦀".to_string(), 5),
+            ("a🦀".into(), Some((0, 4)))
+        );
+        assert_eq!(cap_middle("🦀a🦀".to_string(), 9), ("🦀a🦀".into(), None));
+    }
 }

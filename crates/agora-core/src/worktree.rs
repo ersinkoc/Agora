@@ -60,6 +60,7 @@ impl Worktree {
 fn valid_branch(b: &str) -> bool {
     !b.is_empty()
         && b != "HEAD"
+        && b != "@"
         && !b.starts_with('-')
         && !b.ends_with('.')
         && !b.contains("..")
@@ -123,6 +124,7 @@ mod tests {
             "a\tb",
             "a\u{7f}b",
             "HEAD",
+            "@",
         ] {
             assert_eq!(
                 Worktree::new(WorktreeId::new("w"), &checkout(), "/p", b),
@@ -144,7 +146,6 @@ mod tests {
             "a/-x",
             "a@b",
             "a/@",
-            "@",
             "a/HEAD",
             "feature/ü",
         ] {
