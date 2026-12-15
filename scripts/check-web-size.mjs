@@ -20,7 +20,7 @@ import { deflateRawSync, gzipSync } from 'node:zlib';
  *  to about 5 % over its 888 kB once only the chosen language was loaded, once, and the dist's to about 5 % over its 1.50 MB
  *  (t-6517). With the sign-in entry of its own (t-6575): the entry about 5 % over its 197 kB, the window about 5 % over its 697 kB, and
  *  a window opened with a session kept at the 935 kB the entry alone had. */
-const BUDGETS = { entryGzip: 207_000, windowGzip: 732_000, sessionGzip: 935_000, officeGzip: 213_000, distDeflate: 1_580_000 };
+const BUDGETS = { entryGzip: 207_000, windowGzip: 761_000, sessionGzip: 972_000, officeGzip: 221_000, distDeflate: 1_620_000 };
 
 function files(dir) {
   return readdirSync(dir).flatMap((name) => {

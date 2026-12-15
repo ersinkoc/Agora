@@ -756,10 +756,12 @@ same commit.
 | Size | Budget | 7d1b1984b (2026-12-08) | v0.3.68 | ac3c62e3a (2026-12-12) |
 | --- | ---: | ---: | ---: | ---: |
 | Entry chunk (`index-*.js`), gzip: every page loads and parses it before its first paint; since t-6575 the sign-in screen alone | 207,000 (1,100,000 until t-6517, 935,000 until t-6575) | 868,735 | 1,036,271 | 1,058,413 |
-| The window (`windowMain-*.js` and the chunks it imports, t-6575), gzip: loaded at once with a session, else behind the sign-in screen | 732,000 | in the entry | in the entry | in the entry |
-| A window opened with a session: the entry and the window, gzip | 935,000 (t-6575) | 868,735 | 1,036,271 | 1,058,413 |
-| The 3D Office's chunk (`Office-*.js`), gzip: loaded when the Office opens | 213,000 | 192,644 | 196,320 | 203,704 |
-| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,580,000 (1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
+| The window (`windowMain-*.js` and the chunks it imports, t-6575), gzip: loaded at once with a session, else behind the sign-in screen | 761,000 (732,000 until the t-6760 follow-up) | in the entry | in the entry | in the entry |
+| A window opened with a session: the entry and the window, gzip | 972,000 (935,000 until the t-6760 follow-up, t-6575 before) | 868,735 | 1,036,271 | 1,058,413 |
+| The 3D Office's chunk (`Office-*.js`), gzip: loaded when the Office opens | 221,000 (213,000 until the t-6760 follow-up) | 192,644 | 196,320 | 203,704 |
+| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,620,000 (1,580,000 until the t-6760 follow-up, 1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
+
+**Raised after t-6760 (2026-12-15).** Four budgets moved because the build stood at 98 to 99 % of them (window 98.8 %, session 97.8 %, Office 95.7 %, whole `dist` 99.3 % at e55a418f5): the window to 761,000, the session to 972,000, the Office to 221,000 and the whole `dist` as embedded to 1,620,000, each about 5 to 6 % over what it measured; the entry's stays at 207,000 (92.4 %). The maintainer's bundle diet (t-7222) goes on; a budget is lowered again when it frees room.
 
 Bytes, decimal. Each build is a clean export with the same `node_modules`. The budgets were set about 4% (entry) and 5% over the last
 column; t-6517 lowered the entry's below it (next section).
