@@ -42,8 +42,11 @@ describe('layout', () => {
   });
 
   it('F519: finite split weights keep their proportions when their sum overflows', () => {
-    const parsed = parseLayout({ version: 1, root: { type: 'split', direction: 'row', ratios: [1e308, 1e308, 5e307],
-      children: ['terminal', 'files', 'chat'].map((panel) => ({ type: 'pane', id: panel, panel })) } });
+    const parsed = (() => {
+      expect(normaliseRatios([Number.MIN_VALUE, 1], 2)).toEqual([0.5, 0.5]);
+      return parseLayout({ version: 1, root: { type: 'split', direction: 'row', ratios: [1e308, 1e308, 5e307],
+        children: ['terminal', 'files', 'chat'].map((panel) => ({ type: 'pane', id: panel, panel })) } });
+    })();
     expect(parsed.ok && parsed.layout.root.type === 'split' && isValid(parsed.layout)).toBe(true);
     if (parsed.ok && parsed.layout.root.type === 'split') expect(parsed.layout.root.ratios).toEqual([0.4, 0.4, 0.2]);
     expect(normaliseRatios([0.75, 0.25], 2)).toEqual([0.75, 0.25]);

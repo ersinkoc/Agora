@@ -54,6 +54,16 @@ describe('ADR-0161 activity lines', () => {
     expect(shortPath('crates/agora-hub/src/server/client.rs', false, 20)).toBe('…server/client.rs');
   });
 
+  it('bounds a cut path to at most max characters at the exact limit', () => {
+    // The ellipsis is part of the budget: a path exactly max long must still fit after the node cut it.
+    expect(shortPath('1234567890ab', true, 12)).toBe('…234567890ab');
+    expect(shortPath('1234567890ab', true, 12).length).toBeLessThanOrEqual(12);
+    expect(activityWords({ kind: 'edit', path: '1234567890ab', tool: '', step: '', cut: true, sinceMs: 0 }, 12).args.path).toBe('…234567890ab');
+    // The neighbouring branches keep their behaviour.
+    expect(shortPath('1234567890ab', false, 12)).toBe('1234567890ab');
+    expect(shortPath('1234567890a', true, 12)).toBe('…1234567890a');
+  });
+
   it('words a call, a tool and a step', () => {
     expect(activityWords({ kind: 'edit', path: 'src/auth.rs', tool: '', step: '', cut: false, sinceMs: 0 }, 40)).toEqual({ id: 'activity-edit', args: { path: 'src/auth.rs' } });
     expect(activityWords({ kind: 'run', path: '', tool: '', step: '', cut: false, sinceMs: 0 }, 40)).toEqual({ id: 'activity-run-none', args: {} });

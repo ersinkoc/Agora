@@ -29,6 +29,16 @@ describe('the bundled preset', () => {
 
 describe('a preset from untrusted data', () => {
   const ok = { id: 'own-1', name: 'Docs', kinds: ['codex'], folder: 'workspace', settings: [['model', 'gpt-5'], ['effort', 'high']], instruction: 'Write docs.' };
+  it('does not let hidden-character removal join lone surrogates into a hidden tag character', () => {
+    const astralTag = '\udb41\udc41'; // U+E0041, a hidden tag character
+    const splitTag = '\udb41\u200b\udc41'; // its two lone surrogates, separated by a zero-width space
+    expect(hasHidden(astralTag)).toBe(true);
+    expect(hasHidden(splitTag)).toBe(true);
+    expect(cleanName(splitTag)).not.toBe(astralTag);
+    expect(hasHidden(cleanName(splitTag))).toBe(false);
+    expect(cleanInstruction(splitTag)).not.toBe(astralTag);
+    expect(hasHidden(cleanInstruction(splitTag))).toBe(false);
+  });
   it('keeps kinds by name only (never a command line, never a plain terminal), at most 8, each once', () => {
     expect(cleanPreset({ ...ok, kinds: ['codex', 'codex', 'shell', '/bin/sh -c rm', 'Codex', 'a b', ...Array.from({ length: 12 }, (_, i) => `k${i}`)] })!.kinds)
       .toEqual(['codex', 'k0', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6']);

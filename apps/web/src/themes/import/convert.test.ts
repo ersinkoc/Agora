@@ -18,6 +18,12 @@ import {
 import { readJsonc, readToml, readYaml } from './read';
 
 const dir = 'src/themes/import/fixtures';
+
+it('does not form a hidden tag when a tab is removed from an imported theme name', () => {
+  expect(importName('My\tTheme', '', '')).toBe('MyTheme');
+  // U+DB41 U+DC41 is the surrogate pair for hidden tag U+E0041.
+  expect(importName('\uDB41\t\uDC41', '', '')).toBe('—');
+});
 const fixture = (f: string) => readFileSync(`${dir}/${f}`, 'utf8');
 // Each fixture, the name the browser gives its file, and the app it is from.
 const FIXTURES = [

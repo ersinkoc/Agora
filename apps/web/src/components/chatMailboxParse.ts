@@ -281,7 +281,7 @@ export function matchesMailboxSearch(p: ParsedMailboxMessage, query: string): bo
     if (EXACT_TASK_RE.test(term)) {
       if (!p.tasks.some((id) => id.toLowerCase() === term)) return false;
     } else if (EXACT_HASH_RE.test(term) && /[a-f]/.test(term) && /\d/.test(term)) {
-      if (!p.hashes.some((h) => h.toLowerCase().startsWith(term) || term.startsWith(h.toLowerCase()))) return false;
+      if (!p.hashes.some((h) => h.toLowerCase().startsWith(term))) return false;
     } else if (!p.searchText.includes(term)) {
       return false;
     }

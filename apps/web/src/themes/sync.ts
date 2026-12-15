@@ -155,6 +155,7 @@ export function merge(localIn: Local, remoteIn: Remote, limit = Number.MAX_SAFE_
   const removedSince = (uid: string, edited: number) => (gone.get(uid) ?? -1) > edited;
   const remoteBy = new Map(remote.themes.map((r) => [r.uid, r]));
   const localUids = new Set(local.themes.themes.map((t) => t.uid));
+  const localEdits = new Map(local.themes.themes.map((t) => [t.uid, t.edited]));
   type Kept = { uid: string; edited: number; data: ThemeData; catalog?: CatalogOrigin; raw?: Raw };
   const keptThemes: Kept[] = [];
   for (const t of local.themes.themes) {
@@ -176,6 +177,7 @@ export function merge(localIn: Local, remoteIn: Remote, limit = Number.MAX_SAFE_
   const packGone = markOf(packsRemoved);
   const packRemoved = (uid: string, added: number) => (packGone.get(uid) ?? -1) > added;
   const localPackUids = new Set(local.packs.packs.map((p) => p.uid));
+  const localPackAdded = new Map(local.packs.packs.map((p) => [p.uid, p.added]));
   const keptPacks = local.packs.packs.filter((p) => !packRemoved(p.uid, p.added));
   const arrivingPacks = remote.packs.filter((r) => !localPackUids.has(r.uid) && !packRemoved(r.uid, r.added)).sort((a, b) => b.added - a.added || byUid(a, b));
   const packRoom = Math.max(0, MAX_KEPT_PACKS - keptPacks.length);
@@ -184,8 +186,19 @@ export function merge(localIn: Local, remoteIn: Remote, limit = Number.MAX_SAFE_
   for (const r of waitingPacks) waiting.push({ kind: 'pack', uid: r.uid, name: r.kept.pack.name });
   const remotePackRaw = new Map(remote.packs.map((r) => [r.uid, r.raw]));
 
-  // ---- What this window cannot read: written back unless removed since, never applied ----
-  const invalid = remote.invalid.filter((i) => !(i.kind === 'theme' ? localUids.has(i.uid) || removedSince(i.uid, i.edited) : localPackUids.has(i.uid) || packRemoved(i.uid, i.edited)));
+  // ---- What this window cannot read: written back unless removed or superseded here, never applied ----
+  const invalid = remote.invalid.filter((i) => {
+    if (i.kind === 'theme') {
+      if (removedSince(i.uid, i.edited)) return false;
+      const edited = localEdits.get(i.uid);
+      return edited === undefined || i.edited > edited;
+    }
+    if (packRemoved(i.uid, i.edited)) return false;
+    const added = localPackAdded.get(i.uid);
+    return added === undefined || i.edited > added;
+  });
+  const unreadableThemes = new Set(invalid.filter((i) => i.kind === 'theme').map((i) => i.uid));
+  const unreadablePacks = new Set(invalid.filter((i) => i.kind === 'pack').map((i) => i.uid));
 
   // ---- The choice: the newer one; on a tie the hub's, so two devices never write their own over each other's ----
   const remoteNewer = !!remote.choice && remote.choice.at >= local.themes.choiceAt;
@@ -196,13 +209,13 @@ export function merge(localIn: Local, remoteIn: Remote, limit = Number.MAX_SAFE_
     ? { uid: k.uid, edited: k.edited, file: writeTheme(k.data, k.data.name), catalog: k.catalog }
     : { uid: k.uid, edited: k.edited, file: writeTheme(k.data, k.data.name) });
   const themes = [
-    ...keptThemes.map((k) => ({ uid: k.uid, entry: themeEntry(k) })),
-    ...waitingThemes.map((r) => ({ uid: r.uid, entry: r.raw })),
+    ...keptThemes.filter((k) => !unreadableThemes.has(k.uid)).map((k) => ({ uid: k.uid, entry: themeEntry(k) })),
+    ...waitingThemes.filter((r) => !unreadableThemes.has(r.uid)).map((r) => ({ uid: r.uid, entry: r.raw })),
     ...invalid.filter((i) => i.kind === 'theme').map((i) => ({ uid: i.uid, entry: i.raw })),
   ].sort(byUid).map((x) => x.entry);
   const packs = [
-    ...keptPacks.map((p) => ({ uid: p.uid, entry: remotePackRaw.get(p.uid) ?? { uid: p.uid, added: p.added, file: p.file } })),
-    ...waitingPacks.map((r) => ({ uid: r.uid, entry: r.raw })),
+    ...keptPacks.filter((p) => !unreadablePacks.has(p.uid)).map((p) => ({ uid: p.uid, entry: remotePackRaw.get(p.uid) ?? { uid: p.uid, added: p.added, file: p.file } })),
+    ...waitingPacks.filter((r) => !unreadablePacks.has(r.uid)).map((r) => ({ uid: r.uid, entry: r.raw })),
     ...invalid.filter((i) => i.kind === 'pack').map((i) => ({ uid: i.uid, entry: i.raw })),
   ].sort(byUid).map((x) => x.entry);
   const value: Raw = { [SYNC_KEY]: SYNC_FORMAT, themes, themesRemoved, packs, packsRemoved, choice: { dark: choice.dark, light: choice.light, at: choice.at }, ...remote.extra };

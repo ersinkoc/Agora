@@ -34,6 +34,24 @@ const theTeam = team([
 const base: TeamGraphInput = { projectId: 'p1', team: theTeam, agents: fleet, online };
 const ids = (g: ReturnType<typeof teamGraph>) => g.columns.map((c) => [c.role, c.nodes.map((n) => n.id)]);
 
+describe('teamGraph board facts for a member with no agent tile', () => {
+  const board: Pick<BoardModel, 'tasks' | 'leases'> = {
+    tasks: [{ id: 'k9', taskId: 't-9', title: 'Fix signing', status: 'claimed', owner: 'build/gone', ownerId: 'build/gone' }],
+    leases: [
+      { path: 'src/b.rs', holder: 'build/gone', holderId: 'build/gone', expiresAtMs: 1 },
+      { path: 'src/a.rs', holder: 'build/gone', holderId: 'build/gone', expiresAtMs: 1 },
+    ],
+  };
+
+  it('keeps the card and paths held by the member identity', () => {
+    const g = teamGraph({ ...base, team: team([member('build', 'gone', 'developer')]), agents: [], board });
+    const n = g.columns[0]?.nodes[0];
+    expect(n).toMatchObject({ id: 'build/gone', running: false });
+    expect(n?.task).toEqual({ id: 'k9', taskId: 't-9', title: 'Fix signing' });
+    expect(n?.leases).toEqual(['src/a.rs', 'src/b.rs']);
+  });
+});
+
 describe('teamGraph', () => {
   it('puts the leader on top, a column per role in the team\'s order, and the project\'s other agents under No role', () => {
     const g = teamGraph(base);

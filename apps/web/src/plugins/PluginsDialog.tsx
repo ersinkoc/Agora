@@ -32,7 +32,7 @@ import { usePlugins } from './usePlugins';
 import { usePluginPresentation } from './PluginPresentation';
 import { pluginPresentation, presentationOrder } from './presentation';
 
-const plain = (s: string) => replaceHidden(s, '').replace(/[\t\n]/g, '').slice(0, 100);
+const plain = (s: string) => replaceHidden(replaceHidden(s, '').replace(/[\t\n]/g, ''), '').slice(0, 100);
 export const packageErrorText = (code: PackageError | 'full', detail?: string) => t(`plugin-error-${code}`, { detail: plain(detail ?? '') });
 /** Why a development plugin's changed file was not loaded (reload on save). */
 export const reloadProblemText = (name: string, p: ReloadProblem): string => t('plugin-reload-refused', {

@@ -32,7 +32,7 @@ export type ThemeData = Required<Pick<Theme, 'looks' | 'chrome' | 'text'>> & Pic
 export type ReadTheme = { ok: true; theme: ThemeData; warnings?: ThemeIssue[] } | { ok: false; issues: ThemeIssue[] };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-export const cleanName = (v: unknown) => (typeof v === 'string' ? replaceHidden(v, '').replace(/[\t\n]/g, '').trim() : '');
+export const cleanName = (v: unknown) => (typeof v === 'string' ? replaceHidden(replaceHidden(v, '').replace(/[\t\n]/g, ''), '').trim() : '');
 const shortKey = (k: string) => cleanName(k).slice(0, 40);
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 function readColour(v: unknown): string | undefined {

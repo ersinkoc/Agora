@@ -81,9 +81,9 @@ export class NotchDetector {
     const pause = t === undefined || this.last === undefined || t - this.last > GESTURE_GAP_MS;
     if (t !== undefined) this.last = t;
     const px = Math.abs(e.deltaY);
+    const legacy = legacyNotches(e);
     let n = 0;
-    if (px >= NOTCH_MIN_PX && (pause || this.notch)) {
-      const legacy = legacyNotches(e);
+    if ((px >= NOTCH_MIN_PX || legacy > 0) && (pause || this.notch)) {
       if (pause) { n = legacy || 1; this.size = px / n; }
       else {
         const r = px / this.size;

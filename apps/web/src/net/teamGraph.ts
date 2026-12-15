@@ -71,12 +71,12 @@ export function teamGraph({ projectId, team, agents, board, online, machine, run
     leases.set(lease.holderId, held);
   }
   const node = (id: string, agent: AgentTileModel | undefined, member?: TeamMemberV, state?: TeamMemberState): TeamNode => {
-    const task = agent ? tasks.get(agent.id) : undefined;
+    const task = tasks.get(id);
     return {
       id, ...(agent ? { agent } : {}), ...(member ? { member } : {}), ...(state ? { state } : {}),
       running: !!agent && !agent.closed, bound: state === 'live',
       ...(task ? { task } : {}),
-      leases: agent ? [...(leases.get(agent.id) ?? [])].sort() : [],
+      leases: [...(leases.get(id) ?? [])].sort(),
     };
   };
   const stale = !!team?.stale;

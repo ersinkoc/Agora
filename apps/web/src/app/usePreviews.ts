@@ -67,7 +67,7 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
     const ended = live.forwardsEnded ?? new Set<string>();
     const key = (f: Forward) => `${f.node}/${f.id}`;
     const seen = new Set(announced.map(key));
-    const forwards = [...announced, ...listedForwards.filter((f) => !seen.has(key(f)) && !ended.has(key(f)) && f.endsMs > now)];
+    const forwards = [...announced, ...listedForwards.filter((f) => !seen.has(key(f)) && !ended.has(key(f)) && (f.endsMs <= 0 || f.endsMs > now))];
     const failure = (e: unknown) => {
       const err = e as { code?: unknown; params?: Record<string, unknown> };
       return { ok: false as const, code: typeof err?.code === 'string' ? err.code : 'unavailable', reason: typeof err?.params?.reason === 'string' ? err.params.reason : '' };

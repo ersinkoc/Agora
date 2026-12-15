@@ -73,6 +73,23 @@ describe('reading the hub\'s value', () => {
 describe('merging', () => {
   const remoteOf = (v: Record<string, unknown>) => { const r = readSync(JSON.stringify({ 'agora-theme-sync': 1, ...v })); if (!r.ok) throw new Error('newer'); return r.remote; };
 
+  it('keeps a newer unreadable edit of a local theme in the written value without applying it', () => {
+    const a = device();
+    const added = a.themes.import(night('Mine'));
+    if (!added.ok) throw new Error('fixture import failed');
+    const saved = a.themes.syncSnapshot().themes[0]!;
+    const bad = { uid: saved.uid, edited: saved.edited + 1, file: { 'agora-theme': 9, name: 'From a newer window' } };
+    const m = merge(local(a), remoteOf({ themes: [bad] }));
+    expect(m.themes.themes.map((t) => t.data.name)).toEqual(['Mine']);
+    expect(m.invalid.map((i) => i.uid)).toEqual([saved.uid]);
+    expect(m.value.themes).toEqual([bad]);
+    // An unreadable older edit of the same theme is still discarded: this browser's newer one wins.
+    const older = { ...bad, edited: saved.edited - 1 };
+    const old = merge(local(a), remoteOf({ themes: [older] }));
+    expect(old.invalid).toEqual([]);
+    expect((old.value.themes as { file: { name: string } }[])[0]?.file.name).toBe('Mine');
+  });
+
   it('is the union by lasting id, and the same themes give the same value whatever the order on each device', () => {
     const a = device();
     a.themes.import(night('Mine'));

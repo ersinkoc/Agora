@@ -150,7 +150,30 @@ export function readValue(name: TokenName, v: unknown): string | undefined {
   if (k.kind === 'font') {
     if (typeof v !== 'string') return undefined;
     const f = v.trim().replace(/\s+/g, ' ');
-    return f.length > 0 && f.length <= MAX_FONT && FONT.test(f) && (f.match(/['"]/g)?.length ?? 0) % 2 === 0 ? f : undefined;
+    if (!f || f.length > MAX_FONT || !FONT.test(f)) return undefined;
+    // A font list is family names separated by commas outside quotes. A quoted family opens and closes with the same quote;
+    // counting quote marks let names with one of each through, which CSS cannot parse.
+    const parts: string[] = [];
+    let part = '';
+    let quote: string | undefined;
+    for (const c of f) {
+      if (quote) {
+        if (c === quote) quote = undefined;
+      } else if (c === "'" || c === '"') quote = c;
+      else if (c === ',') { parts.push(part); part = ''; continue; }
+      part += c;
+    }
+    if (quote) return undefined;
+    parts.push(part);
+    for (const raw of parts) {
+      const family = raw.trim();
+      if (!family) return undefined;
+      const first = family[0];
+      if (first === "'" || first === '"') {
+        if (family.length < 3 || family.at(-1) !== first || family.slice(1, -1).includes(first)) return undefined;
+      } else if (family.includes("'") || family.includes('"')) return undefined;
+    }
+    return f;
   }
   const n = typeof v === 'number' ? v : typeof v === 'string' && PX.test(v.trim()) ? Number(PX.exec(v.trim())?.[1]) : NaN;
   return Number.isFinite(n) && n >= k.min && n <= k.max ? `${Math.round(n * 100) / 100}px` : undefined;
@@ -293,7 +316,7 @@ export type ParsedTheme = { ok: true; name: string; scheme: Scheme; tokens: Toke
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 // Control and bidi characters never reach the screen in a name someone else wrote.
-const cleanName = (v: unknown) => (typeof v === 'string' ? replaceHidden(v, '').replace(/[\t\n]/g, '').trim() : '');
+const cleanName = (v: unknown) => (typeof v === 'string' ? replaceHidden(replaceHidden(v, '').replace(/[\t\n]/g, ''), '').trim() : '');
 
 // Reads a theme file. Every problem is reported (not just the first), so a person fixing a file sees them all at once.
 export function parseTheme(value: unknown): ParsedTheme {

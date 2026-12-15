@@ -81,7 +81,7 @@ function equalRatios(n: number): number[] { return Array.from({ length: n }, () 
 
 // Positive and finite, summing to 1; anything else is shared out equally.
 export function normaliseRatios(ratios: readonly number[], n: number): number[] {
-  if (ratios.length !== n || n === 0 || ratios.some((r) => typeof r !== 'number' || !Number.isFinite(r) || r <= 0)) return equalRatios(n);
+  if (ratios.length !== n || n === 0 || ratios.some((r) => typeof r !== 'number' || !Number.isFinite(r) || r <= 0 || r < 1e-12)) return equalRatios(n);
   let weights = ratios;
   let sum = weights.reduce((a, b) => a + b, 0);
   // Already normal: kept as is, so reading a saved layout back gives exactly what was saved.

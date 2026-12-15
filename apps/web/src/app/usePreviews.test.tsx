@@ -29,6 +29,16 @@ function pendingList(forwardId: string) {
   return { reply, answer };
 }
 
+it('lists a forward a machine has open without an expiry', async () => {
+  const command = vi.fn(async () => ({ previewList: { forwards: [{ forwardId: 'open-without-expiry', port: 5173, state: 1 }] } }));
+  const api = { command } as unknown as Live;
+  const live = { forwards: [] } as unknown as View;
+  await act(async () => { root.render(<Probe api={api} live={live} nodes="laptop" />); });
+  await act(async () => { got?.actions.want?.(); });
+  await act(async () => {});
+  expect(got?.state.forwards.map((f) => f.id)).toEqual(['open-without-expiry']);
+});
+
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host); });

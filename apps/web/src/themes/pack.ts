@@ -44,7 +44,7 @@ export interface Pack { name: string; themes: PackTheme[]; layouts: Named[]; key
 export type ReadPack = { ok: true; pack: Pack } | { ok: false; issues: PackIssue[] };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const clean = (v: string) => replaceHidden(v, '').replace(/[\t\n]/g, '');
+const clean = (v: string) => replaceHidden(replaceHidden(v, '').replace(/[\t\n]/g, ''), '');
 const shortKey = (k: string) => clean(k).trim().slice(0, 40);
 // A name: 1 to `max` characters once control and direction characters are gone, and none of the pieces a theme value may not hold.
 function readName(v: unknown, max: number): string | undefined {

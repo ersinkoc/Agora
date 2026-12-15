@@ -61,7 +61,8 @@ export function shownActivity(
 
 /** A path shown in at most `max` characters: its end kept (the file name), "…" before it when cut here or by the node. */
 export function shortPath(path: string, cut: boolean, max: number): string {
-  if (path.length <= max) return cut ? `…${path}` : path;
+  if (!cut && path.length <= max) return path;
+  if (cut && path.length < max) return `…${path}`;
   return `…${path.slice(-(max - 1)).replace(/^[^/\\]*[/\\]/, '')}`;
 }
 

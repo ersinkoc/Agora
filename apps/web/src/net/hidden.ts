@@ -18,7 +18,14 @@ export function hasHidden(text: string): boolean {
 }
 
 export function replaceHidden(text: string, replacement = ' '): string {
-  return text.replace(HIDDEN, replacement);
+  const safe = hasHidden(replacement) ? '' : replacement;
+  let out = text;
+  while (hasHidden(out)) {
+    const next = out.replace(HIDDEN, safe);
+    if (next === out) return out;
+    out = next;
+  }
+  return out;
 }
 
 /** Repository text as a code view draws it (t-583 W001): every line through [`visible`], so a direction-changing or invisible

@@ -33,7 +33,7 @@ const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 // Text from the file shown back in a problem: no control or direction characters, and short. A value nested too deep to write back
 // (JSON.stringify recurses; a file under the size cap can nest 30 000 deep) is shown as nothing rather than thrown (audit F1802).
 const written = (v: unknown): string => { try { return JSON.stringify(v) ?? ''; } catch { return ''; } };
-const shown = (v: unknown) => replaceHidden(typeof v === 'string' ? v : written(v), '').replace(/[\t\n]/g, '').slice(0, 64);
+const shown = (v: unknown) => replaceHidden(replaceHidden(typeof v === 'string' ? v : written(v), '').replace(/[\t\n]/g, ''), '').slice(0, 64);
 // A command id: dotted lower-case words (`layout.preset-2x2`). Anything else is not an id, rather than an unknown one.
 const ID = /^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$/;
 const TOP = new Set(['version', 'bindings']);

@@ -9,6 +9,23 @@ import {
 import { CONTROLS, DANGER, INDICATORS, TINT_ROLES, kitPalette, tints, type KitColour } from './tints';
 
 const file = (tokens: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({ 'agora-theme': 1, name: 'Mine', scheme: 'dark', tokens, ...extra });
+
+it('does not form a hidden tag when a tab is removed from a theme name', () => {
+  const plain = parseTheme(file({}, { name: 'My\tTheme' }));
+  expect(plain.ok && plain.name).toBe('MyTheme');
+  // U+DB41 U+DC41 is the surrogate pair for hidden tag U+E0041.
+  const split = parseTheme(file({}, { name: '\uDB41\t\uDC41' }));
+  expect(split.ok, JSON.stringify(split)).toBe(false);
+  if (!split.ok) expect(split.issues).toContainEqual({ code: 'name' });
+});
+
+it('refuses an imported font list with mismatched quotes', () => {
+  const parsed = parseTheme(file({ 'font-ui': '"Inter\'' }));
+  expect(parsed.ok, JSON.stringify(parsed)).toBe(false);
+  if (!parsed.ok) expect(parsed.issues).toContainEqual({ code: 'bad-value', token: 'font-ui' });
+  expect(parseTheme(file({ 'font-ui': "'JetBrains Mono', monospace" })).ok).toBe(true);
+  expect(parseTheme(file({ 'font-ui': 'Inter, sans-serif' })).ok).toBe(true);
+});
 const issues = (p: ParsedTheme): ThemeIssue[] => (p.ok ? [] : p.issues);
 
 describe('theme tokens', () => {

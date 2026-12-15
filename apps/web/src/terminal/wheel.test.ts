@@ -7,6 +7,16 @@ const state = (o: Partial<WheelState> = {}): WheelState => ({ altScreen: false, 
 const notch = (dir: 1 | -1, o: Partial<WheelEventLike> = {}): WheelEventLike => ({ deltaY: 100 * dir, deltaMode: 0, wheelDeltaY: -120 * dir, shiftKey: false, ctrlKey: false, altKey: false, ...o });
 const pad = (dy: number, o: Partial<WheelEventLike> = {}): WheelEventLike => ({ deltaY: dy, deltaMode: 0, wheelDeltaY: -dy * 3, shiftKey: false, ctrlKey: false, altKey: false, ...o });
 const total = (as: WheelAction[]) => as.reduce((n, a) => n + (a.kind === 'scroll' ? a.lines : a.kind === 'arrows' ? (a.up ? -a.count : a.count) : 0), 0);
+
+it('counts a Chromium wheel notch by its legacy field, whatever its pixel size', () => {
+  const small = (dir: 1 | -1): WheelEventLike => ({
+    deltaY: 16 * dir, deltaMode: 0, wheelDeltaY: -120 * dir,
+    shiftKey: false, ctrlKey: false, altKey: false, timeStamp: 1000,
+  });
+  expect(new NotchDetector().classify(small(1)), 'small Chromium notch').toBe(1);
+  expect(new Wheel().decide(small(1), state()), 'small Chromium notch scroll').toEqual({ kind: 'scroll', lines: 3 });
+  expect(new Wheel().decide(small(-1), state()), 'small Chromium notch up').toEqual({ kind: 'scroll', lines: -3 });
+});
 // A gesture: these steps 16 ms apart, starting at `t0`.
 const gesture = (steps: number[], t0 = 1000, make = pad) => steps.map((dy, i) => make(dy, { timeStamp: t0 + i * 16 }));
 

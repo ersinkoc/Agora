@@ -12,6 +12,16 @@ const msg = (body: string, overrides: Partial<MessageModel> = {}): MessageModel 
   ...overrides,
 });
 
+it('does not let a longer commit hash match a shorter extracted hash', () => {
+  const p = parseMailboxMessage(msg('[#project] **94ae49d1d is on main**: t-5993 Team chat mailbox.'));
+  expect(p.hashes).toEqual(['94ae49d1d']);
+  expect(matchesMailboxSearch(p, '94ae49d1d')).toBe(true);
+  expect(matchesMailboxSearch(p, '94ae49d')).toBe(true);
+  const longer = '94ae49d1d0000000000000000000000000000000';
+  expect(longer).toHaveLength(40);
+  expect(matchesMailboxSearch(p, longer)).toBe(false);
+});
+
 describe('chatMailboxParse', () => {
   it('extracts commit hashes (including inside bold), task ids, file paths, and agent ids', () => {
     const m = msg('[#project] **327ba7057 is on main**: t-5967 in apps/web/src/App.tsx by blackview/agent-216');
