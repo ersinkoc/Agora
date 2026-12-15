@@ -20,7 +20,8 @@ To give someone else their own account, follow [Work as a team](team.md).
 2. In a window where you are already signed in as the owner, find **A browser wants to sign in**.
    Compare all six digits with the new browser. If the windows show a fingerprint, compare that too.
    Choose **Deny** if anything differs or you did not start the request.
-3. If both screens agree, choose **Numbers match…** and confirm. The new browser opens your account automatically.
+3. If both screens agree, choose **Numbers match…** and confirm with **Yes, they match** when prompted.
+   The new browser opens your account automatically.
 
 In 0.3.76 the card asks you to compare the number. Newer versions can also offer **Also trust it on my machines**.
 Leave it unchecked for sign-in alone. Select it only if the fingerprints match and you want the new browser to
@@ -74,9 +75,8 @@ The hub stays on the server's own loopback address. Tailscale gives it a real HT
    ```
    agora remote tailscale --serve
    ```
-   It prints the names it added to the hub's certificate and the address to open:
+   It prints the names it added to the certificate and the address to open. Use the address from your own terminal.
    ```
-   The hub's certificate now names this machine on your tailnet: myserver.tail1234.ts.net, 100.101.102.103, ...
    Open Agora from a phone or laptop on your tailnet at https://myserver.tail1234.ts.net:8443/ (sign in with a code and the screen password).
    ```
    `--serve` publishes the hub with `tailscale serve` on HTTPS port 8443 (`--port N` for another). Agora adds that one rule and
@@ -92,16 +92,16 @@ The hub stays on the server's own loopback address. Tailscale gives it a real HT
    once, and a few may wait a few seconds). The same holds behind a tunnel or proxy that sends no visitor address (section C names the
    header that gives each visitor their own). The hub's own machine is never limited.
 4. **Get a sign-in code** on the server: `agora hub login` prints `Sign-in code for the web app: ... (valid for 10 minutes).`
-5. **Open the address on your phone** (the phone needs Tailscale on). Enter the code and the screen password. Add the page to your
+5. **Open the address on your phone** with Tailscale on. Enter **Code** and **Screen password**, then choose **Sign in**. Add the page to your
    home screen if you like.
 
-Look at it any time with `agora remote status`:
+Run `agora remote status` on the server. Check that the first line shows a loopback address such as
+`127.0.0.1:7443`. Look for these lines in the output.
 ```
-The hub listens on 127.0.0.1:7443.
 This machine: reachable.
 Local network: not reachable.
 Tailscale: reachable.
-Names in the hub's certificate for it: myserver.tail1234.ts.net, 100.101.102.103
+…
 Tailscale serve: https://myserver.tail1234.ts.net:8443/
 Public internet: not reachable.
 Screen password: set.
@@ -110,8 +110,9 @@ If Tailscale Funnel is on (it puts something on the whole internet), `agora remo
 `agora doctor` checks the same things: Tailscale answers, a password is set while a way in is on, and the hub's certificate names
 the tailnet name (a new name reaches the running hub's certificate within a few seconds).
 
-Without `--serve`, `agora remote tailscale` only adds the names (for other machines of yours that dial the hub over the tailnet,
-for example `agora join myserver.tail1234.ts.net:7443`); the hub must then listen on the machine's tailnet address (`agora --listen 100.x.y.z:7443`, the address `tailscale ip -4` prints; not `0.0.0.0`, which also opens the server's public address), or stay on loopback and use `--serve`.
+Without `--serve`, `agora remote tailscale` only adds the certificate names. To connect another machine directly,
+use the tailnet address from `tailscale ip -4` in [Add a machine](add-a-machine.md). Follow the restart and
+`agora pair open` steps there before running `agora join` on the other machine. Avoid `0.0.0.0` on a public server.
 
 **Turn it off:** `agora remote off` removes the names from the list (the certificate drops them the next time the hub starts) and
 removes the one serve rule Agora added. A rule you changed or added yourself, on that port or any other, is left exactly as it is.
@@ -154,10 +155,20 @@ certificate browsers trust.
 4. **Open `https://SERVER-ADDRESS:7444/`**, accept the certificate warning after checking the fingerprint, and sign in with
    `agora hub login`'s code and the screen password.
 
-A hub that is not started on a public address with no password stays that way only as long as it runs: the check is made when the hub starts, so look at `agora doctor` after a network change. A hub on a public address says so, again and again: `agora remote status` and `agora doctor` both print `The hub listens on a
-public address. Only the screen password and the certificate ... protect it ... Tailscale is the safer way`, as long as it
-does. A hub cannot be started on a public address with no password, and `agora password clear` refuses while a way in from
-outside is on.
+The hub checks its network addresses at startup. Run `agora doctor` after a network change and look for a
+public address warning. While access from outside is on, `agora password clear` refuses to remove the password.
+
+**Stop listening on the public address.** Plan for an interruption and keep your SSH session open.
+`agora remote off` removes managed Tailscale and proxy settings but leaves the listening address unchanged.
+To return to local access, run these commands on the server.
+
+```
+agora down
+agora --ui none --listen 127.0.0.1:7443
+agora remote status
+```
+
+Check that the listening address is `127.0.0.1:7443`. Check any separate Tailscale or proxy access before clearing the password.
 
 ## C. Server and a tunnel or reverse proxy (Cloudflare Tunnel, or any proxy you run)
 
@@ -199,7 +210,7 @@ Steps, on the server (the hub must already run on loopback with a screen passwor
          noTLSVerify: true
      - service: http_status:404
    ```
-   Use the port `agora remote status` prints for "The hub listens on". Start the Cloudflare Access application for the same host
+   Use the port on the first line of `agora remote status`. Start the Cloudflare Access application for the same host
    name now (above).
 3. **Tell the hub to trust it:**
    ```
@@ -251,8 +262,8 @@ Not covered here: installing coding agents from the window (ADR-0087).
 | `remote.tailscale_unreadable (bad_name)` | the machine name Tailscale reports is not a plain `.ts.net` name; Agora does not use it. Rename the machine in Tailscale |
 | `remote.tailscale_not_operator` | on Linux, Tailscale lets only root or its operator use `tailscale serve`: run `sudo tailscale set --operator=$USER` once, then the command again |
 | `remote.serve_port_in_use` | choose another port: `agora remote tailscale --serve --port 9443` |
-| `remote.password_in_use` | `agora remote off` first, then `agora password clear` |
+| `remote.password_in_use` | Check `agora remote status`. Remove managed access with `agora remote off` and, for a public listening address, follow section B to restart locally. Only then retry `agora password clear` |
 | `remote.proxy_header_invalid` / `remote.proxy_host_invalid` / `remote.proxy_addr_invalid` | give a plain header name, plain public host names (no address, wildcard or port) and IP addresses |
 | The browser shows `421` / `403` (`proxy.host_not_allowed`, `proxy.origin_not_allowed`) | the name in the address bar is not one you gave `--host`, one of the hub's certificate names or the host of `public-url`, or the proxy changes `Host`/`Origin`; run `agora remote proxy` again with the right name |
 | `agora remote status` says the proxy file is damaged | `agora remote off`, then `agora remote proxy` again |
-| A way in is on but you forgot the password | on the server: `agora remote off`, then `agora password set` |
+| You forgot the password | Run `agora password set` in an interactive terminal on the server, then sign in with the new password and a fresh code from `agora hub login` |
