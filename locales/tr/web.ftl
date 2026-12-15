@@ -5619,6 +5619,7 @@ machine-agent-check-failed = Kontrol başarısız
 machine-agent-no-check-support = Bu ajan için sürüm kontrolü yok
 machine-agent-no-check-recorded = Kayıtlı kontrol yok
 machine-agent-no-update-recorded = Kayıtlı güncelleme yok
+machine-agent-update-versions = { $from } → { $to }
 
 restart-last = Son konuşmaya devam et
 restart-ordinary = Olağan oturum

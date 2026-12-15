@@ -254,6 +254,7 @@ describe('a machine\'s page', () => {
     expect(text()).toContain('Installed version 1.2.3');
     expect(text()).toContain('Last checked');
     expect(text()).toContain('Last updated');
+    expect(text()).toContain('1.1.0 → 1.2.3');
     expect(text()).toContain('1.3.0');
     expect(text()).toContain('Installed version 9.0.0');
     expect(text()).not.toContain('Plain tool chat');

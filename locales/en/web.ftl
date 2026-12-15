@@ -5879,6 +5879,7 @@ machine-agent-check-failed = Check failed
 machine-agent-no-check-support = No version check for this agent
 machine-agent-no-check-recorded = No check recorded
 machine-agent-no-update-recorded = No update recorded
+machine-agent-update-versions = { $from } → { $to }
 
 restart-last = Continue last conversation
 restart-ordinary = Usual login

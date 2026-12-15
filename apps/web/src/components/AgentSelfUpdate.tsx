@@ -59,13 +59,16 @@ export function AgentVersionEvidence({ version, seen }: { version?: agora.v1.IAg
   const now = Date.now();
   const checkedAt = versionTime(Number(version?.lastCheck?.atMs), now);
   const updatedAt = versionTime(Number(version?.lastUpdate?.atMs), now);
+  // ADR-0166 item 6: the last update's versions, when the machine knows both (plain text, bounded).
+  const from = plainText(version?.lastUpdate?.fromVersion ?? '', 40);
+  const to = plainText(version?.lastUpdate?.toVersion ?? '', 40);
   return <div className="text-xs font-normal text-muted">
     <div>{installed ? t('machine-agent-installed-version', { version: installed }) : seen ? t('self-update-last-version', { version: seen }) : t('machine-agent-installed-unknown')}
       {source && <> · {t(source)}</>}</div>
     <div>{version && !version.lastCheck && !version.checkSupported ? t('machine-agent-no-check-support')
       : checkedAt ? <>{t('machine-agent-last-check')} {checkedAt}</> : t('machine-agent-no-check-recorded')}
       {check && <> · {t(check, { version: plainText(version?.lastCheck?.offeredVersion ?? '', 40) })}</>}</div>
-    <div>{updatedAt ? <>{t('machine-agent-last-update')} {updatedAt}</> : t('machine-agent-no-update-recorded')}</div>
+    <div>{updatedAt ? <>{t('machine-agent-last-update')} {updatedAt}{from && to && <> · {t('machine-agent-update-versions', { from, to })}</>}</> : t('machine-agent-no-update-recorded')}</div>
   </div>;
 }
 
