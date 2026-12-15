@@ -1415,13 +1415,13 @@ impl Grants {
             Error::new(ErrorCode::DeviceSignatureInvalid)
                 .with("device_id", r.signer_device_id.as_str())
         };
-        let invalid = |field: &str| {
-            Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
-        };
+        let invalid =
+            |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
         let Some(word) = agora_protocol::remote_access::operation_word(r.operation) else {
             return Err(invalid("operation"));
         };
-        let operation = v1::RemoteAccessOp::try_from(r.operation).map_err(|_| invalid("operation"))?;
+        let operation =
+            v1::RemoteAccessOp::try_from(r.operation).map_err(|_| invalid("operation"))?;
         let port = u16::try_from(r.port).map_err(|_| invalid("port"))?;
         if operation == v1::RemoteAccessOp::Off && port != 0 {
             return Err(invalid("port"));
