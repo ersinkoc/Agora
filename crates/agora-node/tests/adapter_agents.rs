@@ -1541,3 +1541,47 @@ fn measure_the_supervisors_waits_while_adapters_stop() {
         );
     }
 }
+
+/// ADR-0091 Amendment B (t-6707): a kind's `[quota.command]` is asked for while an adapter agent of the kind runs (its program is the
+/// adapter's, `[adapter] command[0]`), once per kind however many agents run, and no longer once the last one is stopped.
+#[test]
+fn a_kinds_usage_command_is_read_for_a_running_adapter_agent_once_per_kind() {
+    let e = env("adapter-quota");
+    let mut s = supervisor();
+    s.register(
+        Manifest::parse(&format!(
+            "kind = \"fake-adapter-quota\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 35\n[adapter]\ncommand = [{p:?}, \"--adapter\"]\n\
+             [quota.command]\nargv = [{p:?}, \"usage\", \"--json\"]\nselect = \"w[]\"\nremaining_fraction = \"left\"\nwindow = \"name\"\nresets = \"at\"\n",
+            p = fake_agent()
+        ))
+        .unwrap(),
+    );
+    assert!(s.quota_commands().is_empty(), "no agent runs");
+    let start_quota = |s: &mut Supervisor, name: &str| {
+        s.start(
+            &StartRequest {
+                kind: "fake-adapter-quota".into(),
+                checkout: e.repo.clone(),
+                worktree_root: e.dir.join("worktrees"),
+                name: name.into(),
+                base: None,
+            },
+            Instant::now(),
+        )
+        .expect("start")
+    };
+    let first = start_quota(&mut s, "q1");
+    until(&mut s, state_is(AgentState::Idle));
+    let second = start_quota(&mut s, "q2");
+    let commands = s.quota_commands();
+    assert_eq!(commands.len(), 1, "once per kind: {commands:?}");
+    assert_eq!(commands[0].0, "fake-adapter-quota");
+    assert_eq!(commands[0].1.argv[1..], ["usage", "--json"]);
+    // A kind without the command, running too, adds nothing.
+    let plain = start(&mut s, &e, "plain");
+    assert_eq!(s.quota_commands().len(), 1);
+    for id in [&first, &second, &plain] {
+        s.stop(id).unwrap();
+    }
+    assert!(s.quota_commands().is_empty(), "every agent stopped");
+}

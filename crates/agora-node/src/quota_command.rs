@@ -54,14 +54,29 @@ impl QuotaCommands {
         }
     }
 
-    /// The supervision loop's look at `now`, with the command of each kind that has an agent running (`kinds`, one per kind): a kind
+    /// The supervision loop's look at `now`, with the command of each kind that has an agent running (`kinds`, one per kind): ADR-0091
+    /// Amendment B, one run per command, not per kind. Kinds that name the same `argv` (`antigravity` and `antigravity-acp`: the same
+    /// `agy usage --json`, one account) share it: it runs once, and each of those kinds gets the reading under its own name. A command
     /// whose last run began [`EVERY`] or more ago, and is not still running, runs again on a thread of its own. Returns how many began.
     pub fn look(&self, now: Instant, kinds: &[(String, QuotaCommand)]) -> usize {
+        // The runs wanted now: the command's key, the command and the kinds that share it, in the order first seen.
+        let mut wanted: Vec<(String, &QuotaCommand, Vec<String>)> = Vec::new();
+        for (kind, command) in kinds {
+            let key = command.argv.join("\0");
+            match wanted.iter_mut().find(|(k, _, _)| *k == key) {
+                Some((_, _, shared)) => {
+                    if !shared.contains(kind) {
+                        shared.push(kind.clone());
+                    }
+                }
+                None => wanted.push((key, command, vec![kind.clone()])),
+            }
+        }
         let mut began = self.began.lock().unwrap_or_else(|e| e.into_inner());
         let mut n = 0;
-        for (kind, command) in kinds {
+        for (key, command, shared) in wanted {
             if began
-                .get(kind)
+                .get(&key)
                 .is_some_and(|at| now.saturating_duration_since(*at) < EVERY)
             {
                 continue;
@@ -70,30 +85,31 @@ impl QuotaCommands {
                 .running
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(kind.clone())
+                .insert(key.clone())
             {
                 continue;
             }
-            began.insert(kind.clone(), now);
+            began.insert(key.clone(), now);
             n += 1;
             let (run, running, read) = (
                 Arc::clone(&self.run),
                 Arc::clone(&self.running),
                 Arc::clone(&self.read),
             );
-            let key = kind.clone();
-            let (kind, command) = (kind.clone(), command.clone());
+            let (done, command) = (key.clone(), command.clone());
             let spawned = std::thread::Builder::new()
                 .name("quota-command".into())
                 .spawn(move || {
                     let windows = run(&command);
-                    read.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .extend(windows.into_iter().map(|w| (kind.clone(), w)));
+                    read.lock().unwrap_or_else(|e| e.into_inner()).extend(
+                        shared
+                            .iter()
+                            .flat_map(|kind| windows.iter().map(|w| (kind.clone(), *w))),
+                    );
                     running
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .remove(&kind);
+                        .remove(&done);
                 });
             if spawned.is_err() {
                 // No thread: no reading this time; tried again after EVERY.
@@ -216,7 +232,7 @@ mod tests {
         assert_eq!(got[0].0, "agy");
         assert!(c.take().is_empty(), "taken once");
         let end = Instant::now() + Duration::from_secs(5);
-        while c.running.lock().unwrap().contains("agy") && Instant::now() < end {
+        while c.running.lock().unwrap().contains("agy\0usage") && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(c.look(t0 + EVERY / 2, &kinds), 0, "too soon");
@@ -225,6 +241,40 @@ mod tests {
         assert_eq!(c.look(t0 + EVERY, &kinds), 1, "its time came");
         assert_eq!(taken(&c, 1).len(), 1);
         assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+
+    /// ADR-0091 Amendment B: two kinds that name the same command run it once, and each gets the reading under its own name; a kind with
+    /// another command runs its own; a kind listed alone later does not run again within [`EVERY`] of the shared run.
+    #[test]
+    fn kinds_that_name_one_command_run_it_once_and_each_gets_the_reading() {
+        let runs = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&runs);
+        let c = QuotaCommands::with_run(Box::new(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            vec![window(40.0)]
+        }));
+        let agy = command("agy", &["usage", "--json"]);
+        let t0 = Instant::now();
+        let both = vec![
+            ("antigravity".to_string(), agy.clone()),
+            ("antigravity-acp".to_string(), agy.clone()),
+            ("other".to_string(), command("other", &["usage"])),
+        ];
+        assert_eq!(c.look(t0, &both), 2, "one run per command, not per kind");
+        let mut got: Vec<String> = taken(&c, 3).into_iter().map(|(k, _)| k).collect();
+        got.sort();
+        assert_eq!(got, ["antigravity", "antigravity-acp", "other"]);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !c.running.lock().unwrap().is_empty() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Only the ACP kind has an agent now: the shared run began a moment ago, so nothing runs.
+        let acp = vec![("antigravity-acp".to_string(), agy)];
+        assert_eq!(c.look(t0 + EVERY / 2, &acp), 0);
+        assert_eq!(c.look(t0 + EVERY, &acp), 1);
+        assert_eq!(taken(&c, 1)[0].0, "antigravity-acp");
+        // The shared command and the other one at the start, the shared command again when its time came.
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
     }
 
     /// The command itself: its output is read by the paths; a failed exit, a timeout, an output over the cap or a program that cannot

@@ -809,19 +809,32 @@ impl Supervisor {
         })
     }
 
-    /// ADR-0091 Amendment A: the `[quota.command]` of each kind that has a terminal agent running now, once per kind.
+    /// ADR-0091 Amendment A and B: the `[quota.command]` of each kind that has an agent running now that has a program of its own to ask
+    /// (a terminal agent, or an adapter or structured agent whose process runs), once per kind. A stopped or given-up adapter agent does
+    /// not count. Kinds that name the same command are run once by the node ([`crate::quota_command::QuotaCommands::look`]).
     pub fn quota_commands(&self) -> Vec<(String, agora_adapters::manifest::QuotaCommand)> {
         let mut out: Vec<(String, agora_adapters::manifest::QuotaCommand)> = Vec::new();
-        for e in self.agents.values().filter(|e| e.terminal.is_some()) {
-            if out.iter().any(|(k, _)| *k == e.agent.kind) {
+        let kinds = self
+            .agents
+            .values()
+            .filter(|e| e.terminal.is_some())
+            .map(|e| &e.agent.kind)
+            .chain(
+                self.adapters
+                    .values()
+                    .filter(|e| e.running)
+                    .map(|e| &e.agent.kind),
+            );
+        for kind in kinds {
+            if out.iter().any(|(k, _)| k == kind) {
                 continue;
             }
             if let Some(c) = self
                 .kinds
-                .get(&e.agent.kind)
+                .get(kind)
                 .and_then(|k| k.manifest.quota.as_ref()?.command.clone())
             {
-                out.push((e.agent.kind.clone(), c));
+                out.push((kind.clone(), c));
             }
         }
         out

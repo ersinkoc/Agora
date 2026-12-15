@@ -211,3 +211,10 @@ manifest field is trusted to name the program; a folder manifest could set it, w
 The validator, the node's run filter and the per-program dedup; the manifest line and fixture of `antigravity-acp`; T50's wording. The
 red tests are written: a structured kind's quota command is accepted when its program is the ACP program and refused for another, and
 the node reads it for a running adapter agent, once per program (`adapter_agents.rs`, `a_kinds_usage_command_is_read_for_a_running_adapter_agent_once_per_kind`).
+
+**Built (t-6707 step 1, 2026-12-16).** `Manifest::own_program` (launch, else ACP argv, else adapter command) is the program a `[quota.command]` may run
+(`manifest::validate`); `Supervisor::quota_commands` takes the kind of every running terminal agent and of every running adapter or structured
+agent; `QuotaCommands::look` keys a run by the command's `argv`, so `antigravity` and `antigravity-acp` run `agy usage --json` once per 5
+minutes and each gets the reading under its own name. `antigravity-acp.toml` (2026.12.16.1, engine 35) carries agy's `[quota.command]`; its
+fixture is `antigravity`'s (a test requires the two commands to be equal). T50 names the field. OpenCode and WrongStack: the probes (t-6707
+steps 2 and 3) need the person's OK for the real binaries and are not done.

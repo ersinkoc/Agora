@@ -2,8 +2,8 @@ kind = "antigravity-acp"
 display_name = "Antigravity"
 # ADR-0123: who serves its models.
 provider = "google"
-version = "2026.11.13.2"
-min_engine = 2
+version = "2026.12.16.1"
+min_engine = 35
 
 # L2: Antigravity's `agy` CLI as an Agent Client Protocol server over stdio (`agy acp`, agy 1.5.6 `--help` on Windows). Not yet run
 # through `agora acp-bridge` against the real program. The node runs it through the bridge, so there is no terminal. The flag
@@ -11,6 +11,16 @@ min_engine = 2
 # chooses the option below (ADR-0059).
 [structured]
 acp = { argv = ["agy", "acp"] }
+
+# ADR-0091 Amendment B (t-6707): the same plan windows as the `antigravity` kind, from the same `agy` and the same account:
+# `agy usage --json` (agy 1.5.28; key paths checked on blackview, 2026-12-12, see antigravity.toml). The command is this kind's own
+# program (the first word of `[structured] acp.argv`); the node runs it while an agent of either kind runs, once per 5 minutes for both.
+[quota.command]
+argv = ["agy", "usage", "--json"]
+select = "command.data.groups[].buckets[]"
+remaining_fraction = "remaining_fraction"
+window = "window"
+resets = "reset_time"
 
 # ADR-0059: added to the ACP server command (`agy acp --dangerously-skip-permissions`); never preselected, and the node's
 # `skip_permissions` policy decides whether it may be used. Taken from `agy acp --help` of agy 1.5.6 as the Windows agent saw it

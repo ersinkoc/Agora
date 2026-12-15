@@ -558,16 +558,16 @@ made before `[quota]` existed gives no plan limits; the node prints one line at 
 
 ### A command the tool offers (`[quota.command]`, ADR-0091 Amendment A)
 `[quota.command]` (`min_engine = 35`, instead of `[[quota.window]]` and `at`, and without needing `[usage.file]`) reads the windows from a
-command's JSON output. `argv` is the kind's own program (it must be `[process] launch`'s first word) and its arguments, at most 16, none
+command's JSON output. `argv` is the kind's own program (it must be the first word of `[process] launch`, else of `[structured] acp.argv`, else of `[adapter] command`: ADR-0091 Amendment B) and its arguments, at most 16, none
 empty. `select` is the dotted path of the windows' array; a key written `name[]` takes every element of the array there
 (`command.data.groups[].buckets[]`). Each window gives exactly one of `percent` (0 to 100) and `remaining_fraction` (0 to 1, read as
 `(1 − fraction) × 100` used; outside 0..1 the window is skipped), exactly one of `minutes` (as for `[quota]`) and `window` (a word of the
 tool's: `5h` is 300 minutes, `weekly` 10 080; any other word skips the window), and `resets` (an RFC 3339 time, or a Unix time as for
 `[quota]`). At most 32 windows of one output are read. The node runs the command only while an agent of the kind runs, at most once every
-5 minutes for the kind (not per agent) and off its supervision loop: without a shell, no standard input, its error output dropped, in the
+5 minutes for the command (not per agent, and kinds that name the same command share one run, each getting the reading) and off its supervision loop: without a shell, no standard input, its error output dropped, in the
 person's home, with the node's environment as an agent of the kind gets it (no run's report socket or token), killed after 10 seconds; a failed exit, a timeout or more than 64 KiB of output is no reading,
 and it is not tried sooner. Only the three numbers per window are kept, and the output itself is never stored, logged or sent; the
-observations go through the same bounds as a file's with `source = "command"`. Shipped for `antigravity` (`agy usage --json`).
+observations go through the same bounds as a file's with `source = "command"`. Shipped for `antigravity` and `antigravity-acp` (`agy usage --json`).
 
 ## Plan limits from a status line (`[status_line]`, ADR-0091 step 4)
 `[status_line]` (`min_engine = 10`) is for a tool that gives its status line command the plan windows on standard input (Claude Code's

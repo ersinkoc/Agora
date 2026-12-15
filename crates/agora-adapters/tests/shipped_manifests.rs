@@ -900,15 +900,31 @@ fn the_quota_command_fixtures_give_the_windows_the_output_says() {
             continue;
         }
         let manifest = Manifest::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let Some(command) = manifest.quota.and_then(|q| q.command) else {
+        let Some(command) = manifest.quota.clone().and_then(|q| q.command) else {
             continue;
         };
+        // Amendment B: the kind's own program, a terminal kind's launch or a structured kind's ACP one.
         assert_eq!(
-            command.argv.first(),
-            manifest.process.launch.first(),
+            command.argv.first().map(String::as_str),
+            manifest.own_program(),
             "{}",
             manifest.kind
         );
+        // A structured kind that shares the program of a terminal kind (`antigravity-acp` and `antigravity`: the same `agy usage --json`)
+        // names the same command and reads the same output: the terminal kind's fixture covers both, and the two must not drift apart.
+        if manifest.process.launch.is_empty() {
+            let terminal =
+                Manifest::parse(&std::fs::read_to_string(root().join("antigravity.toml")).unwrap())
+                    .unwrap();
+            assert_eq!(
+                Some(&command),
+                terminal.quota.as_ref().and_then(|q| q.command.as_ref()),
+                "{} names the terminal kind's command",
+                manifest.kind
+            );
+            checked += 1;
+            continue;
+        }
         let dir = root().join("fixtures").join(&manifest.kind);
         let output = std::fs::read(dir.join("quota-command.json")).unwrap();
         let got: String = agora_adapters::usage::quota_from_command(&output, &command)
@@ -924,7 +940,10 @@ fn the_quota_command_fixtures_give_the_windows_the_output_says() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 1, "antigravity reads `agy usage --json`");
+    assert_eq!(
+        checked, 2,
+        "antigravity and antigravity-acp read `agy usage --json`"
+    );
 }
 
 /// ADR-0059: every shipped `[[launch.option]]` label (and ADR-0066 `[[launch.setting]]` label) is a message the windows can show: it is

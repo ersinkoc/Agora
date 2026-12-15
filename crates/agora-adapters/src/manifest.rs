@@ -1438,6 +1438,17 @@ impl Resume {
 }
 
 impl Manifest {
+    /// ADR-0091 Amendment B: the program the kind starts for its agents, the only one a `[quota.command]` may run: the first word of
+    /// `[process] launch` (a terminal kind), else of `[structured] acp.argv`, else of `[adapter] command`.
+    pub fn own_program(&self) -> Option<&str> {
+        self.process
+            .launch
+            .first()
+            .or_else(|| self.structured.as_ref()?.acp.as_ref()?.argv.first())
+            .or_else(|| self.adapter.as_ref()?.command.first())
+            .map(String::as_str)
+    }
+
     /// ADR-0057: whether the input box, as `input_box` captured it (`got`), holds `text` that the node typed into it at once: exactly that
     /// text, whitespace ignored (a wrapped line still counts), or (t-3219) for a text longer than the kind's `[paste_fold] over`, the
     /// kind's one placeholder for it and nothing else. A shorter text never stands behind a placeholder, so one there is someone else's.
@@ -2013,7 +2024,9 @@ impl Manifest {
                         && !c.argv.is_empty()
                         && c.argv.len() <= MAX_QUOTA_COMMAND_ARGS
                         && c.argv.iter().all(|a| !a.is_empty() && !a.contains('\0'))
-                        && self.process.launch.first() == c.argv.first()
+                        && self
+                            .own_program()
+                            .is_some_and(|p| c.argv.first().map(String::as_str) == Some(p))
                         && select_ok
                         && one_of(&c.percent, &c.remaining_fraction)
                         && one_of(&c.minutes, &c.window)
@@ -4676,6 +4689,47 @@ mod usage_tests {
         ] {
             assert!(Manifest::parse(&bad).is_err(), "{why}");
         }
+    }
+
+    /// ADR-0091 Amendment B: the kind's own program is `[process] launch[0]`, else `[structured] acp.argv[0]`, else `[adapter] command[0]`,
+    /// and a `[quota.command]` may run only that one.
+    #[test]
+    fn a_quota_command_runs_the_program_a_structured_or_adapter_kind_starts() {
+        const CMD: &str = "[quota.command]\nargv = [\"agy\", \"usage\", \"--json\"]\nselect = \"w[]\"\nremaining_fraction = \"f\"\nwindow = \"n\"\nresets = \"r\"\n";
+        let head = "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 35\n";
+        let acp = format!("{head}[structured]\nacp = {{ argv = [\"agy\", \"acp\"] }}\n{CMD}");
+        let m = Manifest::parse(&acp).expect("an ACP kind's own program");
+        assert_eq!(m.own_program(), Some("agy"));
+        assert!(m.quota.unwrap().command.is_some());
+        let adapter = format!("{head}[adapter]\ncommand = [\"agy\", \"--adapter\"]\n{CMD}");
+        assert!(
+            Manifest::parse(&adapter).is_ok(),
+            "an adapter kind's own program"
+        );
+        for (bad, why) in [
+            (
+                acp.replace("[\"agy\", \"usage\"", "[\"sh\", \"usage\""),
+                "another program than the ACP one",
+            ),
+            (
+                adapter.replace("[\"agy\", \"usage\"", "[\"sh\", \"usage\""),
+                "another program than the adapter's",
+            ),
+            (
+                acp.replace("min_engine = 35", "min_engine = 34"),
+                "an engine below 35",
+            ),
+        ] {
+            assert!(Manifest::parse(&bad).is_err(), "{why}");
+        }
+        // A terminal kind keeps its launch program first, even when it also names an ACP one.
+        let both = format!(
+            "{head}[process]\nlaunch = [\"k\"]\n[structured]\nacp = {{ argv = [\"agy\", \"acp\"] }}\n{CMD}"
+        );
+        assert!(
+            Manifest::parse(&both).is_err(),
+            "launch wins over the ACP program"
+        );
     }
 
     /// ADR-0154: `[sessions]` reads a folder under the home (or the tool's own, which an account's replaces), names plain paths, needs
