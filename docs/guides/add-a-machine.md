@@ -112,6 +112,19 @@ in **My machines**, or select it as the **Machine** in **Start an agent**.
 **macOS:** the first time, macOS asks whether `agora` may find devices on your local network. Allow it (System Settings > Privacy &
 Security > Local Network), or the machine cannot reach your Agora: `agora status` then says the local service is not connected, and why.
 
+## Check an agent's installed version
+
+As the owner, open **Machines**, choose an **Online** machine and scroll to **Agent updates**.
+Find the agent by name. **Installed version** is the version on that machine. **Installed version unknown**
+means the machine could not report a version. The agent may still be installed.
+
+- **Last checked** tells you when the updater looked for a newer version. **Last updated** tells you
+  when it last ran an update. A missing check tells you nothing about whether an update is available.
+- If the agent supports it, choose **Check for update**, then **Check**. Look for **Up to date** or
+  **Version … available**. Checking leaves the installed program unchanged.
+- Choose **Update** to run the agent's own updater. A running agent keeps using its current program
+  until you restart it. Some agents can report a version without offering an update button.
+
 ## Let a machine keep a standby copy
 
 Another machine can take over if you lose the one running your Agora. To give it a copy, first sign in as the owner with
