@@ -75,6 +75,17 @@ project; **Machine** above that list groups the agents by machine instead. On **
 - From a terminal on that machine, the same is possible: `agora agent start KIND --cwd FOLDER`, `agora agent list`, `agora agent
   stop AGENT_ID` (`agora agent kinds` lists the kinds this machine can start).
 
+## Switch conversations in a Claude Code terminal
+
+In 0.3.76 on Linux and macOS, use the main interactive Claude Code terminal to switch conversations.
+Type `/resume` and choose an earlier conversation from the same project folder and account, or type
+`/clear` to start a fresh conversation. Once the machine verifies the switch, **Resume** and restart
+both return to the conversation you just opened. A subagent or a one-off command cannot change that choice.
+
+If the machine cannot verify the switch or another agent already has that conversation open, the saved
+choice stays the same. If you see “A report named a different conversation”, choose **Start an agent**
+and select **Continue one** under **Start with** to pick the conversation yourself.
+
 ## If something goes wrong
 
 | You see | Do |
