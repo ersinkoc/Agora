@@ -503,7 +503,7 @@ fn git_bash_path(p: &Path) -> String {
 
 /// The settings file of `format = "claude_settings_json"`: `hooks` (ADR-0118) and `statusLine` (ADR-0091 step 4), each when given, and
 /// nothing else, so the file can change no permission, environment or other setting of the tool. The hooks' commands are quoted for the
-/// shell given with them: [`HookShell::Posix`] on Unix, [`HookShell::GitBash`] on Windows (t-5183).
+/// shell given with them. A native PowerShell entry also selects that shell explicitly (t-6723).
 pub fn claude_settings(
     hooks: Option<(&crate::manifest::HooksSpec, HookShell)>,
     status: Option<(
@@ -641,7 +641,10 @@ fn hooks_value(
     let hooks: serde_json::Map<String, serde_json::Value> = events_by_name(spec)
         .into_iter()
         .map(|(name, list)| {
-            let entry = |e: &crate::manifest::HookEvent, hook: serde_json::Value| {
+            let entry = |e: &crate::manifest::HookEvent, mut hook: serde_json::Value| {
+                if shell == HookShell::PowerShell {
+                    hook["shell"] = json!("powershell");
+                }
                 let mut entry = serde_json::Map::new();
                 if let Some(m) = &e.matcher {
                     entry.insert("matcher".into(), json!(m));

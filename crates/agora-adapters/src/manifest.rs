@@ -37,7 +37,8 @@ use serde::Deserialize;
 /// 37: `[sessions] id_filename`, check a ledger id without scanning session contents (ADR-0179).
 /// 38: [sessions] append_system_prompt, a terminal tool supporting --append-system-prompt.
 /// 39: [update] explicit check result templates (ADR-0181).
-pub const ENGINE_VERSION: u32 = 39;
+/// 40: [hooks] windows_powershell_min_version, a version-gated fallback for a Claude hooks file (ADR-0118, t-6723).
+pub const ENGINE_VERSION: u32 = 40;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -1090,6 +1091,8 @@ pub struct HooksSpec {
     /// `"git_bash"` (engine 26, t-5183): a hooks file ([`HOOK_FORMATS`]) run in the Git Bash the tool finds, which the node finds the
     /// same way as for the status line, so the manifest also needs `[status_line] windows_bash_env`.
     pub windows_shell: Option<String>,
+    /// Minimum tool version as [major, minor, patch] for the native PowerShell fallback of a `claude_settings_json` hooks file.
+    pub windows_powershell_min_version: Option<[u32; 3]>,
     /// A dotted path in the hook's standard input JSON that holds the session id.
     pub session: Option<String>,
     /// How long the screen must read another state on every check before it replaces a hook's (1000..=60000).
@@ -2389,6 +2392,13 @@ impl Manifest {
             _ => true,
         }) {
             return Err(at("windows_shell"));
+        }
+        if h.windows_powershell_min_version.is_some()
+            && (self.min_engine < 40
+                || h.format != "claude_settings_json"
+                || h.windows_shell.as_deref() != Some("git_bash"))
+        {
+            return Err(at("windows_powershell_min_version"));
         }
         if HOOK_FLAG_FORMATS.contains(&h.format.as_str()) {
             if self.min_engine < 19 {
@@ -5281,6 +5291,27 @@ mod hooks_tests {
         assert!(at(26, &format!("{hooks}{no_env}")).is_err());
         let flags = "[hooks]\nformat = \"codex_config_flags\"\nwindows_shell = \"git_bash\"\n[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n";
         assert!(at(26, flags).is_err(), "not beside an argument format");
+
+        let native = hooks.replace(
+            "windows_shell = \"git_bash\"",
+            "windows_shell = \"git_bash\"\nwindows_powershell_min_version = [2, 1, 309]",
+        );
+        let h = at(40, &format!("{native}{status}")).unwrap().hooks.unwrap();
+        assert_eq!(h.windows_powershell_min_version, Some([2, 1, 309]));
+        assert!(at(39, &format!("{native}{status}")).is_err());
+        assert!(at(
+            40,
+            &format!(
+                "{}{status}",
+                native.replace("windows_shell = \"git_bash\"\n", "")
+            )
+        )
+        .is_err());
+        assert!(at(
+            40,
+            &format!("{}{status}", native.replace("[2, 1, 309]", "[2, 1]"))
+        )
+        .is_err());
     }
 
     #[test]

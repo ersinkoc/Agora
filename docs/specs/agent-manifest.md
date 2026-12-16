@@ -895,8 +895,11 @@ reads neither quoting. The arguments are the same for every agent of the node, a
 none. Unix ignores the key. A hooks file (`claude_settings_json`) is given on Windows only with `windows_shell = "git_bash"`
 (`min_engine = 26`, t-5183, [the check](../reviews/2026-12-09-claude-code-hooks-windows.md)): the tool runs a command hook in Git
 Bash, so each command keeps the POSIX quoting, with the program's path written with `/` and without the long-path prefix. The node
-writes the file only when it finds Git Bash the way it does for the status line, so the manifest also needs `[status_line]
-windows_bash_env`; without Git Bash there are no hooks (the screen rules alone), and a confined Windows agent gets none.
+writes the file when it finds Git Bash the way it does for the status line, so the manifest also needs `[status_line]
+windows_bash_env`. Engine 40 accepts `windows_powershell_min_version` for the native PowerShell fallback (t-6723).
+It takes three nonnegative integers for the tool's major, minor and patch version and requires
+`format = "claude_settings_json"` and `windows_shell = "git_bash"`. Shipped manifests use Git Bash for this format.
+Without Git Bash the launch keeps screen detection. A confined Windows agent gets no hooks file.
 
 Following Claude Code's session after `/resume` or `/clear` (ADR-0118 Amendment B) works on Linux and macOS only until
 Windows is measured further. The node keeps the current session ID when the reporter is below a shell wrapper.

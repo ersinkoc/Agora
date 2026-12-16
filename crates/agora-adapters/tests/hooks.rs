@@ -115,19 +115,41 @@ fn the_shipped_claude_code_manifest_reports_these_events() {
 /// name in the manifest's order, a matcher only where one is given, every command the same report command as Claude Code's, quoted
 /// for a POSIX shell and then as a TOML string (a path with a quote and a backslash stays one word and one string).
 #[test]
-fn the_powershell_settings_keep_session_start_a_powershell_command() {
-    let spec = Manifest::parse(MANIFEST).unwrap().hooks.unwrap();
+fn every_powershell_hook_selects_its_shell_including_the_stand() {
+    let text = MANIFEST
+        .replace("min_engine = 1", "min_engine = 34")
+        .replace(
+            "session = \"session_id\"",
+            "session = \"session_id\"\nstand = \"async_rewake\"\nstand_max_s = 120",
+        )
+        .replace(
+            "name = \"Stop\"\nstate = \"idle\"",
+            "name = \"Stop\"\nstate = \"idle\"\nmail = \"stop\"",
+        );
+    let spec = Manifest::parse(&text).unwrap().hooks.unwrap();
     let settings = agora_adapters::inject::claude_settings(
         Some((&spec, HookShell::PowerShell)),
         None,
-        Path::new("C:\\Program Files\\agora.exe"),
+        Path::new("C:\\Program O'Brien O’Neil\\agora.exe"),
     );
     let settings: serde_json::Value = serde_json::from_str(&settings).unwrap();
     let command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
         .as_str()
         .unwrap();
-    assert!(command.starts_with("& '"), "{command}");
+    assert!(
+        command.starts_with("& 'C:\\Program O''Brien O’’Neil\\agora.exe'"),
+        "{command}"
+    );
     assert!(command.contains("--event 'SessionStart'"), "{command}");
+    for entries in settings["hooks"].as_object().unwrap().values() {
+        for entry in entries.as_array().unwrap() {
+            assert_eq!(entry["hooks"][0]["shell"], "powershell");
+        }
+    }
+    assert_eq!(
+        settings["hooks"]["Stop"][1]["hooks"][0]["asyncRewake"],
+        true
+    );
 }
 
 #[test]
