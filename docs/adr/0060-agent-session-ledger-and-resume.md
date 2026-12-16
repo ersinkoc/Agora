@@ -99,7 +99,9 @@ The maintainer accepted this change on 2026-12-16, as relayed by the project lea
 2. The node's current local policy and the new process's confinement decide what can be restored. If they forbid the saved permission-skipping choice, the node omits it, resumes in an asking mode, and reports a stable reason that the window translates. The existing refusal for a structured agent that independently loads a forbidden mode still applies if the node cannot establish an asking mode.
 3. The window shows the effective launch mode on the resumed agent with the existing “Runs without asking” indicator. The fallback reason describes the choice the node omitted.
 4. The owner can set `resume.restore_permissions = false` in the local node policy to disable this restoration. It defaults to enabled. Resume eligibility, the survivor check, and the explicit approval needed for a new launch keep their existing rules.
-5. These rules apply to terminal and structured agents. “Start again” starts a new session and uses its regular launch authorization.
+5. These rules apply to terminal and structured agents.
+
+**Amendment B scope (Accepted, 2026-12-16).** The project leader confirmed how to apply the maintainer's request, “son ne ise aynen gelmeli”, to a kind that gave the node no native session id. When the owner presses “Start again” for an interrupted agent with no recorded native session id, the new session can use the owner's previously confirmed launch option under the same ledger, manifest and current policy checks. That prior confirmation applies to this agent and requires no second confirmation. The window shows the effective mode or why the saved choice was omitted. Automatic resume still requires a native session id. Choosing to start a new session when the old id is known uses regular launch authorization.
 
 **Consequences:** a manifest field (`[resume] continue` and `continue_argv`, `docs/specs/agent-manifest.md`), a ledger field (sent at),
 a policy line, the node's automatic-resume path, tests with `agora-fake-agent` (working → message; needs-you, idle, a person's Resume
