@@ -217,12 +217,14 @@ Built under card t-3343 in steps of an hour or less, each reviewed; for 0.3.58.
   node with the fake agent's adapter confined by its kind's line: the adapter is the node's own child, runs with `NoNewPrivs`, and
   its agent becomes idle, before and after the program's file was replaced (seen failing with the step's pipes mode broken).
 
-## Amendment A (Proposed 2026-12-12, t-6584): a confined agent survives its node's restart: the holder is its parent, the node's own step confines it
+## Amendment A (Accepted 2026-12-16, t-6584): a confined agent survives its node's restart: the holder is its parent, the node's own step confines it
 
 Proposed by gmktec-ubuntu/agent-41 on agent-224's card, from the plan
 [`docs/reviews/2026-12-12-confined-agents-survive-a-node-restart-plan.md`](../reviews/2026-12-12-confined-agents-survive-a-node-restart-plan.md),
 which agent-224 reviewed (3a70fd49d). This takes the decision on option (a) that this ADR left open, in a form that differs from
-(a) as written above. It waits for the maintainer's decision, and nothing of it is built before then.
+(a) as written above.
+
+Status: Accepted 2026-12-16, the maintainer, 2026-12-16 (quote on [decisions.md](../backlog/decisions.md)); the earlier status was Proposed.
 
 **Context.** A confined agent ends when its node's process ends, by a restart or an update: F2662 in
 [the restart audit](../reviews/2026-12-12-evidence-audit-restart-from-window.md), proved on a real node.

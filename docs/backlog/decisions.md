@@ -19,20 +19,12 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-- **ADR-0160 Amendment A: a confined agent survives its node's restart or update** (t-6584, gmktec-ubuntu/agent-41, 2026-12-12; the
-  plan is `docs/reviews/2026-12-12-confined-agents-survive-a-node-restart-plan.md`). Today the holder keeps only unconfined agents, so
-  a confined one ends at every node restart or update. Linux: the holder becomes the agent's parent by starting the node's own step
-  (`StartStep`) and never reads or applies a confinement; the node checks the process (`NoNewPrivs`, namespace ids) before calling it
-  confined, failing closed. macOS: `StartConfined`. Windows is left for its own card. A kept agent runs under the confinement it started
-  with (a restart is not a policy event). No schema change; capability `node.holder.confined.v1` so the restart dialog stops listing
-  kept agents as stopping. Unproved risk: AppArmor attaching through `execveat`; if it fails, the node starts those agents itself, never
-  weaker. Recommendation: accept (agent-224). Measured since (f65a35be9, gmktec): the profile attaches through `execveat` of the
-  profiled file, so the Linux step holds; an image replaced before the node restarts is unmeasured and fails closed.
+Nothing waits here today: the maintainer answered every open question on 2026-12-16 (the first entry under "Decided, waiting on the build").
 
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
 The maintainer asked for a card for every remaining piece of work and an ADR sweep. The seventh-round answers are recorded below.
-Item 46 is still open here (item 39 was decided (c) on 2026-12-13, afternoon). The confined-agent restart proposal above and the product-name choice also remain open.
+Item 46 is still open here (item 39 was decided (c) on 2026-12-13, afternoon). The product-name choice also remains open (the confined-agent restart proposal was accepted on 2026-12-16).
 The full numbered questions and alternatives are in this file's history at `a2faebe9a`.
 
 39. **t-6677** (a Decide card could not be added: the board is full) `FlowList`, a node-local read of the kept flows and the checks
@@ -69,6 +61,31 @@ automations) comes after P5; ADR-0114 Amendment E (t-6685) comes as its own prop
 GitHub first; t-6658 (name, logo, domain) is the maintainer's own choice and has no recommendation.
 
 ## Decided, waiting on the build
+
+- **2026-12-16, everything that waited, answered in one line.** The maintainer, to the leader (agent-224): "evet evet evet ne soruyorsan en dogrusu ne ise ona evet"
+  ("yes yes yes, what are you asking, yes to whatever is most correct"). Every item below was put to him with our recommendation, so each
+  is accepted as recommended:
+  - **ADR-0160 Amendment A** (t-6584): a confined agent survives its node's restart (Linux `StartStep` through the holder, macOS
+    `StartConfined`, Windows left for its own card). **Accepted.** agent-42 builds it step by step, each reviewed by agent-224.
+  - **ADR-0050 Amendment D** (t-8590): the exact-file read grant for one confined run's hook settings on Windows. **Accepted.**
+    agent-246 builds it; the Windows launch and ACL code is risky and gets a review before the push.
+  - **ADR-0187** (desktop certificate discovery, the crate boundary): accepted earlier in `e816fc6ae`, confirmed.
+  - **Schema** for the append-only owner-window status of the root updater (t-8317 step 5): OK. Its numbers are posted in `#project`
+    before the schema is written.
+  - **Windows Sandbox proof for t-6723**: approved, throwaway, nothing installed on the host, no sign-in tokens printed.
+  - **0.3.80 freeze** that night (tagged v0.3.80 the same day).
+  - **The ten cards the Review sheet marked SOR** ([the sheet](../reviews/2026-12-16-review-sheet.md)), each answered "as recommended":
+    - t-8588, t-8700, t-8829, t-8989, t-8990 (audit and migration reports, no commit): accept "no defect found / passed" as written.
+      For t-8588, the hidden notes of ADR-0185 steps 06/08/14 are handled in the later steps, no new card.
+    - t-8590: ADR-0050 Amendment D accepted (above).
+    - t-8728: leave the `restore_drill` 5 s recovery target as it is, not loosened; the measurement is a note in
+      [follow-ups](follow-ups.md).
+    - t-8778: the 40 command prefixes that no guide names stay in the usage pages for now; a guide mentions one when it next touches it.
+    - t-8834: accepted as "proof test done, one open decision"; the decision (stored marker after an automatic reconnect, ADR-0100
+      decision 2) stays on t-8862.
+    - t-8934: the install scripts bring the desktop app by default in 0.3.80 (`--no-desktop` skips it; skipped without a graphical
+      session or as root). The unsigned `96a98155e` is not rewritten (that would rewrite history); the Windows script run on WHITE is
+      still owed.
 
 - **2026-12-16, desktop certificate discovery (t-8933).** [ADR-0187](../adr/0187-desktop-certificate-discovery.md) was accepted in
   `e816fc6ae` after the maintainer asked to continue. Desktop and node share the TLS bootstrap behind an optional

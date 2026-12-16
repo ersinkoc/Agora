@@ -196,9 +196,9 @@ now names `Users` and `Everyone` only, the groups every confined token still hol
   `a_write_entry_for_the_logon_sid_is_no_broad_write_grant` (folder and socket; red with the old refusal).
 - Nothing else changes. The self-grant path (`SELF_GRANT_WRITE_OWNER`, off) still uses the logon SID for its own grant.
 
-## Amendment D (Proposed, 2026-12-16, t-8590) — Read access to one confined run's hook settings
+## Amendment D (Accepted, 2026-12-16, t-8590) — Read access to one confined run's hook settings
 
-Status: Proposed
+Status: Accepted 2026-12-16, the maintainer, 2026-12-16 (quote on [decisions.md](../backlog/decisions.md)); the earlier status was Proposed.
 
 ADR-0118 gives an agent a node-generated settings file when its confinement can open that exact file.
 On Windows, propose an explicit exception for this file beneath the node's protected directory.

@@ -554,7 +554,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     busy threads: 0 of 5, took 20 to 25 s; alone 5 of 5) and fixed: the start's time limit is 300 s and the bound 200 s, since a start ended
     by the limit is not `StartTooLarge` anyway (after: 5 of 5 under the same load);
   - `agora` `tests/restore_drill.rs:299` (`the restored hub's present took 6478 ms, over the 5 s recovery target`): that 5 s is the
-    approved recovery target of `docs/design/backup-restore.md`, measured in the test, so slower than 5 s under load is a finding, not a slip;
+    approved recovery target of `docs/design/backup-restore.md`, measured in the test, so slower than 5 s under load is a finding, not a slip. Measured (agent-249, 2026-12-16): unloaded 0.5 s, with 8 busy processes
+    2.4 to 2.8 s, and a starved core goes over the 5 s target. That is a real performance bound, not a test slip, and the target is not
+    loosened (the maintainer, 2026-12-16: leave it as it is);
   - `agora` `tests/acp.rs:958` and `tests/hub_dial.rs:346`: not reproduced, no fix from reading.
 - Three `agora-node` tests failed in one parallel run of the whole lib on WHITE (agent-134, 2026-12-15, tip `8196baa21`: 1808 passed,
   4 failed, the fourth being the checkpoint-fetch test fixed with it), then passed alone (5 of 5 each), under every CPU-only
