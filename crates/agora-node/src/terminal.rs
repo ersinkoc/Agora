@@ -625,8 +625,14 @@ pub struct TerminalHandle {
     line: Arc<InputLine>,
     /// ADR-0118 decision 2: the token this process was given to report its own state with (`AGORA_REPORT_TOKEN`), when it was.
     report_token: Option<String>,
+    /// Commands installed on this process through the native Claude hooks, if selected.
+    native_session_hooks: Option<Box<NativeSessionHooks>>,
     /// t-5867: where this terminal is listed for its input and size ([`Self::list_in`]); taken out of the list first when dropped.
     listed: Option<(Arc<Terminals>, TerminalKey)>,
+}
+
+struct NativeSessionHooks {
+    commands: Vec<String>,
 }
 
 /// ADR-0117: how many writes of input reached a terminal's process, and when the last one did (milliseconds since [`input_epoch`], plus
@@ -1006,6 +1012,7 @@ impl TerminalHandle {
             inputs: Arc::default(),
             line: Arc::default(),
             report_token: None,
+            native_session_hooks: None,
             listed: None,
         })
     }
@@ -1028,6 +1035,19 @@ impl TerminalHandle {
     /// taken up from the holder, which reports through the screen until its next launch).
     pub fn report_token(&self) -> Option<&str> {
         self.report_token.as_deref()
+    }
+
+    #[must_use]
+    pub(crate) fn with_native_session_hooks(mut self, commands: Option<Vec<String>>) -> Self {
+        self.native_session_hooks =
+            commands.map(|commands| Box::new(NativeSessionHooks { commands }));
+        self
+    }
+
+    pub(crate) fn native_session_hooks(&self) -> Option<&[String]> {
+        self.native_session_hooks
+            .as_ref()
+            .map(|hooks| hooks.commands.as_slice())
     }
 
     /// Marks this process as started in a scope of its own, now (see [`Self::scoped_at`]).
@@ -2241,6 +2261,7 @@ mod tests {
             inputs: Arc::default(),
             line: Arc::default(),
             report_token: None,
+            native_session_hooks: None,
             listed: None,
         };
         let (tx, rx) = std::sync::mpsc::channel();
@@ -2284,6 +2305,7 @@ mod tests {
             inputs: Arc::default(),
             line: Arc::default(),
             report_token: None,
+            native_session_hooks: None,
             listed: None,
         };
         let inner = &handle.inner;

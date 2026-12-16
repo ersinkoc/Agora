@@ -5,6 +5,131 @@
 use super::lifecycle::{program_missing_from, restart_needed};
 use super::*;
 
+/// The native settings considered again for each new Windows process.
+#[derive(Debug, Clone)]
+pub(super) struct NativeClaudeHooks {
+    pub(super) floor: [u32; 3],
+    pub(super) bash_env: String,
+    pub(super) base_args: Vec<String>,
+    pub(super) native_args: Vec<String>,
+    pub(super) path: PathBuf,
+    pub(super) settings: String,
+    pub(super) session_commands: Vec<String>,
+}
+
+impl NativeClaudeHooks {
+    fn for_spawn(&self, cfg: &mut PtyConfig) -> Option<Vec<String>> {
+        if launch_env(cfg, "PATH") != std::env::var_os("PATH") {
+            return None;
+        }
+        let bash = launch_env(cfg, &self.bash_env);
+        if !matches!(
+            agora_platform::status_line_shell(true, bash.as_deref()),
+            Some(agora_platform::StatusLineShell::PowerShell(_))
+        ) {
+            return None;
+        }
+        let program = cfg.argv.first()?;
+        let path = Path::new(program);
+        let executable = if path.is_absolute() {
+            path.to_path_buf()
+        } else if path.file_name()? == path.as_os_str() {
+            crate::doctor::locate(program)?
+        } else {
+            return None;
+        };
+        // A wrapper may select a different binary when the actual arguments are used.
+        if !executable.is_absolute()
+            || !executable
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        {
+            return None;
+        }
+        let selected = executable.to_str()?.to_owned();
+        let commands = self.select(&mut cfg.argv, || self.probe(&executable))?;
+        cfg.argv[0] = selected;
+        Some(commands)
+    }
+
+    fn probe(&self, executable: &Path) -> Option<[u32; 3]> {
+        let mut cmd = std::process::Command::new(executable);
+        cmd.arg("--version")
+            .env_clear()
+            .current_dir(self.path.parent()?);
+        // Keep Windows runtime discovery without handing the probe a launch's logins or report token.
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            cmd.env("SystemRoot", root);
+        }
+        agora_platform::no_console_window(&mut cmd);
+        let (status, bytes) =
+            crate::doctor::output_within(cmd, Duration::from_secs(2), 256).ok()?;
+        if !status.success() || bytes.len() == 256 {
+            return None;
+        }
+        claude_version(&bytes)
+    }
+
+    fn select(
+        &self,
+        argv: &mut [String],
+        version: impl FnOnce() -> Option<[u32; 3]>,
+    ) -> Option<Vec<String>> {
+        let len = self.base_args.len();
+        if len == 0 || len != self.native_args.len() {
+            return None;
+        }
+        let mut matches = argv
+            .get(1..)?
+            .windows(len)
+            .enumerate()
+            .filter(|(_, args)| *args == self.base_args);
+        let (index, _) = matches.next()?;
+        if matches.next().is_some() || version()? < self.floor {
+            return None;
+        }
+        agora_platform::write_private(&self.path, self.settings.as_bytes()).ok()?;
+        argv[index + 1..index + 1 + len].clone_from_slice(&self.native_args);
+        Some(self.session_commands.clone())
+    }
+}
+
+fn claude_version(output: &[u8]) -> Option<[u32; 3]> {
+    let version = std::str::from_utf8(output).ok()?.trim();
+    let version = version.strip_suffix(" (Claude Code)").unwrap_or(version);
+    let mut parts = version.split('.');
+    let mut number = || {
+        let part = parts.next()?;
+        if !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        part.parse::<u32>().ok()
+    };
+    let version = [number()?, number()?, number()?];
+    parts.next().is_none().then_some(version)
+}
+
+fn launch_env(cfg: &PtyConfig, name: &str) -> Option<std::ffi::OsString> {
+    cfg.env
+        .iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| std::ffi::OsString::from(value))
+        .or_else(|| {
+            (!cfg.env_remove.iter().any(|key| {
+                if let Some(prefix) = key.strip_suffix('*') {
+                    name.get(..prefix.len())
+                        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+                } else {
+                    key.eq_ignore_ascii_case(name)
+                }
+            }))
+            .then(|| std::env::var_os(name))
+            .flatten()
+        })
+}
+
 /// What [`Supervisor::plan_terminal`] found, for [`SpawnPlan::spawn`].
 pub(super) struct Planned {
     pub(super) id: AgentId,
@@ -20,6 +145,7 @@ pub(super) struct Planned {
     pub(super) launch_file: Option<crate::gitconfig::LaunchFile>,
     pub(super) scoped: bool,
     pub(super) report_token: Option<String>,
+    pub(super) native_claude_hooks: Option<NativeClaudeHooks>,
     pub(super) namespaced: bool,
     /// The kind's program and where it may be installed, for a start that failed (`agent.program_missing`).
     pub(super) program: Option<(String, Vec<PathBuf>)>,
@@ -73,9 +199,17 @@ impl SpawnPlan {
         mut self,
         folder: Option<&agora_platform::HeldFolder>,
     ) -> Result<TerminalHandle, SupervisorError> {
-        let Some(planned) = self.planned.take() else {
+        let Some(mut planned) = self.planned.take() else {
             // A plan is spawned once: `spawn` takes it by value.
             return Err(SupervisorError::Spawn("spawned twice".into()));
+        };
+        let native_session_hooks = if planned.report_token.is_some() {
+            planned
+                .native_claude_hooks
+                .take()
+                .and_then(|native| native.for_spawn(&mut planned.cfg))
+        } else {
+            None
         };
         let before = SystemTime::now();
         let stamp = planned.stamp;
@@ -94,7 +228,14 @@ impl SpawnPlan {
                 .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
             hook(&id, t.pid(), before_ms);
         }
-        started.map(|t| if stamp { t.started_after(before) } else { t })
+        started.map(|t| {
+            let t = t.with_native_session_hooks(native_session_hooks);
+            if stamp {
+                t.started_after(before)
+            } else {
+                t
+            }
+        })
     }
 }
 
@@ -121,6 +262,7 @@ fn spawn_planned(
         launch_file,
         scoped,
         report_token,
+        native_claude_hooks: _,
         namespaced,
         program,
         stamp: _,
@@ -275,5 +417,67 @@ impl Drop for AdapterPlan {
         if self.planned.take().is_some() {
             self.temp.take_back();
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_native_hook_probe_requires_an_unambiguous_stable_version() {
+        assert_eq!(
+            claude_version(b"2.1.348 (Claude Code)\r\n"),
+            Some([2, 1, 348])
+        );
+        assert_eq!(claude_version(b"2.1.309\n"), Some([2, 1, 309]));
+        for output in [
+            "2.1.348-beta",
+            "2..348",
+            "2.1.348.1",
+            "other 2.1.348",
+            "2.1.348\nother",
+        ] {
+            assert_eq!(claude_version(output.as_bytes()), None);
+        }
+    }
+
+    #[test]
+    fn a_restart_with_an_older_claude_leaves_the_native_settings_unused() {
+        let path = std::env::temp_dir().join(format!(
+            "agora-native-claude-restart-{}.json",
+            std::process::id()
+        ));
+        let advance = || NativeClaudeHooks {
+            floor: [2, 1, 309],
+            bash_env: "CLAUDE_CODE_GIT_BASH_PATH".into(),
+            base_args: vec!["--settings".into(), "status.json".into()],
+            native_args: vec!["--settings".into(), path.to_string_lossy().into_owned()],
+            path: path.clone(),
+            settings: "{}".into(),
+            session_commands: vec!["native SessionStart".into()],
+        };
+        let base = ["claude.exe", "--settings", "status.json"].map(str::to_owned);
+        let mut initial = base.clone();
+        let commands = advance().select(&mut initial, || Some([2, 1, 348]));
+        assert_eq!(commands.unwrap(), ["native SessionStart"]);
+        assert_eq!(initial[2], path.to_string_lossy());
+
+        // The native file survives the node, while the new plan starts from the status file.
+        assert!(path.is_file());
+        let mut restarted = base.clone();
+        assert!(advance()
+            .select(&mut restarted, || Some([2, 1, 308]))
+            .is_none());
+        assert_eq!(restarted, base);
+        let mut duplicate = base.clone().to_vec();
+        duplicate.extend_from_slice(&base[1..]);
+        assert!(advance()
+            .select(&mut duplicate, || panic!(
+                "ambiguous arguments must not probe"
+            ))
+            .is_none());
+        std::fs::remove_file(path).unwrap();
     }
 }

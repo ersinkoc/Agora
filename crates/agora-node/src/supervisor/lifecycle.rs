@@ -266,6 +266,9 @@ impl Supervisor {
             launch_file,
             scoped,
             report_token,
+            native_claude_hooks: (!self.self_report_off && sb.level == crate::sandbox::Level::Off)
+                .then(|| extras.native_claude_hooks.clone())
+                .flatten(),
             namespaced,
             program: self.program_of(kind),
             stamp: false,

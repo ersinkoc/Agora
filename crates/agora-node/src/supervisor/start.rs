@@ -1181,6 +1181,7 @@ impl Supervisor {
                 argv,
                 read,
                 session_hook_commands: hooks.session_commands,
+                native_claude_hooks: hooks.native_claude_hooks,
                 ..none()
             });
         };
@@ -1315,6 +1316,7 @@ impl Supervisor {
             not_held: false,
             one_file,
             session_hook_commands: hooks.session_commands,
+            native_claude_hooks: hooks.native_claude_hooks,
         })
     }
 }

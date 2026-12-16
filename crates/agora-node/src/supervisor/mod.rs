@@ -205,6 +205,7 @@ struct Extras {
     one_file: Option<OneFile>,
     /// ADR-0118 C: the SessionStart commands the node installed for this launch.
     session_hook_commands: Vec<String>,
+    native_claude_hooks: Option<spawn_plan::NativeClaudeHooks>,
 }
 
 /// ADR-0122 Amendment C: the two forms of a one-file kind's `[mcp] flag`, which lead `Extras::argv`.

@@ -107,9 +107,10 @@ impl Supervisor {
             return Err("token");
         }
         let root = terminal.pid();
-        if !peer.is_some_and(|pid| {
-            agora_platform::primary_session_hook(pid, root, &entry.extras.session_hook_commands)
-        }) {
+        let commands = terminal
+            .native_session_hooks()
+            .unwrap_or(&entry.extras.session_hook_commands);
+        if !peer.is_some_and(|pid| agora_platform::primary_session_hook(pid, root, commands)) {
             return Err("process");
         }
         let kind = &entry.agent.kind;

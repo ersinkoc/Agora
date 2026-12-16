@@ -898,8 +898,10 @@ Bash, so each command keeps the POSIX quoting, with the program's path written w
 writes the file when it finds Git Bash the way it does for the status line, so the manifest also needs `[status_line]
 windows_bash_env`. Engine 40 accepts `windows_powershell_min_version` for the native PowerShell fallback (t-6723).
 It takes three nonnegative integers for the tool's major, minor and patch version and requires
-`format = "claude_settings_json"` and `windows_shell = "git_bash"`. Shipped manifests use Git Bash for this format.
-Without Git Bash the launch keeps screen detection. A confined Windows agent gets no hooks file.
+`format = "claude_settings_json"` and `windows_shell = "git_bash"`. Without Git Bash, the fallback requires a known
+PowerShell shell and a verified version of the native executable selected for that launch. The node checks each new
+process, including after a restart. Shipped manifests omit the floor and use screen detection when Git Bash is absent.
+A confined Windows agent gets no hooks file.
 
 Following Claude Code's session after `/resume` or `/clear` (ADR-0118 Amendment B) works on Linux and macOS only until
 Windows is measured further. The node keeps the current session ID when the reporter is below a shell wrapper.

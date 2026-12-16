@@ -7,6 +7,7 @@ pub(super) struct HookLaunch {
     pub(super) args: Vec<String>,
     pub(super) read: Vec<PathBuf>,
     pub(super) session_commands: Vec<String>,
+    pub(super) native_claude_hooks: Option<super::spawn_plan::NativeClaudeHooks>,
 }
 
 impl Supervisor {
@@ -51,7 +52,8 @@ impl Supervisor {
         // ADR-0118 step 5 (t-2569): hooks given as arguments go where the platform knows the shell the tool runs them in (on Windows,
         // PowerShell when the manifest says so and one is there). A hooks file goes where its POSIX quoting is read: Unix, and on
         // Windows (t-5183) a kind whose tool runs its hooks in Git Bash, when the node finds that Git Bash for the status line too (the
-        // file holds both, quoted for one shell). Without Git Bash there the tool's own choice is unknown, so no hooks.
+        // file holds both, quoted for one shell). Without Git Bash this first file contains only the status line.
+        // The native fallback, when declared, is selected later for the executable actually spawned.
         let (hooks, hook_shell) = match manifest.and_then(|m| m.hooks.as_ref()) {
             Some(h) if agora_adapters::manifest::HOOK_FLAG_FORMATS.contains(&h.format.as_str()) => {
                 match agora_platform::hook_shell(h.windows_shell.as_deref() == Some("powershell")) {
@@ -104,19 +106,18 @@ impl Supervisor {
             || status.as_ref().map(|(s, _)| s.format.as_str()),
             |h| Some(h.format.as_str()),
         );
-        let text = match format {
-            Some("claude_settings_json") => {
-                let own = status.as_ref().and_then(|(spec, _)| own_status_line(spec));
-                agora_adapters::inject::claude_settings(
-                    hooks.map(|h| (h, hook_shell)),
-                    status
-                        .as_ref()
-                        .map(|(spec, shell)| (*spec, own.as_ref(), shell)),
-                    &endpoint.command,
-                )
-            }
-            _ => return Ok(HookLaunch::default()),
-        };
+        if format != Some("claude_settings_json") {
+            return Ok(HookLaunch::default());
+        }
+        let own = status.as_ref().and_then(|(spec, _)| own_status_line(spec));
+        let status_config = status
+            .as_ref()
+            .map(|(spec, shell)| (*spec, own.as_ref(), shell));
+        let text = agora_adapters::inject::claude_settings(
+            hooks.map(|h| (h, hook_shell)),
+            status_config,
+            &endpoint.command,
+        );
         let file = root.join(format!("{}.json", id.as_str()));
         std::fs::create_dir_all(root).map_err(|e| SupervisorError::Spawn(e.to_string()))?;
         agora_platform::write_private(&file, text.as_bytes())
@@ -127,7 +128,7 @@ impl Supervisor {
             return Err(SupervisorError::Spawn("hooks: not a plain file".into()));
         }
         // One flag names the file: `[hooks] flag` when the kind has hooks (the manifest checks `[status_line] flag` says the same).
-        let args = match (hooks, status) {
+        let args = match (hooks, status.as_ref()) {
             (Some(h), _) => agora_adapters::inject::hooks_args(h, &file),
             (None, Some((s, _))) => agora_adapters::inject::status_line_args(s, &file),
             (None, None) => Ok(Vec::new()),
@@ -138,21 +139,38 @@ impl Supervisor {
         // Keep the commands from the settings the node wrote. Never read a
         // possibly edited settings file when attributing a report.
         let session_commands = if hook_shell == agora_platform::HookShell::GitBash {
-            let settings: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|e| SupervisorError::Spawn(format!("hooks: {e}")))?;
-            settings["hooks"]["SessionStart"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|entry| entry["hooks"][0]["command"].as_str().map(str::to_owned))
-                .collect()
+            session_hook_commands(&text)?
         } else {
             Vec::new()
+        };
+        let native_claude_hooks = match (manifest.and_then(|m| m.hooks.as_ref()), &status) {
+            (Some(spec), Some((status, agora_platform::StatusLineShell::PowerShell(_)))) => {
+                spec.windows_powershell_min_version.and_then(|floor| {
+                    let path = file.with_extension("powershell.json");
+                    let native_args = agora_adapters::inject::hooks_args(spec, &path).ok()?;
+                    let settings = agora_adapters::inject::claude_settings(
+                        Some((spec, agora_platform::HookShell::PowerShell)),
+                        status_config,
+                        &endpoint.command,
+                    );
+                    Some(super::spawn_plan::NativeClaudeHooks {
+                        floor,
+                        bash_env: status.windows_bash_env.clone()?,
+                        base_args: args.clone(),
+                        native_args,
+                        path,
+                        session_commands: session_hook_commands(&settings).ok()?,
+                        settings,
+                    })
+                })
+            }
+            _ => None,
         };
         Ok(HookLaunch {
             args,
             read: vec![file, endpoint.command.clone()],
             session_commands,
+            native_claude_hooks,
         })
     }
 
@@ -2259,6 +2277,17 @@ impl AdapterSkills {
         env.extend(skills.map(|s| s.env.clone()));
         env
     }
+}
+
+fn session_hook_commands(text: &str) -> Result<Vec<String>, SupervisorError> {
+    let settings: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| SupervisorError::Spawn(format!("hooks: {e}")))?;
+    Ok(settings["hooks"]["SessionStart"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["hooks"][0]["command"].as_str().map(str::to_owned))
+        .collect())
 }
 
 /// ADR-0091 step 4: the person's own status line command, from the user-level settings file `[status_line]` names (the folder in its
