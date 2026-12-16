@@ -1612,13 +1612,14 @@ mod hub_tests {
             agent_id: "ghost".into(),
             ..lead.clone()
         };
-        let flow = "format = 1\nname = \"lead-dev\"\nslots = [\"developer\"]\n\n\
+        let flow_named = |name: &str| {
+            format!("format = 1\nname = \"{name}\"\nslots = [\"developer\"]\n\n\
              [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give-developer\"\n\n\
              [[steps]]\nid = \"give-developer\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"wait-developer\"\n\n\
              [[steps]]\nid = \"wait-developer\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"tell-leader\"\n\n\
-             [[steps]]\nid = \"tell-leader\"\nkind = \"message\"\nto = \"leader\"\ntext = \"Done.\"\nnext = \"take\"\n"
-            .as_bytes()
-            .to_vec();
+             [[steps]]\nid = \"tell-leader\"\nkind = \"message\"\nto = \"leader\"\ntext = \"Done.\"\nnext = \"take\"\n")
+        .into_bytes()
+        };
         let ux = Revision { id: 2, revision: 2 };
         let pin = |agent_run: u8, role: Revision| v::SpecialistFlowBinding {
             slot: "developer".into(),
@@ -1629,18 +1630,21 @@ mod hub_tests {
             run_id: vec![agent_run; 16],
         };
         // `domain`: true signs the specialist message, false the ordinary one (a stripped-pins signature).
-        let pinned = |to: v::TeamAgentIdentity,
-                      pins: Vec<v::SpecialistFlowBinding>,
-                      expected: u64,
-                      device: &str,
-                      domain: bool| {
+        let pinned_with = |name: &str,
+                           nonce: &str,
+                           to: v::TeamAgentIdentity,
+                           pins: Vec<v::SpecialistFlowBinding>,
+                           expected: u64,
+                           device: &str,
+                           domain: bool| {
+            let flow = flow_named(name);
             let mut s = v::FlowStatement {
                 project_id: "p".into(),
-                name: "lead-dev".into(),
+                name: name.into(),
                 flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
                     .as_ref()
                     .to_vec(),
-                flow: flow.clone(),
+                flow,
                 bindings: vec![v::FlowRoleBinding {
                     slot: "developer".into(),
                     to: Some(v::flow_role_binding::To::Agent(to)),
@@ -1650,7 +1654,7 @@ mod hub_tests {
                 team_version: expected + 1,
                 issued_at_ms: real,
                 expires_at_ms: real + 60 * 60 * 1000,
-                nonce: "0123456789abcdef0123456789abcdef".into(),
+                nonce: nonce.into(),
                 signer_device_id: device.into(),
                 signature: vec![0; 64],
             };
@@ -1666,6 +1670,21 @@ mod hub_tests {
             });
             e.statement = Some(s);
             e
+        };
+        let pinned = |to: v::TeamAgentIdentity,
+                      pins: Vec<v::SpecialistFlowBinding>,
+                      expected: u64,
+                      device: &str,
+                      domain: bool| {
+            pinned_with(
+                "lead-dev",
+                "0123456789abcdef0123456789abcdef",
+                to,
+                pins,
+                expected,
+                device,
+                domain,
+            )
         };
         let request = |e: &v::SpecialistFlowEnable| v::CommandRequest {
             command: Some(v::command_request::Command::SpecialistFlowEnable(e.clone())),
@@ -1685,6 +1704,7 @@ mod hub_tests {
                 )
                 .collect()
         };
+        let final_record: Vec<u8>;
         let list = v::BoardCall {
             from_agent: "lead".into(),
             project_id: "p".into(),
@@ -1863,6 +1883,83 @@ mod hub_tests {
             );
             let (view, pos) = hub.view();
             assert_eq!(crate::server::snapshot_of(&view, pos).flows.len(), 1);
+            // Competing enables made against the same team version (version 3): the first took version 4, so the others are stale, even
+            // the same flow with the same pins signed again, and none of them stores anything.
+            let events = events_of(&hub);
+            let same_again = pinned_with(
+                "lead-dev",
+                "fedcba9876543210fedcba9876543210",
+                lead.clone(),
+                vec![pin(2, ux)],
+                3,
+                "d1",
+                true,
+            );
+            let other_flow = pinned_with(
+                "lead-dev-b",
+                "0123456789abcdef0123456789abcdef",
+                lead.clone(),
+                vec![pin(2, ux)],
+                3,
+                "d1",
+                true,
+            );
+            for rival in [&same_again, &other_flow, &good] {
+                assert_eq!(code(&hub, rival, "owner"), invalid("team_version"));
+            }
+            assert_eq!(events_of(&hub), events, "a stale competitor stores nothing");
+            assert_eq!(hub.boards.team("p").version(), 4);
+            assert_eq!(
+                pinned_changes(&hub).len(),
+                1,
+                "exactly one enable committed"
+            );
+            // A store that fails while another flow replaces it: the old flow stays, in memory and after a reopen, and the same request
+            // succeeds once the store answers.
+            let second = pinned_with(
+                "lead-dev-b",
+                "0123456789abcdef0123456789abcdef",
+                lead.clone(),
+                vec![pin(2, ux)],
+                4,
+                "d1",
+                true,
+            );
+            let blocker = rusqlite::Connection::open(&path).unwrap();
+            blocker.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+            assert_eq!(code(&hub, &second, "owner").0, ErrorCode::Internal);
+            blocker.execute_batch("ROLLBACK;").unwrap();
+            drop(blocker);
+            assert_eq!(hub.boards.team("p").version(), 4, "the team is put back");
+            assert_eq!(
+                hub.boards.team("p").flow().map(|f| f.statement.clone()),
+                Some(agora_protocol::flow::specialist_record(&good)),
+                "the first flow is still the one in force"
+            );
+            assert_eq!(events_of(&hub), events, "nothing stored by the failed one");
+            let again = {
+                let mut g = hub.lock();
+                hub.shared_specialist_enable(&mut g, "p", &second, "owner", now)
+                    .unwrap()
+            };
+            assert_eq!((again.team_version, again.name.as_str()), (5, "lead-dev-b"));
+            assert_eq!(
+                hub.boards.team("p").flow().map(|f| f.statement.clone()),
+                Some(agora_protocol::flow::specialist_record(&second))
+            );
+            assert_eq!(
+                pinned_changes(&hub)
+                    .iter()
+                    .map(|c| c.state)
+                    .collect::<Vec<_>>(),
+                [
+                    v::FlowState::Enabled as i32,
+                    v::FlowState::Replaced as i32,
+                    v::FlowState::Enabled as i32
+                ],
+                "the retry replaced the first flow once"
+            );
+            final_record = agora_protocol::flow::specialist_record(&second);
         }
         // Opened again: the board comes back with the pinned flow's record, not dropped as an unreadable statement.
         let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
@@ -1871,9 +1968,11 @@ mod hub_tests {
         let kept = team
             .flow()
             .expect("the pinned flow is restored with the board");
-        assert_eq!(kept.version, 4);
-        assert!(agora_protocol::flow::decode_record(&kept.statement)
-            .is_some_and(|r| matches!(r, agora_protocol::flow::StoredFlow::Specialist(_))));
+        assert_eq!(kept.version, 5);
+        assert_eq!(
+            kept.statement, final_record,
+            "the persisted record is byte for byte the one that was enabled"
+        );
         drop(hub);
         let _ = std::fs::remove_dir_all(&dir);
     }
