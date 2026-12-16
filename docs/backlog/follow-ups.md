@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Linux root updater: stale progress and interrupted submissions** (t-8317, ADR-0151 Amendment B, 2026-12-16).
+  A stopped updater can leave its last phase in the protected status record. Have doctor distinguish an expired applying phase
+  from an active one, with a timed fixture on both sides of the systemd timeout. A publisher interrupted before cleanup can leave
+  a private temporary directory in the inbox. Prove cleanup on retry with an interrupted fake submission, a valid later submission,
+  and a link outside the inbox whose target stays intact.
 - **Web bundle: two more cuts, both decided against for now** (t-7222, 2026-12-15, **decision**).
   The first cut (85b22fce6, `apps/web/pruneEncode.ts`) freed 17.8 kB of the embedded dist. Measured on 157c11783, the rest of the 40 kB
   goal needs two changes the maintainer rejected for now: (a) take the Gallery and Catalog pages (`#/gallery`, `#/catalog`;

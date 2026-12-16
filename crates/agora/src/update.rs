@@ -385,12 +385,17 @@ pub(crate) fn create_staging_dir(base: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// Downloads `version` into `dir`, checks it and returns the path of the new program.
+struct DownloadedProgram {
+    program: PathBuf,
+    signed_manifest: Option<(Vec<u8>, String)>,
+}
+
 fn fetch(
     base: &str,
     version: &str,
     o: &Opts,
     dir: &Path,
-) -> Result<PathBuf, (&'static str, String)> {
+) -> Result<DownloadedProgram, (&'static str, String)> {
     let (triple, ext) = target().ok_or((
         key!("cli-update-failed"),
         "no release for this platform".to_string(),
@@ -440,7 +445,10 @@ fn fetch(
     // t-581 F2: a signature binds the bytes, not the version, so a release host could serve an older signed program under a newer
     // tag. The program must say it is the version it was fetched as (`agora --version` prints `Agora X.Y.Z` in every language).
     match program_version(&file) {
-        Some(got) if got == version => Ok(file),
+        Some(got) if got == version => Ok(DownloadedProgram {
+            program: file,
+            signed_manifest: None,
+        }),
         got => Err((key!("cli-update-version-mismatch"), got.unwrap_or_default())),
     }
 }
@@ -454,7 +462,7 @@ fn fetch_with_manifest(
     o: &Opts,
     url: &str,
     file: &Path,
-) -> Result<PathBuf, (&'static str, String)> {
+) -> Result<DownloadedProgram, (&'static str, String)> {
     use agora_node::release;
     let fail = |e: String| (key!("cli-update-failed"), e);
     let refused = |e: agora_protocol::Error| {
@@ -488,17 +496,19 @@ fn fetch_with_manifest(
         agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
     )
     .map(|b| String::from_utf8_lossy(&b).into_owned());
-    let manifest = match (sig, o.unsigned) {
+    let (manifest, signed) = match (sig, o.unsigned) {
         (Ok(sig), _) => {
             let key_file = o
                 .release_key
                 .clone()
                 .unwrap_or_else(|| home().join("release-key"));
             let key = release::pinned_key(&key_file).map_err(refused)?;
-            release::verify_manifest(bytes.as_slice(), &sig, &key).map_err(refused)?
+            let manifest =
+                release::verify_manifest(bytes.as_slice(), &sig, &key).map_err(refused)?;
+            (manifest, (!o.unsigned).then_some(sig))
         }
         // A release published without the release key: only when the person typed --unsigned, every other check holding.
-        (Err(_), true) => release::read_manifest(&bytes).map_err(refused)?,
+        (Err(_), true) => (release::read_manifest(&bytes).map_err(refused)?, None),
         (Err(_), false) => return Err((key!("cli-update-signature"), String::new())),
     };
     let entry = release::entry(&manifest, version, release::channel_of(version), triple)
@@ -512,7 +522,10 @@ fn fetch_with_manifest(
     }
     release::check_program(file, &entry).map_err(refused)?;
     match program_version(file) {
-        Some(got) if got == version => Ok(file.to_path_buf()),
+        Some(got) if got == version => Ok(DownloadedProgram {
+            program: file.to_path_buf(),
+            signed_manifest: signed.map(|sig| (bytes, sig)),
+        }),
         got => Err((key!("cli-update-version-mismatch"), got.unwrap_or_default())),
     }
 }
@@ -595,6 +608,73 @@ pub(crate) fn typed_key_missing(say: &Say, o: &Opts) -> Option<ExitCode> {
         &[("path", key.display().to_string().into())],
     );
     Some(ExitCode::from(2))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RootSubmission {
+    Manual,
+    InboxUnwritable,
+    WatcherInactive,
+    Busy,
+    Incomplete,
+    Queued,
+}
+
+fn submit_root_update(base: &str, version: &str, download: &DownloadedProgram) -> RootSubmission {
+    use agora_node::release::MANIFEST_FILE;
+    use agora_node::root_step::{managed, signed_release::MAX_CHECKSUM_BYTES};
+    use std::io::ErrorKind;
+
+    let (Some((manifest, signature)), Some((target, _))) = (&download.signed_manifest, target())
+    else {
+        return RootSubmission::Manual;
+    };
+    let inbox = match agora_platform::RootUpdateInbox::open(Path::new(managed::INBOX)) {
+        Ok(inbox) => inbox,
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::Unsupported) => {
+            return RootSubmission::Manual;
+        }
+        Err(_) => return RootSubmission::InboxUnwritable,
+    };
+    if !agora_platform::root_update_watcher_active() {
+        return RootSubmission::WatcherInactive;
+    }
+    let (Some(stage), Some(asset)) = (
+        download.program.parent(),
+        download
+            .program
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str),
+    ) else {
+        return RootSubmission::Incomplete;
+    };
+    let signature_name = format!("{asset}.sig");
+    let checksum_name = format!("{asset}.sha256");
+    let root = format!("{}/v{version}", base.trim_end_matches('/'));
+    let sidecars = [
+        (&signature_name, agora_protocol::sshsig::MAX_SIGNATURE_TEXT),
+        (&checksum_name, MAX_CHECKSUM_BYTES),
+    ];
+    let retained = (|| {
+        for (name, max) in sidecars {
+            let data =
+                fetch_small(&format!("{root}/{name}"), max).map_err(std::io::Error::other)?;
+            std::fs::write(stage.join(name), data)?;
+        }
+        std::fs::write(stage.join(MANIFEST_FILE), manifest)?;
+        std::fs::write(stage.join(format!("{MANIFEST_FILE}.sig")), signature)
+    })();
+    if retained.is_err() {
+        return RootSubmission::Incomplete;
+    }
+    match managed::publish(inbox, stage, target) {
+        Ok(()) => RootSubmission::Queued,
+        Err(error) if error.kind() == ErrorKind::WouldBlock => RootSubmission::Busy,
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            RootSubmission::InboxUnwritable
+        }
+        Err(_) => RootSubmission::Incomplete,
+    }
 }
 
 pub fn update(say: &Say, o: &Opts) -> ExitCode {
@@ -682,17 +762,17 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         return ExitCode::from(1);
     };
     // The new program lands beside the old one first, so the final step is one rename on the same disk.
-    let result = fetch(&base, &wanted, o, &dir).and_then(|file| {
+    let result = fetch(&base, &wanted, o, &dir).and_then(|download| {
         let mut beside = exe.clone().into_os_string();
         beside.push(".new");
         let beside = PathBuf::from(beside);
-        std::fs::copy(&file, &beside)
+        std::fs::copy(&download.program, &beside)
             .and_then(|_| agora_platform::replace_executable(&beside, &exe))
-            .map_err(|e| (key!("cli-update-failed"), e.to_string()))
+            .map_err(|e| (key!("cli-update-failed"), e.to_string()))?;
+        Ok(download)
     });
-    let _ = std::fs::remove_dir_all(&dir);
-    match result {
-        Ok(()) => {
+    let result = match result {
+        Ok(download) => {
             say.out(
                 key!("cli-update-done"),
                 &[("version", wanted.clone().into())],
@@ -747,19 +827,53 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
                     agora_platform::service_restart_command,
                 )
             });
-            match (&step, &moved) {
-                (Some(step), _) => step.say(say),
-                (None, Some(m)) => m.say(say),
-                (None, None) => {}
+            let submission = if step
+                .as_ref()
+                .is_some_and(crate::confinementcmd::RootStep::needs_install)
+                && moved.as_ref().is_some_and(|profile| {
+                    profile.named() == Path::new(agora_protocol::ROOT_STEP_PROGRAM)
+                }) {
+                submit_root_update(&base, &wanted, &download)
+            } else {
+                RootSubmission::Manual
+            };
+            match submission {
+                RootSubmission::Queued => say.out(
+                    key!("cli-root-update-queued"),
+                    &[("version", wanted.clone().into())],
+                ),
+                RootSubmission::InboxUnwritable => {
+                    say.out(key!("cli-root-update-inbox-unwritable"), &[])
+                }
+                RootSubmission::WatcherInactive => {
+                    say.out(key!("cli-root-update-watcher-inactive"), &[])
+                }
+                RootSubmission::Busy => say.out(key!("cli-root-update-busy"), &[]),
+                RootSubmission::Incomplete => say.out(key!("cli-root-update-submit-failed"), &[]),
+                RootSubmission::Manual => {}
             }
-            crate::confinementcmd::RootStep::leave_note(step.as_ref(), &home(), &wanted);
+            if submission != RootSubmission::Queued {
+                match (&step, &moved) {
+                    (Some(step), _) => step.say(say),
+                    (None, Some(m)) => m.say(say),
+                    (None, None) => {}
+                }
+            }
+            let manual_step = if submission == RootSubmission::Queued {
+                None
+            } else {
+                step.as_ref()
+            };
+            crate::confinementcmd::RootStep::leave_note(manual_step, &home(), &wanted);
             ExitCode::SUCCESS
         }
         Err((id, reason)) => {
             say.err(id, &[("reason", reason.into())]);
             ExitCode::from(1)
         }
-    }
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    result
 }
 
 /// ADR-0019 Amendment C, C0 (t-5509): on the machine that runs the hub (its data folder is there), the release `agora update` installed

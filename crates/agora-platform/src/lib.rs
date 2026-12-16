@@ -1179,6 +1179,62 @@ pub fn require_root_update_pin(path: &std::path::Path) -> io::Result<()> {
     }
 }
 
+/// A Linux update inbox pinned to its directory inode. Opening also checks the fixed root-owned parent.
+pub struct RootUpdateInbox(std::fs::File);
+
+impl RootUpdateInbox {
+    pub fn open(path: &std::path::Path) -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        return linux::open_user_root_update_inbox(path).map(Self);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = path;
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+
+    /// Publish this release after all its files have been verified or retained for root verification.
+    pub fn publish(self, source: &std::path::Path, assets: &[(String, u64)]) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        return linux::publish_root_update_assets(&self.0, source, assets);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (&self.0, source, assets);
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+}
+
+/// Check whether the installed Linux updater watcher can receive a new submission.
+pub fn root_update_watcher_active() -> bool {
+    #[cfg(target_os = "linux")]
+    return linux::root_update_watcher_active();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// Read the fixed small status file through its protected parent, without following a link.
+pub fn read_root_update_status(path: &std::path::Path, max: u64) -> io::Result<Vec<u8>> {
+    #[cfg(target_os = "linux")]
+    return linux::read_root_update_status(path, max);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (path, max);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Publish a root-owned status record for the local node. The caller serializes root updates.
+pub fn write_root_update_status(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    return linux::write_root_update_status(path, bytes);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (path, bytes);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// A locked Linux root update directory. The private stage and installed program share the
 /// destination filesystem. The inbox is the only directory writable by the service account.
 pub struct RootUpdateFiles {

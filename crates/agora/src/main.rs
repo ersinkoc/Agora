@@ -981,6 +981,14 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
     use agora_node::doctor::Status;
     Some(match (c.id, c.status) {
         ("version", _) => key!("doctor-version"),
+        ("root-update-current", _) => key!("doctor-root-update-current"),
+        ("root-update-applying", _) => key!("doctor-root-update-applying"),
+        ("root-update-restart-pending", _) => key!("doctor-root-update-restart-pending"),
+        ("root-update-marker-blocked", _) => key!("doctor-root-update-marker-blocked"),
+        ("root-update-blocked", _) => key!("doctor-root-update-blocked"),
+        ("root-update-inbox", _) => key!("doctor-root-update-inbox"),
+        ("root-update-status", _) => key!("doctor-root-update-status"),
+        ("root-update-watcher", _) => key!("doctor-root-update-watcher"),
         ("pty", Status::Ok) => key!("doctor-pty"),
         ("pty", _) => key!("doctor-pty-unsupported"),
         ("local-sockets", Status::Ok) => key!("doctor-local-sockets"),
@@ -1173,6 +1181,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
     checks.extend(alternatescmd::doctor(o));
     // ADR-0151 decision 4: the AppArmor profile that gives confined agents namespaces names a program an update moved.
     checks.extend(confinementcmd::doctor());
+    checks.extend(rootstepcmd::doctor());
     // Certificates last 90 days and renew themselves (ADR-0085): the days left, and what a refused renewal needs.
     checks.extend(certs::checks_now(&hubcli::link_dir(), &hubcli::hub_dir(o)));
     // ADR-0067 rung 3: how the hub is reached from outside this machine, and whether the screen password protects it.

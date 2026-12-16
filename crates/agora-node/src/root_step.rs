@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub mod install_state;
+pub mod managed;
 pub mod signed_release;
 pub mod transaction;
 

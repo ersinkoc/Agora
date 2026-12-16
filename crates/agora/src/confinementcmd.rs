@@ -241,6 +241,10 @@ pub(crate) struct RootStep {
 }
 
 impl RootStep {
+    pub(crate) fn needs_install(&self) -> bool {
+        self.install.is_some()
+    }
+
     /// ADR-0151 Amendment A (t-6046): what `agora update` leaves in `home` for the node to report, so a window shows the step too:
     /// the note for `wanted` and the install line while the install is owed, else no note (a later update replaces or removes it). A
     /// note that cannot be written leaves the lines above as the only word: the update itself has succeeded.

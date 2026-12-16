@@ -19,6 +19,7 @@ pub enum TransactionError {
     WriteState,
     ReadProgram,
     Submission,
+    MarkerBlocked,
     NoSubmission,
     Replace,
     Verification(agora_protocol::Error),
@@ -34,6 +35,7 @@ impl TransactionError {
             Self::WriteState => "root_update.write_state",
             Self::ReadProgram => "root_update.read_program",
             Self::Submission => "root_update.submission",
+            Self::MarkerBlocked => "root_update.marker_blocked",
             Self::NoSubmission => "root_update.idle",
             Self::Replace => "root_update.replace",
             Self::Verification(error) => match error.code {
@@ -65,6 +67,15 @@ fn read_state(files: &RootUpdateFiles) -> Result<InstallState, TransactionError>
     serde_json::from_slice(&bytes).map_err(|_| TransactionError::ReadState)
 }
 
+/// The last completed authenticated version in the protected ledger.
+pub fn applied_version(files: &RootUpdateFiles) -> Result<String, TransactionError> {
+    let state = read_state(files)?;
+    state
+        .version()
+        .map(str::to_owned)
+        .map_err(TransactionError::State)
+}
+
 fn write_state(files: &RootUpdateFiles, state: &InstallState) -> Result<(), TransactionError> {
     let bytes = serde_json::to_vec(state).map_err(|_| TransactionError::WriteState)?;
     agora_platform::write_private_durable(&files.staging().join(STATE), &bytes)
@@ -80,6 +91,7 @@ fn installed_digest(files: &RootUpdateFiles) -> Result<String, TransactionError>
 trait Replacement {
     fn state(&self) -> Result<InstallState, TransactionError>;
     fn persist(&mut self, state: &InstallState) -> Result<(), TransactionError>;
+    fn applying(&self, _applied: &str, _candidate: &str) {}
     fn destination_digest(&mut self) -> Result<String, TransactionError>;
     fn verified_copy(&mut self, from_inbox: bool) -> Result<VerifiedRelease, TransactionError>;
     fn replace(&mut self) -> Result<(), TransactionError>;
@@ -93,6 +105,7 @@ struct ProtectedReplacement<'a> {
     channel: &'a str,
     require_marker: bool,
     claimed: bool,
+    on_applying: fn(&str, &str),
 }
 
 impl Replacement for ProtectedReplacement<'_> {
@@ -102,6 +115,10 @@ impl Replacement for ProtectedReplacement<'_> {
 
     fn persist(&mut self, state: &InstallState) -> Result<(), TransactionError> {
         write_state(self.files, state)
+    }
+
+    fn applying(&self, applied: &str, candidate: &str) {
+        (self.on_applying)(applied, candidate);
     }
 
     fn destination_digest(&mut self) -> Result<String, TransactionError> {
@@ -114,7 +131,7 @@ impl Replacement for ProtectedReplacement<'_> {
                 self.claimed = self
                     .files
                     .claim_submission()
-                    .map_err(|_| TransactionError::Submission)?;
+                    .map_err(|_| TransactionError::MarkerBlocked)?;
                 if !self.claimed {
                     return Err(TransactionError::NoSubmission);
                 }
@@ -141,7 +158,7 @@ impl Replacement for ProtectedReplacement<'_> {
     }
 }
 
-fn assets(asset: &str) -> [(String, u64); 5] {
+pub(super) fn assets(asset: &str) -> [(String, u64); 5] {
     [
         (MANIFEST_FILE.to_owned(), MAX_MANIFEST_BYTES as u64),
         (format!("{MANIFEST_FILE}.sig"), MAX_SIGNATURE_TEXT as u64),
@@ -282,6 +299,7 @@ pub fn apply_release(
         channel,
         require_marker: false,
         claimed: false,
+        on_applying: |_, _| {},
     })
 }
 
@@ -293,6 +311,17 @@ pub fn apply_submitted(
     target: &str,
     channel: &str,
 ) -> Result<Outcome, TransactionError> {
+    apply_submitted_reporting(files, key_path, target, channel, |_, _| {})
+}
+
+/// Report an authenticated in-progress replacement while the protected stage is locked.
+pub fn apply_submitted_reporting(
+    files: &RootUpdateFiles,
+    key_path: &Path,
+    target: &str,
+    channel: &str,
+    on_applying: fn(&str, &str),
+) -> Result<Outcome, TransactionError> {
     let mut replacement = ProtectedReplacement {
         asset: asset_name(target).map_err(TransactionError::Verification)?,
         files,
@@ -301,6 +330,7 @@ pub fn apply_submitted(
         channel,
         require_marker: true,
         claimed: false,
+        on_applying,
     };
     let result = apply(&mut replacement);
     if replacement.claimed && files.finish_submission().is_err() {
@@ -323,6 +353,7 @@ fn apply(replacement: &mut impl Replacement) -> Result<Outcome, TransactionError
             if staged.sha256() != sha256 || staged.version() != version {
                 return Err(TransactionError::State(StateError::InvalidRecord));
             }
+            replacement.applying(state.version().map_err(TransactionError::State)?, version);
         }
         Recovery::Ready => {
             let staged = replacement.verified_copy(true)?;
@@ -335,6 +366,10 @@ fn apply(replacement: &mut impl Replacement) -> Result<Outcome, TransactionError
                 });
             }
             replacement.persist(&state)?;
+            replacement.applying(
+                state.version().map_err(TransactionError::State)?,
+                staged.version(),
+            );
         }
     }
 

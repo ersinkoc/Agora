@@ -6502,6 +6502,158 @@ pub(crate) fn open_root_update_files(
     })
 }
 
+pub(crate) fn open_user_root_update_inbox(path: &std::path::Path) -> io::Result<fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::MetadataExt;
+
+    if path.file_name() != Some(std::ffi::OsStr::new("inbox")) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let parent = root_update_dir(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    let inbox = root_update_open_at(&parent, c"inbox", libc::O_RDONLY | libc::O_DIRECTORY)?;
+    let meta = inbox.metadata()?;
+    // SAFETY: geteuid has no arguments or pointer dereferences.
+    let uid = unsafe { libc::geteuid() };
+    if uid == 0 || meta.uid() != uid || meta.mode() & 0o7777 != 0o700 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    // SAFETY: the inbox descriptor and the fixed C string are valid.
+    if unsafe {
+        libc::faccessat(
+            inbox.as_raw_fd(),
+            c".".as_ptr(),
+            libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(inbox)
+}
+
+fn root_update_publisher_idle(directory: &std::path::Path) -> io::Result<()> {
+    match fs::symlink_metadata(directory.join("processing")) {
+        Ok(_) => Err(io::ErrorKind::WouldBlock.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn publish_root_update_assets(
+    inbox: &fs::File,
+    source: &std::path::Path,
+    assets: &[(String, u64)],
+) -> io::Result<()> {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    struct PublishLock<'a>(&'a fs::File);
+
+    impl Drop for PublishLock<'_> {
+        fn drop(&mut self) {
+            // SAFETY: this is the locked descriptor. Explicit unlock also covers copies inherited
+            // by another thread's child between fork and exec.
+            unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        }
+    }
+
+    // This advisory lock serializes publishers. The root service coordinates through the markers.
+    let fd = inbox.as_raw_fd();
+    // SAFETY: fd is an open directory descriptor. Never wait on another publisher.
+    if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let _lock = PublishLock(inbox);
+    let directory = std::path::PathBuf::from(format!("/proc/self/fd/{fd}"));
+    root_update_publisher_idle(&directory)?;
+    let stage = directory.join(super::unique_tmp_suffix());
+    fs::DirBuilder::new().mode(0o700).create(&stage)?;
+    let result = (|| {
+        for (name, max) in assets {
+            root_update_asset_name(name)?;
+            let input = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(source.join(name))?;
+            if !input.metadata()?.is_file() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let mut output = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(stage.join(name))?;
+            if io::copy(&mut input.take(max.saturating_add(1)), &mut output)? > *max {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            output.sync_all()?;
+        }
+        let marker = stage.join("ready");
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&marker)?
+            .sync_all()?;
+        match fs::remove_file(directory.join("ready")) {
+            Ok(()) => inbox.sync_all()?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        // With ready withdrawn, a new claim cannot start until every file is in place.
+        root_update_publisher_idle(&directory)?;
+        for (name, _) in assets {
+            fs::rename(stage.join(name), directory.join(name))?;
+        }
+        inbox.sync_all()?;
+        fs::rename(marker, directory.join("ready"))?;
+        inbox.sync_all()
+    })();
+    let _ = fs::remove_dir_all(stage);
+    result
+}
+
+pub(crate) fn read_root_update_status(path: &std::path::Path, max: u64) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+
+    if path.file_name() != Some(std::ffi::OsStr::new("status.json")) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let parent = root_update_dir(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    let input = open_root_update_input(&parent, "status.json", 0, max)?;
+    if input.metadata()?.mode() & 0o7777 != 0o644 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let mut bytes = Vec::new();
+    input.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn write_root_update_status(path: &std::path::Path, contents: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    // SAFETY: geteuid has no arguments or pointer dereferences.
+    if unsafe { libc::geteuid() } != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    root_update_dir(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    if path.file_name() != Some(std::ffi::OsStr::new("status.json")) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    super::write_private_with(path, contents, |temporary, path| {
+        let file = super::open_read_no_follow(temporary)?;
+        file.set_permissions(fs::Permissions::from_mode(0o644))?;
+        file.sync_all()?;
+        super::rename_replace_durable(temporary, path)
+    })
+}
+
 fn open_root_update_input(
     inbox: &fs::File,
     name: &str,
@@ -6770,18 +6922,29 @@ pub(crate) fn enable_root_update_units(uid: u32) -> io::Result<()> {
     root_update_systemctl(&["start", ROOT_UPDATE_WATCH_UNIT])
 }
 
-fn root_update_systemctl(args: &[&str]) -> io::Result<()> {
+fn root_update_systemctl_command() -> std::process::Command {
     use std::process::{Command, Stdio};
 
-    let child = Command::new("/usr/bin/systemctl")
+    let mut command = Command::new("/usr/bin/systemctl");
+    command
         .env_clear()
         .current_dir("/")
         .args(["--system", "--no-ask-password"])
-        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    command
+}
+
+pub(crate) fn root_update_watcher_active() -> bool {
+    root_update_systemctl_command()
+        .args(["is-active", "--quiet", ROOT_UPDATE_WATCH_UNIT])
+        .spawn()
+        .is_ok_and(|child| child_success_before(child, std::time::Duration::from_secs(2)))
+}
+
+fn root_update_systemctl(args: &[&str]) -> io::Result<()> {
+    let child = root_update_systemctl_command().args(args).spawn()?;
     if child_success_before(child, std::time::Duration::from_secs(60)) {
         Ok(())
     } else {
@@ -6873,19 +7036,109 @@ mod root_update_tests {
     }
 
     #[test]
+    fn publisher_prepares_every_asset_before_exposing_ready() {
+        let path = std::env::temp_dir().join(format!(
+            "agora-root-publish-{}{}",
+            std::process::id(),
+            super::super::unique_tmp_suffix()
+        ));
+        let source = path.join("source");
+        let inbox = path.join("inbox");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir(&inbox).unwrap();
+        let first = "agora-fixture";
+        let last = "agora-fixture.sig";
+        fs::write(source.join(first), b"binary").unwrap();
+        let assets = [(first.to_owned(), 8), (last.to_owned(), 8)];
+        let publish =
+            || publish_root_update_assets(&fs::File::open(&inbox).unwrap(), &source, &assets);
+        assert!(publish().is_err());
+        assert!(!inbox.join("ready").exists());
+        assert!(!inbox.join(first).exists());
+        fs::write(source.join(last), b"signature too long").unwrap();
+        assert!(publish().is_err());
+        assert!(!inbox.join("ready").exists());
+        symlink(source.join(first), source.join("linked")).unwrap();
+        fs::remove_file(source.join(last)).unwrap();
+        fs::rename(source.join("linked"), source.join(last)).unwrap();
+        assert!(publish().is_err());
+        assert!(!inbox.join("ready").exists());
+        fs::remove_file(source.join(last)).unwrap();
+        let fifo = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(
+            source.join(last).as_os_str(),
+        ))
+        .unwrap();
+        // SAFETY: fifo is a NUL-terminated path in this test's scratch directory.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert!(publish().is_err());
+        assert!(!inbox.join("ready").exists());
+        fs::remove_file(source.join(last)).unwrap();
+        fs::write(source.join(last), b"signed").unwrap();
+
+        fs::write(inbox.join("processing"), []).unwrap();
+        assert_eq!(publish().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert!(!inbox.join(first).exists());
+        fs::remove_file(inbox.join("processing")).unwrap();
+        fs::create_dir(inbox.join("ready")).unwrap();
+        assert!(publish().is_err());
+        assert!(!inbox.join(first).exists());
+        fs::remove_dir(inbox.join("ready")).unwrap();
+
+        let untouched = path.join("untouched");
+        fs::write(&untouched, b"unchanged").unwrap();
+        symlink(&untouched, inbox.join("ready")).unwrap();
+        publish().unwrap();
+        assert_eq!(fs::read(untouched).unwrap(), b"unchanged");
+        assert_eq!(fs::read(inbox.join(first)).unwrap(), b"binary");
+        assert_eq!(fs::read(inbox.join(last)).unwrap(), b"signed");
+        assert_eq!(fs::metadata(inbox.join("ready")).unwrap().len(), 0);
+        // A concurrent fork can retain a copy of this open file description until exec.
+        let original = fs::File::open(&inbox).unwrap();
+        let inherited = original.try_clone().unwrap();
+        publish_root_update_assets(&original, &source, &assets).unwrap();
+        drop(original);
+        fs::write(source.join(first), b"new").unwrap();
+        publish().unwrap();
+        drop(inherited);
+        assert_eq!(fs::read(inbox.join(first)).unwrap(), b"new");
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
     #[ignore = "requires root in an isolated container and a private AGORA_ROOT_UPDATE_TEST_DIR"]
     fn linux_root_update_copies_privately_and_replaces_the_fixed_program() {
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::PermissionsExt;
 
         let dir = PathBuf::from(std::env::var_os("AGORA_ROOT_UPDATE_TEST_DIR").unwrap());
+        let status = dir.join("status.json");
+        assert_eq!(
+            read_root_update_status(&status, 128).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        write_root_update_status(&status, b"authenticated fixture report").unwrap();
+        assert_eq!(
+            read_root_update_status(&status, 128).unwrap(),
+            b"authenticated fixture report"
+        );
+        fs::remove_file(&status).unwrap();
+        symlink("/dev/null", &status).unwrap();
+        assert!(read_root_update_status(&status, 128).is_err());
         let inbox = dir.join("requests/inbox");
+        assert_eq!(
+            open_user_root_update_inbox(&inbox).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
         let installed = dir.join("agora");
         let submitter = 65534;
         fs::write(&installed, b"old synthetic release").unwrap();
         prepare_root_update(&installed, &inbox, submitter).unwrap();
         prepare_root_update(&installed, &inbox, submitter).unwrap();
         assert!(prepare_root_update(&installed, &inbox, 65533).is_err());
+        assert_eq!(
+            open_user_root_update_inbox(&inbox).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
         let submitted = inbox.join("agora-test-asset");
         fs::write(&submitted, b"new synthetic release").unwrap();
         let path = std::ffi::CString::new(submitted.as_os_str().as_bytes()).unwrap();

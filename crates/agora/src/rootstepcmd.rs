@@ -4,12 +4,12 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use agora_node::root_step::managed::{self, Phase, INBOX};
 use agora_node::root_step::transaction::{self, Outcome, Preview, TransactionError};
 use agora_platform::RootUpdateFiles;
 
 use crate::Say;
 
-const INBOX: &str = "/var/lib/agora-root-update/inbox";
 const CONFIG: &str = "settings.json";
 const PIN: &str = "release-key.pub";
 
@@ -150,6 +150,8 @@ fn setup(uid: u32, baseline: &Path, channel: &str) -> Result<(), &'static str> {
     let data =
         serde_json::to_vec(&configuration(uid, channel)).map_err(|_| "root_update.settings")?;
     put_once(&config, &data)?;
+    let applied = transaction::applied_version(&files).map_err(|error| error.code())?;
+    report(Some(&applied), Phase::Current {});
     drop(files);
     agora_platform::enable_root_update_units(uid).map_err(|_| "root_update.units")
 }
@@ -163,7 +165,9 @@ fn repair(baseline: &Path) -> Result<String, &'static str> {
         crate::update::create_staging_dir(files.staging()).map_err(|_| "root_update.open")?;
     let repaired = transaction::repair_baseline(&files, baseline, &scratch, &pin, target, channel);
     let _ = std::fs::remove_dir_all(scratch);
-    repaired.map_err(|error| error.code())
+    let version = repaired.map_err(|error| error.code())?;
+    report(Some(&version), Phase::Current {});
+    Ok(version)
 }
 
 fn verify() -> Result<Preview, &'static str> {
@@ -178,22 +182,133 @@ fn verify() -> Result<Preview, &'static str> {
     checked.map_err(|error| error.code())
 }
 
+fn report(applied: Option<&str>, phase: Phase) {
+    if managed::write_status(applied, phase).is_err() {
+        eprintln!("root_update.write_status");
+    }
+}
+
 fn apply() -> Result<(), &'static str> {
     let (uid, channel) = read_configuration(&stage()?.join(CONFIG))?;
     let files = established(uid)?;
     let pin = files.staging().join(PIN);
-    match transaction::apply_submitted(&files, &pin, release_target()?, channel) {
-        Ok(Outcome::AlreadyInstalled { version }) => println!("root_update.current {version}"),
+    let applied = transaction::applied_version(&files).ok();
+    match transaction::apply_submitted_reporting(
+        &files,
+        &pin,
+        release_target()?,
+        channel,
+        |applied, version| {
+            report(
+                Some(applied),
+                Phase::Applying {
+                    version: version.into(),
+                },
+            )
+        },
+    ) {
+        Ok(Outcome::AlreadyInstalled { version }) => {
+            report(Some(&version), Phase::Current {});
+            println!("root_update.current {version}");
+        }
         Ok(Outcome::NeedsRestart { version }) => {
+            report(
+                applied.as_deref(),
+                Phase::RestartPending {
+                    version: version.clone(),
+                },
+            );
             agora_platform::restart_root_updated_services()
                 .map_err(|_| "root_update.restart_pending")?;
             transaction::record_restart(&files).map_err(|error| error.code())?;
+            report(Some(&version), Phase::Current {});
             println!("root_update.restarted {version}");
         }
-        Err(TransactionError::NoSubmission) => {}
-        Err(error) => return Err(error.code()),
+        Err(TransactionError::NoSubmission) => {
+            if managed::read_status()
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            {
+                if let Some(version) = &applied {
+                    report(Some(version), Phase::Current {});
+                }
+            }
+        }
+        Err(error) => {
+            let code = error.code();
+            report(applied.as_deref(), Phase::Blocked { code: code.into() });
+            return Err(code);
+        }
     }
     Ok(())
+}
+
+pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
+    use agora_node::doctor::{Check, Status};
+    use std::io::ErrorKind;
+
+    let status = managed::read_status();
+    let inbox = agora_platform::RootUpdateInbox::open(Path::new(INBOX));
+    let mut checks = Vec::new();
+    if (status.is_ok() || inbox.is_ok()) && !agora_platform::root_update_watcher_active() {
+        checks.push(Check {
+            id: "root-update-watcher",
+            status: Status::Warn,
+            detail: "root_update.watcher_inactive".into(),
+            args: Vec::new(),
+        });
+    }
+    if let Err(error) = &inbox {
+        if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::Unsupported) || status.is_ok() {
+            checks.push(Check {
+                id: "root-update-inbox",
+                status: Status::Warn,
+                detail: "root_update.inbox_unwritable".into(),
+                args: Vec::new(),
+            });
+        }
+    }
+    let status = match status {
+        Ok(status) => status,
+        Err(error)
+            if inbox.is_err()
+                && matches!(error.kind(), ErrorKind::NotFound | ErrorKind::Unsupported) =>
+        {
+            return checks;
+        }
+        Err(_) => {
+            checks.push(Check {
+                id: "root-update-status",
+                status: Status::Warn,
+                detail: "root_update.status_unavailable".into(),
+                args: Vec::new(),
+            });
+            return checks;
+        }
+    };
+    if let Some(version) = status.applied {
+        checks.push(Check {
+            id: "root-update-current",
+            status: Status::Ok,
+            detail: version,
+            args: Vec::new(),
+        });
+    }
+    let (id, severity, detail) = match status.phase {
+        Phase::Current {} => return checks,
+        Phase::Applying { version } => ("root-update-applying", Status::Warn, version),
+        Phase::RestartPending { version } => ("root-update-restart-pending", Status::Warn, version),
+        Phase::Blocked { code } if code == "root_update.marker_blocked" => {
+            ("root-update-marker-blocked", Status::Warn, code)
+        }
+        Phase::Blocked { code } => ("root-update-blocked", Status::Warn, code),
+    };
+    checks.push(Check {
+        id,
+        status: severity,
+        detail,
+        args: Vec::new(),
+    });
+    checks
 }
 
 pub(crate) fn run(args: &[OsString], say: &Say) -> ExitCode {

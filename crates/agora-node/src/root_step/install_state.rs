@@ -56,6 +56,13 @@ pub enum Recovery<'a> {
 }
 
 impl InstallState {
+    pub(super) fn version(&self) -> Result<&str, StateError> {
+        self.installed
+            .valid()
+            .then_some(self.installed.version.as_str())
+            .ok_or(StateError::InvalidRecord)
+    }
+
     pub fn from_installed(release: &VerifiedRelease) -> Self {
         Self {
             installed: ReleaseStamp::new(release),

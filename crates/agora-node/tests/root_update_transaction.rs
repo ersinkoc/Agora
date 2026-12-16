@@ -192,6 +192,14 @@ fn setup_seeds_only_the_installed_release_and_preview_preserves_the_pending_stag
     assert_eq!(fs::read(&shared_stage_binary).unwrap(), current);
     assert_eq!(fs::read(&destination).unwrap(), current);
 
+    fs::create_dir(inbox.join("ready")).unwrap();
+    give_to_submitter(&inbox);
+    assert!(matches!(
+        apply_submitted(&files, &pin, TARGET, "stable"),
+        Err(TransactionError::MarkerBlocked)
+    ));
+    assert_eq!(fs::read(&state_path).unwrap(), original_state);
+    fs::remove_dir(inbox.join("ready")).unwrap();
     fs::write(inbox.join("ready"), []).unwrap();
     give_to_submitter(&inbox);
     assert_eq!(

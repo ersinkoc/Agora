@@ -48,7 +48,7 @@ pub(super) fn asset_name(target: &str) -> Result<String, Error> {
     }
 }
 
-pub(super) const MAX_CHECKSUM_BYTES: usize = 1024;
+pub const MAX_CHECKSUM_BYTES: usize = 1024;
 
 /// Verify a bundle in a directory exclusively controlled by the updater. `key_path` is the
 /// administrator's pin. The caller must keep these paths protected throughout verification and
