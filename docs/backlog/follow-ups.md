@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Release notes: the 0.3.77 "Allow and trust in one press" bullet says the box is "(ticked)"** (t-8512, 2026-12-16). The shipped code, the later bullet
+  of the same release, `docs/specs/pairing.md` and `docs/guides/remote-hub.md` all say it starts unticked, which is the maintainer's decision. `CHANGELOG.md`
+  is edited only in a release commit, so the next release commit changes "(ticked)" to "(unticked until you have compared the fingerprints)" in that
+  bullet and the item is removed there.
+
 - **Web bundle: two more cuts, both decided against for now** (t-7222, 2026-12-15, **decision**).
   The first cut (85b22fce6, `apps/web/pruneEncode.ts`) freed 17.8 kB of the embedded dist. Measured on 157c11783, the rest of the 40 kB
   goal needs two changes the maintainer rejected for now: (a) take the Gallery and Catalog pages (`#/gallery`, `#/catalog`;
