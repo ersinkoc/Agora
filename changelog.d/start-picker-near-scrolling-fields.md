@@ -1,0 +1,1 @@
+- The Start dialog keeps the machine picker open when the working folder field scrolls as it loses focus.

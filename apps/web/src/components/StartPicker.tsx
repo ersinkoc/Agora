@@ -34,8 +34,8 @@ export function StartPicker({ items, value, onChange, label, disabled }: { items
   const take = (i: number) => { const item = items[i]; if (item) onChange(item.value); close(); };
   useEffect(() => {
     if (!place) return;
-    // The field has moved away from its list: close it, unless it is the list itself that scrolls.
-    const away = (e: Event) => { if (!(e.target instanceof Node && list.current?.contains(e.target))) setPlace(undefined); };
+    // Close when the picker can move. A neighboring input can scroll its text as it loses focus.
+    const away = (e: Event) => { if (!(e.target instanceof Node) || e.target.contains(field.current)) setPlace(undefined); };
     window.addEventListener('scroll', away, true);
     window.addEventListener('resize', away);
     return () => { window.removeEventListener('scroll', away, true); window.removeEventListener('resize', away); };

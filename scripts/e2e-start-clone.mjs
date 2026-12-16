@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -175,7 +175,9 @@ try {
   }, 30000);
   console.log(`progress: ${progress}`);
   // The dialog goes on as for a browsed folder: the machine's answer for the new folder, with its branch, and Change folder.
-  await dialog.getByText(join(parent, 'repo'), { exact: true }).waitFor({ timeout: 60000 });
+  const destination = join(parent, 'repo');
+  await until('the cloned folder', () => existsSync(join(destination, '.git')));
+  await dialog.getByText(realpathSync(destination), { exact: true }).waitFor({ timeout: 60000 });
   await dialog.getByRole('button', { name: 'Change folder' }).waitFor();
   assert.equal(await dialog.getByText('Choose a folder first.').count(), 0);
   assert.equal(readFileSync(join(parent, 'repo', 'README.md'), 'utf8'), 'served by e2e-start-clone\n');

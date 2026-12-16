@@ -48,9 +48,10 @@ try {
   await grid.getByRole('columnheader', { name: 'Size' }).getByRole('button').click();
   check(await grid.getByRole('columnheader', { name: 'Size' }).getAttribute('aria-sort') === 'ascending', 'a click on Size sorts by size');
   check(await firstName() === 'src', 'folders stay first when sorted');
-  await page.locator('#fm-filter').fill('readme');
+  const filter = page.getByRole('searchbox', { name: 'Filter files by name' });
+  await filter.fill('readme');
   check(await grid.locator('[role=row][data-path]').count() === 1, 'the name filter narrows the list');
-  await page.locator('#fm-filter').fill('');
+  await filter.fill('');
   await grid.locator('[role=row][data-path="src"]').click();
   await grid.locator('[role=row][data-path="src/app.ts"]').click();
   const preview = page.getByRole('region', { name: 'Preview' }).or(page.locator('section[aria-label=Preview]'));

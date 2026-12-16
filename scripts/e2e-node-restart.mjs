@@ -4,7 +4,7 @@
 // marker and the supervisor.
 //   (a) within 2 minutes of the node's start: the machine refuses, and the window says how long to wait; nothing restarts;
 //   (b) after that: "Restarted", a new node process, the same agent answering, back well inside the supervisor's crash wait;
-//   (c) the machine's policy turned off (`node.restart = off`): refused in words; nothing restarts.
+//   (c) the machine's policy turned off (`node.restart = off`): the window no longer offers the action.
 // Never touches this machine's own hub, node or home: everything lives in a temporary folder (`os.tmpdir()`).
 //
 //   cargo build -p agora --bin agora -p agora-fake-agent && (cd apps/web && npm ci && npm run gen && npm run build)
@@ -145,13 +145,16 @@ try {
   };
   check(await answers(), `a fake agent runs on ${id}`);
 
-  // From the machine's menu, "Restart Agora on this machine", Restart, then the dialog's words once `done` matches.
-  const restartFromWindow = async (done) => {
+  const machineRestartButton = async () => {
     await page.goto(`${origin}/#/machines/${id}`);
     await page.keyboard.press('Escape');
     const card = page.locator(`#machine-${id}`);
-    await card.waitFor();
-    const item = card.getByRole('region', { name: 'Maintenance' }).getByRole('button', { name: 'Restart Agora on this machine' });
+    await card.getByText('Online', { exact: true }).waitFor();
+    return card.getByRole('region', { name: 'Maintenance' }).getByRole('button', { name: 'Restart Agora on this machine' });
+  };
+  // From the machine's menu, "Restart Agora on this machine", Restart, then the dialog's words once `done` matches.
+  const restartFromWindow = async (done) => {
+    const item = await machineRestartButton();
     await until(`"Restart Agora on this machine" offered for ${id}`, async () => {
       return (await item.count()) > 0;
     }, 60000, 1000);
@@ -181,11 +184,11 @@ try {
   check(!existsSync(join(home, 'run', 'node.restart')), 'the supervisor took the restart marker');
   check(await answers(), `${id}'s agent survived the restart`);
 
-  step('(c) the machine\'s policy says off: refused in words, nothing restarts');
+  step('(c) the machine\'s policy says off: the restart action is no longer offered');
   writeFileSync(join(home, 'data', 'policy'), 'node.restart = off\n');
-  await sleep(Math.max(0, statSync(versionFile).mtimeMs + AFTER_START_MS + 2000 - Date.now()));
-  const off = await restartFromWindow('do not allow a restart from here');
-  check(off.text.includes('node.restart = off'), 'the window names the policy line');
+  const item = await machineRestartButton();
+  await item.waitFor({ state: 'hidden', timeout: 60000 });
+  check(await item.count() === 0, 'the window no longer offers a restart');
   check(nodePid() === secondPid, 'the node did not restart');
   check(await answers(), `${id}'s agent still answers`);
   console.log(`\nALL PASSED (${results.length} checks)`);

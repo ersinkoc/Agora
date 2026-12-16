@@ -1,6 +1,6 @@
 // Same portable project on separately enrolled nodes with identical host names. Only fake adapters are started.
 // AGORA_TEST_BINARY + AGORA_TEST_EMBEDDED_WEB can exercise a previously installed client as a regression baseline.
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { openStart, startStack } from './browser-harness.mjs';
@@ -34,7 +34,7 @@ try {
     await page.locator('form textarea').fill('cwd');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     // The fake agent answers with JSON, where a Windows path's backslashes are escaped.
-    await page.waitForFunction(path => document.querySelector('[aria-label="Conversation"]')?.textContent.includes(path), JSON.stringify(folder).slice(1, -1));
+    await page.waitForFunction(path => document.querySelector('[aria-label="Conversation"]')?.textContent.includes(path), JSON.stringify(realpathSync(folder)).slice(1, -1));
     return id;
   };
   // Home opens the Fleet panel in front of the agents' tabs (ADR-0129): close it, so the agent's pane and its address are in view

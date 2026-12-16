@@ -48,7 +48,9 @@ const work = mkdtempSync(join(tmpdir(), 'aghr-'));
 const children = [];
 const homes = [];
 let browser;
+let context;
 const cleanUp = async () => {
+  await context?.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
   await browser?.close().catch(() => {});
   for (const h of homes) { try { execFileSync(join(h, 'bin', `agora${ext}`), ['down', '--agents'], { env: { ...process.env, AGORA_HOME: h }, stdio: 'ignore', timeout: 60000 }); } catch { /* ok */ } }
   for (const c of children.reverse()) if (c.exitCode === null && c.signalCode === null) c.kill();
@@ -91,7 +93,7 @@ try {
 
   const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
   browser = await launch(pw, { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox', '--disable-features=LocalNetworkAccessChecks'] });
-  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
+  context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
   const origin = `https://localhost:${port}`;
   const mime = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
   await context.route(`${origin}/**`, async (route) => {

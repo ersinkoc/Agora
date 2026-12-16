@@ -10,7 +10,7 @@
 //      the Bash call, an Edit with its change under its row (from the agent's own record of it) and the answer, in the file's
 //      order, once each. With the whole file on screen, Load earlier messages is not offered.
 //   3. In the window, the agent's pane offers Conversation beside Terminal and shows the same conversation.
-//   4. A kind without a `[transcript]` has neither the switch nor the view.
+//   4. A kind without a `[transcript]` can read its terminal history in Conversation (ADR-0186).
 // Only synthetic agents are used; see browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> also writes
 // terminal-chat-e2e-{focus,pane}.png, and terminal-chat-e2e-failed.png on a failure.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -132,21 +132,21 @@ try {
   check(true, 'the pane\'s Conversation shows the same conversation');
   if (shots) await page.screenshot({ path: join(shots, 'terminal-chat-e2e-pane.png') });
 
-  // 4. A kind without a transcript: no switch, no view.
+  // 4. Terminal history backs Conversation when the kind has no transcript.
   const plain = run(['agent', 'start', 'plainsh', '--cwd', proj]).match(/agent-\d+/)?.[0];
   await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${plain}`)}`);
-  await page.locator('header').getByText('plainsh').first().waitFor({ timeout: 20000 }).catch(() => {});
-  await page.waitForTimeout(1500);
-  check(await page.locator('[data-terminal-chat-switch]').count() === 0, 'a kind without a transcript has no switch');
+  await page.locator('header').getByText('plainsh').first().waitFor();
+  await page.locator('[data-terminal-chat-switch] [data-view="chat"]').click();
+  await page.locator('[data-terminal-history]').waitFor();
+  check(true, 'the focused Conversation shows terminal history for a kind without a transcript');
   await page.goto(`${origin}/#/`);
   const plainRow = page.locator(`[data-agent-row$="/${plain}"]`).first();
   await plainRow.waitFor();
-  await page.waitForTimeout(1000);
   if (await plainRow.getAttribute('aria-pressed') !== 'true') await plainRow.click();
   const plainHead = page.locator('[data-pane-head]').filter({ hasText: 'plainsh' }).first();
-  await plainHead.locator('[data-pane-view="agent"]').waitFor({ timeout: 20000 });
-  await page.waitForTimeout(1000);
-  check(await plainHead.locator('[data-pane-view="conversation"]').count() === 0, 'nor a Conversation view in its pane (whose Terminal view is there)');
+  await plainHead.locator('[data-pane-view="conversation"]').click();
+  await page.locator('[data-agent-screen] [data-terminal-history]').waitFor();
+  check(true, 'the pane also shows terminal history in Conversation');
 
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 } catch (e) {
