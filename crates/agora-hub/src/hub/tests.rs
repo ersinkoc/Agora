@@ -2183,6 +2183,9 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// What the pinned-give test does to the world before a check's answer is taken (ADR-0185 step 10).
+    type Answered<'a> = &'a dyn Fn(&Hub, &mut NodeSession<&SqliteStore>);
+
     /// A step of the pinned-give test that changes the world; it may replace the machine's link (and so its receiver).
     type Later<'a> =
         &'a dyn Fn(
@@ -2259,10 +2262,13 @@ mod hub_tests {
         // One hub with the leader, the pinned developer `dev` and another developer `other`, `dev` holding the UX specialist and the
         // owner's pinned enable of the flow for it; `after` then changes the world before the runner looks. Returns the gives the
         // machine was sent and the run's pause.
-        let case = |tag: &str,
-                    caps: Vec<String>,
-                    after: &dyn Fn(&Hub, &mut NodeSession<&SqliteStore>),
-                    later: Later| {
+        let case_with = |tag: &str,
+                         caps: Vec<String>,
+                         after: &dyn Fn(&Hub, &mut NodeSession<&SqliteStore>),
+                         mid: &dyn Fn(&Hub, &mut NodeSession<&SqliteStore>),
+                         later: Later,
+                         answered: Option<Answered>,
+                         inflight: Option<Answered>| {
             let dir =
                 std::env::temp_dir().join(format!("hub-pin-give-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
@@ -2403,13 +2409,35 @@ mod hub_tests {
             // changes (`later`), and the flow's check then goes out or the run waits for the owner.
             let mut checks = 0;
             let mut paused_at_check = None;
+            let mut paused_waiting = None;
+            let mut phase_after_answer = None;
+            let mut inflight_result = None;
             if let (1, None) = (given.len(), paused) {
                 let d = &given[0];
                 let before = hub.boards.flow("p").unwrap().1.run;
                 let mut c = call("dev", "task_claim", r#"{"task_id":"t-1"}"#);
                 c.dispatch_ref.clone_from(&d.dispatch_ref);
                 c.from_run_id = vec![4; 16];
-                let _ = hub.board_call("n2", &c, now);
+                // ADR-0185 step 10: the world changes while the give is in flight, before its claim.
+                if let Some(changed) = inflight {
+                    changed(&hub, &mut n2);
+                }
+                let claimed = hub.board_call("n2", &c, now);
+                if inflight.is_some() {
+                    let _ = hub.drive_shared_flows(now + 500);
+                    inflight_result = Some((
+                        matches!(
+                            claimed.verdict,
+                            crate::board::Verdict::Done {
+                                is_error: false,
+                                ..
+                            }
+                        ),
+                        hub.boards
+                            .flow("p")
+                            .and_then(|(_, f)| f.run.run.and_then(|r| r.paused)),
+                    ));
+                }
                 hub.flow_give_answered(
                     "p",
                     &d.dispatch_ref,
@@ -2417,7 +2445,13 @@ mod hub_tests {
                     crate::hub::flows::GiveAnswer::Done,
                     now,
                 );
+                // ADR-0185 step 10: the world changes while the run waits for the report, and the runner looks.
+                mid(&hub, &mut n2);
                 let _ = hub.drive_shared_flows(now + 1_000);
+                paused_waiting = hub
+                    .boards
+                    .flow("p")
+                    .and_then(|(_, f)| f.run.run.and_then(|r| r.paused));
                 let mut report = call(
                     "dev",
                     "task_complete",
@@ -2428,10 +2462,12 @@ mod hub_tests {
                 let replaced = later(&hub, &mut n2);
                 let _ = hub.drive_shared_flows(now + 2_000);
                 let mut rx = replaced.unwrap_or(rx);
+                let mut check_run = None;
                 while let Ok(sent) = rx.try_recv() {
                     if let crate::router::ToNode::Command { request, .. } = sent {
-                        if matches!(request.command, Some(Cmd::FlowCheckRun(_))) {
+                        if let Some(Cmd::FlowCheckRun(sent)) = &request.command {
                             checks += 1;
+                            check_run = <[u8; 16]>::try_from(sent.run_id.as_slice()).ok();
                         }
                     }
                 }
@@ -2439,10 +2475,42 @@ mod hub_tests {
                     .boards
                     .flow("p")
                     .and_then(|(_, f)| f.run.run.and_then(|r| r.paused));
+                // ADR-0185 step 10: the check's answer, after the world changed (`answered`).
+                if let (Some(changed), Some(run_id), 1) = (answered, check_run, checks) {
+                    changed(&hub, &mut n2);
+                    hub.flow_check_answered(
+                        "p",
+                        run_id,
+                        agora_mesh::flow_drive::Checked::Ran {
+                            outcome: true,
+                            tail: None,
+                        },
+                        now + 2_500,
+                    );
+                    phase_after_answer = hub.boards.flow("p").and_then(|(_, f)| {
+                        f.run.run.map(|r| format!("{:?} {:?}", r.phase, r.paused))
+                    });
+                }
             }
             drop(link);
             drop(hub);
             let _ = std::fs::remove_dir_all(dir);
+            (
+                given,
+                paused,
+                checks,
+                paused_at_check,
+                paused_waiting,
+                phase_after_answer,
+                inflight_result,
+            )
+        };
+        let case = |tag: &str,
+                    caps: Vec<String>,
+                    after: &dyn Fn(&Hub, &mut NodeSession<&SqliteStore>),
+                    later: Later| {
+            let (given, paused, checks, paused_at_check, ..) =
+                case_with(tag, caps, after, &|_, _| {}, later, None, None);
             (given, paused, checks, paused_at_check)
         };
         let restart =
@@ -2567,6 +2635,127 @@ mod hub_tests {
                 std::mem::forget(_link);
                 Some(rx)
             },
+        );
+        // ADR-0185 step 10: the pins are looked at before every step, so a run that WAITS for the report is paused too, not only one
+        // about to give or check. Another run of the pinned agent: paused on the very pass that sees it.
+        let (_, _, checks, _, paused_waiting, ..) = case_with(
+            "waiting-restarted",
+            both(),
+            &|_, _| {},
+            &|hub, session| restart(hub, session, 6, 3, 9),
+            &|_, _| None,
+            None,
+            None,
+        );
+        assert_eq!(
+            paused_waiting,
+            Some(agora_core::flow_run::Pause::Refused),
+            "a restarted agent pauses the waiting run at once"
+        );
+        assert_eq!(checks, 0);
+        // The machine's process starts again, so its agents are not running yet (and their runs end): paused at once, no check.
+        let (_, _, checks, _, paused_waiting, ..) = case_with(
+            "waiting-machine-restarted",
+            both(),
+            &|_, _| {},
+            &|hub, session| {
+                hub.ingest(session, &online("n2", 6)).unwrap();
+            },
+            &|_, _| None,
+            None,
+            None,
+        );
+        assert_eq!(paused_waiting, Some(agora_core::flow_run::Pause::Refused));
+        assert_eq!(checks, 0);
+        // The pins go stale while the give is in flight (an assignment cleared before the claim): the claim is refused and the run is
+        // paused although the give is still pending.
+        let cleared = |hub: &Hub, _: &mut NodeSession<&SqliteStore>| {
+            let version = hub.boards.team("p").version();
+            hub.boards
+                .change_team("p", |t| {
+                    t.apply_specialist(
+                        version,
+                        Change::Clear(
+                            identity("dev", 3),
+                            Assignment {
+                                role: Revision { id: 4, revision: 4 },
+                                run: agora_core::RunId::new([4; 16]),
+                            },
+                        ),
+                    )
+                })
+                .unwrap();
+        };
+        let (.., inflight) = case_with(
+            "inflight-cleared",
+            both(),
+            &|_, _| {},
+            &|_, _| {},
+            &|_, _| None,
+            None,
+            Some(&cleared),
+        );
+        assert_eq!(
+            inflight,
+            Some((false, Some(agora_core::flow_run::Pause::Refused))),
+            "a give in flight is not claimed under stale pins, and the run does not wait out the give"
+        );
+        // A pinned agent definitely changed (a pin cleared) while waiting: paused at once.
+        let (_, _, checks, _, paused_waiting, ..) = case_with(
+            "waiting-cleared",
+            both(),
+            &|_, _| {},
+            &|hub, _| {
+                let version = hub.boards.team("p").version();
+                hub.boards
+                    .change_team("p", |t| {
+                        t.apply_specialist(
+                            version,
+                            Change::Clear(
+                                identity("dev", 3),
+                                Assignment {
+                                    role: Revision { id: 4, revision: 4 },
+                                    run: agora_core::RunId::new([4; 16]),
+                                },
+                            ),
+                        )
+                    })
+                    .unwrap();
+            },
+            &|_, _| None,
+            None,
+            None,
+        );
+        assert_eq!(paused_waiting, Some(agora_core::flow_run::Pause::Refused));
+        assert_eq!(checks, 0);
+        // The check went out under pins that held; they go stale before its answer: the answer is taken as a refusal, pausing the run
+        // waiting on that check in the same step. With the pins holding the same answer is taken and the run moves on.
+        let answer = |what: &str, changed: Option<Answered>| {
+            let (_, _, _, _, _, phase, _) = case_with(
+                what,
+                both(),
+                &|_, _| {},
+                &|_, _| {},
+                &|_, _| None,
+                changed,
+                None,
+            );
+            phase.unwrap_or_default()
+        };
+        let taken = answer("answer-holds", Some(&|_, _| {}));
+        assert!(
+            !taken.contains("CheckSent"),
+            "an answer under holding pins is taken: {taken}"
+        );
+        let dropped = answer(
+            "answer-stale",
+            Some(&|hub, session| restart(hub, session, 6, 3, 9)),
+        );
+        // The answer is taken as a refusal: the run is paused (refused) in that transaction, never left waiting for a result that was
+        // thrown away, so enabling again (or the pin restored) starts a new check.
+        assert!(
+            dropped.contains("Some(Refused)") && !dropped.contains("Ended"),
+            "an answer for a run with stale pins pauses it: {dropped}"
         );
     }
 

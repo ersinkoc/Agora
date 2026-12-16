@@ -770,7 +770,7 @@ impl Hub {
         if giving
             || flow_give
                 .as_ref()
-                .is_some_and(|bound| !self.flow_claim_holds(project, bound))
+                .is_some_and(|bound| !self.flow_claim_holds(&g, project, bound, now_ms))
         {
             let mut refused = agora_protocol::Error::new(agora_protocol::ErrorCode::FlowNotEnabled);
             if giving {

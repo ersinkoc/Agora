@@ -829,6 +829,23 @@ impl Hub {
         if before.run.state != FlowState::Enabled {
             return false;
         }
+        // ADR-0185 step 10: a pinned run whose pins went stale is paused at ANY step (a wait for the report included), not only at a
+        // give or a check, by the same look ([`Self::pins_hold`]), and before a give in flight can hold the runner back: the owner
+        // confirms by enabling the flow again with fresh signed pins. There is no grace for a pinned agent not running: the team drops
+        // the assignment of a run that ended, so the look fails at once, and the hub's own view is as final as that.
+        let pins_stale = match (
+            pinned_of(&kept.statement),
+            stored_statement(&kept.statement),
+        ) {
+            (Some(enable), Some(statement))
+                if now_ms < kept.expires_at_ms
+                    && before.run.run.as_ref().is_some_and(|r| r.paused.is_none()) =>
+            {
+                self.pins_hold(&g, project, &statement, &enable, now_ms)
+                    .is_err()
+            }
+            _ => false,
+        };
         // A give in flight, or one to try again later, while the run is still the one it gave from: nothing more until it is answered.
         {
             let mut pending = self
@@ -837,7 +854,13 @@ impl Hub {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             match pending.get(project) {
-                Some(p) if p.before == before.run && now_ms < p.until_ms => return false,
+                // Stale pins bypass the wait, not the entry: it stays until the pause is stored (the run then differs from the one it
+                // gave from, and a later pass removes it), so a failed store and recovered pins never dispatch a second give.
+                Some(p) if p.before == before.run && now_ms < p.until_ms => {
+                    if !pins_stale {
+                        return false;
+                    }
+                }
                 Some(_) => {
                     pending.remove(project);
                 }
@@ -862,7 +885,10 @@ impl Hub {
         let mut log = Vec::new();
         // Before each step (as a node's driver): the device that signed the owner's statement still theirs here. Past its end the
         // runner itself expires the flow. A halt pauses the run in hand (refused); with none in hand the flow takes nothing.
-        let stepped = if now_ms < kept.expires_at_ms
+        let stepped = if pins_stale {
+            self.pause_pinned(project, name, &before, "its pins")
+                .map(|done| crate::board::teams::Stepped::Wrote(Box::new(done)))
+        } else if now_ms < kept.expires_at_ms
             && !still_vouched(&self.store, &before.by, &statement, pinned.as_ref())
         {
             let mut paused = before.clone();
@@ -1185,6 +1211,21 @@ impl Hub {
         };
         let Ok(flow) = agora_core::flow::parse(&statement.flow) else {
             return;
+        };
+        // ADR-0185 step 10: the answer of a pinned run whose pins went stale is taken as a refusal, so the run waiting on that very check
+        // is paused (refused) in this transaction and cannot be left waiting for a result that was thrown away; another run's answer
+        // finds nothing waiting and is dropped as ever.
+        let stale = pinned_of(&kept.statement).is_some_and(|enable| {
+            now_ms < kept.expires_at_ms
+                && before.run.run.as_ref().is_some_and(|r| r.paused.is_none())
+                && self
+                    .pins_hold(&g, project, &statement, &enable, now_ms)
+                    .is_err()
+        });
+        let answer = if stale {
+            agora_mesh::flow_drive::Checked::Refused
+        } else {
+            answer
         };
         let what = match &answer {
             agora_mesh::flow_drive::Checked::Ran { outcome: true, .. } => "passed",
@@ -1758,15 +1799,26 @@ impl Hub {
     /// S3d-3b: whether a claim carrying a flow's give reference bound to `bound` may go on, under the hub's lock: the flow it gave under
     /// is still the one enabled on `project`, and its run is still the one it gave from (stopped, replaced or moved on: the claim is
     /// refused, `flow.not_enabled`, and nothing moves).
+    ///
+    /// ADR-0185 step 10: a pinned flow's give is claimed only while its pins hold now, as at the give: an assignment cleared while
+    /// the give was in flight refuses the claim.
     pub(super) fn flow_claim_holds(
         &self,
+        g: &Inner,
         project: &str,
         bound: &crate::dispatch_ref::FlowBound,
+        now_ms: u64,
     ) -> bool {
         self.boards.flow(project).is_some_and(|(kept, flow)| {
             kept.sha256 == bound.sha256
                 && flow.run.state == FlowState::Enabled
                 && flow.run == bound.before
+                && pinned_of(&kept.statement).is_none_or(|enable| {
+                    stored_statement(&kept.statement).is_some_and(|statement| {
+                        self.pins_hold(g, project, &statement, &enable, now_ms)
+                            .is_ok()
+                    })
+                })
         })
     }
 
