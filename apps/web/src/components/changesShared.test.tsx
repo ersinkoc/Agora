@@ -22,6 +22,13 @@ describe('a shared folder in the Changes panel', () => {
         const text = html.replace(/<[^>]*>/g, '');
         expect(text.split('/home/me/code/login-fix').length - 1).toBe(1);
       });
+      it('keeps the count with the heading and held work below the shared path', () => {
+        const held = { ...shared, workspace: 'C:\\work\\proj', heldTooLong: { files: 3, commits: 1 } };
+        const html = renderToStaticMarkup(<Details tab="changes" {...none} changed={[held]} onReview={() => {}} onPane={() => {}} />);
+        expect(html).toContain(t('changes-files', { count: 3 }));
+        expect(html).toContain('data-held-too-long');
+        expect(html).toMatch(/kit-tag flex-none[^]*blackview[^]*\\proj<\/span>[^]*data-held-too-long/);
+      });
       it('lets a long row shrink to the panel, so the count and the pane button stay in view', () => {
         const html = renderToStaticMarkup(<Details tab="changes" {...none} changed={[shared]} onReview={() => {}} onPane={() => {}} />);
         // A grid column is as wide as its widest row unless it may shrink: `grid-cols-1` is `minmax(0, 1fr)`.
@@ -32,9 +39,9 @@ describe('a shared folder in the Changes panel', () => {
         const html = renderToStaticMarkup(<Details tab="changes" {...none} changed={[{ ...shared, workspace: path }]} onReview={() => {}} onPane={() => {}} />);
         expect(html).toContain(`title="${path} · blackview"`);
         // What leads to the folder gives way (it ends in an ellipsis); the folder's name never shrinks. The text is the whole path.
-        expect(html).toContain('<span dir="ltr" class="flex min-w-0"><span class="min-w-0 truncate">/home/someone/Code/clients/acme/services</span><span class="max-w-full flex-none truncate">/login-fix</span>');
+        expect(html).toContain('<span dir="ltr" class="flex min-w-0 grow basis-16"><span class="min-w-0 truncate">/home/someone/Code/clients/acme/services</span><span class="max-w-full flex-none truncate">/login-fix</span>');
         // The machine leads the second line, so it is in view however narrow the panel.
-        expect(html).toMatch(/<span class="flex min-w-0 text-xs text-muted"><span class="max-w-full flex-none truncate whitespace-pre">blackview · /);
+        expect(html).toMatch(/<span class="flex min-w-0 flex-wrap text-xs text-muted"><span class="max-w-full flex-none truncate whitespace-pre">blackview · /);
       });
       // t-5389 (UI round 9, finding 1): the row's title is the project and its branch, never a file-system path; the path is the
       // second line's, after the machine and the words "Shared folder".

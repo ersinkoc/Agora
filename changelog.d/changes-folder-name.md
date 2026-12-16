@@ -1,0 +1,1 @@
+- The Changes panel keeps the folder name in view when several agents share a folder.

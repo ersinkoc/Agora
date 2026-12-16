@@ -207,8 +207,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
         {changed.map(a => <li key={a.id} className="min-w-0">
           <div className="flex items-center gap-1">
             <button type="button" className="ide-row min-w-0 flex-1 flex-wrap justify-between gap-x-3 gap-y-1 py-1.5" onClick={() => (onReview ? onReview(a.id) : onOpen(a.id))} title={`${visible(a.workspace)} · ${visible(a.machine)}`}>
-              <span className="flex min-w-0 flex-1 basis-0"><ChangesRowText a={a} /></span>
-              <span className="kit-tag flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>
+              <ChangesRowText a={a} />
               {/* t-6579: what the folder kept too long gets a line of its own under the row, where it may wrap: beside the count it pushed the
                   name out of a narrow sidebar and ran under the open-beside button. */}
               {a.heldTooLong && <span className="flex min-w-0 basis-full"><HeldTooLong agent={a} className="kit-tag h-auto max-w-full whitespace-normal py-0.5 text-start" /></span>}
@@ -235,9 +234,13 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
 function ChangesRowText({ a }: { a: AgentTileModel }) {
   const title = a.shared ? visible(a.project || pathParts(a.workspace).name.replace(/^[\\/]/, '')) : visible(a.name);
   const lead = [visible(a.machine), a.shared ? t('changes-shared') : a.branch && visible(a.branch)].filter(Boolean).join(' · ');
-  return <span className="min-w-0">
-    <span className="flex min-w-0 items-baseline gap-1.5"><b className="truncate font-medium">{title}</b>{a.shared && a.branch && <span className="truncate text-xs text-muted">{visible(a.branch)}</span>}</span>
-    <span className="flex min-w-0 text-xs text-muted"><span className="max-w-full flex-none truncate whitespace-pre">{`${lead} · `}</span><FolderPath path={visible(a.workspace)} /></span>
+  // Keep the count beside the heading so the path can use the full row, even above a held-work notice.
+  return <span className="min-w-0 basis-full">
+    <span className="flex items-center justify-between gap-3">
+      <span className="flex min-w-0 items-baseline gap-1.5"><b className="truncate font-medium">{title}</b>{a.shared && a.branch && <span className="truncate text-xs text-muted">{visible(a.branch)}</span>}</span>
+      <span className="kit-tag flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>
+    </span>
+    <span className="flex min-w-0 flex-wrap text-xs text-muted"><span className="max-w-full flex-none truncate whitespace-pre">{`${lead} · `}</span><FolderPath path={visible(a.workspace)} /></span>
   </span>;
 }
 
@@ -246,5 +249,5 @@ function ChangesRowText({ a }: { a: AgentTileModel }) {
 // in a right-to-left language, so its parts keep their order.
 function FolderPath({ path }: { path: string }) {
   const { dir, name } = pathParts(path);
-  return <span dir="ltr" className="flex min-w-0"><span className="min-w-0 truncate">{dir}</span><span className="max-w-full flex-none truncate">{name}</span></span>;
+  return <span dir="ltr" className="flex min-w-0 grow basis-16"><span className="min-w-0 truncate">{dir}</span><span className="max-w-full flex-none truncate">{name}</span></span>;
 }

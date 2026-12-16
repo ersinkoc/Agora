@@ -4,7 +4,8 @@
 // Uses only a throw-away project and two shells. See browser-harness.mjs for prerequisites. AGORA_SCREENSHOTS=<dir> saves both themes.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { hostname } from 'node:os';
+import { basename, join, sep } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 
 let stack;
@@ -12,7 +13,8 @@ let failed = false;
 const check = (ok, message) => { if (!ok) throw new Error(message); console.log(`ok   ${message}`); };
 const shotDir = process.env.AGORA_SCREENSHOTS;
 try {
-  stack = await startStack();
+  const machine = hostname();
+  stack = await startStack({ hostname: machine });
   const { page, origin, proj, env, errors, run } = stack;
   page.setDefaultTimeout(15_000);
   const git = (...args) => execFileSync('git', ['-C', proj, ...args], { env }).toString();
@@ -53,23 +55,26 @@ try {
   check((await row.innerText()).includes('Shared folder'), 'the row says the changes belong to the shared folder, not to one agent');
   check(await panel.getByText('All clean').count() === 0, 'the panel does not say All clean');
   // The machine names the folder by its real path: on macOS the temporary folder under /var is /private/var.
-  check(await row.getAttribute('title') === `${realpathSync(proj)} · laptop`, 'the row\'s tooltip gives the whole path and the machine');
+  check(await row.getAttribute('title') === `${realpathSync(proj)} · ${machine}`, 'the row\'s tooltip gives the whole path and the machine');
   // The throw-away project's path is long: what leads to the folder gives way, the folder's name is shown whole inside the panel.
-  const name = row.getByText('/proj', { exact: true });
-  const nameBox = await name.boundingBox();
-  const lead = await name.evaluate((e) => { const d = e.previousElementSibling; return d ? d.scrollWidth > d.clientWidth : false; });
-  const area0 = await panel.boundingBox();
-  check(lead && !!nameBox && !!area0 && nameBox.x + nameBox.width <= area0.x + area0.width && await name.evaluate((e) => e.scrollWidth <= e.clientWidth),
-    'a long path is cut in the middle: the folder name stays in view');
-  const count = await row.getByText('3 files changed').boundingBox();
-  const area = await panel.boundingBox();
-  check(!!count && !!area && count.x >= area.x && count.x + count.width <= area.x + area.width, 'the count is inside the panel, not cut off by a long path');
-
-  if (shotDir) {
-    mkdirSync(shotDir, { recursive: true });
-    for (const theme of ['dark', 'light']) {
-      await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
-      await page.waitForTimeout(400); // colours fade over 150 ms; a screenshot taken at once mixes both themes
+  const name = row.getByText(sep + basename(proj), { exact: true });
+  if (shotDir) mkdirSync(shotDir, { recursive: true });
+  for (const theme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.waitForFunction(t => document.documentElement.dataset.theme === t, theme);
+    const size = await name.evaluate(e => {
+      const dir = e.previousElementSibling;
+      return { shown: e.clientWidth, needed: e.scrollWidth, shortened: dir.scrollWidth > dir.clientWidth };
+    });
+    const nameBox = await name.boundingBox();
+    const area = await panel.boundingBox();
+    const count = await row.getByText('3 files changed').boundingBox();
+    const inside = box => box && area && box.x >= area.x && box.x + box.width <= area.x + area.width;
+    check(size.shortened && inside(nameBox) && size.shown >= size.needed && size.shown > 0,
+      `${theme}: the directory gives way and the folder name fits (${size.shown} of ${size.needed} px)`);
+    check(inside(count), `${theme}: the file count stays inside the panel`);
+    if (shotDir) {
+      await page.waitForTimeout(400); // Let the theme transition finish.
       await page.screenshot({ path: join(shotDir, `changes-shared-folder-${theme}.png`) });
     }
   }
