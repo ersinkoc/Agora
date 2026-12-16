@@ -1,0 +1,1 @@
+- On phones, both theme menus fit on screen and short buttons in Start, Settings and chat are easier to tap.

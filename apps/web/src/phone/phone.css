@@ -333,6 +333,17 @@ html:has(.phone) body { overscroll-behavior: none; }
 
 /* The pages a phone shows in the window's own frame (machines, this device, audit): Back and the bar's buttons take a finger too. */
 @media (max-width: 699px), (max-height: 500px) and (pointer: coarse) {
+  .start-window .start-card .truncate { white-space: normal; overflow-wrap: anywhere; }
+  /* Short labels and icon-only chat actions still need a full touch target. */
+  .page-frame [data-self-update-link] a { display: inline-flex; align-items: center; overflow-wrap: anywhere; max-width: 100%; }
+  .page-frame [data-self-update-link] a, .page-frame .set-kind__link,
+  .phone [data-chat-header] .ide-chip, .phone .kit-seg__item, .page-frame .kit-seg__item,
+  .start-window .start-tabs [role='tab'], .start-window .folder-browser__trail button {
+    min-width: var(--tap);
+    min-height: var(--tap);
+  }
+  /* The step button fills the header inside its one-pixel bottom border. */
+  .start-window[data-keyboard] .start-col[data-open] > .start-col__head { min-height: calc(var(--tap) + 1px); }
   [role='menu'] .ide-row { min-height: var(--tap); }
   header.ide-bar { height: auto; min-height: calc(var(--tap) + var(--space-1)); }
   header.ide-bar .ide-row { min-height: var(--tap); }

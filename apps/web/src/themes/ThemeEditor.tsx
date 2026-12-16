@@ -53,7 +53,7 @@ export function ThemeEditor() {
   const choice = (s: Scheme) => (
     <label className="grid min-w-0 gap-1">
       <span className="text-xs text-muted">{t(`theme-for-${s}`)}</span>
-      <select value={state.choice[s]} onChange={(e) => { themeStore.choose(e.target.value); setProblems([]); }}>
+      <select className="min-w-0 w-full" value={state.choice[s]} onChange={(e) => { themeStore.choose(e.target.value); setProblems([]); }}>
         {themeGroups(themes.filter((x) => hasScheme(x, s))).map((g) => (
           <optgroup key={g.key} label={t(g.key)}>{g.themes.map((x) => <option key={x.id} value={x.id}>{themeName(x)}</option>)}</optgroup>
         ))}
