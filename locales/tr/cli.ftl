@@ -274,7 +274,7 @@ doctor-manifests = { $detail ->
     }
 doctor-agent-installed = { $detail } ({ $from ->
         [built-in] yerleşik
-        [registry] ACP kayıt defterinden, denenmedi
+        [registry] herkese açık ajan listesinden, denenmedi
         [update] yerleşik, güncellenmiş ekran kurallarıyla
        *[folder] tanımlar klasöründen
     }): `{ $program }` bulundu{ $by ->
@@ -284,13 +284,13 @@ doctor-agent-installed = { $detail } ({ $from ->
     }.
 doctor-agent-missing = { $detail } ({ $from ->
         [built-in] yerleşik
-        [registry] ACP kayıt defterinden, denenmedi
+        [registry] herkese açık ajan listesinden, denenmedi
         [update] yerleşik, güncellenmiş ekran kurallarıyla
        *[folder] tanımlar klasöründen
     }): bu makine `{ $program }` programını PATH içinde bulamıyor. Programı oraya kurun ya da yerel hizmeti `{ $program }` komutunun çalıştığı bir terminalden başlatın.
 doctor-agent-outside-path = { $detail } ({ $from ->
         [built-in] yerleşik
-        [registry] ACP kayıt defterinden, denenmedi
+        [registry] herkese açık ajan listesinden, denenmedi
         [update] yerleşik, güncellenmiş ekran kurallarıyla
        *[folder] tanımlar klasöründen
     }): `{ $program }` programı Agora'nın PATH dışında kalan `{ $folder }` klasöründe. { $os ->
@@ -303,7 +303,7 @@ doctor-agent-install-dir-refused = { $detail }: kurulum klasörü { $dir } aranm
     }.
 doctor-agent-broken = { $detail } ({ $from ->
         [built-in] yerleşik
-        [registry] ACP kayıt defterinden, denenmedi
+        [registry] herkese açık ajan listesinden, denenmedi
         [update] yerleşik, güncellenmiş ekran kurallarıyla
        *[folder] tanımlar klasöründen
     }): `{ $program }` orada ama bu hesap onu çalıştıramıyor. Dosyayı çalıştırılabilir yapın ya da yeniden kurun.
@@ -363,11 +363,11 @@ doctor-show-secret = Dosya tarayıcısı ve inceleme ekranı, bir projeye bakabi
 doctor-store-alias = PATH üzerindeki `{ $program }`, Microsoft Store uygulaması ({ $detail }). Windows onu ajanın terminalinin dışında çalıştırır; bu yüzden terminalin bellek ve CPU sınırları ona ve onun başlattığı programlara ulaşmaz, terminali kapatmak da onları çalışır halde bırakabilir. MSI paketinden kurulan PowerShell sıradan bir programdır ve içeride kalır.
 doctor-hub-event-refused = Agora'nız bu makineden gelen { $detail } numaralı güncellemeyi saklayamadı: o numarayla farklı bir güncelleme zaten var, bu yüzden bağlantıyı kapattı. Bu makine ajanlarını çalıştırmaya, güncellemelerini bekletmeye devam eder ve daha sonra yeniden dener; her seferinde daha uzun, en çok bir saat bekler. Yerel hizmeti yeniden başlatmak hemen yeniden dener. Sorun sürerse bu numarayla bir hata bildirin.
 doctor-agent-unsafe = { $detail }: `{ $program }` Agora tarafından kurulmuş, ancak klasörü ya da dosyası güvenli değil (başka bir kullanıcı değiştirebilir); bu yüzden kullanılmıyor: varsa PATH üzerindeki kullanılır. `agora agent install` ile yeniden kurun ya da kurulum klasörlerini yalnızca size ait yapın.
-doctor-registry-kinds = ACP kayıt defterinden { $detail ->
+doctor-registry-kinds = Herkese açık ajan listesinden { $detail ->
         [one] 1 ajan
        *[other] { $detail } ajan
     } biliniyor, Agora'da denenmedi; bunlardan { $ready } tanesi programını bu makinede buluyor. Penceredeki Ayarlar → Ajanlar hepsini listeler.
-doctor-runner-folders-left = ACP kayıt defteri ajanlarının başladığı { $detail ->
+doctor-runner-folders-left = Herkese açık ajan listesindeki ajanların başladığı { $detail ->
         [one] 1 klasör
        *[other] { $detail } klasör
     } tamamen silinemedi (yerel hizmetin sildiğinden daha derin ya da büyük, ya da kullanmadığı adlar içeriyor); veri klasöründeki `runner` klasöründe `….left` adıyla duruyor ve elle silinebilir.
@@ -377,8 +377,8 @@ doctor-board-rows-aside = Bu makinenin panosundaki { $detail ->
     } okunamadı ve { $path } dosyasına ayrıldı; panonun geri kalanı çalışıyor. Yerel hizmet bu dosyayı saklar ve asla silmez: içindekine bakın, sonra elle silin.
 doctor-board-rows-aside-unreadable = Bu makinenin panosunun ayırdığı kartlar, { $detail } içinde, okunamıyor. Yerel hizmet dosyayı saklar ve asla silmez; dosya yeniden okunabilene kadar panonun okuyamadığı bir kart panonun açılmasını engeller: görevleri reddedilir, deposu olduğu gibi saklanır.
 doctor-board-rows-aside-near-full = Bu makinenin panosunun ayırdığı kartların dosyası, { $path }, %{ $detail } dolu. Dolduğunda panonun okuyamadığı bir kart, siz dosyayı temizleyene kadar panonun açılmasını engeller (görevleri reddedilir, deposu olduğu gibi saklanır): içindekine bakın, sonra elle silin.
-doctor-registry-off = ACP kayıt defterinin ajanları bu makinede kapalı (politika satırı `agents.registry = off`): makine onları ne sunar ne başlatır. Kendi ajan tanımlarınız etkilenmez.
-doctor-registry-denied = ACP kayıt defterinden { $detail ->
+doctor-registry-off = Herkese açık ajan listesindeki ajanlar bu makinede kapalı (politika satırı `agents.registry = off`): makine onları ne sunar ne başlatır. Kendi ajan tanımlarınız etkilenmez.
+doctor-registry-denied = Herkese açık ajan listesinden { $detail ->
         [one] 1 ajan
        *[other] { $detail } ajan
     } bu makinede `agents.registry.deny` politika satırıyla kapalı.
@@ -1493,7 +1493,7 @@ cli-github-disconnected = Bu makine artık projenin GitHub’ını gh oturumuyla
 ## agora agent explain: yakalanmış bir ekranda hangi ekran kuralının karar verdiği. Kural kimlikleri, bölgeler ve durumlar manifestin kendi sözcükleridir.
 cli-explain-header = Ajan türü { $kind } ({ $source ->
         [built-in] yerleşik
-        [registry] ACP kayıt defterinden
+        [registry] herkese açık ajan listesinden
         [update] yerleşik, güncellenmiş ekran kurallarıyla
        *[folder] manifest klasöründen
     }), ekran { $cols }x{ $rows } boyutunda yeniden oynatıldı.

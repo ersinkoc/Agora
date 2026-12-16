@@ -4298,7 +4298,7 @@ mod registry_picker_tests {
         (got, ask.shown)
     }
 
-    const UNTESTED: &str = "Untested (from the ACP registry, not yet tried in Agora)";
+    const UNTESTED: &str = "Untested (from the public agent list, not yet tried in Agora)";
 
     #[test]
     fn installed_registry_kinds_come_after_the_hand_made_ones_and_missing_ones_are_left_out() {

@@ -450,7 +450,7 @@ mod tests {
         for (source, want) in [
             ("built-in", "yerleşik"),
             ("folder", "manifest klasöründen"),
-            ("registry", "ACP kayıt defterinden"),
+            ("registry", "herkese açık ajan listesinden"),
         ] {
             let header = &render(&say, "codex", source, size, &why)[0];
             assert!(

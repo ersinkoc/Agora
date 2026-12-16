@@ -12,7 +12,7 @@ node-unknown = Agora'nız { $node_id } makinesini tanımıyor.
 node-timeout = { $node_id } makinesi zamanında yanıt vermedi.
 node-policy_denied = { $rule ->
         [registry_signed_start] { $kind } başlarken programını indirir; bu yüzden onu yalnızca güvendiğiniz cihazlardan birinde imzalanan bir başlatma başlatabilir (penceredeki Başlat ya da terminal istemcisinde klasörde başlatma).
-        [registry_off] Bu makinenin politikası ACP kayıt defterinin ajanlarını kapatıyor (`agents.registry`: `off`); { $kind } başlatılmadı.
+        [registry_off] Bu makinenin politikası herkese açık ajan listesindeki ajanları kapatıyor (`agents.registry`: `off`); { $kind } başlatılmadı.
         [registry_denied] Bu makinenin politikası { $kind } ajanını kapatıyor (`agents.registry.deny`).
         [policy_unreadable] Bu makinenin politika dosyası okunamıyor, bu yüzden { $kind } başlatılmadı: içindeki bir satır onu kısıtlıyor olabilir. agora doctor dosyanın adını söyler.
         [folder_create_off] Bu makinenin politikası pencereden yeni klasör açılmasına izin vermiyor (`files.folder_create`: `off`).

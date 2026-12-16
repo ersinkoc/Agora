@@ -13,7 +13,7 @@ node-unknown = Your Agora does not know the machine { $node_id }.
 node-timeout = Machine { $node_id } did not answer in time.
 node-policy_denied = { $rule ->
         [registry_signed_start] { $kind } downloads its program when it starts, so only a start signed on one of your trusted devices can start it (the window's Start or a folder start in the terminal client).
-        [registry_off] This machine's policy switches the ACP registry's agents off (`agents.registry` is `off`), so { $kind } is not started.
+        [registry_off] This machine's policy switches the agents from the public agent list off (`agents.registry` is `off`), so { $kind } is not started.
         [registry_denied] This machine's policy switches { $kind } off (`agents.registry.deny`).
         [policy_unreadable] This machine's policy file cannot be read, so { $kind } was not started: a line in it may confine it. agora doctor names the file.
         [folder_create_off] This machine's policy does not allow making a new folder from the window (`files.folder_create` is `off`).

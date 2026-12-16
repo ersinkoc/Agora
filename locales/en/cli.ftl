@@ -278,7 +278,7 @@ doctor-manifests = { $detail ->
     }
 doctor-agent-installed = { $detail } ({ $from ->
         [built-in] built in
-        [registry] from the ACP registry, untested
+        [registry] from the public agent list, untested
         [update] built in, with updated screen rules
        *[folder] from the manifests folder
     }): `{ $program }` is found{ $by ->
@@ -288,13 +288,13 @@ doctor-agent-installed = { $detail } ({ $from ->
     }.
 doctor-agent-missing = { $detail } ({ $from ->
         [built-in] built in
-        [registry] from the ACP registry, untested
+        [registry] from the public agent list, untested
         [update] built in, with updated screen rules
        *[folder] from the manifests folder
     }): this machine cannot find `{ $program }` in its PATH. Install it there, or start the local service from a terminal where `{ $program }` runs.
 doctor-agent-outside-path = { $detail } ({ $from ->
         [built-in] built in
-        [registry] from the ACP registry, untested
+        [registry] from the public agent list, untested
         [update] built in, with updated screen rules
        *[folder] from the manifests folder
     }): `{ $program }` is in `{ $folder }`, outside Agora's PATH. { $os ->
@@ -368,7 +368,7 @@ doctor-store-alias = `{ $program }` on your PATH is the Microsoft Store app ({ $
 doctor-hub-event-refused = Your Agora could not keep update { $detail } from this machine: it already holds a different one with that number, so it ended the connection. This machine keeps its agents running and its updates waiting, and tries again later, waiting longer each time up to an hour. Restarting the local service tries again at once. If it keeps happening, report it as a bug with this number.
 doctor-agent-broken = { $detail } ({ $from ->
         [built-in] built in
-        [registry] from the ACP registry, untested
+        [registry] from the public agent list, untested
         [update] built in, with updated screen rules
        *[folder] from the manifests folder
     }): `{ $program }` is there but this account may not run it. Make the file executable, or reinstall it.
@@ -376,11 +376,11 @@ doctor-agent-unsafe = { $detail }: `{ $program }` was installed by Agora, but it
 doctor-registry-kinds = { $detail ->
         [one] 1 agent
        *[other] { $detail } agents
-    } of the ACP registry are known here, untested in Agora; { $ready } of them find their program on this machine. Settings → Agents in the window lists them all.
+    } of the public agent list are known here, untested in Agora; { $ready } of them find their program on this machine. Settings → Agents in the window lists them all.
 doctor-runner-folders-left = { $detail ->
         [one] 1 folder
        *[other] { $detail } folders
-    } that agents of the ACP registry started in could not be removed in full (deeper or larger than the local service removes, or with names it does not use); they stay in the data folder's `runner` folder, named `….left`, and can be deleted by hand.
+    } that agents from the public agent list started in could not be removed in full (deeper or larger than the local service removes, or with names it does not use); they stay in the data folder's `runner` folder, named `….left`, and can be deleted by hand.
 doctor-board-rows-aside = { $detail ->
         [one] 1 card
        *[other] { $detail } cards
@@ -390,10 +390,10 @@ doctor-board-rows-aside = { $detail ->
     } set aside in { $path }; the rest of the board runs. The local service keeps that file and never deletes it: look at what it holds, then delete it by hand.
 doctor-board-rows-aside-unreadable = The cards this machine's board set aside, in { $detail }, cannot be read. The local service keeps the file and never deletes it; until it can be read again, a card the board cannot read keeps the board from opening: its tasks are refused, and its store is kept as it is.
 doctor-board-rows-aside-near-full = The file of cards this machine's board set aside, { $path }, is { $detail }% full. Once it is full, a card the board cannot read keeps the board from opening (its tasks are refused, and its store is kept as it is) until you clear the file: look at what it holds, then delete it by hand.
-doctor-registry-off = The ACP registry's agents are switched off on this machine (policy line `agents.registry = off`): it neither offers nor starts them. Your own agent descriptions are not affected.
+doctor-registry-off = Agents from the public agent list are switched off on this machine (policy line `agents.registry = off`): it neither offers nor starts them. Your own agent descriptions are not affected.
 doctor-registry-denied = { $detail ->
-        [one] 1 agent of the ACP registry is
-       *[other] { $detail } agents of the ACP registry are
+        [one] 1 agent from the public agent list is
+       *[other] { $detail } agents from the public agent list are
     } switched off on this machine by the policy line `agents.registry.deny`.
 doctor-manifest-older = The manifests folder holds an older description of { $detail } (version { $from }; this program has { $shipped } built in) and it replaces the built-in one, so agents of this kind may not resume after a restart. Remove the file { $file } from the manifests folder: the shipped descriptions are built in.
 doctor-holder-old = Chat agents on this machine are resumed after a local service restart, not kept running, because this machine's agent keeper is older than this program. It ends when the agents it keeps have ended ({ $detail ->
@@ -1524,7 +1524,7 @@ cli-github-disconnected = This machine no longer reads the project’s GitHub wi
 ## agora agent explain: which screen rule decides a captured screen. Rule ids, regions and states are the manifest's own words.
 cli-explain-header = Agent kind { $kind } ({ $source ->
         [built-in] built in
-        [registry] from the ACP registry
+        [registry] from the public agent list
         [update] built in, with updated screen rules
        *[folder] from the manifests folder
     }), screen replayed at { $cols }x{ $rows }.
