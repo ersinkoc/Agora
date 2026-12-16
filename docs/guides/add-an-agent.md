@@ -124,6 +124,49 @@ and select **Continue one** under **Start with** to pick the conversation yourse
 Windows support arrived after 0.3.77. On supported Windows builds the machine also verifies that the
 main terminal ran the installed session hook before saving the new conversation.
 
+## Manage agents from the machine where they run
+
+### Choose an account for new agents
+
+Run `agora node account list` to see the accounts on this machine. For an agent that supports separate
+accounts, replace KIND with the agent kind and LABEL with a short name of your choice.
+
+1. Run `agora node account add KIND LABEL` and copy the ID it prints.
+2. Run `agora node account login ID` and complete the provider's sign-in. Check with `agora node account status ID`.
+3. Run `agora node account use KIND ID` to choose it for future starts of that kind on this machine.
+   Running agents keep their account. Use `agora node account use KIND default` to return to the ordinary settings.
+
+To check whether typing into a terminal through the window needs approval, run `agora node typing status`.
+To retire a stored secret, check the names with `agora node secret list` and remove just the one you mean with
+`agora node secret remove NAME`. Revoke the credential separately with its provider.
+
+### Maintain the list of available agents
+
+If you maintain your own list of agent packages, review the programs and sources in the list before
+running `agora agent source add FILE` with that JSON file. It changes what this machine offers for installation.
+
+For adapters installed from a registry, run `agora adapter list` to find the name. Use
+`agora adapter update NAME` to check for an update to one adapter, or `agora adapter remove NAME`
+to remove that adapter.
+
+### Reclaim space after a task
+
+Run `agora workspaces` to see the size and state of separate working folders. Preview the cleanup with
+`agora workspaces clean --dry-run`. After checking the paths, run `agora workspaces clean` to remove eligible
+folders. Folders you chose yourself are left alone.
+
+### When a confined agent cannot start
+
+Start with `agora doctor`. Apply only the fix it identifies on the affected machine.
+
+- **Ubuntu** — If AppArmor blocks user namespaces, an administrator can use
+  `sudo agora confinement enable-namespaces` for the installed program. It adds a profile for that path.
+  To remove that profile, use `sudo agora confinement disable-namespaces`.
+- **Windows** — If the project folder cannot take the required label, `agora confinement prepare-folder PATH`
+  changes its permissions and those inherited below it. Use a dedicated project folder, never a whole drive
+  or a shared folder. Review the proposed changes first. Use `agora confinement prepare-folder PATH --undo`
+  to undo the preparation.
+
 ## If something goes wrong
 
 | You see | Do |
