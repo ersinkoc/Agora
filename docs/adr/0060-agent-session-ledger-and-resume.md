@@ -85,11 +85,21 @@ of something.
 5. **Once per interruption.** The ledger records when the message was sent, and it is never sent twice for the same interruption.
    The existing rule that an agent brought back by itself in the last 10 minutes is not brought back again also keeps a crash loop from
    repeating it.
-6. **Nothing is skipped.** The message is ordinary input to the agent. Every approval and the node's policy apply as they did before the restart. Launch
+6. **Nothing is skipped.** The message is ordinary input to the agent. Every approval and the node's policy apply as they did before the restart. Amendment B updates the following launch rule. Launch
    options (ADR-0059) are not carried by a resume: the node does not pass a "Don't ask" option again (ADR-0062 decision 4,
    `ledger.rs`). This does not by itself make the resumed agent ask: a structured agent can restore its own permission-skipping
    mode; under a `skip_permissions` policy that refuses it the node refuses such a resume (`agent.option_forbidden`) before the agent can take this message, and stops an agent that comes back so after a restart, with a notice (backlog P2-16); under `allow` it runs on unasked. The message shows in the agent's own terminal and conversation like any prompt,
    and the node's log says it was sent.
+
+## Amendment B (Accepted, 2026-12-16): restore the last explicit permission mode
+
+The maintainer accepted this change on 2026-12-16, as relayed by the project leader: “bir makine kapanıp acılınca gelen ajanlar yolo yada neyse işte karşılığı modda gelmiyor ... hepsi permissions skip modda geri gelmiyor, bunu geri getirmek lazım yine hepsini işte son ne ise aynen gelmeli”.
+
+1. On a cold resume of a saved session, the node revalidates the explicit launch option IDs and permission-skip flag that it recorded at the last start. The current manifest supplies the arguments. Runtime mode reports and hub or mesh messages cannot establish an explicit choice. A helper's launch choice remains subject to its own authorization and the grant rules in decision 5.
+2. The node's current local policy and the new process's confinement decide what can be restored. If they forbid the saved permission-skipping choice, the node omits it, resumes in an asking mode, and reports a stable reason that the window translates. The existing refusal for a structured agent that independently loads a forbidden mode still applies if the node cannot establish an asking mode.
+3. The window shows the effective launch mode on the resumed agent with the existing “Runs without asking” indicator. The fallback reason describes the choice the node omitted.
+4. The owner can set `resume.restore_permissions = false` in the local node policy to disable this restoration. It defaults to enabled. Resume eligibility, the survivor check, and the explicit approval needed for a new launch keep their existing rules.
+5. These rules apply to terminal and structured agents. “Start again” starts a new session and uses its regular launch authorization.
 
 **Consequences:** a manifest field (`[resume] continue` and `continue_argv`, `docs/specs/agent-manifest.md`), a ledger field (sent at),
 a policy line, the node's automatic-resume path, tests with `agora-fake-agent` (working → message; needs-you, idle, a person's Resume
