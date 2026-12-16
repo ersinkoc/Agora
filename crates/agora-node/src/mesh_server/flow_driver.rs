@@ -46,8 +46,12 @@ pub(crate) enum FlowHalt {
 }
 
 /// The daemon's check of a flow's statement before each step, at a time by this machine's clock. Until it is set, no flow runs.
-pub(crate) type FlowGuard =
-    Box<dyn Fn(&v1::FlowStatement, u64) -> Result<(), FlowHalt> + Send + Sync>;
+/// A pinned flow (ADR-0185) is vouched for in the specialist domain: its complete enable is given beside its statement.
+pub(crate) type FlowGuard = Box<
+    dyn Fn(&v1::FlowStatement, Option<&v1::SpecialistFlowEnable>, u64) -> Result<(), FlowHalt>
+        + Send
+        + Sync,
+>;
 
 /// ADR-0169 decision 3 (t-6003 S3b-3b): a give a flow's step asks for, made by the daemon's control layer outside the board's lock, as
 /// a leader's give is (ADR-0155): the machine's `flow` policy, the owner's statement checked again, an agent running now under the
@@ -176,6 +180,11 @@ impl MeshServer {
             .map(|_| ())
     }
 
+    #[cfg(test)]
+    pub(crate) fn flow_guard_for_test(&self) -> Option<&FlowGuard> {
+        self.flow_guard.get()
+    }
+
     /// Sets what each flow's step is checked against (the daemon, once).
     pub(crate) fn set_flow_guard(&self, guard: FlowGuard) {
         let _ = self.flow_guard.set(guard);
@@ -258,8 +267,7 @@ impl MeshServer {
         if before.state != FlowState::Enabled {
             return None;
         }
-        let statement =
-            <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice()).ok()?;
+        let (statement, pinned) = agora_protocol::flow::record_parts(&kept.statement)?;
         let flow = cache.get(kept.sha256, &statement.flow)?;
         // Before each step (agent-224 on S3b-3a): the owner's statement still vouched for here and the machine's policy not off. Past
         // its end the runner itself expires the flow. A halt pauses the run in hand, its reason written once; with none in hand the
@@ -267,7 +275,7 @@ impl MeshServer {
         if now_ms < kept.expires_at_ms {
             // No guard yet (a node still starting): nothing runs and nothing is paused.
             let guard = self.flow_guard.get()?;
-            let halt = guard(&statement, now_ms).err();
+            let halt = guard(&statement, pinned.as_ref(), now_ms).err();
             match halt {
                 Some(halt) => {
                     if cache.halted.insert(project.to_string(), halt) != Some(halt) {
@@ -329,6 +337,22 @@ impl MeshServer {
         }
         match decision {
             Decision::Wait => None,
+            // ADR-0185 step 07: a pinned flow runs take, message, move and wait steps and waits, refused, for the owner before any give
+            // or check: nothing reaches an agent until the pins are rechecked at dispatch (steps 08 and 09).
+            Decision::Give(_) | Decision::Check(_) if pinned.is_some() => {
+                crate::log_line!(
+                    "flow: {project} {}: a pinned flow waits at a give for the owner",
+                    statement.name
+                );
+                let mut paused = before.clone();
+                let run = paused.run.as_mut().filter(|r| r.paused.is_none())?;
+                run.paused = Some(Pause::Refused);
+                board
+                    .write_flow(&self.mesh, project, paused.clone(), None)
+                    .ok()?;
+                self.end_left_check(project, &before, &paused);
+                Some(Step::Wrote(Vec::new()))
+            }
             // The task itself, or its review task: given outside the lock, the run that records it with its claim.
             Decision::Give(g) => Some(Step::Give(Box::new(PendingGive {
                 project: project.to_string(),
@@ -518,8 +542,10 @@ impl MeshServer {
             let Some((kept, mut rt)) = board.flow(project) else {
                 continue;
             };
-            let answered = <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
-                .ok()
+            // A pinned flow sent no check (it waits before any), so an answer for one is dropped.
+            let answered = agora_protocol::flow::record_parts(&kept.statement)
+                .filter(|(_, pinned)| pinned.is_none())
+                .map(|(statement, _)| statement)
                 .and_then(|statement| {
                     let flow = cache.get(kept.sha256, &statement.flow)?;
                     let answer = match &a.result {

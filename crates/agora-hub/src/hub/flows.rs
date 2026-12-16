@@ -270,14 +270,7 @@ fn pins_of(record: &[u8]) -> Vec<v1::SpecialistFlowBinding> {
 /// The statement a kept flow record carries, for display: an ordinary record is read exactly as it always was; a pinned one (ADR-0185,
 /// starts with a zero byte) gives the statement inside its enable. It says nothing of which domain signed it.
 fn stored_statement(record: &[u8]) -> Option<v1::FlowStatement> {
-    if record.first() == Some(&0) {
-        match agora_protocol::flow::decode_record(record)? {
-            agora_protocol::flow::StoredFlow::Specialist(e) => e.statement,
-            agora_protocol::flow::StoredFlow::Ordinary(_) => None,
-        }
-    } else {
-        prost::Message::decode(record).ok()
-    }
+    agora_protocol::flow::record_parts(record).map(|(statement, _)| statement)
 }
 
 /// What a flow's `FlowInfo` says of the flow `kept` for `project` in `state` (the node's `flow_info`).

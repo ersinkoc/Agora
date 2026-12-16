@@ -266,7 +266,16 @@ impl LocalBoards {
         flow: KeptFlow,
     ) -> Result<(), TeamWrite<TeamError>> {
         // The same flow enabled again: its paused runs go on (t-6003 Q4).
-        let resumed = self.flow(project).map(|(kept, _)| kept.sha256) == Some(flow.sha256);
+        // ADR-0185: the same digest with other pins (or a pinned flow over an ordinary one) is another flow.
+        let resumed = self.flow(project).map(|(kept, _)| {
+            (
+                kept.sha256,
+                agora_protocol::flow::record_pins(&kept.statement),
+            )
+        }) == Some((
+            flow.sha256,
+            agora_protocol::flow::record_pins(&flow.statement),
+        ));
         let runtime =
             FlowRuntime::enabled_again(flow.sha256, self.flows.get(project).filter(|_| resumed));
         let old = self.flow(project).map(|(kept, _)| kept);
@@ -358,7 +367,7 @@ impl LocalBoards {
             .get(project)
             .and_then(|t| t.flow())
             .and_then(|kept| {
-                <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice()).ok()
+                agora_protocol::flow::record_parts(&kept.statement).map(|(statement, _)| statement)
             });
         let step_id = statement
             .as_ref()
@@ -578,7 +587,7 @@ impl LocalBoards {
             let Some(kept) = self.teams.get(project).and_then(|t| t.flow()) else {
                 continue;
             };
-            let Ok(statement) = v1::FlowStatement::decode(kept.statement.as_slice()) else {
+            let Some((statement, _)) = agora_protocol::flow::record_parts(&kept.statement) else {
                 continue;
             };
             if kept.sha256 != rt.sha256 {

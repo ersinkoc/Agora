@@ -120,3 +120,8 @@ as for an ordinary flow.
 Recheck the exact assignment and live run before dispatch, alongside all
 existing permissions, budgets and reviewer independence checks. A stale
 pin requires confirmation. Never substitute another member by base role.
+
+A node's own board does the same (step 07): its flow driver reads the record through `agora_protocol::flow::record_parts` (an ordinary record
+exactly as before), the guard before each step vouches for a pinned run in the specialist domain, the run pauses, refused, before any give
+or check, no check is in force for a pinned flow, an answer to a check of one is dropped, and enabling the flow again resumes a run only
+with the same digest and the same pins. Steps 08 and 09 recheck the pins at dispatch and open the give.

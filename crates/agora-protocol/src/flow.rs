@@ -295,10 +295,53 @@ pub fn decode_record(record: &[u8]) -> Option<StoredFlow> {
     }
 }
 
+/// What a kept flow record holds, for the readers that run or show the flow (ADR-0185 step 07): its statement, and the complete enable
+/// when the flow is pinned. An ordinary record is read exactly as it always was (a plain decode, no other check); a pinned one (a zero
+/// byte first) only through [`decode_record`]. `None`: a record neither way readable.
+pub fn record_parts(
+    record: &[u8],
+) -> Option<(FlowStatement, Option<crate::v1::SpecialistFlowEnable>)> {
+    use prost::Message;
+    if record.first() == Some(&0) {
+        return match decode_record(record)? {
+            StoredFlow::Specialist(e) => Some((e.statement.clone()?, Some(e))),
+            StoredFlow::Ordinary(_) => None,
+        };
+    }
+    Some((FlowStatement::decode(record).ok()?, None))
+}
+
+/// The pins a kept flow record holds (none for an ordinary one or one that does not read): a flow enabled again is the same flow only
+/// with the same digest and the same pins.
+pub fn record_pins(record: &[u8]) -> Vec<crate::v1::SpecialistFlowBinding> {
+    record_parts(record)
+        .and_then(|(_, e)| e)
+        .map(|e| e.pins)
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod specialist_tests {
     use super::*;
     use prost::Message;
+
+    #[test]
+    fn an_ordinary_record_is_read_as_it_always_was_and_a_bad_pinned_one_not_at_all() {
+        let statement = FlowStatement {
+            name: "x".into(),
+            signature: vec![1; 64],
+            ..Default::default()
+        };
+        // Not even a statement `shape` would take: the ordinary reader is a plain decode, as it was before pinned flows.
+        assert_eq!(
+            record_parts(&statement.encode_to_vec()),
+            Some((statement, None))
+        );
+        assert!(record_pins(&[]).is_empty());
+        // A record that starts with a zero byte is a pinned one or nothing: never retried as an ordinary statement.
+        assert_eq!(record_parts(&[0, 1, 2, 3]), None);
+        assert_eq!(record_parts(&[0]), None);
+    }
 
     #[test]
     fn a_specialist_record_is_never_a_legacy_statement() {

@@ -719,6 +719,197 @@ next = "take"
         );
     }
 
+    /// ADR-0185 step 07: a node's own board runs a pinned flow through take, message, move and wait steps and waits, refused, for the
+    /// owner before any give or check, so nothing reaches an agent before the pins are rechecked at dispatch. The owner's signature is
+    /// vouched for in the specialist domain (a run whose record was signed in the ordinary one halts); no check is in force for it; the
+    /// owner's stop of a task works; the same flow enabled again with the same pins goes on with its run, and as an ordinary flow
+    /// of the same text starts afresh.
+    #[test]
+    fn a_pinned_flow_steps_on_a_node_and_waits_for_the_owner_before_any_give() {
+        let n = node_with("flow-pinned-run", &BTreeSet::from([P.to_string()]));
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Developer))
+            .unwrap();
+        let ask = |expected, action| {
+            n.mesh
+                .specialist_request(
+                    &v1::SpecialistRequest {
+                        project_id: P.into(),
+                        expected_team_version: expected,
+                        action: Some(action),
+                    },
+                    |_| true,
+                )
+                .unwrap()
+        };
+        ask(
+            1,
+            v1::specialist_request::Action::Create(v1::SpecialistDefinition {
+                name: "Design".into(),
+                icon: "palette".into(),
+                base: v1::TeamRole::Developer as i32,
+                instructions: "Check focus".into(),
+                role: None,
+            }),
+        );
+        ask(
+            2,
+            v1::specialist_request::Action::Assign(v1::SpecialistAssignment {
+                agent: Some(who("a", 1)),
+                run_id: RUN_A.to_vec(),
+                role: Some(v1::SpecialistRevision { id: 2, revision: 2 }),
+            }),
+        );
+        guarded(&n);
+        let live = |agent: &AgentId| (agent.as_str() == "a").then_some(RUN_A);
+        let take = |e: &v1::SpecialistFlowEnable| {
+            flow_specialist_enable(
+                &n.ctx,
+                n.ctx.mesh.as_ref().unwrap(),
+                e,
+                crate::grants::now_ms(),
+                &live,
+            )
+        };
+        let task = agent_task(&n, "work");
+        let good = pinned_enable(&n, who("a", 1), vec![pin(RUN_A, 2, 2)], 3, "dev-1", true);
+        take(&good).unwrap();
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        let stored = |n: &Node| -> serde_json::Value {
+            serde_json::from_slice(&n.store().unwrap()).unwrap()
+        };
+        n.mesh.drive_flows(now, &mut cache);
+        let s = stored(&n);
+        assert_eq!(
+            s["flows"][0]["task"],
+            task.as_str(),
+            "taken by the pinned flow"
+        );
+        assert_eq!(s["flows"][0]["run"]["step"], 1, "at the give");
+        assert_eq!(
+            s["flows"][0]["run"]["paused"], "refused",
+            "waiting for the owner"
+        );
+        let at_the_give = n.store();
+        assert_eq!(
+            n.mesh.drive_flows(now + 1000, &mut cache),
+            0,
+            "nothing more"
+        );
+        assert_eq!(n.store(), at_the_give);
+        let stored_of = |bytes: &Option<Vec<u8>>| -> serde_json::Value {
+            serde_json::from_slice(bytes.as_ref().unwrap()).unwrap()
+        };
+        // A restarted node finds the run still paused at the give: not lost, not resumed, and it writes nothing of it again.
+        {
+            let restarted = Arc::new(
+                crate::mesh_server::MeshServer::new(
+                    &n.dir.join("m4"),
+                    agora_mesh::broker::Limits::default(),
+                )
+                .unwrap(),
+            );
+            restarted.open_local_boards(&n.dir.join("data"), "n", &BTreeSet::from([P.to_string()]));
+            restarted.set_team_writer(true);
+            restarted.set_flow_guard(Box::new(|_, _, _| Ok(())));
+            assert_eq!(
+                restarted.drive_flows(now + 1500, &mut Default::default()),
+                0
+            );
+            // (Opening the store counts a revision; the run and the team are as they were.)
+            let (was, now_stored) = (stored_of(&at_the_give), stored_of(&n.store()));
+            assert_eq!(now_stored["flows"], was["flows"], "the run is as it was");
+            assert_eq!(
+                now_stored["flows"][0]["run"]["paused"], "refused",
+                "still paused"
+            );
+            assert_eq!(now_stored["teams"], was["teams"]);
+            assert_eq!(now_stored["tasks"], was["tasks"]);
+            let (kept, runtime) = (
+                restarted.local_team(P).flow().cloned().unwrap(),
+                restarted.flow_info(P).unwrap(),
+            );
+            assert_eq!(runtime.state, FlowState::Enabled as i32);
+            assert_eq!(
+                kept.statement,
+                agora_protocol::flow::specialist_record(&good)
+            );
+        }
+        // A check for it is not in force, and the card the flow made says its run.
+        assert!(n.mesh.flows_in_force()(P).is_none());
+        // The owner's stop of the task ends its run, named from the flow (and the flow goes on).
+        info(
+            &n,
+            Cmd::FlowStop(v1::FlowStop {
+                project_id: P.into(),
+                flow_sha256: good.statement.as_ref().unwrap().flow_sha256.clone(),
+                task_id: task.as_str().into(),
+            }),
+        )
+        .unwrap();
+        let s = stored(&n);
+        assert!(
+            s["flows"][0].get("task").is_none() || s["flows"][0]["run"]["phase"]["kind"] == "ended",
+            "the task's run is over: {s}"
+        );
+        // Another card: taken, paused again. Enabled again with the same pins: the run is the same one, and the pause cleared.
+        let second = agent_task(&n, "more");
+        n.mesh.drive_flows(now + 2000, &mut cache);
+        assert_eq!(stored(&n)["flows"][0]["task"], second.as_str());
+        assert_eq!(stored(&n)["flows"][0]["run"]["paused"], "refused");
+        let again = pinned_enable(&n, who("a", 1), vec![pin(RUN_A, 2, 2)], 4, "dev-1", true);
+        take(&again).unwrap();
+        let s = stored(&n);
+        assert_eq!(
+            s["flows"][0]["task"],
+            second.as_str(),
+            "the same run goes on"
+        );
+        assert!(
+            s["flows"][0]["run"].get("paused").is_none(),
+            "its pause cleared"
+        );
+        // The same text enabled as an ordinary flow starts afresh: no task in hand.
+        let ordinary = pinned_enable(&n, who("a", 1), vec![pin(RUN_A, 2, 2)], 5, "dev-1", false)
+            .statement
+            .unwrap();
+        info(
+            &n,
+            Cmd::FlowEnable(v1::FlowEnable {
+                expected_team_version: 5,
+                statement: Some(ordinary),
+            }),
+        )
+        .unwrap();
+        assert!(
+            stored(&n)["flows"][0].get("task").is_none(),
+            "an ordinary enable of the same text starts afresh"
+        );
+    }
+
+    /// ADR-0185 step 07: a pinned run whose record was not signed in the specialist domain halts at its first step (the guard vouches
+    /// for it in that domain only), as an ordinary run does when its signature no longer holds.
+    #[test]
+    fn a_pinned_run_is_vouched_for_in_the_specialist_domain_only() {
+        let n = node_with("flow-pinned-guard", &BTreeSet::from([P.to_string()]));
+        guarded(&n);
+        let good = pinned_enable(&n, who("a", 1), vec![pin(RUN_A, 2, 2)], 3, "dev-1", true);
+        let forged = pinned_enable(&n, who("a", 1), vec![pin(RUN_A, 2, 2)], 3, "dev-1", false);
+        let guard = n.mesh.flow_guard_for_test().unwrap();
+        let now = crate::grants::now_ms();
+        let statement = |e: &v1::SpecialistFlowEnable| e.statement.clone().unwrap();
+        assert!(guard(&statement(&good), Some(&good), now).is_ok());
+        assert_eq!(
+            guard(&statement(&forged), Some(&forged), now),
+            Err(crate::mesh_server::flow_driver::FlowHalt::Signature)
+        );
+        // Without its enable, the same statement is judged as an ordinary one and fails: the pins can never be stripped.
+        assert_eq!(
+            guard(&statement(&good), None, now),
+            Err(crate::mesh_server::flow_driver::FlowHalt::Signature)
+        );
+    }
+
     /// ADR-0169 decision 5 (t-6003 S3b-2): the owner's flow is taken at the next team version, kept on disk with the team (the store then
     /// at version 5) and read back after a restart; the lookup a node's checks use finds it while it is enabled.
     #[test]
@@ -893,14 +1084,17 @@ next = "take"
         use crate::mesh_server::flow_driver::FlowHalt;
         let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let (grants, policy) = (n.ctx.local_review_grants.clone().unwrap(), Arc::clone(&on));
-        n.mesh.set_flow_guard(Box::new(move |statement, now| {
-            if !policy.load(std::sync::atomic::Ordering::SeqCst) {
-                return Err(FlowHalt::PolicyOff);
-            }
-            grants
-                .flow_statement_vouched(statement, now)
+        n.mesh
+            .set_flow_guard(Box::new(move |statement, pinned, now| {
+                if !policy.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(FlowHalt::PolicyOff);
+                }
+                match pinned {
+                    None => grants.flow_statement_vouched(statement, now),
+                    Some(enable) => grants.flow_specialist_vouched(enable, now),
+                }
                 .map_err(|_| FlowHalt::Signature)
-        }));
+            }));
         on
     }
 

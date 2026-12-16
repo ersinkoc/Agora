@@ -154,9 +154,9 @@ impl MeshServer {
             if runtime.state != FlowState::Enabled {
                 return None;
             }
-            let statement =
-                <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice()).ok()?;
-            Some((kept.version, statement))
+            // A pinned flow (ADR-0185) has no check in force until its pins are rechecked at dispatch (steps 08 and 09).
+            let (statement, pinned) = agora_protocol::flow::record_parts(&kept.statement)?;
+            pinned.is_none().then_some((kept.version, statement))
         })
     }
 }
