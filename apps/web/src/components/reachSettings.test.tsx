@@ -26,6 +26,7 @@ describe('the reach card', () => {
     await show(async () => base);
     const text = host.textContent ?? '';
     expect(text).toContain('Reach from anywhere');
+    expect(host.querySelector('.set-card__block')?.textContent).toContain('HTTPS certificates');
     expect(text).toContain('Set');
     expect(text).toContain('0.0.0.0:7443 · reachable beyond this machine');
     expect(text).toContain('Signed in as box.tail1234.ts.net');
@@ -50,7 +51,7 @@ describe('the reach card', () => {
   });
   it('says it could not read, never a half card', async () => {
     await show(async () => undefined);
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('could not be read');
+    expect(host.querySelector('.set-card__block [role="alert"]')?.textContent).toContain('could not be read');
     expect(host.querySelector('[data-reach]')).toBeNull();
   });
   it('draws a QR code of the address given, and only the address, once the card has its answer', async () => {
@@ -77,12 +78,16 @@ describe('the reach card', () => {
       expect(host.querySelector('[data-reach-access]')).toBeNull();
       await act(async () => { root.render(<ReachSettings load={async () => ({ ...base, fromWindow: true })} />); });
       expect(host.querySelector('[data-reach-access]')).toBeNull();
+      expect(host.querySelector('.set-card__desc')?.textContent).toContain('agora remote');
     });
     it('offers "turn off" while an address is set up, sends the decision, and says it is off', async () => {
       const calls: boolean[] = [];
       const toggle = async (on: boolean) => { calls.push(on); return {}; };
       await act(async () => { root.render(<ReachSettings load={async () => ({ ...base, fromWindow: true })} toggle={toggle} />); });
       expect(host.querySelector('[data-reach-access]')?.textContent).toContain('Turn off Tailscale access');
+      const description = host.querySelector('.set-card__desc')?.textContent;
+      expect(description).toContain('Tailscale');
+      expect(description).not.toContain('Read only');
       await press(/Turn off/);
       expect(calls).toEqual([false]);
       expect(host.querySelector('[role="status"]')?.textContent).toBe('Tailscale access is off.');

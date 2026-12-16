@@ -4451,6 +4451,7 @@ sessions-sign-out-failed = It was not signed out. Try again in a moment.
 sessions-load-failed = The list could not be loaded. Try again in a moment.
 reach-title = Reach from anywhere
 reach-desc = How this Agora can be reached from outside this machine. Read only: you change it with agora remote on the machine where Agora runs.
+reach-desc-toggle = See how to reach this Agora from other devices and manage Tailscale access here.
 reach-load-failed = The reach could not be read just now.
 reach-password = Screen password
 reach-password-set = Set

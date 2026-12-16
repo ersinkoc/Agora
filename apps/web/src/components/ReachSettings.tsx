@@ -4,7 +4,7 @@ import type { Reach } from '../net/hubReach';
 import { remoteAccessErrorKey } from '../net/remoteAccess';
 import { visible } from '../net/view';
 import { Button } from './kit';
-import { SettingsCard } from './SettingsCard';
+import { SettingsBlock, SettingsCard } from './SettingsCard';
 
 const QrAddress = lazy(() => import('./QrAddress'));
 
@@ -45,6 +45,7 @@ export function ReachSettings({ load, address, toggle }: { load: () => Promise<R
       setSaid({ error: true, text: t(remoteAccessErrorKey(err.code, err.params?.rule)) });
     } finally { setBusy(false); }
   };
+  const canToggle = reach?.fromWindow && !!toggle;
   const isOn = now ?? !!reach?.serve;
   const ts = reach?.tailscale;
   const rows: [string, string, boolean?][] = reach ? [
@@ -58,8 +59,8 @@ export function ReachSettings({ load, address, toggle }: { load: () => Promise<R
     ...(reach.names.length ? [[t('reach-names'), reach.names.map(visible).join(', ')] as [string, string]] : []),
   ] : [];
   return (
-    <SettingsCard id="reach" icon="globe" title={t('reach-title')} description={t('reach-desc')}>
-      {failed && !reach && <p role="alert" className="set-item__alert">{t('reach-load-failed')}</p>}
+    <SettingsCard id="reach" icon="globe" title={t('reach-title')} description={t(canToggle ? 'reach-desc-toggle' : 'reach-desc')}>
+      {failed && !reach && <SettingsBlock><p role="alert" className="set-item__alert">{t('reach-load-failed')}</p></SettingsBlock>}
       {reach && (
         <ul className="set-list" data-reach>
           {rows.map(([label, value, warn]) => (
@@ -81,7 +82,7 @@ export function ReachSettings({ load, address, toggle }: { load: () => Promise<R
           </span>
         </div>
       )}
-      {reach?.fromWindow && toggle && (
+      {canToggle && (
         <div className="set-item" data-reach-access>
           <span className="set-item__main">
             <span className="set-item__meta">{t('reach-access-hint')}</span>
@@ -92,7 +93,7 @@ export function ReachSettings({ load, address, toggle }: { load: () => Promise<R
           </span>
         </div>
       )}
-      <p className="set-item__meta m-0">{t('reach-https-note')}</p>
+      <SettingsBlock><p className="set-item__meta m-0">{t('reach-https-note')}</p></SettingsBlock>
     </SettingsCard>
   );
 }
