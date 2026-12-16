@@ -896,4 +896,70 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    #[test]
+    fn parse_head_validates_seq_hex_length_and_case() {
+        let zeros = [0u8; 32];
+        assert_eq!(parse_head(&format!("0:{}", "00".repeat(32))), None);
+        assert_eq!(parse_head(&format!("-1:{}", "00".repeat(32))), None);
+        assert_eq!(parse_head(&format!("1:{}", "00".repeat(31))), None);
+        assert_eq!(parse_head(&format!("1:{}0", "00".repeat(32))), None);
+        assert_eq!(parse_head(&format!("1:zz{}", "00".repeat(31))), None);
+        assert_eq!(parse_head("1234"), None);
+        let upper = format!("  42:{}  \n", "AB".repeat(32));
+        assert_eq!(parse_head(&upper), Some((42, [0xAB; 32])));
+        assert_eq!(parse_head(&head_text(7, &zeros)), Some((7, zeros)));
+    }
+
+    #[test]
+    fn verify_detects_tampered_signer_verified_while_sent_and_duplicate_outcome() {
+        let d = tmpdir("tamper-sent-dup");
+        let s = SqliteStore::open(&d.join("hub.sqlite")).unwrap();
+        let sent = Audit::new(&s)
+            .record(1, "alice", "node.exec", "laptop", "sent")
+            .unwrap();
+        {
+            let conn = s.lock().unwrap();
+            conn.execute_batch("DROP TRIGGER audit_only_the_outcome;")
+                .unwrap();
+            conn.execute("UPDATE audit SET signer_verified = 1 WHERE id = ?1", [sent])
+                .unwrap();
+            assert_eq!(
+                verify(&conn),
+                Err(Break::Changed { audit_id: sent }),
+                "flipping signer_verified on an unsettled 'sent' row must fail verification"
+            );
+            conn.execute("UPDATE audit SET signer_verified = 0 WHERE id = ?1", [sent])
+                .unwrap();
+        }
+        Audit::new(&s).finish(sent, "ok").unwrap();
+        {
+            let conn = s.lock().unwrap();
+            let (prev_seq, prev_hash): (i64, Vec<u8>) = conn
+                .query_row(
+                    "SELECT seq, hash FROM audit_chain ORDER BY seq DESC LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            let mut prev = [0u8; 32];
+            prev.copy_from_slice(&prev_hash);
+            let dup_seq = prev_seq + 1;
+            let dup_hash = outcome_hash(&prev, dup_seq, false, sent, "ok", false);
+            conn.execute(
+                "INSERT INTO audit_chain(seq, audit_id, kind, late, outcome, signer_verified, hash)
+                 VALUES(?1, ?2, 'outcome', 0, 'ok', 0, ?3)",
+                rusqlite::params![dup_seq, sent, dup_hash.as_slice()],
+            )
+            .unwrap();
+            assert_eq!(
+                verify(&conn),
+                Err(Break::Sequence {
+                    seq: dup_seq,
+                    audit_id: sent,
+                })
+            );
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

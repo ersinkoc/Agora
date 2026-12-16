@@ -353,4 +353,34 @@ mod tests {
         );
         assert_eq!(method("nope"), None);
     }
+
+    #[test]
+    fn null_result_and_null_error_id_round_trip_while_bad_id_or_error_code_fails() {
+        assert_eq!(
+            parse_line(r#"{"jsonrpc":"2.0","id":1,"result":null}"#),
+            Ok(Message::Response {
+                id: json!(1),
+                result: Value::Null,
+            })
+        );
+        let err_msg = Message::ErrorResponse {
+            id: Value::Null,
+            code: -32700,
+            data: Some(json!({"detail": "parse"})),
+        };
+        assert_eq!(parse_line(&to_line(&err_msg)), Ok(err_msg));
+
+        for bad in [
+            r#"{"jsonrpc":"2.0","id":true,"method":"log"}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":null}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32600.5,"message":"m"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":"-32600","message":"m"}}"#,
+        ] {
+            assert_eq!(
+                parse_line(bad).map_err(|e| e.code),
+                Err(ErrorCode::ProtocolInvalidMessage),
+                "{bad}"
+            );
+        }
+    }
 }

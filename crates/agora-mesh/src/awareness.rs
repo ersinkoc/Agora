@@ -861,4 +861,53 @@ mod tests {
         assert_eq!(clean("éé", 1), "");
         assert_eq!(clean("abcdef", 4), "a…");
     }
+
+    #[test]
+    fn clean_handles_only_hidden_or_control_input_and_trims_before_ellipsis() {
+        assert_eq!(clean("\n\t\u{200b}\u{200e}\x00", 50), "");
+        assert_eq!(clean("abc   def", 6), "abc…");
+        assert_eq!(clean("🦀🦀", 4), "…");
+    }
+
+    #[test]
+    fn merge_shared_enforces_caps_and_cleans_remote_fields_without_duplicating_own_node() {
+        let mut local_agents = Vec::new();
+        for i in 0..(MAX_AGENTS - 1) {
+            local_agents.push(json!({
+                "id": format!("a{i}"),
+                "kind": "claude",
+                "machine": "alpha",
+                "state": "idle",
+                "doing": "idle",
+                "workspace": "/wt",
+                "you": i == 0,
+            }));
+        }
+        let mut local = json!({
+            "partial": true,
+            "agents": local_agents,
+            "open_tasks": [],
+            "leases": [],
+            "machines_online": 1,
+        });
+        let hub = json!({
+            "agents": [
+                {"id": "alpha/gone", "kind": "claude", "machine": "alpha", "state": "working", "workspace": "/wt"},
+                {"id": "beta/r1", "kind": "codex", "machine": "beta", "state": "blocked", "task": "fix\n\u{202e}gpj.exe", "workspace": "/w\t1"},
+                {"id": "beta/r2", "kind": "codex", "machine": "beta", "state": "idle", "workspace": "/w2"},
+            ],
+            "open_tasks": [],
+            "leases": [],
+            "machines_online": 0,
+        });
+        merge_shared(&mut local, &hub, "alpha");
+        let agents = local["agents"].as_array().unwrap();
+        assert_eq!(agents.len(), MAX_AGENTS);
+        assert!(agents.iter().all(|a| a["id"] != "alpha/gone"));
+        let r1 = agents.iter().find(|a| a["id"] == "beta/r1").unwrap();
+        assert_eq!(r1["doing"], "working on task: fix gpj.exe");
+        assert_eq!(r1["workspace"], "/w 1");
+        assert_eq!(local["machines_online"], 1);
+        assert_eq!(local["partial"], false);
+    }
 }

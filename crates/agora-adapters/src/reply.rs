@@ -479,4 +479,62 @@ mod tests {
             ..told.clone()
         }
     }
+
+    #[test]
+    fn tail_with_missing_prefix_skips_broken_first_line_and_pre_turn_agent_text() {
+        let s = spec();
+        let lines = [
+            "{\"type\":\"message_appended\", broken_json",
+            &msg(
+                "assistant",
+                r#"{"type":"text","text":"stale"}"#,
+                "2026-12-15T10:00:00Z",
+            ),
+        ];
+        // With prefix_missing=true and no person turn in the tail, stale assistant text must not be returned.
+        assert_eq!(last_reply_in_tail(lines, &s, true), ReplyState::Pending);
+        // With no messages at all and prefix_missing=false, the state is Empty.
+        assert_eq!(last_reply_in_tail::<&str>([], &s, false), ReplyState::Empty);
+    }
+
+    #[test]
+    fn whitespace_only_agent_reply_stays_pending_and_bad_later_timestamp_keeps_earlier_at_ms() {
+        let s = spec();
+        let ws_only = [
+            msg(
+                "user",
+                r#"{"type":"text","text":"hi"}"#,
+                "2026-12-15T10:00:00Z",
+            ),
+            msg(
+                "assistant",
+                r#"{"type":"text","text":"   \n\t  "}"#,
+                "2026-12-15T10:00:01Z",
+            ),
+        ];
+        assert_eq!(last_reply(&ws_only, &s), ReplyState::Pending);
+
+        let lines = [
+            msg(
+                "user",
+                r#"{"type":"text","text":"hi"}"#,
+                "2026-12-15T10:00:00Z",
+            ),
+            msg(
+                "assistant",
+                r#"{"type":"text","text":"part1"}"#,
+                "2026-12-15T10:00:01Z",
+            ),
+            msg(
+                "assistant",
+                r#"{"type":"text","text":"part2"}"#,
+                "not-a-timestamp",
+            ),
+        ];
+        let ReplyState::Ready(r) = last_reply(&lines, &s) else {
+            panic!("expected Ready");
+        };
+        assert_eq!(r.text, "part1\n\npart2");
+        assert!(r.at_ms.is_some());
+    }
 }
