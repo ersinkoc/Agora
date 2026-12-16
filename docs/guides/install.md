@@ -115,18 +115,24 @@ program, on the [releases page](https://github.com/ersinkoc/Agora/releases):
 | macOS | `agora-desktop-macos-arm64.dmg` | Open it and drag Agora to Applications |
 | Windows | `agora-desktop-windows-x64.setup.exe` | Run it; it installs for you only, no administrator rights |
 
-**With the install script.** Add `--desktop` (Windows: `-Desktop`) and the script installs the app for this system beside the program,
-checked the same way before anything changes (its `.sha256`, its release signature, from 0.3.63 the release's signed desktop manifest,
-which names each installer's size and SHA-256 for that version, and on macOS and Windows that it is the release's version):
+**With the install script.** The script installs the app for this system beside the program, checked the same way before anything
+changes (its `.sha256`, its release signature, from 0.3.63 the release's signed desktop manifest, which names each installer's size and
+SHA-256 for that version, and on macOS and Windows that it is the release's version). You add nothing:
 ```
-curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh -s -- --desktop
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1))) -Desktop
+curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1)))
 ```
+Add `--no-desktop` (Windows: `-NoDesktop`; or `AGORA_DESKTOP=0`) to install the program alone. `--desktop` (`-Desktop`) is still accepted
+and asks for the app: where it cannot be installed the script then stops instead of leaving it out; the two options together are refused.
+
 On Linux (x86_64) it puts the AppImage in `~/.local/bin`, runnable; the `.deb` needs root and stays your own step. On a Mac with Apple
 silicon it copies `Agora.app` from the disk image to `/Applications` when you may write there, else to `~/Applications`. On Windows it
-runs the setup silently for you only (`%LOCALAPPDATA%\Agora`, a desktop shortcut too). An app that is running is left as it is: the
-script says so, installs the program, and you run it again once the app is closed. A system with no installer in the release (Linux on
-Arm, a Mac with Intel) gets the program alone. As root the script refuses to install the app.
+runs the setup silently for you only (`%LOCALAPPDATA%\Agora`, a desktop shortcut too). The app is left out, with one line saying why,
+when `install.sh` runs as root (Linux, macOS), on a Linux machine with no graphical session (no `DISPLAY`, no `WAYLAND_DISPLAY`, and no desktop
+environment installed: a server you reach over SSH; a desktop computer you reach over SSH still gets it), for a release older than
+0.3.61, and for a release whose installers are not published yet (on Windows too, where there is no root and no graphical-session case). A system with no installer in the release (Linux on Arm, a Mac with Intel) gets the program alone. An app that is running on a
+Mac is left as it is: the script says so, installs the program, and you run it again once the app is closed. On Linux the running
+AppImage keeps its file until it is closed, and the next start uses the new one.
 
 **By hand.** Each file has a `.sha256` and a release signature (`.sig`) beside it. Check them before you install, as `agora update` does
 for the program: `sha256sum -c agora-desktop-….sha256`, then, with the release key from

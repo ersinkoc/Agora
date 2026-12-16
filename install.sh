@@ -13,13 +13,17 @@
 #   later releases.
 # - On a machine already set up, offers to start Agora at login (`agora service install`); on a new one, `agora` asks that itself.
 #   Nothing running is stopped or restarted.
-# - With --desktop, also the release's desktop app for this system, checked the same way (its `.sha256` and `.sig`, and from 0.3.63 the
-#   release's signed desktop manifest, ADR-0019 Amendment B) before anything changes (ADR-0048 Amendment G): on Linux x86_64 the AppImage, runnable, beside the program; on macOS (Apple silicon) Agora.app from
-#   the disk image, whose version must be the release's, in /Applications when you may write there, else ~/Applications. A running app
-#   is not replaced. Other systems get the program alone.
+# - Also the release's desktop app for this system, where the release builds one (t-8934), checked the same way (its `.sha256` and
+#   `.sig`, and from 0.3.63 the release's signed desktop manifest, ADR-0019 Amendment B) before anything changes (ADR-0048 Amendment G):
+#   on Linux x86_64 the AppImage, runnable, beside the program; on macOS (Apple silicon) Agora.app from the disk image, whose version
+#   must be the release's, in /Applications when you may write there, else ~/Applications. A running app is not replaced on macOS (on
+#   Linux the running one keeps its file until it is closed). Other systems get the program alone. Left out, with one line, when you
+#   run this as root, when a Linux machine has no graphical session (none of DISPLAY, WAYLAND_DISPLAY, or an installed X11 or Wayland
+#   session), for a release older than the installers and for one whose installers are not published yet. `--no-desktop` always leaves it out; `--desktop` asks for it and refuses,
+#   instead of leaving it out, where it cannot be installed.
 #
-# Options: --version X.Y.Z, --dir DIR, --no-modify-path, --service, --no-service, --desktop, --unsigned (only when ssh-keygen is
-# missing), --help. The same through the environment: AGORA_VERSION, AGORA_INSTALL_DIR, AGORA_DESKTOP=1.
+# Options: --version X.Y.Z, --dir DIR, --no-modify-path, --service, --no-service, --desktop, --no-desktop, --unsigned (only when
+# ssh-keygen is missing), --help. The same through the environment: AGORA_VERSION, AGORA_INSTALL_DIR, AGORA_DESKTOP=1 (or 0).
 #
 # The whole script is one function called on its last line, so a download cut short runs nothing.
 
@@ -39,10 +43,13 @@ install_main() {
     modify_path=1
     service=ask
     unsigned=0
-    case "${AGORA_DESKTOP:-}" in 1 | yes | true) desktop=1 ;; *) desktop=0 ;; esac
+    # desktop: 1 asked for (refuse where it cannot be installed), 0 left out, auto (the default) installed where it can be.
+    case "${AGORA_DESKTOP:-}" in 1 | yes | true) desktop=1 ;; 0 | no | false) desktop=0 ;; *) desktop=auto ;; esac
     # A version named on purpose (--version, AGORA_VERSION) may be older than the copy it replaces; the newest by itself may not.
     named=0
     [ -z "$version" ] || named=1
+    asked_on=0
+    asked_off=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --version) [ $# -ge 2 ] || die "--version needs a version"; version="$2"; named=1; shift 2 ;;
@@ -52,12 +59,14 @@ install_main() {
             --no-modify-path) modify_path=0; shift ;;
             --service) service=yes; shift ;;
             --no-service) service=no; shift ;;
-            --desktop) desktop=1; shift ;;
+            --desktop) desktop=1; asked_on=1; shift ;;
+            --no-desktop) desktop=0; asked_off=1; shift ;;
             --unsigned) unsigned=1; shift ;;
             -h|--help) usage; return 0 ;;
             *) die "unknown option: $1 (see --help)" ;;
         esac
     done
+    [ "$asked_on$asked_off" != 11 ] || die "--desktop and --no-desktop together: choose one"
     version="${version#v}"
     # A relative --dir (or AGORA_INSTALL_DIR) is the folder under the directory this runs in: written into PATH as it was given, it
     # would name another folder from every other directory (F2461).
@@ -71,6 +80,10 @@ install_main() {
     fi
     if [ "$(id -u)" = 0 ] && [ "$desktop" = 1 ]; then
         die "the desktop app is installed for the user who runs it, never as root: run this as that user"
+    fi
+    if [ "$(id -u)" = 0 ] && [ "$desktop" = auto ]; then
+        say "note: the desktop app is installed for the user who runs it, never as root: installing the program alone"
+        desktop=0
     fi
     [ -n "${HOME:-}" ] || die "HOME is not set"
 
@@ -144,19 +157,34 @@ install_main() {
     # B) names this installer's size and SHA-256 for this version; on macOS the app in the image must also say it is the version.
     # Before 0.3.63 nothing binds a Linux AppImage to its release but its name.
     app=""
-    if [ "$desktop" = 1 ]; then
+    if [ "$desktop" != 0 ]; then
         if older_than "$version" 0.3.61; then
-            die "$version has no desktop app installers (releases carry them from 0.3.61; nothing was installed)"
+            [ "$desktop" = auto ] || die "$version has no desktop app installers (releases carry them from 0.3.61; nothing was installed)"
+            say "note: $version has no desktop app installers (releases carry them from 0.3.61): installing the program alone"
+        else
+            case "$target" in
+                x86_64-unknown-linux-gnu) app="$BIN-desktop-linux-x86_64.AppImage"; app_system=linux-x86_64 ;;
+                aarch64-apple-darwin) app="$BIN-desktop-macos-arm64.dmg"; app_system=macos-arm64 ;;
+                *) [ "$desktop" = auto ] || say "note: the release has no desktop app for $target; installing the program alone" ;;
+            esac
+            # A Linux machine with no graphical session (a server over SSH) gets the program alone, unless the app was asked for.
+            if [ -n "$app" ] && [ "$desktop" = auto ] && [ "$(uname -s)" = Linux ] && ! has_graphical_session; then
+                say "note: no graphical session found: installing the program alone (add --desktop to install the desktop app anyway)"
+                app=""
+            fi
+            # A release whose installers are not published (yet): by default the program alone, with a note. A release that has the
+            # installer must have its checksum and signature too, and a check that fails refuses the install (below).
+            if [ -n "$app" ] && [ "$desktop" = auto ]; then
+                if ! fetch "$base/download/v$version/$app.sha256" "$tmp/$app.sha256"; then
+                    say "note: the release has no desktop app to download yet: installing the program alone"
+                    app=""
+                fi
+            fi
         fi
-        case "$target" in
-            x86_64-unknown-linux-gnu) app="$BIN-desktop-linux-x86_64.AppImage"; app_system=linux-x86_64 ;;
-            aarch64-apple-darwin) app="$BIN-desktop-macos-arm64.dmg"; app_system=macos-arm64 ;;
-            *) say "note: the release has no desktop app for $target; installing the program alone" ;;
-        esac
     fi
     if [ -n "$app" ]; then
         app_url="$base/download/v$version/$app"
-        say "Downloading the desktop app ($app)"
+        say "Downloading the desktop app ($app; --no-desktop leaves it out)"
         fetch "$app_url" "$tmp/$app" || die "download failed: $app_url (nothing was installed)"
         fetch "$app_url.sha256" "$tmp/$app.sha256" || die "download failed: $app_url.sha256 (nothing was installed)"
         app_want=$(awk '{print tolower($1); exit}' "$tmp/$app.sha256")
@@ -296,16 +324,32 @@ Installs the newest $BIN release for this user, after checking its checksum and 
   --no-modify-path   do not add DIR to PATH in your shell's startup file
   --service          start $BIN at login on a machine already set up, without asking
   --no-service       do not ask about starting $BIN at login
-  --desktop          also install the release's desktop app for this system, checked the same way (AGORA_DESKTOP=1)
+  --desktop          install the release's desktop app for this system, and refuse where it cannot be installed (AGORA_DESKTOP=1)
+  --no-desktop       leave the desktop app out (AGORA_DESKTOP=0). By default it is installed where the release has one, checked the
+                     same way, except as root, on a Linux machine with no graphical session, and for a release older than 0.3.61
   --unsigned         without ssh-keygen, rely on the checksum alone
 EOF
+}
+
+# Whether this Linux machine has a graphical session: a display this shell was given, or a desktop environment installed (a person
+# using it over SSH still has one). AGORA_SESSION_DIRS lists the folders that hold session files (the test's hook).
+has_graphical_session() {
+    [ -z "${DISPLAY:-}" ] || return 0
+    [ -z "${WAYLAND_DISPLAY:-}" ] || return 0
+    for d in ${AGORA_SESSION_DIRS:-/usr/share/xsessions /usr/share/wayland-sessions}; do
+        for f in "$d"/*.desktop; do
+            [ ! -e "$f" ] || return 0
+        done
+    done
+    return 1
 }
 
 # The desktop app, checked already, put in place (ADR-0048 Amendment G). A new copy goes in beside the old one, then a rename.
 install_desktop_app() {
     case "$app" in
         *.AppImage)
-            # A running AppImage keeps its own file until it is closed: the rename does not touch it.
+            # A running AppImage keeps its own file until it is closed: the rename does not touch it, so the new one is used from the
+            # next start.
             cp "$tmp/$app" "$dir/.$app.new.$$"
             chmod 755 "$dir/.$app.new.$$"
             mv -f "$dir/.$app.new.$$" "$dir/$app"
@@ -325,7 +369,7 @@ install_desktop_app() {
             if app_running "$bundle"; then
                 rm -rf "$staged"
                 say "warning: the desktop app is running from $bundle, so it was left as it is: quit it, then run"
-                say "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s -- --version $version --desktop"
+                say "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s -- --version $version"
                 return 0
             fi
             if [ -e "$bundle" ]; then

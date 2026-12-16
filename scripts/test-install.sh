@@ -1,9 +1,10 @@
 #!/bin/sh
 # Tests install.sh's checks against a release host played by a fake curl, with real ssh-keygen signatures under a test key (t-832
 # F2260): the program must be the version asked for (from 0.3.50 by the signed manifest, before by what the program says), and the
-# newest release older than the copy it replaces is installed only when its version was named. With --desktop (ADR-0048 Amendment G) the
-# release's desktop app is checked like the program before anything changes, and installed beside it; without it nothing of the app is
-# fetched. macOS's path runs here too, with uname, hdiutil and ditto played by fakes (skipped on a real Mac: it would write /Applications).
+# newest release older than the copy it replaces is installed only when its version was named. The release's desktop app (ADR-0048
+# Amendment G, t-8934) is installed by default where there is one and a graphical session (`--desktop` asks for it and refuses where it
+# cannot be installed, `--no-desktop` leaves it out); it is checked like the program before anything changes, and installed beside it.
+# macOS's path runs here too, with uname, hdiutil and ditto played by fakes (skipped on a real Mac: it would write /Applications).
 #
 #   sh scripts/test-install.sh
 #
@@ -13,7 +14,8 @@ set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/fake" "$T/host" "$T/keys"
+mkdir -p "$T/fake" "$T/host" "$T/keys" "$T/nosession" "$T/session"
+: > "$T/session/gnome.desktop"
 
 if ! command -v ssh-keygen > /dev/null 2>&1 || ssh-keygen -Y verify < /dev/null 2>&1 | grep -q 'option -- Y'; then
     echo "test-install: skipped (no ssh-keygen with -Y)"
@@ -23,7 +25,7 @@ fi
 # The installer with the test key in place of the release key.
 ssh-keygen -q -t ed25519 -N '' -f "$T/keys/release" -C test
 pub=$(cut -d' ' -f1,2 "$T/keys/release.pub")
-sed "s|^RELEASE_KEY=.*|RELEASE_KEY='agora-release $pub'|" "$root/install.sh" > "$T/install.sh"
+sed "s|^RELEASE_KEY=.*|RELEASE_KEY='agora-release $pub'|" "${INSTALL_SH:-$root/install.sh}" > "$T/install.sh"
 
 case "$(uname -s)/$(uname -m)" in
     Linux/x86_64 | Linux/amd64) target=x86_64-unknown-linux-gnu ;;
@@ -130,7 +132,10 @@ install() {
         printf '#!/bin/sh\necho "Agora %s"\n' "$old" > "$T/dir/agora"
         chmod 755 "$T/dir/agora"
     fi
+    # The desktop app is left out unless a case asks for it (AGORA_DESKTOP=auto is the script's default); the graphical session is
+    # none unless T_DISPLAY (a display) or T_SESSIONS (a folder of session files) says so.
     PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" AGORA_INSTALL_DIR="$T/dir" \
+        AGORA_DESKTOP="${AGORA_DESKTOP-0}" DISPLAY="${T_DISPLAY-}" WAYLAND_DISPLAY="" AGORA_SESSION_DIRS="${T_SESSIONS-$T/nosession}" \
         sh "$T/install.sh" --no-modify-path --no-service "$@" > "$T/out" 2>&1
     echo $?
 }
@@ -244,18 +249,56 @@ if [ "$target" = x86_64-unknown-linux-gnu ]; then
     publish 0.3.61 0.3.61
     publish_desktop 0.3.61 0.3.61
     rm -f "$T/urls"
-    expect_app "without --desktop nothing of the app is installed" ok "Agora 0.3.61" none "$(install "" --version 0.3.61)"
+    expect_app "with --no-desktop nothing of the app is installed" ok "Agora 0.3.61" none \
+        "$(AGORA_DESKTOP=auto T_DISPLAY=:99 install "" --version 0.3.61 --no-desktop)"
     if grep -q agora-desktop "$T/urls"; then
-        echo "FAIL without --desktop nothing of the app is fetched: $(grep agora-desktop "$T/urls" | head -1)"
+        echo "FAIL with --no-desktop nothing of the app is fetched: $(grep agora-desktop "$T/urls" | head -1)"
         failures=$((failures + 1))
     else
-        echo "ok   without --desktop nothing of the app is fetched"
+        echo "ok   with --no-desktop nothing of the app is fetched"
+    fi
+    expect_app "AGORA_DESKTOP=0 leaves the app out" ok "Agora 0.3.61" none "$(AGORA_DESKTOP=0 T_DISPLAY=:99 install "" --version 0.3.61)"
+    expect_app "--desktop and --no-desktop together are refused" refused none none \
+        "$(T_DISPLAY=:99 install "" --version 0.3.61 --desktop --no-desktop)"
+    expect_app "--desktop after AGORA_DESKTOP=0 installs it (the option wins)" ok "Agora 0.3.61" "app 0.3.61" \
+        "$(AGORA_DESKTOP=0 install "" --version 0.3.61 --desktop)"
+    # t-8934: by default the app is installed where it can be.
+    expect_app "by default the AppImage is installed beside the program (a display is set)" ok "Agora 0.3.61" "app 0.3.61" \
+        "$(AGORA_DESKTOP=auto T_DISPLAY=:99 install "" --version 0.3.61)"
+    expect_app "by default the AppImage is installed when a desktop session is installed (no display, as over SSH)" ok "Agora 0.3.61" "app 0.3.61" \
+        "$(AGORA_DESKTOP=auto T_SESSIONS="$T/session" install "" --version 0.3.61)"
+    rm -f "$T/urls"
+    expect_app "by default, on a machine with no graphical session, the program is installed alone" ok "Agora 0.3.61" none \
+        "$(AGORA_DESKTOP=auto install "" --version 0.3.61)"
+    if grep -q 'no graphical session found' "$T/out" && ! grep -q agora-desktop "$T/urls"; then
+        echo "ok   no graphical session: one line says so and the app is not fetched"
+    else
+        echo "FAIL no graphical session: the line is missing or the app was fetched"; sed 's/^/     /' "$T/out"; failures=$((failures + 1))
+    fi
+    expect_app "--desktop installs the app on a machine with no graphical session" ok "Agora 0.3.61" "app 0.3.61" \
+        "$(AGORA_DESKTOP=auto install "" --version 0.3.61 --desktop)"
+    publish 0.3.71 0.3.71
+    expect_app "by default a release that publishes no desktop installer installs the program alone, with a note" ok "Agora 0.3.71" none \
+        "$(AGORA_DESKTOP=auto T_DISPLAY=:99 install "" --version 0.3.71)"
+    grep -q 'has no desktop app to download' "$T/out" || { echo "FAIL a release without installers: the note is missing"; failures=$((failures + 1)); }
+    expect_app "--desktop on a release that publishes no desktop installer is refused" refused none none \
+        "$(T_DISPLAY=:99 install "" --version 0.3.71 --desktop)"
+    publish 0.3.60 0.3.60
+    expect_app "by default a release before 0.3.61 installs the program alone, with a note" ok "Agora 0.3.60" none \
+        "$(AGORA_DESKTOP=auto T_DISPLAY=:99 install "" --version 0.3.60)"
+    grep -q 'has no desktop app installers' "$T/out" || { echo "FAIL a release before 0.3.61: the note is missing"; failures=$((failures + 1)); }
+    if [ "$(id -u)" = 0 ]; then
+        expect_app "as root the default leaves the app out with a note" ok "Agora 0.3.61" none \
+            "$(AGORA_DESKTOP=auto T_DISPLAY=:99 install "" --version 0.3.61)"
+        expect_app "as root --desktop is refused" refused none none "$(T_DISPLAY=:99 install "" --version 0.3.61 --desktop)"
     fi
     expect_app "--desktop installs the AppImage, runnable, beside the program" ok "Agora 0.3.61" "app 0.3.61" "$(install "" --version 0.3.61 --desktop)"
     expect_app "AGORA_DESKTOP=1 is --desktop" ok "Agora 0.3.61" "app 0.3.61" "$(export AGORA_DESKTOP=1; install "" --version 0.3.61)"
     printf 'x' >> "$T/host/v0.3.61/agora-desktop-linux-x86_64.AppImage"
     expect_app "an AppImage that does not match its checksum: nothing is installed, the program neither" refused none none \
         "$(install "" --version 0.3.61 --desktop)"
+    expect_app "the same by default, without --desktop: nothing is installed" refused none none \
+        "$(AGORA_DESKTOP=auto T_DISPLAY=:99 install "" --version 0.3.61)"
     publish_desktop 0.3.61 0.3.61
     printf 'x' >> "$T/host/v0.3.61/agora-desktop-linux-x86_64.AppImage"
     sha "$T/host/v0.3.61/agora-desktop-linux-x86_64.AppImage" > "$T/host/v0.3.61/agora-desktop-linux-x86_64.AppImage.sha256"
@@ -299,8 +342,8 @@ if [ "$target" = x86_64-unknown-linux-gnu ]; then
             "$(install "" --version 0.3.63 --desktop)"
     done
     publish_desktop 0.3.63 0.3.63
-    expect_app "from 0.3.63, without --desktop the desktop manifest is not needed" ok "Agora 0.3.63" none \
-        "$(rm "$T/host/v0.3.63/agora-desktop-manifest.json"; install "" --version 0.3.63)"
+    expect_app "from 0.3.63, with --no-desktop the desktop manifest is not needed" ok "Agora 0.3.63" none \
+        "$(rm "$T/host/v0.3.63/agora-desktop-manifest.json"; install "" --version 0.3.63 --no-desktop)"
 fi
 
 # macOS, played here: uname says arm64 macOS, hdiutil opens the "disk image" (a tar file) at its mount point, ditto copies.
@@ -333,6 +376,10 @@ HDI
     rm -f "$T/detached"
     expect_app "macOS: --desktop puts Agora.app in ~/Applications (no /Applications to write)" ok "Agora 0.3.61" "app 0.3.61" \
         "$(install "" --version 0.3.61 --desktop)"
+    expect_app "macOS: by default Agora.app is installed too (no display needed)" ok "Agora 0.3.61" "app 0.3.61" \
+        "$(AGORA_DESKTOP=auto install "" --version 0.3.61)"
+    expect_app "macOS: --no-desktop leaves the app out" ok "Agora 0.3.61" none \
+        "$(AGORA_DESKTOP=auto install "" --version 0.3.61 --no-desktop)"
     if [ -s "$T/detached" ]; then echo "ok   macOS: the disk image is detached"; else
         echo "FAIL macOS: the disk image was never detached"; failures=$((failures + 1)); fi
     publish_desktop 0.3.61 0.3.40
@@ -354,10 +401,10 @@ HDI
     "$T/home/Applications/Agora.app/Contents/MacOS/Agora" &
     running=$!
     PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" AGORA_INSTALL_DIR="$T/dir" \
-        sh "$T/install.sh" --no-modify-path --no-service --version 0.3.61 --desktop > "$T/out" 2>&1
+        sh "$T/install.sh" --no-modify-path --no-service --version 0.3.61 > "$T/out" 2>&1
     code=$?
     kill "$running" 2> /dev/null
-    if [ "$code" = 0 ] && [ "$(installed)" = "Agora 0.3.61" ] && [ "$(installed_app)" = "app 0.3.59" ] && grep -q "quit it" "$T/out"; then
+    if [ "$code" = 0 ] && [ "$(installed)" = "Agora 0.3.61" ] && [ "$(installed_app)" = "app 0.3.59" ] && grep -q "quit it" "$T/out" && ! grep -q -- "--desktop" "$T/out"; then
         echo "ok   macOS: a running app is not replaced; the program installs and the script says to quit the app and run again"
     else
         echo "FAIL macOS: a running app: exit $code, program $(installed), app $(installed_app)"

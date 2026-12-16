@@ -16,7 +16,8 @@ for what's implemented and where it has been tested.
 New here? The [step-by-step guides](docs/guides/README.md) go from installing to agents on several machines and a team.
 
 1. Install the newest release. The script checks its checksum and release signature, puts `agora` on your PATH
-   (no root or administrator rights) and pins the release key for `agora update`:
+   (no root or administrator rights), pins the release key for `agora update`, and installs the desktop app where the release has one
+   (`--no-desktop` / `-NoDesktop` leaves it out):
    ```sh
    curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh     # Linux, macOS
    ```

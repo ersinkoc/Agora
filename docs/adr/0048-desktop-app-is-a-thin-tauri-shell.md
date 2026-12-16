@@ -388,6 +388,16 @@ Without the option nothing changes. `agora update` stays as Amendment F says: it
 **Proof.** CI's release-install job (t-4509) runs the scripts with `--desktop` / `-Desktop` into scratch folders on Linux, macOS and
 Windows and checks the app's version where the system lets it be read.
 
+**Amendment H (Accepted 2026-12-16, t-8934): the install scripts install the desktop app by default.** Accepted: the maintainer asked
+for it on 2026-12-16 ("Agora Desktop'un da install içinde kurulmasını isterim"), relayed by the leader on card t-8934. The scripts
+install Agora Desktop wherever the release has one, to be turned off with `--no-desktop` / `-NoDesktop` (`AGORA_DESKTOP=0`). `--desktop` / `-Desktop` stay and now mean "required": where the app cannot be installed they stop
+instead of leaving it out. The checks are Amendment G's, unchanged, and a failed check still refuses the whole install before anything
+changes (a bad installer is never waved through for being optional). In the default mode the app is left out, with one line, when the
+script runs as root (`install.sh`; the Windows script never refused an elevated session and still does not), on a Linux machine with no graphical session (no `DISPLAY`, no `WAYLAND_DISPLAY`, and no X11 or
+Wayland session installed under `/usr/share/xsessions` or `/usr/share/wayland-sessions`), for a release older than 0.3.61, and for a release whose installers are not published yet (the `.sha256` of the app is not there; once it is, every check must pass); a system
+the release builds no installer for gets the program alone without a line. A running app never makes the install fail (macOS leaves the
+bundle as it is and says so; a running AppImage keeps its file until it closes). `agora update` is as Amendment F says.
+
 **Note (2026-12-09, t-4727).** The hub page's commands are no longer granted by `capabilities/hub-page.json` (`http://127.0.0.1:*`), as
 Amendments A to E say. When a tunnel opens, the shell grants them at run time for that tunnel's page only,
 `http://127.0.0.1:{port}/{index.html}?` (`nav::page_pattern`, `hub_page_grant`), and the window grants of Amendments D and E use the same

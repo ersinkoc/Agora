@@ -1,0 +1,1 @@
+- The install scripts now install Agora Desktop by default where the release has one (Linux x86_64 AppImage, Apple-silicon macOS, Windows): checked as before, never as root, left out with one line on a Linux machine with no graphical session; `--no-desktop` / `-NoDesktop` installs the program alone, and `--desktop` still asks for it (ADR-0048 Amendment H, t-8934).

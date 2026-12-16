@@ -35,6 +35,9 @@ for a in "$@"; do
         *) echo "check-release-install: unknown option: $a" >&2; exit 2 ;;
     esac
 done
+# install.sh installs the desktop app by default (t-8934); this check asks for it only with --desktop.
+app_flag=--no-desktop
+[ -z "$with_app" ] || app_flag=$with_app
 if [ -n "$offline" ] && [ "$offline" != 0 ]; then
     echo "check-release-install: skipped (offline)"
     exit 0
@@ -86,7 +89,7 @@ case "$os" in
         mkdir -p "$scratch/home" "$scratch/bin"
         # Nothing of the runner's home: only what the installer writes is in the scratch home.
         if ! env HOME="$scratch/home" AGORA_HOME="$scratch/home/.$bin" SHELL=/bin/sh AGORA_VERSION= AGORA_INSTALL_DIR= \
-            sh "$root/install.sh" --dir "$scratch/bin" --no-modify-path --no-service $with_app > "$scratch/install.log" 2>&1; then
+            sh "$root/install.sh" --dir "$scratch/bin" --no-modify-path --no-service "$app_flag" > "$scratch/install.log" 2>&1; then
             cat "$scratch/install.log" >&2
             fail "install.sh failed"
         fi
