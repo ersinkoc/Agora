@@ -561,6 +561,21 @@ mod tests {
     }
 
     #[test]
+    fn common_capabilities_are_sorted_unique_and_satisfy_all_requirements() {
+        let peer = hello(&[1], &["mesh", "acp", "mesh"]);
+        let support = ours(&[1], &["mesh", "mesh", "acp"], &["mesh", "acp"]);
+        assert_eq!(
+            negotiate(&peer, &support, "p", 0).map(|w| w.capabilities),
+            Ok(vec!["acp".to_owned(), "mesh".to_owned()])
+        );
+        let partial = hello(&[1], &["mesh"]);
+        assert_eq!(
+            negotiate(&partial, &support, "p", 0).err(),
+            Some(Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", "acp"))
+        );
+    }
+
+    #[test]
     fn missing_required_capability_is_an_error() {
         let e = negotiate(
             &hello(&[1], &["mesh"]),

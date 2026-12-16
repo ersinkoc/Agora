@@ -138,6 +138,42 @@ fn stored_flow_keeps_the_entire_signed_enable_and_legacy_statements() {
 }
 
 #[test]
+fn record_readers_keep_the_pins_only_for_complete_specialist_records() {
+    use agora_protocol::flow::{record_parts, record_pins};
+    let enable = pinned();
+    let statement = enable.statement.clone().unwrap();
+    let mut stored = specialist_record(&enable);
+    assert_eq!(
+        record_parts(&stored),
+        Some((statement.clone(), Some(enable.clone())))
+    );
+    assert_eq!(record_pins(&stored), enable.pins);
+    assert!(record_pins(&statement.encode_to_vec()).is_empty());
+    stored.pop();
+    assert_eq!(record_parts(&stored), None);
+    assert!(record_pins(&stored).is_empty());
+}
+
+#[test]
+fn record_limit_counts_even_fields_skipped_by_the_ordinary_decoder() {
+    let statement = pinned().statement.unwrap();
+    let limit = agora_protocol::flow::MAX_FLOW_BYTES + 16 * 1024;
+    for size in [limit, limit + 1] {
+        let mut record = statement.encode_to_vec();
+        // An unknown bytes field keeps the decoded statement identical at both sizes.
+        // Field 1000 takes two bytes and the length at this size takes three.
+        let padding = vec![0_u8; size - record.len() - 5];
+        prost::encoding::bytes::encode(1000, &padding, &mut record);
+        assert_eq!(record.len(), size);
+        assert_eq!(FlowStatement::decode(record.as_slice()).unwrap(), statement);
+        assert_eq!(
+            decode_record(&record),
+            (size == limit).then(|| StoredFlow::Ordinary(statement.clone()))
+        );
+    }
+}
+
+#[test]
 fn stored_flow_refuses_partial_or_unknown_records() {
     let mut enable = pinned();
     let mut record = specialist_record(&enable);

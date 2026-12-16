@@ -349,6 +349,46 @@ mod tests {
     }
 
     #[test]
+    fn payload_limit_is_inclusive_even_when_zero() {
+        for limit in [0, 16] {
+            let frame = Frame {
+                stream_id: 3,
+                kind: 7,
+                seq: Some(0),
+                payload: vec![42; limit],
+            };
+            let mut wire = vec![3, 7, 1, 0, limit as u8];
+            wire.extend_from_slice(&frame.payload);
+            assert_eq!(frame.encode(limit).as_ref(), Ok(&wire));
+            let mut decoder = Decoder::new(limit);
+            decoder.push(&wire);
+            assert_eq!(decoder.next_frame(), Ok(Some(frame)));
+            assert_eq!(decoder.buffered(), 0);
+        }
+    }
+
+    #[test]
+    fn the_tenth_sequence_byte_only_has_one_bit_left() {
+        let mut wire = vec![3, 7, 1];
+        wire.extend_from_slice(&[0xff; 9]);
+        let mut decoder = Decoder::new(0);
+        decoder.push(&wire);
+        assert_eq!(decoder.next_frame(), Ok(None));
+        decoder.push(&[2, 0]);
+        assert_eq!(decoder.next_frame(), Err(invalid("seq")));
+        wire.extend_from_slice(&[1, 0]);
+        assert_eq!(
+            decode_one(&wire),
+            Ok(Some(Frame {
+                stream_id: 3,
+                kind: 7,
+                seq: Some(u64::MAX),
+                payload: vec![]
+            }))
+        );
+    }
+
+    #[test]
     fn rejects_oversize_payload_on_both_sides() {
         let f = Frame {
             stream_id: 3,

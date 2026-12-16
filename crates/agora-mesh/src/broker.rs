@@ -5466,6 +5466,78 @@ mod tests {
     }
 
     #[test]
+    fn refusing_a_second_distinct_dependency_does_not_change_the_board() {
+        let mut m = mesh();
+        m.limits.max_depends_on = 1;
+        let a = id("a");
+        let first = m.task_create(&a, "First", "", &[]).unwrap();
+        let other = m.task_create(&a, "Other", "", &[]).unwrap();
+        let dep = first.as_str().to_owned();
+        let before = m.export_tasks();
+        let revision = m.task_revision();
+        m.take_events();
+        assert_eq!(
+            m.task_create(&a, "Too many", "", &[dep.clone(), other.as_str().into()]),
+            Err(MeshError::TooManyItems(1))
+        );
+        assert_eq!(m.export_tasks(), before);
+        assert_eq!(m.task_revision(), revision);
+        assert!(m.take_events().is_empty());
+        let child = m.task_create(&a, "Child", "", &[dep.clone(), dep]).unwrap();
+        let rows = m.task_list(&a, Some(TaskStatus::Open)).unwrap();
+        assert_eq!(
+            rows.iter().find(|row| row.id == child).unwrap().depends_on,
+            [first]
+        );
+    }
+
+    #[test]
+    fn live_leases_exclude_expiry_before_the_next_sweep() {
+        let mut m = mesh();
+        let a = id("a");
+        m.lease_acquire(&a, &["old".into()], 5, 10).unwrap();
+        m.lease_acquire(&a, &["new".into()], 6, 10).unwrap();
+        assert_eq!(m.live_leases("p", 14).len(), 2);
+        assert_eq!(m.live_leases("p", 15), [("new".into(), a, 16)]);
+        assert!(m.live_leases("p", 16).is_empty());
+        assert_eq!(m.export_leases("p", 16).len(), 2);
+    }
+
+    #[test]
+    fn lease_path_limit_counts_bytes_and_reports_a_whole_character_prefix() {
+        let mut m = mesh();
+        m.limits.max_lease_path_bytes = 3;
+        let a = id("a");
+        assert_eq!(
+            m.lease_acquire(&a, &["ok".into(), "éé".into()], 10, 0),
+            Err(MeshError::LeasePathTooLong("é".into()))
+        );
+        assert!(m.live_leases("p", 0).is_empty());
+        m.lease_acquire(&a, &["éx".into()], 10, 0).unwrap();
+        assert_eq!(m.live_leases("p", 0), [("éx".into(), a, 10)]);
+    }
+
+    #[test]
+    fn renewal_charges_the_replaced_path_once_and_keeps_the_other_paths_cost() {
+        let mut m = mesh();
+        m.limits.max_lease_bytes_held = 5;
+        let a = id("a");
+        m.lease_acquire(&a, &["abc".into(), "de".into()], 10, 0)
+            .unwrap();
+        m.lease_acquire(&a, &["ABC".into()], 20, 1).unwrap();
+        let before = m.live_leases("p", 2);
+        assert!(before.contains(&("ABC".into(), a.clone(), 21)));
+        assert!(before.contains(&("de".into(), a.clone(), 10)));
+        m.take_events();
+        assert_eq!(
+            m.lease_acquire(&a, &["abc".into(), "f".into()], 30, 2),
+            Err(MeshError::TooManyItems(5))
+        );
+        assert_eq!(m.live_leases("p", 2), before);
+        assert!(m.take_events().is_empty());
+    }
+
+    #[test]
     fn tasks_follow_dependencies_and_owners() {
         let mut m = mesh();
         let t1 = m
