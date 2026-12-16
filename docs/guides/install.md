@@ -156,23 +156,43 @@ The copy speeds up restarts and cannot replace a backup.
 
 ## Set up the signed Linux root updater
 
-This one-time setup is for a Linux machine whose login services already use the AppArmor root copy at
-`/usr/libexec/agora-step/agora`. First install a verified release that includes the root updater at that path. In a directory you
-own, keep the same release's binary with its `.sig` and `.sha256` files, plus `agora-manifest.json` and `agora-manifest.json.sig`.
-Use the correct Linux binary for the machine. Keep that directory and its parents closed to writes by other unprivileged accounts.
+Run this once on a Linux machine whose login services already use the AppArmor root copy at `/usr/libexec/agora-step/agora`.
+Run the commands from the node's login account so setup records the correct UID. Use a release that includes the root updater.
 
-From the account whose node and standby run here, set up the system units and the release pin once as administrator. Pass the
-absolute directory of those release files.
+1. Put the release binary, its `.sig` and `.sha256`, and `agora-manifest.json` and `agora-manifest.json.sig` in a directory you
+   own. Keep the directory and its parents closed to writes by other unprivileged accounts. Set `release_dir` to that absolute
+   path and `pin` to the published [release key](../security/release-key.pub). On Arm, set `asset` to `agora-aarch64-unknown-linux-gnu`.
 
-```sh
-sudo /usr/libexec/agora-step/agora root-step setup "$(id -u)" /absolute/path/to/release-files
-```
+   ```sh
+   release_dir=/absolute/path/to/release-files
+   pin=/absolute/path/to/Agora/docs/security/release-key.pub
+   asset=agora-x86_64-unknown-linux-gnu
+   cd "$release_dir"
+   sha256sum -c "$asset.sha256"
+   ssh-keygen -Y verify -f "$pin" -I agora-release -n file -s "$asset.sig" < "$asset"
+   ssh-keygen -Y verify -f "$pin" -I agora-release -n agora-release-manifest -s agora-manifest.json.sig < agora-manifest.json
+   ```
 
-Setup verifies the signed release against the root copy before registering the service. It writes the trust pin under root control
-as an OpenSSH allowed-signers line with principal `agora-release` and no options. The stable channel is the default. Put `preview`
-after the directory to make this machine follow signed preview releases. The chosen channel and login account stay fixed at setup.
+2. After all three checks pass, install the verified root copy and run setup with the same files.
 
-An administrator can inspect a submitted release and the version floor with `sudo /usr/libexec/agora-step/agora root-step verify`.
+   ```sh
+   sudo install -o root -g root -m 0755 "$asset" /usr/libexec/agora-step/agora
+   sudo /usr/libexec/agora-step/agora root-step setup "$(id -u)" "$release_dir"
+   ```
+
+   Setup checks that the signed manifest matches the installed root copy, writes the root-owned trust pin and installs the systemd
+   units. The stable channel is the default. Add `preview` after `"$release_dir"` for a signed preview release. The account and
+   channel stay fixed at setup.
+
+3. For the dry run, copy the same five files into the inbox as the login user. Leave the ready marker absent so the watcher has
+   no update to apply. Run `verify` and check that it reports the signed version as already installed in the root-owned copy.
+
+   ```sh
+   cp -- "$asset" "$asset.sig" "$asset.sha256" agora-manifest.json agora-manifest.json.sig /var/lib/agora-root-update/inbox/
+   sudo /usr/libexec/agora-step/agora root-step verify
+   systemctl is-active agora-root-step.path
+   ```
+
 The check uses temporary staging and preserves the installed binary and restart state. The updater restarts the running node and
 standby through their own user manager after a verified replacement. If that manager is unavailable, the restart stays pending
 and is retried at boot or when another submission wakes the updater. The window and update command can continue to show the
@@ -195,13 +215,33 @@ must be at least as new as the recorded one. If the installed program still matc
 let the updater finish it. If an administrator has replaced it with a different signed release, repair can clear the pending
 transaction once the installed release is newer than the pending version.
 
-For a deliberate rollback, run `sudo systemctl disable --now agora-root-step.path agora-root-step.service`. Verify the older
-release's signature and checksum, then install it manually and restart the login services. Keep the saved version record while
-running the older release. To resume automatic updates, manually install a signed release that meets the recorded version floor,
-restart the login services, then run `root-step repair` with that release's files. Re-enable the boot recovery and watcher with
-`sudo systemctl enable agora-root-step.service` and `sudo systemctl enable --now agora-root-step.path`. If the saved record still has
-a pending transaction, restoring either of its recorded binaries allows the updater to finish the transaction. Re-enable both units
-and start `agora-root-step.service` to resume it.
+### Deliberate rollback
+
+1. Stop and disable both system units. Keep the saved version record.
+
+   ```sh
+   sudo systemctl disable --now agora-root-step.path agora-root-step.service
+   ```
+
+2. Verify the older release's checksum and both signatures as in step 1 above. From the directory of that verified release,
+   install its binary and restart the running login services.
+
+   ```sh
+   sudo install -o root -g root -m 0755 "$asset" /usr/libexec/agora-step/agora
+   systemctl --user try-restart 'agora-node[.]service' 'agora-standby[.]service'
+   ```
+
+3. To resume automatic updates, verify and manually install a signed release that meets the recorded version floor. Restart the
+   login services, then point `release_dir` to the absolute directory for that release.
+
+   ```sh
+   sudo /usr/libexec/agora-step/agora root-step repair "$release_dir"
+   sudo systemctl enable agora-root-step.service
+   sudo systemctl enable --now agora-root-step.path
+   ```
+
+   If a pending transaction still exists and the program matches either of its recorded binaries, re-enable both units and run
+   `sudo systemctl start agora-root-step.service` to let the updater finish it.
 
 ## Every day
 
