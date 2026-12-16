@@ -837,7 +837,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         // A machine that does not run the hub (no hub folder) gets that said, not the database error these commands would hit.
         // The commands that create the hub folder themselves (`code`, `login`, `user`, `prices`, `ssh`, `notify`, `backup`,
         // `restore`) are not listed.
-        ["hub", "fingerprint" | "audit" | "devices" | "machines" | "folders" | "fleet"
+        ["hub", "fingerprint" | "ca" | "audit" | "devices" | "machines" | "folders" | "fleet"
         | "remote-helpers" | "task-review" | "themes" | "plugin" | "plugins" | "token"
         | "standby"]
             if !hubcli::hub_dir(opts).is_dir() =>
@@ -846,6 +846,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         }
         ["hub", "code"] => Box::new(hubcli::hub_code),
         ["hub", "fingerprint"] => Box::new(hubcli::hub_fingerprint),
+        ["hub", "ca"] => Box::new(hubcli::hub_ca),
         ["hub", "token"] => Box::new(hub_token_list::hub_token),
         ["hub", "login"] => Box::new(hubcli::hub_login),
         ["hub", "user"] => Box::new(hubcli::hub_user),

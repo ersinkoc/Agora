@@ -28,6 +28,7 @@ cli-usage =
       agora hub run [--listen ADDR] [--hub-dir DIR] [--name HOST]... [--web DIR] [--metrics] [--preview-ports FIRST-LAST]
       agora hub code [--hub-dir DIR]
       agora hub fingerprint [--hub-dir DIR]
+      agora hub ca [path] [--hub-dir DIR]
       agora hub token list | rotate [--hub-dir DIR]
       agora hub user add NAME [--role owner|member|viewer] | list | role ID ROLE | remove ID | login ID [--hub-dir DIR]
       agora hub user projects | grant|revoke ID MACHINE/PROJECT | grant|revoke ID MACHINE FOLDER [--hub-dir DIR]
@@ -628,6 +629,11 @@ cli-standby-copy-deleted = The standby copy in { $dir } was deleted.
 cli-standby-disable-incomplete = The standby copy could not be stopped or its login service removed, so nothing else was changed: it stays listed and its copy stays. See the lines above, then try again.
 cli-hub-not-here = This machine does not run your Agora (there is no { $dir }), so there is nothing to show here. Run this command on the machine running your Agora, or open the window.
 cli-hub-fingerprint = Your Agora CA fingerprint (SHA-256): { $fingerprint }
+cli-hub-ca-path = The certificate of your Agora's CA is in { $path }. Copy it to the computer that runs the desktop app, or print it with `agora hub ca`.
+cli-hub-ca-missing = There is no certificate at { $path }. Run this on the machine running your Agora, or start it once so it makes one.
+cli-hub-ca-not-a-file = { $path } is not a plain file, so it was not read.
+cli-hub-ca-too-big = { $path } is too large to be a certificate, so it was not read.
+cli-hub-ca-not-a-certificate = { $path } does not hold exactly one certificate, so it was not printed.
 # ADR-0086 step 2: `agora hub record`, the hub record in force on this hub.
 cli-hub-record = Saved address for your Agora: epoch { $epoch }, record { $serial }, confirmed by the owner’s device { $device }.
 cli-hub-record-name =   name: { $name }

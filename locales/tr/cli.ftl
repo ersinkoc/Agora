@@ -28,6 +28,7 @@ cli-usage =
       agora hub run [--listen ADDR] [--hub-dir DIR] [--name HOST]... [--web DIR] [--metrics] [--preview-ports FIRST-LAST]
       agora hub code [--hub-dir DIR]
       agora hub fingerprint [--hub-dir DIR]
+      agora hub ca [path] [--hub-dir DIR]
       agora hub token list | rotate [--hub-dir DIR]
       agora hub user add NAME [--role owner|member|viewer] | list | role ID ROLE | remove ID | login ID [--hub-dir DIR]
       agora hub user projects | grant|revoke ID MACHINE/PROJECT | grant|revoke ID MACHINE FOLDER [--hub-dir DIR]
@@ -585,6 +586,11 @@ cli-standby-copy-deleted = { $dir } içindeki yedek kopya silindi.
 cli-standby-disable-incomplete = Yedek kopya durdurulamadı ya da oturum hizmeti kaldırılamadı, bu yüzden başka hiçbir şey değiştirilmedi: listede kalıyor ve kopyası duruyor. Yukarıdaki satırlara bakın, sonra yeniden deneyin.
 cli-hub-not-here = Bu makine Agora çalıştırmıyor ({ $dir } yok), bu yüzden burada gösterecek bir şey yok. Bu komutu Agora'yı çalıştıran makinede çalıştırın ya da pencereyi açın.
 cli-hub-fingerprint = Agora sertifika yetkilisinin (CA) parmak izi (SHA-256): { $fingerprint }
+cli-hub-ca-path = Agora'nızın sertifika yetkilisinin (CA) sertifikası { $path } içinde. Masaüstü uygulamasını çalıştıran bilgisayara kopyalayın veya `agora hub ca` ile yazdırın.
+cli-hub-ca-missing = { $path } konumunda sertifika yok. Bunu Agora'nızı çalıştıran makinede çalıştırın veya bir sertifika oluşması için Agora'yı bir kez başlatın.
+cli-hub-ca-not-a-file = { $path } düz bir dosya değil, bu yüzden okunmadı.
+cli-hub-ca-too-big = { $path } bir sertifika olamayacak kadar büyük, bu yüzden okunmadı.
+cli-hub-ca-not-a-certificate = { $path } tam olarak bir sertifika içermiyor, bu yüzden yazdırılmadı.
 # ADR-0086 adım 2: `agora hub record`, bu hub'da yürürlükteki hub kaydı.
 cli-hub-record = Agora'nız için kayıtlı adres: dönem { $epoch }, kayıt { $serial }. Sahibinin { $device } cihazı doğruladı.
 cli-hub-record-name =   ad: { $name }

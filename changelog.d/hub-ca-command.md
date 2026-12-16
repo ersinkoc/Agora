@@ -1,0 +1,1 @@
+- `agora hub ca` prints your Agora's certificate so you can copy it to the computer that runs the desktop app (`agora hub ca path` says where the file is), and the guides now say this up front.

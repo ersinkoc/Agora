@@ -1216,6 +1216,87 @@ pub fn hub_fingerprint(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
+/// The most `agora hub ca` reads: a CA certificate is under 2 KiB, so a file past this is not one.
+const CA_MAX_BYTES: u64 = 64 * 1024;
+
+/// Why `agora hub ca` prints nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CaRefusal {
+    Missing,
+    NotAFile,
+    TooBig,
+    NotACertificate,
+}
+
+/// The hub's CA certificate (PEM) at `path`, for copying to another computer. Read only and never the key: the file is opened without
+/// following a link, must be a regular file of at most [`CA_MAX_BYTES`], and must be exactly one certificate (the check `hub fingerprint`
+/// makes) with no private key in it.
+pub(crate) fn read_ca(path: &Path) -> Result<String, CaRefusal> {
+    use std::io::Read;
+    let file = agora_platform::open_read_no_follow(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            CaRefusal::Missing
+        } else {
+            CaRefusal::NotAFile
+        }
+    })?;
+    let meta = file.metadata().map_err(|_| CaRefusal::NotAFile)?;
+    if !meta.is_file() {
+        return Err(CaRefusal::NotAFile);
+    }
+    if meta.len() > CA_MAX_BYTES {
+        return Err(CaRefusal::TooBig);
+    }
+    let mut pem = String::new();
+    file.take(CA_MAX_BYTES + 1)
+        .read_to_string(&mut pem)
+        .map_err(|_| CaRefusal::NotACertificate)?;
+    if pem.len() as u64 > CA_MAX_BYTES {
+        return Err(CaRefusal::TooBig);
+    }
+    if pem.contains("PRIVATE KEY") || agora_desktop_tunnel::fingerprint(&pem).is_err() {
+        return Err(CaRefusal::NotACertificate);
+    }
+    Ok(pem)
+}
+
+/// `agora hub ca [path]`: the hub's CA certificate, to copy to the computer that runs the desktop app (which asks for it the first time it
+/// connects), or with `path` where that file is. Compare `agora hub fingerprint` on both computers.
+pub fn hub_ca(say: &Say, o: &Opts) -> ExitCode {
+    let path = hub_dir(o).join("ca.pem");
+    let want_path = match o.positional.as_slice() {
+        [] => false,
+        [w] if w == "path" => true,
+        _ => {
+            say.err(key!("cli-bad-arguments"), &[]);
+            return ExitCode::from(2);
+        }
+    };
+    if want_path {
+        say.out(
+            key!("cli-hub-ca-path"),
+            &[("path", path.display().to_string().into())],
+        );
+        return ExitCode::SUCCESS;
+    }
+    match read_ca(&path) {
+        Ok(pem) => {
+            crate::out_line(pem.trim_end());
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            let key = match why {
+                CaRefusal::Missing => key!("cli-hub-ca-missing"),
+                CaRefusal::NotAFile => key!("cli-hub-ca-not-a-file"),
+                CaRefusal::TooBig => key!("cli-hub-ca-too-big"),
+                CaRefusal::NotACertificate => key!("cli-hub-ca-not-a-certificate"),
+            };
+            say.err(key, &[("path", path.display().to_string().into())]);
+            ExitCode::from(1)
+        }
+    }
+}
+
 /// `agora hub login`: a one-time code to sign in to the web app (valid 10 minutes).
 pub fn hub_login(say: &Say, o: &Opts) -> ExitCode {
     let result = new_login_code(&hub_dir(o));
@@ -6446,5 +6527,53 @@ mod record_address_tests {
                 "{listen}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod hub_ca_tests {
+    use super::*;
+
+    fn dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("agora-hub-ca-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// `agora hub ca` prints the certificate the file holds and nothing else, never a key, and says why when it prints nothing.
+    #[test]
+    fn the_ca_command_prints_only_a_certificate_it_can_trust_the_file_to_be() {
+        let d = dir("read");
+        let ca = Ca::generate(agora_hub::ca::HUB_CA_NAME).unwrap();
+        let path = d.join("ca.pem");
+        assert_eq!(read_ca(&path), Err(CaRefusal::Missing));
+        std::fs::write(&path, ca.cert_pem()).unwrap();
+        let pem = read_ca(&path).unwrap();
+        assert_eq!(pem, ca.cert_pem());
+        assert!(!pem.contains("PRIVATE"), "{pem}");
+        // The fingerprint of what it prints is the one `hub fingerprint` shows.
+        assert!(agora_desktop_tunnel::fingerprint(&pem).is_ok());
+        // A key beside or inside the file is never printed.
+        std::fs::write(&path, format!("{}{}", ca.cert_pem(), ca.key_pem())).unwrap();
+        assert_eq!(read_ca(&path), Err(CaRefusal::NotACertificate));
+        std::fs::write(&path, ca.key_pem()).unwrap();
+        assert_eq!(read_ca(&path), Err(CaRefusal::NotACertificate));
+        std::fs::write(&path, "not a certificate").unwrap();
+        assert_eq!(read_ca(&path), Err(CaRefusal::NotACertificate));
+        std::fs::write(&path, vec![b'a'; (CA_MAX_BYTES + 1) as usize]).unwrap();
+        assert_eq!(read_ca(&path), Err(CaRefusal::TooBig));
+        // A folder, and (where links exist) a link, is not a file to print.
+        let folder = d.join("dir");
+        std::fs::create_dir(&folder).unwrap();
+        assert_eq!(read_ca(&folder), Err(CaRefusal::NotAFile));
+        #[cfg(unix)]
+        {
+            std::fs::write(d.join("real.pem"), ca.cert_pem()).unwrap();
+            std::os::unix::fs::symlink(d.join("real.pem"), d.join("link.pem")).unwrap();
+            assert_eq!(read_ca(&d.join("link.pem")), Err(CaRefusal::NotAFile));
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -4,6 +4,10 @@ From nothing to the Agora window on one computer, in about five minutes. You nee
 Linux, PowerShell on Windows. Install Agora from your own account. On a minimal Linux system, you may need an administrator to
 install the required tools first.
 
+**The desktop app asks for your Agora's certificate the first time.** On the machine that runs your Agora, run `agora hub ca`: it prints
+the certificate (`agora hub ca path` says where the file is). Copy it to the computer with the app, then check that `agora hub fingerprint`
+shows the same fingerprint on both before you press **Connect**.
+
 ## 1. Install the program
 
 **Linux prerequisites.** The command below uses `curl` to download the installer and `ssh-keygen` (OpenSSH 8.1 or newer) to
@@ -132,8 +136,9 @@ for the program: `sha256sum -c agora-desktop-….sha256`, then, with the release
 The installers are not signed with an Apple or Microsoft code-signing identity yet, so macOS asks you to open the app from
 right-click > Open the first time, and Windows SmartScreen asks you to choose More info > Run anyway.
 
-The app's first screen asks for your Agora's address and certificate. The default certificate path is
-`~/.agora/hub/ca.pem` on the hub machine or `~/.agora/link/ca.pem` on a machine you added. If you set
+The app's first screen asks for your Agora's address and certificate. On the hub machine, `agora hub ca` prints the certificate and
+`agora hub ca path` says where the file is. By default that is
+`~/.agora/hub/ca.pem` on the hub machine (a machine you added keeps its own copy in `~/.agora/link/ca.pem`). If you set
 `AGORA_HOME`, use that folder in place of `~/.agora`. For a custom hub folder, look for `ca.pem` in the
 folder named by `hub_dir` in `machine.toml`. Compare the certificate fingerprint on screen with `agora hub fingerprint` before you press
 **Connect**. `agora desktop` opens the installed app with this filled in. The app updates separately from `agora`: when a machine

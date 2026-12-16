@@ -4,6 +4,10 @@ Connect a second computer (a laptop, a desktop, a server on your network) to the
 same window. You need Agora installed on both ([Install Agora and open it](install.md), step 1 only on the new one), and the two
 on the same network (your home or office network, or the same Tailscale tailnet).
 
+**The desktop app asks for your Agora's certificate the first time.** On the machine that runs your Agora, run `agora hub ca` (it prints
+the certificate; `agora hub ca path` says where the file is), copy it to the computer with the app, and check that `agora hub fingerprint`
+shows the same fingerprint on both before you press **Connect**.
+
 Below, **your Agora's machine** is the computer you set up first (choice 1), and **the new machine** is the one you add.
 
 ## 1. Let your Agora's machine listen on your network
