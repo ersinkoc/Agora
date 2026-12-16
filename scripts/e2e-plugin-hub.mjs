@@ -2,6 +2,7 @@
 // installs the sample plugin on the hub's machine (`agora hub plugin add`); the window lists it as the hub's (not "development"), offers
 // none of its panes until the person shows it, keeps the person's grant on the hub (not in the browser) so a reload draws it at once with
 // the real agents, and drops it at the next load once the owner removed it (`agora hub plugin remove`).
+// A terminal-link grant opens the installed plugin's panel until the owner replaces its reviewed declaration.
 //
 // Then the community catalog (ADR-0114 decision 7, build step 4): an index signed with `ssh-keygen -Y sign` (a key made for the run) is
 // served on this machine; the owner pins the key, turns the catalog on and fetches it; the window lists the plugin as available, read
@@ -41,9 +42,11 @@ try {
   check(/Installed Agent list 0\.1\.0 \(sample-agents\)/.test(added), `the owner installs it on the hub's machine (${added.trim()})`);
 
   const plugins = async () => {
+    await page.waitForSelector('[data-layout-root]');
     await page.keyboard.press('Control+KeyK');
-    await page.keyboard.type('Plugins');
-    await page.keyboard.press('Enter');
+    const search = page.locator('.palette__input');
+    await search.fill('Plugins');
+    await search.press('Enter');
     await page.waitForSelector('[data-plugins-dialog]');
   };
   const done = () => page.getByRole('button', { name: 'Done' }).click();
@@ -54,6 +57,7 @@ try {
   // A save landing after the seed below put the window back to Fleet and that agent, with no pane for the plugin (CI run 47354971803;
   // forced on the Mac, 3 of 3). So the layout is seeded once the window has saved the agent it opened.
   await page.waitForFunction(() => /"panel":"agent"/.test(localStorage.getItem('agora.workspace.v1') ?? ''), null, { timeout: 15000 });
+  const terminalLayout = await page.evaluate(() => localStorage.getItem('agora.workspace.v1'));
   // Written once as the reloaded page starts, before the window reads it (as e2e-pane-composer, 191fa2455): the page open now may save
   // its own layout after a write made from here on a slow runner. Top frame only; later loads keep what the page saved.
   await page.addInitScript((value) => {
@@ -114,6 +118,83 @@ try {
   await plugins();
   check((await frames()) === 0 && (await row.count()) === 0 && placeholder.includes('This plugin is not added') && !placeholder.includes('plugin.sample-agents.list'),
     'at the next load it is gone from the window, its pane a placeholder');
+  await done();
+
+  const ticketFile = join(work, 'terminal-ticket.json');
+  const ticketBundle = JSON.parse(pack(join(root, 'apps/web/plugins/terminal-link')));
+  const installTicket = () => {
+    writeFileSync(ticketFile, JSON.stringify(ticketBundle));
+    run(['hub', 'plugin', 'add', ticketFile, '--hub-dir', hubDir]);
+  };
+  installTicket();
+  await page.addInitScript((value) => {
+    if (window !== window.top || sessionStorage.getItem('e2e.ticket-layout')) return;
+    localStorage.setItem('agora.workspace.v1', value);
+    sessionStorage.setItem('e2e.ticket-layout', '1');
+  }, terminalLayout);
+  await page.reload();
+  const ticketRow = page.locator('[data-plugin-row="terminal-ticket"]');
+  const ticketLink = page.locator('input[data-cap="links.handle"]');
+  await plugins();
+  await ticketRow.getByRole('button', { name: 'Look at it' }).click();
+  check(!(await ticketLink.isChecked()), 'a new hub plugin starts with terminal links off');
+  await ticketLink.check();
+  await page.locator('[data-plugin-save]').click();
+  await ticketRow.getByText('It sees nothing of yours.').waitFor();
+  await done();
+  await page.locator('.xterm:visible .xterm-helper-textarea').first().focus();
+  const ticketText = 'ENG-123';
+  const ticketCell = async () => {
+    await page.keyboard.type("printf '%s\\n' 'ENG-'123");
+    await page.keyboard.press('Enter');
+    const screen = page.locator('.xterm-screen:visible').first();
+    await screen.locator('.xterm-rows > div').filter({ hasText: /^\s*ENG-123\s*$/ }).last().waitFor();
+    return screen.evaluate((el, text) => {
+      const box = el.getBoundingClientRect();
+      const host = el.closest('[data-cols][data-rows]');
+      const rows = [...el.querySelectorAll('.xterm-rows > div')];
+      const row = rows.findLastIndex((line) => line.textContent.trim() === text);
+      if (row < 0) throw new Error('terminal output row not found');
+      return [box.x + box.width / Number(host.dataset.cols) / 2, box.y + (row + 0.5) * box.height / Number(host.dataset.rows)];
+    }, ticketText);
+  };
+  const firstCell = await ticketCell();
+  await page.mouse.move(...firstCell);
+  await page.locator('.terminal-link', { hasText: 'Open in Terminal ticket: Ticket number' }).waitFor();
+  await page.mouse.click(...firstCell);
+  const ticketFrame = page.frameLocator('iframe[data-plugin-frame="terminal-ticket"]');
+  await ticketFrame.getByText(ticketText, { exact: true }).waitFor();
+  check(await page.locator('iframe[data-plugin-frame="terminal-ticket"]').getAttribute('inert') !== null, 'the reviewed hub link opens its panel and delivers the ticket to an inert frame');
+
+  const manifestName = 'agora-plugin.json';
+  const ticketManifest = JSON.parse(Buffer.from(ticketBundle.files[manifestName], 'base64').toString('utf8'));
+  ticketManifest.links[0].label = 'Changed ticket number';
+  ticketBundle.files[manifestName] = Buffer.from(JSON.stringify(ticketManifest)).toString('base64');
+  installTicket();
+  await page.reload();
+  await plugins();
+  await ticketRow.locator('[data-plugin-link-review]').waitFor();
+  if (process.env.SHOT_DIR) {
+    mkdirSync(process.env.SHOT_DIR, { recursive: true });
+    for (const scheme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.locator('[data-plugins-dialog]').screenshot({ path: join(process.env.SHOT_DIR, `hub-link-review-${scheme}.png`) });
+    }
+    await page.emulateMedia({ colorScheme: 'dark' });
+  }
+  await ticketRow.getByRole('button', { name: 'Look again' }).click();
+  check(await page.locator('[data-plugins-dialog]').getByText('Changed ticket number').isVisible() && !(await ticketLink.isChecked()),
+    'a replacement at the same version asks for review of the new declaration with links off');
+  await ticketLink.check();
+  await page.locator('[data-plugin-save]').click();
+  await ticketRow.locator('[data-plugin-link-review]').waitFor({ state: 'hidden' });
+  await done();
+  await page.locator('.xterm:visible .xterm-helper-textarea').first().focus();
+  const secondCell = await ticketCell();
+  await page.mouse.move(...secondCell);
+  await page.locator('.terminal-link', { hasText: 'Open in Terminal ticket: Changed ticket number' }).waitFor();
+  check(true, 'the replacement offers its link after review');
+  run(['hub', 'plugin', 'remove', 'terminal-ticket', '--hub-dir', hubDir]);
 
   // The community catalog, signed as the maintainer signs it.
   const key = join(work, 'catalog');

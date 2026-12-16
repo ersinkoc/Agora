@@ -69,8 +69,26 @@ describe('plugin links at the pointer', () => {
     expect(readPluginLinks(buffer, 1, 1, grants([on], true), true)).toEqual([]);
     expect(readPluginLinks(buffer, 1, 1, grants([plugin('issues', 'AB-[0-9]', false)]), true)).toEqual([]);
     expect(readPluginLinks(buffer, 1, 1, grants([plugin('issues', 'AB-[0-9]', true, 'held')]), true)).toEqual([]);
-    expect(readPluginLinks(buffer, 1, 1, grants([{ ...on, dev: false }]), true)).toEqual([]);
     expect(buffer.getLine).not.toHaveBeenCalled();
+  });
+
+  it('offers granted hub links and suppresses a queued click after replacement', () => {
+    const buffer = terminal('AB-1');
+    const on = { ...plugin('issues', 'AB-[0-9]'), dev: false };
+    let state = grants([on]);
+    const open = vi.fn();
+    const source = pluginLinkProvider(() => buffer as unknown as import('@xterm/xterm').IBuffer, { state: () => state, show: vi.fn(), open }, () => true);
+    const reply = vi.fn<Parameters<typeof source.provider.provideLinks>[1]>();
+    source.move(1, 1);
+    source.provider.provideLinks(1, reply);
+    const link = reply.mock.calls[0]?.[0]?.[0];
+    expect(link?.text).toBe('AB-1');
+    const click = { isTrusted: true, button: 0 } as MouseEvent;
+    link?.activate(click, 'AB-1');
+    expect(open).toHaveBeenCalledTimes(1);
+    state = grants([{ ...on, plugin: { ...on.plugin } }]);
+    link?.activate(click, 'AB-1');
+    expect(open).toHaveBeenCalledTimes(1);
   });
 
   it('does not read text from a blank cell or a line beyond the character cap', () => {

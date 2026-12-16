@@ -14,6 +14,7 @@
 import type { Capability } from './capabilities';
 import { type GrantRecord, type GrantState, grant, grantState, granted, readGrants } from './grants';
 import { type Catalog, type HubLink, loadCatalogScreenshot, loadHubCatalog, loadHubGrants, loadHubPlugins } from './hub';
+import { pluginLinkDelivery } from './linkDelivery';
 import { type CheckedPlugin, type PackageResult, MANIFEST, MAX_PACKAGE_BYTES, checkPackage, readManifest } from './package';
 import { SAFE } from './safe';
 
@@ -29,6 +30,9 @@ export interface LoadedPlugin {
   readonly text: string;
   /** Loaded from a file into this browser ("development"), or installed on the hub (false). */
   readonly dev: boolean;
+  /** Digest of a hub package this window fetched and checked. */
+  readonly packageSha256?: string;
+  readonly linkReviewPending?: boolean;
   readonly grant?: GrantRecord;
   readonly state: GrantState;
   /** What the frame is answered for. */
@@ -66,8 +70,6 @@ export function createPluginStore(env: PluginStoreEnv) {
   let started = safe;
   let activeTouched: Set<string> | undefined;
   const cache = new Map<string, CheckedPlugin>();
-  // Each hub plugin's package hash: a grant names the package the person was shown.
-  let hubSha = new Map<string, string>();
   let catalog: Catalog | undefined;
   const show = () => {
     const shadowed = (h: LoadedPlugin) => devs.some((d) => d.plugin.manifest.id === h.plugin.manifest.id);
@@ -76,14 +78,21 @@ export function createPluginStore(env: PluginStoreEnv) {
   };
   const set = (plugins: readonly LoadedPlugin[]) => { devs = Object.freeze([...plugins]); show(); };
   const grants = () => readGrants(read(env.kv, GRANTS_KEY));
-  // ADR-0114 D: hub grants do not yet bind an approved link declaration. Keep the hub's other capabilities usable.
-  const grantManifest = (plugin: CheckedPlugin, dev: boolean) => {
+  const entry = (plugin: CheckedPlugin, text: string, g: GrantRecord | undefined, packageSha256?: string): LoadedPlugin => {
     const m = plugin.manifest;
-    return dev || !m.links ? m : { ...m, links: undefined, capabilities: m.capabilities.filter((c) => c !== 'links.handle') };
-  };
-  const entry = (plugin: CheckedPlugin, text: string, g: GrantRecord | undefined, dev = true): LoadedPlugin => {
-    const manifest = grantManifest(plugin, dev);
-    return Object.freeze({ plugin, text, dev, grant: g, state: grantState(manifest, g), granted: granted(manifest, g) });
+    const dev = packageSha256 === undefined;
+    // A hub binding covers the checked package. A local grant still compares
+    // its saved declarations. Hold just terminal links while a hub review is due.
+    const bound = g !== undefined && g.packageSha256 === packageSha256 && g.seen.includes('links.handle');
+    const linkReviewPending = !dev && !!m.links?.length && !bound;
+    const manifest = dev ? m : {
+      links: undefined,
+      capabilities: linkReviewPending ? m.capabilities.filter((c) => c !== 'links.handle') : m.capabilities,
+    };
+    return Object.freeze({
+      plugin, text, dev, packageSha256, linkReviewPending: linkReviewPending && g !== undefined,
+      grant: g, state: grantState(manifest, g), granted: granted(manifest, g),
+    });
   };
   const persist = (plugins: readonly LoadedPlugin[]) => write(env.kv, DEV_KEY, plugins.length ? plugins.map((p) => ({ text: p.text })) : undefined);
   const devOf = (id: string) => devs.find((x) => x.plugin.manifest.id === id);
@@ -142,9 +151,10 @@ export function createPluginStore(env: PluginStoreEnv) {
     /** The person looked at a plugin's capabilities (a hub plugin not shown yet, a held plugin, or "What it can see"). A development
      *  plugin's grant is kept in this browser at once; a hub plugin's by the hub, and it changes here only once the hub kept it (false
      *  when it did not). */
-    async regrant(id: string, allow: readonly Capability[]): Promise<boolean> {
+    async regrant(id: string, allow: readonly Capability[], reviewed?: CheckedPlugin): Promise<boolean> {
       const d = devOf(id);
       if (d) {
+        if (reviewed && reviewed !== d.plugin) return false;
         const g = grant(d.plugin.manifest, allow);
         write(env.kv, GRANTS_KEY, { ...grants(), [id]: g });
         set(devs.map((x) => (x === d ? entry(d.plugin, d.text, g) : x)));
@@ -152,13 +162,26 @@ export function createPluginStore(env: PluginStoreEnv) {
       }
       const h = hubOf(id);
       const turn = hubTurn;
-      if (!h || !hub) return false;
+      const link = hub;
+      const sha256 = h?.packageSha256;
+      if (!h || !link || !sha256 || (reviewed && reviewed !== h.plugin)) return false;
       const m = h.plugin.manifest;
-      const g = grant(grantManifest(h.plugin, false), allow);
-      try { await hub.command({ pluginGrantSet: { pluginId: m.id, version: m.version, granted: [...g.granted], sha256: hubSha.get(m.id) ?? '' } }); } catch { return false; }
+      const g = grant(m, allow);
+      try { await link.command({ pluginGrantSet: { pluginId: m.id, version: m.version, granted: [...g.granted], sha256 } }); } catch { return false; }
       if (turn !== hubTurn) return false;
-      hubs = hubs.map((x) => (x.plugin === h.plugin ? entry(h.plugin, '', g, false) : x));
+      pluginLinkDelivery.discard(h.plugin);
+      const saved = entry(h.plugin, '', g, sha256);
+      hubs = hubs.map((x) => (x.plugin === h.plugin ? saved : x));
       show();
+      if (m.links?.length) {
+        // An older hub can acknowledge a grant without recording its binding.
+        const recorded = (await loadHubGrants(link))[id];
+        if (turn !== hubTurn || hubOf(id) !== saved) return false;
+        if (recorded) {
+          hubs = hubs.map((x) => (x === saved ? entry(h.plugin, '', recorded, sha256) : x));
+          show();
+        }
+      }
       return true;
     },
     /** The person stops showing a hub plugin: the hub forgets their grant, and its panes close (it stays installed for everyone else). */
@@ -168,7 +191,8 @@ export function createPluginStore(env: PluginStoreEnv) {
       if (!h || !hub) return false;
       try { await hub.command({ pluginGrantRemove: { pluginId: id } }); } catch { return false; }
       if (turn !== hubTurn) return false;
-      hubs = hubs.map((x) => (x.plugin === h.plugin ? entry(h.plugin, '', undefined, false) : x));
+      pluginLinkDelivery.discard(h.plugin);
+      hubs = hubs.map((x) => (x.plugin === h.plugin ? entry(h.plugin, '', undefined, h.packageSha256) : x));
       show();
       return true;
     },
@@ -179,8 +203,8 @@ export function createPluginStore(env: PluginStoreEnv) {
       if (safe) return;
       const turn = ++hubTurn;
       hub = link;
+      for (const { plugin } of hubs) pluginLinkDelivery.discard(plugin);
       hubs = [];
-      hubSha = new Map();
       catalog = undefined;
       show();
       if (!link) return;
@@ -188,8 +212,7 @@ export function createPluginStore(env: PluginStoreEnv) {
         const [found, given, listed] = await Promise.all([loadHubPlugins(link, env.version, cache), loadHubGrants(link), loadHubCatalog(link)]);
         if (turn !== hubTurn) return;
         catalog = listed;
-        hubs = found.map(({ plugin }) => entry(plugin, '', given[plugin.manifest.id], false));
-        hubSha = new Map(found.map(({ plugin, info }) => [plugin.manifest.id, info.sha256]));
+        hubs = found.map(({ plugin, info }) => entry(plugin, '', given[plugin.manifest.id], info.sha256));
         show();
       } catch {
         // Already cleared before awaiting; leave empty on failure.

@@ -892,9 +892,10 @@ accepts the amendment and explicitly approves the schema change.
 
 ## Amendment D, status of the build (2026-12-15, t-6676) and Amendment E
 
-Step 3 is built for granted local development plugins. The provider matches only
+Step 3 is built for granted local development plugins and hub packages whose link
+grants match the checked package digest (t-8481). The provider matches only
 the hovered terminal row. A click opens the declared panel and delivers the
-matched text and pattern ID. Hub-installed plugins await the grant binding above.
+matched text and pattern ID.
 The three desktop webview proofs are tracked in step 4 (t-6678).
 
 ## Status of the build (2026-12-13, t-6792)

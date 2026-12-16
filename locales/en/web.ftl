@@ -3834,7 +3834,6 @@ plugin-link-open = Open in { $name }: { $label }
 plugin-link-busy = Finish the open decision before opening this link.
 plugin-link-no-room = There’s no room for another panel.
 plugin-link-unavailable = This plugin link is no longer available.
-plugin-link-local-only = Terminal links are available for plugins loaded in this browser.
 plugin-link-review-needed = Review the terminal link patterns for this version.
 plugin-order-up = Move plugin up
 plugin-order-down = Move plugin down

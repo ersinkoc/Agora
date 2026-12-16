@@ -9,6 +9,7 @@ export interface GrantRecord {
   readonly seen: readonly Capability[];
   readonly granted: readonly Capability[];
   readonly links?: string;
+  readonly packageSha256?: string;
 }
 type GrantManifest = Pick<PluginManifest, 'capabilities' | 'links'>;
 const describedLinks = (m: GrantManifest) => m.links?.length

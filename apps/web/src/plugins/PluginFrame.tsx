@@ -252,9 +252,9 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
         booted = true;
         const files = [...plugin.files].map(([name, bytes]) => ({ name, type: typeOf(name) ?? 'application/octet-stream', bytes }));
         post({ agora: 1, type: 'load', plugin: { id: m.id, name: m.name, version: m.version }, panel: panel.id, granted: [...granted], entry: m.entry, scheme: themeStore.scheme(), lang: getLanguage(), dir: directionOf(getLanguage()), files });
-        if (dev && granted.includes('links.handle')) closeLinks = pluginLinkDelivery.connect({ plugin, panel: panel.id, pane }, (payload) => {
+        if (granted.includes('links.handle')) closeLinks = pluginLinkDelivery.connect({ plugin, panel: panel.id, pane }, (payload) => {
           const state = pluginStore.state();
-          if (!alive || state.safe || linkFrameStopped(plugin) || !state.plugins.some((p) => p.dev && p.plugin === plugin && p.state === 'ready' && p.granted.includes('links.handle'))) return;
+          if (!alive || !state.ready || state.safe || linkFrameStopped(plugin) || !state.plugins.some((p) => p.plugin === plugin && p.state === 'ready' && p.granted.includes('links.handle'))) return;
           if (!allowLink(Date.now())) return;
           commandTurn.current = 0;
           setActive(false);

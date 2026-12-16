@@ -70,20 +70,22 @@ These act on the window's layout, and only right after the person clicks or type
 
 ## Open a plugin panel from terminal text
 
-Terminal links arrived after 0.3.76. They work with **development** plugins loaded in this browser.
-Links for plugins installed on the hub are disabled.
+Terminal links work with development plugins loaded in this browser and with
+plugins installed on the hub once you review their link patterns.
 
-1. In **Plugins**, choose **Load from a file…** and select the package. Review the labels and patterns.
+1. In **Plugins**, choose **Load from a file…** for a development plugin, or choose **Look at it**
+   for a plugin installed on the hub. Review the labels and patterns.
    For example, the [Terminal ticket sample](../../apps/web/plugins/terminal-link) labels
    `ENG-[0-9]{1,6}` as **Ticket number**. It matches `ENG-` followed by one to six digits.
-2. Select **Turn matching terminal text into links to the plugin’s panel** and choose **Add plugin**.
+2. Select **Turn matching terminal text into links to the plugin’s panel** and save.
 3. In a desktop terminal, hover over `ENG-123`. Look for a dotted underline, the plugin name and **Ticket number**.
    Click to open the ticket panel or bring it to the front. The panel's `agora.onLink((text, patternId) => …)`
    receives only the clicked text (`ENG-123`) and pattern ID (`ticket`).
 
 HTTP and HTTPS links take priority. If two plugins match, the first one with permission in **Plugins** wins.
 To turn links off, open **What it can see and do**, clear the permission and choose **Save**.
-Safe mode also disables links. If a pattern changes, review it and grant permission again.
+Safe mode also disables links. If **Plugins** asks you to review the terminal link patterns,
+choose **Look again**. Links stay off until you review the patterns and allow them.
 
 ## The script
 

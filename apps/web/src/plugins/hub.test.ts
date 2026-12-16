@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { agora } from '../gen/agora.js';
 import type { CommandBody } from '../net/live';
 import { type HubLink, fetchPackage } from './hub';
+import { pluginLinkDelivery } from './linkDelivery';
 import { checkPackage } from './package';
 import { pluginPanels } from './registry';
 import { createPluginStore } from './store';
@@ -15,9 +16,9 @@ const V = '0.3.39';
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 
 /** A hub as the Rust one answers (crates/agora-hub/src/plugins.rs), pieces of `piece` bytes. */
-function fakeHub(piece = 100) {
+function fakeHub(piece = 100, bindLinks = true) {
   const installed = new Map<string, { version: string; caps: string[]; bytes: Uint8Array }>();
-  const grants = new Map<string, { version: string; seen: string[]; granted: string[] }>();
+  const grants = new Map<string, { version: string; seen: string[]; granted: string[]; packageSha256?: string }>();
   const sent: string[] = [];
   let refuse = false;
   const link: HubLink = {
@@ -40,7 +41,10 @@ function fakeHub(piece = 100) {
         const g = body.pluginGrantSet;
         const p = installed.get(g.pluginId ?? '');
         if (!p || p.version !== g.version || sha(p.bytes) !== g.sha256) throw new Error('plugin.not_found');
-        grants.set(g.pluginId ?? '', { version: p.version, seen: p.caps, granted: p.caps.filter((c) => (g.granted ?? []).includes(c)) });
+        grants.set(g.pluginId ?? '', {
+          version: p.version, seen: p.caps, granted: p.caps.filter((c) => (g.granted ?? []).includes(c)),
+          ...(bindLinks && p.caps.includes('links.handle') ? { packageSha256: sha(p.bytes) } : {}),
+        });
         return { empty: {} };
       }
       if (body.pluginGrantRemove) { grants.delete(body.pluginGrantRemove.pluginId ?? ''); return { empty: {} }; }
@@ -52,6 +56,15 @@ function fakeHub(piece = 100) {
     installed.set(id, { version, caps, bytes: bundle(files, { manifest: baseManifest(files, { id, version, capabilities: caps }) }) });
   };
   return { link, install, installed, grants, sent, refuseAll: () => { refuse = true; } };
+}
+
+function tickets(label: string) {
+  const files = { 'panel.js': ENTRY };
+  const caps = ['agents.read', 'links.handle'];
+  const manifest = baseManifest(files, {
+    id: 'tickets', capabilities: caps, links: [{ id: 'ticket', panel: 'main', label, pattern: 'AB-[0-9]' }],
+  });
+  return { version: '1.0.0', caps, bytes: bundle(files, { manifest }) };
 }
 
 const ids = (s: ReturnType<typeof createPluginStore>) => s.state().plugins.map((p) => `${p.plugin.manifest.id}@${p.plugin.manifest.version}:${p.dev ? 'dev' : 'hub'}:${p.state}`);
@@ -91,22 +104,93 @@ describe('plugins installed on the hub', () => {
     expect(pluginPanels(second.state().plugins)).toEqual([]);
   });
 
-  it('keeps the hub plugin usable while terminal links are available only for local packages', async () => {
+  it('holds legacy hub links until review, and remembers a review that leaves links off', async () => {
     const hub = fakeHub();
-    const files = { 'panel.js': ENTRY };
-    const caps = ['agents.read', 'links.handle'];
-    const manifest = baseManifest(files, {
-      id: 'tickets', capabilities: caps, links: [{ id: 'ticket', panel: 'main', label: 'Ticket', pattern: 'AB-[0-9]' }],
-    });
-    hub.installed.set('tickets', { version: '1.0.0', caps, bytes: bundle(files, { manifest }) });
+    const installed = tickets('Ticket');
+    const { caps } = installed;
+    hub.installed.set('tickets', installed);
     hub.grants.set('tickets', { version: '1.0.0', seen: caps, granted: caps });
     const s = createPluginStore({ version: V });
     await s.attachHub(hub.link);
     expect(ids(s)).toEqual(['tickets@1.0.0:hub:ready']);
+    expect(s.state().plugins[0]?.linkReviewPending).toBe(true);
+    expect(s.state().plugins[0]?.granted).toEqual(['agents.read']);
+    expect(await s.regrant('tickets', ['agents.read'])).toBe(true);
+    expect(hub.grants.get('tickets')?.packageSha256).toBe(sha(installed.bytes));
+    expect(s.state().plugins[0]?.linkReviewPending).toBe(false);
     expect(s.state().plugins[0]?.granted).toEqual(['agents.read']);
     expect(await s.regrant('tickets', ['agents.read', 'links.handle'])).toBe(true);
-    expect(hub.grants.get('tickets')?.granted).toEqual(['agents.read']);
+    expect(s.state().plugins[0]?.granted).toEqual(caps);
+  });
+
+  it('keeps links off when an older hub acknowledges the review without returning a binding', async () => {
+    const hub = fakeHub(100, false);
+    const installed = tickets('Ticket');
+    hub.installed.set('tickets', installed);
+    const s = createPluginStore({ version: V });
+    await s.attachHub(hub.link);
+    expect(await s.regrant('tickets', ['agents.read', 'links.handle'])).toBe(true);
+    expect(hub.grants.get('tickets')?.granted).toEqual(installed.caps);
+    expect(s.state().plugins[0]?.linkReviewPending).toBe(true);
     expect(s.state().plugins[0]?.granted).toEqual(['agents.read']);
+  });
+
+  it('rejects stale reviews and bindings on either side of a same-version package replacement', async () => {
+    const hub = fakeHub();
+    const old = tickets('Ticket');
+    const next = tickets('Changed ticket');
+    const caps = old.caps;
+    const record = (bytes: Uint8Array) => ({ version: old.version, seen: caps, granted: caps, packageSha256: sha(bytes) });
+    hub.installed.set('tickets', old);
+    hub.grants.set('tickets', record(old.bytes));
+    const s = createPluginStore({ version: V });
+    await s.attachHub(hub.link);
+    const reviewed = s.state().plugins[0]!.plugin;
+    expect(s.state().plugins[0]?.granted).toEqual(caps);
+
+    // The old package can finish loading while the grant read sees the replacement.
+    hub.grants.set('tickets', record(next.bytes));
+    await s.attachHub(hub.link);
+    expect(s.state().plugins[0]?.granted).toEqual(['agents.read']);
+    expect(s.state().plugins[0]?.linkReviewPending).toBe(true);
+
+    // The replacement can finish loading while the grant read sees the old review.
+    hub.installed.set('tickets', next);
+    hub.grants.set('tickets', record(old.bytes));
+    await s.attachHub(hub.link);
+    expect(s.state().plugins[0]?.granted).toEqual(['agents.read']);
+    expect(s.state().plugins[0]?.linkReviewPending).toBe(true);
+    expect(await s.regrant('tickets', ['links.handle'], reviewed)).toBe(false);
+    expect(hub.sent).not.toContain('pluginGrantSet');
+
+    expect(await s.regrant('tickets', ['agents.read', 'links.handle'])).toBe(true);
+    expect(s.state().plugins[0]?.granted).toEqual(caps);
+  });
+
+  it('discards pending terminal clicks when the cached package reconnects or its grant changes', async () => {
+    const hub = fakeHub();
+    const installed = tickets('Ticket');
+    hub.installed.set('tickets', installed);
+    const s = createPluginStore({ version: V });
+    await s.attachHub(hub.link);
+    await s.regrant('tickets', ['links.handle']);
+    const target = { plugin: s.state().plugins[0]!.plugin, pane: 'p1', panel: 'main' };
+    const payload = { text: 'AB-1', pattern_id: 'ticket' };
+    const assertedEmpty = () => {
+      const received: string[] = [];
+      const disconnect = pluginLinkDelivery.connect(target, (link) => received.push(link.text));
+      disconnect();
+      expect(received).toEqual([]);
+    };
+
+    pluginLinkDelivery.offer(target, payload);
+    await s.attachHub(hub.link);
+    expect(s.state().plugins[0]?.plugin).toBe(target.plugin);
+    assertedEmpty();
+
+    pluginLinkDelivery.offer(target, payload);
+    await s.regrant('tickets', []);
+    assertedEmpty();
   });
 
   it('is gone at the next load once the owner removed it', async () => {
@@ -144,7 +228,31 @@ describe('plugins installed on the hub', () => {
     expect(ids(s)).toEqual(['agents@1.2.0:hub:ready']);
   });
 
-  it('leaves out a package whose bytes are not the listed ones, and a grant the hub did not keep changes nothing', async () => {
+  it('leaves out a package whose digest differs from the list even when the grant and the pieces repeat the listed digest', async () => {
+    const installed = tickets('Ticket');
+    const listedSha = 'a'.repeat(64);
+    expect(sha(installed.bytes)).not.toBe(listedSha);
+    const hub: HubLink = {
+      async command(body) {
+        if (body.pluginList) {
+          return { pluginList: { plugins: [{ pluginId: 'tickets', version: installed.version, sha256: listedSha, size: installed.bytes.length }] } };
+        }
+        if (body.pluginFetch) {
+          const offset = Number(body.pluginFetch.offset ?? 0);
+          return { pluginFetch: { pluginId: 'tickets', sha256: listedSha, offset, totalSize: installed.bytes.length, data: installed.bytes.slice(offset) } };
+        }
+        if (body.pluginGrantList) {
+          return { pluginGrantList: { grants: [{ pluginId: 'tickets', version: installed.version, seen: installed.caps, granted: installed.caps, packageSha256: listedSha }] } };
+        }
+        return { pluginCatalogList: {} };
+      },
+    };
+    const s = createPluginStore({ version: V });
+    await s.attachHub(hub);
+    expect(s.state().plugins).toEqual([]);
+  });
+
+  it('leaves out a package whose version differs from the list, and a grant the hub did not keep changes nothing', async () => {
     const hub = fakeHub();
     hub.install('agents', '1.0.0', ['agents.read']);
     hub.install('liar', '1.0.0', ['agents.read']);

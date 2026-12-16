@@ -278,9 +278,10 @@ starts, stops or prompts an agent, or changes settings, themes or other plugins.
 ## Link handlers
 
 A desktop terminal can offer a link when the text under the pointer matches a granted
-declaration from a plugin loaded in this browser. Terminal links are disabled for
-hub-installed plugins while the [hub grant binding](../adr/0114-community-plugins-run-sandboxed-and-ask-for-what-they-see.md#amendment-d-hub-link-grants-proposed)
-is under review. The window marks the match with a dotted underline and names the plugin
+declaration from a development plugin or a hub-installed plugin. A hub grant's package
+digest must match the package checked by the window. An older grant without this binding
+or a replacement with changed declarations requires a new link review. The other
+capabilities follow their existing grant rules. The window marks the match with a dotted underline and names the plugin
 and the declaration on hover. Its own HTTP and HTTPS links take priority. If two
 plugins match the same text, the first granted plugin in the Plugins list takes priority.
 

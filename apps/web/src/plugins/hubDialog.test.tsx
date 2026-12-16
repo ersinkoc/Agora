@@ -88,6 +88,46 @@ describe('a plugin installed on the hub in the plugins dialog', () => {
     pluginStore.remove('agents');
   });
 
+  it('shows the changed terminal declarations and starts the link permission off', async () => {
+    const caps = ['agents.read', 'links.handle'];
+    const tickets = bundle(files, { manifest: baseManifest(files, {
+      id: 'tickets', capabilities: caps,
+      links: [{ id: 'ticket', panel: 'main', label: 'New ticket', pattern: 'AB-[0-9]' }],
+    }) });
+    const digest = createHash('sha256').update(tickets).digest('hex');
+    let reviewed: agora.v1.IPluginGrant = { pluginId: 'tickets', version: '1.0.0', seen: caps, granted: caps, packageSha256: 'a'.repeat(64) };
+    const linkHub = {
+      async command(body: CommandBody): Promise<agora.v1.CommandOk.$Properties> {
+        if (body.pluginList) return { pluginList: { plugins: [{ pluginId: 'tickets', version: '1.0.0', sha256: digest, size: tickets.length }] } };
+        if (body.pluginFetch) {
+          const at = Number(body.pluginFetch.offset ?? 0);
+          return { pluginFetch: { pluginId: 'tickets', sha256: digest, totalSize: tickets.length, offset: at, data: tickets.slice(at) } };
+        }
+        if (body.pluginGrantList) return { pluginGrantList: { grants: [reviewed] } };
+        if (body.pluginGrantSet) {
+          expect(body.pluginGrantSet.sha256).toBe(digest);
+          reviewed = { ...reviewed, granted: body.pluginGrantSet.granted ?? [], packageSha256: digest };
+          return { empty: {} };
+        }
+        return { pluginCatalogList: {} };
+      },
+    };
+    await pluginStore.attachHub(linkHub);
+    act(() => root.render(<PluginsDialog onClose={() => {}} />));
+    expect(document.querySelector('[data-plugin-link-review]')?.textContent).toContain('Review the terminal link patterns');
+    act(() => button('Look again')?.click());
+    expect(document.body.textContent).toContain('New ticket');
+    expect(document.body.textContent).toContain('AB-[0-9]');
+    const box = document.querySelector<HTMLInputElement>('[data-cap="links.handle"]');
+    expect(box?.checked).toBe(false);
+    expect(document.querySelector<HTMLInputElement>('[data-cap="agents.read"]')?.checked).toBe(true);
+    act(() => box?.click());
+    act(() => button('Save')?.click());
+    await settle();
+    expect(pluginStore.state().plugins[0]?.granted).toEqual(caps);
+    expect(document.querySelector('[data-plugin-link-review]')).toBeNull();
+  });
+
   it('lists the catalog read only while it is on: what is not installed, a newer version, the owner\'s command, text as text', async () => {
     grant = undefined;
     const e = (pluginId: string, version: string, over: agora.v1.IPluginCatalogEntry = {}): agora.v1.IPluginCatalogEntry => ({

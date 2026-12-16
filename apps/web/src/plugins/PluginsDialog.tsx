@@ -102,7 +102,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
       saving.current = true;
       const gen = screenGen.current;
       try {
-        const kept = await pluginStore.regrant(s.plugin.manifest.id, s.allow);
+        const kept = await pluginStore.regrant(s.plugin.manifest.id, s.allow, s.plugin);
         if (screenGen.current !== gen) return;
         goScreen(kept ? { at: 'list' } : { at: 'list', error: t('plugin-grant-failed') });
       } catch {
@@ -153,10 +153,11 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
                       {!p.dev && <span className="text-xs text-muted" data-plugin-hub="">{t('plugin-from-hub')}</span>}
                     </div>
                     <p className="m-0 text-xs text-muted">{p.state === 'new' ? t('plugin-not-shown') : p.state === 'held' ? t('plugin-held') : t('plugin-sees', { count: p.granted.filter(isReadCapability).length })}</p>
+                    {p.linkReviewPending && <p className="m-0 text-xs text-muted" data-plugin-link-review="">{t('plugin-link-review-needed')}</p>}
                     {p.dev && reload.watching.includes(m.id) && <p className="m-0 text-xs text-muted" data-plugin-reload={m.id}>{t('plugin-reload-on')}</p>}
                     {p.dev && reload.problems[m.id] && <p role="alert" className="m-0 text-xs text-danger">{reloadProblemText(m.name, reload.problems[m.id]!)}</p>}
                     <div className="flex flex-wrap gap-2">
-                      <Button size="sm" onClick={() => goScreen({ at: 'grant', plugin: p.plugin, allow: [...p.granted], dev: p.dev, fresh: p.state === 'new' })}>{t(p.state === 'new' ? 'plugin-look' : p.state === 'held' ? 'plugin-review' : 'plugin-change')}</Button>
+                      <Button size="sm" onClick={() => goScreen({ at: 'grant', plugin: p.plugin, allow: [...p.granted], dev: p.dev, fresh: p.state === 'new' })}>{t(p.state === 'new' ? 'plugin-look' : p.state === 'held' || p.linkReviewPending ? 'plugin-review' : 'plugin-change')}</Button>
                       {/* A hub plugin is the owner's to remove, on the hub's machine; a person can stop showing it. */}
                       {p.dev ? <Button size="sm" variant="danger-ghost" onClick={() => removePlugin(m.id)}>{t('plugin-remove')}</Button>
                         : p.state !== 'new' && <Button size="sm" variant="danger-ghost" onClick={() => { const gen = screenGen.current; void pluginStore.hide(m.id).then((ok) => { if (screenGen.current === gen && !ok) goScreen({ at: 'list', error: t('plugin-grant-failed') }); }, () => { if (screenGen.current === gen) goScreen({ at: 'list', error: t('plugin-grant-failed') }); }); }}>{t('plugin-hide')}</Button>}
@@ -214,9 +215,8 @@ function Grant({ titleId, screen, onChange, onCancel, onSave, twin }: { titleId:
   const does = m.capabilities.filter((c) => isActionCapability(c) || isPresentationCapability(c) || c === 'links.handle');
   const choice = (c: Capability) => (
     <label key={c} className="touch-row flex items-start gap-2">
-      <input type="checkbox" className="mt-0.5 size-4 flex-none" disabled={c === 'links.handle' && !screen.dev} checked={screen.allow.includes(c)} onChange={(e) => toggle(c, e.target.checked)} data-cap={c} />
+      <input type="checkbox" className="mt-0.5 size-4 flex-none" checked={screen.allow.includes(c)} onChange={(e) => toggle(c, e.target.checked)} data-cap={c} />
       <span>{t(capabilityKey(c))}
-        {c === 'links.handle' && !screen.dev && <span className="mt-0.5 block text-xs text-muted">{t('plugin-link-local-only')}</span>}
         {c === 'links.handle' && m.links?.map((link) => <span key={link.id} className="mt-0.5 block wrap-anywhere text-xs text-muted">{link.label} · <code>{link.pattern}</code></span>)}
         {/* B6: the commands it would add, by name, as the plugin's own text. */}
         {c === 'commands.add' && m.commands.length > 0 && <span className="mt-0.5 block text-xs text-muted" data-plugin-commands="">{m.commands.map((x) => x.name).join(' · ')}</span>}

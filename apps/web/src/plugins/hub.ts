@@ -69,7 +69,12 @@ export async function loadHubGrants(hub: HubLink): Promise<Record<string, GrantR
   for (const g of grants) {
     if (!g.pluginId || !g.version) continue;
     const seen = (g.seen ?? []).filter(isCapability);
-    out[g.pluginId] = Object.freeze({ version: g.version, seen: Object.freeze(seen), granted: Object.freeze((g.granted ?? []).filter(isCapability).filter((c) => seen.includes(c))) });
+    const packageSha256 = g.packageSha256;
+    out[g.pluginId] = Object.freeze({
+      version: g.version, seen: Object.freeze(seen),
+      granted: Object.freeze((g.granted ?? []).filter(isCapability).filter((c) => seen.includes(c))),
+      ...(packageSha256 && /^[0-9a-f]{64}$/.test(packageSha256) ? { packageSha256 } : {}),
+    });
   }
   return out;
 }

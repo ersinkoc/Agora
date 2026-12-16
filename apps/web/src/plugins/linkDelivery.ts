@@ -24,6 +24,10 @@ export function createLinkDelivery() {
   }
 
   return {
+    discard(plugin: CheckedPlugin) {
+      const id = plugin.manifest.id;
+      if (waiting.get(id)?.target.plugin === plugin) clear(id);
+    },
     offer(target: Target, payload: LinkPayload) {
       if (!validText.test(payload.text) || !target.plugin.manifest.links?.some(({ id, panel }) => id === payload.pattern_id && panel === target.panel)) return;
       const id = target.plugin.manifest.id;

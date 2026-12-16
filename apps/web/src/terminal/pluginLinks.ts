@@ -41,9 +41,9 @@ function grantedPatterns(state: PluginState) {
   if (known?.order === order && known.stopped === stopped) return known;
   const patterns: Pattern[] = [];
   if (state.ready && !state.safe) {
-    for (const { plugin, dev, state: grantState, granted } of presentationOrder(state.plugins, order, (p) => p.plugin.manifest.id)) {
+    for (const { plugin, state: grantState, granted } of presentationOrder(state.plugins, order, (p) => p.plugin.manifest.id)) {
       const { manifest } = plugin;
-      if (!dev || grantState !== 'ready' || !granted.includes('links.handle') || linkFrameStopped(plugin)) continue;
+      if (grantState !== 'ready' || !granted.includes('links.handle') || linkFrameStopped(plugin)) continue;
       for (const declaration of manifest.links ?? []) {
         const compiled = compileLinkPattern(declaration.pattern);
         if (compiled) patterns.push({ plugin, declaration, compiled });
@@ -110,7 +110,7 @@ export function readPluginLinks(
 
 export function linkGranted(state: PluginState, link: TerminalPluginLink): boolean {
   return state.ready && !state.safe && !linkFrameStopped(link.plugin) && state.plugins.some((entry) =>
-    entry.dev && entry.plugin === link.plugin && entry.state === 'ready' && entry.granted.includes('links.handle'));
+    entry.plugin === link.plugin && entry.state === 'ready' && entry.granted.includes('links.handle'));
 }
 
 export interface PluginLinkHost {
@@ -130,7 +130,7 @@ export function pluginLinkProvider(buffer: () => IBuffer, host: PluginLinkHost, 
   function enabled() {
     const { ready, safe, plugins } = host.state();
     return visible() && ready && !safe && plugins.some((p) =>
-      p.dev && p.state === 'ready' && p.granted.includes('links.handle') && !linkFrameStopped(p.plugin));
+      p.state === 'ready' && p.granted.includes('links.handle') && !linkFrameStopped(p.plugin));
   }
 
   function show(link: TerminalPluginLink | undefined) {
