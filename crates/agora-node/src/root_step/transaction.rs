@@ -19,6 +19,7 @@ pub enum TransactionError {
     WriteState,
     ReadProgram,
     Submission,
+    NoSubmission,
     Replace,
     Verification(agora_protocol::Error),
     State(StateError),
@@ -33,6 +34,7 @@ impl TransactionError {
             Self::WriteState => "root_update.write_state",
             Self::ReadProgram => "root_update.read_program",
             Self::Submission => "root_update.submission",
+            Self::NoSubmission => "root_update.idle",
             Self::Replace => "root_update.replace",
             Self::Verification(error) => match error.code {
                 ErrorCode::UpdateManifest => "root_update.manifest",
@@ -89,6 +91,8 @@ struct ProtectedReplacement<'a> {
     key_path: &'a Path,
     target: &'a str,
     channel: &'a str,
+    require_marker: bool,
+    claimed: bool,
 }
 
 impl Replacement for ProtectedReplacement<'_> {
@@ -106,14 +110,16 @@ impl Replacement for ProtectedReplacement<'_> {
 
     fn verified_copy(&mut self, from_inbox: bool) -> Result<VerifiedRelease, TransactionError> {
         if from_inbox {
-            let asset = &self.asset;
-            for (file, max) in [
-                (MANIFEST_FILE.to_owned(), MAX_MANIFEST_BYTES as u64),
-                (format!("{MANIFEST_FILE}.sig"), MAX_SIGNATURE_TEXT as u64),
-                (format!("{asset}.sha256"), MAX_CHECKSUM_BYTES as u64),
-                (format!("{asset}.sig"), MAX_SIGNATURE_TEXT as u64),
-                (asset.clone(), MAX_PROGRAM_BYTES),
-            ] {
+            if self.require_marker {
+                self.claimed = self
+                    .files
+                    .claim_submission()
+                    .map_err(|_| TransactionError::Submission)?;
+                if !self.claimed {
+                    return Err(TransactionError::NoSubmission);
+                }
+            }
+            for (file, max) in assets(&self.asset) {
                 self.files
                     .copy_asset(&file, max)
                     .map_err(|_| TransactionError::Submission)?;
@@ -135,6 +141,131 @@ impl Replacement for ProtectedReplacement<'_> {
     }
 }
 
+fn assets(asset: &str) -> [(String, u64); 5] {
+    [
+        (MANIFEST_FILE.to_owned(), MAX_MANIFEST_BYTES as u64),
+        (format!("{MANIFEST_FILE}.sig"), MAX_SIGNATURE_TEXT as u64),
+        (format!("{asset}.sha256"), MAX_CHECKSUM_BYTES as u64),
+        (format!("{asset}.sig"), MAX_SIGNATURE_TEXT as u64),
+        (asset.to_owned(), MAX_PROGRAM_BYTES),
+    ]
+}
+
+/// The one-time administrator setup records a floor only for signed bytes currently installed.
+/// A retry accepts a valid completed state without changing the existing version floor.
+pub fn seed_baseline(
+    files: &RootUpdateFiles,
+    source: &Path,
+    key_path: &Path,
+    target: &str,
+    channel: &str,
+) -> Result<(), TransactionError> {
+    let digest = installed_digest(files)?;
+    match files.staging().join(STATE).symlink_metadata() {
+        Ok(_) => {
+            return match read_state(files)?
+                .recovery(&digest)
+                .map_err(TransactionError::State)?
+            {
+                Recovery::Ready => Ok(()),
+                _ => Err(TransactionError::State(StateError::InProgress)),
+            };
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(TransactionError::ReadState),
+    }
+    let asset = asset_name(target).map_err(TransactionError::Verification)?;
+    files
+        .copy_baseline(source, files.staging(), &assets(&asset))
+        .map_err(|_| TransactionError::Submission)?;
+    let baseline = verify_staged(files.staging(), key_path, target, channel)
+        .map_err(TransactionError::Verification)?;
+    if baseline.sha256() != digest {
+        return Err(TransactionError::State(StateError::UnexpectedProgram));
+    }
+    write_state(files, &InstallState::from_installed(&baseline))
+}
+
+/// Reconcile with a manually installed signed release. Verify in private scratch so a
+/// rejected repair leaves the staged transaction available for recovery.
+pub fn repair_baseline(
+    files: &RootUpdateFiles,
+    source: &Path,
+    scratch: &Path,
+    key_path: &Path,
+    target: &str,
+    channel: &str,
+) -> Result<String, TransactionError> {
+    let mut state = read_state(files)?;
+    let digest = installed_digest(files)?;
+    let asset = asset_name(target).map_err(TransactionError::Verification)?;
+    files
+        .copy_baseline(source, scratch, &assets(&asset))
+        .map_err(|_| TransactionError::Submission)?;
+    let release = verify_staged(scratch, key_path, target, channel)
+        .map_err(TransactionError::Verification)?;
+    if release.sha256() != digest {
+        return Err(TransactionError::State(StateError::UnexpectedProgram));
+    }
+    state.repair(&release).map_err(TransactionError::State)?;
+    write_state(files, &state)?;
+    Ok(release.version().to_owned())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Preview {
+    AlreadyInstalled { version: String },
+    WouldInstall { version: String },
+    WouldRestart { version: String },
+}
+
+/// Check a submitted or pending release without changing the stored state, staged transaction,
+/// installed executable or service. Fresh inputs are copied only into the caller's private scratch.
+pub fn verify_only(
+    files: &RootUpdateFiles,
+    scratch: &Path,
+    key_path: &Path,
+    target: &str,
+    channel: &str,
+) -> Result<Preview, TransactionError> {
+    let mut state = read_state(files)?;
+    let digest = installed_digest(files)?;
+    match state.recovery(&digest).map_err(TransactionError::State)? {
+        Recovery::Restart { version } => Ok(Preview::WouldRestart {
+            version: version.into(),
+        }),
+        Recovery::Replace { version, sha256 } => {
+            let release = verify_staged(files.staging(), key_path, target, channel)
+                .map_err(TransactionError::Verification)?;
+            if release.version() != version || release.sha256() != sha256 {
+                return Err(TransactionError::State(StateError::InvalidRecord));
+            }
+            Ok(Preview::WouldInstall {
+                version: version.into(),
+            })
+        }
+        Recovery::Ready => {
+            let asset = asset_name(target).map_err(TransactionError::Verification)?;
+            for (file, max) in assets(&asset) {
+                files
+                    .copy_asset_for_preview(scratch, &file, max)
+                    .map_err(|_| TransactionError::Submission)?;
+            }
+            let release = verify_staged(scratch, key_path, target, channel)
+                .map_err(TransactionError::Verification)?;
+            let version = release.version().into();
+            if state
+                .begin(&digest, &release)
+                .map_err(TransactionError::State)?
+            {
+                Ok(Preview::WouldInstall { version })
+            } else {
+                Ok(Preview::AlreadyInstalled { version })
+            }
+        }
+    }
+}
+
 /// Verify and replace an incoming release, or recover an interrupted replacement. The caller
 /// holds `files` through restart handoff and records its success with `record_restart`.
 pub fn apply_release(
@@ -149,7 +280,33 @@ pub fn apply_release(
         key_path,
         target,
         channel,
+        require_marker: false,
+        claimed: false,
     })
+}
+
+/// Service activation checks for a marker before processing a new release. Recovery can run
+/// after boot even if the submitting user removed the original files and marker.
+pub fn apply_submitted(
+    files: &RootUpdateFiles,
+    key_path: &Path,
+    target: &str,
+    channel: &str,
+) -> Result<Outcome, TransactionError> {
+    let mut replacement = ProtectedReplacement {
+        asset: asset_name(target).map_err(TransactionError::Verification)?,
+        files,
+        key_path,
+        target,
+        channel,
+        require_marker: true,
+        claimed: false,
+    };
+    let result = apply(&mut replacement);
+    if replacement.claimed && files.finish_submission().is_err() {
+        crate::log_line!("root_update.marker_cleanup");
+    }
+    result
 }
 
 fn apply(replacement: &mut impl Replacement) -> Result<Outcome, TransactionError> {

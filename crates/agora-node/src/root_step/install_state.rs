@@ -117,6 +117,28 @@ impl InstallState {
         }
     }
 
+    pub(super) fn repair(&mut self, verified: &VerifiedRelease) -> Result<(), StateError> {
+        let digest = verified.sha256();
+        let recovery = self.recovery(digest);
+        let floor = match recovery {
+            Ok(Recovery::Replace { .. } | Recovery::Restart { .. }) => {
+                return Err(StateError::InProgress);
+            }
+            Ok(Recovery::Ready) | Err(StateError::UnexpectedProgram) => {
+                self.pending.as_ref().unwrap_or(&self.installed)
+            }
+            Err(error) => return Err(error),
+        };
+        match agora_protocol::release::order(verified.version(), &floor.version) {
+            Ordering::Less => return Err(StateError::Downgrade),
+            Ordering::Equal if floor.sha256 != digest => return Err(StateError::ConflictingDigest),
+            _ => {}
+        }
+        self.installed = ReleaseStamp::new(verified);
+        self.pending = None;
+        Ok(())
+    }
+
     pub fn restarted(&mut self, destination_sha: &str) -> Result<(), StateError> {
         if !matches!(self.recovery(destination_sha)?, Recovery::Restart { .. }) {
             return Err(StateError::UnexpectedProgram);

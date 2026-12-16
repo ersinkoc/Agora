@@ -154,6 +154,55 @@ every 50,000 events. The next restart can load that copy and read only later eve
 missing or unusable, the hub reads the full history again. Keep your regular database backups.
 The copy speeds up restarts and cannot replace a backup.
 
+## Set up the signed Linux root updater
+
+This one-time setup is for a Linux machine whose login services already use the AppArmor root copy at
+`/usr/libexec/agora-step/agora`. First install a verified release that includes the root updater at that path. In a directory you
+own, keep the same release's binary with its `.sig` and `.sha256` files, plus `agora-manifest.json` and `agora-manifest.json.sig`.
+Use the correct Linux binary for the machine. Keep that directory and its parents closed to writes by other unprivileged accounts.
+
+From the account whose node and standby run here, set up the system units and the release pin once as administrator. Pass the
+absolute directory of those release files.
+
+```sh
+sudo /usr/libexec/agora-step/agora root-step setup "$(id -u)" /absolute/path/to/release-files
+```
+
+Setup verifies the signed release against the root copy before registering the service. It writes the trust pin under root control
+as an OpenSSH allowed-signers line with principal `agora-release` and no options. The stable channel is the default. Put `preview`
+after the directory to make this machine follow signed preview releases. The chosen channel and login account stay fixed at setup.
+
+An administrator can inspect a submitted release and the version floor with `sudo /usr/libexec/agora-step/agora root-step verify`.
+The check uses temporary staging and preserves the installed binary and restart state. The updater restarts the running node and
+standby through their own user manager after a verified replacement. If that manager is unavailable, the restart stays pending
+and is retried at boot or when another submission wakes the updater. The window and update command can continue to show the
+administrator step until the root copy starts running the new version.
+
+The watcher has a start limit. If repeated submissions put it in a failed state, an administrator can clear it with
+`sudo systemctl reset-failed agora-root-step.path agora-root-step.service` and start it again with
+`sudo systemctl start agora-root-step.path`.
+
+If the helper needs repair, the manual root step still works. Verify the release signature and checksum, then use the `sudo install`
+line printed by `agora update` and restart the node and standby login services. After a manual replacement, put the installed
+release's signed files together as for setup, then reconcile the updater's saved version record as administrator:
+
+```sh
+sudo /usr/libexec/agora-step/agora root-step repair /absolute/path/to/release-files
+```
+
+Repair requires the installed program to match the verified release under the configured pin, channel and Linux target. The release
+must be at least as new as the recorded one. If the installed program still matches either side of a pending transaction,
+let the updater finish it. If an administrator has replaced it with a different signed release, repair can clear the pending
+transaction once the installed release is newer than the pending version.
+
+For a deliberate rollback, run `sudo systemctl disable --now agora-root-step.path agora-root-step.service`. Verify the older
+release's signature and checksum, then install it manually and restart the login services. Keep the saved version record while
+running the older release. To resume automatic updates, manually install a signed release that meets the recorded version floor,
+restart the login services, then run `root-step repair` with that release's files. Re-enable the boot recovery and watcher with
+`sudo systemctl enable agora-root-step.service` and `sudo systemctl enable --now agora-root-step.path`. If the saved record still has
+a pending transaction, restoring either of its recorded binaries allows the updater to finish the transaction. Re-enable both units
+and start `agora-root-step.service` to resume it.
+
 ## Every day
 
 - `agora` opens your interface again and starts Agora first if it is stopped.

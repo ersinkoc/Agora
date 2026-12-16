@@ -1217,12 +1217,61 @@ impl RootUpdateFiles {
     /// Copy one fixed asset from its open inbox inode to the private stage, at most `max` bytes.
     pub fn copy_asset(&self, name: &str, max: u64) -> io::Result<()> {
         #[cfg(target_os = "linux")]
-        return linux::copy_root_update_asset(self, name, max);
+        return linux::copy_root_update_asset(self, self.staging(), name, max);
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (&self.inbox, &self.stage_lock, self.submitter, name, max);
             Err(io::ErrorKind::Unsupported.into())
         }
+    }
+
+    /// Copy an asset into a private preview folder below the locked stage.
+    pub fn copy_asset_for_preview(
+        &self,
+        preview: &std::path::Path,
+        name: &str,
+        max: u64,
+    ) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        return linux::copy_root_update_asset(self, preview, name, max);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (preview, name, max);
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+
+    /// Copy an administrator-selected baseline into the stage or private scratch.
+    pub fn copy_baseline(
+        &self,
+        source: &std::path::Path,
+        scratch: &std::path::Path,
+        assets: &[(String, u64)],
+    ) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        return linux::copy_root_update_baseline(self, source, scratch, assets);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (source, scratch, assets);
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+
+    /// Claim the fixed nonprivileged marker before reading the submission. A claimed marker can
+    /// be retried after interruption without consuming a newer marker.
+    pub fn claim_submission(&self) -> io::Result<bool> {
+        #[cfg(target_os = "linux")]
+        return linux::claim_root_update_submission(self);
+        #[cfg(not(target_os = "linux"))]
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    /// Remove only the marker claimed by this service, leaving any newer notification in place.
+    pub fn finish_submission(&self) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        return linux::finish_root_update_submission(self);
+        #[cfg(not(target_os = "linux"))]
+        Err(io::ErrorKind::Unsupported.into())
     }
 
     /// Replace the installed program with an already verified asset in this locked stage.
@@ -1236,6 +1285,40 @@ impl RootUpdateFiles {
             Err(io::ErrorKind::Unsupported.into())
         }
     }
+}
+
+/// Create the root-owned work directories and the one account's submission inbox.
+pub fn prepare_root_update(
+    destination: &std::path::Path,
+    inbox: &std::path::Path,
+    uid: u32,
+) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    return linux::prepare_root_update(destination, inbox, uid);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (destination, inbox, uid);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Install the fixed Linux root updater units, then register the watcher with systemd.
+pub fn enable_root_update_units(uid: u32) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    return linux::enable_root_update_units(uid);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = uid;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Hand the restart to the fixed service that runs as the configured login user.
+pub fn restart_root_updated_services() -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    return linux::restart_root_updated_services();
+    #[cfg(not(target_os = "linux"))]
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 fn read_bounded_file(file: std::fs::File, max: u64) -> io::Result<Vec<u8>> {

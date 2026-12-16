@@ -6322,6 +6322,10 @@ fn root_update_open_at(dir: &fs::File, name: &std::ffi::CStr, flags: i32) -> io:
 }
 
 fn root_update_dir(path: &std::path::Path) -> io::Result<fs::File> {
+    root_update_dir_for(path, 0)
+}
+
+fn root_update_dir_for(path: &std::path::Path, owner: u32) -> io::Result<fs::File> {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     use std::path::Component;
@@ -6339,7 +6343,7 @@ fn root_update_dir(path: &std::path::Path) -> io::Result<fs::File> {
             std::ffi::CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput)?;
         dir = root_update_open_at(&dir, &name, libc::O_RDONLY | libc::O_DIRECTORY)?;
         let meta = dir.metadata()?;
-        if meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+        if (meta.uid() != 0 && meta.uid() != owner) || meta.mode() & 0o022 != 0 {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
     }
@@ -6362,6 +6366,89 @@ pub(crate) fn require_root_update_pin(path: &std::path::Path) -> io::Result<()> 
     Ok(())
 }
 
+fn root_update_account(uid: u32) -> io::Result<()> {
+    if matches!(uid, 0 | 65535 | u32::MAX) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    // SAFETY: geteuid has no arguments or pointer dereferences.
+    if unsafe { libc::geteuid() } != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+pub(crate) fn prepare_root_update(
+    destination: &std::path::Path,
+    inbox: &std::path::Path,
+    uid: u32,
+) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+
+    root_update_account(uid)?;
+    // Establish the two private directories without following an existing link. A retry leaves
+    // a correctly owned directory as it is and refuses one owned by another user.
+    let destination_dir = destination.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    root_update_dir(destination_dir)?;
+    require_root_update_pin(destination)?;
+    let stage = destination_dir.join(".root-update");
+    create_root_update_dir(&stage, 0o700)?;
+    if root_update_dir(&stage)?.metadata()?.mode() & 0o7777 != 0o700 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let inbox_parent = inbox.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    root_update_dir(inbox_parent.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    create_root_update_dir(inbox_parent, 0o755)?;
+    let parent = root_update_dir(inbox_parent)?;
+    if parent.metadata()?.mode() & 0o001 == 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let created = match fs::DirBuilder::new().mode(0o700).create(inbox) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+        Err(error) => return Err(error),
+    };
+    let name = inbox
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let dir = root_update_open_at(
+        &parent,
+        &root_update_name(name)?,
+        libc::O_RDONLY | libc::O_DIRECTORY,
+    )?;
+    if created {
+        dir.set_permissions(fs::Permissions::from_mode(0o700))?;
+    }
+    let meta = dir.metadata()?;
+    if meta.mode() & 0o7777 != 0o700 || (meta.uid() != 0 && meta.uid() != uid) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if created || meta.uid() == 0 {
+        // SAFETY: dir pins the private root-created inode; -1 preserves its group.
+        if unsafe { libc::fchown(dir.as_raw_fd(), uid, libc::gid_t::MAX) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        dir.sync_all()?;
+        parent.sync_all()?;
+    }
+    Ok(())
+}
+
+fn create_root_update_dir(path: &std::path::Path, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    match fs::DirBuilder::new().mode(mode).create(path) {
+        Ok(()) => {
+            let directory = root_update_dir(path)?;
+            directory.set_permissions(fs::Permissions::from_mode(mode))?;
+            directory.sync_all()?;
+            fs::File::open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn open_root_update_files(
     destination: &std::path::Path,
     inbox: &std::path::Path,
@@ -6370,10 +6457,7 @@ pub(crate) fn open_root_update_files(
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
 
-    // SAFETY: geteuid has no arguments or pointer dereferences.
-    if unsafe { libc::geteuid() } != 0 || submitter == 0 {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
+    root_update_account(submitter)?;
     let parent = destination.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let parent_dir = root_update_dir(parent)?;
     let program = root_update_open_at(&parent_dir, c"agora", libc::O_PATH)?;
@@ -6437,8 +6521,90 @@ fn open_root_update_input(
     fs::File::open(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
+fn root_update_stage_destination(
+    files: &crate::RootUpdateFiles,
+    path: &std::path::Path,
+) -> io::Result<fs::File> {
+    if path != files.staging() && path.parent() != Some(files.staging()) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    root_update_dir(path)
+}
+
 pub(crate) fn copy_root_update_asset(
     files: &crate::RootUpdateFiles,
+    stage: &std::path::Path,
+    name: &str,
+    max: u64,
+) -> io::Result<()> {
+    let destination = root_update_stage_destination(files, stage)?;
+    let source = open_root_update_input(&files.inbox, name, files.submitter, max)?;
+    copy_root_update_file(source, stage, &destination, name, max)
+}
+
+pub(crate) fn copy_root_update_baseline(
+    files: &crate::RootUpdateFiles,
+    source: &std::path::Path,
+    scratch: &std::path::Path,
+    assets: &[(String, u64)],
+) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let destination = root_update_stage_destination(files, scratch)?;
+    let source = root_update_dir_for(source, files.submitter)?;
+    let owner = source.metadata()?.uid();
+    for (name, max) in assets {
+        let input = open_root_update_input(&source, name, owner, *max)?;
+        copy_root_update_file(input, scratch, &destination, name, *max)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn claim_root_update_submission(files: &crate::RootUpdateFiles) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+
+    match open_root_update_input(&files.inbox, "ready", files.submitter, 0) {
+        Ok(_) => {
+            let fd = files.inbox.as_raw_fd();
+            // SAFETY: fd pins the inbox directory and both names are fixed C strings.
+            if unsafe { libc::renameat(fd, c"ready".as_ptr(), fd, c"processing".as_ptr()) } != 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::NotFound {
+                    return Err(error);
+                }
+            } else {
+                files.inbox.sync_all()?;
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    match open_root_update_input(&files.inbox, "processing", files.submitter, 0) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn finish_root_update_submission(files: &crate::RootUpdateFiles) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    // SAFETY: the inbox descriptor and the fixed C string are valid. No link is followed.
+    if unsafe { libc::unlinkat(files.inbox.as_raw_fd(), c"processing".as_ptr(), 0) } == 0 {
+        return files.inbox.sync_all();
+    }
+    let error = io::Error::last_os_error();
+    if error.kind() == io::ErrorKind::NotFound {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
+
+fn copy_root_update_file(
+    source: fs::File,
+    directory: &std::path::Path,
+    destination: &fs::File,
     name: &str,
     max: u64,
 ) -> io::Result<()> {
@@ -6446,8 +6612,7 @@ pub(crate) fn copy_root_update_asset(
     use std::os::unix::fs::OpenOptionsExt;
 
     root_update_asset_name(name)?;
-    let source = open_root_update_input(&files.inbox, name, files.submitter, max)?;
-    let partial = files.staging.join(".copying");
+    let partial = directory.join(".copying");
     // The stage is private and locked. An interrupted write leaves only this known partial.
     match fs::remove_file(&partial) {
         Ok(()) => {}
@@ -6464,8 +6629,8 @@ pub(crate) fn copy_root_update_asset(
             return Err(io::ErrorKind::InvalidData.into());
         }
         copy.sync_all()?;
-        fs::rename(&partial, files.staging.join(name))?;
-        files.stage_lock.sync_all()
+        fs::rename(&partial, directory.join(name))?;
+        destination.sync_all()
     })();
     if result.is_err() {
         let _ = fs::remove_file(&partial);
@@ -6499,12 +6664,173 @@ pub(crate) fn install_root_update_asset(
     files.stage_lock.sync_all()
 }
 
+const ROOT_UPDATE_APPLY_UNIT: &str = "agora-root-step.service";
+const ROOT_UPDATE_WATCH_UNIT: &str = "agora-root-step.path";
+const ROOT_UPDATE_LOGIN_UNIT: &str = "agora-root-step-login.service";
+
+/// The root updater dispatches a system unit whose ExecStart runs as the login UID.
+fn root_update_restart_command() -> std::process::Command {
+    use std::process::{Command, Stdio};
+
+    let mut command = Command::new("/usr/bin/systemctl");
+    command
+        .env_clear()
+        .current_dir("/")
+        .args([
+            "--system",
+            "--no-ask-password",
+            "start",
+            ROOT_UPDATE_LOGIN_UNIT,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+
+fn root_update_units(uid: u32) -> io::Result<[(&'static str, String); 3]> {
+    if matches!(uid, 0 | 65535 | u32::MAX) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let apply = "[Unit]\n\
+        Description=Verify and apply a signed Agora release\n\
+        After=local-fs.target\n\
+        StartLimitIntervalSec=30s\n\
+        StartLimitBurst=5\n\n\
+        [Service]\n\
+        Type=oneshot\n\
+        ExecStart=/usr/libexec/agora-step/agora root-step apply\n\
+        NoNewPrivileges=yes\n\
+        ProtectSystem=strict\n\
+        ProtectHome=yes\n\
+        PrivateTmp=yes\n\
+        PrivateDevices=yes\n\
+        RestrictAddressFamilies=AF_UNIX\n\
+        ReadWritePaths=/usr/libexec/agora-step /var/lib/agora-root-update\n\
+        UMask=0077\n\
+        TimeoutStartSec=90s\n\n\
+        [Install]\n\
+        WantedBy=multi-user.target\n";
+    let watch = "[Unit]\n\
+        Description=Watch for a submitted signed Agora release\n\n\
+        [Path]\n\
+        PathChanged=/var/lib/agora-root-update/inbox/ready\n\
+        TriggerLimitIntervalSec=30s\n\
+        TriggerLimitBurst=5\n\
+        Unit=agora-root-step.service\n\n\
+        [Install]\n\
+        WantedBy=paths.target\n";
+    // The exact-name globs skip optional units absent from this login manager.
+    let login = format!("[Unit]\n\
+        Description=Restart the existing Agora login services\n\n\
+        [Service]\n\
+        Type=oneshot\n\
+        User={uid}\n\
+        Environment=XDG_RUNTIME_DIR=/run/user/{uid}\n\
+        Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus\n\
+        ExecStart=/usr/bin/systemctl --user --no-ask-password try-restart agora-node[.]service agora-standby[.]service\n\
+        NoNewPrivileges=yes\n\
+        ProtectSystem=strict\n\
+        PrivateDevices=yes\n\
+        RestrictAddressFamilies=AF_UNIX\n\
+        TimeoutStartSec=45s\n");
+    Ok([
+        (ROOT_UPDATE_APPLY_UNIT, apply.into()),
+        (ROOT_UPDATE_WATCH_UNIT, watch.into()),
+        (ROOT_UPDATE_LOGIN_UNIT, login),
+    ])
+}
+
+pub(crate) fn enable_root_update_units(uid: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    root_update_account(uid)?;
+    let directory = std::path::Path::new("/etc/systemd/system");
+    root_update_dir(directory)?;
+    for (name, body) in root_update_units(uid)? {
+        let path = directory.join(name);
+        match require_root_update_pin(&path) {
+            Ok(()) => {
+                let current = crate::read_small_regular_file_no_follow(&path, 8192)?;
+                if current != body.as_bytes() {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                crate::write_private_durable(&path, body.as_bytes())?;
+            }
+            Err(error) => return Err(error),
+        }
+        let file = crate::open_read_no_follow(&path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o644))?;
+        file.sync_all()?;
+    }
+    root_update_systemctl(&["daemon-reload"])?;
+    root_update_systemctl(&["enable", ROOT_UPDATE_APPLY_UNIT, ROOT_UPDATE_WATCH_UNIT])?;
+    root_update_systemctl(&["start", ROOT_UPDATE_WATCH_UNIT])
+}
+
+fn root_update_systemctl(args: &[&str]) -> io::Result<()> {
+    use std::process::{Command, Stdio};
+
+    let child = Command::new("/usr/bin/systemctl")
+        .env_clear()
+        .current_dir("/")
+        .args(["--system", "--no-ask-password"])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    if child_success_before(child, std::time::Duration::from_secs(60)) {
+        Ok(())
+    } else {
+        Err(io::ErrorKind::Other.into())
+    }
+}
+
+pub(crate) fn restart_root_updated_services() -> io::Result<()> {
+    // The restart's fixed system unit starts a non-root systemctl with the login bus and UID.
+    let child = root_update_restart_command().spawn()?;
+    if child_success_before(child, std::time::Duration::from_secs(50)) {
+        Ok(())
+    } else {
+        Err(io::ErrorKind::Other.into())
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod root_update_tests {
     use super::*;
     use std::io::Read;
     use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt};
+
+    #[test]
+    fn root_updater_restart_uses_a_fixed_service_and_unprivileged_account() {
+        let [(apply, _), (watch_path, watch), (login, handoff)] = root_update_units(1000).unwrap();
+        assert_eq!(apply, ROOT_UPDATE_APPLY_UNIT);
+        assert_eq!(watch_path, ROOT_UPDATE_WATCH_UNIT);
+        assert_eq!(login, ROOT_UPDATE_LOGIN_UNIT);
+        assert!(watch.contains("PathChanged=/var/lib/agora-root-update/inbox/ready\n"));
+        assert!(handoff.contains("User=1000\n"));
+        assert!(handoff.contains("DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\n"));
+        assert_eq!(handoff.lines().filter(|l| l.starts_with("ExecStart=")).collect::<Vec<_>>(), [
+            "ExecStart=/usr/bin/systemctl --user --no-ask-password try-restart agora-node[.]service agora-standby[.]service",
+        ]);
+        assert_eq!(
+            root_update_restart_command().get_args().collect::<Vec<_>>(),
+            [
+                "--system",
+                "--no-ask-password",
+                "start",
+                ROOT_UPDATE_LOGIN_UNIT,
+            ]
+        );
+        for uid in [0, 65535, u32::MAX] {
+            assert!(root_update_units(uid).is_err());
+        }
+    }
 
     #[test]
     fn the_signature_verifiers_child_deadline_ends_a_slow_process() {
@@ -6553,27 +6879,50 @@ mod root_update_tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = PathBuf::from(std::env::var_os("AGORA_ROOT_UPDATE_TEST_DIR").unwrap());
-        let inbox = dir.join("inbox");
-        fs::DirBuilder::new().mode(0o700).create(&inbox).unwrap();
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(dir.join(".root-update"))
-            .unwrap();
+        let inbox = dir.join("requests/inbox");
+        let installed = dir.join("agora");
         let submitter = 65534;
+        fs::write(&installed, b"old synthetic release").unwrap();
+        prepare_root_update(&installed, &inbox, submitter).unwrap();
+        prepare_root_update(&installed, &inbox, submitter).unwrap();
+        assert!(prepare_root_update(&installed, &inbox, 65533).is_err());
         let submitted = inbox.join("agora-test-asset");
         fs::write(&submitted, b"new synthetic release").unwrap();
-        for path in [&inbox, &submitted] {
-            let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let path = std::ffi::CString::new(submitted.as_os_str().as_bytes()).unwrap();
+        // SAFETY: path points to a NUL-terminated name in the isolated test directory.
+        assert_eq!(
+            unsafe { libc::chown(path.as_ptr(), submitter, submitter) },
+            0
+        );
+        let files = crate::RootUpdateFiles::open(&installed, &inbox, submitter).unwrap();
+        assert!(crate::RootUpdateFiles::open(&installed, &inbox, submitter).is_err());
+        let baseline_assets = [("agora-test-asset".into(), 64)];
+        let outside = files
+            .copy_baseline(&inbox, &dir, &baseline_assets)
+            .unwrap_err();
+        assert_eq!(outside.kind(), io::ErrorKind::InvalidInput);
+        assert!(!dir.join("agora-test-asset").exists());
+        let publish_ready = || {
+            let marker = inbox.join("ready");
+            fs::write(&marker, []).unwrap();
+            let path = std::ffi::CString::new(marker.as_os_str().as_bytes()).unwrap();
             // SAFETY: path points to a NUL-terminated name in the isolated test directory.
             assert_eq!(
                 unsafe { libc::chown(path.as_ptr(), submitter, submitter) },
                 0
             );
-        }
-        let installed = dir.join("agora");
-        fs::write(&installed, b"old synthetic release").unwrap();
-        let files = crate::RootUpdateFiles::open(&installed, &inbox, submitter).unwrap();
-        assert!(crate::RootUpdateFiles::open(&installed, &inbox, submitter).is_err());
+        };
+        assert!(!files.claim_submission().unwrap());
+        publish_ready();
+        assert!(files.claim_submission().unwrap());
+        assert!(!inbox.join("ready").exists());
+        assert!(files.claim_submission().unwrap()); // Return after an interrupted service run.
+        publish_ready();
+        files.finish_submission().unwrap();
+        assert!(inbox.join("ready").exists());
+        assert!(files.claim_submission().unwrap());
+        files.finish_submission().unwrap();
+        assert!(!files.claim_submission().unwrap());
         files.copy_asset("agora-test-asset", 64).unwrap();
         let staged = files.staging().join("agora-test-asset");
         assert_eq!(fs::read(&staged).unwrap(), b"new synthetic release");

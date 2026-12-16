@@ -201,6 +201,7 @@ mod releasecheck;
 mod releasescmd;
 mod remotecmd;
 mod reportcmd;
+mod rootstepcmd;
 mod secretcmd;
 mod servicecmd;
 mod standbycmd;
@@ -668,6 +669,10 @@ fn main() -> ExitCode {
         return statuslinecmd::statusline(&args);
     }
     let say = Say(Catalog::for_locale(&agora_i18n::catalog::locale_from_env()));
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("root-step")) {
+        let args: Vec<_> = std::env::args_os().skip(2).collect();
+        return rootstepcmd::run(&args, &say);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if matches!(
         args.first().map(String::as_str),
