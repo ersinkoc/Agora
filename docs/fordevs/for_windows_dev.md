@@ -37,6 +37,8 @@ Things that trip a Windows checkout (all met on a real machine on 2026-11-11):
 - **Paths.** `std::fs::canonicalize` answers `\\?\C:\...`, which `cmd.exe` refuses as a current folder (it silently runs in `C:\Windows`). Use
   `agora_platform::canonicalize_plain` for any folder a process starts in or a person sees.
 
+The `agora-platform` `winconfine` tests need `TEMP` and `TMP` in a folder where the test user can set integrity labels. On WHITE, 14 tests failed in a `D:` scratch folder with errors including `LabelFailed`. All 14 passed with the default Windows temporary folder.
+
 ## What only this machine can check
 
 ### 1. Windows agent confinement (ADR-0050): the most important item
