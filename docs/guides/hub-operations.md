@@ -7,12 +7,12 @@ command. Replace FILE and DIR with your own paths. Quote paths that contain spac
 ## Restore an earlier database on the same machine
 
 1. While the hub is running, run `agora hub backup` and save the path it prints. The hub keeps the newest
-   seven automatic filenames by default. For a copy you keep yourself, use `agora hub backup FILE` with
+   seven backups it names itself by default. For a copy you keep yourself, use `agora hub backup FILE` with
    a new filename. Keep the copy private. The database backup leaves out separate files such as keys.
 2. When you need to restore, keep a separate copy of the current state first. Stop the hub using its
    service manager, or use `agora down` if you started Agora yourself. Check with `agora status`.
 3. Run `agora hub restore FILE` with the backup you chose. The previous database stays beside the restored
-   database as `before-restore`. Changes since the backup may be lost.
+   database as `hub.db.before-restore`. Changes since the backup may be lost.
 4. Start the hub the same way you normally do. Run `agora doctor` and check `agora hub machines`
    as the machines reconnect.
 
@@ -39,3 +39,21 @@ already signed in as the owner with `agora tui` and the local service trusts tha
 2. Follow the printed startup instructions. Keep the signed record file the takeover produces.
 3. On a machine that cannot discover the replacement, run `agora node follow FILE` with that **record file**.
    Check the fingerprint against the replacement hub before confirming. Check the connection with `agora status`.
+
+## Check hub settings from a terminal
+
+Use these checks before changing a setting. For example, if the window shows an installed plugin
+but the gallery looks empty, check both the installed list and the community catalog setting.
+
+| What you want to check | Command | What to look for |
+| --- | --- | --- |
+| Agent visibility | `agora hub fleet status` | Whether agents can see machines and agents outside their projects |
+| Helpers on other machines | `agora hub remote-helpers status` | Whether agents may request a start on another machine. Each start still needs signed confirmation |
+| Notifications | `agora hub notify` | The number of configured destinations and any ignored lines. Use `agora hub notify --test` only when you want to send a test message |
+| Script access | `agora hub token list` | The script token's file and creation time. The value stays hidden |
+| Monitoring | `agora hub metrics-token list` | The separate tokens issued for reading metrics |
+| Usage costs | `agora hub prices show` | Which price table supplies estimates and whether it refreshes automatically |
+| Updates for machines | `agora hub releases list` | Versions the hub has already saved for machines to install |
+| Installed plugins | `agora hub plugin list` | Plugins installed on this hub and their IDs |
+| Community plugins | `agora hub plugins status` | Whether the plugin catalog is enabled |
+| Community themes | `agora hub themes status` | Whether the theme catalog is enabled |
