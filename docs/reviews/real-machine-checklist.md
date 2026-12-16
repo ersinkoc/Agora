@@ -131,7 +131,7 @@ manifest spec and the tests that use the fake agent. The Linux run of 2026-11-21
   what it said in `acp-history.txt` in its folder. The flag is in the fake agent of 0.3.38 and later only.
 - `rm-chat.toml` (a structured agent through an adapter): `[adapter]` `command = [FAKE, "--adapter"]` (prompts `ask`, `cwd`, `crash`). The shape is
   the one `scripts/browser-harness.mjs` writes. Its approval answer is `approved`.
-- `rm-probe.toml`: `launch = [FAKE, "--probe-directory", "$RM/probe-{pid}.json"]`, with the `[[launch.option]]` and
+- `rm-probe.toml` (with `min_engine = 3` or later: at 1 the node refuses `launch.option`, 2026-12-16): `launch = [FAKE, "--probe-directory", "$RM/probe-{pid}.json"]`, with the `[[launch.option]]` and
   `[[launch.setting]]` blocks of `crates/agora-node/tests/agent_spawn.rs` (`skip-permissions`, `model`, `effort`). The probe writes
   its folder and its arguments to that file and waits.
 - `rm-helper.toml` (for RM-21's "Up to N" permission): the `rm-probe` launch line with its own file (`$RM/helper-{pid}.json`) and an
@@ -151,7 +151,8 @@ the run folder again by hand, to the absolute path S0 printed, and check it befo
 otherwise both nodes show as the same name in the window). In that shell: `agora hub code --hub-dir "$RM/home/hub"` gives CODE; `agora node enroll --hub wss://localhost:PORT
 --ca "$RM/home/hub/ca.pem" --code CODE --id rm-two`; then `agora node run --project "$RM/proj2"` in the foreground. Check it with
 `agora hub machines --hub-dir "$RM/home/hub"` (rm-two online) or `agora agent list` in this shell, not `agora status` (which reads a
-machine file only `agora` writes). Stop it with Ctrl-C in this shell before cleanup.
+machine file only `agora` writes). Start the node only after the enrollment has succeeded: one started earlier keeps running without its credentials, and a
+second start says "Another local service already runs on the data folder" (2026-12-16). Stop it with Ctrl-C in this shell before cleanup.
 
 **S4. Trust this browser on the machine.** If a start says this browser is not trusted: in the window, Settings > This device shows
 its fingerprint; on the machine run `agora node trust --from-hub`, compare the fingerprint, answer `y`.
@@ -212,7 +213,7 @@ then calls such as `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"nam
 ### RM-05 Old machines shown apart; forget one, clean up old ones
 - **OS:** Linux, macOS, Windows.
 - **Do:** S1, S3. Stop `rm-two`'s node. Old means not seen for 24 hours: either leave it 24 h, or only check Offline now. Then Your
-  machines > the machine > Forget…; and `agora hub machines` and `agora hub machines forget --old` with `--hub-dir $RM/home/hub`.
+  machines > the machine > Forget…; and `agora hub machines` and `agora hub machines forget --old` with `--hub-dir $RM/home/hub` (outside a terminal add `--yes`: without it nothing is forgotten, 2026-12-16).
 - **See:** after 24 h the machine is in its own folded section, "One old machine" ("N old machines" for more), with "Clean up…"
   under it, and is not offered in the start window; Forget… asks "Forget <machine>?" with Keep and "Forget <machine>";
   Clean up… asks "Clean up one old machine?"; then the machine is gone from the window and from `agora hub machines`; a machine that is Online again is not
