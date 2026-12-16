@@ -551,6 +551,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- Three `agora-node` tests failed in one parallel run of the whole lib on WHITE (agent-134, 2026-12-15, tip `8196baa21`: 1808 passed,
+  4 failed, the fourth being the checkpoint-fetch test fixed with it), then passed alone (5 of 5 each), under every CPU-only
+  load tried (one core, up to 64 busy threads, 5 of 5 each) and in the same lib with `--test-threads=1` (1812 of 1812). Not reproduced under
+  CPU load on WHITE; needs I/O, socket or process-start pressure, so no fix from reading the code:
+  - `flow_checks::tests::a_check_past_its_limit_is_ended_with_what_it_started` at `flow_checks.rs:997` (`started.elapsed() < 3 s`: the
+    check's program runs 3 s and the bound is 3 s, so a slow start or kill fails it);
+  - `github::webhook::tests::webhook_queues_a_fifth_delivery_when_four_workers_are_busy` at `webhook.rs:955` (`read_to_string(..)
+    .unwrap()` got `ConnectionReset`; unproven: the receiver's 750 ms `HEADER_WINDOW` ran out while the test wrote its five headers);
+  - `uplink_client::tests::a_hub_that_goes_silent_is_dropped_after_the_deadline_so_the_node_dials_again` at `uplink_client.rs:5715`
+    (`Err(Suspended)`, not `Silent`; unproven: `FAST`'s 250 ms `suspended_after` was reached by a paused thread, as
+    `an_idle_hub_that_answers_pings_is_never_dropped` found before and fixed there with its own `Liveness`).
 - `agora`'s `hub_dial` test `a_task_handed_to_an_ended_agent_on_another_node_resumes_it` ("still its own": the task's owner was empty at
   `hub_dial.rs:3389`) failed once in agent-248's full `cargo test -p agora` on blackview (2026-12-15, load 20 to 22), then passed 3 of 3
   alone and the whole `hub_dial` binary 56 of 56; it also failed once in the 0.3.75 CI on macOS (agent-224). Unproven cause: the test
