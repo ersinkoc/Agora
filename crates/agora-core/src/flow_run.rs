@@ -720,10 +720,15 @@ impl Runner<'_> {
             return true;
         };
         run.tail = tail;
-        // The check's own edge to its branch counts a step; the branch's edge another.
-        run.step = branch;
-        run.phase = Phase::At;
-        run.steps_used = run.steps_used.saturating_add(1);
+        // The check's own edge to its branch goes through the same `follow` as every other edge, so a back edge's loop budget
+        // (`max`, `exhausted`) applies to it too and its note travels on. When the budget is used up the run blocks here, before
+        // the branch, and the branch's own way is not taken.
+        let at = run.step;
+        self.follow(run, used, at, EdgeKey::Next, &check.next);
+        if !matches!(run.phase, Phase::At) {
+            return true;
+        }
+        // The branch's own edge takes it from here; a note on it takes precedence over the check edge's.
         let (key, edge) = if outcome {
             (EdgeKey::IfTrue, if_true)
         } else {
@@ -1696,5 +1701,126 @@ next = { to = "say", max = 2 }
             Action::Paused(Pause::ChecksSpent)
         );
         assert_eq!(used.checks, [NOW + 1, now, u64::MAX]);
+    }
+
+    #[test]
+    fn a_note_on_a_checks_next_edge_reaches_the_next_give() {
+        let src = r#"format = 1
+name = "check-note"
+slots = ["dev"]
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "give"
+
+[[steps]]
+id = "give"
+kind = "give"
+slot = "dev"
+next = "check"
+
+[[steps]]
+id = "check"
+kind = "check"
+argv = ["true"]
+next = { to = "branch", note = "CHECKNOTE" }
+
+[[steps]]
+id = "branch"
+kind = "branch"
+if_true = "give2"
+if_false = "give2"
+
+[[steps]]
+id = "give2"
+kind = "give"
+slot = "dev"
+next = "take"
+"#;
+        let flow = parse(src.as_bytes()).unwrap();
+        let r = runner(&flow);
+        let mut used = FlowUse::default();
+        let mut run = r.start(&mut used);
+        assert!(matches!(
+            r.advance(&mut run, task(TaskFact::Open), &mut used, NOW),
+            Action::Give { .. }
+        ));
+        r.complete(
+            &mut run,
+            Done::Given {
+                claim_revision: 1,
+                to: Holder::Task,
+            },
+            &mut used,
+            NOW,
+        );
+        assert!(matches!(
+            r.advance(&mut run, task(TaskFact::Open), &mut used, NOW),
+            Action::Check { .. }
+        ));
+        r.complete(&mut run, Done::CheckSent { run_id: ID }, &mut used, NOW);
+        assert!(r.check_result(&mut run, ID, true, None, &mut used));
+        match r.advance(&mut run, task(TaskFact::Open), &mut used, NOW) {
+            Action::Give { note, .. } => {
+                assert_eq!(note.and_then(|n| n.text).as_deref(), Some("CHECKNOTE"))
+            }
+            other => panic!("expected Give, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_check_back_to_an_earlier_branch_respects_its_loop_budget() {
+        let src = r#"format = 1
+name = "check-back"
+slots = ["dev"]
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "check"
+
+[[steps]]
+id = "br"
+kind = "branch"
+if_true = "check"
+if_false = "fin"
+
+[[steps]]
+id = "check"
+kind = "check"
+argv = ["true"]
+next = { to = "br", max = 1 }
+
+[[steps]]
+id = "fin"
+kind = "message"
+to = "person"
+text = "done"
+next = "take"
+"#;
+        let flow = parse(src.as_bytes()).unwrap();
+        let r = runner(&flow);
+        let mut used = FlowUse::default();
+        let mut run = r.start(&mut used);
+        // First pass: the check's back edge to the earlier branch is taken once, and the branch passes the run on.
+        assert!(matches!(
+            r.advance(&mut run, task(TaskFact::Open), &mut used, NOW),
+            Action::Check { .. }
+        ));
+        r.complete(&mut run, Done::CheckSent { run_id: ID }, &mut used, NOW);
+        assert!(r.check_result(&mut run, ID, true, None, &mut used));
+        assert!(matches!(run.phase, Phase::At));
+        // Second pass: the edge's `max` of one is used up, so the run blocks before the branch (Blocked, the leader told).
+        assert!(matches!(
+            r.advance(&mut run, task(TaskFact::Open), &mut used, NOW),
+            Action::Check { .. }
+        ));
+        r.complete(&mut run, Done::CheckSent { run_id: ID }, &mut used, NOW);
+        assert!(r.check_result(&mut run, ID, true, None, &mut used));
+        assert!(
+            matches!(run.phase, Phase::Blocking),
+            "the back edge's max must end in Blocked"
+        );
     }
 }
