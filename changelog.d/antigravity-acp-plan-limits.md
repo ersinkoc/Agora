@@ -1,1 +1,1 @@
-- Antigravity agents started through the structured (ACP) kind now show plan limits too, from the same `agy usage --json` as the terminal kind, asked once for both (ADR-0091 Amendment B, t-6707).
+- Antigravity chat agents now show plan limits too, from the same `agy usage --json` as its terminal, asked once for both (ADR-0091 Amendment B).

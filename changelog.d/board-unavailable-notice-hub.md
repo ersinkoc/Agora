@@ -1,1 +1,1 @@
-- A member, a viewer or a scoped owner can now ask the hub whether a project's shared board could not be read; the answer says only that, never its contents (ADR-0039 Amendment F, t-6750).
+- A member, a viewer or a scoped owner can now find out whether a project's shared board could not be read; the answer says only that, never its contents (ADR-0039 Amendment F).

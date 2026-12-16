@@ -1,1 +1,1 @@
-- Windows nodes can follow Claude Code `/clear` and `/resume` after verifying that the primary terminal ran the installed session hook.
+- On Windows, Agora now follows Claude Code's `/clear` and `/resume` in a terminal, after checking that the report comes from the session hook it installed for that terminal.
