@@ -196,6 +196,54 @@ now names `Users` and `Everyone` only, the groups every confined token still hol
   `a_write_entry_for_the_logon_sid_is_no_broad_write_grant` (folder and socket; red with the old refusal).
 - Nothing else changes. The self-grant path (`SELF_GRANT_WRITE_OWNER`, off) still uses the logon SID for its own grant.
 
+## Amendment D (Proposed, 2026-12-16, t-8590) — Read access to one confined run's hook settings
+
+Status: Proposed
+
+ADR-0118 gives an agent a node-generated settings file when its confinement can open that exact file.
+On Windows, propose an explicit exception for this file beneath the node's protected directory.
+The existing settings argument and hook report protocol carry it.
+
+1. **One object per launch.** The node creates a fresh owner-private settings file under its protected
+   hooks directory. It supplies the grant directly to the platform. The grant targets a plain,
+   node-owned file with a single name, opened from a trusted directory handle without following
+   reparse points along the relative path. The file receives a non-inheritable entry for the run's
+   restricting SID with only the read and metadata rights the tool needs. Give ancestors only the
+   non-inheritable traversal and metadata rights required to open the named file. Preserve the integrity
+   label. Directory listing, writes, delete and access-control changes stay outside the grant.
+   [Restricted tokens](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-createrestrictedtoken) ·
+   [File security and access rights](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights)
+2. **Grant and revoke by handle.** Record the run SID and the volume and file identity in the per-spawn
+   ledger before changing the ACL. Keep the file and necessary directories open without delete sharing
+   while the tool can reopen the settings by name. Handles held by the node are non-inheritable.
+   A replacement file must never receive the grant or have its ACL changed by recovery. Recovery
+   reopens without following reparse points and verifies identity before removing an entry. When
+   recovery cannot verify identity, it retains the record for diagnosis and leaves the object alone.
+   [SetSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo) ·
+   [CreateFile sharing rules](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
+3. **End the previous grant before SID reuse.** The same agent may reuse its SID to reach its mesh
+   endpoint. A newly named file alone does not isolate a reused SID from a surviving job. Confirm
+   the previous job ended and its grant was removed before giving that SID another settings file.
+   Take back partially applied entries after a failed launch and use the ledger after a crash.
+   Removing an ACE governs future opens. Job teardown closes handles already held by the agent.
+   If the prerequisite checks or the grant fail, the launch uses screen detection without the
+   settings argument.
+
+### Acceptance evidence
+
+- On WHITE and in Windows CI, prove with the production restricted token that the tool reads its
+  generated settings and sends a normal hook report. Compare access before the grant, while the
+  run holds it and after cleanup. Verify the tool and a child process cannot read sibling files,
+  other runs' settings or node credentials, list the directory, write the file, rename it, delete
+  it or modify its ACL.
+- Check replacement and rename during grant and recovery, rejection of links and reparse components,
+  handle non-inheritance and failed-launch rollback. Verify another object at the recorded name
+  keeps its own ACL.
+- Check normal stop, a killed job, failed launch and node crash and restart. Include overlapping runs
+  with distinct SIDs and a relaunch that would reuse a SID while the prior job survives. Verify the
+  supported Claude build loads the file under the current Windows confinement policy before adding
+  the shipped capability.
+
 ## Revised decision
 
 The review is right: a Low integrity level only protects objects labelled higher, so it is not a path allowlist. This revision
