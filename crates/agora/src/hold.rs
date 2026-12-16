@@ -105,8 +105,11 @@ pub(crate) fn admit_by_lock(lock: &Path, peer: &Peer) -> Option<u64> {
     // The supervisor's one child is the node, an `agora` process. The name is the process's own to set, so it is not what makes this
     // safe: a supervisor starts nothing but its node, and an agent (a confined one too) is the node's or the holder's child, never a
     // direct child of the lock holder. The name only keeps a lock a test holds from admitting whatever it started.
+    // The parent is read from the peer's own entry, never by listing the lock holder's children: that lists every process of the machine,
+    // and a same-user process that connects over and over made the holder pay it for each connection (a node's request waited behind
+    // sixteen of them each tick).
     let child = l.alive()
-        && agora_platform::process_children(l.pid).is_ok_and(|c| c.contains(&peer.pid))
+        && agora_platform::descends_from(peer.pid, l.pid, 1)
         && agora_platform::process_name(peer.pid)
             .is_ok_and(|n| n.to_lowercase().starts_with("agora"));
     child.then_some(start)

@@ -552,10 +552,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - `agora-adapters` `host::tests::a_flood_past_the_start_cap_fails_the_start` (`host.rs:2852`, `took 11 s` against 10 s): reproduced (48
     busy threads: 0 of 5, took 20 to 25 s; alone 5 of 5) and fixed: the start's time limit is 300 s and the bound 200 s, since a start ended
     by the limit is not `StartTooLarge` anyway (after: 5 of 5 under the same load);
-  - `agora` `tests/hold.rs` `a_flood_of_connections_cannot_starve_the_node` (`hold.rs:734`, a list took 2.1 s; `hold.rs:732`, the list
-    itself failed): reproduced (16 busy threads: 0 of 5, a list took 10 s; alone 5 of 5) but not a test slip: with one core shared by the
-    flood helpers and 16 busy threads the node cannot answer at once, which is what the test asks. Not loosened; a bound relative to a
-    list before the flood, or a quiet window, needs a design call;
   - `agora` `tests/restore_drill.rs:299` (`the restored hub's present took 6478 ms, over the 5 s recovery target`): that 5 s is the
     approved recovery target of `docs/design/backup-restore.md`, measured in the test, so slower than 5 s under load is a finding, not a slip;
   - `agora` `supervise.rs:1342` (`a_child_that_asked_to_restart_starts_again_at_once`, `left 2 right 1`, real 100 ms and 300 ms
