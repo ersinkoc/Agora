@@ -2131,13 +2131,8 @@ pub(super) fn kind_menu(
 /// #1133: whether the machine starts `kind` only on a signed start: an ACP registry kind (`registry-*`) whose program is a package
 /// runner (the node's own rule, `agora_node::manifests::needs_signed_start`, seen from what the machine reports).
 pub(super) fn needs_signed_start(kind: &str, program: &str) -> bool {
-    let stem = program
-        .to_ascii_lowercase()
-        .trim_end_matches(".exe")
-        .trim_end_matches(".cmd")
-        .to_string();
     agora_tui::client::is_registry_kind(kind)
-        && ["npx", "uvx", "pnpx", "bunx", "pipx"].contains(&stem.as_str())
+        && agora_adapters::registry_convert::is_package_runner(program)
 }
 
 /// A machine's agents split into the ones it can start (numbered in the menu: the hand-made ones, then the ACP registry's, untested

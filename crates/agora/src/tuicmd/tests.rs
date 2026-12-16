@@ -2855,6 +2855,12 @@ mod registry_start_tests {
         assert!(needs_signed_start("registry-gemini", "npx"));
         assert!(needs_signed_start("registry-fast-agent", "uvx"));
         assert!(needs_signed_start("registry-x", "npx.cmd"));
+        assert!(needs_signed_start("registry-x", "/usr/bin/npx"));
+        assert!(needs_signed_start(
+            "registry-x",
+            r"C:\Program Files\nodejs\npx.cmd"
+        ));
+        assert!(needs_signed_start("registry-x", "uvx.bat"));
         assert!(!needs_signed_start("registry-goose", "goose"));
         assert!(!needs_signed_start("my-gemini", "npx"));
         assert!(!needs_signed_start("codex", "codex"));
