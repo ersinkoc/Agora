@@ -990,6 +990,7 @@ status-machine = Bu makinenin Agora'sı ({ $path }); arayüz: { $ui }
 status-running = { $role } çalışıyor (süreç { $pid }, sürüm { $version })
 status-running-supervised = { $role } çalışıyor (süreç { $pid }, sürüm { $version }; gözeticisi süreç { $supervisor })
 status-running-other = { $role } çalışıyor (`agora` tarafından başlatılmadı)
+status-running-other-build = Hâlâ { $running } sürümünü çalıştırıyor; kurulu program { $installed } sürümü. Yeniden başlatınca (`agora down`, sonra `agora`) kurulu olanı kullanır.
 status-standby-not-started = Yedek kopya: henüz başlamadı.
 status-standby-stopped = Yedek kopya: çalışmıyor.
 status-standby-following = Yedek kopya: Agora'yı izliyor; { $pos } konumu { $seconds } sn önce kaydedildi.

@@ -1515,6 +1515,24 @@ fn detail(say: &Say, id: &str, args: &[(&str, Arg)]) {
     crate::out_line(&format!("  {}", say.text(id, args)));
 }
 
+/// t-8835: said when a running service reports a version other than the installed program's, so a person can tell whether an update took
+/// effect. Nothing for the same version, for a version not known (`None`, or a word that is not a version) or for no installed version; and
+/// it never says the two cannot work together: a difference only means the running one has not restarted yet.
+pub(crate) fn older_build_line(
+    say: &Say,
+    running: Option<&str>,
+    installed: &str,
+) -> Option<String> {
+    let running = running.filter(|v| agora_protocol::release::version_shape(v))?;
+    if !agora_protocol::release::version_shape(installed) || running == installed {
+        return None;
+    }
+    Some(say.text(
+        key!("status-running-other-build"),
+        &[("running", running.into()), ("installed", installed.into())],
+    ))
+}
+
 /// A line already rendered, indented under its role.
 fn detail_text(line: &str) {
     crate::out_line(&format!("  {line}"));
@@ -1799,6 +1817,10 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
             .as_ref()
             .filter(|_| !answers)
             .and_then(|l| crate::supervise::waiting_restart(&h, role).map(|r| (l.pid, r)));
+        // The version the running program says it is, where that is the program's own word (t-8835): the node's record of its own start,
+        // or a role that runs without a supervisor. A supervised hub or standby is named by its supervisor's version, which an update
+        // leaves behind while the child is new, so nothing is said about those.
+        let mut running_version: Option<String> = None;
         match (held.clone(), answers) {
             // Its supervisor runs, the role does not: it crashed and starts again shortly.
             (Some(_), _) if waiting.is_some() => {
@@ -1809,32 +1831,41 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
             (Some(l), _) => match supervised_child(l.pid) {
                 // ADR-0019 Amendment A: after an update the supervisor (whose version the lock names) still runs the program it was
                 // started from; the node's own version is the one it wrote when it came up (white's note on t-601).
-                Some(child) => say.out(
-                    key!("status-running-supervised"),
-                    &[
-                        ("role", label),
-                        ("pid", i64::from(child).into()),
-                        ("supervisor", i64::from(l.pid).into()),
-                        (
-                            "version",
-                            agora_node::updates::read_started(&h.join("run"))
-                                .filter(|(_, pid)| matches!(role, Role::Node) && *pid == child)
-                                .map_or(l.version, |(v, _)| v)
-                                .into(),
-                        ),
-                    ],
-                ),
-                None => say.out(
-                    key!("status-running"),
-                    &[
-                        ("role", label),
-                        ("pid", i64::from(l.pid).into()),
-                        ("version", l.version.into()),
-                    ],
-                ),
+                Some(child) => {
+                    let started = agora_node::updates::read_started(&h.join("run"))
+                        .filter(|(_, pid)| matches!(role, Role::Node) && *pid == child)
+                        .map(|(v, _)| v);
+                    running_version = started.clone();
+                    say.out(
+                        key!("status-running-supervised"),
+                        &[
+                            ("role", label),
+                            ("pid", i64::from(child).into()),
+                            ("supervisor", i64::from(l.pid).into()),
+                            ("version", started.unwrap_or(l.version).into()),
+                        ],
+                    );
+                }
+                None => {
+                    running_version = Some(l.version.clone());
+                    say.out(
+                        key!("status-running"),
+                        &[
+                            ("role", label),
+                            ("pid", i64::from(l.pid).into()),
+                            ("version", l.version.into()),
+                        ],
+                    );
+                }
             },
             (None, true) => say.out(key!("status-running-other"), &[("role", label)]),
             (None, false) => say.out(key!("status-stopped"), &[("role", label)]),
+        }
+        // The installed program is this one: `agora status` runs from the launcher on disk.
+        if let Some(line) =
+            older_build_line(say, running_version.as_deref(), env!("CARGO_PKG_VERSION"))
+        {
+            detail_text(&line);
         }
         match role {
             Role::Hub => {
@@ -2150,6 +2181,36 @@ mod tests {
 
     fn say() -> Say {
         Say(Catalog::for_locale("en"))
+    }
+
+    /// t-8835: a running service whose version differs from the installed program's is said, with both versions; the same version, an
+    /// unknown one and a word that is no version are not. A difference is never worded as an incompatibility.
+    #[test]
+    fn status_says_when_a_service_runs_another_build_than_the_installed_one() {
+        let said =
+            |running: Option<&str>, installed: &str| older_build_line(&say(), running, installed);
+        assert_eq!(said(Some("0.3.78"), "0.3.78"), None);
+        assert_eq!(said(None, "0.3.79"), None);
+        assert_eq!(said(Some(""), "0.3.79"), None);
+        assert_eq!(said(Some("not a version"), "0.3.79"), None);
+        assert_eq!(said(Some("0.3.78"), ""), None);
+        let line = said(Some("0.3.78"), "0.3.79").unwrap();
+        assert!(
+            line.contains("0.3.78") && line.contains("0.3.79") && line.contains("agora down"),
+            "{line}"
+        );
+        assert!(
+            !line.contains("incompatible") && !line.contains("hub") && !line.contains("node"),
+            "{line}"
+        );
+        // A newer running build than the installed one (a downgrade of the launcher) is a difference too.
+        assert!(said(Some("0.3.80"), "0.3.79").is_some());
+        let tr =
+            older_build_line(&Say(Catalog::for_locale("tr")), Some("0.3.78"), "0.3.79").unwrap();
+        assert!(
+            tr.contains("0.3.78") && tr.contains("0.3.79") && !tr.contains("{"),
+            "{tr}"
+        );
     }
 
     /// ADR-0086 Amendment E (t-3558 S1): the hub's watch says what automatic takeover would have done, never that the hub paused, and

@@ -1033,6 +1033,7 @@ status-machine = This machine's Agora ({ $path }); interface: { $ui }
 status-running = The { $role } is running (process { $pid }, version { $version })
 status-running-supervised = The { $role } is running (process { $pid }, version { $version }; its supervisor is process { $supervisor })
 status-running-other = The { $role } is running (it was not started by `agora`)
+status-running-other-build = It still runs version { $running }, and the installed program is version { $installed }. It uses the installed one after a restart (`agora down`, then `agora`).
 status-standby-not-started = Standby copy: not started yet.
 status-standby-stopped = Standby copy: not running.
 status-standby-following = Standby copy: following your Agora; position { $pos } committed { $seconds } s ago.
