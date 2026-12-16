@@ -1,0 +1,1 @@
+- An adapter package that lists the same file twice (or two names that differ only in capitals), or has a "." part inside a path, is now refused when it is unpacked.

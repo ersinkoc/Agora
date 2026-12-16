@@ -67,9 +67,7 @@ fn safe(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
         && !path.contains(['\\', ':', '\0'])
-        && path
-            .split('/')
-            .all(|p| p == "." || agora_platform::portable_component(p))
+        && path.split('/').all(agora_platform::portable_component)
 }
 
 /// Reads the regular files of a plain (uncompressed, ustar) tar.
@@ -106,6 +104,12 @@ pub fn unpack(bytes: &[u8]) -> Result<Vec<Entry>, PackageError> {
                 let path = trimmed.to_string();
                 if !safe(&path) {
                     return Err(PackageError::UnsafePath(path));
+                }
+                if out
+                    .iter()
+                    .any(|e: &Entry| e.path.eq_ignore_ascii_case(&path))
+                {
+                    return Err(PackageError::Malformed);
                 }
                 total = total.saturating_add(size);
                 if total > MAX_BYTES {
@@ -425,5 +429,43 @@ mod tests {
         let mut tar = hdr.to_vec();
         tar.extend_from_slice(&[0u8; 1024]);
         assert!(unpack(&tar).is_err());
+    }
+
+    #[test]
+    fn f516902_unpack_rejects_dot_components() {
+        for bad in [".", "./.", "a/./b", "a/."] {
+            assert!(
+                matches!(
+                    unpack(&tar(&[(bad, b"x", b'0')])),
+                    Err(PackageError::UnsafePath(_))
+                ),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn f516964_unpack_rejects_duplicate_entries() {
+        assert_eq!(
+            unpack(&tar(&[
+                ("manifest.toml", b"kind = \"demo\"", b'0'),
+                ("manifest.toml", b"kind = \"evil\"", b'0'),
+            ])),
+            Err(PackageError::Malformed)
+        );
+        assert_eq!(
+            unpack(&tar(&[
+                ("manifest.toml", b"kind = \"demo\"", b'0'),
+                ("./manifest.toml", b"kind = \"evil\"", b'0'),
+            ])),
+            Err(PackageError::Malformed)
+        );
+        assert_eq!(
+            unpack(&tar(&[
+                ("bin/run", b"ok", b'0'),
+                ("BIN/RUN", b"evil", b'0')
+            ])),
+            Err(PackageError::Malformed)
+        );
     }
 }
