@@ -493,4 +493,115 @@ mod tests {
         }
         assert!(cat.contains("notify-digest"));
     }
+
+    #[test]
+    fn each_trigger_has_its_own_message_and_priority() {
+        use Priority::{High, Low, Normal};
+        use Trigger::*;
+        for (trigger, key, priority) in [
+            (AgentBlocked, "notify-agent-blocked", High),
+            (AgentDone, "notify-agent-done", Normal),
+            (ApprovalRequested, "notify-approval-requested", High),
+            (TaskCompleted, "notify-task-completed", Low),
+            (NodeOffline, "notify-node-offline", High),
+            (BudgetThreshold, "notify-budget-threshold", Normal),
+            (UpdateAvailable, "notify-update-available", Low),
+        ] {
+            assert_eq!(trigger.key(), key, "{trigger:?}");
+            assert_eq!(trigger.priority(), priority, "{trigger:?}");
+        }
+    }
+
+    #[test]
+    fn quiet_hours_include_the_first_minute_but_not_the_last_endpoint() {
+        for (hours, minute, quiet) in [
+            ((600, 660), 599, false),
+            ((600, 660), 600, true),
+            ((600, 660), 659, true),
+            ((600, 660), 660, false),
+            ((1320, 420), 1319, false),
+            ((1320, 420), 1320, true),
+            ((1320, 420), 0, true),
+            ((1320, 420), 420, false),
+            ((600, 600), 600, false),
+        ] {
+            let prefs = Prefs {
+                quiet_hours: Some(hours),
+                ..Prefs::default()
+            };
+            let context = Context {
+                minute_of_day: minute,
+                ..ctx()
+            };
+            let channels = if quiet {
+                vec![Channel::InApp]
+            } else {
+                vec![Channel::InApp, Channel::Desktop]
+            };
+            assert_eq!(
+                Router::new().route(&prefs, &context, &notice(Trigger::AgentDone, "a", 0)),
+                Outcome::Deliver(channels),
+                "{hours:?} at {minute}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_quiet_webhook_is_counted_once_and_delivery_resumes_at_the_boundary() {
+        let mut router = Router::new();
+        let mut prefs = Prefs::webhooks_only();
+        prefs.quiet_hours = Some((720, 721));
+        let mut context = ctx();
+        context.viewing.insert("a".into());
+        let done = |at| notice(Trigger::AgentDone, "a", at);
+        assert_eq!(router.route(&prefs, &context, &done(0)), Outcome::Digest);
+        assert_eq!(
+            router.route(&prefs, &context, &done(59_999)),
+            Outcome::Dropped(Dropped::Repeat)
+        );
+        assert_eq!(router.flush_digest(), Some(1));
+        assert_eq!(router.flush_digest(), None);
+        context.minute_of_day = 721;
+        assert_eq!(
+            router.route(&prefs, &context, &done(60_000)),
+            Outcome::Deliver(vec![Channel::Webhook])
+        );
+        assert_eq!(router.flush_digest(), None);
+    }
+
+    #[test]
+    fn viewing_another_subject_keeps_all_enabled_channels() {
+        let mut prefs = Prefs::default();
+        for channel in [Channel::Webhook, Channel::WebPush, Channel::Email] {
+            prefs.set(Trigger::AgentDone, channel, true);
+        }
+        let mut context = ctx();
+        context.viewing.insert("b".into());
+        assert_eq!(
+            Router::new().route(&prefs, &context, &notice(Trigger::AgentDone, "a", 0)),
+            Outcome::Deliver(vec![
+                Channel::InApp,
+                Channel::Desktop,
+                Channel::WebPush,
+                Channel::Email,
+                Channel::Webhook
+            ])
+        );
+    }
+
+    #[test]
+    fn pruning_expires_only_entries_at_least_a_minute_old() {
+        let mut router = Router::new();
+        let prefs = Prefs::default();
+        for (subject, at) in [("expired", 0), ("recent", 1), ("future", 60_001)] {
+            router.route(&prefs, &ctx(), &notice(Trigger::AgentDone, subject, at));
+        }
+        router.prune(60_000);
+        let subjects: Vec<_> = router
+            .last
+            .keys()
+            .map(|(_, subject)| subject.as_str())
+            .collect();
+        assert_eq!(subjects, ["future", "recent"]);
+    }
 }

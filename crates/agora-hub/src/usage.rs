@@ -1237,4 +1237,100 @@ mod tests {
         );
         assert_eq!(cost, Some(Cost::Estimated(u64::MAX)));
     }
+
+    #[test]
+    fn costs_round_once_after_combining_all_four_token_classes() {
+        let mut catalog = Catalog::default();
+        catalog.set_override(
+            "tiny",
+            Price {
+                input: 1,
+                output: 2,
+                cache_read: 3,
+                cache_write: 4,
+            },
+        );
+        // The last three components contribute 0.45 micro-USD together.
+        for (input, expected) in [
+            (49_999, 0),
+            (50_000, 1),
+            (50_001, 1),
+            (1_049_999, 1),
+            (1_050_000, 2),
+        ] {
+            let tokens = usage(input, 50_000, 50_000, 50_000);
+            assert_eq!(
+                catalog.cost("tiny", &tokens, None),
+                Some(Cost::Estimated(expected)),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn reported_zero_is_priced_and_all_usage_counts_even_without_a_price() {
+        let catalog = Catalog::from_models_dev(CATALOG).unwrap();
+        let mut totals = Totals::default();
+        let tokens = usage(1, 2, 3, 4);
+        let zero = catalog.cost("anthropic/claude-x", &tokens, Some(0));
+        assert_eq!(zero, Some(Cost::Reported(0)));
+        totals.add(&tokens, zero);
+        totals.add(&usage(10, 20, 30, 40), None);
+        totals.add(&usage(100, 200, 300, 400), Some(Cost::Estimated(7)));
+        assert_eq!(
+            totals,
+            Totals {
+                usage: usage(111, 222, 333, 444),
+                reported_micro_usd: 0,
+                estimated_micro_usd: 7,
+                unpriced_records: 1
+            }
+        );
+    }
+
+    #[test]
+    fn each_counter_saturates_independently_of_the_combined_cost() {
+        let max = u64::MAX;
+        let mut totals = Totals::default();
+        totals.add(
+            &usage(max - 1, max - 2, max - 3, max - 4),
+            Some(Cost::Reported(max - 2)),
+        );
+        totals.add(&usage(2, 2, 2, 2), Some(Cost::Estimated(3)));
+        assert_eq!(totals.total_micro_usd(), max);
+        assert_eq!(totals.usage, usage(max, max, max - 1, max - 2));
+        totals.add(&usage(0, 1, 2, 3), Some(Cost::Reported(4)));
+        totals.add(&Usage::default(), Some(Cost::Estimated(5)));
+        assert_eq!(totals.usage, usage(max, max, max, max));
+        assert_eq!(totals.reported_micro_usd, max);
+        assert_eq!(totals.estimated_micro_usd, 8);
+        assert_eq!(totals.total_micro_usd(), max);
+    }
+
+    #[test]
+    fn only_valid_kind_provider_pairs_consume_the_machines_slots() {
+        let pair = |kind: &str, provider: &str| agora_protocol::v1::AgentKind {
+            kind: kind.into(),
+            provider: provider.into(),
+            ..Default::default()
+        };
+        let longest_kind = "k".repeat(64);
+        let longest_provider = format!("{}-2", "p".repeat(30));
+        let mut kinds = vec![
+            pair(&"k".repeat(65), "ok"),
+            pair("too-long", &"p".repeat(33)),
+            pair(&longest_kind, &longest_provider),
+        ];
+        kinds.extend((1..=128).map(|i| pair(&format!("k{i}"), "other")));
+        let providers = KindProviders::default();
+        providers.note("n", &kinds);
+        assert_eq!(providers.provider("n", &"k".repeat(65)), None);
+        assert_eq!(providers.provider("n", "too-long"), None);
+        assert_eq!(
+            providers.provider("n", &longest_kind),
+            Some(longest_provider)
+        );
+        assert_eq!(providers.provider("n", "k127").as_deref(), Some("other"));
+        assert_eq!(providers.provider("n", "k128"), None);
+    }
 }
