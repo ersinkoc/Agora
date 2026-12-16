@@ -93,11 +93,27 @@ try {
       // terminal then rightly reads a big step after such a gap as a mouse-wheel notch. A trackpad's events carry the system's times,
       // 16 ms apart however busy the page is, so the swipe goes in with those times.
       const cdp = await page.context().newCDPSession(page);
-      const t0 = Date.now() / 1000;
-      for (const [i, d] of steps.entries()) {
-        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: pointer.x, y: pointer.y, deltaX: 0, deltaY: dir * d, timestamp: t0 + i * 0.016 });
+      // CDP gives even a 1px step a legacy wheelDeltaY of 120 (one physical notch).
+      // Model the trackpad field from wheel.test.ts only during W1/W3. W2 uses the browser's real notch.
+      const swipeEvents = await page.evaluateHandle(() => {
+        const controller = new AbortController();
+        window.addEventListener('wheel', (event) => {
+          if (event.isTrusted && event.deltaMode === WheelEvent.DOM_DELTA_PIXEL) {
+            Object.defineProperty(event, 'wheelDeltaY', { value: -3 * event.deltaY });
+          }
+        }, { capture: true, signal: controller.signal });
+        return controller;
+      });
+      try {
+        const t0 = Date.now() / 1000;
+        for (const [i, d] of steps.entries()) {
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: pointer.x, y: pointer.y, deltaX: 0, deltaY: dir * d, timestamp: t0 + i * 0.016 });
+        }
+      } finally {
+        await swipeEvents.evaluate((controller) => controller.abort());
+        await swipeEvents.dispose();
+        await cdp.detach();
       }
-      await cdp.detach();
     } else {
       for (const d of steps) { await page.mouse.wheel(0, dir * d); await sleep(16); }
     }
