@@ -12,11 +12,13 @@ if (process.env.AGORA_E2E_SPECIALISTS !== '1') {
   const { startStack } = await import('./browser-harness.mjs');
   const shots = process.env.AGORA_SCREENSHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
-  const stack = await startStack({ groupBy: 'project' });
+  const stack = await startStack({ groupBy: 'project', hostname: 'laptop' });
   try {
-    const { page, run, proj, origin } = stack;
+    const { page, run, proj, origin, hubDir } = stack;
     page.setDefaultTimeout(12000);
-    run(['agent', 'start', 'shell', '--cwd', proj]);
+    const agent = run(['agent', 'start', 'fake-adapter', '--cwd', proj]).match(/agent-\d+/)?.[0];
+    assert(agent);
+    let assigned = false;
     const cdp = await page.context().newCDPSession(page);
     for (const width of [1280, 390]) {
       const phone = width === 390;
@@ -44,6 +46,13 @@ if (process.env.AGORA_E2E_SPECIALISTS !== '1') {
           const team = board.getByRole('button', { name: lang === 'en' ? /^Team\b/ : /^Ekip\b/ });
           await team.click();
           const panel = page.locator('[data-project-team]');
+          if (!assigned) {
+            // The first built-in role establishes the local team writer (ADR-0155).
+            const project = await panel.getAttribute('data-project-team');
+            assert(project);
+            run(['team', 'role', project, `laptop/${agent}`, 'developer', '--hub-dir', hubDir]);
+            assigned = true;
+          }
           const add = panel.getByRole('button', { name: lang === 'en' ? 'New specialist' : 'Yeni uzmanlık', exact: true });
           await add.click({ trial: true }); // Wait for the catalogue to finish loading.
           await add.focus();

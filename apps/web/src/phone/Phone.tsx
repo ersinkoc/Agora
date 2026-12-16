@@ -774,14 +774,20 @@ function PhoneBoard({ boards, machines }: { boards: readonly BoardModel[]; machi
   const team = useTeamTab(board ?? {});
   const fKey = board && flowKey(board);
   const { source: flowSource } = useProjectFlow(fKey);
-  const page = detail && board && detail.project === phoneBoardId(board) && (detail.page !== 'team' || team) ? detail.page : undefined;
+  const selected = board && phoneBoardId(board);
+  // The first role replaces the empty copy with a machine board for this team alone.
+  // Follow that transition once, then bind the open page to the actual writer.
+  const firstWriter = detail?.page === 'team' && board?.teamOnly && board.writer && detail.project === board.projectId
+    && !boards.some(b => b !== board && b.projectId === board.projectId);
+  const page = detail && (detail.project === selected || firstWriter) && (detail.page !== 'team' || team) ? detail.page : undefined;
   const header = useRef<HTMLDivElement>(null);
   const previous = useRef(page);
   useEffect(() => {
     if (detail && !page) setDetail(undefined);
+    else if (page && selected && detail?.project !== selected) setDetail({ project: selected, page });
     if (!page && previous.current) header.current?.querySelector<HTMLButtonElement>(`[data-phone-${previous.current}-open]`)?.focus();
     previous.current = page;
-  }, [detail, page]);
+  }, [detail, page, selected]);
   if (!board) return null;
   const open = (page: 'team' | 'flow') => setDetail({ project: phoneBoardId(board), page });
   if (page) return <div className="phone-board phone-board--page"

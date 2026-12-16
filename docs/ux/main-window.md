@@ -160,7 +160,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
 
 ## Project specialists
 
-In a project's **Team** tab an owner can save up to 32 specialties. Choose a badge, a name, a base role and
+In a project's **Team** tab an owner can save up to 32 specialties. On a new single-machine project without
+a board writer, choose a leader or give an agent a built-in role first. **Project specialists** appears once
+the machine keeps the team. Shared boards can offer it from the start. Choose a badge, a name, a base role and
 instructions. Leadership remains unique. The picker on each card lists running members whose base role matches.
 Remove an existing assignment before moving that agent to another specialty. An assignment ends with the run.
 Editing or removing a specialty clears its assignments. Change the base role only after removing the assignment.

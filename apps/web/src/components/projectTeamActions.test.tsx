@@ -49,6 +49,33 @@ const button = (text: string) => [...document.querySelectorAll('button')].find((
 const click = async (el: Element | null | undefined) => { expect(el).toBeTruthy(); await act(async () => { (el as HTMLElement).click(); }); };
 
 describe('ADR-0155 the owner changes the team', () => {
+  it('waits for a team writer before requesting project specialists (t-9613)', async () => {
+    const draw = async (model: BoardModel, held?: TeamV) => {
+      const source: TeamSource = {
+        agents, online: new Set(['m1']), speaks: () => true, specialists: true,
+        teams: new Map(held ? [[teamKey('p', held.writer), held]] : []),
+        send: async request => {
+          sent.push(request);
+          return { specialistCatalogue: { projectId: 'p' } };
+        },
+      };
+      await act(async () => { root.render(<TeamContext.Provider value={source}>
+        <ProjectTeam board={model} machines={[]} />
+      </TeamContext.Provider>); });
+      await act(async () => { await vi.dynamicImportSettled(); });
+    };
+    await draw(board);
+    expect(button('Choose leader')).toBeTruthy();
+    expect(sent).toEqual([]);
+    await draw({ ...board, teamWriter: 'm1' });
+    expect(sent).toMatchObject([{ node: 'm1', body: { specialistRequest: { read: true } } }]);
+    await draw(board);
+    expect(host.textContent).not.toContain('Project specialists');
+    await draw({ ...board, shared: true });
+    await draw(board, team);
+    expect(sent.map(r => r.node)).toEqual(['m1', '', '']);
+  });
+
   it('offers the right leader action only to an owner with a current unambiguous team', () => {
     const source: TeamSource = { teams: new Map([[teamKey('p', ''), team]]), agents, online: new Set(['m1']), speaks: () => true, send: vi.fn() };
     const choices = leaderChoices(source, [board]);

@@ -423,6 +423,9 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const teamGen = useRef(0);
   const send = source?.send;
   const writerId = target.writer?.id ?? '';
+  // An empty target addresses a shared board. On a new single-machine project the first
+  // built-in role creates the local team writer. Until then there is no catalogue to read.
+  const specialists = source?.specialists && board.teamWriter !== null && !!(writerId || board.shared || team);
   const canAct = !!(send && !team?.stale);
   useEffect(() => {
     teamGen.current++;
@@ -532,7 +535,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   // `data-team-version`: the team's version this window holds, which a change it sends expects (e2e-team waits for the writer's).
   return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId} data-team-version={team?.version ?? ''}>
     <p className="m-0 text-xs text-muted">{t('team-intro')}</p>
-    {act && send && source?.specialists && <PartBoundary><Suspense fallback={null}>
+    {act && send && specialists && <PartBoundary><Suspense fallback={null}>
       <Specialists key={teamKey(target.projectId, target.writer?.id)} project={target.projectId} node={target.writer?.id ?? ''}
         send={send} rows={rows} version={team?.version ?? '0'} />
     </Suspense></PartBoundary>}
@@ -590,7 +593,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
       leader={leaderName} machines={coordinatorMachines} onClose={() => setCoordinating(undefined)}
       onDone={() => setGrantsRefresh((n) => n + 1)} />}
     {canStart && starting === 'choose' && <StartRoleDialog
-      source={send && source?.specialists ? { project: target.projectId, node: target.writer?.id ?? '', version: team?.version ?? '0', send } : undefined}
+      source={send && specialists ? { project: target.projectId, node: target.writer?.id ?? '', version: team?.version ?? '0', send } : undefined}
       onClose={() => { setStarting(undefined); setStartFromAgent(undefined); }} onPick={(role, text) => { setBrief(text); setStarting(role); }} />}
     {canStart && starter && startChoices && starting && starting !== 'choose' && <RoleStart starter={starter} choices={startChoices} target={target}
       projectId={board.projectId} role={starting} brief={brief} initialNode={startFromAgent?.node} initialKind={startFromAgent?.kind}

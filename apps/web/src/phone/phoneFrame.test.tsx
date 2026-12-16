@@ -202,6 +202,14 @@ describe("the phone's Board", () => {
     expect(page()).toBeNull();
     expect(host.textContent).toContain('Keep the session cookie across a restart');
 
+    // The first role replaces the empty copy with the project's sole team-only board.
+    act(() => open()!.click());
+    const first = { ...demoBoards[0]!, teamOnly: true, writer: { id: 'm1', name: 'desk' } };
+    drawBoard(true, [first]);
+    expect(page()).not.toBeNull();
+    drawBoard(true, [{ ...first, writer: { id: 'm2', name: 'other' } }]);
+    expect(page()).toBeNull();
+
     // The hub copy can have no Team while the same project's machine board has one.
     const copy = { ...demoBoards[0]!, teamWriter: null };
     const local = { ...demoBoards[0]!, writer: { id: 'm1', name: 'desk' } };
