@@ -60,6 +60,9 @@ export default function Specialists({ project, node, version, rows, send }: Prop
     } catch { setFailed(true); }
     finally { setBusy(false); }
   }
+  const agentLabel = (row?: TeamRow<AgentTileModel>) => row?.agent
+    ? t('flow-part-who', { agent: visible(row.agent.name), machine: visible(row.agent.machine) })
+    : t('team-state-offline');
   const bytes = new TextEncoder().encode(draft?.instructions ?? '').length;
   return <section className="grid gap-3 rounded-m border border-line bg-surface-1 p-3 text-sm" aria-busy={busy}>
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -98,19 +101,21 @@ export default function Specialists({ project, node, version, rows, send }: Prop
     </form>}
     {data?.definitions?.map(d => {
       const base = roleOf(d.base);
-      const assigned = data.assignments?.filter(a => String(a.role?.id) === String(d.role?.id)) ?? [];
+      const assigned = data.assignments?.filter(a => String(a.role?.id) === String(d.role?.id) && String(a.role?.revision) === String(d.role?.revision)) ?? [];
       const available = rows.filter(r => r.state === 'live' && r.member.role === base && r.member.boundRun &&
         !data.assignments?.some(a => runHex(a.runId) === r.member.boundRun && a.agent?.nodeId === r.member.identity.node));
       return <article key={String(d.role?.id)} className="grid min-w-0 gap-2 rounded-m border border-line bg-surface-0 p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <strong className="inline-flex items-center gap-1.5 rounded-full bg-surface-2 px-2 py-1"><Icon name={badge(d.icon)} /><bdi>{d.name}</bdi></strong>
+          <strong className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-surface-2 px-2 py-1"><Icon name={badge(d.icon)} /><bdi className="min-w-0 break-words">{visible(d.name ?? '')}</bdi></strong>
           <small className="me-auto text-muted">{t(`team-role-${base}`)}</small>
           <Button disabled={!ready || !!draft} onClick={() => setDraft(d)}>{t('tool-edit')}</Button>
           <Button variant="danger-ghost" disabled={!ready || !!draft} onClick={() => { if (window.confirm(t('specialists-confirm'))) void save({ remove: d.role }); }}>{t('tool-delete')}</Button>
         </div>
-        <p className="m-0 max-h-40 overflow-auto whitespace-pre-wrap break-words text-muted">{d.instructions}</p>
-        {assigned.map(a => <div key={JSON.stringify([a.agent?.nodeId, a.agent?.agentId])} className="flex items-center gap-2">
-          <span className="me-auto">{a.agent?.nodeId} / {a.agent?.agentId}</span>
+        <p className="m-0 max-h-40 overflow-auto whitespace-pre-wrap break-words text-muted" dir="auto">{visible(d.instructions ?? '')}</p>
+        {assigned.map(a => <div key={JSON.stringify([a.agent?.nodeId, a.agent?.agentId])} className="flex flex-wrap items-center gap-2">
+          <span className="me-auto min-w-0 break-words">{agentLabel(rows.find(({ member: m }) =>
+            m.identity.node === a.agent?.nodeId && m.identity.agent === a.agent?.agentId &&
+            m.identity.firstRun === runHex(a.agent?.firstRunId) && m.boundRun === runHex(a.runId)))}</span>
           <Button disabled={!ready || !!draft} onClick={() => void save({ clear: a })}>{t('specialists-unassign')}</Button>
         </div>)}
         {!!available.length && <select className={field} aria-label={t('specialists-assignee')} disabled={!ready || !!draft} value=""
@@ -123,21 +128,20 @@ export default function Specialists({ project, node, version, rows, send }: Prop
             } } });
           }}>
           <option value="" disabled>{t('specialists-assignee')}</option>
-          {available.map((r, i) => <option key={i} value={i}>{r.member.identity.node} / {r.agent?.name ?? r.member.identity.agent}</option>)}
+          {available.map((r, i) => <option key={i} value={i}>{agentLabel(r)}</option>)}
         </select>}
       </article>;
     })}
   </section>;
 }
 
-// A label on a named agent only. Never convert it to a role binding or
-// serialize it into an ordinary flow statement.
+// Retain the exact assignment for specialist flows. Ordinary flows still name just the agent.
 export async function assignmentLabels(send: Props['send'], team: TeamV) {
   const ok = await send({ node: team.writer, body: { specialistRequest: {
     projectId: team.projectId, read: true,
   } } }) as agora.v1.CommandOk.$Properties;
   const data = ok.specialistCatalogue;
-  const result = new Map<string, { name: string; base: TeamV['members'][number]['role']; icon: ReturnType<typeof badge>; instructions: string }>();
+  const result = new Map<string, { name: string; base: TeamV['members'][number]['role']; icon: ReturnType<typeof badge>; instructions: string; id: string; revision: string; run: string }>();
   if (data?.projectId !== team.projectId || String(data.teamVersion) !== team.version) return result;
   for (const a of data.assignments ?? []) {
     const member = team.members.find(m => m.identity.node === a.agent?.nodeId &&
@@ -145,7 +149,8 @@ export async function assignmentLabels(send: Props['send'], team: TeamV) {
     if (!member?.boundRun || member.boundRun !== runHex(a.runId)) continue;
     const d = data.definitions?.find(d => d.role && a.role && String(d.role.id) === String(a.role.id)
       && String(d.role.revision) === String(a.role.revision) && roleOf(d.base) === member.role);
-    if (d?.name) result.set(agentChoice(member.identity), {
+    if (d?.name && d.role) result.set(agentChoice(member.identity), {
+      id: String(d.role.id), revision: String(d.role.revision), run: member.boundRun,
       name: d.name, base: member.role, icon: badge(d.icon), instructions: d.instructions ?? '',
     });
   }
@@ -154,7 +159,7 @@ export async function assignmentLabels(send: Props['send'], team: TeamV) {
 
 type Candidate = FlowTeam['agents'][number];
 
-type Assignments = Awaited<ReturnType<typeof assignmentLabels>>;
+export type Assignments = Awaited<ReturnType<typeof assignmentLabels>>;
 const current = (names: Assignments, a: Candidate) => a.running && a.firstRun
   ? names.get(agentChoice(a)) : undefined;
 

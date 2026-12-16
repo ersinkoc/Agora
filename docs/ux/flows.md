@@ -64,7 +64,10 @@ this task** (the owner) asks once. The task's history shows each step as "**Flow
 ## Set up a flow (frames 4, 4b)
 
 On a board with project specialists, the owner can pick a running agent by its specialty badge and inspect the brief under
-the selected agent. The badge selects that named agent. The signed binding uses the agent's identity and first run.
+the selected agent. Where the writer offers specialist flows (ADR-0185), the badge selects the exact role and the agent's
+current run. The confirmation shows the role and its instructions. A changed assignment or restarted agent calls for a new
+choice and confirmation, with **Set up again…** on the board. The ordinary agent list selects just the agent.
+Without specialist flow support the badge only labels a named agent. Its binding uses the agent's identity and first run.
 A replacement under the same name requires a new selection. If the team version changes while confirmation is open,
 the owner must review the new team before signing. The window loads the editor when the owner opens setup.
 
@@ -88,7 +91,7 @@ Owner only, with this device's key; a wide dialog.
   board the owner can load **Project specialists** to see saved briefs for that base role. Select one to copy its name
   and instructions into the draft. A long brief needs confirmation before shortening to the first-message limit.
   Review the draft before starting an agent. The instructions apply where the agent accepts a first message.
-  Named agents show the current specialty beside their name. Flow routing still uses the assigned team role or the specific agent.
+  Named agents show the current specialty beside their name. A specialist choice also requires that exact assignment at execution time.
 - **Machines:** each machine of the project with its own choice: **Gives work and runs checks**, **Gives work; runs no checks**, or
   **Off: its agents get no work from the flow**, and a line naming where the checks would run. **Manage** opens the selected
   machine's Flow permission panel inside Set up a flow. On the local desktop, **Change permission** opens native confirmation

@@ -1,7 +1,7 @@
 // t-6005 (ADR-0169 decision 7, docs/ux/flows.md): a flow on the board. The board's flow line over the columns, a card's run line under its
 // chips, a card's Flow section in its details, and Stop's confirmation. Everything here reads the window's flow source and draws nothing
 // without it. Words follow the UI vocabulary: Flow, Step, Went back, Stop.
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Icon, type IconName } from '../components/Icon';
 import { Button, ConfirmDialog, Pill, type Tone } from '../components/kit';
 import { t } from '../i18n';
@@ -14,6 +14,8 @@ import { SetupFlowButton } from './SetupFlowButton';
 import { STEP_ICON } from './FlowSteps';
 import { useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
 import './flows.css';
+
+const SpecialistNotice = lazy(() => import('./SpecialistFlow').then(m => ({ default: m.SpecialistNotice })));
 
 const STATE_TONE: Record<FlowState, Tone> = { enabled: 'working', budget_spent: 'needs', stopped: 'plain', expired: 'plain', replaced: 'plain' };
 
@@ -109,7 +111,9 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   const parts = running ? flowFactParts(flow, now, taken) : [flowEndLine(flow, now)];
   const facts = parts.join(' · ');
   const full = flowAtLimit(flow, taken);
-  return (
+  return <>
+    {running && flow.specialists && source.specialistsOffered?.(flow.key) &&
+      <Suspense fallback={null}><SpecialistNotice source={source} flow={flow} /></Suspense>}
     <div className={`flow-line ${flow.state === 'budget_spent' ? 'flow-line--paused' : ''}`} data-flow-line={flow.state}>
       <Icon name={flow.state === 'budget_spent' ? 'warn' : 'flow'} className={`size-4 flex-none ${flow.state === 'budget_spent' ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main">
@@ -122,7 +126,7 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
       {!running && source.enable && <SetupFlowButton source={source} flowKey={flow.key} current={flow} label={t('flow-setup-again')} variant={flow.state === 'budget_spent' ? 'primary' : 'secondary'} />}
       {!running && source.dismiss && <Button size="sm" variant="ghost" aria-label={t('flow-line-dismiss')} onClick={() => source.dismiss?.(flow.key)}><Icon name="close" className="size-3.5" /></Button>}
     </div>
-  );
+  </>;
 }
 
 const RUN_ICON: Record<string, IconName> = { ...STEP_ICON, paused: 'stopCircle', ended: 'wentBack' };

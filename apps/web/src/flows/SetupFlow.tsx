@@ -18,6 +18,8 @@ import { edgeAt, edgeKeysOf, type EdgePath } from './flowEdit';
 import { readFlow, type FlowError } from './flowRead';
 import { FlowSetupMachines, FLOW_MACHINE_CHOICE_KEY, type FlowMachineWarning } from './FlowSetupMachines';
 import { FlowEditor } from './FlowEditor';
+import { confirmedSpecialist } from './SpecialistFlow';
+import type { SpecialistPin } from '../net/flowEnable';
 import { PartRoleStart, useAssignmentLabels } from './PartRoleStart';
 import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
 import { agentChoice, SETUP_DEFAULT_LIMITS, flowKeyParts, type FlowLimits, type FlowSource, type FlowState, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from './flowSource';
@@ -221,13 +223,14 @@ function computeMachineWarnings(
 
 /** Frozen snapshot of the exact bytes and choices to be signed (t-6976): editing clears it so the person must review again. */
 interface PendingSign {
+  specialists?: { teamVersion: string; pins: SpecialistPin[] };
   teamVersion: string | undefined;
   bytes: Uint8Array;
   flow: Flow;
   sha8?: string;
   bindings: FlowBinding[];
   takes: { n: number; column: 'todo' | 'blocked'; label?: string; matched?: number }[];
-  parts: { slot: string; label: string; role?: string; holders: { who: string; running: boolean }[] }[];
+  parts: { slot: string; label: string; role?: string; specialist?: { name: string; instructions: string }; holders: { who: string; running: boolean }[] }[];
   checks: { n: number; command: string; dir: string; timeoutS: number; envPairs: string[]; metric?: { after: string; atLeast?: number; atMost?: number } }[];
   messages: { n: number; to: string; text: string }[];
   edgeNotes: { from: number; to: number; note: string; tail: boolean }[];
@@ -246,8 +249,11 @@ const bindingValue = (b: FlowBinding | undefined): string => (!b ? '' : 'role' i
 export function SetupFlowDialog({ source, flowKey, current, onClose }: {
   source: FlowSource; flowKey: string; current?: ProjectFlow; onClose: () => void;
 }) {
-  const [from, setFrom] = useState<'template' | 'paste'>('template');
-  const [text, setText] = useState(LEAD_DEV_REVIEW_TOML);
+  const supportsSpecialists = source.specialistsOffered?.(flowKey);
+  const existing = current?.specialists;
+  const [pinned, setPinned] = useState(() => new Map(existing?.pins.map(p => [p.slot, p])));
+  const [from, setFrom] = useState<'template' | 'paste'>(existing ? 'paste' : 'template');
+  const [text, setText] = useState(() => existing ? new TextDecoder().decode(existing.text) : LEAD_DEV_REVIEW_TOML);
   const [editing, setEditing] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const reading = useMemo(() => readFlow(enc.encode(text)), [text]);
@@ -301,7 +307,9 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
   const [askingReview, setAskingReview] = useState(false);
   const [reviewError, setReviewError] = useState<string>();
   const idleReason = idle ? t(idle.binding ? 'flow-setup-part-idle' : 'flow-setup-part-none', { part: slotWord(idle.slot, idle.binding && 'role' in idle.binding ? [idle.binding] : []) }) : undefined;
-  const reason = !reading.ok ? t('flow-setup-text-refused')
+  const pins = [...pinned.values()].filter(p => slots.includes(p.slot));
+  const invalid = pins.find(p => !supportsSpecialists || !team?.version || !confirmedSpecialist(p, bindings, team, specialties?.names));
+  const reason = invalid ? t('flow-specialist-stale', { part: visible(slotWord(invalid.slot)) }) : !reading.ok ? t('flow-setup-text-refused')
     : reviewOff ? (idleReason ? `${t('flow-setup-review-off')} · ${idleReason}` : t('flow-setup-review-off'))
     : idleReason;
   const replacing = current && (current.state === 'enabled' || current.state === 'budget_spent') ? current : undefined;
@@ -337,7 +345,9 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
     const issuedAtMs = source.now ?? hubNow();
     const snapParts = snapFlow.slots.map((slot) => {
       const b = snapBindings.find((x) => x.slot === slot);
-      return { slot, label: slotWord(slot), role: b && 'role' in b ? t(`team-role-${b.role}`) : undefined, holders: partHolders(b, team) };
+      const pin = pinned.get(slot);
+      const specialist = pin && confirmedSpecialist(pin, snapBindings, team, specialties?.names);
+      return { slot, label: slotWord(slot), specialist, role: b && 'role' in b ? t(`team-role-${b.role}`) : undefined, holders: partHolders(b, team) };
     });
     const snapLimits = { ...limits };
     const snapHours = hours;
@@ -347,6 +357,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
       : undefined;
     setError(undefined);
     const snap: PendingSign = {
+      ...(team?.version && pins.length ? { specialists: { teamVersion: team.version, pins } } : {}),
       teamVersion: team?.version,
       bytes, flow: snapFlow, bindings: snapBindings, takes: snapTakes, parts: snapParts, checks: snapChecks, messages: snapMessages, edgeNotes: snapEdgeNotes,
       machines: snapMachines, machineWarnings: snapWarnings, limits: snapLimits, hours: snapHours,
@@ -363,7 +374,9 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
     if (!pendingSign || !pendingSign.sha8 || !source.enable || busy || signingRef.current) return;
     const snap = pendingSign;
     const nowMs = source.now ?? hubNow();
-    const changed = snap.teamVersion !== source.team?.(flowKey)?.version;
+    const latest = source.team?.(flowKey);
+    const changed = snap.teamVersion !== latest?.version || (snap.specialists && (!supportsSpecialists
+      || snap.specialists.pins.some(p => !confirmedSpecialist(p, snap.bindings, latest, specialties?.names))));
     if (changed || nowMs - snap.issuedAtMs > CONFIRM_MAX_AGE_MS) {
       clearPending();
       setError(changed ? 'flow-refused-team-changed' : 'flow-sign-stale');
@@ -372,12 +385,21 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
     signingRef.current = true;
     setBusy(true); setError(undefined);
     source.enable(flowKey, {
+      ...(snap.specialists ? { specialists: snap.specialists } : {}),
       text: snap.bytes, name: snap.flow.name, bindings: snap.bindings, limits: snap.limits, hours: snap.hours,
       issuedAtMs: snap.issuedAtMs, includeSkipPermissions: snap.includeSkipPermissions,
     }).then(onClose, (e: unknown) => { signingRef.current = false; setBusy(false); clearPending(); setError(typeof e === 'string' ? e : 'flow-setup-failed'); });
   };
-  const choose = (slot: string, value: string) => {
+  const choose = (slot: string, value: string, asSpecialist = false) => {
     clearPending();
+    const updated = new Map(pinned);
+    if (asSpecialist) {
+      const match = specialties?.names.get(value);
+      if (!match) return;
+      const { id, revision, run } = match;
+      updated.set(slot, { slot, id, revision, run });
+    } else updated.delete(slot);
+    setPinned(updated);
     const next = new Map(chosen);
     if (value === '') next.set(slot, null);
     else if (value.startsWith('role:')) next.set(slot, { slot, role: value.slice(5) as TeamRoleName });
@@ -459,6 +481,8 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
                 <legend className="mb-1 p-0 text-xs font-medium text-muted">{t('flow-parts-title')}</legend>
                 {parts.map((p) => {
                   const word = slotWord(p.slot, p.binding && 'role' in p.binding ? [p.binding] : []);
+                  const pin = pinned.get(p.slot);
+                  const specialty = pin && confirmedSpecialist(pin, bindings, team, specialties?.names);
                   const selected = p.binding && 'agent' in p.binding ? p.binding.agent : undefined;
                   return <div key={p.slot} className="flow-part" data-flow-part={p.slot}>
                     <span className="text-sm">{slotWord(p.slot)}</span>
@@ -467,11 +491,14 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
                       onChange={(e) => choose(p.slot, e.target.value)}>
                       <option value="">{t('flow-part-unbound')}</option>
                       <optgroup label={t('flow-part-roles')}>{TEAM_ROLES.map((r) => <option key={r} value={`role:${r}`}>{t(`team-role-${r}`)}</option>)}</optgroup>
-                      {!!team?.agents.length && <optgroup label={t('flow-part-agents')}>{team.agents.map((a) => <option key={agentChoice(a)} value={agentChoice(a)}>{visible(specialties?.label(a) ?? a.name)}</option>)}</optgroup>}
+                      {!!team?.agents.length && <optgroup label={t('flow-part-agents')}>{team.agents.map((a) => <option key={agentChoice(a)} value={agentChoice(a)}>{visible(supportsSpecialists ? a.name : specialties?.label(a) ?? a.name)}</option>)}</optgroup>}
                     </select>
                     <span className="flow-part__who" data-flow-part-running={p.runningCount}>
                       {specialties && team && <specialties.Picker names={specialties.names} agents={team.agents} slot={p.slot}
-                        selected={selected} disabled={locked || !flow} choose={value => choose(p.slot, value)} />}
+                        selected={!supportsSpecialists || specialty ? selected : undefined} disabled={locked || !flow || (!!pin && !supportsSpecialists)}
+                        choose={value => choose(p.slot, value, supportsSpecialists)} />}
+                      {specialty && <span className="w-full break-words">{t('flow-specialist-use', { role: visible(specialty.name) })}</span>}
+                      {pin && selected && <Button data-flow-specialist-clear="" size="sm" disabled={locked} onClick={() => choose(p.slot, agentChoice(selected))}>{t('flow-specialist-agent-only')}</Button>}
                       {p.who && <span className="truncate" title={p.whoTitle}>{p.who}</span>}
                       {!skip && p.runs && givenSlots.has(p.slot) && partActsFreely(p.binding, team) && <span className="text-caption text-danger" data-flow-part-refused={p.slot}>{t('flow-part-refused-skip')}</span>}
                       {!p.runs && <span className="flow-part__idle">
@@ -644,6 +671,11 @@ function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm }
                     <span key={p.slot} data-flow-sign-part={p.slot}>
                       <b>{p.label}:</b>{' '}
                       {p.role && p.role !== p.label ? t('flow-sign-part-role', { role: p.role, agents: holdersText }) : holdersText}
+                      {p.specialist && <span className="my-1 grid min-w-0 gap-1 break-words rounded-m border border-line bg-surface-1 p-2">
+                        <bdi className="font-medium">{visible(p.specialist.name)}</bdi>
+                        <span className="text-caption text-muted">{t('flow-specialist-review')}</span>
+                        <span dir="auto" className="whitespace-pre-wrap">{visible(p.specialist.instructions)}</span>
+                      </span>}
                     </span>
                   );
                 })}

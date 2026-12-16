@@ -5957,14 +5957,20 @@ terminal-past-older = Older
 
 specialists-title = Project specialists
 specialists-add = New specialist
-specialists-help = Choose a base role and write the brief. Assign it to a running member of that role. The brief stays here until you use it.
+specialists-help = Choose a base role and write the instructions. Assign the role to a running agent. This grants no extra permissions and sends nothing to the terminal.
 specialists-instructions = Responsibilities, limits and expected result
 specialists-icon = Badge
 specialists-assignee = Assign to a running agent
 specialists-confirm = Changing or removing this role clears its assignments. Continue?
-specialists-error = Could not update roles. Check the name, instructions and team version.
+specialists-error = Could not update roles. Check the name and instructions, then reload the team.
 specialists-refresh = Reload roles
 specialists-unassign = Remove assignment
 specialists-none = No saved specialists for this role.
 specialists-shorten = This brief exceeds the launch limit. Use the first { $limit } characters and review them before starting?
 audit-action-specialistrequest = Accessed project specialist roles
+
+# ADR-0185. The person chooses the role and the agent together.
+flow-specialist-use = Use { $role } with this agent. If the role changes or the agent restarts, the flow waits for you.
+flow-specialist-agent-only = Use the agent without this role
+flow-specialist-stale = Check the specialist for { $part }. The current assignment is unavailable. Choose again to continue.
+flow-specialist-review = Review the specialist and the instructions for this part. This gives no extra permissions.

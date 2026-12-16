@@ -38,6 +38,7 @@ export function flowOf(key: string, changes: ReadonlyMap<string, FlowChangedV> |
     const flow = s ? stepsOf(s.text) : undefined;
     return {
       key, projectId, name: c.name || flow?.name || '', sha: c.sha, state: c.state, ...(flow ? { flow } : {}),
+      ...(s && c.pins ? { specialists: { text: s.text, pins: c.pins } } : {}),
       bindings: s?.bindings ?? [], limits: s?.limits ?? DEFAULT_LIMITS, issuedAtMs: s?.issuedAtMs ?? 0, expiresAtMs: s?.expiresAtMs ?? 0,
       changedAtMs: c.atMs, includeSkipPermissions: !!s?.includeSkipPermissions,
       // ADR-0176: its writer's count, while the flow is in force; with none the window counts the cards and says no checks number.
@@ -176,6 +177,7 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
         roles: rows.map((r) => ({ role: r.member.role,
           ...(r.agent ? { agent: { node: r.member.identity.node, name: r.agent.name, machine: r.agent.machine, running: r.state === 'live', ...(actsFreelyNow(r.agent) ? { actsFreely: true } : {}) } } : {}) })),
         agents: rows.map((r) => ({ node: r.member.identity.node, agent: r.member.identity.agent, ...(r.member.identity.firstRun ? { firstRun: r.member.identity.firstRun } : {}),
+          ...(r.member.boundRun ? { run: r.member.boundRun } : {}),
           name: r.agent?.name ?? r.member.identity.agent, machine: r.agent?.machine ?? r.member.identity.node, running: r.state === 'live', ...(r.agent && actsFreelyNow(r.agent) ? { actsFreely: true } : {}) })),
       };
     },

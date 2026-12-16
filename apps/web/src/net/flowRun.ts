@@ -4,7 +4,7 @@
 import { agora } from '../gen/agora.js';
 import type { FlowBinding, TaskFlowRun } from '../flows/flow';
 import type { FlowState } from '../flows/flowSource';
-import { FLOW_BUDGET_DEFAULT } from './flowEnable';
+import { FLOW_BUDGET_DEFAULT, type SpecialistPin } from './flowEnable';
 import { teamKey, type TeamRoleName } from './team';
 
 const STATES: Record<number, TaskFlowRun['state']> = {
@@ -33,6 +33,7 @@ export interface FlowChangedV {
   atMs: number;
   /** ADR-0176: its writer's count, kept only for this flow while it is in force (`applyFlowUse`). */
   use?: { tasks: number; checksThisHour: number };
+  pins?: SpecialistPin[];
   statement?: {
     text: Uint8Array;
     bindings: FlowBinding[];
@@ -101,7 +102,11 @@ export function applyFlowChanged(flows: Map<string, FlowChangedV>, producer: str
   if (held && BigInt(held.teamVersion) > version) return false;
   if (held && state === 'replaced' && held.sha !== sha) return false;
   const statement = statementOf(c.statement);
-  flows.set(key, { projectId: c.projectId, writer, name: c.name ?? '', sha, state, teamVersion: version.toString(), atMs,
+  // The same text can be installed again with different assignments. A budget pause alone can inherit its pins.
+  const pins = statement && c.specialistPins?.length ? c.specialistPins.map(p => ({
+    slot: p.slot ?? '', id: String(p.role?.id ?? 0), revision: String(p.role?.revision ?? 0), run: hex(p.runId ?? new Uint8Array()),
+  })) : state === 'budget_spent' && held?.sha === sha && held.teamVersion === version.toString() ? held.pins : undefined;
+  flows.set(key, { ...(pins ? { pins } : {}), projectId: c.projectId, writer, name: c.name ?? '', sha, state, teamVersion: version.toString(), atMs,
     // A stop or end of the same flow keeps what its enable said.
     ...(statement ? { statement } : held?.sha === sha && held.statement ? { statement: held.statement } : {}),
     // ADR-0176: an enable gives a fresh budget, its count unknown until told; a pause of the same flow (still in force) keeps it, and

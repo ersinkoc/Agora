@@ -333,3 +333,24 @@ it('routes specialist enables only to a capable writer for the confirmed team an
   expect(sent[1]!.node).toBe('');
   expect(sent[1]!.body.specialistFlowEnable?.pins).toHaveLength(1);
 });
+
+it('retains the owner’s specialist choices only for the same installed flow and never on a new ordinary enable', () => {
+  const flows = new Map<string, FlowChangedV>();
+  const agent = { nodeId: 'n', agentId: 'dev', firstRunId: new Uint8Array(16).fill(1) };
+  const full = statement({ bindings: [{ slot: 'developer', agent }] });
+  const specialistPins = [{ slot: 'developer', role: { id: 1, revision: 2 }, runId: new Uint8Array(16).fill(2) }];
+  const add = changed(S.FLOW_STATE_ENABLED, 3, { statement: full, specialistPins });
+  const read = () => flowOf(P, flows, [])?.specialists;
+  applyFlowChanged(flows, 'hub', add, 1000);
+  expect(read()?.pins).toEqual([{ slot: 'developer', id: '1', revision: '2', run: '02'.repeat(16) }]);
+  expect(read()?.text).toEqual(TEXT);
+  applyFlowChanged(flows, 'hub', changed(S.FLOW_STATE_BUDGET_SPENT, 3), 1100);
+  expect(read()?.pins).toHaveLength(1);
+  applyFlowChanged(flows, 'hub', changed(S.FLOW_STATE_BUDGET_SPENT, 4), 1200);
+  expect(read()).toBeUndefined();
+  applyFlowChanged(flows, 'hub', { ...add, teamVersion: 5 }, 1300);
+  applyFlowChanged(flows, 'hub', changed(S.FLOW_STATE_ENABLED, 6, { statement: full }), 1400);
+  expect(read()).toBeUndefined();
+  applyFlowChanged(flows, 'hub', changed(S.FLOW_STATE_ENABLED, 7, { specialistPins }), 1500);
+  expect(read()).toBeUndefined();
+});

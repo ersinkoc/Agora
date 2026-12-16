@@ -34,6 +34,7 @@ export interface ProjectFlow {
   state: FlowState;
   /** Its steps, read from the signed text; absent when the window could not read them. */
   flow?: Flow;
+  specialists?: { text: Uint8Array; pins: readonly SpecialistPin[] };
   bindings: FlowBinding[];
   limits: FlowLimits;
   /** What of its limits is used, when the window knows it. */
@@ -58,7 +59,7 @@ export interface FlowTeam {
   version?: string;
   roles: readonly { role: TeamRoleName; agent?: { node?: string; name: string; machine: string; running: boolean; actsFreely?: boolean } }[];
   /** `firstRun`: the agent's first run (hex), which a part given to it names (ADR-0169); absent where the window does not know it. */
-  agents: readonly { node: string; agent: string; firstRun?: string; name: string; machine: string; running: boolean; actsFreely?: boolean }[];
+  agents: readonly { node: string; agent: string; firstRun?: string; run?: string; name: string; machine: string; running: boolean; actsFreely?: boolean }[];
 }
 
 export const agentChoice = (a: Pick<FlowTeam['agents'][number], 'node' | 'agent' | 'firstRun'>) =>

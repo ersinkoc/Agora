@@ -5697,14 +5697,20 @@ terminal-past-older = Daha eski
 
 specialists-title = Proje uzmanlıkları
 specialists-add = Yeni uzmanlık
-specialists-help = Temel rolü seçip görev tanımını yazın. Bu rolde çalışan bir ajana atayabilirsiniz. Talimatlar siz kullanana kadar burada kalır.
+specialists-help = Temel rolü seçip talimatları yazın. Rolü çalışan bir ajana atayın. Bu işlem ek izin vermez ve terminale hiçbir şey göndermez.
 specialists-instructions = Sorumluluklar, sınırlar ve beklenen sonuç
 specialists-icon = Rozet
 specialists-assignee = Çalışan bir ajana ata
 specialists-confirm = Bu rolü değiştirmek veya silmek atamalarını kaldıracak. Devam edilsin mi?
-specialists-error = Roller güncellenemedi. Adı, talimatları ve ekip sürümünü kontrol edin.
+specialists-error = Roller güncellenemedi. Adı ve talimatları kontrol edin, ardından ekibi yeniden yükleyin.
 specialists-refresh = Rolleri yeniden yükle
 specialists-unassign = Atamayı kaldır
 specialists-none = Bu rol için kayıtlı uzmanlık yok.
 specialists-shorten = Talimat başlangıç sınırını aşıyor. İlk { $limit } karakteri alıp başlatmadan önce gözden geçirmek ister misiniz?
 audit-action-specialistrequest = Proje uzmanlıklarına erişti
+
+# ADR-0185
+flow-specialist-use = Bu ajanı { $role } rolüyle kullan. Rol değişirse veya ajan yeniden başlarsa akış sizi bekler.
+flow-specialist-agent-only = Ajanı bu rol olmadan kullan
+flow-specialist-stale = { $part } için uzmanı kontrol edin. Mevcut atama kullanılamıyor. Devam etmek için yeniden seçin.
+flow-specialist-review = Bu bölüm için uzmanı ve talimatları gözden geçirin. Bu seçim ek izin vermez.
