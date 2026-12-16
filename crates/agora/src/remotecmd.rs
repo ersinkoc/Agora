@@ -181,7 +181,13 @@ pub(crate) fn public_url_host(dir: &Path) -> Option<String> {
         return None;
     }
     let host = match authority.split_once(':') {
-        Some((h, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => h,
+        Some((h, port))
+            if !port.is_empty()
+                && port.bytes().all(|b| b.is_ascii_digit())
+                && port.parse::<u16>().is_ok_and(|p| p != 0) =>
+        {
+            h
+        }
         Some(_) => return None,
         None => authority,
     };
@@ -1363,6 +1369,8 @@ mod tests {
             "https://user@hub.example.com/",
             "https://hub.example.com@evil.example/",
             "https://hub.example.com:/",
+            "https://hub.example.com:0/",
+            "https://hub.example.com:65536/",
             "https://hub.example.com:12x/",
             "https://[::1]/",
             "https://127.0.0.1/",

@@ -208,18 +208,33 @@ pub struct Rewritten {
     pub host_name: Option<String>,
 }
 
+fn parse_port(p: &str) -> Option<u16> {
+    if p.is_empty() || p.len() > 5 || !p.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    p.parse::<u16>().ok().filter(|&port| port != 0)
+}
+
 /// A `Host` header's name without its port, when it holds nothing but a host name or an address.
 pub fn host_name_of(host: &str) -> Option<String> {
     let host = host.trim();
     if let Some(rest) = host.strip_prefix('[') {
         let (addr, after) = rest.split_once(']')?;
         addr.parse::<std::net::Ipv6Addr>().ok()?;
-        if !after.is_empty() && !after.starts_with(':') {
+        if let Some(port) = after.strip_prefix(':') {
+            parse_port(port)?;
+        } else if !after.is_empty() {
             return None;
         }
         return Some(format!("[{addr}]"));
     }
-    let name = host.rsplit_once(':').map_or(host, |(n, _)| n);
+    let name = match host.rsplit_once(':') {
+        Some((n, p)) => {
+            parse_port(p)?;
+            n
+        }
+        None => host,
+    };
     let ok = !name.is_empty()
         && name.len() <= 253
         && name
@@ -275,10 +290,7 @@ fn origin_port(origin: &str) -> Option<u16> {
     } else {
         return Some(443);
     };
-    if p.is_empty() || p.len() > 5 || !p.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    p.parse::<u16>().ok().filter(|&port| port != 0)
+    parse_port(p)
 }
 
 fn has_token(list: &str, token: &str) -> bool {
@@ -1049,6 +1061,12 @@ Set-Cookie: late=1; Expires=Sun, 06 Nov 2094 08:49:37 GMT\r\nSet-Cookie: =namele
         assert_eq!(host_name_of("[::1"), None);
         assert_eq!(host_name_of("foo[bar]"), None);
         assert_eq!(host_name_of("[::1]:7443"), Some("[::1]".into()));
+        assert_eq!(host_name_of("example.com:notaport"), None);
+        assert_eq!(host_name_of("example.com:0"), None);
+        assert_eq!(host_name_of("example.com:99999"), None);
+        assert_eq!(host_name_of("example.com:"), None);
+        assert_eq!(host_name_of("[::1]:notaport"), None);
+        assert_eq!(host_name_of("[::1]:0"), None);
         assert_eq!(origin_port("https://hub.example:+443"), None);
         assert_eq!(origin_port("https://::1"), None);
         assert_eq!(origin_port("https://[::1]:7443"), Some(7443));

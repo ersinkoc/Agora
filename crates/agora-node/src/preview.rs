@@ -784,13 +784,14 @@ fn url_host_port(url: &str) -> Option<(String, u16)> {
     let authority = rest.split(['/', '?', '#']).next()?;
     let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
     let valid_port = |p: &str| {
-        p.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| p.parse().ok())
+        (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| p.parse::<u16>().ok())
             .flatten()
+            .filter(|&port| port != 0)
     };
     if let Some(v6) = authority.strip_prefix('[') {
         let (host, after) = v6.split_once(']')?;
+        host.parse::<Ipv6Addr>().ok()?;
         let port = match after.strip_prefix(':') {
             Some(p) => valid_port(p)?,
             None if after.is_empty() => default,
@@ -798,9 +799,16 @@ fn url_host_port(url: &str) -> Option<(String, u16)> {
         };
         return Some((host.to_string(), port));
     }
+    if authority.contains(['[', ']']) {
+        return None;
+    }
     match authority.rsplit_once(':') {
-        Some((host, p)) => Some((host.to_string(), valid_port(p)?)),
-        None => Some((authority.to_string(), default)),
+        Some((host, p)) if !host.is_empty() && !host.contains(':') => {
+            Some((host.to_string(), valid_port(p)?))
+        }
+        Some(_) => None,
+        None if !authority.is_empty() => Some((authority.to_string(), default)),
+        None => None,
     }
 }
 
@@ -1405,5 +1413,20 @@ mod tests {
         );
         let mut p = PortPolicy::default();
         assert!(!p.take("preview.privileged_ports", "+80"));
+    }
+
+    #[test]
+    fn f516931_url_host_port_rejects_port_zero_and_malformed_authority() {
+        for bad in [
+            "wss://localhost:0/",
+            "wss://[::1]:0/",
+            "wss://foo:bar:443/",
+            "wss://::1:443/",
+            "wss://[not-ipv6]:443/",
+            "wss://localhost]:443/",
+            "wss://:443/",
+        ] {
+            assert_eq!(url_host_port(bad), None, "{bad}");
+        }
     }
 }

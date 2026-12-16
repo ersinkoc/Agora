@@ -783,9 +783,17 @@ pub(crate) fn auto_refusal_copy(a: &AutoLook<'_>) -> Result<CopyLooked, &'static
 /// first address that names one (the port the machines' firewalls already let through). `None` when none does.
 pub(crate) fn auto_listen(before: &agora_protocol::v1::HubRecord) -> Option<std::net::SocketAddr> {
     let port = before.addresses.iter().find_map(|a| {
-        a.rsplit_once(':')
-            .and_then(|(_, p)| p.parse::<u16>().ok())
-            .filter(|p| *p != 0)
+        if let Ok(sa) = a.parse::<std::net::SocketAddr>() {
+            return (sa.port() != 0).then_some(sa.port());
+        }
+        if a.parse::<std::net::IpAddr>().is_ok() {
+            return None;
+        }
+        let (host, port) = a.rsplit_once(':')?;
+        if host.is_empty() || host.contains(':') || host.contains('[') || host.contains(']') {
+            return None;
+        }
+        port.parse::<u16>().ok().filter(|p| *p != 0)
     })?;
     Some(std::net::SocketAddr::from(([0, 0, 0, 0], port)))
 }
@@ -943,6 +951,11 @@ mod tests {
             Some("0.0.0.0:7445".parse().unwrap())
         );
         assert_eq!(auto_listen(&record(&["blackview:0"])), None);
+        assert_eq!(
+            auto_listen(&record(&["fd7a::1", "[fd7a::1]:7445"])),
+            Some("0.0.0.0:7445".parse().unwrap())
+        );
+        assert_eq!(auto_listen(&record(&["2001:db8::42", "[::1]:0"])), None);
         assert_eq!(auto_listen(&record(&[])), None);
     }
 

@@ -141,7 +141,9 @@ pub fn normalize_remote(url: &str) -> Result<String, ProjectError> {
         return Err(ProjectError::InvalidRemote);
     }
     let valid_port = |port: &str| {
-        !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+        !port.is_empty()
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|p| p != 0)
     };
     let host_port = host_part.rsplit('@').next().unwrap_or(&host_part);
     let host = if host_port.starts_with('[') {
@@ -539,5 +541,20 @@ mod tests {
             Ok("build/repo")
         );
         assert_eq!(normalize_remote("x:repo.git").as_deref(), Ok("x/repo"));
+    }
+
+    #[test]
+    fn port_zero_is_rejected_f516925() {
+        for bad in [
+            "ssh://git@example.com:0/org/repo.git",
+            "https://example.com:0/org/repo.git",
+            "ssh://git@[2001:db8::1]:0/org/repo.git",
+        ] {
+            assert_eq!(
+                normalize_remote(bad),
+                Err(ProjectError::InvalidRemote),
+                "{bad}"
+            );
+        }
     }
 }

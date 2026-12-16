@@ -80,15 +80,19 @@ pub fn https_origin(url: &str) -> Option<String> {
     }
     let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
         let (h, tail) = v6.split_once(']')?;
+        h.parse::<std::net::Ipv6Addr>().ok()?;
         let port = if tail.is_empty() {
             None
         } else {
             Some(tail.strip_prefix(':')?)
         };
         (format!("[{h}]"), port)
+    } else if authority.contains(['[', ']']) {
+        return None;
     } else {
         match authority.rsplit_once(':') {
-            Some((h, p)) => (h.to_string(), Some(p)),
+            Some((h, p)) if !h.contains(':') => (h.to_string(), Some(p)),
+            Some(_) => return None,
             None => (authority.to_string(), None),
         }
     };
@@ -5295,5 +5299,9 @@ mod tests {
         assert_eq!(https_origin("https://[::1]evil/x"), None);
         assert_eq!(https_origin("https://example.com:+443/x"), None);
         assert_eq!(https_origin("https://[::1]:+8443/x"), None);
+        assert_eq!(https_origin("https://fd7a::443/mcp"), None);
+        assert_eq!(https_origin("https://fd7a::1/mcp"), None);
+        assert_eq!(https_origin("https://[not-ipv6]/mcp"), None);
+        assert_eq!(https_origin("https://example.com]/mcp"), None);
     }
 }

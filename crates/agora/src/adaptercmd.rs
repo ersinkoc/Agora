@@ -12,15 +12,33 @@ use agora_i18n::key;
 
 use crate::{home, Opts, Say};
 
-fn curl(url: &str) -> Result<Vec<u8>, String> {
-    let https = url.starts_with("https://");
-    let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+fn url_allowed(url: &str) -> bool {
+    if let Some(rest) = url.strip_prefix("https://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        return !authority.is_empty() && !authority.contains('@');
+    }
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return false;
+    }
+    let port_ok = |tail: &str| {
+        tail.is_empty()
+            || tail.strip_prefix(':').is_some_and(|p| {
+                !p.is_empty()
+                    && p.bytes().all(|b| b.is_ascii_digit())
+                    && p.parse::<u16>().is_ok_and(|n| n != 0)
+            })
+    };
+    ["127.0.0.1", "localhost", "[::1]"]
         .iter()
-        .any(|p| {
-            url.strip_prefix(p)
-                .is_some_and(|r| r.is_empty() || r.starts_with([':', '/']))
-        });
-    if !https && !loopback {
+        .any(|host| authority.strip_prefix(host).is_some_and(port_ok))
+}
+
+fn curl(url: &str) -> Result<Vec<u8>, String> {
+    if !url_allowed(url) {
         return Err("the registry address must be https".into());
     }
     let out = Command::new("curl")
@@ -438,5 +456,18 @@ mod tests {
         assert!(!valid_entry_version("../1.0"));
         assert!(valid_entry_version("1.0.0"));
         assert!(valid_entry_version("2.1.0-rc1"));
+    }
+
+    #[test]
+    fn url_allowed_rejects_userinfo_and_non_port_loopback_tricks() {
+        assert!(url_allowed("https://registry.example.com/index.json"));
+        assert!(url_allowed("http://127.0.0.1:8080/index.json"));
+        assert!(url_allowed("http://localhost/index.json"));
+        assert!(url_allowed("http://[::1]:8443/index.json"));
+        assert!(!url_allowed("http://127.0.0.1:8080@evil.com/index.json"));
+        assert!(!url_allowed("http://localhost:secret@evil.com/index.json"));
+        assert!(!url_allowed("http://[::1]:8080@evil.com/index.json"));
+        assert!(!url_allowed("http://127.0.0.1:0/index.json"));
+        assert!(!url_allowed("http://example.com/index.json"));
     }
 }

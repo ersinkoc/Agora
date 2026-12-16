@@ -156,7 +156,7 @@ fn valid_port(p: &str) -> bool {
     !p.is_empty()
         && p.len() <= 5
         && p.bytes().all(|b| b.is_ascii_digit())
-        && p.parse::<u16>().is_ok()
+        && p.parse::<u16>().is_ok_and(|port| port != 0)
 }
 
 /// The names of the machine itself.
@@ -888,7 +888,7 @@ mod tests {
                 "{valid}"
             );
         }
-        for invalid in ["65536", "99999", "100000", "+443"] {
+        for invalid in ["0", "65536", "99999", "100000", "+443"] {
             assert_eq!(
                 authority_host(&format!("agora.example.com:{invalid}")),
                 None,

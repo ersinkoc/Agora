@@ -140,10 +140,11 @@ fn windows_drive(a: &str) -> bool {
 /// The colon that separates a scp-like authority from its path. A bracketed IPv6 host holds colons of its own: its separator is
 /// the one after `]`. An unbracketed `::` is a transport helper, not a host, and has none.
 fn scp_colon(a: &str) -> Option<usize> {
-    let host_at = a.rfind('@').map_or(0, |i| i + 1);
-    if a[host_at..].starts_with('[') {
-        let after = host_at + a[host_at..].find(']')? + 1;
-        return (a.as_bytes().get(after) == Some(&b':')).then_some(after);
+    if let Some(open) = a.find('[') {
+        if open == 0 || (a.as_bytes()[open - 1] == b'@' && !a[..open - 1].contains(':')) {
+            let after = open + a[open..].find(']')? + 1;
+            return (a.as_bytes().get(after) == Some(&b':')).then_some(after);
+        }
     }
     if a.contains("::") {
         return None;
@@ -168,7 +169,11 @@ fn url_form(scheme: &str, rest: &str, user_allowed: bool) -> Result<Address, Add
     };
     let host = match host_port.rsplit_once(':') {
         Some((h, port)) if !h.starts_with('[') || h.ends_with(']') => {
-            if port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) {
+            if port.is_empty()
+                || port.len() > 5
+                || !port.bytes().all(|b| b.is_ascii_digit())
+                || !port.parse::<u16>().is_ok_and(|p| p != 0)
+            {
                 return Err(AddressRefusal::Scheme);
             }
             h
@@ -1227,6 +1232,13 @@ mod tests {
         // The same host without a user, and a full IPv6 literal, are scp-like hosts too.
         let a = parse_address("[2001:db8::1]:o/r.git").unwrap();
         assert_eq!((a.host.as_str(), a.repo.as_str()), ("[2001:db8::1]", "r"));
+        // An `@` inside the repository path must not confuse the host bracket check.
+        let a = parse_address("git@[2001:db8::1]:org/repo@v1.git").unwrap();
+        assert_eq!(a.url, "git@[2001:db8::1]:org/repo@v1.git");
+        assert_eq!(
+            (a.host.as_str(), a.repo.as_str()),
+            ("[2001:db8::1]", "repo@v1")
+        );
         // Brackets promise an IPv6 literal: malformed ones are not hosts for Git either.
         for bad in [
             "git@[::::]:o/r.git",
@@ -1269,6 +1281,9 @@ mod tests {
             ("host:-upload-pack", Scheme),
             ("https://host", Scheme),
             ("https://host/", Scheme),
+            ("https://host:0/o/r", Scheme),
+            ("https://host:65536/o/r", Scheme),
+            ("https://host:99999/o/r", Scheme),
             ("owner/re po", Scheme),
             // A query or a fragment has no place in a clone address: a token there is a credential the audit would keep (F2, T133).
             ("https://host.example/r?token=x", Scheme),
