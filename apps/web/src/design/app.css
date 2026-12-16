@@ -203,6 +203,9 @@
   .ide-tab[aria-selected='true'] { @apply bg-tabbar text-tabbar-ink; box-shadow: inset 0 2px 0 var(--accent); }
   /* t-3977 (the pane strip): a pane's tab is at most 200 px; its close shows on the tab in front, on hover and with focus inside (Delete
      closes it from the keyboard). The "more" button is "+N" and a chevron, one width whatever N is (TabStrip.tsx). */
+  /* Only the row scrolls sideways. Keep each column's vertical scrollbar native. */
+  .board-lane-row { scrollbar-color: var(--text-muted) var(--surface-1); }
+  .board-lane-row > section { scrollbar-color: auto; }
   /* t-4141 (docs/ux/phone.md): on a phone-narrow window the Board's columns are tabs with their counts, one column at a time; the
      chosen tab has the accent underline, as the Agents list's tabs; the row scrolls sideways rather than wrap at 320 px. */
   .board-lane-tabs { display: flex; flex: none; column-gap: var(--space-4); overflow-x: auto; padding: 0 var(--space-3); border-bottom: 1px solid var(--border); background: var(--surface-0); font-size: var(--text-12); scrollbar-width: none; }

@@ -15,8 +15,8 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   (`board.finish.v1`, t-6360, t-6432), Move to and a drop offer Mark done there too, and Send to review where the board has Review,
   each asked in the card's details; Archive stays the hub board's. Where that machine reads its cards for the window (`task.read.local.v1`, t-6381), a card there opens its details, read
   from that machine and read-only, for the owner and for a member with the project on it. The columns follow the board's own width, not the window's (t-4304): they are one row,
-  each at least 15rem wide and sharing the rest, that scrolls sideways when they do not all fit; at 1440 px beside both sidebars about
-  three show at once. Where two do not fit side by side (32.25rem of board) they are tabs with their counts, one whole column at a time,
+  each at least 280 px wide (15rem if larger) and sharing the rest. The row has a themed horizontal scrollbar when the columns
+  do not fit. Where two columns and the 2.25rem for their gap and padding do not fit, they are tabs with their counts, one column at a time,
   as on a phone (t-5499). So a holder chip names its agent whole (`scripts/e2e-board-fit.mjs` measures it from 1000 to 1920 px, with
   the sidebar open and closed; its check 3 fails on any holder name that is cut). Where the chips row is narrower than 16rem, the holder's state is its mark, its word in
   the tooltip, instead of the pill (t-4477). The Board never scrolls as a page (t-5499): its title, filter and column heads stay, and each column scrolls its own cards

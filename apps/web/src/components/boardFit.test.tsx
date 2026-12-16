@@ -44,7 +44,10 @@ describe('the Board\'s columns fit the board, not the window (R3-11)', () => {
     const c = classes(lanes);
     expect(c).toEqual(expect.arrayContaining(['flex', 'overflow-x-auto', 'overflow-y-hidden']));
     expect(c.filter((x) => /^(sm|md|lg|xl|2xl):/.test(x))).toEqual([]);
-    for (const lane of lanes?.querySelectorAll('section') ?? []) expect(classes(lane)).toContain('flex-[1_0_15rem]');
+    expect(c).toContain('board-lane-row');
+    for (const lane of lanes?.querySelectorAll('section') ?? []) {
+      expect(classes(lane)).toEqual(expect.arrayContaining(['min-w-[var(--board-column-min)]', 'flex-[1_0_15rem]']));
+    }
   });
 
   it('does so without Review too: Backlog, Doing, Blocked and Done', () => {

@@ -63,26 +63,26 @@ function OwnerActions({ task, projectId, onNavigate }: { task: BoardTaskModel; p
     }} />);
 }
 
-// ADR-0163 (replacing t-4499's steps and t-5499's tabs below 41rem): the columns are one row, each at least 15rem wide (a holder's name
-// keeps its room, e2e-board-fit check 3) and sharing what is left; the row scrolls sideways when they do not all fit. Where two columns
-// do not fit side by side (two columns, their gap and the row's padding), they are tabs, one whole column at a time, as on a phone.
-const COLUMN_MIN_REM = 15;
-const TAB_BELOW_REM = COLUMN_MIN_REM * 2 + 0.75 + 1.5;
-
-// The board's own width in rem, once laid out (undefined before, and where nothing lays out).
-function useWidthRem(): [number | undefined, (el: HTMLDivElement | null) => void] {
+// ADR-0163: tabs when the board cannot fit two columns, their gap and the row's padding.
+// The pixel minimum keeps compact themes readable. The 15rem flex basis still grows with large text.
+function useBoardTabs(): [boolean, (el: HTMLDivElement | null) => void] {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
-  const [rem, setRem] = useState<number>();
+  const [tabs, setTabs] = useState(false);
   useEffect(() => {
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const root = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    const measure = (width: number) => setRem(width > 0 ? width / root : undefined);
+    const style = getComputedStyle(document.documentElement);
+    const measure = (width: number) => {
+      const rem = parseFloat(style.fontSize) || 16;
+      const minimum = parseFloat(style.getPropertyValue('--board-column-min')) || 0;
+      const pair = 2 * Math.max(minimum, 15 * rem) + (0.75 + 1.5) * rem;
+      setTabs(width > 0 && width < pair);
+    };
     const watch = new ResizeObserver(entries => { for (const entry of entries) measure(entry.contentRect.width); });
     watch.observe(el);
     measure(el.getBoundingClientRect().width);
     return () => watch.disconnect();
   }, [el]);
-  return [rem, useCallback((next: HTMLDivElement | null) => setEl(next), [])];
+  return [tabs, useCallback((next: HTMLDivElement | null) => setEl(next), [])];
 }
 
 function MachineDot({ id, colours }: { id: string; colours: ReadonlyMap<string, MachineColour> }) {
@@ -439,7 +439,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   const [laneTab, setLaneTab] = useState<string>();
   const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
   const root = useRef<HTMLDivElement>(null);
-  const [widthRem, measured] = useWidthRem();
+  const [needsTabs, measured] = useBoardTabs();
   const frame = useCallback((el: HTMLDivElement | null) => { root.current = el; measured(el); }, [measured]);
   const headingPrefix = useId();
   const editing = useContext(BoardEditContext);
@@ -608,7 +608,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   </div>;
   const matching = lanes.reduce((n, l) => n + l.total, 0);
   const columns = activeQuery.group === 'column' ? lanes.length : 0;
-  const tabbed = columns > 1 && (narrow || (widthRem !== undefined && widthRem < TAB_BELOW_REM));
+  const tabbed = columns > 1 && (narrow || needsTabs);
   const tabLane = tabbed ? lanes.find(lane => lane.id === laneTab) ?? lanes.find(lane => lane.total > 0) ?? lanes[0] : undefined;
   const tabId = (lane: Lane) => `${headingPrefix}-tab-${lane.id}`;
   const panelId = `${headingPrefix}-panel`;
@@ -632,14 +632,14 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
         // t-5499: the lanes fill the board and never scroll it; each lane's cards scroll by themselves. ADR-0163: columns, like agents' or
         // machines' lanes, are one row as tall as the board that scrolls sideways when they do not fit; a tab shows one column.
         ? 'grid min-h-0 flex-1 auto-rows-[minmax(0,1fr)] grid-cols-1 gap-3 overflow-hidden bg-surface-0 p-3'
-        : 'flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain bg-surface-0 p-3'}>
+        : 'board-lane-row flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain bg-surface-0 p-3'}>
         {(tabLane ? [tabLane] : lanes).map((lane, i) => {
           const headId = `${headingPrefix}-${i}`;
           return (
             <section key={lane.id} aria-labelledby={tabLane ? tabId(lane) : headId} role={tabLane ? 'tabpanel' : undefined} id={tabLane ? panelId : undefined}
               data-column={lane.by === 'column' ? lane.column : undefined}
               data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
-              className={`flex min-h-0 min-w-0 flex-col gap-2 rounded-m border border-line p-2 ${tabLane ? '' : columns > 0 ? 'flex-[1_0_15rem]' : 'flex-[1_0_16rem]'} ${drag.view?.allowed && lane.by === 'column' && drag.view.target?.column === lane.column ? 'ring-2 ring-accent' : ''}`}>
+              className={`flex min-h-0 ${tabLane ? 'min-w-0' : 'min-w-[var(--board-column-min)]'} flex-col gap-2 rounded-m border border-line p-2 ${tabLane ? '' : columns > 0 ? 'flex-[1_0_15rem]' : 'flex-[1_0_16rem]'} ${drag.view?.allowed && lane.by === 'column' && drag.view.target?.column === lane.column ? 'ring-2 ring-accent' : ''}`}>
               {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} onAdd={lane.by === 'column' && lane.column === 'todo' ? addTodo : undefined} />}
               {/* A phone's tabs draw no head: the To do tab's panel has the add at its top. */}
               {tabLane && lane.by === 'column' && lane.column === 'todo' && addTodo && <AddToTodo onAdd={addTodo} row />}

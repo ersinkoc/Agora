@@ -1,0 +1,1 @@
+- Board columns now stay at least 280 pixels wide and scroll sideways when space runs out. Narrow boards still show one column at a time (t-9052).

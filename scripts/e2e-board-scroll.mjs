@@ -7,7 +7,7 @@
 //   2. Each column is inside the window, and a column with more cards than it shows scrolls them itself.
 //   3. The wheel over Backlog scrolls Backlog alone: the title, the filter and the column heads (or the tabs) keep their place.
 //   4. Backlog shows 50 cards and "Show more (50 of 100)" at the end of its scroll; Show more adds 50, then the rest.
-//   5. Tabs exactly where two columns do not fit side by side (32.25rem, ADR-0163); none at 1440, where the columns are one row that
+//   5. Tabs exactly where two columns do not fit side by side (two column minima and 2.25rem, ADR-0163); none at 1440, where the columns are one row that
 //      scrolls sideways; tabs on the phone.
 //   6. Grouped by agent (1440): the lanes are one row that scrolls sideways if it must, and the page still does not scroll.
 //
@@ -147,15 +147,16 @@ try {
     await page.waitForTimeout(600);
   };
 
-  for (const [size, viewport] of [['1440', { width: 1440, height: 900 }], ['1024', { width: 1024, height: 768 }], ['phone', { width: 390, height: 844 }]]) {
-    const phone = size === 'phone';
+  for (const [size, viewport] of [['1440', { width: 1440, height: 900 }], ['1024', { width: 1024, height: 768 }], ['phone', { width: 390, height: 844 }], ['phone360', { width: 360, height: 740 }]]) {
+    const phone = size.startsWith('phone');
     await open(viewport, phone);
     for (const theme of ['dark', 'light']) {
       await page.emulateMedia({ colorScheme: theme });
       await page.waitForTimeout(400);
       const where = `${size} ${theme}`;
       const m = await page.evaluate(MEASURE);
-      const tabsDue = m.board < 32.25 * m.rem;
+      const pair = 2 * Math.max(280, 15 * m.rem) + 2.25 * m.rem;
+      const tabsDue = m.board < pair;
       console.log(`${where}: board ${m.board} px, ${m.tabs.length ? `tabs ${m.tabs.join(' · ')}` : `${m.lanes.length} columns`}, lanes ${JSON.stringify(m.lanes.map((l) => [l.id, l.cards, l.over]))}${m.clipped.length ? `, clipped (no scroll): ${m.clipped.join(', ')}` : ''}`);
       // 1.
       check(m.scrolls.length === 0, `${where}: something around the board scrolls: ${m.scrolls.join(', ')}`);
@@ -165,7 +166,7 @@ try {
         check(l.overflowY === 'auto', `${where}: ${l.id}'s cards do not scroll (overflow-y ${l.overflowY})`);
       }
       // 5.
-      check(!!m.tabs.length === tabsDue, `${where}: a ${m.board} px board ${m.tabs.length ? 'shows tabs' : 'shows no tabs'} (${tabsDue ? 'due' : 'not due'} below ${32.25 * m.rem} px)`);
+      check(!!m.tabs.length === tabsDue, `${where}: a ${m.board} px board ${m.tabs.length ? 'shows tabs' : 'shows no tabs'} (${tabsDue ? 'due' : 'not due'} below ${pair} px)`);
       if (size === '1440') check(m.lanes.length >= 4 && new Set(m.lanes.map((l) => l.left)).size === m.lanes.length && new Set(m.lanes.map((l) => l.top)).size === 1, `${where}: the columns are not one row`);
       if (phone) check(m.tabs.length >= 4, `${where}: the phone shows no column tabs`);
       // To do shows where the hub keeps the stage (board.stage.v1); nothing here puts a task there.

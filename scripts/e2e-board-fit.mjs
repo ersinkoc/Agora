@@ -3,7 +3,7 @@
 // The columns now follow the board's own width. The window's own demo page (#/demo) is drawn on the Board place at 1000, 1280, 1440 and
 // 1920 px, the right sidebar open and closed, dark and light. Checks:
 //   1. Every column head, card and chip lies inside its column, and every part of a card inside the card.
-//   2. No two columns overlap, and they are one row, each at least 15rem wide (ADR-0163: six columns scroll sideways; before, four
+//   2. No two columns overlap, and they are one row, each at least 280px or 15rem wide, whichever is larger (ADR-0163: six columns scroll sideways; before, four
 //      columns from 54rem, t-4499).
 //   3. A holder chip names its agent whole (t-4477: at 1440 px beside the sidebar it showed the avatar and the state alone; t-4499:
 //      then "claude · …" and "claude-c…", two holders that could not be told apart).
@@ -103,7 +103,7 @@ try {
         console.log(`${where}: board ${m.board} px, ${m.columns} columns, ${m.cards} cards, ${m.parts} parts, ${m.problems.length} problems`);
         if (!m.cards || !m.parts) fail(`${where}: nothing to measure (${JSON.stringify(m)})`);
         if (m.rows !== 1) fail(`${where}: the columns are ${m.rows} rows, not one`);
-        if (m.columns > 1 && m.narrowest < 15 * m.rem - 0.5) fail(`${where}: a column is ${m.narrowest} px, under 15rem`);
+        if (m.columns > 1 && m.narrowest < Math.max(280, 15 * m.rem) - 0.5) fail(`${where}: a column is ${m.narrowest} px, under the column minimum`);
         for (const p of m.problems) fail(`${where}: ${p}`);
         if (shots && (width === 1280 || width === 1440)) await page.screenshot({ path: join(shots, `board-fit-${width}-${sidebar ? 'open' : 'closed'}-${scheme}.png`) });
         await ctx.close();

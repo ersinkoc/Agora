@@ -36,6 +36,7 @@ let root: Root;
 const was = { ro: globalThis.ResizeObserver, rect: HTMLElement.prototype.getBoundingClientRect };
 beforeEach(() => {
   setLanguage('en');
+  document.documentElement.style.setProperty('--board-column-min', '280px');
   width = 1100;
   globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
   HTMLElement.prototype.getBoundingClientRect = function () { return { width, height: 600, top: 0, left: 0, right: width, bottom: 600, x: 0, y: 0, toJSON() {} } as DOMRect; };
@@ -46,6 +47,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  document.documentElement.style.removeProperty('--board-column-min');
   watchers.clear();
   globalThis.ResizeObserver = was.ro;
   HTMLElement.prototype.getBoundingClientRect = was.rect;
@@ -92,28 +94,29 @@ describe('the Board scrolls its columns, never itself (t-5499)', () => {
   });
 
   it('shows the columns as tabs where two do not fit side by side, from the board\'s own width', () => {
-    // ADR-0163: two columns of 15rem, their gap and the row's padding are 32.25rem (516 px at 16 px); wider, the row scrolls sideways.
+    // Two 280 px columns, a gap and padding (2.25rem at 16 px) fit at exactly 596 px.
     act(() => root.render(<BoardColumns board={board([...many(2, 'open'), ...many(1, 'claimed'), ...many(1, 'done')])} />));
     layOut(720);
     expect(tabs()).toEqual([]);
     expect(host.querySelectorAll('[data-column]')).toHaveLength(4);
-    layOut(500);
+    layOut(595);
     expect(tabs()).toEqual(['Backlog 2', 'Doing 1', 'Blocked 0', 'Done 1']);
     expect(host.querySelectorAll('[data-column]')).toHaveLength(1);
     // The one column fills the board and scrolls by itself, as each column does side by side.
     const panel = host.querySelector('[role=tabpanel]');
+    expect(classes(panel)).not.toContain('min-w-[var(--board-column-min)]');
     expect(classes(panel?.querySelector(':scope > [data-lane-scroll]'))).toContain('overflow-y-auto');
     expect(classes(host.querySelector('[data-board-lanes]'))).not.toContain('overflow-x-auto');
-    layOut(530);
+    layOut(596);
     expect(tabs()).toEqual([]);
   });
 
   it('with Review, the same rule: tabs only where two columns do not fit', () => {
     act(() => root.render(<BoardColumns board={board([...many(1, 'open'), ...many(1, 'claimed'), ...many(1, 'review'), ...many(1, 'done')], true)} />));
-    layOut(530);
+    layOut(596);
     expect(tabs()).toEqual([]);
     expect(host.querySelectorAll('[data-column]')).toHaveLength(5);
-    layOut(500);
+    layOut(595);
     expect(tabs()).toEqual(['Backlog 1', 'Doing 1', 'Review 1', 'Blocked 0', 'Done 1']);
   });
 
@@ -131,6 +134,7 @@ describe('the Board scrolls its columns, never itself (t-5499)', () => {
     const sections = [...host.querySelectorAll('[data-lane]')];
     expect(sections.length).toBeGreaterThan(1);
     for (const section of sections) {
+      expect(classes(section)).toContain('min-w-[var(--board-column-min)]');
       expect(classes(section)).toContain('flex-[1_0_16rem]');
       expect(classes(section.querySelector(':scope > [data-lane-scroll]'))).toContain('overflow-y-auto');
     }

@@ -31,6 +31,7 @@
   --radius-s: 8px;
   --radius-m: 12px;
   --radius-l: 18px;
+  --board-column-min: 280px;
   --tap: 44px; /* the smallest hit area of anything a finger presses (WCAG 2.2 target size, 2.5.5) */
   --motion-fast: 150ms;
   --motion-base: 250ms;
