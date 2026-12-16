@@ -423,6 +423,7 @@
 .machine-health[data-health='busy'] .machine-health__fill { stroke: var(--text); }
 .machine-health[data-health='warn'] .machine-health__fill { stroke: var(--health-tone); }
 .machine-health[data-health='critical'] .machine-health__fill { stroke: var(--danger); }
+.machine-health[data-health='partial'] .machine-health__fill,
 .machine-health[data-health='none'] .machine-health__fill { stroke: var(--state-idle); }
 .machine-health[data-health='critical'] { color: var(--danger); }
 :dir(rtl) .machine-health__ring { transform: rotate(-90deg) scaleY(-1); }

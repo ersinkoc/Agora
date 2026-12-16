@@ -9,7 +9,7 @@ import { visible } from '../net/hidden';
 import { SideHead } from './sideHead';
 
 // #1280: the icon bar's machine health, above its foot. A ring that every online machine's figures (ADR-0136) fill and
-// colour: green when all is well, neutral when memory is high or CPU stays busy, amber only when a disk runs low (ADR-0102), red when a
+// colour: green when all is well, grey for incomplete figures, neutral when memory is high or CPU stays busy, amber only when a disk runs low (ADR-0102), red when a
 // disk or the memory is almost full, and the same in words as its name and tooltip (colour is never the only sign). A click shows every machine's gauges in the second area, as a place's list is shown there,
 // and leaves the main area as it is: the work in front stays in front (Shell.tsx).
 //
@@ -31,10 +31,12 @@ export function reasonText(r: HealthReason): string {
   }
 }
 
-/** The ring's words: the worst reason and how many more, or that all is well. */
+/** The ring's words: the worst reason and how many more, or whether every online machine reported. */
 export function healthSummary(h: MachineHealth): string {
   const [first, ...rest] = h.reasons;
-  if (h.level === 'none' || !first) return t(h.level === 'none' ? 'machine-health-none' : 'machine-health-ok');
+  if (h.level === 'none') return t('machine-health-none');
+  if (h.level === 'partial') return t('machine-health-partial');
+  if (!first) return t('machine-health-ok');
   const worst = t('machine-health-on', { machine: first.machine, reason: reasonText(first) });
   return rest.length > 0 ? t('machine-health-more', { reason: worst, count: rest.length }) : worst;
 }
@@ -104,8 +106,8 @@ function Group({ id, label, count, open, onFold, children }: { id: string; label
   </section>;
 }
 
-/** The second area while the ring is chosen. Machines in three groups so many of them stay readable: those that need a look (worst
- *  first, each with its reasons in words), those that are fine (one line each), and those offline (folded at first, when last seen). A
+/** The second area while the ring is chosen. Machines in four groups so many of them stay readable: those that need a look (worst
+ *  first, each with its reasons in words), those that are fine, those without figures, and those offline (folded at first, when last seen). A
  *  row opens its machine in Machines. */
 export function HealthSide({ health, machines, now, live, onOpenMachine }: {
   health: MachineHealth; machines: readonly MachineModel[]; now: number;
@@ -121,7 +123,8 @@ export function HealthSide({ health, machines, now, live, onOpenMachine }: {
   const byName = (a: MachineModel, b: MachineModel) => a.name.localeCompare(b.name);
   const online = machines.filter((m) => m.online);
   const attention = online.filter((m) => byMachine.has(m.id)).sort((a, b) => worst(a.id) - worst(b.id) || byName(a, b));
-  const fine = online.filter((m) => !byMachine.has(m.id)).sort(byName);
+  const fine = online.filter((m) => m.machine && !byMachine.has(m.id)).sort(byName);
+  const missing = online.filter((m) => !m.machine).sort(byName);
   const offline = machines.filter((m) => !m.online).sort(byName);
   const row = (m: MachineModel, body?: ReactNode) =>
     <button key={m.id} type="button" className="ide-card machine-health-row" data-machine-health-row={m.id} onClick={() => onOpenMachine(m.id)}>
@@ -144,6 +147,9 @@ export function HealthSide({ health, machines, now, live, onOpenMachine }: {
       </Group>
       <Group id="fine" label={t('machine-health-group-fine')} count={fine.length} open={!folded.has('fine')} onFold={() => fold('fine')}>
         {fine.map((m) => row(m, <Meters m={m} />))}
+      </Group>
+      <Group id="missing" label={t('usage-machine-none')} count={missing.length} open={!folded.has('missing')} onFold={() => fold('missing')}>
+        {missing.map((m) => row(m))}
       </Group>
       <Group id="offline" label={t('machine-health-group-offline')} count={offline.length} open={!folded.has('offline')} onFold={() => fold('offline')}>
         {offline.map((m) => row(m, m.lastSeenMs > 0 && <span className="text-caption text-muted" data-last-seen="">{t('machine-last-seen', { when: ago(m.lastSeenMs, now) })}</span>))}

@@ -1,7 +1,7 @@
 // #1280: the icon bar's machine health comes down to one level from every online machine's figures (ADR-0136).
 import { describe, expect, it } from 'vitest';
 import { CPU_BUSY, RAM_CRITICAL, RAM_WARN, levelOf, machineHealth, nextCpuStreak, type CpuStreak } from './machineHealth';
-import type { MachineFigures, MachineModel } from './view';
+import { machineFiguresOf, type MachineFigures, type MachineModel } from './view';
 
 const GB = 1024 ** 3;
 const figures = (over: Partial<MachineFigures> = {}): MachineFigures => ({
@@ -21,9 +21,18 @@ describe('machine health', () => {
   it('says nothing is measured when no online machine reports figures', () => {
     expect(machineHealth([], none).level).toBe('none');
     expect(machineHealth([machine('a', { machine: undefined })], none).level).toBe('none');
+    const empty = machine('empty', { machine: machineFiguresOf({ cpuCount: 0, memoryTotalBytes: 0, disks: [] }, 1) });
+    expect(machineHealth([empty], none).level).toBe('none');
     // An offline machine's figures are its last ones: they never raise the level.
     const away = machine('a', { online: false }, { memAvailable: 0 });
     expect(machineHealth([away], none).level).toBe('none');
+  });
+
+  it('keeps the measured fill and any warning when another machine has no figures', () => {
+    const missing = machine('missing', { machine: undefined });
+    expect(machineHealth([machine('a'), missing], none)).toEqual({ level: 'partial', percent: 25, reasons: [] });
+    expect(machineHealth([missing, machine('b', {}, { memAvailable: 0 })], none).level).toBe('critical');
+    expect(machineHealth([machine('a'), { ...missing, online: false }], none).level).toBe('ok');
   });
 
   it('warns on a low disk or high memory, and is critical when either is almost full', () => {

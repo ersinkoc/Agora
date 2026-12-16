@@ -23,11 +23,13 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   Above Settings, **Health** is a ring of every online machine's health (ADR-0136 figures): its fill is the highest memory or CPU use,
   green while all is well, the text's own colour when memory is at 80 % or more or CPU stays at 90 % or more for two readings in a row,
   amber only when a disk runs low (ADR-0102), red when a disk is almost full or memory is at 92 % or more; its name and tooltip say the
-  worst in words with how many more (colour is never the only sign). An offline machine never raises it. While the window is not
+  worst in words with how many more (colour is never the only sign). If some online machines have no figures and the others are fine, the
+  ring keeps its measured fill in grey and says some figures are missing. An offline machine never raises it. While the window is not
   connected the ring is empty and grey, and its words and the area say the figures are the last known. A click shows Machine health in the second area and leaves the main area as it
-  is: three foldable groups, as the Agents list's, each with its count: **Needs a look** (worst first, each machine a tile with its
-  reasons in words above its CPU, memory and fullest disk), **Fine** (one tile each) and **Offline** (folded at first, when each was
-  last seen, if it ever was). A tile opens its machine in Machines, and **Open Machines** is pinned at the area's foot as Agents' **Add a project**
+  is. Each group folds independently and shows its count. **Needs a look** lists machines worst first, with their
+  reasons above the CPU, memory and fullest disk readings. **Fine** lists only machines with readings. **No figures yet**
+  lists online machines without readings. **Offline** starts folded and shows when each machine was last seen, if known.
+  A tile opens its machine in Machines, and **Open Machines** is pinned at the area's foot as Agents' **Add a project**
   is. A second click on the ring, a place's icon (the current one's too, without folding) or folding the area gives the area back to
   the place, whose own list is as it was left. The ring is drawn again only when what it shows changes, and the area exists only while it is shown; no timer, no
   request ([screens](screens/machine-health-dark.png), [light](screens/machine-health-light.png), #1280).

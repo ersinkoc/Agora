@@ -71,6 +71,28 @@ describe('the icon bar\'s machine health', () => {
     expect(host.querySelector('.shell-side')?.getAttribute('aria-label')).toBe('Machine health');
   });
 
+  it('keeps machines with no figures out of Fine even when none have reported', () => {
+    draw({ list: [{ ...machines[0]!, online: true, machine: undefined }] });
+    act(() => ring().click());
+    expect(ring().dataset.health).toBe('none');
+    expect(side()!.querySelector('[data-health-group="fine"]')).toBeNull();
+    expect(side()!.querySelector('[data-health-group="missing"]')?.textContent).toContain('No figures yet');
+  });
+
+  it('separates missing figures from healthy readings and updates the summary when they arrive', () => {
+    const m = machines.find((m) => m.online && m.machine)!;
+    const fine = { ...m, machine: { ...m.machine!, disks: [], memAvailable: m.machine!.memTotal, cpuBusy: 0 } };
+    const other = { ...fine, id: 'other', name: 'Other' };
+    draw({ list: [fine, { ...other, machine: undefined }] });
+    act(() => ring().click());
+    expect(ring().title).toContain('Some online machines have no figures yet');
+    expect(side()!.querySelector('[data-health-group="fine"] [data-machine-health-row="other"]')).toBeNull();
+    expect(side()!.querySelector('[data-health-group="missing"] [data-machine-health-row="other"]')).toBeTruthy();
+    draw({ list: [fine, other] });
+    expect(side()!.querySelector('[data-health-group="missing"]')).toBeNull();
+    expect(ring().title).toContain('All online machines are fine');
+  });
+
   it('opens a machine, or Machines, from the area', () => {
     const go = vi.fn();
     draw({ go });

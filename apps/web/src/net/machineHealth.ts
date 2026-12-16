@@ -6,7 +6,7 @@ import { diskLevel, type MachineModel } from './view';
 
 /** `busy`: memory high or CPU busy for a while, said in a neutral tone; `warn`: a disk running low, the one warning that is amber
  *  (ADR-0102, ADR-0136). */
-export type HealthLevel = 'none' | 'ok' | 'busy' | 'warn' | 'critical';
+export type HealthLevel = 'none' | 'partial' | 'ok' | 'busy' | 'warn' | 'critical';
 /** `machineId` groups a machine's reasons; `machine` is its name, for words. */
 export type HealthReason = { machineId: string; machine: string } & (
   | { kind: 'disk-low' | 'disk-critical'; mount: string; free: number }
@@ -58,9 +58,11 @@ export function machineHealth(machines: readonly MachineModel[], cpu: CpuStreak)
   const reasons: HealthReason[] = [];
   let percent = 0;
   let measured = false;
+  let missing = false;
   for (const m of machines) {
     const f = m.machine;
-    if (!m.online || !f) continue;
+    if (!m.online) continue;
+    if (!f) { missing = true; continue; }
     measured = true;
     for (const d of f.disks) {
       const level = diskLevel(d);
@@ -81,6 +83,6 @@ export function machineHealth(machines: readonly MachineModel[], cpu: CpuStreak)
     }
   }
   reasons.sort((a, b) => RANK[a.kind] - RANK[b.kind]);
-  const level: HealthLevel = !measured ? 'none' : levelOf(reasons);
+  const level: HealthLevel = !measured ? 'none' : missing && !reasons.length ? 'partial' : levelOf(reasons);
   return { level, percent: Math.min(100, Math.max(0, percent)), reasons };
 }
