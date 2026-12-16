@@ -173,4 +173,22 @@ describe('the workspace clean-up', () => {
     expect(text()).toContain('branch agent/b');
     expect(text()).not.toContain('branch agent/a');
   });
+
+  it('resets busy and ignores stale clean answers when machine changes mid-flight', async () => {
+    let resolveA!: (v: WorkspaceOutcome[]) => void;
+    const clean = vi.fn().mockImplementationOnce(() => new Promise<WorkspaceOutcome[]>((r) => { resolveA = r; }))
+      .mockResolvedValueOnce([{ path: '/w/b', action: 'removed', state: 'cleanable', reason: '', removed: [], freedBytes: 2048 }]);
+    const actions = { list: async (n: string) => [ws(`/w/${n === 'node-a' ? 'a' : 'b'}`, 'cleanable')], clean };
+    act(() => root.render(<WorkspaceCleanup machine={{ id: 'node-a', name: 'laptop' }} actions={actions} onClose={() => {}} />));
+    await settle();
+    act(() => { button(/Remove/)!.click(); });
+    act(() => root.render(<WorkspaceCleanup machine={{ id: 'node-b', name: 'desktop' }} actions={actions} onClose={() => {}} />));
+    await settle();
+    expect(button(/Remove/)!.disabled).toBe(false);
+    await act(async () => { resolveA([{ path: '/w/a', action: 'removed', state: 'cleanable', reason: '', removed: [], freedBytes: 1024 }]); });
+    expect(document.querySelector('input[type="checkbox"]')).not.toBeNull();
+    await act(async () => { button(/Remove/)!.click(); });
+    expect(clean).toHaveBeenLastCalledWith('node-b', ['/w/b'], false);
+    expect(text()).toContain('2.0 KB');
+  });
 });

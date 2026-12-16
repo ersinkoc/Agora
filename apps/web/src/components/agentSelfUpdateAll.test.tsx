@@ -196,4 +196,34 @@ describe('updating all agents', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(started).toEqual(['codex']);
   });
+
+  it('ignores rapid double-click on Update before re-render (F516924)', async () => {
+    const plan = vi.fn((node: string, kind: string, _c: boolean, allow: boolean) => planFor(node, kind, allow));
+    const start = vi.fn(() => new Promise<string>(() => {}));
+    act(() => root.render(<SelfUpdateAllDialog machines={[MACHINES[1]!]} actions={{ plan, start }} finished={[]} onClose={() => {}} />));
+    await until(() => button(/^Update 2 agents$/)?.disabled === false);
+    plan.mockClear();
+    const goBtn = button(/^Update 2 agents$/)!;
+    act(() => {
+      goBtn.click();
+      goBtn.click();
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(plan).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores rapid double-click on UpdateAllAgentsButton (F516936)', async () => {
+    const loadKinds = vi.fn(() => new Promise<never>(() => {}));
+    const { UpdateAllAgentsButton } = await import('./MachineAgentUpdates');
+    const machine = (id: string) => ({ id, name: id, os: 'linux' as const, online: true, agentsRunning: 0, lastSeenMs: 0, capabilities: ['agent.self_update.v1'] });
+    act(() => root.render(<UpdateAllAgentsButton machines={[machine('m1'), machine('m2')]}
+      updates={{ loadKinds, selfUpdates: { actions: { plan: vi.fn(), start: vi.fn() }, finished: [] } } as never} />));
+    const btn = document.querySelector('[data-update-all-agents]') as HTMLButtonElement;
+    act(() => {
+      btn.click();
+      btn.click();
+    });
+    expect(loadKinds).toHaveBeenCalledTimes(2);
+  });
 });

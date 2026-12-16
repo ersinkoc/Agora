@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useContext, useMemo, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { BoardModel } from '../net/view';
@@ -61,6 +61,9 @@ export function LeaderMenu({ boards, children }: { boards: readonly BoardModel[]
   const choices = useMemo(() => leaderChoices(source, boards), [source, boards]);
   const [ask, setAsk] = useState<{ id: string; key: string; endsPermission: boolean }>();
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => () => { genRef.current += 1; busyRef.current = false; }, []);
   const [error, setError] = useState<string>();
   const item = useMemo(() => (agent: AgentTileModel) => {
     const choice = choices.get(agent.id);
@@ -68,11 +71,21 @@ export function LeaderMenu({ boards, children }: { boards: readonly BoardModel[]
   }, [choices]);
   const choice = ask && choices.get(ask.id);
   const confirm = async () => {
-    if (!source?.send || !choice || choice.key() !== ask?.key || busy) return;
+    if (!source?.send || !choice || choice.key() !== ask?.key || busyRef.current) return;
+    busyRef.current = true;
+    const gen = genRef.current;
     setBusy(true);
-    try { await source.send(choice.request()); setAsk(undefined); }
-    catch (e) { setError(teamRefusal(e)); }
-    finally { setBusy(false); }
+    try {
+      await source.send(choice.request());
+      if (genRef.current === gen) setAsk(undefined);
+    } catch (e) {
+      if (genRef.current === gen) setError(teamRefusal(e));
+    } finally {
+      if (genRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
   };
   return <LeaderActionContext.Provider value={item}>
     {children}

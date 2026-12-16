@@ -2,12 +2,15 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import type { AgentTileModel } from '../model';
 import { runHex, teamKey, type TeamV } from '../net/team';
+import { ContextMenuHost } from '../layout/ContextMenu';
+import type { BoardEditApi } from '../net/boardEdit';
 import { ALL_TASKS, choreTasks, filterChoices, filtering, lanesOf, matches, roleChoices, unfiltered, withRoles } from './boardChores';
 import { COLUMN_PAGE } from './boardColumns';
+import { BoardEditContext } from './BoardTaskDetails';
 import { BoardColumns } from './BoardView';
 import { BoardTaskNavigation } from './boardTaskNavigation';
 import { TeamContext, type TeamSource } from './ProjectTeam';
@@ -228,4 +231,35 @@ it('selects and focuses a hidden parent, and lets keyboard activation enter its 
   expect(opens).toBe(0);
   act(() => files.click());
   expect(opens).toBe(1);
+});
+
+it('drops stale moveStatus and clears placePending when switching boards', async () => {
+  let rejectEdit!: (e: unknown) => void;
+  const editCalls: string[] = [];
+  const slowApi: BoardEditApi = {
+    stage: true,
+    edit: (projectId) => {
+      editCalls.push(projectId);
+      return new Promise((_, rej) => { rejectEdit = rej; });
+    },
+  };
+  const b1: BoardModel = { projectId: 'p-1', project: 'P1', shared: true, folders: [], leases: [], tasks: [task('1', 'One')] };
+  const b2: BoardModel = { projectId: 'p-2', project: 'P2', shared: true, folders: [], leases: [], tasks: [{ ...task('2', 'Two'), id: 'p-2/2' }] };
+  const moveToTodo = async (id: string) => {
+    const card = host.querySelector(`[data-task-id="${id}"]`) as HTMLElement;
+    await act(async () => { card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })); });
+    const moveTo = [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.includes(t('board-menu-move-to'))) as HTMLElement;
+    await act(async () => { moveTo.click(); });
+    const todo = [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.includes(t('board-col-todo'))) as HTMLElement;
+    await act(async () => { todo.click(); });
+  };
+  act(() => root.render(<BoardEditContext.Provider value={slowApi}><BoardColumns board={b1} /><ContextMenuHost /></BoardEditContext.Provider>));
+  await moveToTodo('p/1');
+
+  act(() => root.render(<BoardEditContext.Provider value={slowApi}><BoardColumns board={b2} /><ContextMenuHost /></BoardEditContext.Provider>));
+  await act(async () => { rejectEdit(new Error('stale')); });
+  expect(host.querySelector('[role="status"]')).toBeNull();
+
+  await moveToTodo('p-2/2');
+  expect(editCalls).toEqual(['p-1', 'p-2']);
 });

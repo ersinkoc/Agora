@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
@@ -67,6 +67,15 @@ describe('the machine card\'s "take over" (ADR-0086 Amendment B, t-947)', () => 
     expect(dialog()?.textContent).toContain(t('take-over-failed-untrusted'));
     expect(onClose).not.toHaveBeenCalled();
     act(() => button(t('take-over-cancel'))?.click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('completes and closes under React StrictMode (F516912)', async () => {
+    setTakeOverAccess({ set: async () => undefined });
+    const onClose = vi.fn();
+    await act(async () => root.render(<StrictMode><TakeOverConfirm ask={{ machine: machine(), allow: true }} onClose={onClose} /></StrictMode>));
+    await act(async () => { button(t('take-over-allow-confirm'))?.click(); });
+    await flush();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

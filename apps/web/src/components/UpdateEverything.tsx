@@ -52,8 +52,9 @@ export function UpdateEverything({ version, kept, hubVersion, home, machines, ag
   const liveRef = useRef(machines);
   liveRef.current = machines;
   const sawDrop = useRef(false);
+  const startingRef = useRef(false);
   const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; startingRef.current = false; }; }, []);
   const others = machines.filter((m) => m.id !== home.id && updatable(m));
   const homeNow = () => liveRef.current.find((m) => m.id === home.id);
   // t-6589: on any machine of the run, an agent confined to its folder stops (F2662); the dialog's own line says so.
@@ -107,6 +108,8 @@ export function UpdateEverything({ version, kept, hubVersion, home, machines, ag
   };
 
   const start = async () => {
+    if (startingRef.current || phase !== 'choose') return;
+    startingRef.current = true;
     setPhase('running');
     if (!kept) {
       setKeep({ state: 'updating', text: t('release-getting') });
@@ -122,6 +125,7 @@ export function UpdateEverything({ version, kept, hubVersion, home, machines, ag
       const { releases } = await actions.releases();
       offer = now && updatable(now) ? await offerFor(releases, now.build ?? '', now.releaseTarget ?? '', now.updateChannel ?? '', version) : undefined;
     } catch { offer = undefined; }
+    if (!mounted.current) return;
     if (!offer || offer.version !== version) { fail(setHomePart, t('everything-home-no-offer', { version })); return; }
     const since = now?.update?.atMs ?? 0;
     setHomePart({ state: 'updating', text: t('machine-update-stage-sent') });
@@ -131,12 +135,14 @@ export function UpdateEverything({ version, kept, hubVersion, home, machines, ag
       fail(setHomePart, updateFailureText((e as { code?: string })?.code ?? 'error', offer, version));
       return;
     }
+    if (!mounted.current) return;
     homeStep.current = { machine: home, offer, state: 'updating', since };
     followHome();
   };
 
   // The machine your Agora runs on, as its own word says (`follow`): done once it runs `version`, then your Agora restarts.
   const followHome = () => {
+    if (!mounted.current) return;
     const step = homeStep.current;
     if (!step || step.state !== 'updating') return;
     const next = follow(step, homeNow());

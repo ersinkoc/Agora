@@ -191,4 +191,28 @@ describe('updating everything', () => {
     expect(state('hub')).toBe('failed');
     expect(refused.actions.releases).not.toHaveBeenCalled();
   });
+
+  it('ignores rapid double-click on Update everything before re-render (F516937)', () => {
+    const keep = vi.fn(() => new Promise<void>(() => {}));
+    const actions = { ...hub().actions, keep };
+    show([home], actions, { kept: false });
+    const btn = button(/^Update everything$/)!;
+    act(() => {
+      btn.click();
+      btn.click();
+    });
+    expect(keep).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not call actions.update if unmounted while actions.releases() is pending', async () => {
+    let resolveReleases!: (v: { hubVersion: string; releases: ReturnType<typeof entry>[] }) => void;
+    const h = hub();
+    h.actions.releases.mockImplementationOnce(() => new Promise((r) => { resolveReleases = r; }));
+    show([home], h.actions, { kept: true });
+    await act(async () => { button(/^Update everything$/)!.click(); });
+    act(() => root.unmount());
+    await act(async () => { resolveReleases({ hubVersion: '0.3.50', releases: [entry('0.3.51')] }); });
+    await settle();
+    expect(h.actions.update).not.toHaveBeenCalled();
+  });
 });

@@ -110,4 +110,25 @@ describe('a project\'s plan limit settings (ADR-0156 slice 1, t-2286)', () => {
     expect(dialog()?.textContent).toContain(t('project-quota-failed-forbidden'));
     expect(toggle()).toBeNull();
   });
+
+  it('resets state and ignores stale save() results when projectId changes', async () => {
+    let resolveSet!: (v: ProjectQuota) => void;
+    const p1Set = new Promise<ProjectQuota>((res) => { resolveSet = res; });
+    const access: ProjectQuotaAccess = {
+      get: vi.fn(async (p) => kept({ share: false, routes: [p === 'p1' ? 'r1' : 'r2'], signedAt: p === 'p1' ? 1 : 10 })),
+      set: vi.fn(() => p1Set),
+    };
+    act(() => root.render(<ProjectQuotaDialog access={access} projectId="p1" name="P1" onClose={() => undefined} />));
+    await flush();
+    act(() => toggle().click());
+    await act(async () => { button(t('project-quota-save'))?.click(); });
+
+    act(() => root.render(<ProjectQuotaDialog access={access} projectId="p2" name="P2" onClose={() => undefined} />));
+    await flush();
+
+    await act(async () => { resolveSet(kept({ share: true, routes: ['r1'], signedAt: 2 })); });
+    await flush();
+    expect(routesInput().value).toBe('r2');
+    expect(dialog()?.textContent).not.toContain(t('project-quota-saved'));
+  });
 });

@@ -73,4 +73,18 @@ describe('the sign-in card', () => {
     act(() => root.render(<SignInRequest key="again" inline request={{ ...term, terminalId: 't-signin-agent-7' }} machine="Laptop" onSignIn={onSignIn} onLater={() => {}} terminal={terminal} />));
     expect(host.querySelector('[data-term-view]')).not.toBeNull();
   });
+
+  it('ignores a stale onSignIn response when request changes before it settles (F516906)', async () => {
+    let resolveFirst!: (v: { code?: string; terminalId?: string }) => void;
+    const firstSignIn = vi.fn(() => new Promise<{ code?: string; terminalId?: string }>((res) => { resolveFirst = res; }));
+    act(() => root.render(<SignInRequest inline request={request} machine="Laptop" onSignIn={firstSignIn} onLater={() => {}} />));
+    act(() => buttons().find((b) => b.textContent === 'Sign in')!.click());
+
+    const second: PendingSignIn = { ...request, agentId: 'a2' };
+    act(() => root.render(<SignInRequest inline request={second} machine="Laptop" onSignIn={async () => ({})} onLater={() => {}} />));
+
+    resolveFirst({ code: 'agent.sign_in.not_pending' });
+    await flush();
+    expect(host.querySelector('[data-sign-in="n1/a2"] [role="alert"]')).toBeNull();
+  });
 });

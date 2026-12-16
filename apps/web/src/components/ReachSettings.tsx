@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { Reach } from '../net/hubReach';
 import { remoteAccessErrorKey } from '../net/remoteAccess';
@@ -19,6 +19,12 @@ export function ReachSettings({ load, address, toggle }: { load: () => Promise<R
   const [reach, setReach] = useState<Reach>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; busyRef.current = false; };
+  }, []);
   const [said, setSaid] = useState<{ error: boolean; text: string }>();
   // What the last change did, until the hub's reused answer catches up.
   const [now, setNow] = useState<boolean>();
@@ -34,16 +40,22 @@ export function ReachSettings({ load, address, toggle }: { load: () => Promise<R
     return () => clearTimeout(id);
   }, [now]);
   const change = async (on: boolean) => {
-    if (!toggle || busy) return;
+    if (!toggle || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true); setSaid(undefined);
     try {
       const r = await toggle(on);
+      if (!mountedRef.current) return;
       if (r.refusal) setSaid({ error: true, text: t(remoteAccessErrorKey(r.refusal), { port: r.refusalParam ?? '' }) });
       else { setNow(on); setSaid({ error: false, text: on ? t('reach-access-done-on', { address: visible(r.address ?? '') }) : t('reach-access-done-off') }); }
     } catch (e) {
+      if (!mountedRef.current) return;
       const err = e as { code?: string; params?: Record<string, string> };
       setSaid({ error: true, text: t(remoteAccessErrorKey(err.code, err.params?.rule)) });
-    } finally { setBusy(false); }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
   };
   const canToggle = reach?.fromWindow && !!toggle;
   const isOn = now ?? !!reach?.serve;

@@ -227,4 +227,22 @@ describe('the Team chat composer in a room (t-4360)', () => {
     type(host.querySelector('textarea')!, '');
     expect(host.querySelector('[data-team-composer-bar]')).not.toBeNull();
   });
+
+  it('keeps the picked recipient when fleet updates without a new replyNonce (F516907)', () => {
+    setTeamChatPostAccess({ post: vi.fn() });
+    const draw = (f: AgentTileModel[], nonce: number) => act(() => root.render(
+      <TeamChatComposer fleet={f} place="chat" replyToAgentId="n/b" replyNonce={nonce} folded={{ open: true, onOpen: vi.fn() }} />,
+    ));
+    draw(fleet, 1);
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('codex · teal');
+    act(() => toButton().click());
+    const item = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"], [role="menuitem"]'))
+      .find((b) => b.textContent?.includes('claude · plum'));
+    act(() => item!.click());
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('claude · plum');
+    draw(fleet.map((a) => ({ ...a })), 1);
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('claude · plum');
+    draw(fleet.map((a) => ({ ...a })), 2);
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('codex · teal');
+  });
 });

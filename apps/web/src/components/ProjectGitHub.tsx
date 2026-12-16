@@ -156,6 +156,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
   const refreshBusy = useRef(false);
   const generation = useRef(0);
   const boardBusy = useRef(false);
+  const disconnectBusy = useRef(false);
   const [adding, setAdding] = useState(false);
   const [investigationFailed, setInvestigationFailed] = useState(false);
   const [draftSelection, setDraftSelection] = useState<{ scope: string; target: DraftTarget }>();
@@ -193,7 +194,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
       }
     };
     void read();
-    return () => { generation.current++; clearTimeout(next); refreshBusy.current = false; boardBusy.current = false; setAdding(false); setRefresh('idle'); };
+    return () => { generation.current++; clearTimeout(next); refreshBusy.current = false; boardBusy.current = false; disconnectBusy.current = false; setAdding(false); setRefresh('idle'); setDisconnect(d => d === 'busy' ? undefined : d); };
   }, [command, live, projectId, reread]);
   const summary = result?.summary;
   const checkedAt = num(summary?.checkedAtMs);
@@ -252,6 +253,8 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
   // it; an App binding is never offered this. The tab reads the project again after it.
   const bindingNode = result.nodeId;
   const disconnects = result.readOnly && source?.owner && live && command && bindingNode ? async () => {
+    if (disconnectBusy.current) return;
+    disconnectBusy.current = true;
     const token = generation.current;
     setDisconnect('busy');
     try {
@@ -260,6 +263,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
       setDisconnect(undefined);
       setReread((n) => n + 1);
     } catch { if (token === generation.current) setDisconnect('failed'); }
+    finally { if (token === generation.current) disconnectBusy.current = false; }
   } : undefined;
   const status = !live || !result.online ? 'github-offline' : summary.state === State.GIT_HUB_POLL_STATE_RATE_LIMITED ? 'github-rate-limited'
     : summary.state === State.GIT_HUB_POLL_STATE_UNAUTHORIZED && result.readOnly ? 'github-unauthorized'

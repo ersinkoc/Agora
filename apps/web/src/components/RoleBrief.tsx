@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { agora } from '../gen/agora.js';
 import type { TeamSource } from './ProjectTeam';
 import { roleOf } from '../net/team';
@@ -31,18 +31,31 @@ function SavedBriefs({ source, role, limit, change }: { source: BriefSource; rol
   const [data, setData] = useState<agora.v1.SpecialistCatalogue.$Properties>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => () => { genRef.current++; busyRef.current = false; }, []);
   async function load() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const gen = ++genRef.current;
     setBusy(true);
     try {
       const ok = await source.send({ node: source.node, body: { specialistRequest: { projectId: source.project, read: true } } }) as agora.v1.CommandOk.$Properties;
+      if (genRef.current !== gen) return;
       const result = ok.specialistCatalogue;
       if (result?.projectId !== source.project || String(result.teamVersion ?? 0) !== source.version) throw new Error();
       setData(result);
     } catch (error) {
+      if (genRef.current !== gen) return;
       if ((error as { code?: string })?.code === 'protocol.capability_missing') setData({ definitions: [] });
       else setFailed(true);
     }
-    finally { setBusy(false); }
+    finally {
+      if (genRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
   }
   if (!data) return <button className="ide-chip" type="button" disabled={busy} onClick={() => void load()}>
     <Icon name="stack" />{t(failed ? 'specialists-refresh' : 'specialists-title')}

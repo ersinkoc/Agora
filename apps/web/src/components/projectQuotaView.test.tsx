@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
-import { quotaViewOf, setQuotaViewAccess, type QuotaViewAccess } from '../net/quotaView';
+import { quotaViewOf, setQuotaViewAccess, type ProjectQuotaView, type QuotaViewAccess } from '../net/quotaView';
 import { ProjectQuotaPanel, ProjectQuotaViewDialog } from './ProjectQuotaView';
 import { ProjectMenu } from './SidebarProjects';
 
@@ -65,5 +65,25 @@ describe('a project\'s plan limits (ADR-0156 slice 2, t-2155)', () => {
     act(() => root.render(<ProjectQuotaViewDialog access={refused} projectId="p1" name="Agora" onClose={() => undefined} />));
     await flush();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(t('quota-view-failed'));
+  });
+
+  it('resets to loading immediately when projectId changes (F516991)', async () => {
+    let resolveB!: (v: ProjectQuotaView) => void;
+    const access: QuotaViewAccess = {
+      view: vi.fn((projectId: string) => projectId === 'p1'
+        ? Promise.resolve<ProjectQuotaView>({ share: true, now: 1000, routes: [{ route: 'route-alpha', kind: 'claude', window: '5h', state: 'fresh', level: 'ok', reason: '', ready: true, observedAt: 900, resetsAt: 2000, machine: 'm1', grouped: true }], allowed: [], agents: [], notShared: [] })
+        : new Promise<ProjectQuotaView>((r) => { resolveB = r; })),
+    };
+    act(() => root.render(<ProjectQuotaViewDialog access={access} projectId="p1" name="P1" onClose={() => undefined} />));
+    await flush();
+    expect(document.body.textContent).toContain('route-alpha');
+
+    act(() => root.render(<ProjectQuotaViewDialog access={access} projectId="p2" name="P2" onClose={() => undefined} />));
+    expect(document.body.textContent).not.toContain('route-alpha');
+    expect(document.querySelector('[role="status"]')?.textContent).toContain(t('quota-view-loading'));
+
+    await act(async () => { resolveB({ share: true, now: 1000, routes: [{ route: 'route-beta', kind: 'claude', window: '5h', state: 'fresh', level: 'ok', reason: '', ready: true, observedAt: 900, resetsAt: 2000, machine: 'm1', grouped: true }], allowed: [], agents: [], notShared: [] }); });
+    await flush();
+    expect(document.body.textContent).toContain('route-beta');
   });
 });

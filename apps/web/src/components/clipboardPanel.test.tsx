@@ -187,4 +187,35 @@ describe('the Clipboard tab with the shared clipboard', () => {
     expect(amber.paste).not.toHaveBeenCalled();
     expect(host.textContent).toContain('It is no longer there: it expired or was cleared.');
   });
+
+  it('ignores duplicate paste clicks while taking an item is still in flight', async () => {
+    const amber = terminal('claude · amber');
+    amber.field.focus();
+    const resolvers: ((v: string | undefined) => void)[] = [];
+    const takeCalls: string[] = [];
+    const state: SharedState = { status: 'ready', entries: [entry('ab12', 'echo hi')], send: true, sent: new Set() };
+    const view: SharedView = {
+      subscribe: () => () => {},
+      state: () => state,
+      refresh: async () => {},
+      share: async () => 'sent',
+      setSend: () => {},
+      take: (e) => {
+        takeCalls.push(e.id);
+        return new Promise((r) => { resolvers.push(r); });
+      },
+      hide: () => {},
+      expire: () => {},
+      open: () => {},
+    };
+    await act(async () => root.render(<ClipboardPanel now={60_000} shared={view} />));
+    const btn = host.querySelector<HTMLButtonElement>('[data-clipboard-shared] [data-clipboard-paste]')!;
+    act(() => {
+      btn.click();
+      btn.click();
+    });
+    expect(takeCalls).toHaveLength(1);
+    await act(async () => { resolvers[0]?.('echo hi'); });
+    expect(amber.paste).toHaveBeenCalledTimes(1);
+  });
 });

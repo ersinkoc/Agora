@@ -49,20 +49,25 @@ export function BoardRecoverNotice({ projectId, project }: { projectId: string; 
   const [said, setSaid] = useState<Said>();
   const [asked, setAsked] = useState(0);
   const gen = useRef(0);
+  const downloading = useRef(false);
   // One RESET at a time, whatever the order in which React delivers the clicks (agent-193's review, N1).
   const resetting = useRef(false);
   useEffect(() => {
     if (!api) return;
     const at = ++gen.current;
+    downloading.current = false;
+    resetting.current = false;
     setSaved(undefined); setDownloaded(undefined); setBusy(undefined); setConfirming(false);
     // A refusal (not the owner after all, a lost link) shows nothing: the notice is only for an answer with a record.
     api.status(projectId).then(s => { if (gen.current === at) setSaved(s); }, () => {});
   }, [api, projectId, asked]);
+  useEffect(() => () => { gen.current++; downloading.current = false; resetting.current = false; }, []);
   if (!api) return null;
   // Ask again from the start: the record changed under this window (another window reset it, or it was replaced).
   const again = (key: string) => { setSaid({ key, tone: 'danger' }); setAsked(n => n + 1); };
   const download = async () => {
-    if (!saved || busy) return;
+    if (!saved || busy || downloading.current || resetting.current) return;
+    downloading.current = true;
     const at = gen.current;
     setBusy('download'); setSaid(undefined);
     try {
@@ -81,7 +86,10 @@ export function BoardRecoverNotice({ projectId, project }: { projectId: string; 
     } catch (e) {
       if (gen.current === at) setSaid({ key: recoverErrorKey(e), tone: 'danger' });
     } finally {
-      if (gen.current === at) setBusy(undefined);
+      if (gen.current === at) {
+        downloading.current = false;
+        setBusy(undefined);
+      }
     }
   };
   const reset = async () => {

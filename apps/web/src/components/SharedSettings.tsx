@@ -115,6 +115,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
   const choices = useMemo(() => kinds ?? knownKindChoices(readKnown(storage())), [kinds]);
   const id = useId();
   const loadGen = useRef(0);
+  const filesGen = useRef(0);
   const busyRef = useRef(false);
   const load = useCallback(() => {
     const gen = ++loadGen.current;
@@ -125,9 +126,10 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
   }, [source]);
   useEffect(() => {
     busyRef.current = false;
-    setItems(undefined); setDraft(undefined); setError(undefined); setRemoving(undefined); setBusy(false);
+    filesGen.current++;
+    setItems(undefined); setDraft(undefined); setError(undefined); setRemoving(undefined); setFileNote(undefined); setBusy(false);
     void load();
-    return () => { loadGen.current++; busyRef.current = false; };
+    return () => { loadGen.current++; filesGen.current++; busyRef.current = false; };
   }, [load]);
   const list = Array.isArray(items) ? items : [];
   const projectLabel = (p: string) => (p ? projects.find((x) => x.projectId === p)?.label ?? p : t('shared-scope-all'));
@@ -156,7 +158,9 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
       busyRef.current = false;
       setBusy(false);
       if (!r.ok) { setError(publishErrorKey(r)); return; }
+      filesGen.current++;
       setDraft(undefined);
+      setFileNote(undefined);
       setError(undefined);
       void load();
     } catch {
@@ -190,6 +194,8 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
   };
   const edit = (x: SharedItem) => {
     const m = x.mcp;
+    filesGen.current++;
+    setFileNote(undefined);
     setError(undefined);
     if (x.kind === 'system_prompt') {
       setDraft({ ...EMPTY, name: x.name, runs: 'prompt', projectId: x.scope.projectId, kinds: [...x.scope.kinds],
@@ -214,13 +220,23 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
   const fileInput = useRef<HTMLInputElement>(null);
   // Files the person picked to go beside SKILL.md: each read as text, kept under its own name, and refused in words when it cannot be shared.
   const addFiles = async (picked: File[]) => {
+    const gen = ++filesGen.current;
     let note: { key: string; name: string } | undefined;
     const added: SkillFileDef[] = [];
     for (const f of picked) {
-      const r = skillFileFrom(f.name, new Uint8Array(await f.arrayBuffer()));
+      let bytesRead: Uint8Array;
+      try {
+        bytesRead = new Uint8Array(await f.arrayBuffer());
+      } catch {
+        if (filesGen.current !== gen) return;
+        continue;
+      }
+      if (filesGen.current !== gen) return;
+      const r = skillFileFrom(f.name, bytesRead);
       if (!r.ok) { note = { key: `shared-skill-file-${r.why}`, name: f.name }; continue; }
       added.push(r.file);
     }
+    if (filesGen.current !== gen) return;
     setFileNote(note);
     if (added.length > 0) setDraft((d) => (d ? { ...d, otherFiles: [...d.otherFiles.filter((o) => !added.some((a) => a.path.toLowerCase() === o.path.toLowerCase())), ...added] } : d));
   };
@@ -228,7 +244,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
 
   return (
     <SettingsCard id="shared" icon="puzzle" title={t('settings-shared')} description={t('shared-desc')}
-      end={!draft && canSign ? <Button size="sm" onClick={() => { setError(undefined); setDraft(EMPTY); }}><Icon name="plus" className="size-3.5" />{t('shared-add')}</Button>
+      end={!draft && canSign ? <Button size="sm" onClick={() => { filesGen.current++; setFileNote(undefined); setError(undefined); setDraft(EMPTY); }}><Icon name="plus" className="size-3.5" />{t('shared-add')}</Button>
         : list.length > 0 ? <Pill>{t('shared-count', { count: list.length })}</Pill> : undefined}>
       {Array.isArray(items) && canSign && !draft && guide.state !== 'current' && <SettingsBlock>
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2" data-shared-guide={guide.state}>
@@ -373,7 +389,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
             <span aria-hidden className="set-form__label" />
             <div className="set-form__actions">
               <Button type="submit" variant="primary" disabled={busy}>{t(list.some((x) => x.name === draft.name) ? 'shared-publish-change' : 'shared-publish')}</Button>
-              <Button onClick={() => { setDraft(undefined); setError(undefined); }} disabled={busy}>{t('shared-cancel')}</Button>
+              <Button onClick={() => { filesGen.current++; setFileNote(undefined); setDraft(undefined); setError(undefined); }} disabled={busy}>{t('shared-cancel')}</Button>
             </div>
           </div>
         </form>

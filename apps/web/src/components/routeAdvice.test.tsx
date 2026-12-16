@@ -68,4 +68,27 @@ describe('where a task could go (ADR-0156 slice 2, t-2155)', () => {
       expect(t(adviceReasonKey(r)), r).not.toBe(adviceReasonKey(r));
     }
   });
+
+  it('resets and ignores stale advice responses when the task changes', async () => {
+    let resolveFirst!: (v: ReturnType<typeof adviceOf>) => void;
+    const first = new Promise<ReturnType<typeof adviceOf>>((res) => { resolveFirst = res; });
+    const advice = vi.fn((_p: string, _b: string, taskId: string) =>
+      taskId === 't-1' ? first : Promise.resolve(adviceOf({ share: true, nowMs: NOW, holderAgentId: 'laptop/agent-t2' })),
+    );
+    const access: QuotaViewAccess = { view: vi.fn(), advice };
+    act(() => root.render(<RouteAdviceSection access={access} projectId="p1" boardNode="laptop" taskId="t-1" />));
+    act(() => button(t('route-advice-show')).click());
+    expect(host.textContent).toContain(t('route-advice-loading'));
+
+    act(() => root.render(<RouteAdviceSection access={access} projectId="p1" boardNode="laptop" taskId="t-2" />));
+    expect(button(t('route-advice-show'))).toBeTruthy();
+
+    await act(async () => {
+      resolveFirst(adviceOf({ share: true, nowMs: NOW, holderAgentId: 'laptop/agent-t1' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.textContent).not.toContain('laptop/agent-t1');
+    expect(button(t('route-advice-show'))).toBeTruthy();
+  });
 });

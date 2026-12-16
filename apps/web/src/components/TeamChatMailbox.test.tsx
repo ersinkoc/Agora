@@ -150,4 +150,21 @@ describe('TeamChatMailbox', () => {
     expect(host.querySelector('[data-notice-id="flow-1"]')?.textContent).not.toContain('to you');
     expect(order()).toEqual(['flow-1', 'same-1', 'm', 'm', 'mine-1']);
   });
+
+  it('clears reading, selection, and search query when folderKey changes', async () => {
+    await act(async () => root.render(
+      <TeamChatMailbox messages={messages} fleet={demoAgents} now={now} title="All messages" folderKey="all" />,
+    ));
+    const row = host.querySelector<HTMLButtonElement>('[role="option"]');
+    expect(row).not.toBeNull();
+    await act(async () => { row!.click(); });
+    expect(host.querySelector('.chat-mailbox')?.classList.contains('chat-mailbox--reading')).toBe(true);
+    expect(host.querySelector('.chat-mailbox')?.classList.contains('chat-mailbox--picked')).toBe(true);
+
+    await act(async () => root.render(
+      <TeamChatMailbox messages={messages} fleet={demoAgents} now={now} title="To me" folderKey="to-me" />,
+    ));
+    expect(host.querySelector('.chat-mailbox')?.classList.contains('chat-mailbox--reading')).toBe(false);
+    expect(host.querySelector('.chat-mailbox')?.classList.contains('chat-mailbox--picked')).toBe(false);
+  });
 });

@@ -66,3 +66,67 @@ it.each([true, false])('only offers a replacement for the inspected revision, ma
     expect(closed.start).not.toHaveBeenCalled();
   } finally { act(() => root.unmount()); host.remove(); }
 });
+
+it('drops stale inspect results and rejections from an earlier open (F516910)', async () => {
+  setLanguage('en');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const agent: AgentTileModel = { id: 'm/a', name: 'Parser', accent: '#fff', machineId: 'm', machine: 'Laptop',
+    closed: true, workspace: '/a', state: 'idle', terminal: true, preview: '' };
+  const plan = { agentId: 'a', runId: 'abc', path: '/a', projectId: 'p', kind: 'probe', accountId: 'none',
+    settings: [], launchOptions: [], skipsPermissions: false, sessionId: 'last' };
+  let rejectFirst!: (reason?: unknown) => void;
+  let resolveSecond!: (value: typeof plan) => void;
+  let call = 0;
+  const closed = {
+    available: () => true,
+    inspect: vi.fn(() => (++call === 1
+      ? new Promise<typeof plan>((_res, rej) => { rejectFirst = rej; })
+      : new Promise<typeof plan>((res) => { resolveSecond = res; }))),
+    start: vi.fn(async () => {}),
+  };
+  try {
+    act(() => root.render(<RestartAgentContext.Provider value={{ closed, plan: vi.fn(), open: vi.fn() }}>
+      <RestartClosed agent={agent} />
+    </RestartAgentContext.Provider>));
+    await act(async () => host.querySelector('button')!.click());
+    const cancel = Array.from(document.querySelectorAll('button')).find(b => b.textContent === t('start-cancel'))!;
+    await act(async () => cancel.click());
+    await act(async () => host.querySelector('button')!.click());
+    await act(async () => { resolveSecond(plan); });
+    await act(async () => { rejectFirst(new Error('stale')); });
+    expect(document.body.querySelector('[role="alert"]')).toBeNull();
+    expect(Array.from(document.querySelectorAll('button')).find(b => b.textContent === t('restart-last'))).toBeDefined();
+  } finally { act(() => root.unmount()); host.remove(); }
+});
+
+it('ignores a second confirm click while closed.start is in flight', async () => {
+  setLanguage('en');
+  const agent: AgentTileModel = { id: 'm/a', name: 'Parser', accent: '#fff', machineId: 'm', machine: 'Laptop',
+    closed: true, workspace: '/a', state: 'idle', terminal: true, preview: '' };
+  const plan = { agentId: 'a', runId: 'abc', path: '/a', projectId: 'p', kind: 'probe', accountId: 'none',
+    settings: [], launchOptions: [], skipsPermissions: false, sessionId: 'last' };
+  let resolveStart!: () => void;
+  const start = vi.fn(() => new Promise<void>((r) => { resolveStart = r; }));
+  const inspect = vi.fn(async () => plan);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <RestartAgentContext.Provider value={{ closed: { available: () => true, inspect, start }, plan: vi.fn(), open: vi.fn() }}>
+        <RestartClosed agent={agent} />
+      </RestartAgentContext.Provider>,
+    ));
+    await act(async () => host.querySelector('button')!.click());
+    await act(async () => {});
+    const primary = document.body.querySelector<HTMLButtonElement>('[role="dialog"] button.button--primary')!;
+    await act(async () => {
+      primary.click();
+      primary.click();
+    });
+    expect(start).toHaveBeenCalledTimes(1);
+    await act(async () => { resolveStart(); });
+  } finally { act(() => root.unmount()); host.remove(); }
+});

@@ -26,6 +26,15 @@ export default function Specialists({ project, node, version, rows, send }: Prop
   const [unsupported, setUnsupported] = useState(false);
   const [failed, setFailed] = useState(false);
   const [refresh, reload] = useState(0);
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => {
+    genRef.current++;
+    busyRef.current = false;
+    setBusy(false);
+    setDraft(undefined);
+    return () => { genRef.current++; busyRef.current = false; };
+  }, [node, project, version]);
   const sendNow = useRef(send);
   useEffect(() => { sendNow.current = send; }, [send]);
   const request = async (action: Request) => {
@@ -50,15 +59,24 @@ export default function Specialists({ project, node, version, rows, send }: Prop
   if (unsupported) return null;
   const ready = !!data && String(data.teamVersion ?? 0) === version && !busy;
   async function save(action: Request) {
-    if (!ready) return;
+    if (!ready || busyRef.current) return;
+    busyRef.current = true;
+    const gen = ++genRef.current;
     setBusy(true);
     setFailed(false);
     try {
       await request(action);
+      if (genRef.current !== gen) return;
       setDraft(undefined);
       reload(n => n + 1);
-    } catch { setFailed(true); }
-    finally { setBusy(false); }
+    } catch {
+      if (genRef.current === gen) setFailed(true);
+    } finally {
+      if (genRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
   }
   const agentLabel = (row?: TeamRow<AgentTileModel>) => row?.agent
     ? t('flow-part-who', { agent: visible(row.agent.name), machine: visible(row.agent.machine) })

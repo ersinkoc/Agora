@@ -36,24 +36,26 @@ export function SignInRequest({ request, machine, agentName, outcome, onSignIn, 
   // A terminal method's terminal: the machine's answer, or after a reload the snapshot's.
   const [terminalId, setTerminalId] = useState<string | undefined>(request.terminalId);
   const busyRef = useRef(false);
+  const reqGen = useRef(0);
   const live = useRef(true);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  useEffect(() => { live.current = true; return () => { live.current = false; reqGen.current++; }; }, []);
   const key = `${request.node}/${request.agentId}`;
-  useEffect(() => { busyRef.current = false; setState(request.terminalId ? 'sent' : 'idle'); setFailure(undefined); setTerminalId(request.terminalId); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { reqGen.current++; busyRef.current = false; setState(request.terminalId ? 'sent' : 'idle'); setFailure(undefined); setTerminalId(request.terminalId); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const agent = visible(agentName || kindWords(request.kind || 'agent'));
   const choose = async (m: SignInMethodV) => {
     if (busyRef.current) return;
     busyRef.current = true;
+    const gen = reqGen.current;
     setState('busy');
     setFailure(undefined);
     try {
       const r = await onSignIn(m);
-      if (!live.current) return;
+      if (!live.current || reqGen.current !== gen) return;
       if (r.code) { setFailure(signInErrorKey(r.code)); setState('idle'); } else { setTerminalId(r.terminalId || undefined); setState('sent'); }
     } catch {
-      if (live.current) { setFailure(signInErrorKey(undefined)); setState('idle'); }
+      if (live.current && reqGen.current === gen) { setFailure(signInErrorKey(undefined)); setState('idle'); }
     } finally {
-      busyRef.current = false;
+      if (reqGen.current === gen) busyRef.current = false;
     }
   };
   const ended = state === 'sent' ? outcome : undefined;

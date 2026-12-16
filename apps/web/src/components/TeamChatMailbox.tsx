@@ -128,7 +128,13 @@ export function TeamChatMailbox({
   const [viewH, setViewH] = useState(600);
   const ROW_EST = 78;
 
-  useEffect(() => { setShowActivity(folderKey === 'activity'); }, [folderKey]);
+  useEffect(() => {
+    setShowActivity(folderKey === 'activity');
+    setQuery('');
+    setSelectedKey(undefined);
+    setMobileReading(false);
+    setScrollTop(0);
+  }, [folderKey]);
 
   const parsed = useMemo(() => {
     const q = query.trim().toLowerCase();

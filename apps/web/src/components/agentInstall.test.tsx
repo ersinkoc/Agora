@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import { actionBytes, type InstallAction, type InstallFinished, type InstallPlan, type Package } from '../net/agentInstall';
 import { InstallDialog, InstallList, type InstallActions } from './AgentInstall';
 
@@ -251,5 +251,78 @@ describe('installing an agent from the window', () => {
     expect(plan).toHaveBeenCalledWith('laptop', 'registry-goose', '');
     await until('Install');
     expect(document.querySelector('[role=alertdialog]')).not.toBeNull();
+  });
+
+  it('ignores a stale plan response when the package changes before it resolves (F516904)', async () => {
+    let resolveAlpha!: (p: InstallPlan) => void;
+    let resolveBeta!: (p: InstallPlan) => void;
+    const alphaPkg = pkg(PLAN.action.name, 'missing', { version: PLAN.action.version });
+    const betaPkg = pkg(TREE.action.name, 'missing', { version: TREE.action.version });
+    const actions: InstallActions = {
+      list: async () => [],
+      plan: (_node, name) => new Promise((r) => {
+        if (name === PLAN.action.name) resolveAlpha = r;
+        else resolveBeta = r;
+      }),
+      install: async () => 'install-1',
+    };
+    act(() => root.render(<InstallDialog machine={MACHINE} pkg={alphaPkg} actions={actions} finished={[]} onClose={() => {}} />));
+    act(() => root.render(<InstallDialog machine={MACHINE} pkg={betaPkg} actions={actions} finished={[]} onClose={() => {}} />));
+    await act(async () => { resolveBeta(TREE); await settle(); });
+    await until(TREE.action.version);
+    await act(async () => { resolveAlpha(PLAN); await settle(); });
+    expect(text()).toContain(TREE.action.version);
+    expect(text()).not.toContain(PLAN.action.version);
+  });
+
+  it('ignores double-clicks on PersonalVersion read button before re-render (F516948)', async () => {
+    let resolveRead!: (v: string) => void;
+    const readVersion = vi.fn(() => new Promise<string>((r) => { resolveRead = r; }));
+    const actions: InstallActions = {
+      list: vi.fn(async () => [{
+        name: 'claude',
+        display: 'Claude',
+        publisher: 'Anthropic',
+        yours: true,
+        state: 'missing',
+        version: '1.0.0',
+        installedVersion: '',
+        kept: [],
+      } as never]),
+      readVersion,
+      plan: vi.fn(),
+      install: vi.fn(),
+    };
+    act(() => root.render(<InstallList machine={MACHINE} actions={actions} finished={[]} />));
+    await settle();
+    const btn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(t('install-read-version'))) as HTMLButtonElement;
+    await act(async () => {
+      btn.click();
+      btn.click();
+    });
+    expect(readVersion).toHaveBeenCalledTimes(1);
+    expect(btn.disabled).toBe(true);
+    await act(async () => { resolveRead('1.2.3'); });
+    expect(btn.disabled).toBe(false);
+    expect(host.textContent).toContain('1.2.3');
+  });
+
+  it('clears previous machine list and failure when machine.id changes (F516988)', async () => {
+    let resolveB!: (l: Package[]) => void;
+    const actions: InstallActions = {
+      list: vi.fn((node: string) => {
+        if (node === 'machineA') return Promise.resolve([pkg('alpha-pkg', 'missing')]);
+        return new Promise<Package[]>((r) => { resolveB = r; });
+      }),
+      plan: vi.fn(),
+      install: vi.fn(),
+    };
+    act(() => root.render(<InstallList machine={{ id: 'machineA', name: 'A' }} actions={actions} finished={[]} />));
+    await settle();
+    expect(text()).toContain('alpha-pkg');
+    act(() => root.render(<InstallList machine={{ id: 'machineB', name: 'B' }} actions={actions} finished={[]} />));
+    expect(text()).not.toContain('alpha-pkg');
+    await act(async () => { resolveB([pkg('beta-pkg', 'missing')]); await settle(); });
+    expect(text()).toContain('beta-pkg');
   });
 });

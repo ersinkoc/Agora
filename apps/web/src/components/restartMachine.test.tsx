@@ -3,7 +3,7 @@
 // machine away and back (a newer link), and says a refusal in words, with the wait the machine asked for.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { CommandError } from '../net/live';
 import { NODE_RESTART_CAPABILITY, RESTART_BACK_WITHIN_MS, restartable } from '../net/nodeRestart';
@@ -106,4 +106,15 @@ it('restarts the hub-local machine only under hub.restart.plain.v1, follows the 
     await act(async () => { button('Restart')?.click(); });
     expect(text()).toContain(t(key));
   }
+});
+
+it('ignores rapid double-click on Restart before re-render (F516923)', () => {
+  const onRestart = vi.fn(() => new Promise<void>(() => {}));
+  act(() => root.render(<RestartMachine machine={machine} onRestart={onRestart} onClose={() => {}} />));
+  const btn = button('Restart') as HTMLButtonElement;
+  act(() => {
+    btn.click();
+    btn.click();
+  });
+  expect(onRestart).toHaveBeenCalledTimes(1);
 });

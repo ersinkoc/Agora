@@ -282,4 +282,14 @@ describe('FilesView search navigation', () => {
     } else await click(button(previous ? 'files-find-prev' : 'files-find-next'));
     expect(count()).toBe(t('files-find-at', { used: expected, total: switchTab ? 3 : 5 }));
   });
+
+  it('clears secretNote when files prop changes (F516995)', async () => {
+    const filesA = { list: async () => [{ name: '.env', isDir: false, size: 10, secret: true }], read: async () => new Uint8Array() };
+    const filesB = { list: async () => [{ name: 'README.md', isDir: false, size: 20 }], read: async () => new Uint8Array() };
+    await act(async () => { root.render(<FilesView files={filesA} />); });
+    await act(async () => { host.querySelector<HTMLElement>('[data-path=".env"]')!.click(); });
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('.env');
+    await act(async () => { root.render(<FilesView files={filesB} />); });
+    expect(host.querySelector('[role="status"]')).toBeNull();
+  });
 });

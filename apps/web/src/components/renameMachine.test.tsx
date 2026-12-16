@@ -3,7 +3,7 @@
 // name over the hub's limit before it is sent, and says why the hub refused one.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import { RenameMachine } from './RenameMachine';
 import { MachineFacts, MachineName } from './machineFacts';
@@ -58,4 +58,16 @@ it('keeps a named machine\'s name alone on its title, and says its host name and
   // The id once, when it is the host name.
   act(() => root.render(<span data-facts><MachineFacts m={{ ...m, id: 'laptop' }} now={4000} /></span>));
   expect(document.querySelector('[data-facts]')?.textContent).toMatch(/^Linux · Laptop · heard/);
+});
+
+it('ignores rapid double-submit before re-render (F516922)', () => {
+  const onRename = vi.fn(() => new Promise<string | undefined>(() => {}));
+  act(() => root.render(<RenameMachine m={machine} onRename={onRename} onClose={() => {}} />));
+  type('New Name');
+  const form = field()?.closest('form') as HTMLFormElement;
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(onRename).toHaveBeenCalledTimes(1);
 });

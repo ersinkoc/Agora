@@ -40,7 +40,14 @@ export function WorkspaceCleanup({ machine, actions, onClose, initial, only }: {
   const busyRef = useRef(false);
   // Each listing asked for; an answer to an older one (the machine or the agent changed meanwhile) is dropped.
   const asked = useRef(0);
+  const cleanGen = useRef(0);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    cleanGen.current++;
+    busyRef.current = false;
+    setBusy(false);
+    return () => { cleanGen.current++; busyRef.current = false; };
+  }, [machine.id, only?.branch, only?.folder]);
   useEffect(() => {
     if (initial) return;
     const mine = ++asked.current;
@@ -64,16 +71,19 @@ export function WorkspaceCleanup({ machine, actions, onClose, initial, only }: {
   const run = async (paths: string[], buildOnly: boolean) => {
     if (busyRef.current || paths.length === 0) return;
     busyRef.current = true;
+    const gen = ++cleanGen.current;
     setBusy(true);
     setFailure(undefined);
     try {
       const outcomes = await actions.clean(machine.id, paths, buildOnly);
-      if (mounted.current) setDone(outcomes);
+      if (mounted.current && cleanGen.current === gen) setDone(outcomes);
     } catch (e) {
-      if (mounted.current) setFailure(workspacesErrorKey((e as { code?: string })?.code));
+      if (mounted.current && cleanGen.current === gen) setFailure(workspacesErrorKey((e as { code?: string })?.code));
     } finally {
-      busyRef.current = false;
-      if (mounted.current) setBusy(false);
+      if (cleanGen.current === gen) {
+        busyRef.current = false;
+        if (mounted.current) setBusy(false);
+      }
     }
   };
   const freed = (done ?? []).reduce((n, o) => n + o.freedBytes, 0);

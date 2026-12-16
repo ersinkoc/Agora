@@ -3,7 +3,7 @@ import { lazyPart, PartBoundary } from './UpdatedNotice';
 import { RoleBrief, type BriefSource } from './RoleBrief';
 import { roleIcons } from './kit/RoleBadge';
 import * as Dialog from '@radix-ui/react-dialog';
-import { createContext, useContext, useEffect, useId, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { refusedByMachines, type TeamRefusals } from '../net/teamRefused';
 import { TeamKeptNotices } from './KeptTeam';
 import { noMailWhy, reachWords, showsNoMail, showsWakesOnMail } from './NoMailChip';
@@ -270,6 +270,15 @@ export function GuideSection({ source, projectId, agents }: { source: SharedSour
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [gen, setGen] = useState(0);
+  const busyRef = useRef(false);
+  const shareGen = useRef(0);
+  useEffect(() => {
+    shareGen.current++;
+    busyRef.current = false;
+    setBusy(false);
+    setError(undefined);
+    return () => { shareGen.current++; busyRef.current = false; };
+  }, [source, projectId]);
   useEffect(() => {
     let live = true;
     source.list().then((next) => { if (live) setItems(next); }, () => { if (live) setItems('failed'); });
@@ -280,15 +289,22 @@ export function GuideSection({ source, projectId, agents }: { source: SharedSour
   // Shared with one other project only: this project's agents do not get it.
   const elsewhere = !!item && !!item.scope.projectId && item.scope.projectId !== projectId;
   const share = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const cur = ++shareGen.current;
     setBusy(true);
     setError(undefined);
     try {
       const r = await source.publish(guideItem(), { projectId: elsewhere ? '' : item?.scope.projectId ?? '', kinds: [] }, item?.issuedMs);
+      if (shareGen.current !== cur) return;
       if (!r.ok) setError(publishErrorKey(r)); else setGen((g) => g + 1);
     } catch {
-      setError(publishErrorKey({ code: 'hub.unreachable' }));
+      if (shareGen.current === cur) setError(publishErrorKey({ code: 'hub.unreachable' }));
     } finally {
-      setBusy(false);
+      if (shareGen.current === cur) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
   const line = state === 'none' || elsewhere ? 'team-guide-none' : state === 'other' ? 'team-guide-other' : 'team-guide-current';
@@ -403,20 +419,41 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const [ask, setAsk] = useState<'leader' | 'role'>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const busyRef = useRef(false);
+  const teamGen = useRef(0);
+  useEffect(() => {
+    teamGen.current++;
+    busyRef.current = false;
+    setBusy(false);
+    setError(undefined);
+    setAsk(undefined);
+    setAllowing(false);
+    setCoordinating(undefined);
+    setStarting(undefined);
+    setStartFromAgent(undefined);
+    setBrief('');
+    return () => { teamGen.current++; busyRef.current = false; };
+  }, [board.projectId]);
   const send = source?.send;
   // A stale team's members are not known here: no change is offered until the window has the whole team again.
   const act = send && !team?.stale ? async (change: TeamChange): Promise<boolean> => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    const cur = ++teamGen.current;
     setBusy(true);
     setError(undefined);
     try {
       await send(teamRequest(target, team, change));
-      setAsk(undefined);
-      return true;
+      if (teamGen.current === cur) setAsk(undefined);
+      return teamGen.current === cur;
     } catch (e) {
-      setError(teamRefusal(e));
+      if (teamGen.current === cur) setError(teamRefusal(e));
       return false;
     } finally {
-      setBusy(false);
+      if (teamGen.current === cur) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   } : undefined;
   // t-2128: the leader's permission, for its current run, only where the writer keeps one and the leader runs now.
@@ -430,33 +467,44 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const permission = permissionState(grant, leader?.member, now);
   const renewing = permission === 'in-force' || permission === 'expired';
   const removePermission = async () => {
-    if (!send) return;
+    if (!send || busyRef.current) return;
+    busyRef.current = true;
+    const cur = ++teamGen.current;
     setBusy(true);
     setError(undefined);
     try {
       await send({ node: target.writer?.id ?? '', body: { teamGrantSet: endGrant(team?.projectId ?? target.projectId, team?.version ?? '0') } });
     } catch (e) {
-      setError(teamRefusal(e));
+      if (teamGen.current === cur) setError(teamRefusal(e));
     } finally {
-      setBusy(false);
+      if (teamGen.current === cur) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
   const allow = async (choice: PermissionChoice) => {
     const boundRun = leader?.member.boundRun;
-    if (!grants || !send || !leader || !boundRun) return;
+    if (!grants || !send || !leader || !boundRun || busyRef.current) return;
+    busyRef.current = true;
+    const cur = ++teamGen.current;
     setBusy(true);
     setError(undefined);
     try {
       // The writer keeps the team under the folded project id it sent (the team's own); the leader is its local agent id.
       const set = await grants.sign({ projectId: team?.projectId ?? target.projectId, leader: leader.member.identity, boundRun,
         heldVersion: team?.version ?? '0', actions: choice.actions, hours: choice.hours, includeSkipPermissions: choice.includeSkipPermissions });
+      if (teamGen.current !== cur) return;
       if (!set) { setError('team-refused'); return; }
       await send({ node: target.writer?.id ?? '', body: { teamGrantSet: set } });
-      setAllowing(false);
+      if (teamGen.current === cur) setAllowing(false);
     } catch (e) {
-      setError(teamRefusal(e));
+      if (teamGen.current === cur) setError(teamRefusal(e));
     } finally {
-      setBusy(false);
+      if (teamGen.current === cur) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
   const held = new Set(rows.map((r) => JSON.stringify(r.member.identity)));

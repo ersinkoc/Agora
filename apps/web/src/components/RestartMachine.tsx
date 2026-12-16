@@ -37,8 +37,16 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
   const [failure, setFailure] = useState<{ code: string; retry?: number }>();
   const [sent, setSent] = useState<{ gen: number; atMs: number; away: boolean }>();
   const [now, setNow] = useState(() => Date.now());
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => {
+    genRef.current++;
+    busyRef.current = false;
+    setBusy(false);
+    setFailure(undefined);
+    setSent(undefined);
+    return () => { genRef.current++; busyRef.current = false; };
+  }, [machine.id]);
   // Away once after the send: a link that comes back after that is the restarted one, even where the window missed its generation.
   useEffect(() => {
     const down = machine.hubLocal ? !linkLive || !machine.online : !machine.online;
@@ -52,19 +60,24 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
   }, [sent, stage]);
   const stale = !sent && !restartable(machine, hubCanPlainRestart);
   const send = async () => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const reqGen = ++genRef.current;
     setBusy(true);
     setFailure(undefined);
     const gen = machine.linkGen ?? 0;
     try {
       await onRestart(machine.id);
-      if (mounted.current) { setNow(Date.now()); setSent({ gen, atMs: Date.now(), away: false }); }
+      if (genRef.current === reqGen) { setNow(Date.now()); setSent({ gen, atMs: Date.now(), away: false }); }
     } catch (e) {
       const err = e as { code?: string; params?: Record<string, unknown> };
       const retry = Number(err?.params?.retry_after_s);
-      if (mounted.current) setFailure({ code: err?.code ?? 'error', ...(Number.isFinite(retry) && retry > 0 ? { retry } : {}) });
+      if (genRef.current === reqGen) setFailure({ code: err?.code ?? 'error', ...(Number.isFinite(retry) && retry > 0 ? { retry } : {}) });
     } finally {
-      if (mounted.current) setBusy(false);
+      if (genRef.current === reqGen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
   const stageText = stage === 'back' ? t('machine-restart-back') : stage === 'late' ? t('machine-restart-late', { name: isolated(machine.name) }) : t('machine-restart-waiting');

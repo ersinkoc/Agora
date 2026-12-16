@@ -338,4 +338,28 @@ describe('the words about skills', () => {
     await click(button('Bir beceri'));
     expect(host.textContent).toContain('Claude Code, Codex, opencode ve WrongStack ajanları becerileri yükler');
   });
+
+  it('drops stale skill file reads when the draft is cancelled or superseded', async () => {
+    const f = fake([]);
+    await render(f.source);
+    await click(button('Add'));
+    await click(button('A skill'));
+    let resolveSlow!: (buf: ArrayBuffer) => void;
+    const slowFile = new File([''], 'stale.txt', { type: 'text/plain' });
+    Object.defineProperty(slowFile, 'arrayBuffer', {
+      value: () => new Promise<ArrayBuffer>((res) => { resolveSlow = res; }),
+    });
+    const input = host.querySelector<HTMLInputElement>('input[data-skill-file-input]')!;
+    await act(async () => {
+      Object.defineProperty(input, 'files', { configurable: true, value: [slowFile] });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await click(button('Cancel'));
+    await click(button('Add'));
+    await click(button('A skill'));
+    await act(async () => {
+      resolveSlow(new TextEncoder().encode('stale').buffer);
+    });
+    expect(host.textContent).not.toContain('stale.txt');
+  });
 });

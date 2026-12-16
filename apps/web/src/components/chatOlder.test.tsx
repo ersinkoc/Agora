@@ -158,3 +158,27 @@ it('opens only the latest fresh-start notice and keeps archive pages separate fr
   expect(dialog()?.textContent).toContain('The saved session changed');
   expect(dialog()?.textContent).not.toContain('entry 18');
 });
+
+it('drops stale loadOlder lines when the chat source changes mid-request', async () => {
+  let resolveOlderA!: (v: { lines: ChatLine[]; more: boolean }) => void;
+  const srcA: ChatSource = {
+    connect(on) { on([line(20)], true); return { close() {} }; },
+    older: () => new Promise(r => { resolveOlderA = r; }),
+  };
+  const srcB: ChatSource = {
+    connect(on) { on([line(30)], true); return { close() {} }; },
+    older: async () => ({ lines: [], more: false }),
+  };
+  act(() => root.render(<PromptBox agent={agent} source={srcA} send={async () => true} />));
+  await flush();
+  await act(async () => { older()?.click(); });
+
+  act(() => root.render(<PromptBox agent={{ ...agent, id: 'm1/a-2' }} source={srcB} send={async () => true} />));
+  await flush();
+  await act(async () => {
+    resolveOlderA({ lines: [{ ...line(10), text: 'SECRET-FROM-A' }], more: false });
+  });
+  await flush();
+  expect(host.textContent).not.toContain('SECRET-FROM-A');
+  expect(host.textContent).toContain('entry 30');
+});

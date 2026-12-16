@@ -93,6 +93,8 @@ export function FilesView({ files, load, changed, compact = false, held }: {
     setHit(0);
     setOnlyChanged(false);
     setQuery('');
+    setSecretNote(undefined);
+    setCopyResult(undefined);
   }, [files]);
   useEffect(() => {
     generation.current++;

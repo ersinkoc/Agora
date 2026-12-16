@@ -88,9 +88,15 @@ export function SelfUpdateList({ machine, kinds, actions, log, finished, version
   const [open, setOpen] = useState<{ kind: SelfUpdateKind; check: boolean }>();
   const [all, setAll] = useState(false);
   const [reading, setReading] = useState(false);
+  const readingRef = useRef(false);
   const [versions, setVersions] = useState(new Map<string, { version: string; program?: string; after?: string }>());
   const generation = useRef(0);
-  useEffect(() => () => { generation.current++; }, [machine.id]);
+  useEffect(() => {
+    setVersions(new Map());
+    setOpen(undefined);
+    setAll(false);
+    return () => { generation.current++; readingRef.current = false; setReading(false); };
+  }, [machine.id]);
   if (kinds.length === 0) return null;
   const latest = new Map<string, SelfUpdateFinished>();
   for (const result of finished) if (result.node === machine.id) latest.set(result.kind, result);
@@ -110,26 +116,34 @@ export function SelfUpdateList({ machine, kinds, actions, log, finished, version
   };
   const newer = kinds.some(k => statusOf(k) === 'self-update-available');
   const readVersions = async () => {
+    if (readingRef.current) return;
+    readingRef.current = true;
     const current = ++generation.current;
     setReading(true);
     const found = new Map<string, { version: string; program?: string; after?: string }>();
-    for (const { kind } of kinds) {
-      if (generation.current !== current) return;
-      let version = '';
-      let program: string | undefined;
-      try {
-        const plan = await actions.plan(machine.id, kind, false, false);
-        const a = plan.action;
-        if (a.kind === kind && !a.check && !a.allowWhileRunning && await planHolds(machine.id, plan)) {
-          program = await programHash(a.executable);
-          version = plainText(a.fromVersion, 24);
-        }
-      } catch { /* The other programs may still answer. */ }
-      found.set(kind, { version, program, after: latest.get(kind)?.updateId });
-    }
-    if (generation.current === current) {
-      setVersions(found);
-      setReading(false);
+    try {
+      for (const { kind } of kinds) {
+        if (generation.current !== current) return;
+        let version = '';
+        let program: string | undefined;
+        try {
+          const plan = await actions.plan(machine.id, kind, false, false);
+          if (generation.current !== current) return;
+          const a = plan.action;
+          if (a.kind === kind && !a.check && !a.allowWhileRunning && await planHolds(machine.id, plan)) {
+            if (generation.current !== current) return;
+            program = await programHash(a.executable);
+            version = plainText(a.fromVersion, 24);
+          }
+        } catch { /* The other programs may still answer. */ }
+        found.set(kind, { version, program, after: latest.get(kind)?.updateId });
+      }
+      if (generation.current === current) setVersions(found);
+    } finally {
+      if (generation.current === current) {
+        readingRef.current = false;
+        setReading(false);
+      }
     }
   };
   return (

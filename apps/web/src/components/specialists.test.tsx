@@ -56,3 +56,28 @@ it('hides the editor if the hub reports an older local writer', async () => {
   expect(host.childElementCount).toBe(0);
   act(() => root.unmount());
 });
+
+it('ignores rapid double-submit when creating a specialist (F516933)', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  let writes = 0;
+  const send = vi.fn(async ({ body }: { node: string; body: CommandBody }) => {
+    if (body.specialistRequest?.read) return { specialistCatalogue: { ...data, definitions: [] } };
+    writes++;
+    return new Promise<never>(() => {});
+  });
+  await act(async () => root.render(<Specialists project="p" node="n" version="3" send={send} rows={[]} />));
+  act(() => { (host.querySelector('section button') as HTMLButtonElement).click(); });
+  const input = host.querySelector('input[required]') as HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'Helper');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const form = input.closest('form') as HTMLFormElement;
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(writes).toBe(1);
+  act(() => root.unmount());
+});

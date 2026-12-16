@@ -2,7 +2,7 @@
 // ADR-0067 Amendment A, A2: the owner's read-only "Reach from anywhere" card.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { Reach } from '../net/hubReach';
 import { ReachSettings } from './ReachSettings';
@@ -112,6 +112,16 @@ describe('the reach card', () => {
       await press(/Turn on/);
       expect(host.querySelector('[role="alert"]')?.textContent).toContain('remote.from_window');
       expect(host.querySelector('[data-reach-access]')?.textContent).toContain('Turn on Tailscale access');
+    });
+    it('ignores rapid double-click on access toggle before re-render (F516926)', async () => {
+      const toggle = vi.fn(() => new Promise<never>(() => {}));
+      await act(async () => { root.render(<ReachSettings load={async () => ({ ...base, serve: undefined, fromWindow: true })} toggle={toggle} />); });
+      const btn = host.querySelector('[data-reach-access] button') as HTMLButtonElement;
+      act(() => {
+        btn.click();
+        btn.click();
+      });
+      expect(toggle).toHaveBeenCalledTimes(1);
     });
   });
 });

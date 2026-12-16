@@ -70,3 +70,39 @@ it('suggests only a chosen public role revision and never selects it automatical
   await act(() => root.unmount());
   localStorage.removeItem('role-prompt-v1.' + JSON.stringify(['p', 'cli', 'leader']));
 });
+
+it('clears failed state when source, project, or kind changes and loads again (F516909)', async () => {
+  const item = { name: 'review', kind: 'system_prompt', hash: '0123456789ab',
+    scope: { projectId: 'p2', kinds: ['cli'] }, systemPrompt: { description: 'Review', text: 'Read the diff' } };
+  const failing = { list: async () => { throw new Error('offline'); } } as unknown as SharedSource;
+  const ok = { list: async () => [item] } as unknown as SharedSource;
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  await act(async () => root.render(<PromptChoice source={failing} project="p1" kind="cli" change={() => {}} disabled={false} />));
+  expect(host.querySelector('[role="status"]')).not.toBeNull();
+  await act(async () => root.render(<PromptChoice source={ok} project="p2" kind="cli" change={() => {}} disabled={false} />));
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.querySelector('select')).not.toBeNull();
+  await act(() => root.unmount());
+});
+
+it('clears saveFailed when role or project changes (F516994)', async () => {
+  const item = { name: 'review', kind: 'system_prompt' as const, hash: '0123456789ab',
+    scope: { projectId: '', kinds: [] }, issuedMs: 1, signer: 'dev-1', refused: [],
+    systemPrompt: { description: 'Review', text: 'Read the diff' } };
+  const source = { list: async () => [item] } as unknown as SharedSource;
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const origSetItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = () => { throw new Error('quota'); };
+  try {
+    await act(async () => root.render(<PromptChoice source={source} role="leader" project="p1" kind="cli" value={{ item }} change={() => {}} disabled={false} />));
+    await act(async () => host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!.click());
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => root.render(<PromptChoice source={source} role="developer" project="p1" kind="cli" value={{ item }} change={() => {}} disabled={false} />));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    Storage.prototype.setItem = origSetItem;
+    await act(() => root.unmount());
+  }
+});

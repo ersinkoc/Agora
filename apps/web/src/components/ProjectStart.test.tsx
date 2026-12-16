@@ -166,4 +166,18 @@ describe('docs/ux/sidebar-projects.md: the start entries of a project\'s menu', 
     expect(items.filter((i) => i.run && !i.disabled).map((i) => i.run !== undefined)).toHaveLength(1); // More options… only
     expect(s.loadKinds).not.toHaveBeenCalled();
   });
+
+  it('does not open the start window after unmount if inspect rejects while in flight (F516905)', async () => {
+    rememberProjectStart(id, { node: 'laptop', kind: 'claude-code', path: '/home/a/web' });
+    let rejectInspect!: (e: unknown) => void;
+    const s = starting({
+      inspect: vi.fn(() => new Promise<DirectoryInfo>((_res, rej) => { rejectInspect = rej; })),
+    });
+    act(() => root.render(<Harness s={s} r={row()} />));
+    act(() => plus().click());
+    act(() => root.unmount());
+    rejectInspect(new Error('offline'));
+    await flush();
+    expect(s.openStart).not.toHaveBeenCalled();
+  });
 });

@@ -85,8 +85,9 @@ export function AutoTakeoverDialog({ machines, now, off, onClose, host: given }:
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | undefined>();
   const content = useRef<HTMLDivElement>(null);
-  const live = useRef(true);
-  useEffect(() => () => { live.current = false; }, []);
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => () => { genRef.current++; busyRef.current = false; }, []);
   const chosen = rows.filter((r) => r.on);
   const ready = off || (chosen.length >= MIN_LISTED && chosen.some((r) => r.candidate));
   const move = (i: number, by: -1 | 1) => setRows((rs) => {
@@ -98,13 +99,20 @@ export function AutoTakeoverDialog({ machines, now, off, onClose, host: given }:
   });
   const change = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, k) => (k === i ? { ...r, ...patch } : r)));
   const go = async () => {
-    if (!access || busy || !ready) return;
+    if (!access || busyRef.current || !ready) return;
+    busyRef.current = true;
+    const gen = ++genRef.current;
     setBusy(true);
     setFailed(undefined);
-    const code = await access.set(off ? null : chosen.map((r) => ({ nodeId: r.id, candidate: r.candidate })), days);
-    if (!live.current) return;
-    setBusy(false);
-    if (code === undefined) onClose(); else setFailed(code);
+    try {
+      const code = await access.set(off ? null : chosen.map((r) => ({ nodeId: r.id, candidate: r.candidate })), days);
+      if (genRef.current !== gen) return;
+      if (code === undefined) onClose(); else setFailed(code);
+    } catch {
+      if (genRef.current === gen) setFailed('take-over-failed');
+    } finally {
+      if (genRef.current === gen) { busyRef.current = false; setBusy(false); }
+    }
   };
   return (
     <Dialog.Root open onOpenChange={(o) => { if (!o && !busy) onClose(); }}>

@@ -457,6 +457,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   const [reviewMove, setReviewMove] = useState<{ task: string; ask: ReviewAsk }>();
   const [moveStatus, setMoveStatus] = useState('');
   const placePending = useRef(false);
+  const editGen = useRef(0);
   const [now, setNow] = useState(hubNow);
   const anyClaims = board.tasks.some(task => task.status === 'claimed');
   useEffect(() => {
@@ -488,7 +489,15 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   const changeQuery = (next: BoardQuery) => { setQuery(next); setShown({}); setReveal(undefined); setReviewMove(undefined); setMoveStatus(''); };
   // Each project starts with its full board.
   // A shared query is already the board's own (`boardQuery.ts`), and the second area may have set it before the columns open.
-  useEffect(() => { setShown({}); setOwnQuery(ALL_TASKS); setSelected(undefined); setReveal(undefined); setDialog(undefined); setLaneTab(undefined); setReviewMove(undefined); setMoveStatus(''); }, [board.projectId, board.writer?.id]);
+  useEffect(() => {
+    editGen.current += 1;
+    placePending.current = false;
+    setShown({}); setOwnQuery(ALL_TASKS); setSelected(undefined); setReveal(undefined); setDialog(undefined); setLaneTab(undefined); setReviewMove(undefined); setMoveStatus('');
+    return () => {
+      editGen.current += 1;
+      placePending.current = false;
+    };
+  }, [board.projectId, board.writer?.id]);
   useLayoutEffect(() => {
     if (!reveal) return;
     const buttons = root.current?.querySelectorAll<HTMLButtonElement>('[data-task-select]');
@@ -539,9 +548,10 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   const sendEdit = async (request: Parameters<NonNullable<BoardEditApi['edit']>>[1]) => {
     if (!api?.edit || placePending.current) return;
     placePending.current = true;
+    const mine = editGen.current;
     try { await api.edit(board.projectId, request); }
-    catch (error) { setMoveStatus(t(boardEditError(error))); }
-    finally { placePending.current = false; }
+    catch (error) { if (editGen.current === mine) setMoveStatus(t(boardEditError(error))); }
+    finally { if (editGen.current === mine) placePending.current = false; }
   };
   const place = async (task: BoardCard, beforeTaskId: string) => {
     if (!task.taskId || !rightsFor(task).place) return;

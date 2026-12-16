@@ -39,6 +39,7 @@ export function FleetUpdate({ machines, agents = [], entries, hubVersion, hubMac
   const liveRef = useRef(machines);
   liveRef.current = machines;
   const stoppingRef = useRef(false);
+  const startedRef = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const commit = (next: FleetStep[]) => { stepsRef.current = next; if (mounted.current) setSteps(next); };
@@ -103,6 +104,8 @@ export function FleetUpdate({ machines, agents = [], entries, hubVersion, hubMac
   }, [machines, phase, steps]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const start = () => {
+    if (startedRef.current || phase !== 'choose') return;
+    startedRef.current = true;
     const picked = stepsRef.current.filter((s) => usable.includes(s));
     commit(picked);
     setPhase('running');

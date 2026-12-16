@@ -33,17 +33,37 @@ export function NewFolder({ node, parent, make, onMade, onClose }: {
   const [name, setName] = useState('');
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState<Failure | undefined>();
+  const workingRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => {
+    genRef.current++;
+    workingRef.current = false;
+    setWorking(false);
+    setFailed(undefined);
+    return () => {
+      genRef.current++;
+      workingRef.current = false;
+    };
+  }, [node, parent]);
   const submit = async () => {
-    if (!name.trim() || working) return;
+    const trimmed = name.trim();
+    if (!trimmed || workingRef.current) return;
+    workingRef.current = true;
+    const gen = ++genRef.current;
     setWorking(true);
     setFailed(undefined);
     try {
-      const path = await make(node, parent, name.trim());
+      const path = await make(node, parent, trimmed);
+      if (genRef.current !== gen) return;
       onMade(path);
     } catch (e) {
+      if (genRef.current !== gen) return;
       setFailed(failureOf(e));
     } finally {
-      setWorking(false);
+      if (genRef.current === gen) {
+        workingRef.current = false;
+        setWorking(false);
+      }
     }
   };
   return <div data-new-folder="" className="grid grid-cols-[minmax(0,1fr)] gap-1">
@@ -83,6 +103,21 @@ export function CloneRepo({ node, parent: initialParent, actions, draft, onClone
   const [state, setState] = useState<CloneState | undefined>(runningNow);
   const [cancelling, setCancelling] = useState(false);
   const told = useRef(false);
+  const startingRef = useRef(false);
+  const cancellingRef = useRef(false);
+  const cloneGen = useRef(0);
+  useEffect(() => {
+    cloneGen.current++;
+    startingRef.current = false;
+    cancellingRef.current = false;
+    setStarting(false);
+    setCancelling(false);
+    return () => {
+      cloneGen.current++;
+      startingRef.current = false;
+      cancellingRef.current = false;
+    };
+  }, [node]);
   useEffect(() => {
     if (!state) return;
     return actions.board.watch(node, state.cloneId, (s) => setState(s));
@@ -95,29 +130,45 @@ export function CloneRepo({ node, parent: initialParent, actions, draft, onClone
   useEffect(() => { onRunning(running); return () => onRunning(false); }, [running, onRunning]);
   const hint = repoName(address);
   const start = async () => {
-    if (!address.trim() || !parent.trim() || starting || running) return;
+    if (!address.trim() || !parent.trim() || startingRef.current || running) return;
+    startingRef.current = true;
+    const gen = ++cloneGen.current;
     setStarting(true);
     setFailed(undefined);
     told.current = false;
     try {
       const { cloneId, path } = await actions.clone(node, { address: address.trim(), parent: parent.trim(), name: name.trim(), branch: branch.trim(), submodules });
+      if (cloneGen.current !== gen) return;
       setState(actions.board.get(node, cloneId) ?? actions.board.started(node, cloneId, path));
     } catch (e) {
-      setFailed(failureOf(e));
+      if (cloneGen.current === gen) setFailed(failureOf(e));
     } finally {
-      setStarting(false);
+      if (cloneGen.current === gen) {
+        startingRef.current = false;
+        setStarting(false);
+      }
     }
   };
   const cancel = async () => {
-    if (!state || !actions.cancelClone) return;
+    if (!state || !actions.cancelClone || cancellingRef.current) return;
+    cancellingRef.current = true;
+    const gen = cloneGen.current;
     setCancelling(true);
     try {
       await actions.cancelClone(node, state.cloneId);
     } catch (e) {
       // A clone brought back after a reload may have ended unseen: the hub no longer follows it, so it is forgotten here too.
       // Otherwise the clone's end says what happened.
-      if (state.restored && failureOf(e).code === 'auth.forbidden') { actions.board.forget(node, state.cloneId); setState(undefined); }
-    } finally { setCancelling(false); }
+      if (cloneGen.current === gen && state.restored && failureOf(e).code === 'auth.forbidden') {
+        actions.board.forget(node, state.cloneId);
+        setState(undefined);
+      }
+    } finally {
+      if (cloneGen.current === gen) {
+        cancellingRef.current = false;
+        setCancelling(false);
+      }
+    }
   };
   const ended = state?.done && state.error ? state.error : undefined;
   const locked = starting || running;

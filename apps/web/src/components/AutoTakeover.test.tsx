@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
@@ -96,5 +96,13 @@ describe('automatic take-over on the Machines place (ADR-0086 Amendment E)', () 
     act(() => root.render(<AutoTakeoverDialog key="off" machines={machines} now={NOW} off onClose={() => {}} />));
     await act(async () => button('Turn off')?.click());
     expect(calls).toEqual([{ list: null, days: 7 }]);
+  });
+
+  it('completes and closes under React StrictMode (F516911)', async () => {
+    host_();
+    let closed = 0;
+    await act(async () => root.render(<StrictMode><AutoTakeoverDialog machines={machines} now={NOW} onClose={() => { closed++; }} /></StrictMode>));
+    await act(async () => button('Turn on')?.click());
+    expect(closed).toBe(1);
   });
 });

@@ -2,7 +2,7 @@
 // holder's own words: shown as plain text, never as markup or a link. The hand-on is offered by the card's board (a machine's own board
 // takes it; the shared board takes it where the hub lists `task.transfer.shared.v1`, S8b, and shows it as not available yet otherwise),
 // never by the hub's word alone (agora-ac N1). On the shared board the target may run on any connected machine that takes it.
-import { useContext, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { BoardEditApi } from '../net/boardEdit';
 import { visible } from '../net/hidden';
@@ -60,6 +60,22 @@ export function CheckpointSection({ board, task, transfer, transferShared, onMov
   // One hand-on's id while its confirmation is open, per target: a retry after a lost answer repeats the very same request.
   const attempt = useRef<{ id: Uint8Array; target: string } | undefined>(undefined);
   const busy = useRef(false);
+  const gen = useRef(0);
+  useEffect(() => {
+    gen.current += 1;
+    busy.current = false;
+    attempt.current = undefined;
+    setOpen(false);
+    setTarget('');
+    setPending(false);
+    setProblem(undefined);
+    setDone(undefined);
+    setOpenClaim(undefined);
+    return () => {
+      gen.current += 1;
+      busy.current = false;
+    };
+  }, [board.projectId, task.taskId]);
   const writer = board.writer?.id;
   const { checkpoint, lastTransfer } = task;
   const handOn = handOnOf(task, writer, !!transfer, !!transferShared);
@@ -80,6 +96,7 @@ export function CheckpointSection({ board, task, transfer, transferShared, onMov
     if (attempt.current?.target !== chosen.id) attempt.current = { id: newTransferId(), target: chosen.id };
     const request = transferRequest(board.projectId, task.taskId, writer, { ...checkpoint, claimRevision: openClaim }, chosen, attempt.current.id);
     if (!request) { setProblem({ key: 'handon-target-gone' }); return; }
+    const mine = gen.current;
     busy.current = true;
     setPending(true);
     setProblem(undefined);
@@ -88,17 +105,21 @@ export function CheckpointSection({ board, task, transfer, transferShared, onMov
     startHandOn({ key, task: task.title, machine: machineName(chosen.machineId ?? chosen.machine), projectId: board.projectId, startedMs: Date.now() });
     try {
       const result = await transfer(request);
+      if (gen.current !== mine) return;
       setDone({ key: result.replayed ? 'handon-replayed' : 'handon-done', agent: chosen.name });
       setOpen(false);
       attempt.current = undefined;
       onMoved();
     } catch (error) {
+      if (gen.current !== mine) return;
       const said = handOnError(error);
       setProblem(said.args?.machine ? { ...said, args: { ...said.args, machine: visible(machineName(said.args.machine)) } } : said);
     } finally {
       endHandOn(key);
-      busy.current = false;
-      setPending(false);
+      if (gen.current === mine) {
+        busy.current = false;
+        setPending(false);
+      }
     }
   };
 

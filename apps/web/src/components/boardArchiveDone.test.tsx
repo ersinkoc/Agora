@@ -98,3 +98,17 @@ it('speaks Turkish with the Bitti column\'s name', () => {
   expect(q('[data-board-archive-done]')?.textContent).toBe(t('board-archive-done'));
   expect(t('board-archive-done-confirm', { count: 2 })).toContain('Bitti');
 });
+
+it('stops and resets an in-flight archive run when switching to another project board', async () => {
+  let release: () => void = () => {};
+  const edit = vi.fn(async () => { await new Promise<void>(r => { release = r; }); });
+  render(board([task('t-1'), task('t-2')]), { edit });
+  await press('[data-board-archive-done]');
+  await press('[data-board-archive-done-go]');
+  expect(q('[data-board-archive-done-panel="run"]')).toBeTruthy();
+
+  render(board([], { projectId: 'other', project: 'Other' }), { edit });
+  await act(async () => { release(); await new Promise(r => setTimeout(r, 0)); });
+  expect(edit).toHaveBeenCalledTimes(1);
+  expect(q('[data-board-archive-done-panel]')).toBeNull();
+});

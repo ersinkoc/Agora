@@ -89,3 +89,38 @@ describe('the GitHub action preview (ADR-0146, t-6185)', () => {
     expect(host.querySelector('p[dir="auto"]')?.textContent).toBe('Fixed');
   });
 });
+
+describe('ProjectGitHubDrafts', () => {
+  it('clears delivery history when project scope changes (F516990)', async () => {
+    let resolveBStatus!: (r: unknown) => void;
+    const command = vi.fn((_node: string, body: Record<string, unknown>) => {
+      if ('projectGithubDrafts' in body) {
+        return Promise.resolve({ projectGithubDrafts: { drafts: [] } });
+      }
+      const req = body.githubActionStatuses as { projectId: string };
+      if (req.projectId === 'projA') {
+        return Promise.resolve({
+          githubActionStatuses: {
+            deliveries: [{ draftId: 'd-A', number: 99, operation: Op.GIT_HUB_ACTION_OPERATION_ISSUE_COMMENT, delivery: { state: 1 } }],
+          },
+        });
+      }
+      return new Promise((r) => { resolveBStatus = r; });
+    });
+
+    await act(async () => {
+      root.render(<ProjectGitHubDrafts scope={{ projectId: 'projA', repositoryId: 1, bindingNodeId: 'n1' }}
+        command={command as never} canPrepare canReadStatus onCloseEditor={() => {}} />);
+    });
+    await vi.waitFor(() => expect(host.textContent).toContain('#99'));
+
+    await act(async () => {
+      root.render(<ProjectGitHubDrafts scope={{ projectId: 'projB', repositoryId: 2, bindingNodeId: 'n1' }}
+        command={command as never} canPrepare canReadStatus onCloseEditor={() => {}} />);
+    });
+    expect(host.textContent).not.toContain('#99');
+
+    resolveBStatus({ githubActionStatuses: { deliveries: [] } });
+    await act(async () => { await Promise.resolve(); });
+  });
+});

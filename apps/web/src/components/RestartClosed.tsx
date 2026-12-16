@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
@@ -18,6 +18,9 @@ export function RestartClosed({ agent, compact }: {agent: AgentTileModel; compac
   const [plan, setPlan] = useState<ClosedPlan>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const inspectGen = useRef(0);
+  const busyRef = useRef(false);
+  useEffect(() => () => { inspectGen.current++; busyRef.current = false; }, [agent.id]);
   const node = agent.machineId;
   useEffect(() => {
     if (!open || !plan?.promptRevision || !node || !prompts?.available(node)) return;
@@ -29,26 +32,33 @@ export function RestartClosed({ agent, compact }: {agent: AgentTileModel; compac
   }, [node, open, plan, prompts]);
   if (!node || !agent.closed || agent.interrupted || !closed?.available(node)) return null;
   const confirm = async (fresh: boolean, upgrade = false) => {
-    if (!plan || busy) return;
+    if (!plan || busyRef.current) return;
+    if (upgrade && (!prompts || !versions?.replacementRevision || versions.revision !== plan.promptRevision)) return;
+    busyRef.current = true;
+    const gen = inspectGen.current;
     setBusy(true);
     try {
-      if (upgrade) {
-        if (!prompts || !versions?.replacementRevision || versions.revision !== plan.promptRevision) return;
-        await prompts.upgrade(node, plan, versions.replacementRevision);
-      } else await closed.start(node, plan, fresh);
-      setOpen(false);
+      if (upgrade) await prompts!.upgrade(node, plan, versions!.replacementRevision!);
+      else await closed.start(node, plan, fresh);
+      if (inspectGen.current === gen) setOpen(false);
     }
-    catch { setFailed(true); }
-    finally { setBusy(false); }
+    catch { if (inspectGen.current === gen) setFailed(true); }
+    finally {
+      if (inspectGen.current === gen) { busyRef.current = false; setBusy(false); }
+    }
   };
   return <Dialog.Root open={open} onOpenChange={value => {
     if (busy) return;
     setOpen(value);
+    const mine = ++inspectGen.current;
     if (!value) return;
     setFailed(false);
     setPlan(undefined);
     setVersions(undefined);
-    void closed.inspect(node, localAgentId(agent.id)).then(setPlan, () => setFailed(true));
+    void closed.inspect(node, localAgentId(agent.id)).then(
+      (p) => { if (inspectGen.current === mine) setPlan(p); },
+      () => { if (inspectGen.current === mine) setFailed(true); },
+    );
   }}>
     <Dialog.Trigger className={compact ? 'ide-iconbtn size-6' : 'button button--primary justify-self-start'} title={t('action-start-again')} aria-label={t('action-start-again')}>
       <Icon name="play" className="size-4" />{!compact && t('action-start-again')}

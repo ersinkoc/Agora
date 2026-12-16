@@ -186,3 +186,21 @@ it('says when no machine of the project can take a shared task now', async () =>
   expect(host.textContent).toContain(t('handon-no-targets-shared'));
   expect(button(t('handon-confirm-button'))).toBeUndefined();
 });
+
+it('drops in-flight hand-on state when the task changes', async () => {
+  resetHandOns();
+  let resolveTransfer!: (v: { claimRevision: number; replayed: boolean }) => void;
+  const slowTransfer = () => new Promise<{ claimRevision: number; replayed: boolean }>(r => { resolveTransfer = r; });
+  const moved = vi.fn();
+  render(nodeBoard, card({ taskId: 't-1' }), slowTransfer, moved);
+  await click(t('handon-open'));
+  await click(t('handon-confirm-button'));
+  expect(handOnsNow()).toHaveLength(1);
+
+  render(nodeBoard, card({ id: 'p/t-2', taskId: 't-2', title: 'Other' }), slowTransfer, moved);
+  await act(async () => resolveTransfer({ claimRevision: 5, replayed: false }));
+
+  expect(moved).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(handOnsNow()).toEqual([]);
+});

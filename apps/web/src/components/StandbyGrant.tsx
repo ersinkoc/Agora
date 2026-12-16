@@ -74,17 +74,25 @@ export function TakeOverConfirm({ ask, onClose }: { ask: TakeOverAsk; onClose: (
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | undefined>();
   const content = useRef<HTMLDivElement>(null);
-  const live = useRef(true);
-  useEffect(() => () => { live.current = false; }, []);
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => () => { genRef.current++; busyRef.current = false; }, []);
   const name = visible(ask.machine.name);
   const go = async () => {
-    if (!access || busy) return;
+    if (!access || busyRef.current) return;
+    busyRef.current = true;
+    const gen = ++genRef.current;
     setBusy(true);
     setFailed(undefined);
-    const code = await access.set(ask.machine.id, ask.allow);
-    if (!live.current) return;
-    setBusy(false);
-    if (code === undefined) onClose(); else setFailed(code);
+    try {
+      const code = await access.set(ask.machine.id, ask.allow);
+      if (genRef.current !== gen) return;
+      if (code === undefined) onClose(); else setFailed(code);
+    } catch {
+      if (genRef.current === gen) setFailed('take-over-failed');
+    } finally {
+      if (genRef.current === gen) { busyRef.current = false; setBusy(false); }
+    }
   };
   return (
     <Dialog.Root open onOpenChange={(o) => { if (!o && !busy) onClose(); }}>

@@ -9,6 +9,7 @@ import type { Device } from '../net/approval';
 import { GH_READ_CAPABILITY, projectGitHubConnectMessage } from '../net/githubConnect';
 import { CommandError, type CommandBody } from '../net/live';
 import type { MachineModel } from '../net/view';
+import { GitHubConnect } from './GitHubConnect';
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -188,5 +189,77 @@ describe("a read-only tab's Disconnect", () => {
     await settle();
     expect(host.querySelector('[data-github-read-only]')).not.toBeNull();
     expect(host.querySelector('[data-github-disconnect]')).toBeNull();
+  });
+
+  it('ignores rapid double-click on Connect before re-render (F516932)', async () => {
+    let connectCalls = 0;
+    const command = vi.fn(async (_node: string, body: CommandBody): Promise<agora.v1.CommandOk.$Properties> => {
+      if (body.projectGithubConnectPlan) return { projectGithubConnectPlan: { repository: 'acme/shop', private: false } };
+      connectCalls++;
+      return new Promise<never>(() => {});
+    });
+    act(() => root.render(<GitHubConnect projectId="id:shop" machines={[m('laptop')]} command={command} device={device} onConnected={() => {}} />));
+    await settle();
+    const btn = host.querySelector('[data-github-connect-machine="laptop"] button') as HTMLButtonElement;
+    act(() => {
+      btn.click();
+      btn.click();
+    });
+    await settle();
+    expect(connectCalls).toBe(1);
+  });
+
+  it('resets sending state when projectId or machines change while connect is in flight (F516998)', async () => {
+    let resolveConnect!: () => void;
+    let connected = 0;
+    const command = vi.fn(async (_node: string, body: CommandBody): Promise<agora.v1.CommandOk.$Properties> => {
+      if (body.projectGithubConnectPlan) return { projectGithubConnectPlan: { repository: 'acme/shop', private: false } };
+      await new Promise<void>((r) => { resolveConnect = r; });
+      return {};
+    });
+    act(() => root.render(<GitHubConnect projectId="id:shop" machines={[m('laptop')]} command={command} device={device} onConnected={() => { connected++; }} />));
+    await settle();
+    const btn = host.querySelector('[data-github-connect-machine="laptop"] button') as HTMLButtonElement;
+    act(() => { btn.click(); });
+    await settle();
+    expect(btn.disabled).toBe(true);
+
+    act(() => root.render(<GitHubConnect projectId="id:other" machines={[m('laptop')]} command={command} device={device} onConnected={() => { connected++; }} />));
+    await settle();
+    await act(async () => { resolveConnect(); });
+    await settle();
+
+    const btn2 = host.querySelector('[data-github-connect-machine="laptop"] button') as HTMLButtonElement;
+    expect(btn2.disabled).toBe(false);
+    expect(connected).toBe(0);
+  });
+
+  it('clears disconnect busy state when live link drops and recovers while disconnect is in flight (F517000)', async () => {
+    let rejectDisconnect!: (e: unknown) => void;
+    const command = vi.fn(async (_node: string, body: CommandBody): Promise<agora.v1.CommandOk.$Properties> => {
+      if (body.projectGithubGet) return { projectGithub: readOnly };
+      if (body.projectGithubDisconnect) return await new Promise<never>((_, rej) => { rejectDisconnect = rej; });
+      return {};
+    });
+    const render = async (live: boolean) => {
+      act(() => root.render(<ProjectGitHubContext.Provider value={{ command, live, device, machines, owner: true }}>
+        <ProjectGitHub projectId="id:shop" />
+      </ProjectGitHubContext.Provider>));
+      await settle();
+    };
+
+    await render(true);
+    await act(async () => { button(/^Disconnect$/)!.click(); });
+    await act(async () => { inDialog('Disconnect')!.click(); });
+    await settle();
+    expect(button(/^Disconnect$/)?.disabled).toBe(true);
+
+    await render(false);
+    await render(true);
+    await act(async () => { rejectDisconnect(new Error('offline')); });
+    await settle();
+
+    expect(button(/^Disconnect$/)?.disabled).toBe(false);
+    expect(host.querySelector('[role=alert]')).toBeNull();
   });
 });

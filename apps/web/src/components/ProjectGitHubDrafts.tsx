@@ -158,7 +158,12 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
   }, [command, projectId, repositoryId, bindingNodeId, reload]);
 
   useEffect(() => {
-    if (!canReadStatus) return;
+    setHistory([]);
+    setReopenNumber(undefined);
+  }, [projectId, repositoryId, bindingNodeId]);
+
+  useEffect(() => {
+    if (!canReadStatus) { setHistory([]); return; }
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const read = async () => {

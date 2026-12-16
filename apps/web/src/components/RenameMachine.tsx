@@ -25,19 +25,32 @@ export function RenameMachine({ m, onRename, onClose }: {
   const [name, setName] = useState(m.displayName ?? '');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | undefined>();
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => {
+    genRef.current++;
+    busyRef.current = false;
+    setBusy(false);
+    setFailed(undefined);
+    setName(m.displayName ?? '');
+    return () => { genRef.current++; busyRef.current = false; };
+  }, [m.id]);
   const tooLong = [...name.trim()].length > MAX_MACHINE_NAME;
   const send = async (value: string) => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const gen = ++genRef.current;
     setBusy(true);
     setFailed(undefined);
     try {
       const code = await onRename(m.id, value.trim());
-      if (!mounted.current) return;
+      if (genRef.current !== gen) return;
       if (code === undefined) onClose(); else setFailed(code);
     } finally {
-      if (mounted.current) setBusy(false);
+      if (genRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
   const fallback = m.hostname || m.id;

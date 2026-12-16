@@ -84,6 +84,28 @@ describe('operational dialog labels', () => {
     expect(dialogText()).toContain('Your machines will use this');
   });
 
+  it('drops stale confirm failure and busy state when the draft changes', async () => {
+    const fp = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+    const d1 = { epoch: 1, serial: 1, hubName: 'hub', addresses: ['a:1'], caFingerprint: fp };
+    const d2 = { epoch: 1, serial: 2, hubName: 'hub', addresses: ['a:1'], caFingerprint: fp };
+    let resolveConfirm!: (v: string | undefined) => void;
+    const slowConfirm = () => new Promise<string | undefined>((r) => { resolveConfirm = r; });
+    act(() => root.render(<HubRecordCard inline draft={d1} onConfirm={slowConfirm} onLater={() => {}} />));
+    await act(async () => { (document.querySelectorAll('button')[1] as HTMLButtonElement).click(); });
+    expect((document.querySelectorAll('button')[1] as HTMLButtonElement).disabled).toBe(true);
+
+    let called = 0;
+    const confirm2 = async () => { called += 1; return undefined; };
+    act(() => root.render(<HubRecordCard inline draft={d2} onConfirm={confirm2} onLater={() => {}} />));
+    expect((document.querySelectorAll('button')[1] as HTMLButtonElement).disabled).toBe(false);
+
+    await act(async () => { resolveConfirm('hub-record-failed'); });
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+
+    await act(async () => { (document.querySelectorAll('button')[1] as HTMLButtonElement).click(); });
+    expect(called).toBe(1);
+  });
+
   it('verifies device labels across format, control, and supplementary private-use characters', () => {
     for (const [char, escaped] of [['\u200d', '\\u{200d}'], ['\u0085', '\\u{85}'], ['\u{f0000}', '\\u{f0000}']] as const) {
       const machines = [{ id: `raw${char}id`, name: `ma${char}chine` }];

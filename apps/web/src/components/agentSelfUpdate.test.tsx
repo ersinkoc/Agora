@@ -184,4 +184,14 @@ describe('updating an agent from the window', () => {
     await until('Codex was installed with npm');
     expect(document.querySelector('code')).toBeNull();
   });
+
+  it('clears measured versions when machine.id changes (F516989)', async () => {
+    const actions: SelfUpdateActions = { plan: async () => PLAN, start: async () => 'su-1-0' };
+    act(() => root.render(<SelfUpdateList machine={MACHINE} kinds={[KIND]} actions={actions} log={undefined} finished={[]} />));
+    await act(async () => { button(/Read versions/)?.click(); });
+    await until(String(a.from_version));
+    expect(text()).toContain(String(a.from_version));
+    act(() => root.render(<SelfUpdateList machine={{ id: 'other', name: 'Other' }} kinds={[KIND]} actions={actions} log={undefined} finished={[]} />));
+    expect(text()).not.toContain(String(a.from_version));
+  });
 });

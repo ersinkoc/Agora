@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { agora } from '../gen/agora';
 import { t } from '../i18n';
 import { isRegistryKind, plainText } from '../net/agentKinds';
@@ -136,18 +136,29 @@ export function MachineAgentUpdates({ machine, updates }: { machine: MachineMode
  *  has (a machine that does not answer is left out), then opens the dialog that shows every plan before anything runs. */
 export function UpdateAllAgentsButton({ machines, updates }: { machines: readonly MachineModel[]; updates: AgentUpdates }) {
   const [fleet, setFleet] = useState<FleetMachine[] | 'asking'>();
+  const askingRef = useRef(false);
+  const openGen = useRef(0);
+  useEffect(() => () => { openGen.current++; askingRef.current = false; }, []);
   const able = machines.filter(canSelfUpdate);
   if (able.length < 2 || !updates.selfUpdates) return null;
   const open = async () => {
+    if (askingRef.current) return;
+    askingRef.current = true;
+    const gen = ++openGen.current;
     setFleet('asking');
-    const got = await Promise.all(able.map(async (m): Promise<FleetMachine | undefined> => {
-      try {
-        return { id: m.id, name: m.name, kinds: updateKinds(await updates.loadKinds(m.id)) };
-      } catch {
-        return undefined;
-      }
-    }));
-    setFleet(got.filter((m): m is FleetMachine => !!m && m.kinds.length > 0));
+    try {
+      const got = await Promise.all(able.map(async (m): Promise<FleetMachine | undefined> => {
+        try {
+          return { id: m.id, name: m.name, kinds: updateKinds(await updates.loadKinds(m.id)) };
+        } catch {
+          return undefined;
+        }
+      }));
+      if (openGen.current !== gen) return;
+      setFleet(got.filter((m): m is FleetMachine => !!m && m.kinds.length > 0));
+    } finally {
+      if (openGen.current === gen) askingRef.current = false;
+    }
   };
   return (
     <>

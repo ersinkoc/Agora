@@ -10,7 +10,7 @@ import { runHex, teamKey, type TeamV } from '../net/team';
 import type { BoardModel } from '../net/view';
 import { CloseAgentMenu } from './CloseAgent';
 import { LeaderMenu, leaderChoices } from './LeaderMenu';
-import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { GuideSection, ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -174,5 +174,28 @@ describe('ADR-0155 the owner changes the team', () => {
     expect(text).toContain('Ended');
     expect(text).toContain('Started before roles: restart it to give it a role');
     expect(text).toContain('A plain terminal');
+  });
+
+  it('ignores rapid double-click on GuideSection share and Make leader (F516928, F516929)', async () => {
+    const publish = vi.fn(() => new Promise<never>(() => {}));
+    act(() => root.render(<GuideSection source={{ list: async () => [], publish, remove: async () => ({ ok: true }), canSign: true } as never} projectId="p" agents={[]} />));
+    await act(async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); });
+    const shareBtn = host.querySelector('[data-team-guide-share]') as HTMLButtonElement;
+    act(() => {
+      shareBtn.click();
+      shareBtn.click();
+    });
+    expect(publish).toHaveBeenCalledTimes(1);
+
+    const send = vi.fn(() => new Promise<void>(() => {}));
+    show({ send });
+    await click(button('Change leader'));
+    await click(document.querySelector('[data-team-candidate="m1/agent-5"]'));
+    const makeBtn = button('Make leader') as HTMLButtonElement;
+    act(() => {
+      makeBtn.click();
+      makeBtn.click();
+    });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

@@ -46,8 +46,9 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const mounted = useRef(true);
   const openBusy = useRef(false);
   const closingBusy = useRef(false);
+  const newTabBusy = useRef(false);
   // Set on every mount (StrictMode mounts, cleans up and mounts again in development), cleared when it goes.
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; openBusy.current = false; }; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; openBusy.current = false; closingBusy.current = false; newTabBusy.current = false; }; }, []);
   const online = machines.filter((m) => m.online);
   const [machineChoice, setMachineChoice] = useState<{ id: string; disconnected?: true }>();
   const contextualNode = online.find((m) => m.id === preferredNode)?.id ?? (online.length === 1 ? online[0]?.id : undefined);
@@ -203,12 +204,14 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   // The tab opens in the click itself (a browser blocks one opened after a wait), cut off from this window, and goes to the entry once
   // the ticket comes.
   const newTab = async () => {
-    if (!current) return;
+    if (!current || newTabBusy.current) return;
+    newTabBusy.current = true;
+    const targetKey = keyOf(current);
     const tab = window.open('', '_blank');
     if (tab) tab.opener = null;
     try {
       const r = await actions.enter(current);
-      if (!mounted.current) { tab?.close(); return; }
+      if (!mounted.current || !currentRef.current || keyOf(currentRef.current) !== targetKey) { tab?.close(); return; }
       if (r.ok && tab) tab.location.href = entryUrl(state.hostname, r.port, r.ticket);
       else {
         tab?.close();
@@ -217,6 +220,8 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     } catch {
       tab?.close();
       if (mounted.current) setError('preview-unavailable');
+    } finally {
+      newTabBusy.current = false;
     }
   };
   const close = async (f: Forward) => {

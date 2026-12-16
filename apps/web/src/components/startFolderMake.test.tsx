@@ -146,5 +146,39 @@ describe('a new folder and a clone from the start window (ADR-0171)', () => {
     expect(board.running('n1')).toBeUndefined();
     expect(kept.has('k')).toBe(false);
   });
+
+  it('ignores rapid double-click when making a new folder (F516919)', async () => {
+    let resolveMake!: (path: string) => void;
+    const makeFolder = vi.fn(() => new Promise<string>((r) => { resolveMake = r; }));
+    await open(both, { makeFolder, clone: vi.fn(), board: new CloneBoard() });
+    click(button('Browse'));
+    await flush();
+    click(plus());
+    const form = win().querySelector('[data-new-folder]') as HTMLElement;
+    type(form.querySelector('input'), 'docs');
+    const makeBtn = form.querySelector('button[type="button"]') as HTMLButtonElement;
+    act(() => {
+      makeBtn.click();
+      makeBtn.click();
+    });
+    expect(makeFolder).toHaveBeenCalledTimes(1);
+    resolveMake('/home/a/docs');
+    await flush();
+  });
+
+  it('ignores rapid double-click when cloning a repository (F516934)', async () => {
+    const clone = vi.fn(() => new Promise<never>(() => {}));
+    await open(both, { clone, board: new CloneBoard() });
+    click(button('Browse'));
+    await flush();
+    click(button('Clone a repository'));
+    type(labelled('Repository address'), 'o/r');
+    const cloneBtn = button('Clone')!;
+    act(() => {
+      cloneBtn.click();
+      cloneBtn.click();
+    });
+    expect(clone).toHaveBeenCalledTimes(1);
+  });
 });
 

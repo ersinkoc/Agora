@@ -211,3 +211,26 @@ it('offers the coordinator preset only for the owner and targets with the reques
   show({}, [agent('agent-1', 1, 11, { closed: true })], team, start);
   expect(document.querySelector('[data-coordinator-grant]')).toBeNull();
 });
+
+it('closes open team dialogs when switching to a different project while mounted', async () => {
+  const otherBoard: BoardModel = { projectId: 'p2', project: 'other', folders: [], tasks: [], leases: [] };
+  const otherTeam: TeamV = { ...team, projectId: 'p2#folded' };
+  const source: TeamSource = {
+    teams: new Map([[teamKey('p', ''), team], [teamKey('p2', ''), otherTeam]]),
+    agents: [agent('agent-1', 1, 11)],
+    online: new Set(['m1']),
+    speaks: () => true,
+    send: async (r) => { sent.push(r); },
+    grants: { offered: (b) => !b.writer, sign: async () => undefined },
+  };
+  await act(async () => {
+    root.render(<TeamContext.Provider value={source}><ProjectTeam board={board} machines={[]} /></TeamContext.Provider>);
+  });
+  await click(open());
+  expect(document.querySelector('[data-team-dialog="permission"]')).not.toBeNull();
+
+  await act(async () => {
+    root.render(<TeamContext.Provider value={source}><ProjectTeam board={otherBoard} machines={[]} /></TeamContext.Provider>);
+  });
+  expect(document.querySelector('[data-team-dialog="permission"]')).toBeNull();
+});

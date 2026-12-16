@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { boardEditError, type BoardEditApi } from '../net/boardEdit';
 import type { BoardTaskModel } from '../net/view';
@@ -20,26 +20,43 @@ export function ArchiveDone({ projectId, ids, edit }: { projectId: string; ids: 
   const [run, setRun] = useState<Run>();
   const stop = useRef(false);
   const busy = useRef(false);
+  const gen = useRef(0);
+  useEffect(() => {
+    gen.current++;
+    stop.current = true;
+    busy.current = false;
+    setRun(undefined);
+    return () => {
+      gen.current++;
+      stop.current = true;
+      busy.current = false;
+    };
+  }, [projectId]);
   const start = async () => {
     if (busy.current) return;
     busy.current = true;
     stop.current = false;
+    const mine = ++gen.current;
     const list = [...ids];
     let done = 0;
     let error: string | undefined;
     setRun({ phase: 'run', done, total: list.length });
     try {
       for (const taskId of list) {
-        if (stop.current) break;
+        if (stop.current || gen.current !== mine) break;
         await edit(projectId, { archive: { taskId, archived: true } });
+        if (gen.current !== mine) return;
         done += 1;
         setRun({ phase: 'run', done, total: list.length });
       }
     } catch (e) {
+      if (gen.current !== mine) return;
       error = boardEditError(e);
     } finally {
-      busy.current = false;
-      setRun({ phase: 'end', done, total: list.length, ...(error ? { error } : {}) });
+      if (gen.current === mine) {
+        busy.current = false;
+        setRun({ phase: 'end', done, total: list.length, ...(error ? { error } : {}) });
+      }
     }
   };
   if (!run) {

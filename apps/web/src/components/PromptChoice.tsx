@@ -14,11 +14,12 @@ export function PromptChoice({ source, project, kind, value, change, disabled, r
 }) {
   const key = role && project ? 'role-prompt-v1.' + JSON.stringify([project, kind, role]) : '';
   const [suggestion, setSuggestion] = useState('');
+  const [saveFailed, setSaveFailed] = useState(false);
   useEffect(() => {
+    setSaveFailed(false);
     try { setSuggestion(key ? localStorage.getItem(key) ?? '' : ''); }
     catch { setSuggestion(''); }
   }, [key]);
-  const [saveFailed, setSaveFailed] = useState(false);
   function suggest(next: string) {
     try {
       if (next) localStorage.setItem(key, next);
@@ -31,9 +32,14 @@ export function PromptChoice({ source, project, kind, value, change, disabled, r
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let active = true;
+    setFailed(false);
+    setItems(undefined);
     source.list().then(rows => {
-      if (active) setItems(rows.filter(x => x.kind === 'system_prompt' && x.systemPrompt
-        && (!x.scope.projectId || x.scope.projectId === project) && (!x.scope.kinds.length || x.scope.kinds.includes(kind))));
+      if (active) {
+        setFailed(false);
+        setItems(rows.filter(x => x.kind === 'system_prompt' && x.systemPrompt
+          && (!x.scope.projectId || x.scope.projectId === project) && (!x.scope.kinds.length || x.scope.kinds.includes(kind))));
+      }
     }, () => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [source, project, kind]);

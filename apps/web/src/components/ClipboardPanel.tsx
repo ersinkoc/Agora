@@ -4,7 +4,7 @@
 // shared clipboard (ADR-0164), its copies also go, sealed, to the person's other devices (on by default, never a secret-looking one on
 // its own), and theirs are listed under "From your other devices", asked again every 10 seconds while the tab is shown
 // (net/sharedClipboard.ts).
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { writeClipboardText } from '../net/clipboard';
 import { pasteTargets, subscribeTargets, targetsVersion, type PasteTarget } from '../net/clipboardTarget';
@@ -52,6 +52,13 @@ export function ClipboardPanel({ now = Date.now(), store = copyHistory, shared =
   useSyncExternalStore(subscribeTargets, targetsVersion, targetsVersion);
   const targets = fixedTargets ?? pasteTargets();
   const [said, setSaid] = useState<Said>();
+  const mounted = useRef(true);
+  const sendingIds = useRef(new Set<string>());
+  useEffect(() => {
+    mounted.current = true;
+    const active = sendingIds.current;
+    return () => { mounted.current = false; active.clear(); };
+  }, []);
   const on = net.status !== 'off';
   // While the tab is shown: ask the hub now and every 10 s, not while the window is hidden.
   useEffect(() => {
@@ -67,8 +74,20 @@ export function ClipboardPanel({ now = Date.now(), store = copyHistory, shared =
 
   const sendOne = (item: CopyItem) => {
     const row = `c:${item.id}`;
-    void shared.share(item.text, item).then((result) => setSaid({ row,
-      key: result === 'sent' ? 'clipboard-sent-now' : result === 'too-large' ? 'clipboard-send-large' : 'clipboard-send-failed' }));
+    if (sendingIds.current.has(row)) return;
+    sendingIds.current.add(row);
+    void shared.share(item.text, item).then(
+      (result) => {
+        if (!mounted.current) return;
+        setSaid({ row, key: result === 'sent' ? 'clipboard-sent-now' : result === 'too-large' ? 'clipboard-send-large' : 'clipboard-send-failed' });
+      },
+      () => {
+        if (!mounted.current) return;
+        setSaid({ row, key: 'clipboard-send-failed' });
+      },
+    ).finally(() => {
+      sendingIds.current.delete(row);
+    });
   };
   const local = history.items.map((item): Row => ({
     key: `c:${item.id}`, preview: item.text, at: item.at, secret: item.secret, remote: false,
@@ -133,24 +152,50 @@ function SharedLine({ state, shared }: { state: SharedState; shared: SharedView 
 
 function ClipboardRow({ row, now, targets, said, say }: { row: Row; now: number; targets: readonly PasteTarget[]; said?: Said; say: (said: Said | undefined) => void }) {
   const [shown, setShown] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
+  const busyRef = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; busyRef.current = false; };
+  }, []);
   // The terminal or draft the person used last; with none focused yet, the only one on screen.
   const target = targets.find((x) => x.last) ?? (targets.length === 1 ? targets[0] : undefined);
   const name = (x: PasteTarget) => visible(x.label);
   const paste = (x: PasteTarget) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     void row.text().then((text) => {
+      if (!mounted.current) return;
       if (text === undefined) { say({ row: row.key, key: 'clipboard-take-failed' }); return; }
       // A refusal can come at once (the pane said no) or later (the machine did not take the bytes): it is the last word either way.
       let refused = false;
-      const taken = x.paste(text, () => { refused = true; say({ row: row.key, key: 'clipboard-paste-refused', name: name(x) }); });
+      const taken = x.paste(text, () => { refused = true; if (mounted.current) say({ row: row.key, key: 'clipboard-paste-refused', name: name(x) }); });
       if (!refused) say(taken ? { row: row.key, key: 'clipboard-pasted', name: name(x) } : { row: row.key, key: 'clipboard-paste-gone', name: name(x) });
+    }, () => {
+      if (mounted.current) say({ row: row.key, key: 'clipboard-take-failed' });
+    }).finally(() => {
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
     });
   };
   const copyHere = () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     void row.text().then((text) => {
+      if (!mounted.current) return;
       if (text === undefined) { say({ row: row.key, key: 'clipboard-take-failed' }); return; }
       // A shared item copied here joins this window's list, marked as one that came from the other devices (never sent back).
       return writeClipboardText(text, row.remote ? { shared: true } : { record: false })
-        .then(() => say({ row: row.key, key: 'clipboard-copied' }), () => say({ row: row.key, key: 'clipboard-copy-failed' }));
+        .then(() => { if (mounted.current) say({ row: row.key, key: 'clipboard-copied' }); },
+          () => { if (mounted.current) say({ row: row.key, key: 'clipboard-copy-failed' }); });
+    }, () => {
+      if (mounted.current) say({ row: row.key, key: 'clipboard-take-failed' });
+    }).finally(() => {
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
     });
   };
   const lines = row.preview.split('\n').length;
@@ -174,7 +219,7 @@ function ClipboardRow({ row, now, targets, said, say }: { row: Row; now: number;
       <time className="flex-none" dateTime={new Date(row.at).toISOString()}>{ago(row.at, now, 'short')}</time>
     </div>
     <div className="flex min-w-0 items-center gap-1">
-      <Button size="sm" className="min-w-0 flex-1" data-clipboard-paste="" disabled={!target} title={target ? undefined : t('clipboard-no-target')}
+      <Button size="sm" className="min-w-0 flex-1" data-clipboard-paste="" disabled={!target || busy} title={target ? undefined : t('clipboard-no-target')}
         onClick={() => { if (target) paste(target); }}>
         <span className="truncate">{target ? t('clipboard-paste-into', { name: name(target) }) : t('clipboard-no-target')}</span>
       </Button>

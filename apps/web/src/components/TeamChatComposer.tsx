@@ -59,18 +59,23 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentI
   const [body, setBody] = useState('');
   const [state, setState] = useState<{ busy: boolean; said?: string; error?: boolean }>({ busy: false });
   const draftKey = useRef(newKey());
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => () => { genRef.current++; busyRef.current = false; }, []);
   // The target the first keystroke pinned (not the person's own pick): free again once the draft is sent.
   const pinnedByTyping = useRef(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const id = useId();
   const everyone = room ? all.find((r) => r.agentId === '' && foldProjectId(r.projectId) === foldProjectId(room.projectId)) : undefined;
   const replyTarget = replyToAgentId ? all.find((r) => r.agentId === replyToAgentId) : undefined;
+  const latestReplyTarget = useRef(replyTarget);
+  latestReplyTarget.current = replyTarget;
   useEffect(() => {
     if (!replyNonce) return;
     pinnedByTyping.current = false;
-    setTo(replyTarget ? keyOf(replyTarget) : '');
+    setTo(latestReplyTarget.current ? keyOf(latestReplyTarget.current) : '');
     bodyRef.current?.focus();
-  }, [replyNonce, replyTarget]);
+  }, [replyNonce]);
   const reloadKey = `team-chat:${place}:${room ? foldProjectId(room.projectId) : ''}`;
   const latest = useRef({ body, to, busy: state.busy });
   latest.current = { body, to, busy: state.busy };
@@ -106,17 +111,23 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentI
   // A changed draft is a new post: it gets a new key.
   const edit = (f: () => void) => { f(); draftKey.current = newKey(); setState({ busy: false }); };
   const send = async () => {
-    if (!canSend || !chosen) return;
+    if (busyRef.current || !canSend || !chosen) return;
+    busyRef.current = true;
+    const gen = ++genRef.current;
     setState({ busy: true });
     try {
       const posted = await access.post(chosen.projectId, chosen.agentId, body.trim(), draftKey.current);
+      if (genRef.current !== gen) return;
       setBody('');
       draftKey.current = newKey();
       if (pinnedByTyping.current) { pinnedByTyping.current = false; setTo(''); }
       setState({ busy: false, said: posted.delivered === 0 ? t('team-chat-post-nobody') : t('team-chat-post-sent', { count: posted.delivered }) });
     } catch (e) {
+      if (genRef.current !== gen) return;
       const err = e as { code?: string; params?: Record<string, string> } | undefined;
       setState({ busy: false, error: true, said: t(postErrorKey(err?.code ?? '', err?.params)) });
+    } finally {
+      if (genRef.current === gen) busyRef.current = false;
     }
   };
   return <form className="team-composer" aria-label={t('team-chat-post-label')} onSubmit={(e) => { e.preventDefault(); void send(); }}>

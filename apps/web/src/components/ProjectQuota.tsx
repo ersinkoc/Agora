@@ -5,7 +5,7 @@
 // (a newer signing time wins), so Save reads again first: if another window or the CLI changed the settings since this dialog read
 // them, it shows theirs and says so instead of signing over them (all but a sub-second race).
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { projectQuotaFailureKey, typedRoutes, type ProjectQuota, type ProjectQuotaAccess } from '../net/projectQuota';
@@ -25,17 +25,24 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string>();
   const [saved, setSaved] = useState(false);
+  const gen = useRef(0);
+  const savingRef = useRef(false);
   const switchId = useId(), noteId = useId(), routesId = useId(), routesNoteId = useId();
 
   useEffect(() => {
-    let live = true;
+    const mine = ++gen.current;
+    savingRef.current = false;
+    setPhase({ kind: 'loading' });
+    setBusy(false);
+    setRefused(undefined);
+    setSaved(false);
     access.get(projectId).then((kept) => {
-      if (!live) return;
+      if (gen.current !== mine) return;
       setPhase({ kind: 'ready', kept });
       setShare(kept.share);
       setRoutes(kept.routes.join(' '));
-    }, (e: unknown) => { if (live) setPhase({ kind: 'failed', key: projectQuotaFailureKey(e) }); });
-    return () => { live = false; };
+    }, (e: unknown) => { if (gen.current === mine) setPhase({ kind: 'failed', key: projectQuotaFailureKey(e) }); });
+    return () => { gen.current++; savingRef.current = false; };
   }, [access, projectId]);
 
   const typed = typedRoutes(routes);
@@ -44,11 +51,14 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
   const kept = phase.kind === 'ready' ? phase.kept : undefined;
   const changed = !!kept && (share !== kept.share || [...new Set(typed)].sort().join(' ') !== [...kept.routes].sort().join(' '));
   const save = async () => {
-    if (!kept) return;
+    if (!kept || savingRef.current) return;
+    savingRef.current = true;
+    const mine = ++gen.current;
     setBusy(true);
     setRefused(undefined);
     try {
       const fresh = await access.get(projectId);
+      if (gen.current !== mine) return;
       if (fresh.signedAt !== kept.signedAt) {
         setPhase({ kind: 'ready', kept: fresh });
         setShare(fresh.share);
@@ -58,14 +68,15 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
         return;
       }
       const now = await access.set(projectId, share, typed);
+      if (gen.current !== mine) return;
       setPhase({ kind: 'ready', kept: now });
       setShare(now.share);
       setRoutes(now.routes.join(' '));
       setSaved(true);
     } catch (e) {
-      setRefused(projectQuotaFailureKey(e));
+      if (gen.current === mine) setRefused(projectQuotaFailureKey(e));
     } finally {
-      setBusy(false);
+      if (gen.current === mine) { savingRef.current = false; setBusy(false); }
     }
   };
 

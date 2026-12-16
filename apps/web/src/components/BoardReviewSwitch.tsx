@@ -1,7 +1,7 @@
 // ADR-0125 Amendment C (t-6479): the owner turns a shared board's Review on or off, after a confirm that says what changes. Given only to
 // the owner's window when its hub answers the switch (`task.review.set.v1`).
 import * as Dialog from '@radix-ui/react-dialog';
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { CommandError } from '../net/live';
 import { errorText } from '../net/errorText';
@@ -45,12 +45,27 @@ export function BoardReviewSwitch({ projectId, enabled }: { projectId: string; e
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const gen = useRef(0);
+  const busyRef = useRef(false);
+  useEffect(() => {
+    gen.current++;
+    busyRef.current = false;
+    setAsking(false);
+    setBusy(false);
+    setError(undefined);
+    return () => { gen.current++; busyRef.current = false; };
+  }, [projectId]);
   if (!api) return null;
   const go = () => {
     setAsking(false);
-    if (!api.set) return;
+    if (!api.set || busyRef.current) return;
+    busyRef.current = true;
+    const mine = ++gen.current;
     setBusy(true); setError(undefined);
-    api.set(projectId, !enabled).then(() => setBusy(false), (e: unknown) => { setBusy(false); setError(reviewRefusal(e)); });
+    api.set(projectId, !enabled).then(
+      () => { if (gen.current === mine) { busyRef.current = false; setBusy(false); } },
+      (e: unknown) => { if (gen.current === mine) { busyRef.current = false; setBusy(false); setError(reviewRefusal(e)); } },
+    );
   };
   return (
     <div className="grid min-w-0 gap-1 text-xs" data-board-review={enabled ? 'on' : 'off'}>

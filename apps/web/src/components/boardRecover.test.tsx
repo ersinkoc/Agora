@@ -149,4 +149,15 @@ describe('the existence-only question', () => {
     }
     expect(await boardNoticeApi(command(), ['board.recover.notice.v1'])!.unreadable('p1')).toBe(false);
   });
+
+  it('ignores rapid double-click on Download before re-render (F516938)', async () => {
+    const download = vi.fn(() => new Promise<never>(() => {}));
+    await show(fake({ download }).api);
+    const btn = [...host.querySelectorAll('button')].find((b) => /Download/i.test(b.textContent ?? '')) as HTMLButtonElement;
+    act(() => {
+      btn.click();
+      btn.click();
+    });
+    expect(download).toHaveBeenCalledTimes(1);
+  });
 });

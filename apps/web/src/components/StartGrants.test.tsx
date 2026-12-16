@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { setStartGrantAccess, START_GRANT_CAPABILITY, type StartGrantAccess, type StartGrantInForce } from '../net/startGrant';
 import type { MachineModel } from '../net/view';
-import { CoordinatorGrantDialog, StartGrantConfirm, StartGrantDialog, StartGrantLines, startGrantItems, untilText } from './StartGrants';
+import { CoordinatorGrantDialog, StartGrantConfirm, StartGrantDialog, StartGrantLines, startGrantItems, untilText, useMachineStartGrants } from './StartGrants';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -113,6 +113,24 @@ describe('agents starting agents on the machine card (ADR-0170, t-5861 step 4)',
     expect(a.stopStarted).toHaveBeenCalledWith('build', 'github.com/acme/shop');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('completes and closes StartGrantConfirm and StartGrantDialog under React StrictMode (F516913)', async () => {
+    setStartGrantAccess(access());
+    const done1 = vi.fn(), close1 = vi.fn();
+    await act(async () => root.render(<StrictMode><StartGrantConfirm ask={{ what: 'stop', machine: machine(), projectId: 'github.com/acme/shop', running: 2 }} onClose={close1} onDone={done1} /></StrictMode>));
+    await act(async () => { button(t('start-grant-stop-confirm'))?.click(); });
+    await flush();
+    expect(done1).toHaveBeenCalledTimes(1);
+    expect(close1).toHaveBeenCalledTimes(1);
+
+    const done2 = vi.fn(), close2 = vi.fn();
+    await act(async () => root.render(<StrictMode><StartGrantDialog ask={{ what: 'set', machine: machine() }} onClose={close2} onDone={done2} /></StrictMode>));
+    await flush();
+    await act(async () => { button(t('start-grant-confirm'))?.click(); });
+    await flush();
+    expect(done2).toHaveBeenCalledTimes(1);
+    expect(close2).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('the coordinator preset', () => {
@@ -181,5 +199,51 @@ describe('the coordinator preset', () => {
     expect(document.body.textContent).toContain(t('coordinator-grant-existing'));
     expect(button(t('coordinator-grant-confirm'))?.disabled).toBe(true);
     expect(a.set).not.toHaveBeenCalled();
+  });
+
+  it('ignores double-clicks on confirm before re-render', async () => {
+    let resolveSet!: () => void;
+    const set = vi.fn(() => new Promise<undefined>((r) => { resolveSet = () => r(undefined); }));
+    setStartGrantAccess(access({
+      projects: () => [{ projectId, name: 'shop', path: '/linux/build' }],
+      kinds: vi.fn(async () => [{ kind: 'codex', name: 'Codex' }]),
+      set,
+    }));
+    show();
+    act(() => { byName('Linux server')?.click(); });
+    await flush();
+    const btn = button(t('coordinator-grant-confirm'))!;
+    await act(async () => {
+      btn.click();
+      btn.click();
+    });
+    await flush();
+    expect(set).toHaveBeenCalledTimes(1);
+    await act(async () => { resolveSet(); });
+    await flush();
+  });
+});
+
+describe('useMachineStartGrants', () => {
+  it('ignores late list() resolution after offered becomes false', async () => {
+    let resolveA!: (g: StartGrantInForce[]) => void;
+    const list = vi.fn((node: string) => {
+      if (node === 'ctrl') return Promise.resolve([inForce({ projectId: 'p-ctrl' })]);
+      return new Promise<StartGrantInForce[]>((r) => { resolveA = r; });
+    });
+    setStartGrantAccess(access({ list }));
+    function Probe({ m }: { m: MachineModel }) {
+      const { grants } = useMachineStartGrants(m);
+      return <div data-probe="">{grants.map((g) => g.projectId).join(',')}</div>;
+    }
+    const mount = (m: MachineModel) => act(async () => {
+      if (!root) { host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
+      root.render(<Probe m={m} />);
+    });
+    await mount(machine({ id: 'A', capabilities: [START_GRANT_CAPABILITY] }));
+    await mount(machine({ id: 'B', online: false, capabilities: [] }));
+    await act(async () => { resolveA([inForce({ projectId: 'p-stale-A' })]); });
+    await flush();
+    expect(host.querySelector('[data-probe]')?.textContent).toBe('');
   });
 });

@@ -319,7 +319,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const offered = agent.session?.commands;
   const commands = useMemo(() => uniqueCommands(offered ?? []), [offered]);
 
+  const olderGen = useRef(0);
   useEffect(() => {
+    olderGen.current += 1;
     if (!source) return;
     // t-5500: a pane drawn again (another place and back) starts from what this source last gave the window. Offline the source gives
     // nothing until the link is back, and an empty pane would say "Nothing said yet" under a list that keeps the last view.
@@ -331,7 +333,10 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       keptLines.set(source, next);
       return next;
     }));
-    return () => sub.close();
+    return () => {
+      olderGen.current += 1;
+      sub.close();
+    };
   }, [source]);
 
   // To the newest entry, remembering the sizes it was pinned at: the scroll event this causes is then not taken for a resize.
@@ -404,14 +409,16 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const loadOlder = () => {
     const oldest = lines[0]?.id;
     if (!source?.older || oldest === undefined || past === 'loading') return;
+    const gen = olderGen.current;
     setPast('loading');
     source.older(oldest).then(({ lines: older, more }) => {
+      if (olderGen.current !== gen) return;
       before.current = log.current?.scrollHeight;
       leave();
       setHeld((h) => ({ lines: mergeLines(h.lines, older), trimmed: h.trimmed }));
       setShown((n) => n + older.length);
       setPast(more && older.length > 0 ? 'more' : 'none');
-    }, () => setPast('failed'));
+    }, () => { if (olderGen.current === gen) setPast('failed'); });
   };
   const reveal = (path: string): boolean => {
     const target = [...(log.current?.querySelectorAll<HTMLElement>('[data-diff-path]') ?? [])].reverse().find((d) => d.dataset.diffPath === path);

@@ -35,12 +35,16 @@ export function GitHubConnect({ projectId, machines, command, device, onConnecte
   const [failure, setFailure] = useState<{ node: string; text: string }>();
   const ids = machines.map((m) => m.id).join('\n');
   const generation = useRef(0);
+  const sendingRef = useRef(false);
+  useEffect(() => () => { sendingRef.current = false; }, [ids, projectId, round]);
   // Whether a row offers Connect now: the empty state above then says how in one line (the list says the rest).
   const offers = answers.some((a) => a.state === 'ready');
   useEffect(() => { onOffer?.(offers); }, [offers, onOffer]);
   useEffect(() => () => onOffer?.(false), [onOffer]);
   useEffect(() => {
     const token = ++generation.current;
+    sendingRef.current = false;
+    setSending(undefined);
     const nodes = ids ? ids.split('\n') : [];
     setAnswers(nodes.map((node) => ({ node, state: 'asking' })));
     setFailure(undefined);
@@ -59,19 +63,24 @@ export function GitHubConnect({ projectId, machines, command, device, onConnecte
   }, [command, ids, projectId, round]);
 
   const connect = async (node: string, repository: string) => {
-    if (sending) return;
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     const token = generation.current;
     setSending(node);
     setFailure(undefined);
     try {
       const authorization = await signGitHubConnect(device, node, projectId, repository);
+      if (generation.current !== token) return;
       await command(node, { projectGithubConnect: { projectId, repository, authorization } });
       if (generation.current === token) onConnected();
     } catch (error) {
       const r = refusalOf(error);
       if (generation.current === token) setFailure({ node, text: reason(r.code, r.params) });
     } finally {
-      if (generation.current === token) setSending(undefined);
+      if (generation.current === token) {
+        sendingRef.current = false;
+        setSending(undefined);
+      }
     }
   };
 

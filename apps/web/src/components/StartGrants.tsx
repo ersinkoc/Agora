@@ -36,11 +36,15 @@ export function useMachineStartGrants(m: MachineModel): { grants: StartGrantInFo
   const [grants, setGrants] = useState<StartGrantInForce[]>([]);
   const gen = useRef(0);
   const reload = useCallback(() => {
-    if (!access || !offered) { setGrants([]); return; }
     const current = ++gen.current;
+    if (!access || !offered) { setGrants([]); return; }
     access.list(m.id).then((g) => { if (gen.current === current) setGrants(g); }, () => { if (gen.current === current) setGrants([]); });
   }, [access, offered, m.id]);
-  useEffect(() => { reload(); }, [reload]);
+  useEffect(() => {
+    setGrants([]);
+    reload();
+    return () => { gen.current++; };
+  }, [reload]);
   return { grants, reload };
 }
 
@@ -117,18 +121,26 @@ export function StartGrantConfirm({ ask, onClose, onDone }: { ask: Extract<Start
   const access = useStartGrantAccess();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string>();
-  const live = useRef(true);
-  useEffect(() => () => { live.current = false; }, []);
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => () => { genRef.current += 1; busyRef.current = false; }, []);
   const project = projectName(ask.machine, ask.projectId, access);
   const machine = visible(ask.machine.name);
   const go = async () => {
-    if (!access || busy) return;
+    if (!access || busyRef.current) return;
+    busyRef.current = true;
+    const gen = genRef.current;
     setBusy(true);
     setFailed(undefined);
-    const code = ask.what === 'end' ? await access.end(ask.machine.id, ask.projectId) : await access.stopStarted(ask.machine.id, ask.projectId);
-    if (!live.current) return;
-    setBusy(false);
-    if (code === undefined) { onDone(); onClose(); } else setFailed(code);
+    try {
+      const code = ask.what === 'end' ? await access.end(ask.machine.id, ask.projectId) : await access.stopStarted(ask.machine.id, ask.projectId);
+      if (genRef.current !== gen) return;
+      if (code === undefined) { onDone(); onClose(); } else setFailed(code);
+    } catch {
+      if (genRef.current === gen) setFailed('hub.unreachable');
+    } finally {
+      if (genRef.current === gen) { busyRef.current = false; setBusy(false); }
+    }
   };
   return (
     <Shell data={`data-start-grant-${ask.what}`} busy={busy} onClose={onClose}
@@ -171,7 +183,9 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string>();
   const live = useRef(true);
-  useEffect(() => () => { live.current = false; }, []);
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => { live.current = true; return () => { live.current = false; genRef.current += 1; busyRef.current = false; }; }, []);
   useEffect(() => {
     if (!access) return;
     access.kinds(machine.id).then((k) => { if (!live.current) return; setKinds(k); setChosen((c) => c ?? k.map((x) => x.kind)); }, () => { if (live.current) setKinds([]); });
@@ -188,13 +202,20 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
   };
   const problem = projectId ? problemOf(request) : 'folders';
   const go = async () => {
-    if (!access || busy || problem) return;
+    if (!access || busyRef.current || problem) return;
+    busyRef.current = true;
+    const gen = genRef.current;
     setBusy(true);
     setFailed(undefined);
-    const code = await access.set(request);
-    if (!live.current) return;
-    setBusy(false);
-    if (code === undefined) { onDone(); onClose(); } else setFailed(code);
+    try {
+      const code = await access.set(request);
+      if (genRef.current !== gen) return;
+      if (code === undefined) { onDone(); onClose(); } else setFailed(code);
+    } catch {
+      if (genRef.current === gen) setFailed('hub.unreachable');
+    } finally {
+      if (genRef.current === gen) { busyRef.current = false; setBusy(false); }
+    }
   };
   const toggle = <T,>(list: readonly T[], item: T, on: boolean): T[] => (on ? [...list.filter((x) => x !== item), item] : list.filter((x) => x !== item));
   const label = 'text-xs font-medium text-ink';
@@ -277,6 +298,9 @@ export function CoordinatorGrantDialog({ projectId, leader, machines, onClose, o
   const access = useStartGrantAccess();
   const [drafts, setDrafts] = useState(new Map<string, CoordinatorDraft>());
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => () => { genRef.current += 1; busyRef.current = false; }, []);
   const supported = machines.filter(startGrantOffered);
   const waiting = [...drafts].filter(([, draft]) => !draft.saved);
   const shown = [
@@ -299,7 +323,8 @@ export function CoordinatorGrantDialog({ projectId, leader, machines, onClose, o
     });
   };
   const select = async (node: string, machineName: string, on: boolean) => {
-    if (!access || busy) return;
+    if (!access || busyRef.current) return;
+    const gen = genRef.current;
     if (!on) {
       setDrafts((old) => {
         const next = new Map(old);
@@ -319,28 +344,37 @@ export function CoordinatorGrantDialog({ projectId, leader, machines, onClose, o
       loaded = { failure: 'hub.unreachable' };
     }
     // A reply from a machine that has since been cleared or selected again belongs to the old selection.
+    if (genRef.current !== gen) return;
     setDrafts((old) => old.get(node) === draft ? new Map(old).set(node, { ...draft, ...loaded }) : old);
   };
 
   const save = async () => {
-    if (!access || busy || !ready) return;
+    if (!access || busyRef.current || !ready) return;
+    busyRef.current = true;
+    const gen = genRef.current;
     setBusy(true);
-    await Promise.all(waiting.map(async ([node, draft]) => {
-      const request: StartGrantRequest = {
-        nodeId: node, projectId, who: ['leader'], kinds: [draft.kind], folders: [draft.folder], skipPermissions: false,
-        maxRunning: DEFAULT_MAX_RUNNING, startsPerHour: DEFAULT_STARTS_PER_HOUR, quotaPercent: DEFAULT_QUOTA_PERCENT, days: DEFAULT_DAYS,
-      };
-      if (problemOf(request)) { change(node, { failure: 'protocol.invalid_message' }); return; }
-      try {
-        if (hasGrant(await access.list(node))) { change(node, { existing: true, failure: undefined }); return; }
-        const failure = await access.set(request);
-        change(node, { saved: !failure, failure });
-      } catch {
-        change(node, { failure: 'hub.unreachable' });
+    try {
+      await Promise.all(waiting.map(async ([node, draft]) => {
+        const request: StartGrantRequest = {
+          nodeId: node, projectId, who: ['leader'], kinds: [draft.kind], folders: [draft.folder], skipPermissions: false,
+          maxRunning: DEFAULT_MAX_RUNNING, startsPerHour: DEFAULT_STARTS_PER_HOUR, quotaPercent: DEFAULT_QUOTA_PERCENT, days: DEFAULT_DAYS,
+        };
+        if (problemOf(request)) { if (genRef.current === gen) change(node, { failure: 'protocol.invalid_message' }); return; }
+        try {
+          if (hasGrant(await access.list(node))) { if (genRef.current === gen) change(node, { existing: true, failure: undefined }); return; }
+          const failure = await access.set(request);
+          if (genRef.current === gen) change(node, { saved: !failure, failure });
+        } catch {
+          if (genRef.current === gen) change(node, { failure: 'hub.unreachable' });
+        }
+      }));
+      if (genRef.current === gen) onDone();
+    } finally {
+      if (genRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
       }
-    }));
-    setBusy(false);
-    onDone();
+    }
   };
 
   return <Shell data="data-coordinator-grant" title={t('coordinator-grant-title', { agent: leader })} busy={busy} onClose={onClose}>

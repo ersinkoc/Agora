@@ -2,7 +2,7 @@
 // route's state with the reading it came from, the routes the project may use and where a kind could start on them, and its running
 // agents with their route. The hub's own clock judges every age. No percent and no account is shown (the hub sends none).
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { advicePlaceKey, adviceReasonKey, routeStateKey, routeTone, type ProjectQuotaView, type QuotaViewAccess, type RouteCandidate, type RouteState, type TaskRouteAdvice } from '../net/quotaView';
@@ -66,6 +66,7 @@ export function ProjectQuotaViewSection({ access, projectId, wide }: { access: Q
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   useEffect(() => {
     let live = true;
+    setPhase({ kind: 'loading' });
     access.view(projectId).then((view) => { if (live) setPhase({ kind: 'ready', view }); }, () => { if (live) setPhase({ kind: 'failed' }); });
     return () => { live = false; };
   }, [access, projectId]);
@@ -118,12 +119,21 @@ type AdvicePhase = { kind: 'closed' } | { kind: 'loading' } | { kind: 'ready'; a
  *  holds. It moves, starts and gives nothing. */
 export function RouteAdviceSection({ access, projectId, boardNode, taskId }: { access: QuotaViewAccess; projectId: string; boardNode: string; taskId: string }) {
   const [phase, setPhase] = useState<AdvicePhase>({ kind: 'closed' });
+  const gen = useRef(0);
+  useEffect(() => {
+    gen.current++;
+    setPhase({ kind: 'closed' });
+    return () => { gen.current++; };
+  }, [projectId, boardNode, taskId]);
   const titleId = useId();
   const ask = () => {
     if (!access.advice) return;
+    const mine = ++gen.current;
     setPhase({ kind: 'loading' });
-    access.advice(projectId, boardNode, taskId).then((advice) => setPhase({ kind: 'ready', advice }),
-      (e: unknown) => setPhase({ kind: 'failed', missing: (e as { code?: string } | undefined)?.code === 'task.not_found' }));
+    access.advice(projectId, boardNode, taskId).then(
+      (advice) => { if (gen.current === mine) setPhase({ kind: 'ready', advice }); },
+      (e: unknown) => { if (gen.current === mine) setPhase({ kind: 'failed', missing: (e as { code?: string } | undefined)?.code === 'task.not_found' }); },
+    );
   };
   const list = (key: string, items: readonly RouteCandidate[]) => items.length > 0 && <div className="grid gap-1.5">
     <span className="text-caption font-semibold text-muted">{t(key)}</span>

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { Icon } from './Icon';
@@ -23,17 +23,35 @@ export function useKnownFolderForget(forgetFolder: ForgetFolder | undefined): {
   const [asking, setAsking] = useState<{ node: string; path: string; label: string }>();
   const [forgotten, setForgotten] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; busyRef.current = false; };
+  }, []);
   const forget = async (node: string, path: string) => {
+    if (!forgetFolder || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     setAsking(undefined);
     setError(undefined);
-    const code = await forgetFolder?.(node, path);
-    if (code) setError(code === 'auth.forbidden' ? 'start-known-forget-forbidden' : 'start-known-forget-failed');
-    else setForgotten((s) => new Set(s).add(`${node}\n${path}`));
+    try {
+      const code = await forgetFolder(node, path);
+      if (!mountedRef.current) return;
+      if (code) setError(code === 'auth.forbidden' ? 'start-known-forget-forbidden' : 'start-known-forget-failed');
+      else setForgotten((s) => new Set(s).add(`${node}\n${path}`));
+    } catch {
+      if (mountedRef.current) setError('start-known-forget-failed');
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
   };
   return {
     shown: (node, path) => !forgotten.has(`${node}\n${path}`),
     button: (node, folder, gone, disabled) => forgetFolder &&
-      <button type="button" className="ide-iconbtn size-7 flex-none" disabled={disabled} aria-label={t('start-known-forget-name', { name: visible(folder.label) })}
+      <button type="button" className="ide-iconbtn size-7 flex-none" disabled={disabled || busy} aria-label={t('start-known-forget-name', { name: visible(folder.label) })}
         onClick={() => { if (gone) void forget(node, folder.path); else setAsking({ node, ...folder }); }}>
         <Icon name="close" className="size-3.5" />
       </button>,

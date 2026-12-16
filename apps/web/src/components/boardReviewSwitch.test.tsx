@@ -53,4 +53,26 @@ describe('the Review switch (t-6479)', () => {
     mount({}, true);
     expect(q<HTMLButtonElement>('[data-board-review-switch]')!.disabled).toBe(true);
   });
+
+  it('resets busy and error and ignores stale rejections when projectId changes', async () => {
+    let rejectFirst!: (e: unknown) => void;
+    const first = new Promise<void>((_, rej) => { rejectFirst = rej; });
+    const set = vi.fn((p: string) => (p === 'p1' ? first : Promise.resolve()));
+    host = document.createElement('div'); document.body.append(host);
+    root = createRoot(host);
+    act(() => root.render(<BoardReviewSwitchContext.Provider value={{ set }}><BoardReviewSwitch projectId="p1" enabled={false} /></BoardReviewSwitchContext.Provider>));
+    act(() => q<HTMLButtonElement>('[data-board-review-switch]')!.click());
+    act(() => q<HTMLButtonElement>('[data-review-confirm-go]')!.click());
+    expect(q<HTMLButtonElement>('[data-board-review-switch]')!.disabled).toBe(true);
+
+    act(() => root.render(<BoardReviewSwitchContext.Provider value={{ set }}><BoardReviewSwitch projectId="p2" enabled={false} /></BoardReviewSwitchContext.Provider>));
+    expect(q<HTMLButtonElement>('[data-board-review-switch]')!.disabled).toBe(false);
+
+    await act(async () => {
+      rejectFirst(new Error('p1 failed'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(q('[role="alert"]')).toBeNull();
+  });
 });

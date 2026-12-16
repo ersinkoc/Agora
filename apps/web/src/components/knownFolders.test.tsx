@@ -195,4 +195,20 @@ describe('Add a project: forgetting a known folder', () => {
     expect(forgetFolder).toHaveBeenCalledExactlyOnceWith('m1', '/work/a');
     expect(rows()).toEqual(['Checkout 2/work/b']);
   });
+
+  it('ignores rapid double-click when forgetting a gone known folder (F516935)', async () => {
+    const forgetFolder = vi.fn(async () => new Promise<string | undefined>(() => {}));
+    const machines: MachineModel[] = [{ id: 'm1', name: 'workstation', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: 0, missingProjects: ['/work/gone'] }];
+    const known: ProjectChoice[] = [{ node: 'm1', projectId: 'p0', label: 'Checkout 1', path: '/work/gone' }];
+    const inspect = async (_n: string, path: string) => ({ path, projectId: 'p', gitRoot: path, branch: 'main', portable: false });
+    await act(async () => root.render(<StartAgent projects={known} machines={machines} inspect={inspect} onClose={() => {}}
+      loadKinds={async () => [{ kind: 'codex', name: 'Codex', installed: true }]} onStart={async () => undefined}
+      forgetFolder={forgetFolder} />));
+    const btn = document.querySelector<HTMLButtonElement>('button[aria-label="Forget Checkout 1"]')!;
+    act(() => {
+      btn.click();
+      btn.click();
+    });
+    expect(forgetFolder).toHaveBeenCalledTimes(1);
+  });
 });

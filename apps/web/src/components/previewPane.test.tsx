@@ -4,7 +4,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { Forward } from '../net/preview';
 import { PreviewPane } from './PreviewPane';
@@ -212,5 +212,36 @@ describe('the Preview pane', () => {
     expect(select.value).toBe('linux');
     await render(state(), a, available, 'offline');
     expect(select.value).toBe('');
+  });
+
+  it('ignores a second synchronous click on Open in new tab while enter is in flight', async () => {
+    let resolveTabEnter!: (r: { ok: true; port: number; ticket: string }) => void;
+    let enterCount = 0;
+    const enter = vi.fn(async () => {
+      enterCount += 1;
+      if (enterCount === 1) return { ok: true as const, port: 7451, ticket: 'T1' };
+      return new Promise<{ ok: true; port: number; ticket: string }>((resolve) => {
+        resolveTabEnter = resolve;
+      });
+    });
+    const fakeTab = { opener: {} as unknown, location: { href: '' }, close: vi.fn() };
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => fakeTab as unknown as Window);
+    try {
+      const a = actions({ enter });
+      await render(state({ forwards: [fwd()] }), a);
+      await act(async () => { button('View')?.click(); });
+      const newTabBtn = button(t('preview-new-tab'));
+      expect(newTabBtn).toBeDefined();
+      await act(async () => {
+        newTabBtn!.click();
+        newTabBtn!.click();
+      });
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      expect(enter).toHaveBeenCalledTimes(2);
+      await act(async () => { resolveTabEnter({ ok: true, port: 7451, ticket: 'T2' }); });
+      expect(fakeTab.location.href).toBe('https://hub.example:7451/.agora-preview/enter?t=T2');
+    } finally {
+      openSpy.mockRestore();
+    }
   });
 });

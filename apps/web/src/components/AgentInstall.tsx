@@ -35,12 +35,35 @@ function olderOffer(installed: string, offered: string): boolean | undefined {
 function PersonalVersion({ actions, node, kind }: { actions: InstallActions; node: string; kind: string }) {
   const [version, setVersion] = useState<string>();
   const [reading, setReading] = useState(false);
+  const readingRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => {
+    genRef.current += 1;
+    readingRef.current = false;
+    setReading(false);
+    setVersion(undefined);
+    return () => {
+      genRef.current += 1;
+      readingRef.current = false;
+    };
+  }, [node, kind]);
   if (!actions.readVersion) return null;
   const read = async () => {
+    if (readingRef.current) return;
+    readingRef.current = true;
+    const gen = genRef.current;
     setReading(true);
-    try { setVersion(await actions.readVersion!(node, kind)); }
-    catch { setVersion(''); }
-    finally { setReading(false); }
+    try {
+      const next = await actions.readVersion!(node, kind);
+      if (genRef.current === gen) setVersion(next);
+    } catch {
+      if (genRef.current === gen) setVersion('');
+    } finally {
+      if (genRef.current === gen) {
+        readingRef.current = false;
+        setReading(false);
+      }
+    }
   };
   return <span className="flex flex-wrap items-center gap-1 text-xs">
     {version !== undefined && <bdi>{version ? t('self-update-last-version', {version: plainText(version, 64)}) : t('self-update-fact-version-unknown')}</bdi>}
@@ -69,6 +92,11 @@ export function InstallList({ machine, actions, finished, onList, reload = 0 }: 
   // The entry, and the version to go back to when that is what was asked (the list's own one, or one the machine keeps).
   const [open, setOpen] = useState<{ pkg: Package; goBack?: string }>();
   const [asked, setAsked] = useState(0);
+  useEffect(() => {
+    setList(undefined);
+    setFailure(undefined);
+    setOpen(undefined);
+  }, [machine.id]);
   useEffect(() => {
     let live = true;
     actions.list(machine.id).then((l) => { if (live) { setList(l); setFailure(undefined); onList?.(l); } }, (e: { code?: string }) => { if (live) setFailure(installErrorKey(e?.code)); });
@@ -143,15 +171,19 @@ export function InstallDialog({ machine, pkg, goBack, actions, finished, onClose
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     if (initial) return;
+    let stale = false;
+    setPlan(undefined);
+    setFailure(undefined);
     actions.plan(machine.id, pkg.name, goBack ?? '').then(async (p) => {
-      if (!mounted.current) return;
+      if (stale || !mounted.current) return;
       // A window signs only a hash it computed itself from the fields it shows, for the agent and version it asked about.
       if (p.action.name !== pkg.name || (goBack !== undefined && p.action.version !== goBack) || !(await planHolds(machine.id, p))) {
-        setFailure('install-err-plan');
+        if (!stale && mounted.current) setFailure('install-err-plan');
         return;
       }
-      if (mounted.current) setPlan(p);
-    }, (e: { code?: string }) => { if (mounted.current) setFailure(installErrorKey(e?.code)); });
+      if (!stale && mounted.current) setPlan(p);
+    }, (e: { code?: string }) => { if (!stale && mounted.current) setFailure(installErrorKey(e?.code)); });
+    return () => { stale = true; };
   }, [actions, machine.id, pkg.name, goBack, initial]);
   // The plan arrives after the dialog opened: the safe answer then takes the focus (as the clean-up's does at once).
   useEffect(() => {

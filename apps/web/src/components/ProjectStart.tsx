@@ -42,7 +42,12 @@ export function useProjectStarter(starting: ProjectStarting | undefined, fleet: 
   const [pending, setPending] = useState<ReadonlyMap<string, PendingStart>>(new Map());
   const [kinds, setKinds] = useState<ReadonlyMap<string, KindChoice[] | 'loading' | 'failed'>>(new Map());
   const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const inFlight = useRef(new Set<string>());
+  useEffect(() => {
+    alive.current = true;
+    const inflight = inFlight.current;
+    return () => { alive.current = false; inflight.clear(); };
+  }, []);
   const set = (key: string, p: PendingStart | undefined) => setPending((m) => {
     const next = new Map(m);
     if (p) next.set(key, p); else next.delete(key);
@@ -77,29 +82,43 @@ export function useProjectStarter(starting: ProjectStarting | undefined, fleet: 
   const startOn = async (row: SidebarProject, node: string, kind: string, path: string) => {
     // One start at a time per project: a second click while one is on its way does nothing.
     const on = pending.get(row.key);
-    if (!starting || (on && !on.failure && !on.agentKey)) return;
-    const window = () => { set(row.key, undefined); starting.openStart({ node, path, kind }); };
-    set(row.key, { node, kind });
-    let info: DirectoryInfo;
-    let choice: KindChoice | undefined;
+    if (!starting || inFlight.current.has(row.key) || (on && !on.failure && !on.agentKey)) return;
+    inFlight.current.add(row.key);
     try {
-      // The folder as the machine finds it now, and the kind as it has it now: a folder gone, another project there, a device it does
-      // not trust, or a kind no longer installed opens the start window, which says why.
-      info = await starting.inspect(node, path, false);
-      if (info.projectId !== row.key) return window();
-      choice = (await starting.loadKinds(node)).find((k) => k.kind === kind && k.installed);
-    } catch {
-      return window();
+      const window = () => { if (!alive.current) return; set(row.key, undefined); starting.openStart({ node, path, kind }); };
+      set(row.key, { node, kind });
+      let info: DirectoryInfo;
+      let choice: KindChoice | undefined;
+      try {
+        // The folder as the machine finds it now, and the kind as it has it now: a folder gone, another project there, a device it does
+        // not trust, or a kind no longer installed opens the start window, which says why.
+        info = await starting.inspect(node, path, false);
+        if (!alive.current) return;
+        if (info.projectId !== row.key) return window();
+        const allKinds = await starting.loadKinds(node);
+        if (!alive.current) return;
+        choice = allKinds.find((k) => k.kind === kind && k.installed);
+      } catch {
+        return window();
+      }
+      if (!choice) return window();
+      const specs = choice.settings ?? [];
+      const settings = chosenSettings(recall(node, kind, specs), specs);
+      let r: Awaited<ReturnType<ProjectStarting['launch']>>;
+      try {
+        r = await starting.launch(node, info, kind, settings);
+      } catch {
+        if (alive.current) set(row.key, undefined);
+        return;
+      }
+      if (!alive.current) return;
+      if (!r) return set(row.key, undefined);
+      if ('failure' in r) return r.failure === 'approval-not-trusted' ? window() : set(row.key, { node, kind, failure: r.failure });
+      rememberProjectStart(row.key, { node, kind, path: info.path });
+      set(row.key, r.agentId ? { node, kind, agentKey: `${node}/${r.agentId}` } : undefined);
+    } finally {
+      inFlight.current.delete(row.key);
     }
-    if (!choice) return window();
-    const specs = choice.settings ?? [];
-    const settings = chosenSettings(recall(node, kind, specs), specs);
-    const r = await starting.launch(node, info, kind, settings);
-    if (!alive.current) return;
-    if (!r) return set(row.key, undefined);
-    if ('failure' in r) return r.failure === 'approval-not-trusted' ? window() : set(row.key, { node, kind, failure: r.failure });
-    rememberProjectStart(row.key, { node, kind, path: info.path });
-    set(row.key, r.agentId ? { node, kind, agentKey: `${node}/${r.agentId}` } : undefined);
   };
 
   /** A kind's name as a machine lists it, or its id while that is not known. */

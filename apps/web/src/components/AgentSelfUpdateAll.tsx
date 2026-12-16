@@ -32,6 +32,7 @@ export function SelfUpdateAllDialog({ machines, actions, finished, onClose, answ
   const [phase, setPhase] = useState<'review' | 'running' | 'done'>('review');
   const [stopping, setStopping] = useState(false);
   const stop = useRef(false);
+  const runningRef = useRef(false);
   const mounted = useRef(true);
   const waiters = useRef(new Map<string, (f: SelfUpdateFinished | undefined) => void>());
   const finishedNow = useRef(finished);
@@ -42,6 +43,7 @@ export function SelfUpdateAllDialog({ machines, actions, finished, onClose, answ
     return () => {
       mounted.current = false;
       stop.current = true;
+      runningRef.current = false;
       for (const w of pending.values()) w(undefined);
       pending.clear();
     };
@@ -80,14 +82,19 @@ export function SelfUpdateAllDialog({ machines, actions, finished, onClose, answ
   const hasNewer = all.some(r => runnable(r, allow) && available(r));
   const anyRunning = all.some((r) => r.plan && r.running.length > 0);
   const go = async () => {
-    if (!rows || phase !== 'review' || count === 0) return;
+    if (!rows || phase !== 'review' || count === 0 || runningRef.current) return;
+    runningRef.current = true;
     stop.current = false;
     setPhase('running');
     setStates(new Map(all.filter(include).map((r) => [r.key, { state: 'waiting' } as RowState])));
     const set = (key: string, s: RowState) => { if (mounted.current) setStates((prev) => new Map(prev).set(key, s)); };
-    await Promise.allSettled([...rows].map(([node, list]) =>
-      runMachine(node, list.filter(include), actions, allow, waitFor, set, () => stop.current,
-        onlyKnown ? r => rowCheck(r, finishedNow.current).status === 'self-update-available' : undefined)));
+    try {
+      await Promise.allSettled([...rows].map(([node, list]) =>
+        runMachine(node, list.filter(include), actions, allow, waitFor, set, () => stop.current,
+          onlyKnown ? r => rowCheck(r, finishedNow.current).status === 'self-update-available' : undefined)));
+    } finally {
+      runningRef.current = false;
+    }
     if (mounted.current) setPhase('done');
   };
   const title = machines.length === 1

@@ -145,12 +145,14 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
   const [pin, setPin] = useState(false);
   const [browse, setBrowse] = useState<{ listing?: DirectoryListing; busy: boolean; failed?: boolean }>();
   const asked = useRef(0);
-  useEffect(() => () => { asked.current++; }, []);
+  const busyRef = useRef(false);
+  useEffect(() => () => { asked.current++; busyRef.current = false; }, []);
   const forgetting = useKnownFolderForget(adding.forgetFolder);
   const known = knownFolders(adding.known, node, online.find((m) => m.id === node)?.os).filter((p) => forgetting.shown(node, p.path));
-  const changeNode = (id: string) => { asked.current++; setNode(id); setInfo(undefined); setError(undefined); setBrowse(undefined); setBusy(false); };
+  const changeNode = (id: string) => { asked.current++; busyRef.current = false; setNode(id); setInfo(undefined); setError(undefined); setBrowse(undefined); setBusy(false); };
   const choose = async (at = path.trim()) => {
-    if (!at || !node) return;
+    if (!at || !node || busyRef.current) return;
+    busyRef.current = true;
     const mine = ++asked.current;
     setBusy(true); setError(undefined);
     try {
@@ -159,7 +161,7 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
     } catch (e) {
       if (mine === asked.current) setError(directoryReasonKey(refusalCode(e, 'DirectoryInspect')));
     } finally {
-      if (mine === asked.current) setBusy(false);
+      if (mine === asked.current) { busyRef.current = false; setBusy(false); }
     }
   };
   const look = async (at: string) => {

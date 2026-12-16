@@ -24,8 +24,18 @@ export function HubRecordCard({ draft, current, onConfirm, onLater, inline, more
   const [state, setState] = useState<'idle' | 'busy'>('idle');
   const [failed, setFailed] = useState<string>();
   const busyRef = useRef(false);
+  const gen = useRef(0);
   const key = `${String(draft.epoch ?? 0)}-${String(draft.serial ?? 0)}`;
-  useEffect(() => { setFailed(undefined); }, [key]);
+  useEffect(() => {
+    gen.current += 1;
+    busyRef.current = false;
+    setState('idle');
+    setFailed(undefined);
+    return () => {
+      gen.current += 1;
+      busyRef.current = false;
+    };
+  }, [key]);
   // The CA fingerprint is what tells every machine which hub to follow: one that is not a SHA-256 in hex is shown as it came and is
   // never signed. A new CA, or a new epoch (a new chain of records), is said plainly before the owner confirms.
   const fingerprint = caFingerprintText(draft.caFingerprint);
@@ -35,15 +45,19 @@ export function HubRecordCard({ draft, current, onConfirm, onLater, inline, more
     if (!fingerprint) { setFailed('hub-record-failed'); return; }
     if (busyRef.current) return;
     busyRef.current = true;
+    const mine = gen.current;
     setState('busy');
     setFailed(undefined);
     try {
-      setFailed(await onConfirm());
+      const next = await onConfirm();
+      if (gen.current === mine) setFailed(next);
     } catch {
-      setFailed('hub-record-failed');
+      if (gen.current === mine) setFailed('hub-record-failed');
     } finally {
-      busyRef.current = false;
-      setState('idle');
+      if (gen.current === mine) {
+        busyRef.current = false;
+        setState('idle');
+      }
     }
   };
   const addresses = draft.addresses ?? [];
