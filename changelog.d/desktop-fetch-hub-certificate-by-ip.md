@@ -1,0 +1,1 @@
+- Desktop can fetch a hub’s default certificate when you enter its IP address. Compare the fingerprint before connecting.

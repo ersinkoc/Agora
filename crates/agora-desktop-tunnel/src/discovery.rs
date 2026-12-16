@@ -1,3 +1,4 @@
+use super::PinnedVerifier;
 use agora_protocol::tls_bootstrap;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rustls::client::{danger::ServerCertVerifier, WebPkiServerVerifier};
@@ -71,7 +72,7 @@ fn certificate(
     )
     .build()
     .map_err(|_| invalid)?;
-    chain_check
+    PinnedVerifier(chain_check)
         .verify_server_cert(leaf, &[], name, &[], now)
         .map_err(|_| invalid)?;
 
@@ -99,12 +100,21 @@ mod tests {
 
     #[tokio::test]
     async fn discovery_reads_the_served_ca_without_sending_application_data() {
+        assert_discovery("localhost").await;
+    }
+
+    #[tokio::test]
+    async fn discovery_by_ip_reads_the_default_localhost_certificate() {
+        assert_discovery("127.0.0.1").await;
+    }
+
+    async fn assert_discovery(host: &str) {
         let ca = Ca::generate("Discovery").unwrap();
         let (leaf, key) = ca.issue_server(&["localhost".into()]).unwrap();
         let chain = format!("{leaf}\n{}", ca.cert_pem());
         let acceptor = agora_hub::tls::acceptor_with(&chain, &key, ca.cert_pem(), true).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = format!("localhost:{}", listener.local_addr().unwrap().port());
+        let address = format!("{host}:{}", listener.local_addr().unwrap().port());
         let server = tokio::spawn(async move {
             let (tcp, _) = listener.accept().await.unwrap();
             let mut tls = acceptor.accept(tcp).await.unwrap();
@@ -135,20 +145,28 @@ mod tests {
         let other_root = der(other.cert_pem());
         let name = ServerName::try_from("localhost").unwrap();
         let now = UnixTime::now();
+        let ip = ServerName::try_from("127.0.0.1").unwrap();
         for chain in [
             vec![leaf.clone()],
             vec![leaf.clone(), leaf.clone()],
             vec![leaf.clone(), other_root.clone()],
             vec![leaf.clone(), root.clone(), other_root],
         ] {
-            assert_eq!(
-                certificate(&chain, &name, now),
-                Err(DiscoveryError::NoHubCertificate)
-            );
+            for name in [&name, &ip] {
+                assert_eq!(
+                    certificate(&chain, name, now),
+                    Err(DiscoveryError::NoHubCertificate)
+                );
+            }
         }
         let wrong_name = ServerName::try_from("other.test").unwrap();
         assert_eq!(
-            certificate(&[leaf, root], &wrong_name, now),
+            certificate(&[leaf, root.clone()], &wrong_name, now),
+            Err(DiscoveryError::NoHubCertificate)
+        );
+        let (dns_leaf, _) = ca.issue_server(&["other.test".into()]).unwrap();
+        assert_eq!(
+            certificate(&[der(&dns_leaf), root], &ip, now),
             Err(DiscoveryError::NoHubCertificate)
         );
     }

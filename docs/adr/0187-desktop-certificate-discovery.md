@@ -16,7 +16,8 @@ certificate before deciding whether to trust it. The comparison and pin follow [
    behaviour. The desktop tunnel opts into the shared feature.
 2. The desktop's bundled screen alone can invoke certificate discovery. One explicit action reads the existing TLS chain from the
    typed address. Discovery accepts the leaf and its one public CA, within a 64 KiB limit, verifies the CA's certificate-signing
-   usage and validity, and checks that the leaf chains to that CA for the typed address. The connection ends after the TLS handshake.
+   usage and validity, and checks the leaf with the same rule as the pinned tunnel. For a typed IP address the leaf can name that IP
+   or `localhost`, which the default hub certificate names. The connection ends after the TLS handshake.
 3. The form associates the PEM and fingerprint with the address and discards a late result after an edit or a newer request.
    The displayed fingerprint uses the formatter called by `agora hub fingerprint`. The form asks the person to compare it with the
    number that command shows on the hub machine. Their explicit confirmation enables **Connect** for that fetched certificate.

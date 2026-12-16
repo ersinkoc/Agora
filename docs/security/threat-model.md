@@ -497,7 +497,8 @@ library publication and still has the same local process visibility as a publish
 
 A peer at the typed address or on the network path can offer its own certificate for that name.
 The bundled desktop screen can request one bounded TLS handshake and display the public CA if
-it issued the leaf and the leaf names the address. It uses no client authentication. The owner
+it issued the leaf and the leaf names the address, with the pinned tunnel's `localhost` fallback for an IP address.
+It uses no client authentication. The owner
 compares the displayed SHA-256 fingerprint with the value from the hub machine before Connect
 can save a new pin. The remote hub page has no discovery command. The existing pinned
 handshake checks the certificate again at Connect.

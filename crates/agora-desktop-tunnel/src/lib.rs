@@ -223,9 +223,9 @@ fn server_name(addr: &str) -> Result<ServerName<'static>, TunnelError> {
     ServerName::try_from(host.to_string()).map_err(|_| TunnelError::BadAddress)
 }
 
-/// Checks the hub's certificate against the pinned CA only. For an address given as an IP number, a certificate that names that IP
-/// (a hub started with `--name <ip>`) or `localhost` (a hub started without `--name`) is accepted; either way it must chain to the
-/// pinned CA, which signs nothing but this hub's certificates.
+/// Checks the hub's certificate against one CA. For an IP address the certificate may name that IP (a hub started with
+/// `--name <ip>`) or `localhost` (a hub started without `--name`). Discovery checks against the CA it will show to the person.
+/// The tunnel checks against the CA they chose to trust.
 #[derive(Debug)]
 struct PinnedVerifier(Arc<rustls::client::WebPkiServerVerifier>);
 
