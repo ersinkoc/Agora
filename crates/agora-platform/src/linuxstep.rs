@@ -640,6 +640,8 @@ impl Report {
 /// ruleset. Returns once the agent's
 /// `exec` has happened (the socket closed with no report), as std's own `spawn` returns once its child has `exec`ed; a report ends the
 /// start, the step is reaped, and nothing ran. The child is the step's process, which became the agent: the node's own child.
+/// ADR-0160 Amendment A (t-6584 step 3): [`spawn`] and [`converse`], the halves a start through the holder uses apart (the holder
+/// spawns, the node converses).
 pub(crate) fn start(
     step: &std::path::Path,
     plan: &Plan,
@@ -648,24 +650,68 @@ pub(crate) fn start(
     ruleset: Option<&crate::linux::Ruleset>,
     pass: Option<RawFd>,
 ) -> io::Result<(std::process::Child, Option<OwnedFd>)> {
+    if descriptors(&streams, held, ruleset, pass).len() != plan.descriptors() {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    let (ours, theirs) = socket_pair()?;
+    let mut child = spawn(step, theirs)?;
+    match converse(&ours, plan, streams, held, ruleset, pass) {
+        Ok(own) => Ok((child, own)),
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(e)
+        }
+    }
+}
+
+/// The descriptors that travel with `plan`, in its order: the slave (or the program's three streams), the held folder, the ruleset,
+/// the passed one.
+fn descriptors(
+    streams: &Streams,
+    held: Option<RawFd>,
+    ruleset: Option<&crate::linux::Ruleset>,
+    pass: Option<RawFd>,
+) -> Vec<RawFd> {
     let mut fds = streams.raw();
     fds.extend(held);
     fds.extend(ruleset.map(|r| r.parts().0.as_raw_fd()));
     fds.extend(pass);
-    if fds.len() != plan.descriptors() {
-        return Err(io::Error::from(io::ErrorKind::InvalidInput));
-    }
-    let bytes = plan.encode();
-    let (ours, theirs) = socket_pair()?;
+    fds
+}
+
+/// The spawn half of [`start`]: `step start-step` by `posix_spawn` with an empty environment, `theirs` (the step's end of its
+/// socket) as its standard input and nothing on its output. This process keeps no copy of `theirs`.
+pub(crate) fn spawn(step: &std::path::Path, theirs: OwnedFd) -> io::Result<std::process::Child> {
     let mut cmd = std::process::Command::new(step);
     cmd.arg(crate::START_STEP_ARG)
         .env_clear()
         .stdin(std::process::Stdio::from(theirs))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let mut child = cmd.spawn()?;
+    let child = cmd.spawn()?;
     drop(cmd); // this process's copy of the step's end: the step's own copies are all that keep it open now
-    let sent = send(&ours, &bytes, &fds);
+    Ok(child)
+}
+
+/// The conversation half of [`start`], over `ours`, this side of the step's socket, whoever started the step (this process, or the
+/// holder: ADR-0160 Amendment A): sends `plan` with its descriptors and reads the step's whole answer. `Ok` once the agent's `exec`
+/// happened, with the master of its own terminal when the plan gave it a terminal space of its own; `Err` with the step's report, or
+/// the send's or the read's error, when nothing ran. It ends no process: the caller ends the step on an error.
+pub(crate) fn converse(
+    ours: &OwnedFd,
+    plan: &Plan,
+    streams: Streams,
+    held: Option<RawFd>,
+    ruleset: Option<&crate::linux::Ruleset>,
+    pass: Option<RawFd>,
+) -> io::Result<Option<OwnedFd>> {
+    let fds = descriptors(&streams, held, ruleset, pass);
+    if fds.len() != plan.descriptors() {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    let bytes = plan.encode();
+    let sent = send(ours, &bytes, &fds);
     drop(streams);
     if sent.is_err() {
         // The step reads the plan to its stated length: our end closed for writing, a cut-off plan ends in its refusal report
@@ -673,19 +719,13 @@ pub(crate) fn start(
         // SAFETY: `ours` is an open socket of this process; `shutdown` changes no memory.
         unsafe { libc::shutdown(ours.as_raw_fd(), libc::SHUT_WR) };
     }
-    let (read, answer, fds) = read_answer(&ours);
+    let (read, answer, fds) = read_answer(ours);
     // t-4050: a plan with a terminal space of its own is answered with one more byte (D1, D2): the agent's own terminal, its master
     // attached, or that it stays on the node's pair. Without it, the start failed.
     let terminals = plan.namespaces.as_ref().is_some_and(|n| n.terminals);
     if sent.is_ok() && read.is_ok() {
-        match started(&answer, fds, terminals) {
-            Some(Ok(own)) => return Ok((child, own)),
-            Some(Err(e)) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(e);
-            }
-            None => {}
+        if let Some(started) = started(&answer, fds, terminals) {
+            return started;
         }
     }
     // Accepted, then a step or the `exec` failed; or refused before that. The step's own report says why, also when our send failed
@@ -706,7 +746,7 @@ pub(crate) fn start(
             Report::decode(rest)
         })
         .flatten();
-    let failed = match (report, sent, read) {
+    Err(match (report, sent, read) {
         (
             Some(Report {
                 stage: Stage::Start,
@@ -725,10 +765,7 @@ pub(crate) fn start(
         ) => io::Error::other(StepRefused(r)),
         (None, Err(e), _) | (None, Ok(()), Err(e)) => e,
         (None, Ok(()), Ok(_)) => io::Error::other(StepRefused(Refused::Version)),
-    };
-    let _ = child.kill();
-    let _ = child.wait();
-    Err(failed)
+    })
 }
 
 /// A whole answer that says the agent started: [`ACCEPTED`] alone with no descriptor, or, for a plan with a terminal space of its own
@@ -1080,6 +1117,104 @@ mod tests {
             Some(Err(_))
         ));
         assert!(started(&[ACCEPTED, OWN_TERMINAL, 0], vec![master()], true).is_none());
+    }
+
+    /// A terminal plan with no held folder, ruleset or pass: one descriptor (the slave) travels.
+    fn one_slave_plan() -> Plan {
+        Plan {
+            program: "/bin/true".into(),
+            args: Vec::new(),
+            env: Vec::new(),
+            cwd: None,
+            held: false,
+            die_with_parent: false,
+            limits: crate::ProcessLimits::default(),
+            namespaces: None,
+            ruleset_handled: None,
+            pipes: false,
+            pass: None,
+        }
+    }
+
+    fn a_pipe_end() -> OwnedFd {
+        let mut fds = [0 as RawFd; 2];
+        // SAFETY: `fds` is a valid array of two descriptors for `pipe2` to fill.
+        assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
+        // SAFETY: `pipe2` just made both; the write end is closed at once, the read end owned once.
+        unsafe {
+            libc::close(fds[1]);
+            OwnedFd::from_raw_fd(fds[0])
+        }
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 3): the conversation half alone, with no process: a step played by a thread takes the plan
+    /// and its descriptor, then answers. Accepted-then-closed is a start; a report is that report's error; a plan whose descriptors
+    /// do not match it is refused before anything is sent.
+    #[test]
+    fn the_conversation_reads_the_steps_answer_whoever_started_the_step() {
+        let step = |answer: Vec<u8>| {
+            let (ours, theirs) = socket_pair().unwrap();
+            let played = std::thread::spawn(move || {
+                let (bytes, fds) = receive(&theirs).expect("the plan");
+                assert_eq!(Plan::decode(&bytes).unwrap(), one_slave_plan());
+                assert_eq!(fds.len(), 1, "the slave travelled with it");
+                io::Write::write_all(&mut std::fs::File::from(theirs), &answer).unwrap();
+            });
+            (ours, played)
+        };
+        let (ours, played) = step(vec![ACCEPTED]);
+        let got = converse(
+            &ours,
+            &one_slave_plan(),
+            Streams::Terminal(a_pipe_end()),
+            None,
+            None,
+            None,
+        );
+        played.join().unwrap();
+        assert!(matches!(got, Ok(None)), "{got:?}");
+
+        let refused = Report {
+            stage: Stage::Refused(Refused::Descriptors),
+            errno: 0,
+        }
+        .encode();
+        let mut answer = vec![ACCEPTED];
+        answer.extend_from_slice(&refused);
+        let (ours, played) = step(answer);
+        let got = converse(
+            &ours,
+            &one_slave_plan(),
+            Streams::Terminal(a_pipe_end()),
+            None,
+            None,
+            None,
+        );
+        played.join().unwrap();
+        let e = got.expect_err("a report is no start");
+        assert_eq!(
+            e.get_ref().and_then(|e| e.downcast_ref::<StepRefused>()),
+            Some(&StepRefused(Refused::Descriptors))
+        );
+
+        // One descriptor too many for the plan: nothing is sent, and the step (whoever runs it) is left to its caller.
+        let (ours, theirs) = socket_pair().unwrap();
+        let got = converse(
+            &ours,
+            &one_slave_plan(),
+            Streams::Terminal(a_pipe_end()),
+            Some(a_pipe_end().as_raw_fd()),
+            None,
+            None,
+        );
+        assert_eq!(got.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        drop(ours);
+        let mut b = [0u8; 1];
+        assert_eq!(
+            io::Read::read(&mut std::fs::File::from(theirs), &mut b).unwrap(),
+            0,
+            "nothing was sent"
+        );
     }
 
     fn full() -> Plan {
