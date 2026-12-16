@@ -2,7 +2,7 @@
 
 cli-usage =
     Kullanım:
-      agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]]
+      agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]] [--listen ADRES]
       agora web
       agora desktop
       agora status
@@ -44,6 +44,7 @@ cli-usage =
       agora hub login [--hub-dir DİZİN]
       agora password set|clear|status [--hub-dir DİZİN]
       agora remote tailscale [--serve] [--port N] | status | off [--hub-dir DIR]
+      agora remote proxy --trust-header NAME --host NAME... [--proxy-addr IP]... [--hub-dir DIR]
       agora hub notify [--ntfy URL | --webhook URL | --test] [--hub-dir DIR]
       agora hub prices update [--url URL] | set MODEL GİRİŞ ÇIKIŞ [ÖNBELLEK_OKUMA [ÖNBELLEK_YAZMA]] | unset MODEL [--hub-dir DİZİN]
       agora hub prices auto on [--url URL] | auto off | show [--hub-dir DİZİN]
@@ -91,7 +92,7 @@ cli-usage =
       agora adapter install AD [--registry URL] [--root-key DOSYA] [--yes] | update [AD] | list | remove AD
       agora agent install AD --list DOSYA [--root-key HEX|DOSYA] [--go-back]
       agora agent source add DOSYA
-      agora node github forget EYLEM | connect | disconnect [--project AD|YOL]
+      agora node github forget EYLEM | connect | disconnect | post-commit [--project AD|YOL]
       agora plugin new KİMLİK [KLASÖR] | check KLASÖR|DOSYA | pack KLASÖR [--out DOSYA] [--write-hashes] [--watch]
       agora doctor [--data DİZİN] [--manifests DİZİN] [--socket YOL]
       agora manual [KONU] [--json]

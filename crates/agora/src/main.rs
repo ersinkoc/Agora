@@ -2545,3 +2545,149 @@ mod doctor_sentence_tests {
         );
     }
 }
+
+/// The usage page lists every command and flag the parser knows, so it cannot lag them again: this reads the sources of [`route`] and
+/// [`parse`] (the command table and the flag table are code, not data) and fails on a command or a flag the page does not name.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod usage_page_tests {
+    use agora_i18n::Catalog;
+    use std::collections::BTreeSet;
+
+    /// What people do not type: started by Agora itself, or a switch only Agora's own processes pass.
+    const NOT_FOR_PEOPLE_COMMANDS: [&str; 4] = ["supervise", "hold", "mcp-launch", "mcp-bridge"];
+    /// `--auto` is parsed for `hub record` (ADR-0086 Amendment E) and read by nothing yet, so there is nothing to list.
+    const NOT_FOR_PEOPLE_FLAGS: [&str; 7] = [
+        "--",
+        "--auto",
+        "--handoff",
+        "--home",
+        "--log",
+        "--if-policy-revision",
+        "--max-agents",
+    ];
+
+    fn source(from: &str, to: &str) -> String {
+        let all = include_str!("main.rs");
+        let start = all.find(from).unwrap_or_else(|| panic!("{from}"));
+        let end = start + all[start..].find(to).unwrap_or_else(|| panic!("{to}"));
+        all[start..end].to_string()
+    }
+
+    fn source_of(all: &str, from: &str, to: &str) -> String {
+        let start = all.find(from).unwrap_or_else(|| panic!("{from}"));
+        let end = start + all[start..].find(to).unwrap_or_else(|| panic!("{to}"));
+        all[start..end].to_string()
+    }
+
+    fn quoted(s: &str) -> Vec<String> {
+        s.split('"').skip(1).step_by(2).map(String::from).collect()
+    }
+
+    /// The command words of each arm of `route`: `["a", "b"]`, with `op @ ("x" | "y")` and `"x" | "y"` as alternatives.
+    fn commands() -> BTreeSet<Vec<String>> {
+        let mut out = BTreeSet::new();
+        for line in source("pub(crate) fn route<", "_ => return None").lines() {
+            let t = line.trim_start();
+            let Some(rest) = t.strip_prefix('[') else {
+                continue;
+            };
+            let Some(end) = rest.find(']') else { continue };
+            let mut words: Vec<Vec<String>> = Vec::new();
+            for part in rest[..end].split(',') {
+                let alts = quoted(part);
+                if !alts.is_empty() {
+                    words.push(alts);
+                }
+            }
+            // Only the first two words name a command; a later word that is a binding (`topic`) is none.
+            if words.is_empty() {
+                continue;
+            }
+            let first = &words[0][0];
+            match words.get(1) {
+                Some(second) => {
+                    for w in second {
+                        out.insert(vec![first.clone(), w.clone()]);
+                    }
+                }
+                None => {
+                    out.insert(vec![first.clone()]);
+                }
+            }
+        }
+        out
+    }
+
+    fn flags() -> BTreeSet<String> {
+        quoted(&source("fn parse(args: &[String])", "\n}\n"))
+            .into_iter()
+            .filter(|w| w.starts_with("--"))
+            .collect()
+    }
+
+    fn usage_lines() -> Vec<String> {
+        Catalog::english()
+            .render("cli-usage", &[])
+            .unwrap()
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| l.starts_with("agora"))
+            .collect()
+    }
+
+    fn has_word(line: &str, word: &str) -> bool {
+        line.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
+            .any(|w| w == word)
+    }
+
+    #[test]
+    fn every_command_and_flag_the_parser_knows_is_on_the_usage_page() {
+        let usage = usage_lines();
+        let mut missing = Vec::new();
+        for c in commands() {
+            if NOT_FOR_PEOPLE_COMMANDS.contains(&c[0].as_str()) {
+                continue;
+            }
+            let found = usage.iter().any(|l| {
+                let mut w = l.split_whitespace().skip(1);
+                w.next() == Some(c[0].as_str()) && c.iter().skip(1).all(|x| has_word(l, x))
+            }) || (c.len() == 1 && c[0].is_empty());
+            if !found {
+                missing.push(format!("command: agora {}", c.join(" ")));
+            }
+        }
+        for f in flags() {
+            if NOT_FOR_PEOPLE_FLAGS.contains(&f.as_str()) {
+                continue;
+            }
+            if !usage.iter().any(|l| has_word(l, &f)) {
+                missing.push(format!("flag: {f}"));
+            }
+        }
+        // `agora node github` takes its operation as a word after the command, outside `route`.
+        let github = usage
+            .iter()
+            .find(|l| l.starts_with("agora node github"))
+            .unwrap();
+        let ops = source_of(
+            include_str!("githubcmd.rs"),
+            "pub fn github(",
+            "let Some(bytes)",
+        );
+        let arms: String = ops
+            .lines()
+            .filter(|l| {
+                let t = l.trim_start();
+                t.starts_with("[\"") || t.contains("args == [\"") || t.starts_with("let [\"")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        for op in quoted(&arms) {
+            if !has_word(github, &op) {
+                missing.push(format!("command: agora node github {op}"));
+            }
+        }
+        assert!(missing.is_empty(), "not on the usage page: {missing:#?}");
+    }
+}

@@ -2,7 +2,7 @@
 
 cli-usage =
     Usage:
-      agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]]
+      agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]] [--listen ADDR]
       agora web
       agora desktop
       agora status
@@ -44,6 +44,7 @@ cli-usage =
       agora hub login [--hub-dir DIR]
       agora password set|clear|status [--hub-dir DIR]
       agora remote tailscale [--serve] [--port N] | status | off [--hub-dir DIR]
+      agora remote proxy --trust-header NAME --host NAME... [--proxy-addr IP]... [--hub-dir DIR]
       agora hub notify [--ntfy URL | --webhook URL | --test] [--hub-dir DIR]
       agora hub prices update [--url URL] | set MODEL INPUT OUTPUT [CACHE_READ [CACHE_WRITE]] | unset MODEL [--hub-dir DIR]
       agora hub prices auto on [--url URL] | auto off | show [--hub-dir DIR]
@@ -91,7 +92,7 @@ cli-usage =
       agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME
       agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]
       agora agent source add FILE
-      agora node github forget ACTION | connect | disconnect [--project NAME|PATH]
+      agora node github forget ACTION | connect | disconnect | post-commit [--project NAME|PATH]
       agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]
       agora doctor [--data DIR] [--manifests DIR] [--socket PATH]
       agora manual [TOPIC] [--json]
