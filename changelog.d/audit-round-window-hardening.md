@@ -1,1 +1,0 @@
-- The window handles edge cases more safely: hidden characters stay out of theme and plugin names, tiny or huge layout ratios fall back to equal panes, a port forward with no end time stays listed, a team member without a running agent still shows its task and files, and a theme that a newer window wrote is no longer written back over a local edit.

@@ -1,1 +1,0 @@
-- A machine's page now says which versions an agent's last update went from and to, next to when it happened (ADR-0166).

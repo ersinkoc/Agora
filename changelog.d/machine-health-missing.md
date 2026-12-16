@@ -1,1 +1,0 @@
-- Machine health now lists online machines without readings under **No figures yet** and waits for readings from all online machines before saying they are all fine.

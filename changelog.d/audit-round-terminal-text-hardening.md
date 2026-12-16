@@ -1,1 +1,0 @@
-- Text from agents and terminals is cleaned more strictly: an interrupted escape sequence no longer swallows the text after it, and a second escape character starts a new sequence instead of leaking its parameters.

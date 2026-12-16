@@ -1,1 +1,0 @@
-- A member, a viewer or a scoped owner now sees, at the top of a project's Tasks tab, that the board's saved copy could not be read and that the owner can recover it (ADR-0039 Amendment F).

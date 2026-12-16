@@ -1,1 +1,0 @@
-- Antigravity chat agents now show plan limits too, from the same `agy usage --json` as its terminal, asked once for both (ADR-0091 Amendment B).

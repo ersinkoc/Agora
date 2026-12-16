@@ -6,6 +6,25 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.78
+
+- Update the hub first, then the machines: the hub serves the window, and Tailscale from the window, the terminal link panels and the board notice need both sides on 0.3.78.
+- The hub's store moves to version 29 on its first start (a plugin grant gains the package it was reviewed against): going back to 0.3.77 needs the backup taken before the update, because an older hub refuses a newer store.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with
+  `install.sh --desktop` / `install.ps1 -Desktop`.
+- The "Reach from anywhere" card in Settings can turn Tailscale access on or off from the window, on the machine that runs your Agora. A trusted device signs each change, the machine checks it again itself, and a machine's own setting `remote.from_window = off` turns the button away. Every refusal (no screen password, Tailscale missing or signed out, a port in use) comes back in words, and nothing changes (ADR-0067 Amendment A3).
+- Plugins installed on the hub can open a panel from matching terminal text after
+  you review and allow their link patterns. Changed declarations ask for review again.
+- A member, a viewer or a scoped owner now sees, at the top of a project's Tasks tab, that the board's saved copy could not be read and that the owner can recover it (ADR-0039 Amendment F).
+- Machine health now lists online machines without readings under **No figures yet** and waits for readings from all online machines before saying they are all fine.
+- Themes can now name a second icon set, `rounded` (Tabler's outline icons), in the editor's Icons row; it loads only when a theme uses it, and `lines` stays the default (ADR-0113).
+- Antigravity chat agents now show plan limits too, from the same `agy usage --json` as its terminal, asked once for both (ADR-0091 Amendment B).
+- On Windows, Agora now follows Claude Code's `/clear` and `/resume` in a terminal, after checking that the report comes from the session hook it installed for that terminal.
+- A member, a viewer or a scoped owner can now find out whether a project's shared board could not be read; the answer says only that, never its contents (ADR-0039 Amendment F).
+- A machine's page now says which versions an agent's last update went from and to, next to when it happened (ADR-0166).
+- Text from agents and terminals is cleaned more strictly: an interrupted escape sequence no longer swallows the text after it, and a second escape character starts a new sequence instead of leaking its parameters.
+- The window handles edge cases more safely: hidden characters stay out of theme and plugin names, tiny or huge layout ratios fall back to equal panes, a port forward with no end time stays listed, a team member without a running agent still shows its task and files, and a theme that a newer window wrote is no longer written back over a local edit.
+
 ## 0.3.77
 
 - Update the hub first, then the machines: the hub serves the window, and the browser trust card, the hub's checkpoint and the terminal link panels need both sides on 0.3.77.
@@ -13,7 +32,7 @@ _Nothing yet._
 - The hub's store stays at version 28: going back to 0.3.76 needs no backup.
 - The desktop app still updates separately from `agora update`: from the installer beside this release, or with
   `install.sh --desktop` / `install.ps1 -Desktop`.
-- **Allow and trust in one press**: when a new browser asks the owner to sign it in, its card now shows the browser's fingerprint and, in a window whose device your machines trust, offers "Also trust it on my machines" (ticked): one press lets the browser in and signs the trust for your machines. The waiting browser shows the same fingerprint, so you can compare both before you approve; unticking the box allows the sign-in alone (ADR-0067 Amendment A5.2).
+- **Allow and trust in one press**: when a new browser asks the owner to sign it in, its card now shows the browser's fingerprint and, in a window whose device your machines trust, offers "Also trust it on my machines" (unticked until you have compared the fingerprints): ticking it lets the browser in and signs the trust for your machines in one press. The waiting browser shows the same fingerprint, so you can compare both before you approve; leaving the box unticked allows the sign-in alone (ADR-0067 Amendment A5.2).
 - The hub keeps a private copy of its state beside its database and starts from it, so a restart of a hub with a long history takes a fraction of a second instead of most of one; if the copy is missing or does not fit, it reads the whole history as before. (ADR-0135)
 - A task handed to an agent on another machine now stays assigned when the handoff wakes the agent (ADR-0167).
 - `agora doctor` now warns when the disk that holds your local service's data folder (or this machine's Agora server folder) has under 10% or under 5 GB free, and says which folder and how much is left (t-8085).
