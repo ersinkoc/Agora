@@ -1,0 +1,1 @@
+- The desktop connection button and error messages are easier to read in dark mode (ADR-0102).

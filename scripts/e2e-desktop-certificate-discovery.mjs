@@ -50,6 +50,26 @@ async function openForm(theme, locale, saved) {
   return { context, page };
 }
 
+// The standalone connection form has its own palette, outside the web widget kit.
+async function assertTextContrast(page, theme) {
+  const ratios = await page.evaluate(() => {
+    const luminance = (rgb) => {
+      const [r, g, b] = rgb.match(/\d+/g).map((part) => {
+        const c = Number(part) / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (selector, surface) => {
+      const text = luminance(getComputedStyle(document.querySelector(selector)).color);
+      const bg = luminance(getComputedStyle(document.querySelector(surface)).backgroundColor);
+      return (Math.max(text, bg) + 0.05) / (Math.min(text, bg) + 0.05);
+    };
+    return [ratio('#go', '#go'), ratio('#error', 'body')];
+  });
+  assert.ok(ratios.every((r) => r >= 4.5), `${theme} connect and error text need 4.5:1, got ${ratios.join(', ')}`);
+}
+
 async function assertFingerprintLayout(page, width) {
   const layout = await page.locator('#print-value').evaluate((print) => {
     const text = document.createTreeWalker(print, NodeFilter.SHOW_TEXT);
@@ -96,6 +116,7 @@ try {
     await page.locator('#hub').fill('wrong.test:7443');
     await page.locator('#discover').click();
     await page.locator('#error').waitFor();
+    await assertTextContrast(page, theme);
     await page.evaluate(() => window.finishSlow());
     assert.equal(await page.locator('#ca').inputValue(), '');
     assert.equal(await page.locator('#print').isVisible(), false);

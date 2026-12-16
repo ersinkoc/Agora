@@ -1,5 +1,5 @@
-:root { --bg:#f5f6fa; --fg:#14151a; --muted:#5b6070; --line:#d8dbe6; --accent:#4b53d6; --surface:#fff; color-scheme: light dark; }
-@media (prefers-color-scheme: dark) { :root { --bg:#09090b; --fg:#ececf1; --muted:#9a9eae; --line:#2a2c36; --accent:#8b93ff; --surface:#131318; } }
+:root { --bg:#f5f6fa; --fg:#14151a; --muted:#5b6070; --line:#d8dbe6; --accent:#4b53d6; --on-accent:#fff; --danger:#a82117; --surface:#fff; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root { --bg:#09090b; --fg:#ececf1; --muted:#9a9eae; --line:#2a2c36; --accent:#8b93ff; --on-accent:var(--bg); --danger:#f87171; --surface:#131318; } }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
@@ -13,10 +13,10 @@ input, textarea { font: inherit; padding:.5rem .625rem; border:1px solid var(--l
 /* Each byte takes three monospace characters including its colon. Allow eight per row and keep the text contiguous for copying. */
 #print-value { display: block; inline-size: 24.5ch; max-inline-size: 100%; }
 #print-value > span { display: inline-block; white-space: nowrap; }
-button { font:inherit; padding:.5rem 1rem; border-radius:8px; border:0; background:var(--accent); color:#fff; cursor:pointer; }
+button { font:inherit; padding:.5rem 1rem; border-radius:8px; border:0; background:var(--accent); color:var(--on-accent); cursor:pointer; }
 button.secondary { justify-self: start; background: transparent; color: var(--accent); border: 1px solid var(--line); }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-[role=alert] { color: #c0392b; }
+[role=alert] { color: var(--danger); }
 .certificate-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .25rem; }
 .certificate-heading label { margin: 0; }
 #ca { display: block; width: 100%; }
