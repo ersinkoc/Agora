@@ -18,7 +18,7 @@ function bundleOf(lang: string): FluentBundle {
   let b = bundles.get(lang);
   if (!b) {
     b = new FluentBundle(lang, { useIsolating: false });
-    b.addResource(new FluentResource(SOURCES[lang] ?? errorsEn));
+    b.addResource(new FluentResource(SOURCES[lang] ?? SOURCES.en ?? ''));
     bundles.set(lang, b);
   }
   return b;

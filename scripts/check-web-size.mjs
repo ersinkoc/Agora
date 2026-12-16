@@ -80,14 +80,16 @@ for (const [key, label] of [['entryGzip', `entry ${sizes.entry} (the sign-in scr
 const locales = join(root, 'locales');
 const scripts = files(join(dist, 'assets')).filter((path) => path.endsWith('.js')).map((path) => readFileSync(path, 'utf8'));
 for (const lang of readdirSync(locales)) {
-  const ftl = join(locales, lang, 'web.ftl');
-  let head;
-  // The first line, without a Windows checkout's CR: the built string writes line ends as escapes.
-  try { head = readFileSync(ftl, 'utf8').split(/\r?\n/)[0]; } catch { continue; }
-  if (!head || head.length < 20) continue;
-  const copies = scripts.reduce((n, text) => n + text.split(head).length - 1, 0);
-  if (copies !== 1) over++;
-  console.log(`${copies === 1 ? 'ok  ' : 'OVER'} locales/${lang}/web.ftl: in the built app ${copies} time(s), once expected`);
+  for (const file of ['web.ftl', 'errors.ftl']) {
+    const ftl = join(locales, lang, file);
+    let head;
+    // The first line, without a Windows checkout's CR: the built string writes line ends as escapes.
+    try { head = readFileSync(ftl, 'utf8').split(/\r?\n/)[0]; } catch { continue; }
+    if (!head || head.length < 20) continue;
+    const copies = scripts.reduce((n, text) => n + text.split(head).length - 1, 0);
+    if (copies !== 1) over++;
+    console.log(`${copies === 1 ? 'ok  ' : 'OVER'} locales/${lang}/${file}: in the built app ${copies} time(s), once expected`);
+  }
 }
 if (over) {
   console.error(`check-web-size: ${over} check(s) failed in ${relative(process.cwd(), dist) || '.'}; see docs/design/performance.md, "The web bundle's size"`);
