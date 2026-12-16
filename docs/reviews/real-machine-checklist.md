@@ -332,7 +332,7 @@ not built: nothing to check.
 
 ### RM-15 Launch options, including "do not ask" modes
 - **OS:** Linux, macOS, Windows.
-- **Do:** S2. Start an agent > `rm-probe` > How it acts > Don't ask > Start; confirm "Start without asking". Read `$RM/probe-*.json`.
+- **Do:** S2. Start an agent > `rm-probe` > Permissions > Skips permissions. Confirm "Skip permissions", then choose Start on 0.3.79. Read `$RM/probe-*.json`.
 - **See:** the confirmation appears before the start; the agent is marked with the red bolt (no words; its tooltip, on hover, focus or tap, says "Runs without asking: …"); the probe's
   arguments end with `--fake-skip-permissions`; without the option they do not.
 - **Evidence so far:** [Windows 2026-11-21](2026-11-21-real-machine-windows.md): pass.
@@ -517,7 +517,10 @@ not built: nothing to check.
   delivery after resuming (#915 closed).
 
 ### RM-28 A reply keeps its link across machines
-not built: nothing to check.
+- **OS:** Linux, macOS, Windows.
+- **Do:** On two disposable nodes send a direct message, read it on the other node and reply using its local message ID.
+  Check that the reply in the first inbox refers to the sender’s original message ID.
+- **Evidence:** [Windows 0.3.79](2026-12-16-real-machine-windows.md).
 
 ### RM-63 A window that opens, reloads or reconnects shows the recent Team chat
 - **OS:** Linux, macOS, Windows (ADR-0103).
@@ -767,7 +770,10 @@ not built: nothing to check.
   and real agents not tested. [Windows 2026-11-21](2026-11-21-real-machine-windows.md): part A pass.
 
 ### RM-50 A ready helper agent
-not built: nothing to check.
+- **OS:** Linux, macOS, Windows.
+- **Do:** Run `scripts/e2e-helper.mjs` with the fake chat kind. Open Helper from the palette, make a preset and start it.
+  Check the first message and confirm that the preset can take a task.
+- **Evidence:** [Windows 0.3.79](2026-12-16-real-machine-windows.md).
 
 ## The window
 
