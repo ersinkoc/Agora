@@ -171,7 +171,7 @@ import { CatalogGallery } from './gallery/CatalogGallery';
 import { SAFE, safeAddress } from './plugins/safe';
 import { pluginStore } from './plugins/store';
 import { FlowContext, type FlowSource } from './flows/flowSource';
-import { signFlowEnable, type FlowEnableRequestFields } from './net/flowEnable';
+import { signFlowEnable, signSpecialistFlowEnable, type FlowEnableRequestFields, type SpecialistEnableRequest } from './net/flowEnable';
 import { liveFlowSource } from './net/flowLive';
 import { demoFlowOn, useDemoFlowSource } from './flows/flowDemo';
 import { LeaderMenu } from './components/LeaderMenu';
@@ -1314,7 +1314,10 @@ export function App() {
       dismiss: (key: string, which: string) => setFlowsHidden((held) => new Map(held).set(key, which)),
       ...(device ? { device: { id: device.id, name: browserName() } } : {}),
       ...(api && owner ? { send: (r: { node: string; body: CommandBody }) => api.command(r.node, r.body) } : {}),
-      ...(device && owner ? { sign: (r: FlowEnableRequestFields) => signFlowEnable(device, r, r.issuedAtMs ?? hubNow()) } : {}),
+      ...(device && owner ? {
+        sign: (r: FlowEnableRequestFields) => signFlowEnable(device, r, r.issuedAtMs ?? hubNow()),
+        signSpecialist: (r: SpecialistEnableRequest) => signSpecialistFlowEnable(device, r, r.issuedAtMs ?? hubNow()),
+      } : {}),
       ...(api && owner && hubCapabilities.includes(REVIEW_SET_CAPABILITY)
         ? { setReview: (projectId: string, enabled: boolean) => setReview(api.command, projectId, enabled) } : {}),
     });

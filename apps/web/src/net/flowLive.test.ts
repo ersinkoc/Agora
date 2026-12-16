@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { toHex, type Device } from './approval';
-import { flowEnableMessage, signFlowEnable, type FlowEnableRequestFields } from './flowEnable';
+import { flowEnableMessage, signSpecialistFlowEnable, signFlowEnable, type FlowEnableRequestFields } from './flowEnable';
 import { flowOf, flowRefusal, liveFlowSource, type LiveFlowInputs } from './flowLive';
 import { applyFlowChanged, type FlowChangedV } from './flowRun';
 import { applyEvent, fromSnapshot } from './view';
@@ -286,4 +286,50 @@ describe('a flow\'s use from its writer (ADR-0176)', () => {
     applyEvent(v, 19, useEvent('alpha', { use: use(3, 3) }));
     expect(v.flows?.get(key)?.use).toBeUndefined();
   });
+});
+
+it('routes specialist enables only to a capable writer for the confirmed team and run, without an ordinary fallback', async () => {
+  const d = await device();
+  const key = teamKey(P, 'alpha');
+  const sent: { node: string; body: agora.v1.CommandRequest.$Properties }[] = [];
+  const firstRun = '01'.repeat(16);
+  const identity = { node: 'alpha', agent: 'dev', firstRun };
+  const run = '02'.repeat(16);
+  const member = { identity, role: 'developer' as const, boundRun: run };
+  const tile = { id: 'alpha/dev', name: 'dev', machine: 'Laptop', firstRunId: firstRun, runId: new Uint8Array(16).fill(2) };
+  const request = { text: TEXT, name: 'f', limits: { tasks: 3, stepsPerTask: 50, checksPerHour: 20 }, hours: 2,
+    includeSkipPermissions: false, bindings: [{ slot: 'design', agent: { ...identity, name: 'dev' } }],
+    specialists: { teamVersion: '3', pins: [{ slot: 'design', id: '1', revision: '2', run }] } };
+  const source = (caps: string[], version = '3', boundRun = run) => liveFlowSource(inputs({
+    machines: [{ id: 'alpha', name: 'Laptop', online: true, capabilities: caps }],
+    hubCapabilities: ['flow.v1', 'flow.specialists.v1'],
+    agents: [tile], teams: new Map([[key, { projectId: P, writer: 'alpha', version, members: [{ ...member, boundRun }] }]]),
+    sign: async () => { throw Error('ordinary signing attempted'); },
+    signSpecialist: r => signSpecialistFlowEnable(d, r),
+    send: async r => { sent.push(r); },
+  }));
+  const caps = ['flow.v1', 'flow.specialists.v1'];
+  await expect(source(['flow.v1']).enable!(key, request)).rejects.toBe('flow-refused-not-offered');
+  await expect(source(caps, '4').enable!(key, request)).rejects.toBe('flow-refused-team-changed');
+  await expect(source(caps, '3', firstRun).enable!(key, request)).rejects.toBe('flow-refused-agent');
+  expect(sent).toHaveLength(0);
+  await source(caps).enable!(key, request);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.node).toBe('alpha');
+  expect(sent[0]!.body.specialistFlowEnable?.pins).toHaveLength(1);
+  expect(sent[0]!.body.flowEnable).toBeUndefined();
+
+  const shared = (machineCaps: string[]) => liveFlowSource(inputs({
+    hubCapabilities: caps, machines: [{ id: 'alpha', name: 'Laptop', online: true, capabilities: machineCaps }],
+    agents: [tile], teams: new Map([[teamKey('p2', ''), { projectId: 'p2', writer: '', version: '3', members: [member] }]]),
+    sign: async () => { throw Error('ordinary signing attempted'); },
+    signSpecialist: r => signSpecialistFlowEnable(d, r),
+    send: async r => { sent.push(r); throw { code: 'protocol.capability_missing' }; },
+  }));
+  await expect(shared([]).enable!('p2', request)).rejects.toBe('flow-refused-not-offered');
+  expect(sent).toHaveLength(1);
+  await expect(shared(caps).enable!('p2', request)).rejects.toBe('flow-refused-not-offered');
+  expect(sent).toHaveLength(2);
+  expect(sent[1]!.node).toBe('');
+  expect(sent[1]!.body.specialistFlowEnable?.pins).toHaveLength(1);
 });

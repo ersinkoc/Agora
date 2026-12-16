@@ -2,6 +2,7 @@
 // node driver t-6003 S3b) fills it from `FlowChanged`, `TaskSnapshot.flow_run` and the machines' capabilities, and sends `FlowEnable` and
 // `FlowStop`; until then only the demo window (`?demo-flow`) has a source. With none, nothing of flows is drawn.
 import { createContext, useContext } from 'react';
+import type { SpecialistPin } from '../net/flowEnable';
 import { teamBoard, teamKey, type TeamRoleName } from '../net/team';
 import type { Flow, FlowBinding } from './flow';
 
@@ -67,6 +68,8 @@ export const agentChoice = (a: Pick<FlowTeam['agents'][number], 'node' | 'agent'
 export interface FlowEnableRequest {
   text: Uint8Array;
   name: string;
+  /** A confirmed assignment cannot be rebound to a newer team or downgraded to an ordinary enable. */
+  specialists?: { teamVersion: string; pins: readonly SpecialistPin[] };
   bindings: FlowBinding[];
   limits: FlowLimits;
   hours: number;
@@ -78,6 +81,7 @@ export interface FlowEnableRequest {
 export interface FlowSource {
   /** Whether the project's board offers flows (its writer offers `flow.v1`). */
   offered: (key: string) => boolean;
+  specialistsOffered?: (key: string) => boolean;
   flow: (key: string) => ProjectFlow | undefined;
   /** Each machine of the project with its own choice. */
   machines: (key: string) => readonly FlowMachine[];

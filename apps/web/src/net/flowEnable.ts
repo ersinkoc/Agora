@@ -15,6 +15,7 @@ const field = (x: string): number[] => frame(enc.encode(x));
 
 /** The capabilities: the board's writer runs flows; a machine gives its agents a flow's work, and runs its checks (each under its policy). */
 export const FLOW_CAPABILITY = 'flow.v1';
+export const FLOW_SPECIALISTS_CAPABILITY = 'flow.specialists.v1';
 export const FLOW_GIVE_CAPABILITY = 'flow.give.v1';
 export const FLOW_CHECK_CAPABILITY = 'flow.check.v1';
 /** The budget's defaults (a zero signs as its default) and caps (docs/specs/protocol.md "Flows"). */
@@ -98,12 +99,65 @@ export interface FlowEnableRequestFields {
   heldVersion: bigint | number | string;
 }
 
+export interface SpecialistPin {
+  slot: string;
+  id: string;
+  revision: string;
+  /** The current run, distinct from the first run in the agent binding. */
+  run: string;
+}
+
+export interface SpecialistEnableRequest extends FlowEnableRequestFields {
+  pins: readonly SpecialistPin[];
+}
+
+/** ADR-0185, agora_protocol::flow::specialist_message. The run is raw bytes, unlike the hex first run. */
+export function specialistFlowMessage(fields: FlowEnableFields, pins: readonly SpecialistPin[]): Uint8Array {
+  return Uint8Array.from([
+    ...enc.encode('agora-flow-specialists-v1'), 0, ...frame(flowEnableMessage(fields)),
+    ...pins.flatMap(p => [...field(p.slot), ...field(p.id), ...field(p.revision), ...frame(bytesOf(p.run))]),
+  ]);
+}
+
+const positiveDecimal = (x: string) => /^[1-9][0-9]{0,19}$/.test(x);
+const validName = (s: string) => /^[a-z0-9][a-z0-9._-]{0,63}$/.test(s);
+const validId = (s: string) => !!s && enc.encode(s).length <= 512 && !/\p{Cc}/u.test(s);
+
+export async function signSpecialistFlowEnable(device: Device, r: SpecialistEnableRequest, nowMs = Date.now(), nonce = freshNonce(),
+  subtle: SubtleCrypto = crypto.subtle): Promise<agora.v1.SpecialistFlowEnable.$Properties | undefined> {
+  if (!r.pins.length || r.pins.length > r.bindings.length || r.bindings.length > 32
+    || !validId(r.projectId) || !validName(r.name) || !/^[0-9a-f]{32}$/.test(nonce)
+    || !Number.isSafeInteger(nowMs) || nowMs < 0 || !Number.isSafeInteger(nowMs + r.hours * HOUR_MS)
+    || !device.id || device.id.includes('\0') || enc.encode(device.id).length > 4096
+    || (typeof r.heldVersion === 'number' && !Number.isSafeInteger(r.heldVersion))
+    || !positiveDecimal(String(r.heldVersion))) return undefined;
+  const held = BigInt(r.heldVersion);
+  if (r.bindings.some(b => !validName(b.slot) || ('agent' in b && (!validId(b.agent.node) || !validId(b.agent.agent))))) return undefined;
+  const pins = r.pins.map(p => ({ ...p })).sort((a, b) => encOrder(a.slot, b.slot));
+  if (pins.some((p, i) => p.slot === pins[i - 1]?.slot || !positiveDecimal(p.id) || !positiveDecimal(p.revision)
+    || BigInt(p.id) > BigInt(p.revision) || BigInt(p.revision) > held || !/^[0-9a-f]{32}$/.test(p.run)
+    || !r.bindings.some(b => b.slot === p.slot && 'agent' in b))) return undefined;
+  // Freeze the confirmed inputs before WebCrypto yields to a team change.
+  const snapshot = { ...r, flow: new Uint8Array(r.flow), budget: { ...r.budget },
+    bindings: r.bindings.map(b => 'agent' in b ? { slot: b.slot, agent: { ...b.agent } } : { ...b }) };
+  const enabled = await signStatement(device, snapshot, nowMs, nonce, subtle, pins);
+  if (!enabled) return undefined;
+  return { ...enabled, pins: pins.map(p => ({
+    slot: p.slot, role: { id: uint64(p.id), revision: uint64(p.revision) }, runId: bytesOf(p.run),
+  })) };
+}
+
 /**
  * A `FlowEnable` for the board's writer, signed by this device. `undefined` when the request cannot be one: no text or a text over 64 KiB,
  * hours not 1 to 24, a budget past its caps, two bindings of one slot, an agent without its first run, or a held version with no next.
  */
 export async function signFlowEnable(device: Device, r: FlowEnableRequestFields, nowMs = Date.now(), nonce = freshNonce(),
   subtle: SubtleCrypto = crypto.subtle): Promise<agora.v1.FlowEnable.$Properties | undefined> {
+  return signStatement(device, r, nowMs, nonce, subtle);
+}
+
+async function signStatement(device: Device, r: FlowEnableRequestFields, nowMs: number, nonce: string, subtle: SubtleCrypto,
+  pins?: readonly SpecialistPin[]): Promise<agora.v1.FlowEnable.$Properties | undefined> {
   if (r.flow.length === 0 || r.flow.length > 64 * 1024) return undefined;
   if (!Number.isInteger(r.hours) || r.hours < 1 || r.hours > MAX_FLOW_HOURS) return undefined;
   const b = r.budget;
@@ -122,7 +176,7 @@ export async function signFlowEnable(device: Device, r: FlowEnableRequestFields,
     teamVersion: held + 1n, issuedAtMs: nowMs, expiresAtMs: nowMs + r.hours * HOUR_MS, nonce, signerDeviceId: device.id,
   };
   const signature = new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.privateKey,
-    flowEnableMessage(fields) as BufferSource));
+    (pins ? specialistFlowMessage(fields, pins) : flowEnableMessage(fields)) as BufferSource));
   return {
     expectedTeamVersion: uint64(held.toString()),
     statement: {

@@ -9,7 +9,7 @@ import type { Flow, FlowBinding, TaskFlowRun } from '../flows/flow';
 import { readFlow } from '../flows/flowRead';
 import { DEFAULT_LIMITS, flowKey, flowKeyParts, type FlowEnableRequest, type FlowSource, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from '../flows/flowSource';
 import type { FlowChangedV } from './flowRun';
-import { FLOW_CAPABILITY, FLOW_CHECK_CAPABILITY, FLOW_GIVE_CAPABILITY, flowStop, type FlowBindingFields, type FlowEnableRequestFields } from './flowEnable';
+import { FLOW_CAPABILITY, FLOW_CHECK_CAPABILITY, FLOW_GIVE_CAPABILITY, FLOW_SPECIALISTS_CAPABILITY, flowStop, type SpecialistEnableRequest, type FlowBindingFields, type FlowEnableRequestFields } from './flowEnable';
 import { actsFreely } from '../components/sessionChoice';
 import type { SessionModel } from '../model';
 import { refusalKey } from './refusal';
@@ -93,6 +93,7 @@ export interface LiveFlowInputs<A extends TeamAgentLike & { name: string; machin
   version: number;
   send?: (request: { node: string; body: agora.v1.CommandRequest.$Properties }) => Promise<unknown>;
   sign?: (request: FlowEnableRequestFields) => Promise<agora.v1.FlowEnable.$Properties | undefined>;
+  signSpecialist?: (request: SpecialistEnableRequest) => Promise<agora.v1.SpecialistFlowEnable.$Properties | undefined>;
   startRole?: (key: string, role: TeamRoleName) => void;
   /** The ended flows hidden in this window, by key: the version and change hidden (a later change shows again). */
   dismissed?: ReadonlyMap<string, string>;
@@ -114,9 +115,16 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
     const { projectId, writer } = flowKeyParts(key);
     return o.teams?.get(teamKey(projectId, writer));
   };
-  const { send, sign } = o;
+  const { send, sign, signSpecialist } = o;
+  const specialistsOffered = (key: string) => {
+    const writer = writerOf(key);
+    const caps = writer ? o.machines.find(m => m.id === writer && m.online)?.capabilities : o.hubCapabilities;
+    return !!(o.owner && signSpecialist && o.hubCapabilities.includes(FLOW_SPECIALISTS_CAPABILITY)
+      && caps?.includes(FLOW_CAPABILITY) && caps.includes(FLOW_SPECIALISTS_CAPABILITY));
+  };
   return {
     version: o.version,
+    specialistsOffered,
     offered: (key) => {
       const writer = writerOf(key);
       return writer ? !!o.machines.find((m) => m.id === writer)?.capabilities?.includes(FLOW_CAPABILITY) : o.hubCapabilities.includes(FLOW_CAPABILITY);
@@ -189,10 +197,27 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
           else if (b.agent.firstRun) bindings.push({ slot: b.slot, agent: { node: b.agent.node, agent: b.agent.agent, firstRun: b.agent.firstRun } });
           else throw 'flow-refused-agent';
         }
-        const enable = await sign({ projectId: held?.projectId ?? projectId, name: r.name, flow: r.text, bindings, hours: r.hours,
+        const request: FlowEnableRequestFields = { projectId: held?.projectId ?? projectId, name: r.name, flow: r.text, bindings, hours: r.hours,
           ...(r.issuedAtMs !== undefined ? { issuedAtMs: r.issuedAtMs } : {}),
           includeSkipPermissions: r.includeSkipPermissions, heldVersion: held?.version ?? '0',
-          budget: { tasks: r.limits.tasks, stepsPerTask: r.limits.stepsPerTask, checksPerHour: r.limits.checksPerHour } });
+          budget: { tasks: r.limits.tasks, stepsPerTask: r.limits.stepsPerTask, checksPerHour: r.limits.checksPerHour } };
+        if (r.specialists) {
+          if (!signSpecialist || !specialistsOffered(key)) throw 'flow-refused-not-offered';
+          if (!held || r.specialists.teamVersion !== held.version) throw 'flow-refused-team-changed';
+          const rows = teamRows(held, o.agents, online);
+          for (const pin of r.specialists.pins) {
+            const b = bindings.find(b => b.slot === pin.slot);
+            if (!b || !('agent' in b) || !rows.some(({ state, member: { identity, boundRun } }) =>
+              state === 'live' && boundRun === pin.run && identity.firstRun === b.agent.firstRun
+              && identity.agent === b.agent.agent && identity.node === b.agent.node)) throw 'flow-refused-agent';
+            if (!o.machines.find(m => m.id === b.agent.node)?.capabilities?.includes(FLOW_SPECIALISTS_CAPABILITY)) throw 'flow-refused-not-offered';
+          }
+          const enable = await signSpecialist({ ...request, pins: r.specialists.pins });
+          if (!enable) throw 'flow-setup-failed';
+          try { await send({ node: writer, body: { specialistFlowEnable: enable } }); } catch (e) { throw flowRefusal(e); }
+          return;
+        }
+        const enable = await sign(request);
         if (!enable) throw 'flow-setup-failed';
         try { await send({ node: writer, body: { flowEnable: enable } }); } catch (e) { throw flowRefusal(e); }
       },

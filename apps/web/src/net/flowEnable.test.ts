@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { toHex, type Device } from './approval';
-import { flowEnableMessage, flowStop, signFlowEnable, type FlowBindingFields } from './flowEnable';
+import { flowEnableMessage, flowStop, signSpecialistFlowEnable, specialistFlowMessage, signFlowEnable, type FlowBindingFields } from './flowEnable';
 import type { TeamRoleName } from './team';
 
 type Binding = { slot: string; role?: string; agent?: { node_id: string; agent_id: string; first_run_hex: string } };
@@ -80,5 +80,71 @@ describe('a flow\'s enable statement (t-6005 S5b)', () => {
     expect(toHex(flowStop('p', 'ab'.repeat(32)).flowSha256 as Uint8Array)).toBe('ab'.repeat(32));
     expect(flowStop('p', 'ab'.repeat(32), 't-1').taskId).toBe('t-1');
     expect(() => flowStop('p', 'AB')).toThrow();
+  });
+});
+
+describe('a specialist flow (ADR-0185)', () => {
+  const agent = { node: 'n', agent: 'a', firstRun: '01'.repeat(16) };
+  const pin = { slot: 'design', id: '2', revision: '4', run: '03'.repeat(16) };
+  const r = {
+    projectId: 'p', name: 'test', flow: TEXT, hours: 1, includeSkipPermissions: false, heldVersion: '6',
+    budget: { tasks: 0, stepsPerTask: 0, checksPerHour: 0 }, bindings: [{ slot: pin.slot, agent }], pins: [pin],
+  };
+
+  it('matches the Rust pinned() signing vector byte for byte', () => {
+    const bytes = specialistFlowMessage({ ...r, flowSha256: '01'.repeat(32), teamVersion: '7',
+      issuedAtMs: 1000, expiresAtMs: 3000, nonce: 'a'.repeat(32), signerDeviceId: 'device' }, [pin]);
+    expect(toHex(bytes)).toBe(readFileSync('../../crates/agora-protocol/tests/specialist-enable.hex', 'utf8').trim());
+  });
+
+  it('signs the specialist domain only and preserves exact revisions and both run identities through command 231', async () => {
+    const d = await device();
+    const version = '9007199254740993';
+    const pins = [{ ...pin, slot: 'write', revision: version }, pin];
+    const bindings = [...r.bindings, { slot: 'write', agent: { ...agent, agent: 'b' } }];
+    const e = await signSpecialistFlowEnable(d, { ...r, heldVersion: version, pins, bindings }, 1000, 'a'.repeat(32));
+    expect(e).toBeDefined();
+    const command = agora.v1.CommandRequest;
+    const wire = command.decode(command.encode({ specialistFlowEnable: e! }).finish()).specialistFlowEnable!;
+    expect(String(wire.expectedTeamVersion)).toBe(version);
+    expect(wire.pins!.map(p => p.slot)).toEqual(['design', 'write']);
+    expect(String(wire.pins![1]!.role!.revision)).toBe(version);
+    expect(toHex(wire.pins![0]!.runId!)).toBe(pin.run);
+    const s = wire.statement!;
+    expect(toHex(s.bindings![0]!.agent!.firstRunId!)).toBe(agent.firstRun);
+    const fields = { ...r, bindings, teamVersion: String(s.teamVersion), flowSha256: toHex(s.flowSha256!),
+      issuedAtMs: 1000, expiresAtMs: 3601000, nonce: 'a'.repeat(32), signerDeviceId: d.id };
+    const verify = (bytes: Uint8Array) => crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' },
+      d.keys.publicKey, s.signature as BufferSource, bytes as BufferSource);
+    const sorted = [...pins].reverse();
+    expect(await verify(specialistFlowMessage(fields, sorted))).toBe(true);
+    expect(await verify(flowEnableMessage(fields))).toBe(false);
+    for (const change of [{ id: '1' }, { revision: '5' }, { run: '04'.repeat(16) }]) {
+      expect(await verify(specialistFlowMessage(fields, [{ ...pin, ...change }, sorted[1]!]))).toBe(false);
+    }
+  });
+
+  it('keeps the confirmation intact while hashing and signing', async () => {
+    const d = await device();
+    const draft = { ...r, flow: TEXT.slice(), pins: [{ ...pin }], bindings: [{ slot: pin.slot, agent: { ...agent } }], budget: { ...r.budget } };
+    const pending = signSpecialistFlowEnable(d, draft);
+    draft.flow.fill(0);
+    draft.pins[0]!.run = '05'.repeat(16);
+    draft.bindings[0]!.agent.agent = 'changed';
+    draft.budget.tasks = 99;
+    const enabled = await pending;
+    expect(enabled?.statement?.flow).toEqual(TEXT);
+    expect(enabled?.statement?.bindings?.[0]?.agent?.agentId).toBe(agent.agent);
+    expect(enabled?.statement?.budget?.tasks).toBe(0);
+    expect(toHex(enabled!.pins![0]!.runId!)).toBe(pin.run);
+  });
+
+  it('refuses empty, repeated, unmatched or malformed pins and role-only bindings', async () => {
+    const d = await device();
+    for (const pins of [[], [pin, pin], ...[{ slot: 'other' }, { id: '0' }, { id: '5' }, { revision: '7' },
+      { id: '02' }, { revision: '4.5' }, { run: 'abcd' }, { run: 'FF'.repeat(16) }].map(p => [{ ...pin, ...p }])]) {
+      expect(await signSpecialistFlowEnable(d, { ...r, pins })).toBeUndefined();
+    }
+    expect(await signSpecialistFlowEnable(d, { ...r, bindings: [{ slot: pin.slot, role: 'developer' }] })).toBeUndefined();
   });
 });

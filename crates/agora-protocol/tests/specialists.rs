@@ -41,6 +41,14 @@ fn pinned() -> SpecialistFlowEnable {
     }
 }
 
+// The window reads the same bytes in flowEnable.test.ts. This is the signing input, not a protobuf encoding.
+#[test]
+fn the_window_and_writer_sign_the_same_specialist_message() {
+    let bytes = specialist_message(&pinned(), 1000).unwrap();
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(hex, include_str!("specialist-enable.hex").trim());
+}
+
 #[test]
 fn the_signature_covers_the_exact_revision_slot_agent_and_run() {
     let mut e = pinned();
