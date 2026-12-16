@@ -6,6 +6,16 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.81
+
+- Your Agora's store is still at version 29, as in 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- Agents that ran without asking come back that way after a restart or a machine restart when this machine's policy allows it (0.3.80 did this for agents with a saved conversation; 0.3.81 adds Start again for agents without one). `resume.restore_permissions = false` in the node policy turns it off.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- When you press Start again for Antigravity or another terminal agent with no saved conversation, it can keep the permission mode you chose if this machine allows it.
+- A button in a dialog (confirm, save, disconnect, start, update and similar) no longer runs its action twice when it is clicked twice quickly, and a slow answer that arrives after the dialog has moved on is ignored.
+- Addresses with port 0 or a malformed host part are refused wherever you enter a remote address, a passkey sign-in works when your Agora is reached by an IPv6 address or a host name typed in capitals, and the terminal client recognises a package runner given by path or as a `.bat` file.
+- An adapter package that lists the same file twice (or two names that differ only in capitals), or has a "." part inside a path, is now refused when it is unpacked.
+
 ## 0.3.80
 
 - Your Agora's store is still at version 29, as in 0.3.79 and 0.3.78: going back to 0.3.79 or 0.3.78 needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).

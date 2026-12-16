@@ -1,1 +1,0 @@
-- A button in a dialog (confirm, save, disconnect, start, update and similar) no longer runs its action twice when it is clicked twice quickly, and a slow answer that arrives after the dialog has moved on is ignored.
