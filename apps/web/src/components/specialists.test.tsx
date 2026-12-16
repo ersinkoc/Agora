@@ -79,5 +79,41 @@ it('ignores rapid double-submit when creating a specialist (F516933)', async () 
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   });
   expect(writes).toBe(1);
+  // A submitted draft must not become eligible for a second save on the next team change.
+  await act(async () => root.render(<Specialists project="p" node="n" version="4" send={send} rows={[]} />));
+  expect(host.querySelector('form')).toBeNull();
+  act(() => root.unmount());
+});
+
+it('keeps a new unsent draft on a team refresh, saves against the refreshed version and clears on a writer change', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  let teamVersion = 3;
+  const send = vi.fn(async (_: { node: string; body: CommandBody }) => ({ specialistCatalogue: { ...data, teamVersion } }));
+  const render = (node = 'n') => act(async () => root.render(
+    <Specialists project="p" node={node} version={String(teamVersion)} send={send} rows={[]} />,
+  ));
+  const open = () => act(() => { host.querySelector<HTMLButtonElement>('section button')!.click(); });
+  await render();
+  open();
+  const input = host.querySelector('input')!;
+  const text = host.querySelector('textarea')!;
+  act(() => {
+    for (const [el, value] of [[input, 'Design'], [text, 'Check keyboard access']] as const) {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  teamVersion++;
+  await render();
+  expect(host.querySelector('input')?.value).toBe('Design');
+  expect(host.querySelector('textarea')?.value).toBe('Check keyboard access');
+  await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  const writes = send.mock.calls.map(([r]) => r.body.specialistRequest).filter(r => r?.create);
+  expect(writes).toMatchObject([{ expectedTeamVersion: { low: 4 }, create: { name: 'Design', instructions: 'Check keyboard access' } }]);
+  open();
+  expect(host.querySelector('form')).not.toBeNull();
+  await render('other');
+  expect(host.querySelector('form')).toBeNull();
   act(() => root.unmount());
 });

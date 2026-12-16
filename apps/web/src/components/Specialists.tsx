@@ -28,11 +28,13 @@ export default function Specialists({ project, node, version, rows, send }: Prop
   const [refresh, reload] = useState(0);
   const busyRef = useRef(false);
   const genRef = useRef(0);
+  useEffect(() => { setDraft(undefined); }, [node, project]);
   useEffect(() => {
     genRef.current++;
     busyRef.current = false;
     setBusy(false);
-    setDraft(undefined);
+    // Only an unsent new role is independent of the team version. Edits refer to a specific revision.
+    setDraft(d => busy || d?.role ? undefined : d);
     return () => { genRef.current++; busyRef.current = false; };
   }, [node, project, version]);
   const sendNow = useRef(send);
