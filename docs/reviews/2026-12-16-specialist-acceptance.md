@@ -1,0 +1,74 @@
+# Project specialists before activation
+
+Step 13 of [ADR-0185](../adr/0185-specialist-roles.md).
+Acceptance plan for t-9195, t-9493, t-9475 and t-9321. **Not run while dormant.**
+Use a disposable local owner window, a second owner window for concurrent edits, a viewer,
+and test agents on the same board. Use no personal accounts, work or briefs.
+
+## Run the picker check
+
+Use the [browser harness](../../scripts/browser-harness.mjs) prerequisites with a production web
+build, local binaries and Chromium. Run this only on an activation candidate offering
+`team.specialists.v1`. The environment switch below enables the test only. It never grants
+capabilities or modifies the application. For flow checks the hub and the selected board writer
+must also offer `flow.specialists.v1`, with flow support and owner signing available.
+
+```sh
+AGORA_E2E_SPECIALISTS=1 AGORA_SCREENSHOTS="$PWD/target/specialist-shots" \
+  node scripts/e2e-specialist-picker.mjs
+```
+
+With the switch unset, expect SKIP. With it set, require eight successful combinations and
+eight picker images. A missing entry point or capability blocks acceptance. The script starts
+a local shell in a scratch project, opens an unsaved draft and selects icons. It never saves,
+assigns or starts a flow. Check the rest by hand. Record the commit, browser, viewport, language,
+theme, screenshot path and result for each case. Retain the failing step and actual output.
+
+| Window | English light | English dark | Turkish light | Turkish dark |
+| --- | --- | --- | --- | --- |
+| 1280 × 900 keyboard | Pending | Pending | Pending | Pending |
+| 390 × 844 touch and keyboard | Pending | Pending | Pending | Pending |
+
+## Reach the editor and choose a badge
+
+1. From Agents, use Tab to reach Board (Pano), Enter, then choose the project and Team (Ekip).
+   On a phone start at the bottom Board tab. Require a discoverable path to Team at that width.
+   The current phone board shows a flow action but no dedicated Team row. Check this path before
+   activation. Resizing a desktop editor after opening it does not exercise phone navigation.
+2. In Project specialists, Tab to New specialist (Yeni uzmanlık) and press Enter. Locate Name,
+   Role, Badge (Rozet), instructions, Cancel and Save in that order. The role list excludes Leader.
+   Empty or whitespace-only required fields leave Save unavailable.
+3. Starting on Role, Tab through all twelve choices. Each needs a visible focus ring distinct from
+   its selected state. Use Space and Enter alternately. Exactly one choice stays pressed, the draft
+   stays open and no submit occurs. Shift+Tab goes back in reverse order. A screen reader must
+   announce the translated shape, button role and pressed state. Check code, check mark, board,
+   chat, stack, palette, search, branch, pencil, gauge, flow and files against the actual symbols.
+   Numbered names such as “Badge 1” or “Rozet 1” fail even when unique.
+4. At 390 px, tap every choice. Require at least 44 × 44 CSS px for each hit area with no overlap,
+   clipped focus, sideways page scroll or hidden last row. Inspect both themes for legibility
+   (4.5:1 text, 3:1 control indicators). Compare all screenshots. The static finding t-9475
+   identified numbered labels and a 34 px default button. Keep this check open until verified.
+5. Tab to instructions and back. Cancel discards the unsaved draft. For each modal opened below,
+   check initial focus, Tab and Shift+Tab containment, Escape cancellation while idle and return
+   to the opener. An inline form has its own Cancel button.
+
+## Check the role, assignment and flow by hand
+
+- Enter a new name, badge and instructions. Refresh the same team from the other owner window
+  before saving. Keep the unsent draft and save once against the new version. Switching writer
+  or project must clear it. Reload and verify the saved name, badge, base role and instructions.
+- Create a second specialty with the same base role. Try a duplicate name, blank instructions
+  and more than 8192 UTF-8 bytes. Expect a refusal or disabled Save and no extra entry.
+  Verify the viewer cannot edit or assign roles. On a hub without the capability no editor appears.
+- Assign a specialty to a running agent with the matching base role. An offline agent or another
+  base role is ineligible. Check the displayed agent and machine, then remove and restore the
+  assignment. No assignment writes a brief into a terminal or adds permissions.
+- In [flow setup](../ux/flows.md), select the badge and inspect the chosen agent, role and complete
+  instructions before confirming. Try the agent-only choice and Cancel. Neither may silently
+  enable a specialty. Check that the independent reviewer cannot be the worker. On an unsupported
+  writer the badge must not promise a pinned role.
+- In separate runs, restart the agent, change the assignment and edit or delete the selected role.
+  Cancel an edit first and check it leaves the assignment intact. A confirmed change must not let
+  an old review continue with another run or revision. Reconnect, check the affected part and
+  current mismatch, then select and review again. Do not infer the original pause reason or show
+  internal identifiers when a tile is absent.
