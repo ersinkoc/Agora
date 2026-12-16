@@ -168,7 +168,7 @@ builds CSS.
 | `tab-style` | `underline`, `filled`, `pill` | The tab in front: an accent line, filled with the accent (its state mark on a chip of the background), or rounded tabs with no lines between them. |
 | `density` | `normal`, `compact`, `roomy` | The height of pane bars and tabs, rows and cards, with a mouse or trackpad only (under a finger every target keeps the platform's size). The Agents list's rows and a "needs you" tile keep their size. |
 | `state-display` | `symbol`, `dot`, `word` | How an agent's state shows in lists and tabs. The word is always in the tooltip and read aloud; "Needs you" always keeps its own symbol. |
-| `icons` | `lines` | The icon set. There is one so far; the key is there so a theme can name it. |
+| `icons` | `lines`, `rounded` | The icon set: Lucide's (`lines`) or Tabler's outline icons (`rounded`), one glyph per name on the same grid and stroke. `rounded` is a chunk of its own, fetched the first time a theme names it; until it loads the window draws `lines`. It is newer than the rest: a window or terminal client older than the change reads a theme that names it as a bad value (the whole theme is not applied, nothing is lost). The terminal client draws no icons and accepts the word. |
 | `shadow` | `soft`, `none`, `strong` | The one elevation (menus, overlays); cards and panels stay flat. |
 | `motion` | `system`, `reduced`, `off` | Follow the system's reduced-motion setting; reduced: the marks that pulse or breathe (a state, a working dot, a loading row) stand still; off: no animation or transition at all. |
 
@@ -920,7 +920,7 @@ for example with `agora tui`'s reader or the web window's (`apps/web/src/themes/
   `ThemeCatalogEntry` (a schema change, which needs an ADR), the hub's check to read a pack's layouts and keys (it has only the theme
   rules), and the editor's install to show a pack's preview.
 - In the terminal client: a pack's layouts and keybindings (it has neither yet; ADR-0068 rung 5).
-- More than one icon set (the `icons` key has one value, `lines`); ligatures in terminals; background images (left open by
+- A third icon set, and a fallback to `lines` for a word an older reader does not know (a later decision, ADR-0113); ligatures in terminals; background images (left open by
   ADR-0113, whose answer is: not in format 2).
 - The phone layout's own parts as regions: it uses the tokens and the chrome values that apply to it.
 - A themes folder watched on disk for the desktop app: the browser has no folder, so "live reload" there is the editor and other

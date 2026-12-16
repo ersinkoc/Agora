@@ -1,7 +1,9 @@
 import { LUCIDE } from './iconSet';
+import { useIconGlyphs } from './iconSets';
 
-// Line icons for the window (currentColor, decorative: the control that holds one carries the label). One set, Lucide (24-unit grid,
-// 2-unit stroke; vendored by scripts/vendor-icons.mjs into iconSet.ts, t-3703). The systems a machine runs are the one exception: Lucide
+// Line icons for the window (currentColor, decorative: the control that holds one carries the label). By default Lucide (24-unit grid,
+// 2-unit stroke; vendored by scripts/vendor-icons.mjs into iconSet.ts, t-3703), or the set a theme names (`chrome.icons`, iconSets.ts: Tabler's
+// `rounded` on the same grid and stroke, t-6699). The systems a machine runs are the one exception: Lucide
 // draws no system marks, so they keep their own plain outlines (not their makers' logos) on a 16-unit grid, drawn at the same weight.
 const SYSTEMS = {
   windows: 'M2.7 3.7l4.6-.7v4.7H2.7zM8.7 2.8l4.6-.7v5.6H8.7zM2.7 8.3h4.6v4.7l-4.6-.7zM8.7 8.3h4.6v5.6l-4.6-.7z',
@@ -16,13 +18,14 @@ export type IconName = keyof typeof LUCIDE | keyof typeof SYSTEMS;
 const isSystem = (name: IconName): name is keyof typeof SYSTEMS => name in SYSTEMS;
 
 export function Icon({ name, className = 'size-4' }: { name: IconName; className?: string }) {
+  const glyphs = useIconGlyphs();
   const cls = `${className} flex-none rtl:[&_path]:origin-center`;
   if (isSystem(name)) {
     return <svg viewBox="0 0 16 16" className={cls} fill="none" stroke="currentColor" strokeWidth="1.33" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={SYSTEMS[name]} /></svg>;
   }
   return (
     <svg viewBox="0 0 24 24" className={cls} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {LUCIDE[name].map(([Tag, attrs], i) => <Tag key={i} {...attrs} />)}
+      {(glyphs?.[name] ?? LUCIDE[name]).map(([Tag, attrs], i) => <Tag key={i} {...attrs} />)}
     </svg>
   );
 }

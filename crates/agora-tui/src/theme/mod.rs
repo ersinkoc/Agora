@@ -304,7 +304,8 @@ pub const CHROME: [(&str, ChromeKind); 10] = [
     (
         "icons",
         ChromeKind::List {
-            values: &["lines"],
+            // The terminal draws no icons: it accepts the window's second set (t-6699) so a theme that names it is not refused.
+            values: &["lines", "rounded"],
             default: 0,
         },
     ),

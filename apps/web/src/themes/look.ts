@@ -85,8 +85,9 @@ export const CHROME = {
   'tab-style': list(['underline', 'filled', 'pill'] as const, 'underline'),
   density: list(['compact', 'normal', 'roomy'] as const, 'normal'),
   'state-display': list(['symbol', 'dot', 'word'] as const, 'symbol'),
-  // One icon set exists today; the field is there so a theme can name it, and a later set is one more word.
-  icons: list(['lines'] as const, 'lines'),
+  // The icon set (iconSets.ts): `lines` (Lucide, in the window's chunk) and `rounded` (Tabler, a chunk of its own, t-6699). A later set is one
+  // more word, after these.
+  icons: list(['lines', 'rounded'] as const, 'lines'),
   shadow: list(['none', 'soft', 'strong'] as const, 'soft'),
   motion: list(['system', 'reduced', 'off'] as const, 'system'),
 } as const satisfies Record<string, ListKind<string> | PxKind>;

@@ -1,3 +1,4 @@
+import { chooseIconSet } from '../components/iconSets';
 import {
   CHROME_NAMES, DEFAULT_CHROME, DEFAULT_TEXT, REGIONS, REGION_PARTS, SYNTAX_KEYS, TERMINAL_KEYS, type AnsiName, type Chrome, type FloorItem, type LookExtras,
   type RegionName, type SyntaxKey, type TextStyle, chromeData, noExtras, regionVar, syntaxVar, terminalVar,
@@ -467,5 +468,6 @@ export function applyTheme(root: StyleTarget, theme: Pick<Theme, 'tokens' | 'sch
   }
   const data = plain ? {} : chromeAttributes(theme, look);
   for (const k of CHROME_DATA) setData(root, k, data[k]);
+  chooseIconSet(data.icons); // t-6699: a set other than `lines` is drawn once its chunk has loaded
   root.dataset.theme = s; // the scheme's shadows, `color-scheme` and the terminal's palette follow it
 }

@@ -1,0 +1,1 @@
+- Themes can now name a second icon set, `rounded` (Tabler's outline icons), in the editor's Icons row; it loads only when a theme uses it, and `lines` stays the default (ADR-0113, t-6699).

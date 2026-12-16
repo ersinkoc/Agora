@@ -226,7 +226,7 @@ fn refuses_a_newer_format_unknown_fields_at_every_level_and_bad_values_all_at_on
         ),
         bad("chrome.tab-bar", Expect::List("top, bottom".into())),
         Issue::UnknownField(field("chrome.glow")),
-        bad("chrome.icons", Expect::List("lines".into())),
+        bad("chrome.icons", Expect::List("lines, rounded".into())),
         bad("chrome.motion", Expect::List("system, reduced, off".into())),
         Issue::UnknownField(field("dark.colours")),
         moved("dark.tokens.text-16", "text-16", "shape"),

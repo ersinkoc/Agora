@@ -158,7 +158,7 @@ describe('format 2', () => {
       { code: 'bad-field', field: 'chrome.tab-style', expect: 'list', values: 'underline, filled, pill' },
       { code: 'bad-field', field: 'chrome.tab-bar', expect: 'list', values: 'top, bottom' },
       { code: 'unknown-field', field: 'chrome.glow' },
-      { code: 'bad-field', field: 'chrome.icons', expect: 'list', values: 'lines' },
+      { code: 'bad-field', field: 'chrome.icons', expect: 'list', values: 'lines, rounded' },
       { code: 'bad-field', field: 'chrome.motion', expect: 'list', values: 'system, reduced, off' },
       { code: 'unknown-field', field: 'dark.colours' },
       { code: 'moved-token', field: 'dark.tokens.text-16', token: 'text-16', to: 'shape' },
