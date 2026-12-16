@@ -167,6 +167,37 @@ describe('plugins installed on the hub', () => {
     expect(s.state().plugins[0]?.granted).toEqual(caps);
   });
 
+  it('still reports a saved review when the list reloads from the same hub while its binding is read back', async () => {
+    const hub = fakeHub();
+    const installed = tickets('Ticket');
+    hub.installed.set('tickets', installed);
+    let saved = false;
+    let held = false;
+    let release!: () => void;
+    // The read-back that follows the grant is held; the reload's own grant read is not.
+    const link: HubLink = {
+      async command(body) {
+        if (body.pluginGrantSet) saved = true;
+        if (saved && body.pluginGrantList && !held) {
+          held = true;
+          await new Promise<void>((resolve) => { release = resolve; });
+        }
+        return hub.link.command(body);
+      },
+    };
+    const s = createPluginStore({ version: V });
+    await s.attachHub(link);
+    const pending = s.regrant('tickets', ['agents.read', 'links.handle']);
+    while (!held) await Promise.resolve();
+    await s.attachHub(link);
+    release();
+    // The hub kept the review: the person is told so, and the window shows what the hub recorded.
+    expect(await pending).toBe(true);
+    expect(hub.grants.get('tickets')?.granted).toEqual(installed.caps);
+    expect(s.state().plugins[0]?.granted).toEqual(installed.caps);
+    expect(s.state().plugins[0]?.linkReviewPending).toBe(false);
+  });
+
   it('discards pending terminal clicks when the cached package reconnects or its grant changes', async () => {
     const hub = fakeHub();
     const installed = tickets('Ticket');

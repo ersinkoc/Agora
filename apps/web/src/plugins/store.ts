@@ -176,7 +176,9 @@ export function createPluginStore(env: PluginStoreEnv) {
       if (m.links?.length) {
         // An older hub can acknowledge a grant without recording its binding.
         const recorded = (await loadHubGrants(link))[id];
-        if (turn !== hubTurn || hubOf(id) !== saved) return false;
+        // The list was read again meanwhile: from the same hub the review is kept and what the reload shows is current; from another
+        // one, this review is not that hub's.
+        if (turn !== hubTurn || hubOf(id) !== saved) return hub === link;
         if (recorded) {
           hubs = hubs.map((x) => (x === saved ? entry(h.plugin, '', recorded, sha256) : x));
           show();
