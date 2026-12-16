@@ -231,10 +231,10 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
                 </ul>
                 {browse.listing?.truncated && <p className="muted m-0 text-caption">{t('start-browse-more')}</p>}
               </div>}
-              {known.length > 0 && !browse && <div className="grid gap-1">
+              {known.length > 0 && !browse && <div className="grid min-w-0 grid-cols-1 gap-1">
                 <span className="text-caption text-muted">{t('ide-folder-known')}</span>
-                <ul className="m-0 grid max-h-44 list-none gap-0.5 overflow-y-auto p-0">
-                  {known.map((p) => <li key={p.path} className="flex items-center gap-1"><button type="button" className="kit-row min-w-0 flex-1 py-1.5" disabled={busy} onClick={() => { setPath(p.path); void choose(p.path); }}>
+                <ul className="m-0 grid grid-cols-1 max-h-44 list-none gap-0.5 overflow-y-auto p-0">
+                  {known.map((p) => <li key={p.path} className="flex min-w-0 items-center gap-1"><button type="button" className="kit-row min-w-0 flex-1 py-1.5" disabled={busy} onClick={() => { setPath(p.path); void choose(p.path); }}>
                     <Icon name="folder" className="size-4 text-muted" /><span className="min-w-0 flex-1"><span className="block truncate">{visible(p.label)}</span><span className="block truncate font-mono text-caption text-muted">{visible(p.path)}</span></span>
                   </button>
                   {forgetting.button(node, p, false, busy)}</li>)}

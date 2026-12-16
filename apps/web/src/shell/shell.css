@@ -274,6 +274,8 @@
   .shell-place { transition: background-color var(--duration-1) var(--ease-standard), color var(--duration-1) var(--ease-standard); }
 }
 .shell-main__title { margin: 0 0 var(--space-3); font-size: var(--text-20); font-weight: 600; color: var(--text); }
+.shell-main[data-place='board'] .shell-main__title { min-width: 0; overflow-wrap: anywhere; }
+.shell-main[data-place='board'] [data-board-task-count] { flex: none; }
 /* t-4422: a place's main-area head, its title and one fact line (Changes, Machines). */
 .shell-main-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-width: 0; margin-bottom: var(--space-3); }
 .shell-main-head .shell-main__title { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
