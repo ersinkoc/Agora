@@ -132,8 +132,10 @@ for the program: `sha256sum -c agora-desktop-….sha256`, then, with the release
 The installers are not signed with an Apple or Microsoft code-signing identity yet, so macOS asks you to open the app from
 right-click > Open the first time, and Windows SmartScreen asks you to choose More info > Run anyway.
 
-The app's first screen asks for your Agora's address and certificate. Look for `ca.pem` in your Agora's data folder or in
-`~/.agora/link` on a machine you added. Compare the certificate fingerprint on screen with `agora hub fingerprint` before you press
+The app's first screen asks for your Agora's address and certificate. The default certificate path is
+`~/.agora/hub/ca.pem` on the hub machine or `~/.agora/link/ca.pem` on a machine you added. If you set
+`AGORA_HOME`, use that folder in place of `~/.agora`. For a custom hub folder, look for `ca.pem` in the
+folder named by `hub_dir` in `machine.toml`. Compare the certificate fingerprint on screen with `agora hub fingerprint` before you press
 **Connect**. `agora desktop` opens the installed app with this filled in. The app updates separately from `agora`: when a machine
 has the app, `agora update` ends with the link to the same release's installer for it, and installs nothing itself. It reads the app's
 version and gives the link only while the app is older than the release: on Windows from the program's version resource, on Linux from an
@@ -165,7 +167,8 @@ The copy speeds up restarts and cannot replace a backup.
 - `agora doctor` checks everything Agora needs and says what is missing. Start here when something is wrong.
 - **New releases.** Every 6 hours your Agora reads the newest stable release's signed list of files from GitHub and checks its signature
   (it downloads no program on its own). GitHub sees your Agora's address when it does. To turn this off, put the line
-  `hub.releases.check = off` in `hub-policy.toml` in your Agora's data folder (`~/.agora/hub-lan` for most setups).
+  `hub.releases.check = off` in `hub-policy.toml` in the hub folder. The default path is
+  `~/.agora/hub/hub-policy.toml`. If you started the hub with `agora hub run --hub-dir DIR`, use `DIR/hub-policy.toml`.
 - Closing the browser changes nothing: Agora and your agents keep running.
 
 ## If something goes wrong
