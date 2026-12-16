@@ -554,8 +554,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     by the limit is not `StartTooLarge` anyway (after: 5 of 5 under the same load);
   - `agora` `tests/restore_drill.rs:299` (`the restored hub's present took 6478 ms, over the 5 s recovery target`): that 5 s is the
     approved recovery target of `docs/design/backup-restore.md`, measured in the test, so slower than 5 s under load is a finding, not a slip;
-  - `agora` `supervise.rs:1342` (`a_child_that_asked_to_restart_starts_again_at_once`, `left 2 right 1`, real 100 ms and 300 ms
-    timers), `tests/acp.rs:958`, `tests/hub_dial.rs:346` and `tests/hub_takeover_standby.rs:518`: not reproduced, no fix from reading.
+  - `agora` `tests/acp.rs:958`, `tests/hub_dial.rs:346` and `tests/hub_takeover_standby.rs:518`: not reproduced, no fix from reading.
 - Three `agora-node` tests failed in one parallel run of the whole lib on WHITE (agent-134, 2026-12-15, tip `8196baa21`: 1808 passed,
   4 failed, the fourth being the checkpoint-fetch test fixed with it), then passed alone (5 of 5 each), under every CPU-only
   load tried (one core, up to 64 busy threads, 5 of 5 each) and in the same lib with `--test-threads=1` (1812 of 1812). Not reproduced under

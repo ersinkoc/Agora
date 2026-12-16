@@ -1132,10 +1132,18 @@ mod tests {
     }
 
     fn supervise_child(after_ms: u64, code: i32) -> (i32, usize, Vec<Event>) {
+        supervise_child_under(&fast_rule(), after_ms, code)
+    }
+
+    fn supervise_child_under(
+        rule: &RestartRule,
+        after_ms: u64,
+        code: i32,
+    ) -> (i32, usize, Vec<Event>) {
         let mut starts = 0;
         let mut events = Vec::new();
         let rc = run(
-            &fast_rule(),
+            rule,
             || {
                 starts += 1;
                 agora_platform::spawn_bound(&mut child(after_ms, code))
@@ -1176,7 +1184,13 @@ mod tests {
 
     #[test]
     fn a_child_failing_at_once_is_a_refusal_and_is_not_restarted() {
-        let (rc, starts, events) = supervise_child(0, 4);
+        // The child is a real process: on a starved core its start-up alone passes `fast_rule`'s 300 ms, and it would no longer be "at
+        // once". The window is wide here, so the end counts as soon however slow the start is.
+        let rule = RestartRule {
+            refusal_ms: 120_000,
+            ..fast_rule()
+        };
+        let (rc, starts, events) = supervise_child_under(&rule, 0, 4);
         assert_eq!((rc, starts), (4, 1));
         assert!(
             matches!(
@@ -1231,8 +1245,15 @@ mod tests {
     fn supervise_plan(plan: &[(u64, i32)], updater: &mut Scripted) -> (usize, Vec<Event>) {
         let mut starts = 0;
         let mut events = Vec::new();
+        // A child is a real process of the test binary: its start-up counts in the time it was up, and on a starved core that took
+        // more than the 300 ms of `fast_rule`, so a child meant to end "soon" was no longer refused. The plans below all end within
+        // a second of their start; the refusal window is far above that, so "ended soon" holds however slow the start is.
+        let rule = RestartRule {
+            refusal_ms: 120_000,
+            ..fast_rule()
+        };
         run(
-            &fast_rule(),
+            &rule,
             || {
                 let (after, code) = plan[starts.min(plan.len() - 1)];
                 starts += 1;
