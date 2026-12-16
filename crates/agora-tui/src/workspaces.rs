@@ -266,4 +266,168 @@ mod tests {
         assert_eq!(size_text(3 << 20), "3 MB");
         assert_eq!(size_text(3 << 30), "3.0 GB");
     }
+
+    fn describe(id: &str, args: &[(&str, Arg)]) -> String {
+        let mut line = id.to_owned();
+        for (key, value) in args {
+            let value = match value {
+                Arg::Num(n) => n.to_string(),
+                Arg::Str(s) => s.clone(),
+            };
+            line.push_str(&format!(" {key}={value}"));
+        }
+        line
+    }
+
+    #[test]
+    fn size_rounds_up_in_megabytes_and_switches_at_one_gigabyte() {
+        let mb = 1 << 20;
+        let gb = 1 << 30;
+        for (bytes, display) in [
+            (0, "0 MB"),
+            (mb - 1, "1 MB"),
+            (mb, "1 MB"),
+            (mb + 1, "2 MB"),
+            (gb - 1, "1024 MB"),
+            (gb, "1.0 GB"),
+            (gb + gb / 2, "1.5 GB"),
+        ] {
+            assert_eq!(size_text(bytes), display, "{bytes}");
+        }
+    }
+
+    #[test]
+    fn each_retention_reason_and_listing_error_has_its_own_message() {
+        let english = agora_i18n::Catalog::english();
+        for reason in [
+            "changes",
+            "submodules",
+            "unmerged",
+            "links-moved",
+            "moved",
+            "git-failed",
+            "ignored",
+        ] {
+            let id = kept_key("left-behind", reason);
+            assert_eq!(id, format!("tui-workspaces-kept-{reason}"));
+            assert!(english.contains(id), "{id}");
+        }
+        assert_eq!(kept_key("in-use", "changes"), "tui-workspaces-kept-in-use");
+        assert_eq!(
+            kept_key("left-behind", "unknown"),
+            "tui-workspaces-kept-other"
+        );
+        for (code, expected) in [
+            (
+                "protocol.capability_missing",
+                "tui-workspaces-failed-unsupported",
+            ),
+            ("auth.forbidden", "tui-workspaces-failed-forbidden"),
+            ("workspace.unknown", "tui-workspaces-failed-unknown"),
+            ("node.offline", "tui-workspaces-failed-offline"),
+            ("node.unreachable", "tui-workspaces-failed-offline"),
+            ("node.timeout", "tui-workspaces-failed-offline"),
+            ("other", "tui-workspaces-failed"),
+        ] {
+            assert_eq!(error_key(code), expected, "{code}");
+            assert!(english.contains(expected), "{expected}");
+        }
+    }
+
+    #[test]
+    fn an_empty_machine_offers_no_cleanup_and_only_shows_a_switch_when_available() {
+        for more in [false, true] {
+            let mut expected = vec![
+                "tui-workspaces-title name=desk",
+                "",
+                "tui-workspaces-none name=desk",
+                "",
+            ];
+            if more {
+                expected.push("tui-workspaces-key-machine");
+            }
+            expected.push("tui-workspaces-key-keep");
+            assert_eq!(question("desk", &[], more, &describe), expected);
+        }
+    }
+
+    #[test]
+    fn the_offer_counts_build_bytes_only_once_and_preserves_machine_order() {
+        let list = [
+            ws("/z", "left-behind", 8, 1),
+            ws("/w", "waiting", 20, 10),
+            ws("/busy", "in-use", 7, 4),
+            ws("/empty", "left-behind", 9, 0),
+            ws("/a", "left-behind", 17, 6),
+            ws("/c", "cleanable", 30, 2),
+        ];
+        assert_eq!(
+            offer(&list),
+            Offer {
+                goes: vec!["/w".into(), "/c".into()],
+                goes_bytes: 50,
+                builds: vec!["/z".into(), "/a".into()],
+                build_bytes: 7,
+            }
+        );
+    }
+
+    #[test]
+    fn the_question_distinguishes_same_named_folders_and_keeps_totals_separate() {
+        let mut first = ws("/one/same/", "waiting", 2 << 20, 1 << 20);
+        first.branch = "feature-a".into();
+        let mut second = ws(r"C:\two\same\", "left-behind", 10 << 20, 3 << 20);
+        second.branch = "feature-b".into();
+        second.reason = "unmerged".into();
+        let third = ws("/three/other", "cleanable", 5 << 20, 0);
+        let lines = question("desk", &[first, second, third], false, &describe);
+        assert_eq!(
+            lines,
+            [
+                "tui-workspaces-title name=desk",
+                "",
+                "tui-workspaces-can-go count=2",
+                "  same  feature-a  2 MB",
+                "  other  agent/other  5 MB",
+                "tui-workspaces-stays count=1",
+                "  same  feature-b  tui-workspaces-kept-unmerged",
+                "",
+                "tui-workspaces-key-remove count=2 size=7 MB",
+                "tui-workspaces-key-build size=3 MB",
+                "tui-workspaces-key-keep",
+            ]
+        );
+    }
+
+    #[test]
+    fn machine_folder_and_branch_names_are_plain_and_limited_by_characters() {
+        let name = "ü".repeat(40);
+        let long = format!("\u{1b}{name}x");
+        let mut item = ws(&format!("/root/{long}"), "cleanable", 1, 0);
+        item.branch = long.clone();
+        let lines = question(&long, &[item], false, &describe);
+        assert_eq!(lines[0], format!("tui-workspaces-title name={name}"));
+        assert_eq!(lines[3], format!("  {name}  {name}  1 MB"));
+    }
+
+    #[test]
+    fn the_summary_adds_bytes_before_rounding_and_counts_only_kept_entries() {
+        let result = |action: &str, freed_bytes| WorkspaceCleanOutcome {
+            action: action.into(),
+            freed_bytes,
+            ..Default::default()
+        };
+        let outcomes = [
+            result("removed", 1 << 19),
+            result("kept", 0),
+            result("build-output-removed", 1 << 19),
+            result("forgotten", 0),
+            result("kept", 0),
+        ];
+        assert_eq!(
+            done(&outcomes, &describe),
+            "tui-workspaces-done size=1 MB kept=2"
+        );
+        assert_eq!(done(&[], &describe), "tui-workspaces-done size=0 MB kept=0");
+    }
 }
