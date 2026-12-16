@@ -909,21 +909,28 @@ impl Hub {
         };
         let mut out = None;
         let done = match done {
-            // ADR-0185 step 06: a pinned flow steps here up to a give (or a check, which follows one) and no further: the exact-revision
-            // and live-run check before dispatch is steps 08 and 09, so nothing is given to an agent yet. The run waits for the owner,
-            // as any refused step does (it resumes when enabled again with the same pins, and stops by the owner's stop).
-            crate::board::teams::Stepped::Give(_) | crate::board::teams::Stepped::Check(_)
-                if pinned.is_some() =>
-            {
-                let mut paused = before.run.clone();
-                let Some(run) = paused.run.as_mut().filter(|r| r.paused.is_none()) else {
-                    return false;
-                };
-                run.paused = Some(agora_core::flow_run::Pause::Refused);
-                crate::log_line!(
-                    "flow: {project} {name}: a pinned flow waits at a give for the owner"
-                );
-                self.flow_set(project, &before, paused, Vec::new())
+            // ADR-0185 step 06: a pinned flow's check waits for the owner (the node-side check is step 09).
+            crate::board::teams::Stepped::Check(_) if pinned.is_some() => {
+                match self.pause_pinned(project, name, &before, "a check") {
+                    Some(done) => done,
+                    None => return false,
+                }
+            }
+            // ADR-0185 step 08: a pinned give is made only to the agent the owner pinned, holding the pinned specialist revision and
+            // running the pinned run now; any other state of the pins pauses the run for the owner, who confirms by enabling the flow
+            // again with fresh pins. A slot the owner did not pin is given as for an ordinary flow.
+            crate::board::teams::Stepped::Give(mut give) if pinned.is_some() => {
+                let enable = pinned.as_ref().unwrap_or_else(|| unreachable!());
+                match self.pinned_give(&g, project, &statement, enable, &mut give, now_ms) {
+                    Ok(()) => {
+                        self.flow_give(&g, project, &statement, &kept, &before, *give, now_ms);
+                        return false;
+                    }
+                    Err(why) => match self.pause_pinned(project, name, &before, why) {
+                        Some(done) => done,
+                        None => return false,
+                    },
+                }
             }
             crate::board::teams::Stepped::Wrote(done) => *done,
             crate::board::teams::Stepped::Give(give) => {
@@ -1337,6 +1344,83 @@ impl Hub {
                 State::Fresh => matches!(s.from.level.as_str(), "critical" | "exhausted"),
                 _ => false,
             })
+    }
+
+    /// ADR-0185 step 08: pauses the run in hand, refused, for the owner (`what` is said in the log); `None` when none is in hand or it
+    /// waits already.
+    fn pause_pinned(
+        &self,
+        project: &str,
+        name: &str,
+        before: &crate::board::teams::HubFlow,
+        what: &str,
+    ) -> Option<crate::board::teams::FlowStepped> {
+        let mut paused = before.run.clone();
+        paused.run.as_mut().filter(|r| r.paused.is_none())?.paused =
+            Some(agora_core::flow_run::Pause::Refused);
+        crate::log_line!("flow: {project} {name}: a pinned flow waits at {what} for the owner");
+        Some(self.flow_set(project, before, paused, Vec::new()))
+    }
+
+    /// ADR-0185 step 08, in this order, under the hub's lock, the first failure winning: the pins of the signed enable against the team
+    /// as it is now (the record in force is exactly this enable, each pinned member holds exactly that specialist revision for that
+    /// run: `check_pins`), each pinned run running now in the hub's view (its run id, not only its first run), and the pinned agent's
+    /// machine agreed on `flow.specialists.v1`; then the give's candidates for a pinned slot are that agent alone (never another member
+    /// by role). `Err` names what stopped it, for the log.
+    fn pinned_give(
+        &self,
+        g: &Inner,
+        project: &str,
+        statement: &v1::FlowStatement,
+        enable: &v1::SpecialistFlowEnable,
+        give: &mut agora_mesh::flow_drive::Give,
+        now_ms: u64,
+    ) -> Result<(), &'static str> {
+        if statement.expires_at_ms <= now_ms {
+            return Err("an expired give");
+        }
+        let team = self.boards.team(project);
+        let live = |id: &AgentIdentity, run: RunId| {
+            g.view
+                .agents
+                .get(&crate::projection::qualified(
+                    id.node.as_str(),
+                    id.agent.as_str(),
+                ))
+                .is_some_and(|a| {
+                    a.running
+                        && !a.forgotten
+                        && a.node_id == id.node.as_str()
+                        && agora_core::same_project(&a.project_id, project)
+                        && a.first_run == Some(*id.first_run.as_bytes())
+                        && a.run_id == Some(*run.as_bytes())
+                })
+        };
+        agora_mesh::specialists::check_pins(&team, enable, live)
+            .map_err(|_| "a give with stale pins")?;
+        let Some(pin) = enable.pins.iter().find(|p| p.slot == give.slot) else {
+            return Ok(());
+        };
+        let pinned = statement
+            .bindings
+            .iter()
+            .find(|b| b.slot == pin.slot)
+            .and_then(|b| match &b.to {
+                Some(v1::flow_role_binding::To::Agent(a)) => bound_agent(a),
+                _ => None,
+            })
+            .ok_or("a give to an unbound slot")?;
+        if !self.router.has_capability(
+            pinned.node.as_str(),
+            agora_protocol::handshake::FLOW_SPECIALISTS_V1,
+        ) {
+            return Err("a give to a machine without flow.specialists.v1");
+        }
+        give.candidates.retain(|c| *c == pinned);
+        if give.candidates.is_empty() {
+            return Err("a give with the pinned agent out of reach");
+        }
+        Ok(())
     }
 
     /// S3d-3b: the give the step decided, under the hub's lock: to the first agent bound to its slot that runs now, under that very

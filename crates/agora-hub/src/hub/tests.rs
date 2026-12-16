@@ -2180,6 +2180,286 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0185 step 08: a pinned flow's give is made only to the agent the owner pinned, while it holds the pinned specialist revision
+    /// and runs the pinned run, on a machine that agreed `flow.specialists.v1`. Any other state of the pins pauses the run, sends
+    /// nothing, and never gives the card to another member of the same role.
+    #[test]
+    fn a_pinned_give_goes_only_to_the_pinned_agent_holding_the_pinned_revision_and_running_the_pinned_run(
+    ) {
+        use agora_core::team::specialists::{Assignment, Change, Revision};
+        use agora_core::team::AgentIdentity;
+        use agora_protocol::v1 as v;
+        use v::command_request::Command as Cmd;
+        let support = support();
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = runtime.enter();
+        let key = crate::devices::tests::Key::new();
+        let flow = b"format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
+            [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
+            [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"hold\"\n\n\
+            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+            .to_vec();
+        let dev = v::TeamAgentIdentity {
+            node_id: "n2".into(),
+            agent_id: "dev".into(),
+            first_run_id: vec![3; 16],
+        };
+        let identity = |agent: &str, first: u8| AgentIdentity {
+            node: agora_core::NodeId::new("n2"),
+            agent: agora_core::AgentId::new(agent),
+            first_run: agora_core::RunId::new([first; 16]),
+        };
+        let call = |agent: &str, tool: &str, args: &str| v::BoardCall {
+            from_agent: agent.into(),
+            project_id: "p".into(),
+            tool: tool.into(),
+            arguments_json: args.into(),
+            ..Default::default()
+        };
+        let role =
+            |agent: &str, first: u8, run: u8, version: u64, role: v::TeamRole| v::CommandRequest {
+                command: Some(Cmd::TeamRoleSet(v::TeamRoleSet {
+                    project_id: "p".into(),
+                    expected_team_version: version,
+                    agent: Some(v::TeamAgentIdentity {
+                        node_id: "n2".into(),
+                        agent_id: agent.into(),
+                        first_run_id: vec![first; 16],
+                    }),
+                    expected_run_id: vec![run; 16],
+                    change: Some(v::team_role_set::Change::Role(role as i32)),
+                })),
+                ..Default::default()
+            };
+        let both = || {
+            vec![
+                "task.dispatch".to_string(),
+                agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+                agora_protocol::handshake::FLOW_SPECIALISTS_V1.to_string(),
+            ]
+        };
+        // One hub with the leader, the pinned developer `dev` and another developer `other`, `dev` holding the UX specialist and the
+        // owner's pinned enable of the flow for it; `after` then changes the world before the runner looks. Returns the gives the
+        // machine was sent and the run's pause.
+        let case = |tag: &str,
+                    caps: Vec<String>,
+                    after: &dyn Fn(&Hub, &mut NodeSession<&SqliteStore>)| {
+            let dir =
+                std::env::temp_dir().join(format!("hub-pin-give-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+            let (_link, mut rx) = hub.router().register_with_capabilities("n2", caps);
+            let mut n2 = None;
+            for node in ["n1", "n2"] {
+                let mut session = open_session(&hub, &support, node);
+                hub.ingest(&mut session, &online(node, 1)).unwrap();
+                let seen = Event {
+                    producer_id: node.into(),
+                    seq: 2,
+                    at_ms: 2,
+                    body: Some(Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                        checkout_id: format!("c-{node}"),
+                        node_id: node.into(),
+                        project_id: "p".into(),
+                        path: "/project".into(),
+                    })),
+                };
+                hub.ingest(&mut session, &seen.encode_to_vec()).unwrap();
+                if node == "n2" {
+                    for (seq, who, first, run) in
+                        [(3, "lead", 1, 2), (4, "dev", 3, 4), (5, "other", 7, 8)]
+                    {
+                        let mut started = Event::decode(agent("n2", seq, who).as_slice()).unwrap();
+                        if let Some(Body::AgentStarted(a)) = &mut started.body {
+                            a.first_run_id = vec![first; 16];
+                            a.run_id = vec![run; 16];
+                        }
+                        hub.ingest(&mut session, &started.encode_to_vec()).unwrap();
+                    }
+                    n2 = Some(session);
+                }
+            }
+            let mut n2 = n2.unwrap();
+            let _ = hub.board_call("n2", &call("lead", "task_list", "{}"), now);
+            crate::devices::Devices::new(hub.store())
+                .register("owner", &key.register("d1", "phone", real), real)
+                .unwrap();
+            for (agent, first, run, version, r) in [
+                ("lead", 1, 2, 0, v::TeamRole::Leader),
+                ("dev", 3, 4, 1, v::TeamRole::Developer),
+                ("other", 7, 8, 2, v::TeamRole::Developer),
+            ] {
+                hub.shared_team_command(&role(agent, first, run, version, r), "owner", now)
+                    .unwrap()
+                    .unwrap();
+            }
+            hub.boards
+                .change_team("p", |t| {
+                    t.apply_specialist(
+                        3,
+                        agora_mesh::specialists::change(v::specialist_request::Action::Create(
+                            v::SpecialistDefinition {
+                                name: "UX".into(),
+                                icon: "palette".into(),
+                                instructions: "Check focus".into(),
+                                base: v::TeamRole::Developer as i32,
+                                role: None,
+                            },
+                        ))
+                        .unwrap(),
+                    )
+                })
+                .unwrap();
+            let ux = Revision { id: 4, revision: 4 };
+            let run = agora_core::RunId::new([4; 16]);
+            hub.boards
+                .change_team("p", |t| {
+                    t.apply_specialist(
+                        4,
+                        Change::Assign(identity("dev", 3), Assignment { role: ux, run }),
+                    )
+                })
+                .unwrap();
+            let _ = hub.board_call(
+                "n2",
+                &call("lead", "task_create", r#"{"title":"First"}"#),
+                now,
+            );
+            let mut s = v::FlowStatement {
+                project_id: "p".into(),
+                name: "triage".into(),
+                flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                    .as_ref()
+                    .to_vec(),
+                flow: flow.clone(),
+                bindings: vec![v::FlowRoleBinding {
+                    slot: "developer".into(),
+                    to: Some(v::flow_role_binding::To::Agent(dev.clone())),
+                }],
+                team_version: 6,
+                issued_at_ms: real,
+                expires_at_ms: real + 30 * 60 * 1000,
+                nonce: "0123456789abcdef0123456789abcdef".into(),
+                signer_device_id: "d1".into(),
+                signature: vec![0; 64],
+                ..Default::default()
+            };
+            let mut enable = v::SpecialistFlowEnable {
+                statement: Some(s.clone()),
+                pins: vec![v::SpecialistFlowBinding {
+                    slot: "developer".into(),
+                    role: Some(v::SpecialistRevision {
+                        id: ux.id,
+                        revision: ux.revision,
+                    }),
+                    run_id: vec![4; 16],
+                }],
+                expected_team_version: 5,
+            };
+            s.signature =
+                key.sign(&agora_protocol::flow::specialist_message(&enable, now).unwrap());
+            enable.statement = Some(s);
+            {
+                let mut g = hub.lock();
+                hub.shared_specialist_enable(&mut g, "p", &enable, "owner", now)
+                    .unwrap();
+            }
+            after(&hub, &mut n2);
+            let _ = hub.drive_shared_flows(now);
+            let _ = hub.drive_shared_flows(now + 1000);
+            let mut given = Vec::new();
+            while let Ok(sent) = rx.try_recv() {
+                if let crate::router::ToNode::Command { request, .. } = sent {
+                    if let Some(Cmd::TaskDispatch(d)) = request.command {
+                        given.push(d);
+                    }
+                }
+            }
+            let paused = hub
+                .boards
+                .flow("p")
+                .and_then(|(_, f)| f.run.run.and_then(|r| r.paused));
+            drop(hub);
+            let _ = std::fs::remove_dir_all(dir);
+            (given, paused)
+        };
+        let restart =
+            |hub: &Hub, session: &mut NodeSession<&SqliteStore>, seq, first: u8, run: u8| {
+                let mut again = Event::decode(agent("n2", seq, "dev").as_slice()).unwrap();
+                if let Some(Body::AgentStarted(a)) = &mut again.body {
+                    a.first_run_id = vec![first; 16];
+                    a.run_id = vec![run; 16];
+                }
+                hub.ingest(session, &again.encode_to_vec()).unwrap();
+            };
+        // The pins hold: the card goes to `dev` alone, once, as the flow's give.
+        let (given, paused) = case("good", both(), &|_, _| {});
+        assert_eq!(
+            given
+                .iter()
+                .map(|d| (d.task_id.as_str(), d.agent_id.as_str(), d.by_user.as_str()))
+                .collect::<Vec<_>>(),
+            [("t-1", "dev", "flow:triage")]
+        );
+        assert!(given[0].flow_give.is_some() && !given[0].dispatch_ref.is_empty());
+        assert_eq!(paused, None);
+        // Each change of the world pauses the run and sends nothing: the card is never given to `other`, who runs and is a developer too.
+        let refused = |what: &str,
+                       caps: Vec<String>,
+                       after: &dyn Fn(&Hub, &mut NodeSession<&SqliteStore>)| {
+            let (given, paused) = case(what, caps, after);
+            assert!(given.is_empty(), "{what}: given to {given:?}");
+            assert_eq!(paused, Some(agora_core::flow_run::Pause::Refused), "{what}");
+        };
+        refused("restarted", both(), &|hub, session| {
+            restart(hub, session, 6, 3, 9)
+        });
+        refused("exited", both(), &|hub, session| {
+            let exited = Event {
+                producer_id: "n2".into(),
+                seq: 6,
+                at_ms: 6,
+                body: Some(Body::AgentExited(v::AgentExited {
+                    agent_id: "dev".into(),
+                    exit_code: 0,
+                })),
+            };
+            hub.ingest(session, &exited.encode_to_vec()).unwrap();
+        });
+        refused("cleared", both(), &|hub, _| {
+            let version = hub.boards.team("p").version();
+            let run = agora_core::RunId::new([4; 16]);
+            hub.boards
+                .change_team("p", |t| {
+                    t.apply_specialist(
+                        version,
+                        Change::Clear(
+                            identity("dev", 3),
+                            Assignment {
+                                role: Revision { id: 4, revision: 4 },
+                                run,
+                            },
+                        ),
+                    )
+                })
+                .unwrap();
+        });
+        refused(
+            "no-word",
+            vec![
+                "task.dispatch".to_string(),
+                agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+            ],
+            &|_, _| {},
+        );
+    }
+
     /// t-2128 S7b: a machine that refuses the hub's team statement for keeping a newer version is said once per pair of versions, in the
     /// audit trail (and the log), off the router; a statement it takes clears it, so the same refusal later is said again. Any other
     /// answer, or none within the wait, says nothing.
@@ -2974,6 +3254,29 @@ mod hub_tests {
                 .collect::<Vec<_>>(),
             [("t-2", "dev")],
             "given to the idle developer"
+        );
+        // ADR-0185 step 08: an ordinary flow's give is as it was: the same dispatch, by the flow, carrying the flow's digest and slot and the
+        // team's version, bound to a reference, and no specialist word anywhere in it.
+        let (d, team_version) = (&given[0], hub.boards.team("p").version());
+        assert_eq!(
+            (
+                d.project_id.as_str(),
+                d.by_user.as_str(),
+                d.flow_give.as_ref().map(|f| (
+                    f.flow_sha256.clone(),
+                    f.slot.as_str(),
+                    f.team_version
+                )),
+                d.dispatch_ref.is_empty(),
+                d.leader_give.is_none(),
+            ),
+            (
+                "p",
+                "flow:triage",
+                Some((sha.clone(), "developer", team_version)),
+                false,
+                true
+            )
         );
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);

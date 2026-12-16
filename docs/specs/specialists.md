@@ -125,3 +125,12 @@ A node's own board does the same (step 07): its flow driver reads the record thr
 exactly as before), the guard before each step vouches for a pinned run in the specialist domain, the run pauses, refused, before any give
 or check, no check is in force for a pinned flow, an answer to a check of one is dropped, and enabling the flow again resumes a run only
 with the same digest and the same pins. Steps 08 and 09 recheck the pins at dispatch and open the give.
+
+The hub's give of a pinned flow (step 08) is the first dispatch to a pinned agent. Under the hub's lock, the first failure pausing the run
+(refused, for the owner, who confirms by enabling the flow again with fresh signed pins; a stale pin never moves to another member): the
+record in force is exactly the signed enable and every pinned member holds exactly that specialist revision for that run now
+(`check_pins`); each pinned run is running in the hub's view (its run id, not only its first run); the pinned agent's machine agreed
+`flow.specialists.v1`; then the give's candidates for a pinned slot are that agent alone, before the ordinary checks (the machine's
+`flow.shared.v1`, the plan limit, the rates). A slot with no pin is given as for an ordinary flow. A pinned check still waits for the owner
+(step 09), and a machine of step 07 refuses a pinned give (it keeps no pinned flow to check it against). A pin that goes stale after the give
+is dispatched does not undo a claim; the next give checks again.
