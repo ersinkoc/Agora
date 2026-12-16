@@ -1,0 +1,1 @@
+- Live Office is easier to see in Evening and Night, including when Local time selects them. Screens cast a cool glow on desks, and lamps light the workspaces and paths.

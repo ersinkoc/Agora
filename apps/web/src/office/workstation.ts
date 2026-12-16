@@ -43,6 +43,9 @@ export function workstation(b: Blocks, p: Palette, at: Vector3, agent: OfficeAge
   prop(center, display.y, -1.051, display.width, display.height, 0.13, bezel);
   prop(center, display.y, -0.978, display.width - 0.055, display.height - 0.064, 0.027, glass, online);
   if (!online) return { marks: [], tick: [] };
+  // Just in front of the glass, behind its markings, and just above the desktop.
+  b.lightPool(x + center, y + display.y, z - 0.962, display.width * 1.5, display.height * 1.5, p.litGlass, true);
+  b.lightPool(x + center, y + 0.785, z - 0.72, 1.44, 0.90, p.litGlass);
   if (!detail) {
     mark(-0.15, 0.062, 0.31, 0.016);
     mark(-0.07, -0.094, 0.36, 0.016);
@@ -114,6 +117,7 @@ export function workstation(b: Blocks, p: Palette, at: Vector3, agent: OfficeAge
   return { marks: stateMarks, tick };
 
   function lamp(dx: number) {
+    b.lightPool(x + dx, y + 0.785, z - 0.72, 0.68, 0.89, p.lamp);
     prop(dx, 0.80, -0.97, 0.22, 0.034, 0.23, bezel);
     prop(dx, 0.977, -0.97, 0.036, 0.33, 0.04, trim);
     prop(dx, 1.15, -0.86, 0.23, 0.057, 0.27, bezel);

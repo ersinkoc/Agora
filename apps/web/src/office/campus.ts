@@ -22,6 +22,7 @@ function lantern(b: Blocks, p: Palette, x: number, y: number, z: number, height 
   b.roundProp(x, y + 0.09, z, 0.45, 0.18, 0.45, p.stone);
   b.add(x, y + height / 2, z, 0.09, height, 0.09, p.muted);
   b.add(x + 0.18, y + height, z, 0.45, 0.16, 0.32, p.stone);
+  b.lightPool(x + 0.27, y + 0.009, z, 2 * height, 2 * height, p.lamp);
   b.add(x + 0.27, y + height - 0.085, z, 0.24, 0.045, 0.21, p.porcelain, true);
 }
 

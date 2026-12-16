@@ -30,7 +30,7 @@ export interface TimeOfDayRig {
   rimIntensity: number;
   envIntensity: number;
   exposure: number;
-  /** How strongly active building windows glow (`0` = muted glass, `1` = warm lit at night). */
+  /** How strongly lamps, screens and active building windows glow (`0` = muted glass, `1` = warm lit at night). */
   windowGlow: number;
 }
 
@@ -61,14 +61,14 @@ export function timeOfDayRig(preset: TimeOfDayPreset, daylightTheme: boolean): T
         sunColor: '#ff9447',
         sunIntensity: daylightTheme ? 2.25 : 2.1,
         sunPosition: [1.65, 0.34, 0.72],
-        ambientSky: daylightTheme ? '#f0a684' : '#785680',
-        ambientGround: daylightTheme ? '#4c3b5c' : '#1d162c',
-        ambientIntensity: daylightTheme ? 0.45 : 0.38,
-        fillColor: '#697cc4',
-        fillIntensity: daylightTheme ? 0.28 : 0.25,
+        ambientSky: daylightTheme ? '#f0a684' : '#c3add8',
+        ambientGround: daylightTheme ? '#4c3b5c' : '#685873',
+        ambientIntensity: daylightTheme ? 0.78 : 0.90,
+        fillColor: '#a6bafa',
+        fillIntensity: daylightTheme ? 0.55 : 0.65,
         rimColor: '#ffb570',
         rimIntensity: 0.75,
-        envIntensity: daylightTheme ? 0.20 : 0.16,
+        envIntensity: daylightTheme ? 0.36 : 0.32,
         exposure: daylightTheme ? 1.02 : 1.08,
         windowGlow: 0.72,
       };
@@ -79,15 +79,15 @@ export function timeOfDayRig(preset: TimeOfDayPreset, daylightTheme: boolean): T
         sunColor: '#7ea8ff',
         sunIntensity: daylightTheme ? 0.48 : 0.42,
         sunPosition: [-0.92, 0.72, -0.58],
-        ambientSky: '#3b548a',
-        ambientGround: '#0e1320',
-        ambientIntensity: daylightTheme ? 0.18 : 0.14,
-        fillColor: '#364a78',
-        fillIntensity: 0.12,
+        ambientSky: '#a7bff3',
+        ambientGround: '#6c6383',
+        ambientIntensity: daylightTheme ? 0.60 : 0.80,
+        fillColor: '#ffdbb4',
+        fillIntensity: daylightTheme ? 0.50 : 0.64,
         rimColor: '#72a0ff',
         rimIntensity: 0.48,
-        envIntensity: 0.04,
-        exposure: 0.96,
+        envIntensity: 0.26,
+        exposure: daylightTheme ? 1.02 : 1.12,
         windowGlow: 1,
       };
   }

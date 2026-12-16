@@ -51,7 +51,7 @@ describe('the garden lift', () => {
     const ink = new Color('#171721');
     const accent = new Color('#cb93d5');
     const palette: Palette = {
-      shadow: ink, line: ink, stone, foliage: stone, wood: ink, lane: ink, muted: stone, porcelain: stone,
+      shadow: ink, line: ink, stone, foliage: stone, wood: ink, lane: ink, muted: stone, porcelain: stone, lamp: stone,
       accent, panel: ink, houses: [stone, stone, stone], back: ink, slab: stone, ink, mint: stone,
       suit: [stone], daylight: false, water: stone, litGlass: stone,
       states: { idle: stone, working: accent, 'needs-you': accent, finished: stone, unknown: ink },

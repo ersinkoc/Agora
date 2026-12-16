@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, BufferGeometry, Color, CylinderGeometry, DataTexture, DoubleSide, DynamicDrawUsage, Float32BufferAttribute,
+  AdditiveBlending, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DataTexture, DoubleSide, DynamicDrawUsage, Float32BufferAttribute,
   Group, InstancedMesh, LinearFilter, Matrix4, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, SphereGeometry, Vector3, type Texture,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -38,6 +38,7 @@ export function officePalette(element: HTMLElement) {
     foliage: mint.clone().lerp(daylight ? teal : panel, daylight ? 0.34 : 0.15),
     wood: muted.clone().lerp(color('agent-rose'), 0.22).lerp(slab, 0.45),
     water: slab.clone().lerp(teal, daylight ? 0.55 : 0.42),
+    lamp: color('agent-amber').lerp(daylight ? panel : ink, 0.15),
     litGlass: sky.clone().lerp(daylight ? panel : accent, daylight ? 0.62 : 0.46),
     porcelain: panel.clone().lerp(ink, daylight ? 0 : 0.52),
     houses: [teal, violet, sky].map((hue) => slab.clone().lerp(hue, daylight ? 0.55 : 0.23)),
@@ -88,6 +89,10 @@ export class Blocks {
   private shadowGeometry = new PlaneGeometry().rotateX(-Math.PI / 2);
   private shadowTexture = contactTexture();
   private shadowMaterial = new MeshBasicMaterial({ map: this.shadowTexture, transparent: true, opacity: 0.72, depthWrite: false });
+  // The same soft falloff as contact shadows. One batch for all lamps and displays.
+  private spill = new MeshBasicMaterial({
+    map: this.shadowTexture, transparent: true, blending: AdditiveBlending, depthWrite: false, visible: false,
+  });
   private conduit = new CylinderGeometry(0.48, 0.48, 1, 8, 1, true);
   private glass = new MeshStandardMaterial({ roughness: 0.14, metalness: 0.10, transparent: true, opacity: 0.22, depthWrite: false });
   private solid = new MeshStandardMaterial({ roughness: 0.90, metalness: 0.0 });
@@ -104,6 +109,7 @@ export class Blocks {
   private glow: typeof this.opaque = [];
   private pipes: typeof this.opaque = [];
   private rounds: typeof this.opaque = [];
+  private pools: typeof this.opaque = [];
   private shadows: typeof this.opaque = [];
   private foliage: typeof this.opaque = [];
   private decks: typeof this.opaque = [];
@@ -170,6 +176,17 @@ export class Blocks {
     this.shadows.push({ transform: new Matrix4().makeScale(w, 1, d).setPosition(x, y, z), color });
   }
 
+  lightPool(x: number, y: number, z: number, width: number, depth: number, color: Color, vertical = false) {
+    const transform = new Matrix4().makeScale(width, 1, depth);
+    if (vertical) transform.premultiply(new Matrix4().makeRotationX(Math.PI / 2));
+    this.pools.push({ transform: transform.setPosition(x, y, z), color });
+  }
+
+  setLighting(glow: number) {
+    this.spill.visible = glow > 0;
+    this.spill.opacity = glow * 0.76;
+  }
+
   addPipe(from: Vector3, to: Vector3, color: Color) {
     const axis = to.clone().sub(from);
     const length = axis.length();
@@ -186,6 +203,7 @@ export class Blocks {
       [this.screens, this.screenMat, this.geometry, false, true],
       [this.glow, this.light, this.geometry, false, true],
       [this.rounds, this.solid, this.round, true, true],
+      [this.pools, this.spill, this.shadowGeometry, false, false],
       [this.shadows, this.shadowMaterial, this.shadowGeometry, false, false],
       [this.pipes, this.glass, this.conduit, false, false],
       [this.foliage, this.solid, this.crownShape, true, true],
@@ -277,6 +295,7 @@ export class Blocks {
     this.shadowGeometry.dispose();
     this.shadowTexture.dispose();
     this.shadowMaterial.dispose();
+    this.spill.dispose();
     this.conduit.dispose();
     this.glass.dispose();
     this.solid.dispose();

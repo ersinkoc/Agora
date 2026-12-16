@@ -1,4 +1,4 @@
-import { Color, Group, InstancedMesh, Matrix4, Vector3, type MeshBasicMaterial } from 'three';
+import { AdditiveBlending, Color, Group, InstancedMesh, Matrix4, Vector3, type MeshBasicMaterial } from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { Blocks, desk, floorSignal, officeFloor, type officePalette } from './scenery';
 import { avatar } from './avatar';
@@ -12,13 +12,34 @@ const tone = (hex: string) => new Color(hex);
 const palette = {
   stone: tone('#404040'), litGlass: tone('#ddeeff'), slab: tone('#202020'), shadow: tone('#000000'), wood: tone('#806040'), porcelain: tone('#eeeeee'), lane: tone('#303040'),
   muted: tone('#777777'), line: tone('#444444'), back: tone('#101010'), ink: tone('#ffffff'), houses: [tone('#123456')],
-  suit: [tone('#3366cc')],
+  lamp: tone('#ffb454'), suit: [tone('#3366cc')],
   states: { working: tone('#0000ff'), 'needs-you': tone('#ff8800'), idle: tone('#888888'), finished: tone('#00aa00'), unknown: tone('#555555') },
 } as unknown as ReturnType<typeof officePalette>;
 const agent = (state: OfficeAgent['state']): OfficeAgent => ({ id: 'a1', name: 'a1', state });
 
 const colorAt = (mesh: InstancedMesh, i: number) => { const c = new Color(); mesh.getColorAt(i, c); return c.getHexString(); };
 const batches = (g: Group) => g.children.filter((c): c is InstancedMesh => c instanceof InstancedMesh);
+
+it('lights online desks in one batch that fades with the windows and switches off by day', () => {
+  const b = new Blocks();
+  const group = new Group();
+  for (const online of [true, false]) desk(b, palette, new Vector3(), agent('working'), online, true);
+  b.flush(group);
+  const pools = batches(group).filter((mesh) => (mesh.material as MeshBasicMaterial).blending === AdditiveBlending);
+  expect(pools).toHaveLength(1);
+  const batch = pools[0]!;
+  expect(batch.count).toBe(3); // Display, reflected screen light and desk lamp.
+  const material = batch.material as MeshBasicMaterial;
+  b.setLighting(0.72);
+  expect(material.visible).toBe(true);
+  const evening = material.opacity;
+  expect(evening).toBeGreaterThan(0);
+  b.setLighting(1);
+  expect(material.opacity).toBeGreaterThan(evening);
+  b.setLighting(0);
+  expect(material.visible).toBe(false);
+  b.dispose();
+});
 
 describe('a finished desk shows a tick on its screen (t-6313 step 11)', () => {
   const hidden = (g: Group) => {

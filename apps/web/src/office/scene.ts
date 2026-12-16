@@ -451,6 +451,7 @@ export class OfficeScene {
     this.rim.intensity = rig.rimIntensity;
     this.renderer.shadowMap.needsUpdate = true;
     this.currentGlow = rig.windowGlow;
+    this.blocks.setLighting(rig.windowGlow);
     for (const entry of this.buildingWindows.values()) entry.paint(entry.active, rig.windowGlow);
     if (rig.skyTop === 'transparent') {
       this.host.style.removeProperty('--office-sky-top');
