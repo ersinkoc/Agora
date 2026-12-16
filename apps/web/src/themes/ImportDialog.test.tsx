@@ -26,6 +26,7 @@ async function choose(file: File) {
   const input = host.querySelector('[data-import-other]') as HTMLInputElement;
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => { await vi.dynamicImportSettled(); });
 }
 
 describe('import from another app', () => {
@@ -33,6 +34,16 @@ describe('import from another app', () => {
     act(() => { root.render(<ThemeEditor />); });
     expect(buttonIn(host, t('theme-import-other'))).toBeDefined();
     expect((host.querySelector('[data-import-other]') as HTMLInputElement).accept).toBe('');
+  });
+
+  it('explains a missing converter without adding the selected theme', async () => {
+    vi.doMock('./import/convert', () => { throw new Error('module unavailable'); });
+    try {
+      await choose(new File([fixture('harbour.toml')], 'harbour.toml'));
+      expect(host.textContent).toContain(t('app-updated'));
+      expect(dialog()).toBeNull();
+      expect(themeStore.state().user).toHaveLength(0);
+    } finally { vi.doUnmock('./import/convert'); }
   });
 
   it('shows what the file became, with its notes, and adds it only on Add theme', async () => {

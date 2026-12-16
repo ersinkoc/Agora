@@ -10,7 +10,7 @@ import { Icon } from '../components/Icon';
 import { SegmentedControl } from '../components/kit/SegmentedControl';
 import { Toggle } from '../components/kit/Toggle';
 import { FONT_TOKENS, MAX_FILE_BYTES, SHAPE_TOKENS, readTheme, regionColour, serialise, terminalColour, withScheme, writeTheme } from './file';
-import { type Converted, convertTheme } from './import/convert';
+import type { Converted } from './import/convert';
 import { ImportDialog } from './ImportDialog';
 import { TerminalSample } from './TerminalSample';
 import {
@@ -115,7 +115,11 @@ export function ThemeEditor() {
             } else {
               let text: string;
               try { text = await f.text(); } catch { return; }
-              next = convertTheme(text, f.name, t('theme-import-default-name'));
+              if (otherGen.current !== gen) return;
+              const converter = await import('./import/convert').catch(() => undefined);
+              if (otherGen.current !== gen) return;
+              if (!converter) { setProblems([t('app-updated')]); return; }
+              next = converter.convertTheme(text, f.name, t('theme-import-default-name'));
             }
             if (otherGen.current === gen) setImported(next);
           }} />
