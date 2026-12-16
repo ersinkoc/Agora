@@ -1246,14 +1246,20 @@ fn start_again_without_a_native_session_respects_the_saved_choice_and_current_po
             start.start_grant_id = "test-grant".into();
             ledger.observe(&v1::event::Body::AgentStarted(start), now);
             assert!(!ledger.get(&id).unwrap().start_grant_id.is_empty());
-        } else if name == "again-picked" {
-            assert!(ledger.set_picked(&id, true, now));
         }
 
         e.resume_all = true;
         e.start();
         assert!(!e.running(&id));
-        assert!(e.node().ledger.get(&id).unwrap().interrupted());
+        let ledger = &e.node().ledger;
+        let saved = ledger.get(&id).unwrap();
+        assert!(saved.interrupted());
+        if name == "again-picked" {
+            // The tick copies the live supervisor's picked flag into the ledger. Set this
+            // synthetic flag while the agent is interrupted so no live run can overwrite it.
+            assert!(ledger.set_picked(&id, true, saved.updated_at_ms));
+            assert!(ledger.get(&id).unwrap().picked);
+        }
         assert_eq!(e.reports("plain-").len(), 1);
         std::fs::write(e.root.join("data/policy"), policy).unwrap();
         let mark = e.node().events.next_seq().saturating_sub(1);
