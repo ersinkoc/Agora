@@ -168,6 +168,10 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
   onStart: (node: string, info: DirectoryInfo, kind: string, separate: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string; session?: string; prompt?: PromptSelection }, first?: FirstMessage) => Promise<string | undefined>;
   onClose: () => void;
 }) {
+  // The dialog has no Radix trigger. Remember the opener before the folder input takes focus.
+  const [opener] = useState(() => document.activeElement);
+  const dismissed = useRef(false);
+  const dismiss = () => { dismissed.current = true; onClose(); };
   const online = machines.filter(m => m.online);
   const preset = initialNode && online.some(m => m.id === initialNode) ? initialNode : undefined;
   const initialProject = projects.find(p => p.node === (preset ?? online[0]?.id)) ?? projects.find(p => online.some(m => m.id === p.node));
@@ -579,11 +583,17 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
   // t-4533: an empty column on a wide window says what it waits for (a narrow window shows nothing, as before).
   const wait = <p data-start-wait="" className="m-0 hidden text-caption text-muted min-[56rem]:block">{t('start-choose-folder-first')}</p>;
 
-  return <Dialog.Root open onOpenChange={open => { if (!open && !busy) onClose(); }}>
+  return <Dialog.Root open onOpenChange={open => { if (!open && !busy) dismiss(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className={`fixed inset-0 ${stacked ? 'z-50' : 'z-40'} bg-surface-0/70 backdrop-blur-sm`} data-start-stacked={stacked || undefined} />
       {/* Escape in the new folder's name ends only that form, and in the agents' search only the search, and in an open list only the list; the dialog hears the key first, so it has to leave it. */}
-      <Dialog.Content onEscapeKeyDown={(e) => { if ((e.target as HTMLElement | null)?.closest?.('[data-new-folder], [data-start-search=on], [data-start-picker=open]')) e.preventDefault(); }} data-keyboard={typing || undefined} style={room && { '--start-room': `${room.height}px`, '--start-top': `${room.top}px` } as React.CSSProperties}
+      <Dialog.Content onCloseAutoFocus={event => {
+        // A successful start or another dialog may already have moved focus.
+        if (dismissed.current && document.activeElement === document.body && opener instanceof HTMLElement && opener.isConnected) {
+          event.preventDefault();
+          opener.focus();
+        }
+      }} onEscapeKeyDown={(e) => { if ((e.target as HTMLElement | null)?.closest?.('[data-new-folder], [data-start-search=on], [data-start-picker=open]')) e.preventDefault(); }} data-keyboard={typing || undefined} style={room && { '--start-room': `${room.height}px`, '--start-top': `${room.top}px` } as React.CSSProperties}
         aria-describedby={undefined} aria-label={title} data-start-ready={ready ? ready.id : undefined}
         className="start-window fixed left-1/2 top-[8dvh] z-50 flex h-[min(84dvh,48rem)] w-[min(36rem,calc(100vw-1.5rem))] max-[40rem]:top-0 max-[40rem]:h-dvh max-[40rem]:w-full max-[40rem]:rounded-none max-[40rem]:border-0 max-[56rem]:[@media(height<30rem)]:top-0 max-[56rem]:[@media(height<30rem)]:h-dvh -translate-x-1/2 min-[56rem]:top-[5dvh] min-[56rem]:h-[min(90dvh,48rem)] min-[56rem]:max-h-[90dvh] min-[56rem]:w-[min(76rem,calc(100vw-3rem))] flex-col overflow-hidden rounded-l border border-line bg-surface-raised shadow-pop">
         <div className="start-top flex items-center gap-2.5 px-5 py-3">
@@ -728,7 +738,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
           {info && startable && <div className="me-auto grid min-w-0 flex-1 basis-56 gap-0.5 max-[56rem]:hidden"><AppearsAs kind={kind} />
             {/* What the button starts, read beside it: the last look before it, without one more question. */}
             <p data-start-summary="" className="start-summary" title={summary.join(' · ')}>{risky && <strong>{t('start-summary-skips')} · </strong>}{summary.join(' · ')}</p></div>}
-          <Button disabled={busy} onClick={onClose}>{t('start-cancel')}</Button>
+          <Button disabled={busy} onClick={dismiss}>{t('start-cancel')}</Button>
           {/* On a narrow window the folder's button is here, in view however far its list is scrolled, and names the folder it takes. */}
           {!info && online.length > 0 && tab !== 'clone' && <Button variant="primary" className="min-[56rem]:hidden" data-start-use-folder="" disabled={!path.trim() || busy} onClick={() => void choose()}>
             <span className="truncate">{path.trim() ? t('start-use-folder', { name: visible(lastPart(path.trim())) }) : t('start-select-directory')}</span></Button>}

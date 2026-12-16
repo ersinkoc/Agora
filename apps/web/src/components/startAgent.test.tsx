@@ -62,6 +62,21 @@ async function open(over: Partial<Parameters<typeof StartAgent>[0]> = {}, member
   return onStart;
 }
 
+it('returns keyboard focus to the opener when Escape dismisses the start window', async () => {
+  const opener = document.createElement('button');
+  host.before(opener);
+  try {
+    opener.focus();
+    await open({ onClose: () => root.render(null) });
+    expect(win().contains(document.activeElement)).toBe(true);
+    key(document.activeElement!, 'Escape');
+    expect(document.querySelector('[role=dialog]')).toBeNull();
+    // The dialog focus scope runs its unmount callback on the next tick.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(document.activeElement).toBe(opener);
+  } finally { opener.remove(); }
+});
+
 describe('the start window, agent cards', () => {
   it('lists the installed kinds, each a tile named by its name with Terminal or Chat, and the ones the machine cannot find in their own tab', async () => {
     await open();
