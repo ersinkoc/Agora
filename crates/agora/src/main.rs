@@ -2581,14 +2581,17 @@ mod usage_page_tests {
         "--max-agents",
     ];
 
+    /// The text of a source file with `\n` line ends: a Windows checkout has `\r\n`, and the markers below end in `\n`.
+    fn lf(text: &str) -> String {
+        text.replace("\r\n", "\n")
+    }
+
     fn source(from: &str, to: &str) -> String {
-        let all = include_str!("main.rs");
-        let start = all.find(from).unwrap_or_else(|| panic!("{from}"));
-        let end = start + all[start..].find(to).unwrap_or_else(|| panic!("{to}"));
-        all[start..end].to_string()
+        source_of(include_str!("main.rs"), from, to)
     }
 
     fn source_of(all: &str, from: &str, to: &str) -> String {
+        let all = &lf(all);
         let start = all.find(from).unwrap_or_else(|| panic!("{from}"));
         let end = start + all[start..].find(to).unwrap_or_else(|| panic!("{to}"));
         all[start..end].to_string()
