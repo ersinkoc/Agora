@@ -8,11 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **Release notes: the 0.3.77 "Allow and trust in one press" bullet says the box is "(ticked)"** (t-8512, 2026-12-16). The shipped code, the later bullet
-  of the same release, `docs/specs/pairing.md` and `docs/guides/remote-hub.md` all say it starts unticked, which is the maintainer's decision. `CHANGELOG.md`
-  is edited only in a release commit, so the next release commit changes "(ticked)" to "(unticked until you have compared the fingerprints)" in that
-  bullet and the item is removed there.
-
 - **Web bundle: two more cuts, both decided against for now** (t-7222, 2026-12-15, **decision**).
   The first cut (85b22fce6, `apps/web/pruneEncode.ts`) freed 17.8 kB of the embedded dist. Measured on 157c11783, the rest of the 40 kB
   goal needs two changes the maintainer rejected for now: (a) take the Gallery and Catalog pages (`#/gallery`, `#/catalog`;
@@ -567,6 +562,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - `uplink_client::tests::a_hub_that_goes_silent_is_dropped_after_the_deadline_so_the_node_dials_again` at `uplink_client.rs:5715`
     (`Err(Suspended)`, not `Silent`; unproven: `FAST`'s 250 ms `suspended_after` was reached by a paused thread, as
     `an_idle_hub_that_answers_pings_is_never_dropped` found before and fixed there with its own `Liveness`).
+- `agora-node`'s `git::checkpoint_fetch::tests::a_checkpoint_without_a_branch_fetches_its_commits` (`checkpoint_fetch.rs`, `left Missing(tip)`,
+  `right Reachable`) failed in the same parallel run on WHITE: the node's 3 s fetch `DEADLINE` ran out. The
+  test now asks the look again, for up to 150 s, until the commits are there (WHITE, two cores and the parallel lib: 3 of 5 passed before,
+  5 of 5 after). Still red when one git fetch needs more than 3 s: with the test and 16 busy threads on one core, 0 of 5 before and after
+  (about 35 attempts in 150 s, each over the deadline). No test-only seam in the node's deadline (decided with agent-224).
 - `agora`'s `hub_dial` test `a_task_handed_to_an_ended_agent_on_another_node_resumes_it` ("still its own": the task's owner was empty at
   `hub_dial.rs:3389`) failed once in agent-248's full `cargo test -p agora` on blackview (2026-12-15, load 20 to 22), then passed 3 of 3
   alone and the whole `hub_dial` binary 56 of 56; it also failed once in the 0.3.75 CI on macOS (agent-224). Unproven cause: the test

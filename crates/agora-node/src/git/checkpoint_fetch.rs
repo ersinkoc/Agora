@@ -999,19 +999,31 @@ mod tests {
             &["config", "uploadpack.allowAnySHA1InWant", "true"],
         );
         let fetch = CheckpointFetch::with_transports("file");
-        assert_eq!(
-            checkpoint_look(
-                &down,
-                "p",
-                "t-1",
-                std::slice::from_ref(&tip),
-                "",
-                Some(&fetch),
-                0
-            )
-            .unwrap(),
-            CheckpointReach::Reachable
-        );
+        // One fetch has the node's 3 s deadline, which git starting slowly on a loaded machine can miss: the look then keeps its first
+        // answer, `Missing`. Ask again (a minute later by the limit's own clock) until the commits are there, within a generous bound;
+        // the deadline is not what this test is about, and the node's is unchanged.
+        let until = Instant::now() + Duration::from_secs(150);
+        let mut attempt = 0u64;
+        let mut reach;
+        loop {
+            reach = Some(
+                checkpoint_look(
+                    &down,
+                    "p",
+                    "t-1",
+                    std::slice::from_ref(&tip),
+                    "",
+                    Some(&fetch),
+                    attempt * 2 * MINUTE_MS,
+                )
+                .unwrap(),
+            );
+            attempt += 1;
+            if reach == Some(CheckpointReach::Reachable) || Instant::now() >= until {
+                break;
+            }
+        }
+        assert_eq!(reach, Some(CheckpointReach::Reachable));
         assert!(refs(&down).contains(&format!("refs/agora/checkpoint/{}/commit-0", hex("t-1"))));
         let _ = std::fs::remove_dir_all(&root);
     }
