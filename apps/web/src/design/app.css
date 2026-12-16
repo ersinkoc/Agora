@@ -970,8 +970,9 @@
 @keyframes attend { 50% { transform: scale(1.25); } }
 @media (prefers-reduced-motion: reduce) { .state__mark { animation: none !important; } }
 
-/* xterm paints its scroll area black by default; let the pane's own (themed) background show. */
-.xterm .xterm-viewport { background-color: transparent !important; }
+/* xterm 6 scrolls in .xterm-scrollable-element. Its separate viewport still requests a native
+   scrollbar even on an empty terminal. Keep that layer transparent and free of a second track. */
+.terminal-host .xterm .xterm-viewport { overflow: hidden; background-color: transparent !important; }
 
 /* Syntax colours (highlight.js classes) for the file browser and the review screen. Derived from the theme's own colours, each
    mixed toward the text colour so it reads as calmer than a state colour, and so every theme (built-in or a user's, ADR-0068)
