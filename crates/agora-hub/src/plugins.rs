@@ -7,6 +7,7 @@
 //! - **Windows** list the installed plugins and fetch each package in pieces ([`PIECE`]), then check it again themselves.
 //! - **Grants** are kept per person, by plugin id, with the version they were given for and what that version asked for (`seen`, taken
 //!   from the installed manifest, never from the window). Removing a plugin forgets everyone's grant for it.
+//!   A terminal-link review is tied to a verified package hash. On replacement the binding follows only identical link declarations.
 //!
 //! The store is read on every request (nothing is cached), so a running hub follows `agora hub plugin add|remove` at once: a window
 //! that loads next sees the change.
@@ -14,6 +15,7 @@
 use agora_protocol::v1::{PluginFetchResult, PluginGrant, PluginGrantSet, PluginInfo};
 use agora_protocol::{Error, ErrorCode};
 use rusqlite::{params, OptionalExtension, Transaction};
+use sha2::{Digest, Sha256};
 
 use crate::plugin_package::{self, Refused};
 use crate::store::{write_tx, SqliteStore, StoreError};
@@ -62,6 +64,10 @@ fn to_i64(v: u64) -> i64 {
 
 fn to_u64(v: i64) -> u64 {
     u64::try_from(v).unwrap_or(0)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Capability names are kept space-separated (none has a space).
@@ -160,6 +166,32 @@ impl<'a> Plugins<'a> {
             if usize::try_from(n).unwrap_or(usize::MAX) >= MAX_PLUGINS {
                 return Err(AddError::Full.into());
             }
+        } else {
+            // Only a binding to the current package with unchanged reviewed
+            // declarations can follow a replacement (ADR-0114 E).
+            let previous: Option<(String, Vec<u8>)> = if m.links.is_empty() {
+                None
+            } else {
+                tx.query_row(
+                    "SELECT p.sha256, p.package FROM plugins p WHERE p.id = ?1
+                     AND EXISTS (SELECT 1 FROM plugin_grants g WHERE g.plugin_id = p.id AND g.package_sha256 = p.sha256)",
+                    [&m.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(AddError::from)?
+            };
+            let carry_from = previous.and_then(|(sha, bytes)| {
+                let old = plugin_package::check(&bytes, agora_version).ok()?;
+                (old.sha256 == sha && old.manifest.links == m.links).then_some(sha)
+            });
+            tx.execute(
+                "UPDATE plugin_grants
+                 SET package_sha256 = CASE WHEN package_sha256 = ?2 THEN ?3 ELSE NULL END
+                 WHERE plugin_id = ?1 AND package_sha256 IS NOT NULL",
+                params![m.id, carry_from, checked.sha256],
+            )
+            .map_err(AddError::from)?;
         }
         tx.execute(
             "INSERT INTO plugins (id, version, name, capabilities, sha256, installed_ms, package)
@@ -276,7 +308,8 @@ impl<'a> Plugins<'a> {
     pub fn grants_of(&self, user: &str) -> Result<Vec<PluginGrant>, StoreError> {
         let conn = self.store.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT plugin_id, version, seen, granted, set_ms FROM plugin_grants WHERE user_id = ?1 ORDER BY plugin_id",
+            "SELECT plugin_id, version, seen, granted, set_ms, package_sha256
+             FROM plugin_grants WHERE user_id = ?1 ORDER BY plugin_id",
         )?;
         let rows = stmt.query_map([user], |r| {
             Ok(PluginGrant {
@@ -285,6 +318,7 @@ impl<'a> Plugins<'a> {
                 seen: split(&r.get::<_, String>(2)?),
                 granted: split(&r.get::<_, String>(3)?),
                 set_ms: to_u64(r.get(4)?),
+                package_sha256: r.get(5)?,
             })
         })?;
         rows.collect::<Result<_, _>>().map_err(Into::into)
@@ -314,17 +348,31 @@ impl<'a> Plugins<'a> {
             .filter(|c| set.granted.contains(c))
             .cloned()
             .collect();
+        let package_sha256 = if seen.iter().any(|c| c == "links.handle") {
+            let package: Vec<u8> = tx
+                .query_row(
+                    "SELECT package FROM plugins WHERE id = ?1",
+                    [&set.plugin_id],
+                    |row| row.get(0),
+                )
+                .map_err(|_| internal())?;
+            (hex(&Sha256::digest(package)) == set.sha256).then_some(set.sha256.as_str())
+        } else {
+            None
+        };
         tx.execute(
-            "INSERT INTO plugin_grants (user_id, plugin_id, version, seen, granted, set_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO plugin_grants (user_id, plugin_id, version, seen, granted, set_ms, package_sha256)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(user_id, plugin_id) DO UPDATE SET version = excluded.version, seen = excluded.seen,
-                 granted = excluded.granted, set_ms = excluded.set_ms",
+                 granted = excluded.granted, set_ms = excluded.set_ms, package_sha256 = excluded.package_sha256",
             params![
                 user,
                 set.plugin_id,
                 set.version,
                 join(&seen),
                 join(&granted),
-                to_i64(now_ms)
+                to_i64(now_ms),
+                package_sha256
             ],
         )
         .map_err(|_| internal())?;
@@ -346,11 +394,6 @@ impl<'a> Plugins<'a> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use sha2::{Digest, Sha256};
-
-    fn hex(b: &[u8]) -> String {
-        b.iter().map(|x| format!("{x:02x}")).collect()
-    }
 
     fn b64(b: &[u8]) -> String {
         const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -659,5 +702,117 @@ mod tests {
             1,
             "one person's choice is theirs alone"
         );
+    }
+
+    #[test]
+    fn link_reviews_follow_only_unchanged_declarations() {
+        let package = |version: &str, label: &str| {
+            let entry = b"agora.onLink(() => {});";
+            let manifest = serde_json::json!({
+                "id": "tickets", "name": "Tickets", "version": version, "author": "Someone",
+                "licence": "MIT", "min_agora": "0.1.0", "panels": [{"id": "main"}],
+                "capabilities": ["agents.read", "links.handle"],
+                "links": [{"id": "ticket", "pattern": "AB-[0-9]", "panel": "main", "label": label}],
+                "entry": "panel.js", "files": {"panel.js": hex(&Sha256::digest(entry))}
+            });
+            serde_json::to_vec(&serde_json::json!({
+                "agora-plugin-bundle": 1,
+                "files": {"agora-plugin.json": b64(manifest.to_string().as_bytes()), "panel.js": b64(entry)}
+            }))
+            .unwrap()
+        };
+        let s = store();
+        let p = Plugins::new(&s);
+        let first = package("1.0.0", "Ticket");
+        let first_sha = hex(&Sha256::digest(&first));
+        p.add(&first, "0.3.0", 1).unwrap();
+        let review = |user: &str, version: &str, sha: &str, allow: &[&str]| {
+            p.set_grant(
+                user,
+                &PluginGrantSet {
+                    plugin_id: "tickets".into(),
+                    version: version.into(),
+                    granted: allow.iter().map(|c| c.to_string()).collect(),
+                    sha256: sha.into(),
+                },
+                2,
+            )
+        };
+        review(
+            "active",
+            "1.0.0",
+            &first_sha,
+            &["agents.read", "links.handle"],
+        )
+        .unwrap();
+        review("denied", "1.0.0", &first_sha, &["agents.read"]).unwrap();
+        review("legacy", "1.0.0", &first_sha, &["links.handle"]).unwrap();
+        s.lock()
+            .unwrap()
+            .execute(
+                "UPDATE plugin_grants SET package_sha256 = NULL WHERE user_id = 'legacy'",
+                [],
+            )
+            .unwrap();
+        let binding = |user: &str| p.grants_of(user).unwrap().remove(0).package_sha256;
+        assert_eq!(binding("active"), Some(first_sha.clone()));
+        assert_eq!(binding("denied"), Some(first_sha));
+
+        let second = package("1.1.0", "Ticket");
+        let second_sha = hex(&Sha256::digest(&second));
+        p.add(&second, "0.3.0", 3).unwrap();
+        assert_eq!(binding("active").as_deref(), Some(second_sha.as_str()));
+        assert_eq!(binding("denied").as_deref(), Some(second_sha.as_str()));
+        assert_eq!(binding("legacy"), None);
+        assert_eq!(p.grants_of("denied").unwrap()[0].granted, ["agents.read"]);
+
+        let changed = package("1.1.0", "Changed");
+        let changed_sha = hex(&Sha256::digest(&changed));
+        assert_eq!(
+            p.add_guarded(&changed, "0.3.0", 4, |_, _| Err(AddError::Full)),
+            Err(AddError::Full)
+        );
+        assert_eq!(binding("active").as_deref(), Some(second_sha.as_str()));
+        p.add(&changed, "0.3.0", 4).unwrap();
+        assert_eq!(binding("active"), None);
+        assert_eq!(binding("denied"), None);
+        assert_eq!(
+            p.grants_of("active").unwrap()[0].granted,
+            ["agents.read", "links.handle"]
+        );
+        assert_eq!(
+            review("active", "1.1.0", &second_sha, &["links.handle"])
+                .unwrap_err()
+                .code,
+            ErrorCode::PluginNotFound
+        );
+        review("active", "1.1.0", &changed_sha, &["links.handle"]).unwrap();
+        assert_eq!(binding("active").as_deref(), Some(changed_sha.as_str()));
+        s.lock()
+            .unwrap()
+            .execute(
+                "UPDATE plugins SET package = X'00' WHERE id = 'tickets'",
+                [],
+            )
+            .unwrap();
+        review(
+            "active",
+            "1.1.0",
+            &changed_sha,
+            &["agents.read", "links.handle"],
+        )
+        .unwrap();
+        assert_eq!(binding("active"), None);
+        assert_eq!(
+            p.grants_of("active").unwrap()[0].granted,
+            ["agents.read", "links.handle"]
+        );
+        p.add(
+            &self::package("tickets", "1.2.0", &["agents.read"], 0),
+            "0.3.0",
+            6,
+        )
+        .unwrap();
+        assert_eq!(binding("active"), None);
     }
 }

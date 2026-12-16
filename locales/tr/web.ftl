@@ -3699,6 +3699,7 @@ plugin-link-busy = Bu bağlantıyı açmadan önce bekleyen kararı tamamla.
 plugin-link-no-room = Başka bir panel için yer yok.
 plugin-link-unavailable = Bu eklenti bağlantısı artık kullanılamıyor.
 plugin-link-local-only = Terminal bağlantıları bu tarayıcıya yüklenen eklentilerde kullanılabilir.
+plugin-link-review-needed = Bu sürümün terminal bağlantısı desenlerini inceleyin.
 plugin-order-up = Eklentiyi yukarı taşı
 plugin-order-down = Eklentiyi aşağı taşı
 plugin-notice-open = Aç

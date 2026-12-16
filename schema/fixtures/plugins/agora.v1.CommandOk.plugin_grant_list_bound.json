@@ -1,0 +1,14 @@
+{
+  "pluginGrantList": {
+    "grants": [
+      {
+        "pluginId": "terminal-ticket",
+        "version": "0.1.0",
+        "seen": ["links.handle"],
+        "granted": ["links.handle"],
+        "setMs": "1764150060000",
+        "packageSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    ]
+  }
+}

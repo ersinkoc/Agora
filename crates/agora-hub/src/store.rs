@@ -121,7 +121,7 @@ pub enum ReplicaRefusal {
 /// newest back, F2414). [`check_import`] requires the newest text of each guard in any file of version 26 or newer, so such a change must
 /// also keep the previous text accepted for files of the previous version (or compare per version): otherwise a genuine backup taken just
 /// before the migration could no longer be imported (agent-182's verification of F2414).
-pub const SCHEMA_VERSION: i64 = 28;
+pub const SCHEMA_VERSION: i64 = 29;
 
 /// A transaction that reads and then writes, begun with the write lock (`BEGIN IMMEDIATE`). Other processes write to the hub's
 /// database too (the front door and the terminal client make sign-in codes, `agora hub enroll` makes codes): a deferred transaction
@@ -185,7 +185,7 @@ impl SqliteStore {
         Ok(to_u64(total))
     }
 
-    fn init(conn: Connection) -> Result<Self, StoreError> {
+    fn init(mut conn: Connection) -> Result<Self, StoreError> {
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version > SCHEMA_VERSION {
             return Err(StoreError(format!(
@@ -788,6 +788,24 @@ impl SqliteStore {
                  PRAGMA user_version = 28;
                  COMMIT;",
             )?;
+        }
+        if version < 29 {
+            // ADR-0114 E: legacy grants have no record of reviewed terminal links.
+            let tx = write_tx(&mut conn)?;
+            let now: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if now < 29 {
+                let (table, column): (i64, i64) = tx.query_row(
+                    "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'plugin_grants'),
+                            (SELECT COUNT(*) FROM pragma_table_info('plugin_grants') WHERE name = 'package_sha256')",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                if table == 1 && column == 0 {
+                    tx.execute_batch("ALTER TABLE plugin_grants ADD COLUMN package_sha256 TEXT;")?;
+                }
+                tx.pragma_update(None, "user_version", 29)?;
+            }
+            tx.commit()?;
         }
         Ok(Self {
             conn: std::sync::Arc::new(Mutex::new(conn)),
@@ -2330,6 +2348,63 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
             .unwrap();
         assert_eq!(events, 1);
+    }
+
+    #[test]
+    fn package_grant_migration_keeps_legacy_values_and_existing_bindings() {
+        let d = tmpdir("upgrade28-package-grants");
+        let path = d.join("hub.db");
+        {
+            let s = SqliteStore::open(&path).unwrap();
+            s.lock()
+                .unwrap()
+                .execute_batch(
+                    "ALTER TABLE plugin_grants DROP COLUMN package_sha256;
+                     INSERT INTO plugin_grants (user_id, plugin_id, version, seen, granted, set_ms)
+                     VALUES ('user', 'tickets', '1.0.0', 'agents.read,links.handle', 'links.handle', 42);
+                     PRAGMA user_version = 28;",
+                )
+                .unwrap();
+        }
+        let digest = "f".repeat(64);
+        for expected in [None, Some(digest.as_str())] {
+            let s = SqliteStore::open(&path).unwrap();
+            let conn = s.lock().unwrap();
+            let version: i64 = conn
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            assert_eq!(version, SCHEMA_VERSION);
+            let legacy: (String, String, String, String, i64) = conn
+                .query_row(
+                    "SELECT plugin_id, version, seen, granted, set_ms FROM plugin_grants WHERE user_id = 'user'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                )
+                .unwrap();
+            assert_eq!(
+                legacy,
+                (
+                    "tickets".into(),
+                    "1.0.0".into(),
+                    "agents.read,links.handle".into(),
+                    "links.handle".into(),
+                    42
+                )
+            );
+            let binding: Option<String> = conn
+                .query_row(
+                    "SELECT package_sha256 FROM plugin_grants WHERE user_id = 'user'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(binding.as_deref(), expected);
+            if expected.is_none() {
+                conn.execute("UPDATE plugin_grants SET package_sha256 = ?1", [&digest])
+                    .unwrap();
+                conn.pragma_update(None, "user_version", 28).unwrap();
+            }
+        }
     }
 
     #[test]

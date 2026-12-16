@@ -70,6 +70,8 @@ message PluginGrant {
   repeated string granted = 4;
   // Milliseconds since the Unix epoch, hub clock.
   uint64 set_ms = 5;
+  // ADR-0114 E: lowercase SHA-256 of the package whose terminal links were reviewed.
+  optional string package_sha256 = 6;
 }
 
 // client -> hub, answered with `PluginGrantListResult`: the caller's own grants, one per plugin, each for the version it was given

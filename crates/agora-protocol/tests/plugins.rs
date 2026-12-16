@@ -66,7 +66,7 @@ fn each_plugin_shape_round_trips_and_decodes_in_the_typed_message() {
             "{path:?}: typed re-encode differs"
         );
     }
-    assert_eq!(seen, 8, "five requests and three answers");
+    assert_eq!(seen, 9, "five requests and four answers");
 }
 
 #[test]
@@ -127,6 +127,16 @@ fn the_typed_messages_read_what_the_fixtures_say() {
         ),
         ("0.1.0", 2, 1)
     );
+    assert_eq!(g.grants[0].package_sha256, None);
+    let Some(command_ok::Result::PluginGrantList(bound)) = ok("plugin_grant_list_bound").result
+    else {
+        panic!("not grants")
+    };
+    assert_eq!(
+        bound.grants[0].package_sha256.as_deref(),
+        Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+    );
+    assert_eq!(bound.grants[0].granted, ["links.handle"]);
 }
 
 /// Only the owner installs, on the hub's machine (`agora hub plugin add`, `agora hub plugins install`): no message a client can send
