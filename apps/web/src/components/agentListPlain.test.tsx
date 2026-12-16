@@ -62,6 +62,8 @@ describe("a group's head", () => {
     const counts = head.querySelector('[data-group-counts]') as HTMLElement;
     const words = '4 agents · 1 needs you · 2 working · Same project · 2 machines. Open on Laptop, Build server';
     expect(counts.title).toBe(words);
+    // The muted token falls below 4.5:1 on the current group’s tinted header in both themes.
+    expect(counts.classList.contains('text-ink')).toBe(true);
     expect(counts.querySelector('.sr-only')?.textContent).toBe(words);
     // Unmeasured (jsdom draws no layout), all the counts show, each with its shape; the one count shows only once the head measured them
     // too wide beside the name's floor (scripts/e2e-agents-list-fit.mjs).

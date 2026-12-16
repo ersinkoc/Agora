@@ -1,0 +1,1 @@
+- Agent counts are easier to read in the selected group in both light and dark themes (ADR-0102).

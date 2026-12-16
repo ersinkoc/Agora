@@ -78,7 +78,7 @@ function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; sp
     observer.observe(head);
     return () => observer.disconnect();
   }, [words]);
-  return <span ref={ref} className="flex flex-none items-center text-xs font-normal text-muted" title={words} data-group-counts data-folded={fold ? 'true' : undefined}>
+  return <span ref={ref} className="flex flex-none items-center text-xs font-normal text-ink" title={words} data-group-counts data-folded={fold ? 'true' : undefined}>
     <span className="sr-only">{words}</span>
     {/* Folded, all the counts stay drawn out of sight (no room, no pointer) so the head can tell when they fit again. */}
     <span aria-hidden className={`items-center gap-1.5 ${fold ? 'pointer-events-none invisible absolute end-0 top-0 flex w-0 overflow-hidden' : 'flex'}`} data-group-counts-wide>
