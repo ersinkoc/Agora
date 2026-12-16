@@ -1064,7 +1064,7 @@ fn review_a_survivor_that_ended_after_announcement_can_be_cleared_by_stop() {
     assert!(stop(&e, "agent-77", false).is_err());
 }
 
-/// ADR-0060 Amendment B: a cold resume restores the explicit launch choice. A new session starts asking.
+/// ADR-0060 Amendment B: a cold resume restores the explicit launch choice. Replacing a known session starts asking.
 #[test]
 fn a_resumed_agent_gets_its_explicit_dont_ask_option_back() {
     if !supported() {
@@ -1179,6 +1179,107 @@ fn a_cold_resume_obeys_the_machines_permission_policy() {
                 .unwrap()
                 .resume_permission_reason,
             Some(reason)
+        );
+    }
+}
+
+#[test]
+fn start_again_without_a_native_session_respects_the_saved_choice_and_current_policy() {
+    if !supported() {
+        return;
+    }
+    for (name, policy, skips, reason) in [
+        ("again-allow", "", true, None),
+        (
+            "again-forbid",
+            "skip_permissions = forbid\n",
+            false,
+            Some("policy_forbids"),
+        ),
+        (
+            "again-restore-off",
+            "resume.restore_permissions = false\n",
+            false,
+            Some("restore_disabled"),
+        ),
+        ("again-granted", "", false, None),
+        ("again-picked", "", false, None),
+    ] {
+        let mut e = Env::new(name);
+        let path = e.root.join("manifests/plain.toml");
+        let manifest = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("min_engine = 1", "min_engine = 2");
+        std::fs::write(
+            path,
+            format!(
+                "{manifest}\n[[launch.option]]\nid = \"skip\"\nlabel = \"option-skip-permissions\"\nargs = [\"--yolo\"]\nskips_permissions = true\n"
+            ),
+        )
+        .unwrap();
+        e.start();
+        let id = e.launch_with("plain", &["skip"]);
+        e.wait("the first launch and ledger entry", |e| {
+            e.reports("plain-").len() == 1
+                && e.node().ledger.get(&id).is_some_and(|x| {
+                    x.session_id.is_empty() && x.launch_options == ["skip"] && x.skips_permissions
+                })
+        });
+        assert!(args(&e.reports("plain-")[0]).iter().any(|a| a == "--yolo"));
+
+        let ledger = &e.node().ledger;
+        let now = ledger.get(&id).unwrap().updated_at_ms;
+        if name == "again-granted" {
+            // Exercise a grant-started ledger entry without a local parent to mask the grant check.
+            let mut start = e
+                .node()
+                .events
+                .events_after(0)
+                .into_iter()
+                .find_map(|event| match event.body {
+                    Some(v1::event::Body::AgentStarted(start)) if start.agent_id == id => {
+                        Some(start)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            start.start_grant_id = "test-grant".into();
+            ledger.observe(&v1::event::Body::AgentStarted(start), now);
+            assert!(!ledger.get(&id).unwrap().start_grant_id.is_empty());
+        } else if name == "again-picked" {
+            assert!(ledger.set_picked(&id, true, now));
+        }
+
+        e.resume_all = true;
+        e.start();
+        assert!(!e.running(&id));
+        assert!(e.node().ledger.get(&id).unwrap().interrupted());
+        assert_eq!(e.reports("plain-").len(), 1);
+        std::fs::write(e.root.join("data/policy"), policy).unwrap();
+        let mark = e.node().events.next_seq().saturating_sub(1);
+        e.resume(&id, true).unwrap();
+        e.wait("the manual restart", |e| e.reports("plain-").len() == 2);
+        let reports = e.reports("plain-");
+        assert_eq!(
+            reports
+                .iter()
+                .filter(|report| args(report).iter().any(|a| a == "--yolo"))
+                .count(),
+            if skips { 2 } else { 1 },
+            "{name}"
+        );
+        assert!(
+            e.node()
+                .events
+                .events_after(mark)
+                .iter()
+                .any(|event| matches!(
+                    event.body.as_ref(),
+                    Some(v1::event::Body::AgentStarted(start))
+                        if start.agent_id == id && start.skips_permissions == skips
+                            && start.resume_permission_reason.as_deref() == reason
+                )),
+            "{name}"
         );
     }
 }

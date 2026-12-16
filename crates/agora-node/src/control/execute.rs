@@ -1942,7 +1942,11 @@ pub(crate) fn resume_agent_as(
     // (below), so a refused one leaves both as they were.
     let prompt = pinned_prompt(ctx, &entry.prompt_revision, &entry.project_id, &entry.kind)?;
     let seed = ctx.chat.read_seed(&id, new_session);
-    let resume_policy = if !new_session && !for_mail {
+    // ADR-0060 Amendment B: the owner's Start again can also recover the choice when there is no native session to continue.
+    // Automatic resume asks to continue an existing session, and mail cannot restore recorded permission choices.
+    let restore_launch =
+        !new_session || (!for_mail && !entry.picked && entry.session_id.is_empty());
+    let resume_policy = if restore_launch && !for_mail {
         ledger
             .data_dir()
             .map(|dir| crate::daemon::read_policy(&dir.join(crate::daemon::POLICY_FILE)))
@@ -2003,8 +2007,8 @@ pub(crate) fn resume_agent_as(
         }
         if !held {
             sup.restore(restore).map_err(sup_err)?;
-            if !new_session {
-                sup.restore_launch(&id, &entry, resume_policy.as_ref());
+            if restore_launch {
+                sup.restore_launch(&id, &entry, resume_policy.as_ref(), !new_session);
             }
 
             if let Some(p) = &parent {

@@ -1618,12 +1618,13 @@ impl Supervisor {
                 .is_some_and(|s| s.id_filename)
     }
 
-    /// ADR-0060 Amendment B: revalidate the cold resume's launch choices before preparing its process.
+    /// ADR-0060 Amendment B: revalidate recorded launch choices before a cold resume or an eligible manual Start again.
     pub(crate) fn restore_launch(
         &mut self,
         id: &AgentId,
         saved: &crate::ledger::Entry,
         policy: Option<&crate::daemon::Policy>,
+        continuing_session: bool,
     ) {
         let Some(kind) = self.kinds.get(&saved.kind) else {
             return;
@@ -1655,7 +1656,10 @@ impl Supervisor {
             );
         }
         // ADR-0179: keep settings for terminal kinds that accept them on a saved session.
-        if self.picked_session_keeps_options(&saved.kind) && self.agents.contains_key(id) {
+        if continuing_session
+            && self.picked_session_keeps_options(&saved.kind)
+            && self.agents.contains_key(id)
+        {
             let settings =
                 crate::launch_options::resume_settings(&kind.manifest, &saved.launch_settings);
             choice.args.extend(settings.args);

@@ -1,0 +1,1 @@
+- When you press Start again for Antigravity or another terminal agent with no saved conversation, it can keep the permission mode you chose if this machine allows it.

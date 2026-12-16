@@ -1055,6 +1055,8 @@ All additions; nothing published changed.
   the ledger.
   `AgentStarted.resume_permission_reason` (43) and `AgentSnapshot.resume_permission_reason` (68) explain an omitted choice.
   The reason can be `policy_forbids`, `restore_disabled`, or `option_unavailable`. The usual `skips_permissions` field reflects the options actually used.
+  The same checks apply when the owner sends `AgentResume` with `new_session` for an interrupted agent with no recorded native session id.
+  Automatic resume requires a recorded native session id.
 
 ### Launch settings (ADR-0066)
 
