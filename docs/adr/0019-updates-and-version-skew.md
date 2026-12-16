@@ -274,6 +274,13 @@ real run is the first by-hand run after 0.3.63 is published; until then it was p
 another version, one signed under `file`, a signed installer it does not name, none). With `--desktop` / `-Desktop` the check also
 fails, saying to quit the app, when the install script left a running app as it is, so it never passes on a copy it did not install.
 
+Built (2026-12-16, t-8836): `agora update` reads it too, for one case. An AppImage kept under the release's own name
+(`agora-desktop-linux-x86_64.AppImage`) says no version, so after an update the program fetches the release's desktop manifest and its
+signature, verifies it under `agora-desktop-manifest` with the pinned key (`release::verify_desktop_manifest`: exact form, `version` and
+`channel`), and when the entry for `linux-x86_64` names the file's exact size and SHA-256 the app counts as that release and the note is left
+out. The file is only read. Any doubt (no manifest, a release before 0.3.63, another signature, version, size or digest) keeps the "if it
+is older than" note.
+
 **Threat model (rows to add when accepted).** A release host can no longer serve an older signed installer under a newer release, on any
 system, once that release ships the desktop manifest. Residual, as for the program: it can withhold a release; the release key stays
 the root of trust.

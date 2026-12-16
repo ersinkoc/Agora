@@ -794,7 +794,12 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             // installs nothing itself.
             // t-4396: an app whose version this system reads gets the note only while it is older than the release.
             if let Some(app) = agora_platform::find_desktop_app() {
-                let have = agora_platform::desktop_app_version(&app);
+                let mut have = agora_platform::desktop_app_version(&app);
+                // t-8836: an AppImage under the release's own name carries no version; it is the wanted release when the release's
+                // signed installers' manifest names exactly its bytes.
+                if have.is_none() && appimage_is_the_release(o, &base, &wanted, &app.path) {
+                    have = Some(wanted.clone());
+                }
                 if let (Some(note), Some(file)) = (
                     desktop_note(have.as_deref(), &wanted),
                     desktop_installer(std::env::consts::OS, std::env::consts::ARCH, &app.path),
@@ -931,6 +936,42 @@ fn desktop_note(have: Option<&str>, wanted: &str) -> Option<&'static str> {
         Some(v) if v == wanted || newer(v, wanted) => None,
         _ => Some(key!("cli-update-desktop-app")),
     }
+}
+
+/// t-8836: whether the AppImage at `app`, named as the release publishes it, is exactly release `wanted`'s: the release's installers'
+/// manifest (ADR-0019 Amendment B) verifies under the pinned key, names `wanted`, and lists this file's size and SHA-256. The file is
+/// only read. A missing or unreadable manifest, any signature or version that differs, any other name or bytes: `false`, and the note
+/// stays as it was for an app whose version cannot be read.
+fn appimage_is_the_release(o: &Opts, base: &str, wanted: &str, app: &Path) -> bool {
+    use agora_node::release as r;
+    const SYSTEM: &str = "linux-x86_64";
+    const FILE: &str = "agora-desktop-linux-x86_64.AppImage";
+    if app.file_name().and_then(|n| n.to_str()) != Some(FILE) {
+        return false;
+    }
+    let url = format!(
+        "{}/v{wanted}/{}",
+        base.trim_end_matches('/'),
+        r::DESKTOP_MANIFEST_FILE
+    );
+    let Ok(bytes) = fetch_small(&url, r::MAX_DESKTOP_MANIFEST_BYTES) else {
+        return false;
+    };
+    let Ok(sig) = fetch_small(
+        &format!("{url}.sig"),
+        agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
+    ) else {
+        return false;
+    };
+    let key_file = o
+        .release_key
+        .clone()
+        .unwrap_or_else(|| home().join("release-key"));
+    let Ok(key) = r::pinned_key(&key_file) else {
+        return false;
+    };
+    r::verify_desktop_manifest(&bytes, &String::from_utf8_lossy(&sig), &key)
+        .is_ok_and(|m| r::is_release_installer(&m, wanted, SYSTEM, FILE, app))
 }
 
 /// The desktop installer a release carries for this system (ADR-0048 Amendment F item 3, named by release.yml's `desktop` job), given

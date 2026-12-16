@@ -140,7 +140,10 @@ folder named by `hub_dir` in `machine.toml`. Compare the certificate fingerprint
 has the app, `agora update` ends with the link to the same release's installer for it, and installs nothing itself. It reads the app's
 version and gives the link only while the app is older than the release: on Windows from the program's version resource, on Linux from an
 AppImage named as it is built (`Agora_0.3.61_amd64.AppImage`) or from the installed `.deb`. The release's
-`agora-desktop-linux-x86_64.AppImage` name holds no version, so for it the link comes with "if it is older than" the release.
+`agora-desktop-linux-x86_64.AppImage` name holds no version, so `agora update` reads the release's signed installers' manifest instead
+(`agora-desktop-manifest.json`, from 0.3.63): when its signature verifies and its entry names exactly this file's size and SHA-256, the
+app is that release and no link follows. The file is only read, never run. Any other file, or a release without the manifest, gets the
+link with "if it is older than" the release, as before.
 
 ## Update and restart
 

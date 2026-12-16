@@ -239,10 +239,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - **The way out, if ever needed:** repack the `.deb` after `cargo tauri build` in desktop.yml and release.yml: `dpkg-deb -R`, then
     `Package: agora-desktop` with `Replaces:` and `Breaks: agora (<< the version)`, then `dpkg-deb -b`.
   - **Today:** left as is (agent-191), since the condition has not happened.
-- **`agora update` does not read the version of an AppImage under the release's own name** (t-4247, t-4396, 2026-12-08). macOS reads the
-  bundle's `CFBundleShortVersionString`, Windows the program's product version (agent-113), Linux a Tauri-named AppImage's name or the
-  `.deb`'s dpkg record (agent-28). An AppImage under the release's own name (`agora-desktop-linux-x86_64.AppImage`) still gives nothing:
-  its version is only inside the image (its packed `.desktop` entry), so the link there is worded "if it is older than X".
 - **A removed card's done children keep a parent id that no longer resolves** (t-6162, t-6718). Retention removes a done card whose
   done children stay; both are done, so nothing waits on it, and no reader fails on the dangling id. Clear it only if a reader needs it.
 - **Co-owners and the hub record** (ADR-0086 step 3; kept as it is by K21, 2026-12-03). Only the hub owner's own devices (the person `owner`) sign a hub

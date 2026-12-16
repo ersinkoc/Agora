@@ -146,6 +146,130 @@ pub fn read_manifest(bytes: &[u8]) -> Result<Manifest, Error> {
     Ok(m)
 }
 
+/// ADR-0019 Amendment B: the installers' manifest. Each release since 0.3.63 publishes it beside the program's; it names the desktop
+/// installers (system, file, size, SHA-256) and is signed under a namespace of its own, so no other signature passes for it.
+pub const DESKTOP_MANIFEST_FILE: &str = "agora-desktop-manifest.json";
+/// The namespace its signature is made under (`ssh-keygen -Y sign -n agora-desktop-manifest`).
+pub const DESKTOP_MANIFEST_NAMESPACE: &str = "agora-desktop-manifest";
+/// The most of it read: a handful of installers, each a short row.
+pub const MAX_DESKTOP_MANIFEST_BYTES: usize = 64 * 1024;
+
+/// One installer of a release.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Installer {
+    pub system: String,
+    pub file: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// A release's installers' manifest, as signed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopManifest {
+    pub format: u32,
+    pub version: String,
+    pub channel: String,
+    pub published_ms: u64,
+    pub installers: Vec<Installer>,
+}
+
+/// The desktop manifest's bytes exactly as `scripts/desktop-manifest.mjs` writes them for `m`.
+fn desktop_canonical(m: &DesktopManifest) -> String {
+    let s = |x: &str| serde_json::Value::from(x).to_string();
+    let rows: Vec<String> = m
+        .installers
+        .iter()
+        .map(|i| {
+            format!(
+                "{{\"system\":{},\"file\":{},\"size\":{},\"sha256\":{}}}",
+                s(&i.system),
+                s(&i.file),
+                i.size,
+                s(&i.sha256)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"format\":{},\"version\":{},\"channel\":{},\"published_ms\":{},\"installers\":[{}]}}\n",
+        m.format,
+        s(&m.version),
+        s(&m.channel),
+        m.published_ms,
+        rows.join(",")
+    )
+}
+
+/// The installers' manifest in `bytes`, when its signature (`armoured`, namespace `agora-desktop-manifest`) verifies under `key` and
+/// it is a well-formed format-1 manifest in exactly the workflow's form. The signature is checked before a byte is read as JSON.
+pub fn verify_desktop_manifest(
+    bytes: &[u8],
+    armoured: &str,
+    key: &PublicKey,
+) -> Result<DesktopManifest, Error> {
+    if bytes.len() > MAX_DESKTOP_MANIFEST_BYTES {
+        return Err(manifest_error("size"));
+    }
+    sshsig::verify(key, DESKTOP_MANIFEST_NAMESPACE, bytes, armoured)
+        .map_err(|_| signature_error("manifest"))?;
+    let m: DesktopManifest = serde_json::from_slice(bytes).map_err(|_| manifest_error("json"))?;
+    if m.format != 1 {
+        return Err(manifest_error("format"));
+    }
+    if !version_shape(&m.version) {
+        return Err(manifest_error("version"));
+    }
+    if m.channel != channel_of(&m.version) {
+        return Err(manifest_error("channel"));
+    }
+    let hex = |s: &str| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    if m.installers.is_empty()
+        || !m.installers.windows(2).all(|w| w[0].system < w[1].system)
+        || m.installers
+            .iter()
+            .any(|i| i.system.is_empty() || i.file.is_empty() || !hex(&i.sha256))
+    {
+        return Err(manifest_error("installers"));
+    }
+    if desktop_canonical(&m).as_bytes() != bytes {
+        return Err(manifest_error("form"));
+    }
+    Ok(m)
+}
+
+/// Whether the file at `path` is exactly the installer `m` names for `system` under `file` in release `version`: the manifest's version
+/// is `version` and the file's size and SHA-256 are the entry's. The file is only read, never run. Any doubt is `false`.
+pub fn is_release_installer(
+    m: &DesktopManifest,
+    version: &str,
+    system: &str,
+    file: &str,
+    path: &Path,
+) -> bool {
+    if m.version != version {
+        return false;
+    }
+    let Some(i) = m
+        .installers
+        .iter()
+        .find(|i| i.system == system && i.file == file)
+    else {
+        return false;
+    };
+    let target = Target {
+        target: String::new(),
+        file: i.file.clone(),
+        size: i.size,
+        sha256: i.sha256.clone(),
+    };
+    check_program(path, &target).is_ok()
+}
+
 /// The entry of `m` for `target`, when `m` names exactly `version` and `channel` (`update.manifest` with the field that differs).
 pub fn entry<'a>(
     m: &'a Manifest,
@@ -424,6 +548,129 @@ pub(crate) mod tests {
         assert_eq!(
             (channel_of("0.3.50"), channel_of("0.3.50-preview.1")),
             ("stable", "preview")
+        );
+    }
+
+    const APPIMAGE: &str = "agora-desktop-linux-x86_64.AppImage";
+
+    /// The installers' manifest as `scripts/desktop-manifest.mjs` writes it for one Linux AppImage of `bytes`.
+    fn desktop_manifest(version: &str, channel: &str, bytes: &[u8]) -> String {
+        format!(
+            "{{\"format\":1,\"version\":\"{version}\",\"channel\":\"{channel}\",\"published_ms\":5,\"installers\":[{{\"system\":\"linux-x86_64\",\"file\":\"{APPIMAGE}\",\"size\":{},\"sha256\":\"{}\"}}]}}\n",
+            bytes.len(),
+            sha_hex(bytes)
+        )
+    }
+
+    fn installed(name: &str, bytes: &[u8]) -> (std::path::PathBuf, std::path::PathBuf) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "agora-desktop-installer-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        (dir, path)
+    }
+
+    /// An installed AppImage under the release's own name (t-8836) is the wanted release only when the signed installers' manifest
+    /// of that release names exactly its bytes; anything else leaves the conditional hint.
+    #[test]
+    fn an_appimage_under_the_release_name_is_recognised_only_by_the_signed_installers_manifest() {
+        let key = Key::new();
+        let image = b"an AppImage's bytes".as_slice();
+        let text = desktop_manifest("0.3.79", "stable", image);
+        let sig = key.sign(DESKTOP_MANIFEST_NAMESPACE, text.as_bytes());
+        let m = verify_desktop_manifest(text.as_bytes(), &sig, &key.public()).unwrap();
+        let (dir, path) = installed(APPIMAGE, image);
+        let is = |m: &DesktopManifest, version: &str, file: &str, p: &Path| {
+            is_release_installer(m, version, "linux-x86_64", file, p)
+        };
+        assert!(is(&m, "0.3.79", APPIMAGE, &path));
+        // another release's version, another file name, a changed or longer or shorter image
+        assert!(!is(&m, "0.3.78", APPIMAGE, &path));
+        assert!(!is(&m, "0.3.79", "agora-desktop-linux-amd64.deb", &path));
+        for other in [
+            &b"an AppImage's byteS"[..],
+            b"an AppImage's bytes!",
+            b"an AppImage's byte",
+            b"",
+        ] {
+            std::fs::write(&path, other).unwrap();
+            assert!(!is(&m, "0.3.79", APPIMAGE, &path), "{other:?}");
+        }
+        assert!(!is(&m, "0.3.79", APPIMAGE, &dir.join("missing")));
+        assert!(!is_release_installer(
+            &m,
+            "0.3.79",
+            "windows-x64",
+            APPIMAGE,
+            &path
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_installers_manifest_is_refused_unless_signed_for_installers_and_in_the_workflows_form() {
+        let key = Key::new();
+        let text = desktop_manifest("0.3.79", "stable", b"x");
+        let good = key.sign(DESKTOP_MANIFEST_NAMESPACE, text.as_bytes());
+        assert!(verify_desktop_manifest(text.as_bytes(), &good, &key.public()).is_ok());
+        // a signature made for something else, by another key, or over other bytes
+        for namespace in ["file", MANIFEST_NAMESPACE, "agora-desktop"] {
+            let sig = key.sign(namespace, text.as_bytes());
+            assert_eq!(
+                verify_desktop_manifest(text.as_bytes(), &sig, &key.public())
+                    .err()
+                    .map(|e| e.code),
+                Some(ErrorCode::UpdateSignature),
+                "{namespace}"
+            );
+        }
+        assert!(verify_desktop_manifest(text.as_bytes(), &good, &Key::new().public()).is_err());
+        assert!(verify_desktop_manifest(b"{}", &good, &key.public()).is_err());
+        // signed, but not exactly what the workflow writes, or not well formed
+        let signed = |s: &str| key.sign(DESKTOP_MANIFEST_NAMESPACE, s.as_bytes());
+        let row = format!(
+            "{{\"system\":\"linux-x86_64\",\"file\":\"{APPIMAGE}\",\"size\":1,\"sha256\":\"{}\"}}",
+            sha_hex(b"x")
+        );
+        let other_row = row.replace("linux-x86_64", "macos-arm64");
+        let head = |version: &str, channel: &str| {
+            format!("{{\"format\":1,\"version\":\"{version}\",\"channel\":\"{channel}\",\"published_ms\":5,")
+        };
+        for bad in [
+            text.replace(",\"size\"", ", \"size\""),
+            text.trim_end().to_string(),
+            text.to_uppercase(),
+            text.replace("\"format\":1", "\"format\":2"),
+            text.replace("\"stable\"", "\"preview\""),
+            text.replace("0.3.79", "latest"),
+            text.replace("\"installers\"", "\"extra\":1,\"installers\""),
+            format!("{}\"installers\":[]}}\n", head("0.3.79", "stable")),
+            format!(
+                "{}\"installers\":[{row},{row}]}}\n",
+                head("0.3.79", "stable")
+            ),
+            format!(
+                "{}\"installers\":[{other_row},{row}]}}\n",
+                head("0.3.79", "stable")
+            ),
+            text.replace(&sha_hex(b"x"), &sha_hex(b"x").to_uppercase()),
+        ] {
+            assert!(
+                verify_desktop_manifest(bad.as_bytes(), &signed(&bad), &key.public()).is_err(),
+                "{bad}"
+            );
+        }
+        let big = format!("{text}{}", " ".repeat(MAX_DESKTOP_MANIFEST_BYTES));
+        assert_eq!(
+            verify_desktop_manifest(big.as_bytes(), &signed(&big), &key.public())
+                .err()
+                .map(|e| e.code),
+            Some(ErrorCode::UpdateManifest)
         );
     }
 }
