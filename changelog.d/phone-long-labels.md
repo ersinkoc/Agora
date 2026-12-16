@@ -1,0 +1,1 @@
+- On phones, long commands, theme colour labels and agent names wrap so you can read them in full.

@@ -33,7 +33,8 @@ The final card wrapping change was checked separately in both engines after the 
 Run `node scripts/e2e-phone-controls.mjs` with the [browser harness](../../scripts/browser-harness.mjs)
 prerequisites. The regression checks use a narrow browser window even without touch emulation.
 
-Long command names in Search and Keyboard settings (t-9721) and a truncated
-theme token label (t-9722) still need follow-up. The Settings gallery also shows a crowded install row (t-9726). Physical keyboards, mobile OS
+Follow-up checks cover long command names in Search and Keyboard settings (t-9721), a truncated
+theme token label (t-9722) and a crowded install row in the Settings gallery (t-9726).
+All three now wrap on phones. Physical keyboards, mobile OS
 keyboards, hardware-specific dialogs, destructive confirmations and states
 requiring live requests or unavailable providers were outside this fixture.

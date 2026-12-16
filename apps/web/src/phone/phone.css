@@ -333,7 +333,20 @@ html:has(.phone) body { overscroll-behavior: none; }
 
 /* The pages a phone shows in the window's own frame (machines, this device, audit): Back and the bar's buttons take a finger too. */
 @media (max-width: 699px), (max-height: 500px) and (pointer: coarse) {
-  .start-window .start-card .truncate { white-space: normal; overflow-wrap: anywhere; }
+  /* Commands may have the same first words. Show the rest even beside a shortcut. */
+  .palette__label, .keys-row .set-item__name, .start-window .start-card .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* Leave room for publisher and version before laying out status and actions. */
+  .install-row { flex-wrap: wrap; row-gap: var(--space-2); }
+  .install-row > :first-child { flex-basis: 100%; overflow-wrap: anywhere; }
+  .install-row .truncate, .install-row > .kit-pill, .install-row > .kit-btn {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+    height: auto;
+  }
   /* Short labels and icon-only chat actions still need a full touch target. */
   .page-frame [data-self-update-link] a { display: inline-flex; align-items: center; overflow-wrap: anywhere; max-width: 100%; }
   .page-frame [data-self-update-link] a, .page-frame .set-kind__link,

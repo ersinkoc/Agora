@@ -359,7 +359,7 @@ function ColorRow({ label, short, value, valid, optional, shown, swatch, onChang
   const picker = own ?? (shown && HEX.test(shown) ? shown : '#000000');
   return (
     <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 @xs:grid-cols-[minmax(0,1fr)_auto_7rem_auto]">
-      <label htmlFor={id} className="col-span-3 truncate text-xs @xs:col-span-1" title={label}>{short ?? label}</label>
+      <label htmlFor={id} className="col-span-3 min-w-0 wrap-anywhere text-xs @xs:col-span-1" title={label}>{short ?? label}</label>
       {optional && swatch && !own ? <span aria-hidden className="h-7 w-9 rounded-xs border border-line" style={{ background: swatch }} />
         : <input type="color" className="h-7 w-9 cursor-pointer p-0.5" value={picker} onChange={(e) => onChange(e.target.value)} aria-label={label} tabIndex={-1} />}
       <input id={id} className="px-2 py-1 font-mono text-xs" value={value} spellCheck={false} aria-invalid={!valid} aria-label={short ? label : undefined}

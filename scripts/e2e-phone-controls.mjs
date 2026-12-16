@@ -29,6 +29,22 @@ try {
       if (small.length) failures.push({ width, label, small });
     };
 
+    const readable = async (label, selector) => {
+      const items = page.locator(selector);
+      await items.first().waitFor();
+      const cut = await items.evaluateAll(els => els.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
+        .map(el => el.textContent.trim().slice(0, 60)));
+      if (cut.length) failures.push({ width, label, cut });
+    };
+
+    await go('agents');
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    await readable('search', '.palette__label');
+    await page.keyboard.press('Escape');
+    await page.locator('.palette__label').first().waitFor({ state: 'hidden' });
+    await go('device');
+    await page.getByText('Keyboard', { exact: true }).last().click();
+    await readable('keyboard', '.keys-row .set-item__name');
     await go('agents');
     await page.getByRole('button', { name: /fake-adapter/ }).first().click();
     await check('chat', '[data-chat-header] .ide-chip', 2);
@@ -75,6 +91,13 @@ try {
         el.getBoundingClientRect().left >= 0)) failures.push({ width, label: 'theme selector' });
     }
     await check('theme', '.phone .kit-seg__item', 2);
+    await readable('theme colours', '.phone label[for][title]');
+
+    // The gallery includes a long status beside a version action without installing anything.
+    await go('gallery/settings');
+    await readable('install name', '.install-row > span:first-child > span:first-child');
+    await readable('install details', '.install-row > span:first-child > span:nth-child(2)');
+    await check('install actions', '.install-row button', 1);
   }
   assert.deepEqual(failures, []);
   assert.deepEqual(stack.errors, []);
