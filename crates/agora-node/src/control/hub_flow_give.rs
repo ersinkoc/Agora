@@ -1097,6 +1097,11 @@ mod tests {
             .find(|v| v.id.as_str() == target)
             .unwrap();
         let (project, run) = (view.project, view.run_id.unwrap());
+        assert_eq!(
+            crate::control::supervisor_run(&n.ctx, &AgentId::new(target.clone())),
+            Some(run),
+            "the run the supervisor says is the one the pins are held to"
+        );
         statements(&n, &project);
         started(&n, &project, &target, 7);
         started(&n, &project, "c", 8);

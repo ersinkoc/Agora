@@ -187,11 +187,26 @@ pub(crate) fn flow_task_dispatch(
     let Some(mesh) = ctx.mesh.as_ref() else {
         return Err(Wait("starting"));
     };
-    ctx.local_review_grants
+    let grants = ctx
+        .local_review_grants
         .as_ref()
-        .ok_or(Refused("signature"))?
-        .flow_statement_vouched(g.statement, g.now_ms)
-        .map_err(|_| Refused("signature"))?;
+        .ok_or(Refused("signature"))?;
+    match g.pins {
+        // ADR-0185 step 09c: a pinned flow is signed in the specialist domain (the one the node keeps it under), and its pins must hold
+        // here and now: the whole pin, as the team's writer sees it (`check_pins` also holds the record in force to be exactly this enable, so the domain
+        // is the kept record's, not the caller's), and the pinned run running.
+        Some(enable) => {
+            grants
+                .flow_specialist_vouched(enable, g.now_ms)
+                .map_err(|_| Refused("signature"))?;
+            if !pinned_hold(ctx, g.project, enable, &|agent| supervisor_run(ctx, agent)) {
+                return Err(Refused("pins"));
+            }
+        }
+        None => grants
+            .flow_statement_vouched(g.statement, g.now_ms)
+            .map_err(|_| Refused("signature"))?,
+    }
     // The board's own, or not at all: while a hand-over freezes it, or once the project is shared, the flow waits.
     if !mesh.team_board_writable(g.project) {
         return Err(Wait("board"));
@@ -264,6 +279,34 @@ pub(crate) fn flow_task_dispatch(
         }
     }
     Err(Wait("busy"))
+}
+
+/// ADR-0185 step 09c: whether the owner's pins of the pinned flow of `project`, on this node's own board, hold now. This node writes the
+/// team, so it checks the whole pin: the record in force is exactly this enable, each pinned member holds exactly that specialist revision
+/// for that run, runs here under that identity, and its process runs that run (`live`: the agent's run id, if it runs).
+pub(crate) fn pinned_hold(
+    ctx: &ControlContext,
+    project: &str,
+    enable: &v1::SpecialistFlowEnable,
+    live: &dyn Fn(&AgentId) -> Option<[u8; 16]>,
+) -> bool {
+    let Some(mesh) = ctx.mesh.as_ref() else {
+        return false;
+    };
+    let team = mesh.flow_team(project);
+    agora_mesh::specialists::check_pins(&team, enable, |id, run| {
+        super::team::attested(ctx, id) && live(&id.agent) == Some(*run.as_bytes())
+    })
+    .is_ok()
+}
+
+/// The run `agent` of this node runs now, by the supervisor.
+pub(crate) fn supervisor_run(ctx: &ControlContext, agent: &AgentId) -> Option<[u8; 16]> {
+    ctx.sup()
+        .list()
+        .into_iter()
+        .find(|v| v.id == *agent && v.running)
+        .and_then(|v| v.run_id)
 }
 
 /// The owner's Stop. It checks no caller: only this node's own control socket (the person at this machine) brings it today. When a hub
@@ -489,11 +532,31 @@ next = "take"
         device: &str,
         domain: bool,
     ) -> v1::SpecialistFlowEnable {
+        pinned_enable_of(
+            n,
+            PINNED.as_bytes().to_vec(),
+            agent,
+            pins,
+            expected,
+            device,
+            domain,
+        )
+    }
+
+    /// [`pinned_enable`] for the flow text `flow`.
+    fn pinned_enable_of(
+        n: &Node,
+        flow: Vec<u8>,
+        agent: v1::TeamAgentIdentity,
+        pins: Vec<v1::SpecialistFlowBinding>,
+        expected: u64,
+        device: &str,
+        domain: bool,
+    ) -> v1::SpecialistFlowEnable {
         let now = crate::grants::now_ms();
-        let flow = PINNED.as_bytes().to_vec();
         let mut s = v1::FlowStatement {
             project_id: P.into(),
-            name: "lead-dev".into(),
+            name: agora_core::flow::parse(&flow).unwrap().name,
             flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
                 .as_ref()
                 .to_vec(),
@@ -719,8 +782,8 @@ next = "take"
         );
     }
 
-    /// ADR-0185 step 07: a node's own board runs a pinned flow through take, message, move and wait steps and waits, refused, for the
-    /// owner before any give or check, so nothing reaches an agent before the pins are rechecked at dispatch. The owner's signature is
+    /// ADR-0185 steps 07 and 09c: a node's own board runs a pinned flow through take, message, move and wait steps and waits, refused, for
+    /// the owner at a give while the pins do not hold, so nothing reaches an agent under stale pins. The owner's signature is
     /// vouched for in the specialist domain (a run whose record was signed in the ordinary one halts); no check is in force for it; the
     /// owner's stop of a task works; the same flow enabled again with the same pins goes on with its run, and as an ordinary flow
     /// of the same text starts afresh.
@@ -773,6 +836,9 @@ next = "take"
         let task = agent_task(&n, "work");
         let good = pinned_enable(&n, who("a", 1), vec![pin(RUN_A, 2, 2)], 3, "dev-1", true);
         take(&good).unwrap();
+        // The pins do not hold at the give (the default of the fake daemon): ADR-0185 step 09c waits for the owner, as step 07 did.
+        n.mesh
+            .set_flow_gives(Arc::new(ClaimFirst::default()) as Arc<_>);
         let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
         let now = crate::grants::now_ms();
         let stored = |n: &Node| -> serde_json::Value {
@@ -835,8 +901,8 @@ next = "take"
                 agora_protocol::flow::specialist_record(&good)
             );
         }
-        // A check for it is not in force, and the card the flow made says its run.
-        assert!(n.mesh.flows_in_force()(P).is_none());
+        // Its checks are in force (the driver sends one only while the pins hold).
+        assert!(n.mesh.flows_in_force()(P).is_some());
         // The owner's stop of the task ends its run, named from the flow (and the flow goes on).
         info(
             &n,
@@ -1626,6 +1692,10 @@ next = "take"
     /// or the refusal set here is the answer.
     #[derive(Default)]
     struct ClaimFirst {
+        /// ADR-0185 step 09c: whether the owner's pins hold, as the daemon would say (a pinned flow gives and checks only while they do).
+        pins: std::sync::atomic::AtomicBool,
+        /// Run once, the next time the driver asks whether the pins hold (after it, a change of the team between the check and the commit).
+        pins_hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
         refusal: std::sync::Mutex<Option<crate::mesh_server::flow_driver::FlowGiveRefusal>>,
         prompts: std::sync::Mutex<Vec<String>>,
         /// The board's store file, and what it held right after each claim.
@@ -1652,6 +1722,14 @@ next = "take"
             }
             self.prompts.lock().unwrap().push(claim.prompt);
             Ok(agent)
+        }
+
+        fn pins_hold(&self, _: &str, _: &v1::SpecialistFlowEnable) -> bool {
+            let holds = self.pins.load(std::sync::atomic::Ordering::SeqCst);
+            if let Some(hook) = self.pins_hook.lock().unwrap().take() {
+                hook();
+            }
+            holds
         }
     }
 
@@ -1854,6 +1932,7 @@ next = "take"
                     team_version: 3,
                     expires_at_ms: u64::MAX,
                     statement: s,
+                    pins: None,
                     candidates: &candidates,
                     now_ms: crate::grants::now_ms(),
                     claim: &mut claim,
@@ -2291,6 +2370,529 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         assert!(card.history.iter().any(|entry| {
             entry.kind() == v1::TaskHistoryKind::Reopened && entry.actor_agent_id == "flow:retry"
         }));
+    }
+
+    /// ADR-0185 step 09c: on a node's own board the node is the team's writer, so the whole pin is its to check, at a give and at a
+    /// check: the record in force is the enable, the member holds exactly the pinned revision for the pinned run, runs here under that
+    /// identity, and its process runs that run. The card goes to the pinned agent and is claimed in the board's own commit; its check
+    /// runs once the card is reported, vouched in the specialist domain; and stale pins stop either with the run waiting for the owner.
+    #[test]
+    fn a_pinned_flow_gives_and_checks_on_the_nodes_own_board_only_while_its_pins_hold() {
+        let n = led("flow-pinned-own");
+        guarded(&n);
+        n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
+            .unwrap();
+        let ask = |expected, action| {
+            n.mesh
+                .specialist_request(
+                    &v1::SpecialistRequest {
+                        project_id: P.into(),
+                        expected_team_version: expected,
+                        action: Some(action),
+                    },
+                    |_| true,
+                )
+                .unwrap()
+        };
+        ask(
+            2,
+            v1::specialist_request::Action::Create(v1::SpecialistDefinition {
+                name: "Design".into(),
+                icon: "palette".into(),
+                base: v1::TeamRole::Developer as i32,
+                instructions: "Check focus".into(),
+                role: None,
+            }),
+        );
+        ask(
+            3,
+            v1::specialist_request::Action::Assign(v1::SpecialistAssignment {
+                agent: Some(who("b", 2)),
+                run_id: vec![0xb1; 16],
+                role: Some(v1::SpecialistRevision { id: 3, revision: 3 }),
+            }),
+        );
+        let live = |agent: &AgentId| (agent.as_str() == "b").then_some([0xb1; 16]);
+        let pin_b = || vec![pin([0xb1; 16], 3, 3)];
+        let take = |e: &v1::SpecialistFlowEnable| {
+            flow_specialist_enable(
+                &n.ctx,
+                n.ctx.mesh.as_ref().unwrap(),
+                e,
+                crate::grants::now_ms(),
+                &live,
+            )
+        };
+        let line = "exit 0";
+        let enable = pinned_enable_of(&n, checked(line), who("b", 2), pin_b(), 4, "dev-1", true);
+        take(&enable).unwrap();
+        // The pins as the control layer reads them: exact revision, attested identity, the pinned run live.
+        assert!(pinned_hold(&n.ctx, P, &enable, &live));
+        assert!(
+            !pinned_hold(&n.ctx, P, &enable, &|_| Some([0xb2; 16])),
+            "the agent was restarted"
+        );
+        assert!(
+            !pinned_hold(&n.ctx, P, &enable, &|_| None),
+            "the agent does not run"
+        );
+        let gives = Arc::new(ClaimFirst::default());
+        n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
+        let checkout = n.dir.join("checkout");
+        std::fs::create_dir_all(&checkout).unwrap();
+        let (mesh, vouch_mesh, grants) = (
+            Arc::downgrade(&n.mesh),
+            Arc::downgrade(&n.mesh),
+            n.ctx.local_review_grants.clone().unwrap(),
+        );
+        let vouching = Arc::clone(&grants);
+        let checks = Arc::new(crate::flow_checks::FlowChecks::new(
+            crate::flow_checks::Sources {
+                policy: Box::new(|| "give_and_check"),
+                in_force: n.mesh.flows_in_force(),
+                vouched: Box::new(move |s, now| match vouch_mesh.upgrade() {
+                    Some(m) => m.vouch_flow(&vouching, s, now),
+                    None => grants.flow_statement_vouched(s, now),
+                }),
+                holder: Box::new(move |agent, project, task| {
+                    let m = mesh.upgrade().ok_or("checkout")?;
+                    let held = m.flow_task_holder(project, task).ok_or("checkout")?;
+                    if held.as_str() != agent
+                        || !m.holds_pinned_run(project, "n", agent, Some([0xb1; 16]))
+                    {
+                        return Err("checkout");
+                    }
+                    Ok(crate::flow_checks::Holder {
+                        checkout: checkout.clone(),
+                        sandbox: None,
+                        git_file: None,
+                    })
+                }),
+                spend: Box::new(|_, _| Ok(())),
+                redact: Box::new(|t| t.to_string()),
+                path: std::env::var_os("PATH"),
+                home: std::env::var_os("HOME"),
+            },
+            crate::grants::now_ms,
+        ));
+        n.mesh.set_flow_checks(Arc::clone(&checks));
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let churn = |name: &'static str| -> Box<dyn FnOnce() + Send> {
+            let mesh = Arc::clone(&n.mesh);
+            Box::new(move || {
+                mesh.specialist_request(
+                    &v1::SpecialistRequest {
+                        project_id: P.into(),
+                        expected_team_version: mesh.flow_team(P).version(),
+                        action: Some(v1::specialist_request::Action::Create(
+                            v1::SpecialistDefinition {
+                                name: name.into(),
+                                icon: "palette".into(),
+                                base: v1::TeamRole::Developer as i32,
+                                instructions: "Another".into(),
+                                role: None,
+                            },
+                        )),
+                    },
+                    |_| true,
+                )
+                .unwrap();
+            })
+        };
+        // The pins do not hold at the give: the card is taken and not given, the run waits for the owner. The pause is written only for
+        // the board the decision was selected on: the team changes after the pins were found stale (a specialist is added), so that
+        // pass writes nothing, and the next one finds the pins stale again and pauses.
+        let first = agent_task(&n, "first");
+        let version = n.mesh.flow_team(P).version();
+        *gives.pins_hook.lock().unwrap() = Some(churn("Churn zero"));
+        for _ in 0..3 {
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            if gives.pins_hook.lock().unwrap().is_none() {
+                break;
+            }
+        }
+        assert_eq!(n.mesh.flow_team(P).version(), version + 1);
+        let phase: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        assert!(
+            phase["flows"][0]["run"].get("paused").is_none(),
+            "no pause on a stale decision: {phase}"
+        );
+        drive_until(&n, &mut cache, |f| f["run"]["paused"] == "refused");
+        assert_eq!(holder(&n, &first), None, "nothing given under stale pins");
+        assert!(gives.prompts.lock().unwrap().is_empty());
+        // The owner enables the flow again (fresh pins, the same run): the pins hold, the card goes to the pinned developer and is
+        // claimed in the board's own commit, and its check runs after the report.
+        gives.pins.store(true, std::sync::atomic::Ordering::SeqCst);
+        let expected = n.mesh.flow_team(P).version();
+        let again = pinned_enable_of(
+            &n,
+            checked(line),
+            who("b", 2),
+            pin_b(),
+            expected,
+            "dev-1",
+            true,
+        );
+        take(&again).unwrap();
+        // The team changes after the driver checked the pins and before it commits the claim (a specialist is added: any change moves
+        // the team's version): the claim is refused, nothing is given, and the next pass checks the pins afresh.
+        *gives.pins_hook.lock().unwrap() = Some(churn("Churn one"));
+        let version = n.mesh.flow_team(P).version();
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        assert_eq!(
+            n.mesh.flow_team(P).version(),
+            version + 1,
+            "the team changed under the give"
+        );
+        assert_eq!(holder(&n, &first), None, "nothing claimed on a stale check");
+        assert!(gives.prompts.lock().unwrap().is_empty());
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        assert_eq!(holder(&n, &first).as_deref(), Some("b"), "claimed");
+        assert_eq!(gives.prompts.lock().unwrap().len(), 1);
+        // The same for the check: the team changes between the pins check and the write of the check as sent.
+        report(&n, &first);
+        *gives.pins_hook.lock().unwrap() = Some(churn("Churn two"));
+        let version = n.mesh.flow_team(P).version();
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        assert_eq!(n.mesh.flow_team(P).version(), version + 1);
+        assert_eq!(checks.running(), 0, "no check was sent on a stale check");
+        let phase: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        assert_ne!(
+            phase["flows"][0]["run"]["phase"]["kind"], "check_sent",
+            "{phase}"
+        );
+        drive_until(&n, &mut cache, |f| f["task"].is_null());
+        assert_eq!(
+            flow_notices(&n, "a"),
+            vec!["[flow checked] Passed.".to_string()],
+            "the check ran and passed, vouched in the specialist domain"
+        );
+        // The pins go stale after the give (the agent was restarted): the check is not sent, the run waits for the owner.
+        let second = agent_task(&n, "second");
+        drive_until(&n, &mut cache, |f| {
+            f["task"] == second.as_str() && f["given_agent"] == "b"
+        });
+        gives.pins.store(false, std::sync::atomic::Ordering::SeqCst);
+        report(&n, &second);
+        // The team changes after the pins were found stale and before the pause: that pass writes no pause (a stale decision), and the
+        // next finds the pins stale again.
+        *gives.pins_hook.lock().unwrap() = Some(churn("Churn three"));
+        for _ in 0..3 {
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            if gives.pins_hook.lock().unwrap().is_none() {
+                break;
+            }
+        }
+        let stale: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        assert!(
+            stale["flows"][0]["run"].get("paused").is_none(),
+            "no pause on a stale check decision: {stale}"
+        );
+        let flow = drive_until(&n, &mut cache, |f| f["run"]["paused"] == "refused");
+        assert_ne!(
+            flow["run"]["phase"]["kind"], "check_sent",
+            "no check was sent: {flow}"
+        );
+        assert_eq!(checks.running(), 0);
+        assert_eq!(
+            flow_notices(&n, "a"),
+            vec!["[flow checked] Passed.".to_string()],
+            "no second pass"
+        );
+        // A restart reads the pinned record back, and judges it by the same rules: it is the enable in force, in force for checks, vouched
+        // in the specialist domain, and its pins hold against the team read back.
+        {
+            let restarted = Arc::new(
+                crate::mesh_server::MeshServer::new(
+                    &n.dir.join("m3"),
+                    agora_mesh::broker::Limits::default(),
+                )
+                .unwrap(),
+            );
+            restarted.open_local_boards(&n.dir.join("data"), "n", &BTreeSet::from([P.to_string()]));
+            restarted.set_team_writer(true);
+            assert_eq!(restarted.pinned_enable(P).as_ref(), Some(&again));
+            let (_, statement) = (restarted.flows_in_force())(P).unwrap();
+            let grants = n.ctx.local_review_grants.clone().unwrap();
+            let now = crate::grants::now_ms();
+            assert!(restarted.vouch_flow(&grants, &statement, now).is_ok());
+            assert!(agora_mesh::specialists::check_pins(
+                &restarted.flow_team(P),
+                &again,
+                |_, _| true
+            )
+            .is_ok());
+            assert!(!restarted.holds_pinned_run(P, "n", "b", Some([0xb2; 16])));
+            assert!(restarted.holds_pinned_run(P, "n", "b", Some([0xb1; 16])));
+        }
+        // The revision the pin names was edited (the team drops the assignment with the old revision): the node, as the team's writer,
+        // sees it itself.
+        assert!(pinned_hold(&n.ctx, P, &again, &live));
+        n.mesh
+            .specialist_request(
+                &v1::SpecialistRequest {
+                    project_id: P.into(),
+                    expected_team_version: n.mesh.flow_team(P).version(),
+                    action: Some(v1::specialist_request::Action::Edit(
+                        v1::SpecialistDefinition {
+                            name: "Design".into(),
+                            icon: "palette".into(),
+                            base: v1::TeamRole::Developer as i32,
+                            instructions: "Check focus and contrast".into(),
+                            role: Some(v1::SpecialistRevision { id: 3, revision: 3 }),
+                        },
+                    )),
+                },
+                |_| true,
+            )
+            .unwrap();
+        assert!(
+            !pinned_hold(&n.ctx, P, &again, &live),
+            "an edited specialist is no longer the pinned revision"
+        );
+    }
+
+    /// ADR-0185 step 09c: the node's real give entry vouches for a pinned flow in the specialist domain (the one it was signed and kept
+    /// in) and only while the whole pin holds; an ordinary statement and an enable stripped of its pins are not vouched for.
+    #[test]
+    fn the_real_give_vouches_for_a_pinned_flow_in_the_specialist_domain_and_checks_its_pins() {
+        use crate::mesh_server::flow_driver::{FlowGive, FlowGiveRefusal};
+        let (n, _) = giving("flow-give-pinned-domain");
+        // The pinned enable of a member that is not running here (no agent runs under `b` in this harness).
+        let enable = pinned_enable(
+            &n,
+            who("b", 2),
+            vec![pin([0xb1; 16], 2, 2)],
+            2,
+            "dev-1",
+            true,
+        );
+        let statement = enable.statement.clone().unwrap();
+        let candidates = [identity_of(&who("b", 2)).unwrap()];
+        let give = |pins: Option<&v1::SpecialistFlowEnable>| {
+            let claimed = std::cell::Cell::new(false);
+            let mut claim =
+                |_: &str, _: &AgentId| -> Result<crate::mesh_server::DispatchClaim, Error> {
+                    panic!("nothing to claim for")
+                };
+            flow_task_dispatch(
+                &n.ctx,
+                &mut FlowGive {
+                    project: P,
+                    task: "t-1",
+                    flow: "give",
+                    sha256: [0; 32],
+                    team_version: 3,
+                    expires_at_ms: u64::MAX,
+                    statement: &statement,
+                    pins,
+                    candidates: &candidates,
+                    now_ms: crate::grants::now_ms(),
+                    claim: &mut claim,
+                    claimed: &claimed,
+                },
+                &mut || true,
+            )
+        };
+        // Judged as an ordinary statement, its signature does not hold: a signed specialist give is not given that way.
+        assert_eq!(give(None), Err(FlowGiveRefusal::Refused("signature")));
+        // In its own domain it is vouched for; its pins (no such revision in this team, no such run) do not hold now.
+        assert_eq!(give(Some(&enable)), Err(FlowGiveRefusal::Refused("pins")));
+        // A forged one (signed in the ordinary domain) is not vouched for even with the pins attached.
+        let forged = pinned_enable(
+            &n,
+            who("b", 2),
+            vec![pin([0xb1; 16], 2, 2)],
+            2,
+            "dev-1",
+            false,
+        );
+        assert_eq!(
+            give(Some(&forged)),
+            Err(FlowGiveRefusal::Refused("signature"))
+        );
+    }
+
+    /// ADR-0185 step 09c, through the node's real give entry ([`flow_task_dispatch`]) and a real agent process: a pinned give signed in
+    /// the specialist domain is vouched for there and its pins (revision, run, ledger identity, the process running it) hold, so it
+    /// reaches the choice of agent; the same give for a run that is not the pinned one is refused at the pins, before any claim.
+    /// (This harness names the project `p`, while a real agent's project is its repository's, so the agent is not "in the project"
+    /// for the candidate filter and the give waits there: the claim itself is proven on the fake daemon above and, with a real agent
+    /// and a real claim, by the hub-carried test of step 09a.)
+    #[test]
+    fn the_real_give_with_a_real_agent_passes_the_signature_and_the_pins_only_for_the_pinned_run() {
+        use crate::mesh_server::flow_driver::FlowGive;
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED
+            || !agora_platform::PTY_SUPPORTED
+            || !std::process::Command::new("sh")
+                .args(["-c", "true"])
+                .status()
+                .is_ok_and(|s| s.success())
+        {
+            return;
+        }
+        let n = led("flow-give-real-pinned");
+        guarded(&n);
+        let repo = n.dir.join(P);
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "maintenance.auto=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ][..],
+        ] {
+            assert!(std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success());
+        }
+        n.ctx.sup().register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let begun = super::super::execute::execute(
+            &n.ctx,
+            &Cmd::AgentStart(v1::AgentStart {
+                project_id: P.into(),
+                kind: "shell".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let Some(v1::command_ok::Result::AgentStart(begun)) = begun.result else {
+            panic!("not a start");
+        };
+        let target = AgentId::new(begun.agent_id);
+        let run = supervisor_run(&n.ctx, &target).unwrap();
+        n.ctx.ledger.as_ref().unwrap().observe(
+            &v1::event::Body::AgentStarted(v1::AgentStarted {
+                agent_id: target.as_str().into(),
+                run_id: run.to_vec(),
+                project_id: P.into(),
+                kind: "shell".into(),
+                ..Default::default()
+            }),
+            crate::grants::now_ms(),
+        );
+        let me = v1::TeamAgentIdentity {
+            node_id: "n".into(),
+            agent_id: target.as_str().into(),
+            first_run_id: run.to_vec(),
+        };
+        let exec = |cmd: Cmd| super::super::execute::execute(&n.ctx, &cmd).unwrap();
+        exec(set(1, me.clone(), &run, v1::TeamRole::Developer));
+        let specialist = |expected, action| {
+            exec(Cmd::SpecialistRequest(v1::SpecialistRequest {
+                project_id: P.into(),
+                expected_team_version: expected,
+                action: Some(action),
+            }))
+        };
+        specialist(
+            2,
+            v1::specialist_request::Action::Create(v1::SpecialistDefinition {
+                name: "Design".into(),
+                icon: "palette".into(),
+                base: v1::TeamRole::Developer as i32,
+                instructions: "Check focus".into(),
+                role: None,
+            }),
+        );
+        specialist(
+            3,
+            v1::specialist_request::Action::Assign(v1::SpecialistAssignment {
+                agent: Some(me.clone()),
+                run_id: run.to_vec(),
+                role: Some(v1::SpecialistRevision { id: 3, revision: 3 }),
+            }),
+        );
+        let live = |a: &AgentId| supervisor_run(&n.ctx, a);
+        let enable = pinned_enable(&n, me.clone(), vec![pin(run, 3, 3)], 4, "dev-1", true);
+        flow_specialist_enable(
+            &n.ctx,
+            n.ctx.mesh.as_ref().unwrap(),
+            &enable,
+            crate::grants::now_ms(),
+            &live,
+        )
+        .unwrap();
+        let statement = enable.statement.clone().unwrap();
+        let candidates = [identity_of(&me).unwrap()];
+        let give = |pins: &v1::SpecialistFlowEnable| {
+            let claimed = std::cell::Cell::new(false);
+            let recorded = std::cell::RefCell::new(Vec::new());
+            let mut claim =
+                |_: &str, agent: &AgentId| -> Result<crate::mesh_server::DispatchClaim, Error> {
+                    recorded.borrow_mut().push(agent.as_str().to_string());
+                    Ok(crate::mesh_server::DispatchClaim {
+                        prompt: "work".into(),
+                        shared: false,
+                        anchor: None,
+                    })
+                };
+            let r = flow_task_dispatch(
+                &n.ctx,
+                &mut FlowGive {
+                    project: P,
+                    task: "t-1",
+                    flow: "lead-dev",
+                    sha256: statement.flow_sha256.as_slice().try_into().unwrap(),
+                    team_version: statement.team_version,
+                    expires_at_ms: u64::MAX,
+                    statement: &statement,
+                    pins: Some(pins),
+                    candidates: &candidates,
+                    now_ms: crate::grants::now_ms(),
+                    claim: &mut claim,
+                    claimed: &claimed,
+                },
+                &mut || true,
+            );
+            (r, recorded.into_inner())
+        };
+        // Another run than the one the process runs: refused before any claim.
+        let other = pinned_enable(
+            &n,
+            me.clone(),
+            vec![pin([0xee; 16], 3, 3)],
+            4,
+            "dev-1",
+            true,
+        );
+        assert_eq!(
+            give(&other),
+            (
+                Err(crate::mesh_server::flow_driver::FlowGiveRefusal::Refused(
+                    "pins"
+                )),
+                Vec::new()
+            )
+        );
+        // The pinned run, signed in its own domain: vouched and the pins hold, so it goes on to the agent choice (and no further here).
+        assert_eq!(
+            give(&enable),
+            (
+                Err(crate::mesh_server::flow_driver::FlowGiveRefusal::Wait(
+                    "agent"
+                )),
+                Vec::new()
+            )
+        );
+        assert!(pinned_hold(&n.ctx, P, &enable, &live));
     }
 
     /// ADR-0169 decision 4 (t-6003 S3b-3c): once the developer reported the task, the check runs in its checkout. Passing, the run

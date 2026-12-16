@@ -159,9 +159,10 @@ impl MeshServer {
             if runtime.state != FlowState::Enabled {
                 return None;
             }
-            // A pinned flow (ADR-0185) has no check in force until its pins are rechecked at dispatch (steps 08 and 09).
-            let (statement, pinned) = agora_protocol::flow::record_parts(&kept.statement)?;
-            pinned.is_none().then_some((kept.version, statement))
+            // A pinned flow (ADR-0185 step 09c) is in force too: its checks are sent only while its pins hold (the driver), vouched in
+            // the specialist domain (`vouch_flow`).
+            let (statement, _) = agora_protocol::flow::record_parts(&kept.statement)?;
+            Some((kept.version, statement))
         })
     }
 }

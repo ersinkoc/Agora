@@ -65,6 +65,9 @@ pub(crate) struct FlowGive<'a> {
     pub(crate) team_version: u64,
     pub(crate) expires_at_ms: u64,
     pub(crate) statement: &'a v1::FlowStatement,
+    /// The owner's enable when the flow is a pinned one (ADR-0185 step 09c): its statement is vouched for in the specialist domain, and
+    /// the pins must hold at the dispatch.
+    pub(crate) pins: Option<&'a v1::SpecialistFlowEnable>,
     /// The team's agents of this machine bound to the step's slot, the ones that hold no card first.
     pub(crate) candidates: &'a [AgentIdentity],
     pub(crate) now_ms: u64,
@@ -88,6 +91,35 @@ pub(crate) enum FlowGiveRefusal {
 pub(crate) trait FlowGives: Send + Sync {
     /// The agent the card was given to.
     fn flow_give(&self, give: &mut FlowGive<'_>) -> Result<AgentId, FlowGiveRefusal>;
+
+    /// ADR-0185 step 09c: whether the owner's pins of `project`'s pinned flow hold now, as this node can tell: the team (it writes it) holds
+    /// each pinned member's exact specialist revision for that run, and each pinned run runs here. A give or a check of a pinned flow is
+    /// made only while they do.
+    fn pins_hold(&self, project: &str, enable: &v1::SpecialistFlowEnable) -> bool;
+}
+
+/// ADR-0185 step 09c: what a pin check was made against: the team's version (a specialist's edit or assignment moves it) and the flow
+/// record in force. The board's commit that acts on the check (the give's claim, the check's "sent") is made only while the board still
+/// stands at this seal, so the pins checked are the pins the commit rests on.
+type PinSeal = (u64, [u8; 32]);
+
+/// `project`'s pin seal on `boards` as it stands now.
+fn pin_seal(boards: &super::local_board::LocalBoards, project: &str) -> Option<PinSeal> {
+    Some((
+        boards.team(project).version(),
+        boards.flow(project)?.0.sha256,
+    ))
+}
+
+/// Whether the board no longer stands at `seal`, for a pinned flow (`pinned`): a pinned decision's pause or commit is made only while the
+/// team and the flow record are those the decision was selected under (a pinned decision without a seal is stale).
+fn seal_stale(
+    boards: &super::local_board::LocalBoards,
+    project: &str,
+    pinned: bool,
+    seal: Option<PinSeal>,
+) -> bool {
+    pinned && (seal.is_none() || pin_seal(boards, project) != seal)
 }
 
 /// The flows the driver has read, by their hash: a flow's bytes never change under one hash, so each is read once. It also keeps
@@ -125,6 +157,10 @@ enum Step {
 struct PendingCheck {
     project: String,
     name: String,
+    /// The owner's pins when the flow is a pinned one (ADR-0185 step 09c): they must hold when the check is sent.
+    pinned: Option<v1::SpecialistFlowEnable>,
+    /// What the board stood at when the decision was selected ([`PinSeal`]), for a pinned flow.
+    seal: Option<PinSeal>,
     run_id: [u8; 16],
     request: v1::FlowCheckRun,
     /// The flow's runtime as it was read, and with the check recorded as sent.
@@ -146,6 +182,10 @@ pub(crate) struct CheckAnswer {
 struct PendingGive {
     project: String,
     task: String,
+    /// The owner's pins when the flow is a pinned one (ADR-0185 step 09c): they must hold when the give is made.
+    pinned: Option<v1::SpecialistFlowEnable>,
+    /// What the board stood at when the decision was selected ([`PinSeal`]), for a pinned flow.
+    seal: Option<PinSeal>,
     statement: v1::FlowStatement,
     sha256: [u8; 32],
     expires_at_ms: u64,
@@ -337,26 +377,12 @@ impl MeshServer {
         }
         match decision {
             Decision::Wait => None,
-            // ADR-0185 step 07: a pinned flow runs take, message, move and wait steps and waits, refused, for the owner before any give
-            // or check: nothing reaches an agent until the pins are rechecked at dispatch (steps 08 and 09).
-            Decision::Give(_) | Decision::Check(_) if pinned.is_some() => {
-                crate::log_line!(
-                    "flow: {project} {}: a pinned flow waits at a give for the owner",
-                    statement.name
-                );
-                let mut paused = before.clone();
-                let run = paused.run.as_mut().filter(|r| r.paused.is_none())?;
-                run.paused = Some(Pause::Refused);
-                board
-                    .write_flow(&self.mesh, project, paused.clone(), None)
-                    .ok()?;
-                self.end_left_check(project, &before, &paused);
-                Some(Step::Wrote(Vec::new()))
-            }
             // The task itself, or its review task: given outside the lock, the run that records it with its claim.
             Decision::Give(g) => Some(Step::Give(Box::new(PendingGive {
                 project: project.to_string(),
                 task: g.task,
+                pinned: pinned.clone(),
+                seal: pinned.as_ref().and_then(|_| pin_seal(board, project)),
                 sha256: kept.sha256,
                 expires_at_ms: kept.expires_at_ms,
                 statement,
@@ -371,6 +397,8 @@ impl MeshServer {
             Decision::Check(c) => Some(Step::Check(Box::new(PendingCheck {
                 project: project.to_string(),
                 name: statement.name.clone(),
+                pinned: pinned.clone(),
+                seal: pinned.as_ref().and_then(|_| pin_seal(board, project)),
                 run_id: c.run_id,
                 request: c.request,
                 before,
@@ -476,6 +504,33 @@ impl MeshServer {
             }
             return false;
         };
+        // ADR-0185 step 09c: a pinned flow's check is sent only while the owner's pins hold; otherwise the run waits for the owner.
+        if let Some(enable) = &c.pinned {
+            let holds = self
+                .flow_gives
+                .get()
+                .is_some_and(|gives| gives.pins_hold(project, enable));
+            if !holds {
+                crate::log_line!(
+                    "flow: {project} {name}: a pinned flow waits at a check for the owner (its pins do not hold)"
+                );
+                let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
+                    return false;
+                };
+                if board.flow(project).map(|(_, rt)| rt) != Some(c.before.clone())
+                    || seal_stale(board, project, true, c.seal)
+                {
+                    return false;
+                }
+                let mut paused = c.before;
+                let Some(run) = paused.run.as_mut().filter(|r| r.paused.is_none()) else {
+                    return false;
+                };
+                run.paused = Some(Pause::Refused);
+                return board.write_flow(&self.mesh, project, paused, None).is_ok();
+            }
+        }
         {
             let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
             let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
@@ -486,6 +541,10 @@ impl MeshServer {
                 taken: &c.taken,
                 now_ms: c.now_ms,
             };
+            // A pinned check is written as sent only while the board stands as it did when its pins were checked.
+            if seal_stale(board, project, c.pinned.is_some(), c.seal) {
+                return false;
+            }
             if board.flow(project).map(|(_, rt)| rt) != Some(c.before)
                 || board
                     .write_flow_taken(&self.mesh, project, c.after, None, Some(&steps))
@@ -542,9 +601,7 @@ impl MeshServer {
             let Some((kept, mut rt)) = board.flow(project) else {
                 continue;
             };
-            // A pinned flow sent no check (it waits before any), so an answer for one is dropped.
             let answered = agora_protocol::flow::record_parts(&kept.statement)
-                .filter(|(_, pinned)| pinned.is_none())
                 .map(|(statement, _)| statement)
                 .and_then(|statement| {
                     let flow = cache.get(kept.sha256, &statement.flow)?;
@@ -634,6 +691,15 @@ impl MeshServer {
         let project = g.project.as_str();
         let refusal = match self.flow_gives.get() {
             None => FlowGiveRefusal::Wait("starting"),
+            // ADR-0185 step 09c: a pinned flow gives only while the owner's pins hold; a stale pin waits for the owner, who confirms by
+            // enabling the flow again with fresh pins (no other agent is ever given the card in its place).
+            Some(gives)
+                if g.pinned
+                    .as_ref()
+                    .is_some_and(|e| !gives.pins_hold(project, e)) =>
+            {
+                FlowGiveRefusal::Refused("pins")
+            }
             Some(gives) => {
                 let claimed = std::cell::Cell::new(false);
                 let mut last_claim: Option<agora_protocol::Error> = None;
@@ -653,6 +719,7 @@ impl MeshServer {
                     team_version: g.statement.team_version,
                     expires_at_ms: g.expires_at_ms,
                     statement: &g.statement,
+                    pins: g.pinned.as_ref(),
                     candidates: &g.candidates,
                     now_ms,
                     claim: &mut claim,
@@ -711,7 +778,9 @@ impl MeshServer {
                 let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
                     return false;
                 };
-                if board.flow(project).map(|(_, rt)| rt) != Some(g.before.clone()) {
+                if board.flow(project).map(|(_, rt)| rt) != Some(g.before.clone())
+                    || seal_stale(board, project, g.pinned.is_some(), g.seal)
+                {
                     return false;
                 }
                 let mut paused = g.before;
@@ -756,6 +825,13 @@ impl MeshServer {
         };
         if !boards.project_writable(project) {
             return Err(super::board_unavailable(project));
+        }
+        // ADR-0185 step 09c: a pinned give commits only while the board still stands as it did when the pins were checked (the team
+        // and the flow record); otherwise the run reads the flow again at the next pass, which checks the pins afresh.
+        if seal_stale(boards, project, g.pinned.is_some(), g.seal) {
+            return Err(agora_protocol::Error::new(
+                agora_protocol::ErrorCode::FlowNotEnabled,
+            ));
         }
         if g.reopen
             && !g

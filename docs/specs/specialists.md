@@ -160,3 +160,12 @@ recorded under a pinned flow (`flow_given_to` reads either kind of record) and s
 statement in the domain of the flow it KEEPS (`vouch_flow`: the specialist domain for a pinned enable of this very statement, the ordinary
 one otherwise, never the wire's), and only while a holder the owner pinned still runs the pinned run (`holds_pinned_run`: a restarted
 agent holds no check). The node's own board is not part of this step: its pinned gives and checks stay paused (step 09c).
+
+On the node's own board (step 09c-1) the node is the team's writer, so its pin check is the whole one, stricter than the hub-carried give's:
+before a give and before a check, `check_pins` runs against the board's own team (the record in force is exactly the signed enable and each
+pinned member holds exactly that specialist revision for that run), the member runs here under the identity the pin names (the ledger),
+and its process runs the pinned run (the supervisor). A pin that does not hold pauses the run, refused, for the owner, who confirms by
+enabling the flow again with fresh pins; no other member is ever given the card. The give's candidates are the slot's binding, an agent
+identity, so a pinned slot names one agent. A pinned check is in force on the own board like an ordinary one, vouched in the specialist
+domain by what the node keeps (`vouch_flow`), held only by a holder that still runs the pinned run (`holds_pinned_run`), and its answer
+moves the run on. The pins are checked outside the board's lock (they ask the supervisor), so the board's commit that acts on the check (the give's claim, the check written as sent) is made only while the board still stands at the team version and flow record the decision was selected under (a pause for stale pins too: it is written only for that board); a team change in between (a specialist edited, assigned or cleared) refuses that commit, and the next pass checks the pins afresh. The queued gives of a pinned flow are step 09c-2.

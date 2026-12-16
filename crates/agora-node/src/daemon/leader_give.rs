@@ -97,6 +97,14 @@ impl crate::mesh_server::flow_driver::FlowGives for ControlGives {
                 .take(&giver, &project, now)
         })
     }
+
+    fn pins_hold(&self, project: &str, enable: &agora_protocol::v1::SpecialistFlowEnable) -> bool {
+        self.ctx.upgrade().is_some_and(|ctx| {
+            crate::control::pinned_hold(&ctx, project, enable, &|agent| {
+                crate::control::supervisor_run(&ctx, agent)
+            })
+        })
+    }
 }
 
 /// t-3205 S11a: this machine's policy for a leader's hand-on the hub carried here (to node `node_id`), by where the hand-on's grant says
@@ -451,6 +459,7 @@ mod tests {
                 team_version: 1,
                 expires_at_ms: u64::MAX,
                 statement: &statement,
+                pins: None,
                 candidates: &[],
                 now_ms: 1,
                 claim: &mut claim,

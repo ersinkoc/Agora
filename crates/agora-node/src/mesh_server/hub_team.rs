@@ -849,7 +849,7 @@ impl super::MeshServer {
         now_ms: u64,
     ) -> Result<(), Error> {
         match self
-            .hub_pinned_enable(&s.project_id)
+            .pinned_enable(&s.project_id)
             .filter(|e| e.statement.as_ref() == Some(s))
         {
             Some(enable) => grants.flow_specialist_vouched(&enable, now_ms),
@@ -866,22 +866,24 @@ impl super::MeshServer {
         agent: &str,
         run: Option<[u8; 16]>,
     ) -> bool {
-        self.hub_pinned_enable(project)
+        self.pinned_enable(project)
             .and_then(|e| pinned_run_of(&e, node, agent).map(<[u8]>::to_vec))
             .is_none_or(|pinned| run.is_some_and(|r| r.as_slice() == pinned.as_slice()))
     }
 
-    /// ADR-0185 step 09b: the owner's pinned enable a project whose team the hub writes keeps (`None`: an ordinary flow, none, or a
-    /// project this node's own board writes). A flow check judges its statement against it, in the specialist domain.
-    pub(crate) fn hub_pinned_enable(&self, project: &str) -> Option<v1::SpecialistFlowEnable> {
-        if !self.hub_writes_team(project) {
-            return None;
+    /// ADR-0185 steps 09b and 09c: the owner's pinned enable `project` keeps, whoever writes its team (`None`: an ordinary flow or none). A flow check judges its statement against it, in the specialist domain.
+    pub(crate) fn pinned_enable(&self, project: &str) -> Option<v1::SpecialistFlowEnable> {
+        if self.hub_writes_team(project) {
+            return Some(
+                self.hub_statements()?
+                    .shared_specialist_flow(project)?
+                    .enable,
+            );
         }
-        Some(
-            self.hub_statements()?
-                .shared_specialist_flow(project)?
-                .enable,
-        )
+        // This node's own board (ADR-0185 step 09c): the enable its team keeps as the flow record.
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let (kept, _) = boards.as_ref()?.flow(project)?;
+        agora_protocol::flow::record_parts(&kept.statement)?.1
     }
 
     /// Whether `project` is one of this node's projects whose team the hub's shared board writes, its statements kept here (not this
