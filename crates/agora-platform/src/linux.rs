@@ -6294,6 +6294,15 @@ fn root_update_name(name: &str) -> io::Result<std::ffi::CString> {
     std::ffi::CString::new(name).map_err(|_| io::ErrorKind::InvalidInput.into())
 }
 
+/// A release asset the updater may copy into or install from its stage: a valid name that starts `agora-`. The stage also holds
+/// the root's own `install-state.json`, `release-key.pub` and `settings.json`, which no inbox file may replace.
+fn root_update_asset_name(name: &str) -> io::Result<std::ffi::CString> {
+    if !name.starts_with("agora-") {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    root_update_name(name)
+}
+
 fn root_update_open_at(dir: &fs::File, name: &std::ffi::CStr, flags: i32) -> io::Result<fs::File> {
     use std::os::fd::{AsRawFd, FromRawFd};
 
@@ -6436,6 +6445,7 @@ pub(crate) fn copy_root_update_asset(
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
 
+    root_update_asset_name(name)?;
     let source = open_root_update_input(&files.inbox, name, files.submitter, max)?;
     let partial = files.staging.join(".copying");
     // The stage is private and locked. An interrupted write leaves only this known partial.
@@ -6469,7 +6479,7 @@ pub(crate) fn install_root_update_asset(
 ) -> io::Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-    root_update_name(name)?;
+    root_update_asset_name(name)?;
     let staged = files.staging.join(name);
     let file = crate::open_read_no_follow(&staged)?;
     let meta = file.metadata()?;
@@ -6550,7 +6560,7 @@ mod root_update_tests {
             .create(dir.join(".root-update"))
             .unwrap();
         let submitter = 65534;
-        let submitted = inbox.join("test-asset");
+        let submitted = inbox.join("agora-test-asset");
         fs::write(&submitted, b"new synthetic release").unwrap();
         for path in [&inbox, &submitted] {
             let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
@@ -6564,16 +6574,31 @@ mod root_update_tests {
         fs::write(&installed, b"old synthetic release").unwrap();
         let files = crate::RootUpdateFiles::open(&installed, &inbox, submitter).unwrap();
         assert!(crate::RootUpdateFiles::open(&installed, &inbox, submitter).is_err());
-        files.copy_asset("test-asset", 64).unwrap();
-        let staged = files.staging().join("test-asset");
+        files.copy_asset("agora-test-asset", 64).unwrap();
+        let staged = files.staging().join("agora-test-asset");
         assert_eq!(fs::read(&staged).unwrap(), b"new synthetic release");
         assert_eq!(
             fs::metadata(&staged).unwrap().permissions().mode() & 0o777,
             0o600
         );
         assert_eq!(fs::read(&installed).unwrap(), b"old synthetic release");
+        // The stage also holds the root's own files; no inbox file may replace one, and none may be installed as the program.
+        let own = files.staging().join("install-state.json");
+        fs::write(&own, b"root state").unwrap();
+        let hostile = inbox.join("install-state.json");
+        fs::write(&hostile, b"forged").unwrap();
+        let path = std::ffi::CString::new(hostile.as_os_str().as_bytes()).unwrap();
+        // SAFETY: path points to a NUL-terminated name in the isolated test directory.
+        assert_eq!(
+            unsafe { libc::chown(path.as_ptr(), submitter, submitter) },
+            0
+        );
+        assert!(files.copy_asset("install-state.json", 64).is_err());
+        assert_eq!(fs::read(&own).unwrap(), b"root state");
+        assert!(files.install_verified_asset("install-state.json").is_err());
+        assert_eq!(fs::read(&installed).unwrap(), b"old synthetic release");
         fs::write(&submitted, b"different bytes after staging").unwrap();
-        files.install_verified_asset("test-asset").unwrap();
+        files.install_verified_asset("agora-test-asset").unwrap();
         assert_eq!(fs::read(&installed).unwrap(), b"new synthetic release");
         assert_eq!(
             fs::metadata(&installed).unwrap().permissions().mode() & 0o777,
