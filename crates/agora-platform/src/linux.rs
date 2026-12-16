@@ -8241,3 +8241,78 @@ mod program_replaced_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// ----- ADR-0160 Amendment A (t-6584 step 2): the holder starts the confining step from the node's image -----
+
+/// Whether `fd` may be run as the step: a regular file with an execute bit (the `exec` decides the rest).
+pub(crate) fn step_image(fd: std::os::fd::RawFd) -> bool {
+    // SAFETY: an all-zero `stat` is a valid value for `fstat` to fill.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fstat` on a descriptor the caller holds, into a live `stat`.
+    let ok = unsafe { libc::fstat(fd, &mut st) } == 0;
+    ok && st.st_mode & libc::S_IFMT == libc::S_IFREG && st.st_mode & 0o111 != 0
+}
+
+/// Whether `fd` is a pseudo-terminal master: only a master answers `TIOCGPTN`.
+pub(crate) fn pty_master(fd: std::os::fd::RawFd) -> bool {
+    let mut n: libc::c_uint = 0;
+    // SAFETY: `TIOCGPTN` writes one `c_uint` into a live one; on anything but a master it fails and writes nothing.
+    unsafe { libc::ioctl(fd, libc::TIOCGPTN as _, &mut n) == 0 }
+}
+
+/// A FIFO's end: `Some(true)` open for writing only, `Some(false)` for reading only, `None` for anything else.
+pub(crate) fn fifo_end(fd: std::os::fd::RawFd) -> Option<bool> {
+    // SAFETY: an all-zero `stat` is a valid value for `fstat` to fill.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fstat` on a descriptor the caller holds, into a live `stat`.
+    if unsafe { libc::fstat(fd, &mut st) } != 0 || st.st_mode & libc::S_IFMT != libc::S_IFIFO {
+        return None;
+    }
+    // SAFETY: F_GETFL on a descriptor the caller holds.
+    match unsafe { libc::fcntl(fd, libc::F_GETFL) } {
+        f if f < 0 => None,
+        f if f & libc::O_ACCMODE == libc::O_WRONLY => Some(true),
+        f if f & libc::O_ACCMODE == libc::O_RDONLY => Some(false),
+        _ => None,
+    }
+}
+
+/// Starts `agora start-step` from `image`, the node's own program sent as a descriptor, with `socket` as its standard input, an empty
+/// environment, and its standard output and error on `/dev/null`, as the node's own start runs the step ([`crate::linuxstep::start`]).
+/// It runs by the path `/proc/self/fd/N`: std's spawn then returns the `Child` and reports an `exec` that failed, and AppArmor's
+/// profile attaches by the file as it does to an `execveat` of it (measured on gmktec, 2026-12-16). Every descriptor from 3 is marked
+/// close-on-exec in the child, so the step gets 0, 1 and 2 only; the step makes its own session in both modes, so none is made here. Like a held terminal (ADR-0079 decision 8) it gets `SIGHUP` when the thread that started it ends: call this from the
+/// holder's own thread. A holder that ended before the signal was set is caught by `getppid`.
+pub(crate) fn start_step_from_image(
+    image: std::os::fd::RawFd,
+    socket: std::os::fd::OwnedFd,
+) -> io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    let path = format!("/proc/self/fd/{image}");
+    // SAFETY: `getpid` has no preconditions.
+    let parent = unsafe { libc::getpid() };
+    let mut cmd = std::process::Command::new(path);
+    cmd.arg0("agora")
+        .arg(crate::START_STEP_ARG)
+        .env_clear()
+        .stdin(std::process::Stdio::from(socket))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: runs between fork and exec and calls only the descriptor marking (fcntl), `prctl` and `getppid`, all
+    // async-signal-safe; it touches no memory.
+    unsafe {
+        cmd.pre_exec(move || {
+            // Whatever a careless starter left open in the holder (not close-on-exec) never reaches the step; the image is run by
+            // its `/proc/self/fd` path, which `exec` resolves before it closes anything.
+            crate::unix::cloexec_from(3);
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGHUP, 0, 0, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::getppid() != parent {
+                return Err(io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            Ok(())
+        });
+    }
+    cmd.spawn()
+}

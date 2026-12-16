@@ -143,6 +143,18 @@ impl HeldTerminal {
         })
     }
 
+    /// ADR-0160 Amendment A (t-6584 step 2): a terminal agent the holder started through the confining step, which the node
+    /// checked: `master` is its final master (the step may have made the agent a terminal of its own) and `child` the step's process,
+    /// which became the agent and leads its own session. Its session is ended with it, as for [`Self::start_agent`].
+    pub(crate) fn adopt(master: TerminalHandle, child: Child) -> Self {
+        Self {
+            master: File::from(master.fd),
+            child,
+            exit: None,
+            end_session: cfg!(any(target_os = "linux", target_os = "macos")),
+        }
+    }
+
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
@@ -1946,6 +1958,36 @@ impl HeldProcess {
         Ok(Self {
             child,
             io: Some(io),
+            exit: None,
+        })
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 2): a pipe agent the holder started through the confining step, which the node checked:
+    /// `child` is the step's process, which became the agent, and the rest are the holder's ends of its pipes. What it writes on its
+    /// stderr is copied to the holder's own, as for a pipe agent [`Self::start_with`] starts (there it inherits it).
+    pub(crate) fn adopt(
+        mut child: Child,
+        stdin: OwnedFd,
+        stdout: OwnedFd,
+        stderr: OwnedFd,
+    ) -> io::Result<Self> {
+        let mut from = File::from(stderr);
+        let copying = std::thread::Builder::new()
+            .name("held-stderr".into())
+            .spawn(move || {
+                let _ = io::copy(&mut from, &mut io::stderr());
+            });
+        if let Err(e) = copying {
+            // Never kept: ended and reaped here, so no process is left that nobody can find (agent-246's read of t-6584 step 2).
+            crate::end_started_step(&mut child);
+            return Err(e);
+        }
+        Ok(Self {
+            child,
+            io: Some((
+                std::process::ChildStdin::from(stdin),
+                std::process::ChildStdout::from(stdout),
+            )),
             exit: None,
         })
     }

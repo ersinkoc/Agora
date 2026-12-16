@@ -1760,6 +1760,18 @@ impl Client {
         }
     }
 
+    /// Test only (ADR-0160 Amendment A, t-6584 step 2): sends `request` with `beside` and returns the holder's answer as it came,
+    /// a refusal included, so a test can drive a confined start before the node's own half (step 4) exists.
+    #[doc(hidden)]
+    pub fn exchange_beside(
+        &mut self,
+        request: &Request,
+        beside: &[&TerminalHandle],
+    ) -> Result<Reply, LinkError> {
+        write_frame_beside(&mut self.stream, &request.encode(), beside)?;
+        Ok(Self::read_reply(&mut self.stream)?.0)
+    }
+
     fn call(&mut self, request: &Request) -> Result<(Reply, Option<TerminalHandle>), LinkError> {
         write_frame(&mut self.stream, &request.encode(), None)?;
         let (reply, terminal) = Self::read_reply(&mut self.stream)?;

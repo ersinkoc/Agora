@@ -927,6 +927,114 @@ fn become_agent(socket: &OwnedFd) -> Report {
     start(e)
 }
 
+/// Test only (ADR-0160 Amendment A, t-6584 step 2): the node's half of a confined start through the holder, with no confinement in
+/// the plan, so a test can drive a real holder's `StartStep` and `Keep` before the node's own half exists (step 4). It holds what goes
+/// beside `StartStep`, in its order (this process's image, the holder's end of the step's socket, then the master or the holder's ends
+/// of the agent's stdin, stdout and stderr), and after the holder answered `Spawned` it sends the step a plan made by [`Plan`]'s own
+/// encoder, so the bytes are the real format.
+#[doc(hidden)]
+pub struct HeldStepTest {
+    pub beside: Vec<crate::TerminalHandle>,
+    ours: OwnedFd,
+    /// The agent's ends: the slave, or its stdin, stdout and stderr.
+    far: Vec<OwnedFd>,
+    master: Option<OwnedFd>,
+    terminal: bool,
+}
+
+impl HeldStepTest {
+    pub fn new(image: &std::path::Path, terminal: bool) -> io::Result<Self> {
+        let image: OwnedFd = std::fs::File::open(image)?.into();
+        let (ours, theirs) = socket_pair()?;
+        let mut beside = vec![
+            crate::TerminalHandle { fd: image },
+            crate::TerminalHandle { fd: theirs },
+        ];
+        let (far, master) = if terminal {
+            let ws = crate::unix::winsize(80, 24);
+            let (master, slave) = crate::linux::open_pty(&ws)?
+                .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
+            beside.push(crate::TerminalHandle {
+                fd: master.try_clone()?,
+            });
+            (vec![slave], Some(master))
+        } else {
+            let pipe = || -> io::Result<(OwnedFd, OwnedFd)> {
+                let mut fds = [0 as RawFd; 2];
+                // SAFETY: `fds` is a valid array of two descriptors for `pipe2` to fill.
+                if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                // SAFETY: `pipe2` just made both; each is owned once.
+                Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
+            };
+            let (in_r, in_w) = pipe()?;
+            let (out_r, out_w) = pipe()?;
+            let (err_r, err_w) = pipe()?;
+            beside.push(crate::TerminalHandle { fd: in_w });
+            beside.push(crate::TerminalHandle { fd: out_r });
+            beside.push(crate::TerminalHandle { fd: err_r });
+            (vec![in_r, out_w, err_w], None)
+        };
+        Ok(Self {
+            beside,
+            ours,
+            far,
+            master,
+            terminal,
+        })
+    }
+
+    /// A copy of the master for `Keep` (terminal mode).
+    pub fn master(&self) -> io::Result<crate::TerminalHandle> {
+        let fd = self
+            .master
+            .as_ref()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?
+            .try_clone()?;
+        Ok(crate::TerminalHandle { fd })
+    }
+
+    /// Sends the step a plan that runs `argv` (no folder, limits, namespaces or ruleset) with `PATH=/usr/bin:/bin`, and reads its
+    /// whole answer: `true` when the agent's `exec` happened (the accepted byte alone, then the socket closed).
+    pub fn send_plan(&mut self, argv: &[&str]) -> io::Result<bool> {
+        let Some((program, args)) = argv.split_first() else {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        };
+        let plan = Plan {
+            program: (*program).into(),
+            args: args.iter().map(|a| (*a).into()).collect(),
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            cwd: None,
+            held: false,
+            die_with_parent: false,
+            limits: crate::ProcessLimits::default(),
+            namespaces: None,
+            ruleset_handled: None,
+            pipes: !self.terminal,
+            pass: None,
+        };
+        // What went beside `StartStep` is the holder's now: this side's copies would keep the step's socket (and a pipe agent's
+        // stdin) open, so the answer would never end.
+        self.beside.clear();
+        let fds: Vec<RawFd> = self.far.iter().map(AsRawFd::as_raw_fd).collect();
+        send(&self.ours, &plan.encode(), &fds)?;
+        // The step has its own copies now; the agent's ends are not kept here.
+        self.far.clear();
+        let (read, answer, _) = read_answer(&self.ours);
+        read?;
+        Ok(answer == [ACCEPTED])
+    }
+
+    /// Closes this side of the step's socket without a plan: the step refuses and ends.
+    pub fn hang_up(&mut self) {
+        self.beside.clear();
+        // SAFETY: `ours` is an open socket of this process; `shutdown` changes no memory.
+        unsafe { libc::shutdown(self.ours.as_raw_fd(), libc::SHUT_RDWR) };
+        self.far.clear();
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

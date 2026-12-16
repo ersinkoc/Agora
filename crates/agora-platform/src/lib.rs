@@ -50,6 +50,9 @@ mod gtkmenu;
 mod linux;
 #[cfg(target_os = "linux")]
 mod linuxstep;
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub use linuxstep::HeldStepTest;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -117,6 +120,126 @@ pub use unixhold::{
     held_pty, ExportedTerminal, HeldProcess, HeldTerminal, ProcessWatch, TerminalHandle,
     TerminalReader,
 };
+
+/// ADR-0160 Amendment A (t-6584 step 2): whether the descriptors of a `StartStep` are what they must be before anything runs. In
+/// terminal mode: the image (a regular file with an execute bit), the step's socket (a Unix stream socket) and a pseudo-terminal
+/// master. In pipes mode: the image, the socket, then the agent's stdin end open for writing and its stdout and stderr ends open for
+/// reading (FIFOs). Any other count or kind is `false`. Linux only: every other system has no confined start through its holder.
+pub fn step_descriptors_fit(terminal: bool, beside: &[TerminalHandle]) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let fd = |i: usize| beside[i].fd.as_raw_fd();
+        let head =
+            beside.len() >= 2 && linux::step_image(fd(0)) && linuxstep::is_unix_stream(fd(1));
+        head && if terminal {
+            beside.len() == 3 && linux::pty_master(fd(2))
+        } else {
+            beside.len() == 5
+                && linux::fifo_end(fd(2)) == Some(true)
+                && linux::fifo_end(fd(3)) == Some(false)
+                && linux::fifo_end(fd(4)) == Some(false)
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (terminal, beside);
+        false
+    }
+}
+
+/// ADR-0160 Amendment A (t-6584 step 2): whether this system's holder starts the confining step itself (`StartStep`): Linux. Every
+/// other holder answers a confined start `NotHere` (macOS's `StartConfined` is step 7).
+pub const CONFINED_START_THROUGH_HOLDER: bool = cfg!(target_os = "linux");
+
+/// ADR-0160 Amendment A: ends a step the holder started that was never kept (the node did not send `Keep`, or the link closed first):
+/// `SIGKILL` to the group it leads (the step makes its own session in both modes), then its leader is reaped, so no zombie is left.
+pub fn end_started_step(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        if matches!(child.try_wait(), Ok(None)) {
+            // SAFETY: signalling the group this unreaped child leads; nothing else can have its number while it is unreaped.
+            unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// ADR-0160 Amendment A: whether `handle` is a pseudo-terminal master (the one `Keep` hands over). Linux only.
+pub fn is_pty_master(handle: &TerminalHandle) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        linux::pty_master(handle.fd.as_raw_fd())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = handle;
+        false
+    }
+}
+
+/// ADR-0160 Amendment A (t-6584 step 2): the holder's start of `agora start-step` from `image`, the node's own program, with `socket`
+/// as its standard input (see `linux::start_step_from_image`). Returns once the step's `exec` happened. Every other system:
+/// `Unsupported`.
+pub fn start_step_from_image(
+    image: &TerminalHandle,
+    socket: TerminalHandle,
+) -> io::Result<std::process::Child> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        linux::start_step_from_image(image.fd.as_raw_fd(), socket.fd)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (image, socket);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// ADR-0160 Amendment A: a step's terminal agent the node checked becomes a held terminal: its final `master` and the step's
+/// process, which became the agent. Unix; every other system: `Unsupported`. On any error the process is ended and reaped first,
+/// so nothing is left that the holder no longer keeps.
+pub fn keep_step_terminal(
+    master: TerminalHandle,
+    child: std::process::Child,
+) -> io::Result<HeldTerminal> {
+    #[cfg(unix)]
+    {
+        Ok(HeldTerminal::adopt(master, child))
+    }
+    #[cfg(not(unix))]
+    {
+        let mut child = child;
+        end_started_step(&mut child);
+        let _ = master;
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// ADR-0160 Amendment A: a step's pipe agent the node checked becomes a held pipe agent: its process and the holder's ends of its
+/// stdin, stdout and stderr (what it writes on stderr goes to the holder's own, as a pipe agent the holder starts does). Unix only.
+/// On any error the process is ended and reaped first, so nothing is left that the holder no longer keeps.
+pub fn keep_step_pipes(
+    child: std::process::Child,
+    stdin: TerminalHandle,
+    stdout: TerminalHandle,
+    stderr: TerminalHandle,
+) -> io::Result<HeldProcess> {
+    #[cfg(unix)]
+    {
+        HeldProcess::adopt(child, stdin.fd, stdout.fd, stderr.fd)
+    }
+    #[cfg(not(unix))]
+    {
+        let mut child = child;
+        end_started_step(&mut child);
+        let _ = (stdin, stdout, stderr);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
 
 /// ADR-0079 decision 2: makes this process the leader of a session of its own, so nothing that ends its starter's session or group
 /// ends it. A process that already leads one is left as it is.

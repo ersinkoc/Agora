@@ -136,6 +136,12 @@ the raw syscall (322 on x86_64) with `""` and `AT_EMPTY_PATH`, as step 3 runs it
 | `execveat` of a descriptor opened from `/proc/PID/exe` of a running step, as the node opens `/proc/self/exe` | `agora (unconfined)` |
 | control: `execveat` of a descriptor of a byte-identical copy at another path | `unconfined` |
 | control: `execve` of that copy by its path | `unconfined` |
+| `execve("/proc/self/fd/N")` of an `O_RDONLY` descriptor of that path (2026-12-16, step 2's start) | `agora (unconfined)` |
+| `execve("/proc/self/fd/N")` of an `O_RDONLY \| O_CLOEXEC` descriptor (2026-12-16) | `agora (unconfined)` |
+| `execve("/proc/self/fd/N")` of an `O_PATH \| O_CLOEXEC` descriptor (2026-12-16) | `agora (unconfined)` |
+
+The three rows of 2026-12-16 (t-6584 step 2) were measured the same way, with the 0.3.77 root copy: the variant opens the descriptor
+and calls `execve` on its `/proc/self/fd` path, as `std::process::Command` does when the holder starts the step.
 
 **The commands:** save the script below as `probe.py` in an empty scratch folder and run `python3 -I probe.py <that folder>`.
 It needs no root and no node, and removes its copy when done.

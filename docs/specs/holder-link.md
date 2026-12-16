@@ -620,9 +620,11 @@ the held process.
 
 A confined agent survives its node's restart only if the holder is its parent ([ADR-0160 Amendment A](../adr/0160-a-confined-agent-starts-without-forking-the-node.md),
 card t-6584). Version 7 adds the frames for that. Step 1 of [the plan](../reviews/2026-12-12-confined-agents-survive-a-node-restart-plan.md)
-adds the frames, their encoding and the negotiation. The starts themselves come in steps 2 and 4 (Linux) and 7 (macOS). Until then a
-holder of version 7 answers every confined start `NotHere`. The design note is
-[2026-12-16-t6584-step-1-link-version-7.md](../reviews/2026-12-16-t6584-step-1-link-version-7.md).
+adds the frames, their encoding and the negotiation. Step 2 is the holder's half on Linux: it runs `StartStep` and keeps the agent
+starting until `Keep` (below). The node sends `StartStep` only from step 4. macOS's `StartConfined` is step 7: until then every holder
+answers it `NotHere`, and a holder anywhere but Linux answers `StartStep` `NotHere` too. The design notes are
+[2026-12-16-t6584-step-1-link-version-7.md](../reviews/2026-12-16-t6584-step-1-link-version-7.md) and
+[2026-12-16-t6584-step-2-holder-starts-the-step.md](../reviews/2026-12-16-t6584-step-2-holder-starts-the-step.md).
 
 ### Version negotiation
 Version 7 is version 6 plus the tags below. Nothing of 1 to 6 changes, and a holder speaks all seven, on every system.
@@ -673,7 +675,49 @@ is checked before anything runs, in steps 2 and 7.
 
 `Keep` comes once the node checked the agent (`NoNewPrivs`, the namespaces, or the sandbox). It makes the agent a held terminal or
 pipe agent, and the master that comes with it replaces the one sent with the start. The answer is `Ok`. `Keep` for an agent that is
-not starting is `Refused(UnknownAgent)`. These rules are built with the starts (steps 2, 4 and 7).
+not starting is `Refused(UnknownAgent)`. A `Keep` whose descriptors do not fit (a terminal's one master, a pipe agent's none) is
+`Refused(BadRequest)` and leaves the agent starting. A starting agent that ends by itself (its step refused the plan) is reaped on the
+holder's next tick and forgotten; its id is free again. These rules are built on Linux from step 2.
+
+### The holder's start (Linux, step 2)
+The holder answers a `StartStep` in this order, and runs nothing on any refusal (every descriptor that came is closed):
+1. The checks of every confined start above: version 7, attached, the descriptor count.
+2. A full holder (`MAX_HELD_AGENTS`, starting agents included) is `NotHere`: nothing ran, so the node starts the agent itself.
+3. The kind of each descriptor is `BadRequest` when wrong:
+   - the image is a regular file with an execute bit;
+   - the socket is a Unix stream socket;
+   - the master answers `TIOCGPTN`;
+   - the pipes are FIFOs open for writing (stdin) and reading (stdout, stderr).
+4. An id the holder keeps or is starting is `AgentExists`.
+5. It runs the image by its path `/proc/self/fd/N` as `agora start-step`:
+   - the socket on standard input, standard output and error on `/dev/null`, as the node's own start does;
+   - an empty environment;
+   - every descriptor from 3 close-on-exec;
+   - the parent-death signal `SIGHUP`, as a held terminal gets, with the holder's end caught by `getppid`.
+
+   The step makes its own session in both modes. AppArmor's profile attaches through `/proc/self/fd/N` as it does through `execveat`
+   ([the plan's measurement](../reviews/2026-12-12-confined-agents-survive-a-node-restart-plan.md#measured-the-profile-attaches-through-execveat-gmktec-2026-12-12)).
+6. The answer: `Spawned` once the step's `exec` happened, `Failed` when it did not.
+
+A terminal's master that came with `StartStep` is closed at once; the agent's final one comes with `Keep`. A pipe agent's three ends
+are kept for `Keep`, and what it writes on stderr goes to the holder's own stderr, as for a pipe agent the holder starts itself.
+
+### Tested (step 2, `crates/agora/tests/hold_step.rs`, Linux, a real holder)
+- **The step and its descriptors:** the step runs from the image as the holder's child with an empty environment, and it holds
+  nothing of the holder's beyond its socket and `/dev/null`.
+- **Listing:** it is listed only after `Keep`, and its id is taken meanwhile.
+- **Refusals and endings:**
+  - a step that refuses runs nothing and leaves no zombie;
+  - a starting agent ends on `Stop`, on `Release` and when the link closes;
+  - a step outlives no holder (the parent-death signal);
+  - a pipe agent is kept and its output reaches the node;
+  - descriptors of the wrong kind start nothing.
+- **Admission:** a program the step started is refused on the holder's link, because it is not the lock holder's child (a
+  `python3` client).
+- **Red proofs:** each test is seen failing with its piece removed: the parent-death signal, the reap, the end on detach and the
+  kind check. The `cloexec_from(3)` in the step's start is a second guard: the holder already closes what it inherited when it
+  starts.
+- **Full holder:** `hold::tests` checks that a full holder answers `NotHere` before looking at anything.
 
 ### Tested (step 1)
 - **The frames:** each new frame encodes and decodes back and matches its fixture, and damaged frames are refused.

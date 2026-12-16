@@ -19,9 +19,9 @@ use agora_i18n::key;
 use agora_node::holder_link::{
     agent_id_fits, holder_proof, key_path, proof_asked, read_frame, read_frame_beside, socket_path,
     write_frame, AgentInfo, AgentState, PipeData, Refusal, Reply, Request, StartPipeRequest,
-    StartRequest, TerminalInfo, VtPart, LINK_VERSION, LINK_VERSION_CONFINED, LINK_VERSION_PASS,
-    LINK_VERSION_PIPES, LINK_VERSION_TERMINAL_AGENT, LINK_VERSION_VT, MAX_FRAME, MAX_HELD_AGENTS,
-    PROOF_KEY_LEN, WRITE_SLICE,
+    StartRequest, StepMode, TerminalInfo, VtPart, LINK_VERSION, LINK_VERSION_CONFINED,
+    LINK_VERSION_PASS, LINK_VERSION_PIPES, LINK_VERSION_TERMINAL_AGENT, LINK_VERSION_VT, MAX_FRAME,
+    MAX_HELD_AGENTS, PROOF_KEY_LEN, WRITE_SLICE,
 };
 use agora_node::holder_note::info_path;
 pub(crate) use agora_node::holder_note::read_identity;
@@ -156,6 +156,17 @@ struct Agent {
     ending: Option<Instant>,
 }
 
+/// ADR-0160 Amendment A (t-6584 step 2): a confined start the holder ran (`StartStep`) that the node has not checked yet. It is in no
+/// `List` or `Attach`; `Keep` makes it a held agent, and a `Stop`, a `Release`, the link closing or its own end forgets it.
+struct Starting {
+    id: String,
+    /// The step's process, which becomes the agent once the step `exec`s it.
+    child: std::process::Child,
+    terminal: bool,
+    /// Pipes mode: the holder's ends of the agent's stdin, stdout and stderr (a terminal's master comes with `Keep`).
+    pipes: Vec<TerminalHandle>,
+}
+
 /// How long an ending agent gets to leave by itself before the holder reads its terminal for it.
 const ENDING_GRACE: Duration = Duration::from_millis(200);
 
@@ -256,6 +267,8 @@ pub(crate) struct Holder {
     listener: LocalListener,
     admit: Admit,
     agents: Vec<Agent>,
+    /// ADR-0160 Amendment A: confined starts the node has not kept yet.
+    starting: Vec<Starting>,
     /// ADR-0093: the structured agents.
     pipes: Vec<PipeAgent>,
     node: Option<Node>,
@@ -300,6 +313,7 @@ impl Holder {
             listener,
             admit,
             agents: Vec::new(),
+            starting: Vec::new(),
             pipes: Vec::new(),
             node: None,
             departed: Vec::new(),
@@ -336,6 +350,9 @@ impl Holder {
 
     /// `SIGTERM` (`agora down --agents`): every agent's group is asked to end, and killed when it has not within a few seconds.
     fn end_agents(&mut self) {
+        for mut s in std::mem::take(&mut self.starting) {
+            agora_platform::end_started_step(&mut s.child);
+        }
         for a in &self.agents {
             let _ = a.term.signal(HeldSignal::Terminate);
         }
@@ -388,8 +405,13 @@ impl Holder {
         true
     }
 
-    /// Notes agents that ended, and keeps what an ended agent's terminal still holds.
+    /// Notes agents that ended, and keeps what an ended agent's terminal still holds. A starting agent (ADR-0160 Amendment A) that
+    /// ended by itself (its step refused the plan, or failed before the agent's `exec`) is reaped and forgotten: no zombie is left,
+    /// and the node learns why from the step on its own socket.
     fn reap(&mut self) {
+        // Only an end that was collected forgets it: on an error it stays, so `Stop`, `Release` or the link closing still ends it.
+        self.starting
+            .retain_mut(|s| !matches!(s.child.try_wait(), Ok(Some(_))));
         for a in &mut self.pipes {
             if a.exit.is_none() {
                 a.exit = a.proc.try_wait().unwrap_or(None);
@@ -557,14 +579,142 @@ impl Holder {
             self.refuse(Refusal::BadRequest);
         } else {
             match request {
-                // No agent is starting before step 2: nothing to keep.
-                Request::Keep { .. } if beside.len() > 1 => self.refuse(Refusal::BadRequest),
-                Request::Keep { .. } => self.refuse(Refusal::UnknownAgent),
+                Request::StartStep { agent, mode, .. }
+                    if agora_platform::CONFINED_START_THROUGH_HOLDER =>
+                {
+                    self.start_step(agent, mode == StepMode::Terminal, beside);
+                    return false;
+                }
+                Request::Keep { agent } => {
+                    self.keep(agent, beside);
+                    return false;
+                }
+                // macOS's `StartConfined` is step 7; another system's start is never done here.
                 _ => self.refuse(Refusal::NotHere),
             }
         }
         drop(beside);
         false
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 2, Linux): runs the node's image as `agora start-step` with the step's socket as its standard
+    /// input, and keeps the agent starting until the node's `Keep`. Every descriptor is checked before anything runs; nothing is kept
+    /// on any refusal. A full holder answers `NotHere` (nothing ran: the node starts the agent itself), a failed start `Failed`.
+    fn start_step(&mut self, agent: String, terminal: bool, beside: Vec<TerminalHandle>) {
+        // Full first: nothing would run whatever came, so the node is told at once to start the agent itself.
+        if !self.has_room() {
+            self.log_full("start-step", &agent);
+            return self.refuse(Refusal::NotHere);
+        }
+        if !agora_platform::step_descriptors_fit(terminal, &beside) {
+            eprintln!("hold: start-step {agent:?} refused (BadRequest): its descriptors are not what the mode needs");
+            return self.refuse(Refusal::BadRequest);
+        }
+        if self.taken(&agent) {
+            return self.refuse(Refusal::AgentExists);
+        }
+        let mut beside = beside.into_iter();
+        let (Some(image), Some(socket)) = (beside.next(), beside.next()) else {
+            return self.refuse(Refusal::BadRequest);
+        };
+        // A terminal's master is the node's: the agent's final one comes with `Keep`, so this copy is closed here.
+        let pipes: Vec<TerminalHandle> = if terminal {
+            Vec::new()
+        } else {
+            beside.collect()
+        };
+        let child = match agora_platform::start_step_from_image(&image, socket) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!(
+                    "hold: start-step {agent:?} refused (Failed): the step did not start: {e}"
+                );
+                return self.refuse(Refusal::Failed);
+            }
+        };
+        drop(image);
+        let pid = child.id();
+        self.starting.push(Starting {
+            id: agent.clone(),
+            child,
+            terminal,
+            pipes,
+        });
+        self.send(&Reply::Spawned { agent, pid }, None);
+    }
+
+    /// ADR-0160 Amendment A: the node checked a starting agent; the holder keeps it from now on. A terminal agent's final master comes
+    /// beside the frame (exactly one, a pseudo-terminal master); a pipe agent's comes with none. Any other descriptor leaves it
+    /// starting and is `BadRequest`.
+    fn keep(&mut self, agent: String, beside: Vec<TerminalHandle>) {
+        let Some(i) = self.starting.iter().position(|s| s.id == agent) else {
+            return self.refuse(Refusal::UnknownAgent);
+        };
+        let terminal = self.starting[i].terminal;
+        let fits = if terminal {
+            beside.len() == 1 && agora_platform::is_pty_master(&beside[0])
+        } else {
+            beside.is_empty()
+        };
+        if !fits {
+            return self.refuse(Refusal::BadRequest);
+        }
+        let s = self.starting.swap_remove(i);
+        self.had_agents = true;
+        if terminal {
+            let Some(master) = beside.into_iter().next() else {
+                return self.refuse(Refusal::BadRequest);
+            };
+            let term = match agora_platform::keep_step_terminal(master, s.child) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("hold: keep {agent:?} refused (Failed): {e}");
+                    return self.refuse(Refusal::Failed);
+                }
+            };
+            self.agents.push(Agent {
+                id: agent,
+                term,
+                reader: None,
+                held: HeldBuffer::default(),
+                snapshot: None,
+                exit: None,
+                eof: false,
+                ending: None,
+            });
+            self.send(&Reply::Ok, None);
+            return;
+        }
+        let mut ends = s.pipes.into_iter();
+        let (Some(stdin), Some(stdout), Some(stderr)) = (ends.next(), ends.next(), ends.next())
+        else {
+            return self.refuse(Refusal::BadRequest);
+        };
+        let mut proc = match agora_platform::keep_step_pipes(s.child, stdin, stdout, stderr) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("hold: keep {agent:?} refused (Failed): {e}");
+                return self.refuse(Refusal::Failed);
+            }
+        };
+        let lines = PipeLines::default();
+        let wired = proc.take_io().and_then(|(stdin, stdout)| {
+            lines.spawn_reader(stdout).ok()?;
+            LineWriter::spawn(stdin).ok()
+        });
+        let Some(input) = wired else {
+            eprintln!("hold: keep {agent:?} refused (Failed): its output reader or input writer did not start");
+            proc.kill_and_reap();
+            return self.refuse(Refusal::Failed);
+        };
+        self.pipes.push(PipeAgent {
+            id: agent,
+            proc,
+            lines,
+            input: Some(input),
+            exit: None,
+        });
+        self.send(&Reply::Ok, None);
     }
 
     /// The node's link is gone. If its process ended too, every terminal is read into its buffer, so no agent blocks on a full
@@ -573,6 +723,10 @@ impl Holder {
         let Some(node) = self.node.take() else {
             return;
         };
+        // ADR-0160 Amendment A: nothing the node did not check is kept.
+        for mut s in std::mem::take(&mut self.starting) {
+            agora_platform::end_started_step(&mut s.child);
+        }
         if !node.watch.ended() {
             self.departed.push(node.watch);
         }
@@ -657,7 +811,24 @@ impl Holder {
     /// Whether one more agent may be kept (#983): every agent it keeps, terminal or pipe, running or ended and not yet released, is an
     /// entry of the one `List` reply, which must fit a frame. A start past it is `Failed`, and the node runs that agent itself.
     fn has_room(&self) -> bool {
-        self.agents.len() + self.pipes.len() < self.capacity
+        self.agents.len() + self.pipes.len() + self.starting.len() < self.capacity
+    }
+
+    /// Whether `id` names an agent the holder keeps or is starting.
+    fn taken(&self, id: &str) -> bool {
+        self.agents.iter().any(|a| a.id == id)
+            || self.pipes.iter().any(|p| p.id == id)
+            || self.starting.iter().any(|s| s.id == id)
+    }
+
+    /// Ends and forgets the starting agent `id`, if there is one (ADR-0160 Amendment A).
+    fn end_starting(&mut self, id: &str) -> bool {
+        let Some(i) = self.starting.iter().position(|s| s.id == id) else {
+            return false;
+        };
+        let mut s = self.starting.swap_remove(i);
+        agora_platform::end_started_step(&mut s.child);
+        true
     }
 
     /// The operational log (stderr: `run/hold.log` when the node started the holder) of a start refused because the holder is full.
@@ -790,6 +961,9 @@ impl Holder {
                 }
             }
             Request::Signal { agent, signal } => self.signal(&agent, signal),
+            Request::Stop { agent, .. } if self.end_starting(&agent) => {
+                self.send(&Reply::Ok, None);
+            }
             Request::Stop { agent, force } => self.signal(
                 &agent,
                 if force {
@@ -798,6 +972,9 @@ impl Holder {
                     HeldSignal::Terminate
                 },
             ),
+            Request::Release { agent } if self.end_starting(&agent) => {
+                self.send(&Reply::Ok, None);
+            }
             Request::Release { agent } => return self.release(&agent),
         }
         false
@@ -838,7 +1015,7 @@ impl Holder {
         if !agent_id_fits(&s.agent) || s.argv.is_empty() {
             return self.refuse(Refusal::BadRequest);
         }
-        if self.agent(&s.agent).is_some() || self.pipe(&s.agent).is_some() {
+        if self.taken(&s.agent) {
             return self.refuse(Refusal::AgentExists);
         }
         if !self.has_room() {
@@ -988,7 +1165,7 @@ impl Holder {
         if !agent_id_fits(&s.agent) || s.argv.is_empty() {
             return self.refuse(Refusal::BadRequest);
         }
-        if self.agent(&s.agent).is_some() || self.pipe(&s.agent).is_some() {
+        if self.taken(&s.agent) {
             return self.refuse(Refusal::AgentExists);
         }
         if !self.has_room() {
@@ -1350,10 +1527,35 @@ mod tests {
             rows: 24,
         }
         .encode();
-        // The right count: NotHere, nothing kept.
+        // The right count for a start no system's holder does yet (macOS's, step 7): NotHere, nothing kept.
         let three = handles(3);
+        let confined = Request::StartConfined {
+            start: StartRequest {
+                agent: "c1".into(),
+                argv: vec!["true".into()],
+                ..StartRequest::default()
+            },
+            pass_env: None,
+        }
+        .encode();
+        write_frame_beside(&mut node, &confined, &three.iter().collect::<Vec<_>>()).unwrap();
+        assert_eq!(answer(&mut holder, &mut node), refused(Refusal::NotHere));
+        list_is_empty(&mut holder, &mut node);
+        // A step start whose descriptors are of the right count but not of their kind (pipes, here) starts nothing: BadRequest where
+        // the holder starts steps (Linux), NotHere everywhere else.
+        write_frame_beside(&mut node, &step, &three.iter().collect::<Vec<_>>()).unwrap();
+        let expected = if agora_platform::CONFINED_START_THROUGH_HOLDER {
+            Refusal::BadRequest
+        } else {
+            Refusal::NotHere
+        };
+        assert_eq!(answer(&mut holder, &mut node), refused(expected));
+        list_is_empty(&mut holder, &mut node);
+        // A full holder: NotHere before anything is looked at, so the node starts the agent itself.
+        holder.capacity = 0;
         write_frame_beside(&mut node, &step, &three.iter().collect::<Vec<_>>()).unwrap();
         assert_eq!(answer(&mut holder, &mut node), refused(Refusal::NotHere));
+        holder.capacity = MAX_HELD_AGENTS;
         list_is_empty(&mut holder, &mut node);
         // Too few.
         let two = handles(2);
