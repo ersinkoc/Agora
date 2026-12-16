@@ -1,0 +1,1 @@
+- Addresses with port 0 or a malformed host part are refused wherever you enter a remote address, a passkey sign-in works when your Agora is reached by an IPv6 address or a host name typed in capitals, and the terminal client recognises a package runner given by path or as a `.bat` file.

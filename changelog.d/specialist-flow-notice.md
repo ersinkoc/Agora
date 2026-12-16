@@ -1,1 +1,0 @@
-- When a flow needs a new specialist selection, the board explains what changed and which part to review (ADR-0185).
