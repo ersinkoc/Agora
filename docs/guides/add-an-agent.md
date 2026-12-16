@@ -89,6 +89,11 @@ switch views. What you can read depends on what the tool saves.
 
 Choose **Terminal** to return to live output and type directly into the running tool.
 
+After a connection drops, the terminal shows the current screen again. Scroll up to the **Reconnected**
+line to see where output may be missing. Full-screen tools show a brief notice instead. To request
+recent lines the machine still keeps, reload the page. A reload replaces this window's history, so
+copy any older lines you want to keep first.
+
 ## Write and search messages
 
 When a message box is available, choose **Large editor** for a longer request and a character count.

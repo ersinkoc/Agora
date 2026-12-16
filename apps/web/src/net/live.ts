@@ -235,7 +235,7 @@ export function connectLive(o: LiveOptions): Live {
   // has a terminal with history of its own and every later subscription (a reconnect, the hub ending a relay that fell behind) asks
   // for none (`historyToAsk`). `pairing`: the history frames of the current subscription, held for its snapshot; reset whenever a
   // subscription starts or ends, so history never reaches another subscription's snapshot.
-  const terminals = new Map<number, { node: string; terminalId: string; onEvent: (e: TerminalEvent) => void; size?: { cols: number; rows: number }; history: number; painted: boolean; pairing: ReturnType<typeof historyPairing> } & Due>();
+  const terminals = new Map<number, { node: string; terminalId: string; onEvent: (e: TerminalEvent) => void; size?: { cols: number; rows: number }; history: number; painted: boolean; reconnecting?: boolean; pairing: ReturnType<typeof historyPairing> } & Due>();
 
   const chats = new Map<number, { node: string; agentId: string; onLines: (lines: ChatLine[], replace: boolean) => void } & Due>();
 
@@ -341,7 +341,10 @@ export function connectLive(o: LiveOptions): Live {
     refusals = heard ? 0 : dropped ? refusals + 1 : refusals;
     for (const p of pending.values()) p.reject(new CommandError('node.offline'));
     // History whose snapshot never came belongs to a subscription that is over.
-    for (const t of terminals.values()) t.pairing.reset();
+    for (const t of terminals.values()) {
+      t.pairing.reset();
+      t.reconnecting = t.painted;
+    }
     pending.clear();
     if (refusals >= 2 && !closed) { closed = true; unwake(); o.onRejected?.(); return; }
     if (closed) return;
@@ -502,13 +505,20 @@ export function connectLive(o: LiveOptions): Live {
           // The hub ended the relay (slow client, node left, exit): ask again for a fresh snapshot. History of this relay whose
           // snapshot never came is dropped.
           t.pairing.reset();
+          t.reconnecting = t.painted;
           const id = f.streamId;
           resubscribe(terminals, id, 500, () => subscribeTerminal(id));
           return;
         }
         const d = decodeTerminalFrame(f.kind, f.payload);
         const e = d && t.pairing.frame(d);
-        if (e?.type === 'snapshot') t.painted = true;
+        if (e?.type === 'snapshot') {
+          // Consume the gap once, even if the relay needed several retries. A resize or a
+          // repaint within the same subscription does not mean the window disconnected.
+          if (t.reconnecting && !e.history) e.reconnected = true;
+          t.reconnecting = false;
+          t.painted = true;
+        }
         if (later) {
           if (e?.type === 'data') e.done = owing(s, f.payload.length);
           else owe(s, f.payload.length);

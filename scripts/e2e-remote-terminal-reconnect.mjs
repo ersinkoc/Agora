@@ -1,5 +1,5 @@
 // A two-node browser check through a disposable hub restart. See browser-harness.mjs for prerequisites.
-// Add --require-automatic-history to reproduce the ADR-0100 decision 2 gap for output that scrolls offscreen during the outage.
+// --require-automatic-history exercises ADR-0100 decision 2: one gap line on reconnect, full retained history on a fresh attach.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -8,6 +8,8 @@ import { startStack } from './browser-harness.mjs';
 
 if (process.env.AGORA_REMOTE_ORIGIN) throw new Error('Requires a disposable local hub');
 const overflow = process.argv.includes('--require-automatic-history');
+const alternate = process.argv.includes('--alternate-screen');
+if (alternate && overflow) throw new Error('An alternate screen has no scrollback');
 const timeout = 30_000;
 
 let socketClosed = false;
@@ -38,7 +40,7 @@ try {
   }
   writeFileSync(script, `
 [[frame]]
-text = "REMOTE-BEFORE\\n"
+text = ${JSON.stringify((alternate ? '\x1b[?1049h' : '') + 'REMOTE-BEFORE\n')}
 [[frame]]
 wait_file = ${JSON.stringify(duringGate)}
 text = ${JSON.stringify(during.join('\n') + '\n')}
@@ -68,6 +70,7 @@ AGORA_FAKE_AGENT_HOME = ${JSON.stringify(proofDir)}
   await page.goto(url);
   const rows = page.locator('.xterm-rows:visible').first();
   const marker = text => rows.getByText(text, { exact: true });
+  const gap = 'Reconnected · Output while offline may be missing';
   await marker('REMOTE-BEFORE').waitFor({ timeout });
 
   socketClosed = false;
@@ -81,6 +84,23 @@ AGORA_FAKE_AGENT_HOME = ${JSON.stringify(proofDir)}
   startHub();
   await marker(overflow ? 'REMOTE-SCREEN' : 'REMOTE-DURING').waitFor({ timeout });
   assert.equal(page.url(), url, 'the original window kept the same remote agent');
+  // The new divider belongs in scrollback immediately above the live screen, never in the agent's output.
+  assert.equal(await marker(gap).count(), 0);
+  if (alternate) {
+    const note = page.locator('.terminal-float').getByText(gap, { exact: true });
+    await note.waitFor({ timeout });
+    if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'terminal-reconnect-alt.png') });
+    await note.waitFor({ state: 'hidden', timeout });
+  } else {
+    const screen = page.locator('.xterm-screen:visible').first();
+    await screen.hover();
+    await page.mouse.wheel(0, -300);
+    await marker(gap).first().waitFor({ timeout });
+    assert.equal(await marker(gap).count(), 1, 'one divider per reconnect');
+    if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'terminal-reconnect.png') });
+    await page.mouse.wheel(0, 300);
+    await marker(gap).first().waitFor({ state: 'hidden', timeout });
+  }
   if (!overflow) {
     assert.equal(await marker('REMOTE-BEFORE').count(), 1, 'pre-outage output appears once');
   }
@@ -89,20 +109,20 @@ AGORA_FAKE_AGENT_HOME = ${JSON.stringify(proofDir)}
   assert.deepEqual(errors, []);
 
   if (overflow) {
-    const historyHasMarker = async () => {
+    const historyHasMarker = async (text) => {
       await page.locator('.xterm-helper-textarea:visible').first().focus();
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+Shift+f');
       const find = page.getByRole('searchbox', { name: 'Find in terminal' });
-      await find.fill('REMOTE-DURING');
+      await find.fill(text);
       const found = (await find.getAttribute('aria-invalid')) !== 'true';
       await find.press('Escape');
       return found;
     };
-    const automatic = await historyHasMarker();
+    assert.equal(await historyHasMarker('REMOTE-DURING'), false, 'a reconnect keeps local history without a second replay');
     await page.reload();
     await marker('REMOTE-AFTER').waitFor({ timeout });
-    assert.ok(await historyHasMarker(), 'the node retained the marker and a fresh attach recovered it');
-    assert.ok(automatic, 'automatic reconnect omitted the retained outage scrollback');
+    assert.ok(await historyHasMarker('REMOTE-DURING'), 'the node retained the marker and a fresh attach recovered it');
+    assert.equal(await historyHasMarker(gap), false, 'the local divider never reached the node');
   } else {
     assert.equal(await marker('REMOTE-DURING').count(), 1, 'outage output appears once');
   }

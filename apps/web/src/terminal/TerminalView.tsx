@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { binaryBytes, inputBytes, snapshotAfterSize } from './frames';
+import { reconnectLine } from './reconnectLine';
 import { TerminalFloat } from './TerminalFloat';
 import { ClipboardShare, fitsClipboardText } from '../components/clipboardShare';
 import { FindBar } from './FindBar';
@@ -88,6 +89,7 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
   const [link, setLink] = useState<string | undefined>(undefined);
   const [pluginHint, setPluginHint] = useState<string | undefined>();
   const [pluginNote, setPluginNote] = useState<string | undefined>();
+  const [gapNote, setGapNote] = useState(false);
   useEffect(() => {
     if (!pluginNote) return;
     const timer = window.setTimeout(() => setPluginNote(undefined), 3_000);
@@ -181,9 +183,19 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
         el.toggleAttribute('data-smaller', sizing.smaller());
       },
     });
+    let gapTimer: number | undefined;
     const ordered = snapshotAfterSize((e) => {
       if (e.type === 'data') r.write(e.bytes, e.done);
-      else if (e.type === 'snapshot') r.reset(e.bytes, e.history);
+      else if (e.type === 'snapshot') {
+        const gap = e.reconnected && !e.history;
+        const line = gap ? reconnectLine(e.bytes, t('terminal-reconnected')) : undefined;
+        if (gap) {
+          window.clearTimeout(gapTimer);
+          setGapNote(!line);
+          if (!line) gapTimer = window.setTimeout(() => setGapNote(false), 6000);
+        }
+        r.reset(e.bytes, e.history ?? line);
+      }
       else if (e.type === 'resize') sizing.resized({ cols: e.cols, rows: e.rows });
     });
     // A new renderer has no history of its own: it asks for as much as it keeps (ADR-0100; the node caps it at what it keeps).
@@ -229,6 +241,8 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
       window.removeEventListener('agora-terminal-prefs', onPrefs);
       if (prefsRaf !== undefined) cancelAnimationFrame(prefsRaf);
       window.clearTimeout(bell.current);
+      window.clearTimeout(gapTimer);
+      setGapNote(false);
       delete el.dataset.bell;
       window.removeEventListener('agora-terminal-size', onSize);
       window.removeEventListener('agora-theme', onSize);
@@ -276,7 +290,7 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
           if (sourceNow.current === offer.source) share?.({ text: offer.text, source: offer.agent ? { agent: offer.agent } : undefined });
         } : undefined}
         onCopy={copyOffer} offerCopyFailed={offerCopyFailed}
-        onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} note={pluginNote ?? (dropNote && t(dropNoteKey(dropNote)))} />
+        onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} note={pluginNote ?? (dropNote && t(dropNoteKey(dropNote))) ?? (gapNote ? t('terminal-reconnected') : undefined)} />
     </div>
   );
   if (!touch) return view;

@@ -43,6 +43,7 @@ palette-hint = Press Ctrl+K or ⌘K to search, N for the next agent that needs y
 
 focus-back = Back to Home
 focus-terminal = Terminal
+terminal-reconnected = Reconnected · Output while offline may be missing
 focus-terminal-placeholder = The live terminal appears here once this window is connected to your machines.
 focus-why = Why is this shown?
 focus-why-agent = The agent reported this itself.

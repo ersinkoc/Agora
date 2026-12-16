@@ -43,6 +43,7 @@ palette-hint = Aramak için Ctrl+K veya ⌘K, sizi bekleyen sıradaki ajan için
 
 focus-back = Ana sayfaya dön
 focus-terminal = Terminal
+terminal-reconnected = Yeniden bağlandı · Bağlantı kesikken çıkan satırlar eksik olabilir
 focus-terminal-placeholder = Bu pencere makinelerinize bağlandığında canlı terminal burada görünür.
 focus-why = Bu neden gösteriliyor?
 focus-why-agent = Ajan bunu kendisi bildirdi.

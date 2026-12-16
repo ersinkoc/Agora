@@ -939,6 +939,30 @@ describe('terminal history (ADR-0100 decision 2)', () => {
     live.close();
   });
 
+  it('marks just the first repaint after each interruption of an already painted terminal', async () => {
+    const { live, sockets, deliver, reconnect } = open();
+    const gaps: boolean[] = [];
+    live.terminal('laptop', 't-1').connect(e => {
+      if (e.type === 'snapshot') gaps.push(!!e.reconnected);
+    }, { historyLines: 5000 });
+    const paint = () => deliver(sockets.at(-1) as FakeSocket, 3, 1, new Uint8Array([65]));
+    await reconnect(); // failed before the first screen
+    paint();
+    paint();
+    await reconnect();
+    await reconnect(); // no screen between retries
+    paint();
+    paint();
+    const relay = await reconnect();
+    paint();
+    deliver(relay, 3, STREAM_CLOSE, new Uint8Array());
+    await new Promise((r) => setTimeout(r, 600));
+    paint();
+    paint();
+    expect(gaps).toEqual([false, false, true, false, true, true, false]);
+    live.close();
+  });
+
   // Codex review of #964: history from a subscription whose screen never came must not be painted with a later subscription's screen,
   // and retries that each lose their screen never pile up more than one replay.
   it('drops history whose screen never came when the connection is lost or the relay ends, and never holds more than one replay', async () => {
