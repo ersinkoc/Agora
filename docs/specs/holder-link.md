@@ -702,6 +702,35 @@ The holder answers a `StartStep` in this order, and runs nothing on any refusal 
 A terminal's master that came with `StartStep` is closed at once; the agent's final one comes with `Keep`. A pipe agent's three ends
 are kept for `Keep`, and what it writes on stderr goes to the holder's own stderr, as for a pipe agent the holder starts itself.
 
+### How the node uses it (Linux, step 4)
+The node sends `StartStep` only for a confined terminal agent, only when the owner's policy says `sandbox.hold = on` (exactly `on`;
+anything else, and no line, is off), and only to a holder of link version 7. Everything else starts as before: an older holder, an
+id the link cannot carry, a Shell, an adapter (step 6), and every other system. The start is the node's own confined start with the
+step's spawn handed to the holder (`agora_platform::spawn_confined_through_holder`):
+1. **The plan as for its own start.** The node builds its plan: the ruleset, the held folder, the namespace plan, the terminal pair
+   and the login's pipe. It sends `StartStep` with its own image (`/proc/self/exe`), the step's end of the socket and a copy of the
+   master, then closes its copies of them.
+2. **The answer:**
+   - **`Spawned`:** it converses with the step on its own end (`linuxstep::converse`).
+   - **`NotHere`:** the same start runs the step itself with the same plan. The login's pipe is taken once, so this is never a
+     second start.
+   - **`AgentExists`:** an earlier run of the id is ended with `Stop` and `Release`, and only once both answered is `StartStep`
+     sent once more.
+   - **`Failed`, any other refusal, or a link that fails:** the start fails, and what the holder may have started is ended.
+3. **The check.** Before it trusts the agent, the node reads `/proc/<pid>/status` once, for the pid `Spawned` named. Its parent must
+   be the holder and `NoNewPrivs` must be 1. When namespaces were planned, its user and mount namespaces must not be the node's. Its
+   start time is read before and after, so a reused number is never trusted.
+4. **`Keep`.** It carries the final master: the agent's own when the step made one, else the node's. The node then reads the agent
+   as every held terminal agent, with the master for its output and the holder for its status and signals.
+5. **Failures:** a failed check, a `Keep` refused, or a terminal the node cannot read sends `Stop` and `Release` (ending a starting
+   agent, which no `List` shows) and fails the start.
+6. **A link that fails** (an answer lost after the holder acted, say a `Keep` it made) breaks the node's session, and the node closes
+   that link at once, not when the session's last user lets it go. The holder sees its node gone and ends what was starting. The
+   node's next session attaches and ends what the holder still keeps that this node no longer tracks, as for any agent of a broken
+   link. A debug build can lose every `Keep` answer on purpose (`AGORA_TEST_LOSE_KEEP_REPLY`) for the test that proves it.
+
+`agora doctor` says which way confined agents start (`confined-held`, `confined-not-held`, Linux).
+
 ### Tested (step 2, `crates/agora/tests/hold_step.rs`, Linux, a real holder)
 - **The step and its descriptors:** the step runs from the image as the holder's child with an empty environment, and it holds
   nothing of the holder's beyond its socket and `/dev/null`.

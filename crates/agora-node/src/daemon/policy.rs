@@ -739,6 +739,9 @@ pub fn policy_of(text: &str) -> Policy {
                     p.resume.no_restore_permissions = v.trim() != "true"
                 }
                 "sandbox" => p.sandbox.settings_mut().level = crate::sandbox::Level::parse(v),
+                // ADR-0160 Amendment A: only `on` turns it on; a typo (or `ON`) is off, which never keeps more than before. The last
+                // line wins, as for `sandbox`.
+                "sandbox.hold" => p.sandbox.settings_mut().hold = v.trim() == "on",
                 "skip_permissions" => {
                     // `"forbid"` as the ADR writes it means the same as `forbid`.
                     let v = v.trim();
@@ -943,6 +946,43 @@ mod quota_share_tests {
         let typo = read("quota.share_to_projects = ture\n");
         assert!(!typo.quota_share_to_projects);
         assert_eq!(typo.problems.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 4): `sandbox.hold` is on only for exactly `on`, read as `sandbox` is read: trimmed, any
+    /// other value (`ON`, `true`, a typo, quoted) is off and never widens anything, the last line wins, and a missing line or file is
+    /// off.
+    #[test]
+    fn confined_agents_are_held_only_when_the_policy_says_exactly_on() {
+        let dir = std::env::temp_dir().join(format!("agora-hold-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |text: &str| {
+            let f = dir.join("policy");
+            std::fs::write(&f, text).unwrap();
+            read_policy(&f).sandbox.hold()
+        };
+        assert!(!read_policy(&dir.join("absent")).sandbox.hold());
+        assert!(!read("sandbox = worktree\n"));
+        assert!(read("sandbox.hold = on\n"));
+        assert!(read("  sandbox.hold   =   on  \n"));
+        assert!(!read("sandbox.hold = off\n"));
+        for other in ["ON", "On", "true", "yes", "\"on\"", "onn", ""] {
+            assert!(!read(&format!("sandbox.hold = {other}\n")), "{other:?}");
+        }
+        // The last line wins, as for `sandbox`.
+        assert!(read("sandbox.hold = off\nsandbox.hold = on\n"));
+        assert!(!read("sandbox.hold = on\nsandbox.hold = off\n"));
+        assert!(!read("sandbox.hold = on\nsandbox.hold = ON\n"));
+        let both = |text: &str| {
+            let f = dir.join("policy");
+            std::fs::write(&f, text).unwrap();
+            read_policy(&f).sandbox.level_for("p", "k")
+        };
+        assert_eq!(
+            both("sandbox = worktree\nsandbox = off\n"),
+            crate::sandbox::Level::Off,
+            "the rule sandbox.hold follows"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

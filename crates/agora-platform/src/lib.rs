@@ -148,6 +148,95 @@ pub fn step_descriptors_fit(terminal: bool, beside: &[TerminalHandle]) -> bool {
     }
 }
 
+/// ADR-0160 Amendment A (t-6584 step 4): what the holder answered when asked to run a confined start's step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldSpawn {
+    /// The step runs as the holder's child, this process.
+    Spawned(u32),
+    /// The holder cannot do it here (full, or another system's start): nothing ran.
+    NotHere,
+}
+
+/// ADR-0160 Amendment A (t-6584 step 4): a confined terminal start that asked the holder first.
+pub enum ConfinedStart {
+    /// The holder runs the agent: its process id and its final master. The node checks it ([`confined_as_planned`]) and keeps it.
+    Held { pid: u32, master: TerminalHandle },
+    /// The holder could not (`NotHere`): the node started it itself, as without a holder.
+    Here(Box<dyn Pty>),
+}
+
+/// ADR-0160 Amendment A (t-6584 step 4): [`spawn_in`] of a confined terminal agent through the start step, asking `ask` (the node's
+/// holder link) to run the step first; see [`ConfinedStart`]. `Unsupported`, with nothing started, where the node does not start
+/// terminals through the step (not Linux, or the node never chose it) or `config` is not confined: the caller starts it as before.
+pub fn spawn_confined_through_holder(
+    config: &PtyConfig,
+    folder: Option<&HeldFolder>,
+    ask: &mut dyn FnMut(&[&TerminalHandle]) -> io::Result<HeldSpawn>,
+) -> io::Result<ConfinedStart> {
+    #[cfg(target_os = "linux")]
+    {
+        let step = unix::own_step().ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
+        spawn_confined_through_holder_with_step(config, folder, step, ask)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (config, folder, ask);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// [`spawn_confined_through_holder`] with the step's program given (the tests of the agora crate run as another program than
+/// agora). `Unsupported` where [`START_STEP_SUPPORTED`] is false or `config` is not confined.
+#[doc(hidden)]
+pub fn spawn_confined_through_holder_with_step(
+    config: &PtyConfig,
+    folder: Option<&HeldFolder>,
+    step: &std::path::Path,
+    ask: &mut dyn FnMut(&[&TerminalHandle]) -> io::Result<HeldSpawn>,
+) -> io::Result<ConfinedStart> {
+    #[cfg(target_os = "linux")]
+    {
+        if config.sandbox.is_none() {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        }
+        check_start(config)?;
+        match unix::start_child_with(config, folder, false, false, Some(step), Some(ask))? {
+            (unix::Started::Held(pid), master) => Ok(ConfinedStart::Held {
+                pid,
+                master: TerminalHandle { fd: master.into() },
+            }),
+            (unix::Started::Child(child), master) => {
+                Ok(ConfinedStart::Here(unix::start_reader(child, master)?))
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (config, folder, step, ask);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// ADR-0160 Amendment A: whether a confined start of `config` plans namespaces of its own (ADR-0151), as [`spawn_in`] decides it.
+pub fn namespaces_planned(config: &PtyConfig) -> bool {
+    config.sandbox.is_some() && agent_namespaces() == NamespaceSupport::Yes
+}
+
+/// ADR-0160 Amendment A (t-6584 step 4): whether `pid`, which the holder `holder` answered for a confined start, is that agent and
+/// confined as planned: its parent is the holder, `NoNewPrivs` is set, and with `namespaces` its user and mount namespaces are its
+/// own. Its start time is read before and after, so a reused process number is never trusted. `false` on every other system.
+pub fn confined_as_planned(pid: u32, holder: u32, namespaces: bool) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::confined_as_planned(pid, holder, namespaces)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, holder, namespaces);
+        false
+    }
+}
+
 /// ADR-0160 Amendment A (t-6584 step 2): whether this system's holder starts the confining step itself (`StartStep`): Linux. Every
 /// other holder answers a confined start `NotHere` (macOS's `StartConfined` is step 7).
 pub const CONFINED_START_THROUGH_HOLDER: bool = cfg!(target_os = "linux");

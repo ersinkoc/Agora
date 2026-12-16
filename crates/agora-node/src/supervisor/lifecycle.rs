@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// ADR-0160 Amendment A (t-6584 step 4): what [`Supervisor::launch_held_confined`] did.
+pub(super) enum HeldConfined {
+    /// The holder runs it and keeps it: the node checked it.
+    Kept(TerminalHandle),
+    /// The node started it in the same start (the holder could not), or the start failed: the node's own start's result.
+    Here(std::io::Result<Box<dyn agora_platform::Pty>>),
+    /// Not asked: the caller starts it as before.
+    NotTried,
+}
+
 impl Supervisor {
     fn terminal_argv(&self, kind: &str, argv: &[String], confined: bool) -> Vec<String> {
         self.kinds
@@ -253,6 +263,13 @@ impl Supervisor {
         } else {
             None
         };
+        // ADR-0160 Amendment A (t-6584 step 4): a confined agent asks the holder to run its step when the owner's policy says
+        // `sandbox.hold = on`; it is started by the node when the holder cannot (an older one, a full one, another system).
+        let confined_holder = if cfg.sandbox.is_some() && self.sandbox.hold() && !extras.not_held {
+            self.holder.clone()
+        } else {
+            None
+        };
         // t-4575: whether this start gives the agent namespaces of its own (ADR-0151), what an update under the running node can break.
         let namespaced = cfg.sandbox.is_some()
             && agora_platform::agent_namespaces() == agora_platform::NamespaceSupport::Yes;
@@ -262,6 +279,7 @@ impl Supervisor {
             level: sb.level.name(),
             cfg,
             holder,
+            confined_holder,
             terminal: self.cfg.terminal,
             launch_file,
             scoped,
@@ -296,6 +314,132 @@ impl Supervisor {
                 LoginRoute::Environment
             }
             _ => LoginRoute::Descriptor,
+        }
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 4): a confined terminal agent's start that asks `hub`'s holder to run its step. The holder
+    /// keeps it once the node checked it ([`HeldConfined::Kept`]); a holder that cannot (`NotHere`) has the node start it in the same
+    /// start ([`HeldConfined::Here`], with the node's own start's result); a holder below link version 7, an id the link cannot carry
+    /// or a node that does not start terminals through the step are [`HeldConfined::NotTried`]. A start the holder ran that the node
+    /// does not keep (its step refused, the check failed, the link failed) is ended there (`Stop` and `Release`), and its start
+    /// fails: a spawn the holder made is never followed by a second start.
+    pub(super) fn launch_held_confined(
+        hub: &HolderHub,
+        terminal_options: TerminalOptions,
+        id: &AgentId,
+        cfg: &PtyConfig,
+        folder: Option<&agora_platform::HeldFolder>,
+    ) -> HeldConfined {
+        if !crate::holder_link::agent_id_fits(id.as_str()) {
+            return HeldConfined::NotTried;
+        }
+        let Some(session) = hub.session() else {
+            return HeldConfined::NotTried;
+        };
+        if !session.confined() {
+            return HeldConfined::NotTried;
+        }
+        let mut asked = false;
+        let mut spawned = None;
+        let mut link_failed = false;
+        let started = {
+            let mut retried = false;
+            let mut ask = |beside: &[&agora_platform::TerminalHandle]| -> std::io::Result<agora_platform::HeldSpawn> {
+                asked = true;
+                loop {
+                    match session.start_step(id.as_str(), cfg.cols, cfg.rows, beside) {
+                        Ok(pid) => {
+                            spawned = Some(pid);
+                            return Ok(agora_platform::HeldSpawn::Spawned(pid));
+                        }
+                        Err(LinkError::Refused(HolderRefusal::NotHere, _)) => {
+                            return Ok(agora_platform::HeldSpawn::NotHere)
+                        }
+                        // An earlier run of this id is still in the holder: ended, and asked once more only after its `Stop` and
+                        // `Release` were answered, so two copies never run.
+                        Err(LinkError::Refused(HolderRefusal::AgentExists, _)) if !retried => {
+                            retried = true;
+                            session
+                                .end_starting(id.as_str())
+                                .map_err(|e| std::io::Error::other(e.to_string()))?;
+                        }
+                        // `Failed` (its spawn failed: never a second start), `BadRequest` and the rest: the start fails.
+                        Err(LinkError::Refused(code, _)) => {
+                            return Err(std::io::Error::other(format!(
+                                "the holder refused the confined start: {code:?}"
+                            )))
+                        }
+                        // The frame may have reached it: whatever it started is ended below.
+                        Err(e) => {
+                            link_failed = true;
+                            return Err(std::io::Error::other(e.to_string()));
+                        }
+                    }
+                }
+            };
+            agora_platform::spawn_confined_through_holder(cfg, folder, &mut ask)
+        };
+        // What the holder may have started and the node will not keep is ended there. On a session that broke (its link is closed at
+        // once, `HolderSession::call`) the holder ended what was starting when it saw the link go; a new session ends what it kept that
+        // this node no longer tracks, a `Keep` whose answer was lost (`HolderHub::session`, `end_unadopted_all`).
+        // A live session is asked first; one that broke, before or during that, leaves it to the new session (agent-246's read).
+        let end = || {
+            if !session.gone() && session.end_starting(id.as_str()).is_ok() {
+                return;
+            }
+            if session.gone() {
+                let _ = hub.session();
+            }
+        };
+        let failed = |why: &str| HeldConfined::Here(Err(std::io::Error::other(why.to_string())));
+        match started {
+            Err(e) if !asked && e.kind() == std::io::ErrorKind::Unsupported => {
+                HeldConfined::NotTried
+            }
+            Err(e) => {
+                if spawned.is_some() || link_failed {
+                    end();
+                }
+                HeldConfined::Here(Err(e))
+            }
+            Ok(agora_platform::ConfinedStart::Here(pty)) => HeldConfined::Here(Ok(pty)),
+            Ok(agora_platform::ConfinedStart::Held { pid, master }) => {
+                // The process the holder answered for, checked before anything trusts it: its parent is this holder, `NoNewPrivs`
+                // is set, the namespaces planned are its own, and it is the same process throughout (its start time).
+                if spawned != Some(pid)
+                    || !agora_platform::confined_as_planned(
+                        pid,
+                        session.pid,
+                        agora_platform::namespaces_planned(cfg),
+                    )
+                {
+                    end();
+                    return failed("the agent the holder started is not confined as planned");
+                }
+                // The holder gets its own copy beside the frame; this one stays the node's, for the agent's output.
+                let kept = session.keep(id.as_str(), &master);
+                if kept.is_err() {
+                    end();
+                    return failed("the holder did not keep the confined agent");
+                }
+                let made = agora_platform::held_pty(master, pid, session.control_of(id.as_str()))
+                    .and_then(|pty| {
+                        TerminalHandle::start_held(
+                            pty,
+                            terminal_options,
+                            &[],
+                            None,
+                            session.supports_vt(),
+                        )
+                    });
+                match made {
+                    Ok(t) => HeldConfined::Kept(t),
+                    Err(_) => {
+                        end();
+                        failed("the confined agent's terminal could not be read")
+                    }
+                }
+            }
         }
     }
 

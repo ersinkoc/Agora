@@ -89,6 +89,20 @@ pub fn login_route(link_version: u16) -> LoginRoute {
     }
 }
 
+/// A test seam, compiled into a debug build only (a release build has neither the variable's name nor the code that reads it):
+/// with `AGORA_TEST_LOSE_KEEP_REPLY` set, every `Keep` the holder made is answered as a link that failed
+/// (`crates/agora/tests/node_start_step.rs`).
+#[cfg(debug_assertions)]
+fn test_lose_keep_reply() -> bool {
+    std::env::var_os("AGORA_TEST_LOSE_KEEP_REPLY").is_some()
+}
+
+/// The seam described above: never in a release build.
+#[cfg(not(debug_assertions))]
+fn test_lose_keep_reply() -> bool {
+    false
+}
+
 fn to_io(e: LinkError) -> io::Error {
     match e {
         LinkError::Io(e) => e,
@@ -110,7 +124,8 @@ impl HolderSession {
         if self.gone() {
             return Err(LinkError::Closed);
         }
-        let r = f(&mut self.client());
+        let mut client = self.client();
+        let r = f(&mut client);
         if matches!(
             r,
             Err(LinkError::Io(_)
@@ -118,9 +133,56 @@ impl HolderSession {
                 | LinkError::Malformed(_)
                 | LinkError::NotSent(_))
         ) {
+            // ADR-0160 Amendment A (agent-246's read of t-6584 step 4): the link is closed at once, not when the last holder of this
+            // session lets go, so the holder sees its node gone (it ends what was starting) and the node's next session can attach
+            // and end what it no longer tracks ([`HolderHub::session`]).
             self.broken.store(true, Ordering::Release);
+            let _ = client.shutdown();
         }
         r
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 4): the holder runs a confined start's step: it spoke link version 7, on a system whose
+    /// holder starts it.
+    pub(crate) fn confined(&self) -> bool {
+        self.link_version >= crate::holder_link::LINK_VERSION_CONFINED
+            && agora_platform::CONFINED_START_THROUGH_HOLDER
+    }
+
+    /// ADR-0160 Amendment A: see [`Client::start_step`].
+    pub(crate) fn start_step(
+        &self,
+        agent: &str,
+        cols: u16,
+        rows: u16,
+        beside: &[&TerminalHandle],
+    ) -> Result<u32, LinkError> {
+        self.call(|c| c.start_step(agent, cols, rows, beside))
+    }
+
+    /// ADR-0160 Amendment A: see [`Client::keep`].
+    pub(crate) fn keep(&self, agent: &str, master: &TerminalHandle) -> Result<(), LinkError> {
+        let kept = self.call(|c| c.keep(agent, master));
+        if kept.is_ok() && test_lose_keep_reply() {
+            // What a link that fails after the holder kept the agent looks like: the session breaks and its link is closed.
+            self.broken.store(true, Ordering::Release);
+            let _ = self.client().shutdown();
+            return Err(LinkError::Io(io::Error::from(io::ErrorKind::TimedOut)));
+        }
+        kept
+    }
+
+    /// ADR-0160 Amendment A: ends a confined start the node did not keep, whether it is still starting (in no list, so
+    /// [`Self::end_agent`] would not see it) or was kept: `Stop` and `Release`, where `UnknownAgent` means there is nothing of it.
+    pub(crate) fn end_starting(&self, agent: &str) -> Result<(), LinkError> {
+        let gone = |r: Result<(), LinkError>| match r {
+            Err(LinkError::Refused(crate::holder_link::Refusal::UnknownAgent, _)) => Ok(()),
+            other => other,
+        };
+        gone(self.stop(agent, true))?;
+        // A kept agent's end is collected before it can be released; a starting one is forgotten by the `Stop` already.
+        self.end_agent(agent).map_err(LinkError::Io)?;
+        gone(self.release(agent))
     }
 
     pub(crate) fn supports_vt(&self) -> bool {

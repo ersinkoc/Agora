@@ -361,6 +361,8 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         // ADR-0083: what keeps a confined agent off the user's other sockets here, and which variables the node leaves out.
         out.extend(socket_checks(&sandbox));
         out.extend(namespaces_check(std::env::consts::OS, namespaces));
+        // ADR-0160 Amendment A: whether confined agents start through the holder (and outlive the node's restart).
+        out.extend(hold_check(std::env::consts::OS, policy.sandbox.hold()));
         out.extend(shm_check(namespaces));
         // t-2858: the folder the doctor runs in (normally the project's), when a confined start there would be refused for its label
         // (`label_failed`, a data volume's default ACL): the one command that fits it, `agora confinement prepare-folder`.
@@ -1066,6 +1068,20 @@ fn namespaces_check(os: &str, namespaces: agora_platform::NamespaceSupport) -> O
         check("confined-namespaces", Status::Ok, "")
     } else {
         check("confined-namespaces-off", Status::Warn, namespaces.code())
+    })
+}
+
+/// ADR-0160 Amendment A (t-6584 step 4, Linux): whether confined terminal agents start through the holder and so keep running when
+/// the local service restarts or updates (`confined-held`, `sandbox.hold = on`), or start in the service and end with it
+/// (`confined-not-held`). No line on other systems.
+fn hold_check(os: &str, hold: bool) -> Option<Check> {
+    if os != "linux" {
+        return None;
+    }
+    Some(if hold {
+        check("confined-held", Status::Ok, "")
+    } else {
+        check("confined-not-held", Status::Ok, "")
     })
 }
 
@@ -1783,6 +1799,18 @@ mod tests {
 
     /// ADR-0151: where confined agents share POSIX shared memory (no namespaces of their own), the doctor says so, as a note; where
     /// each gets its own /dev/shm it says that instead. The namespaces line names why not, on Linux only.
+    /// ADR-0160 Amendment A (t-6584 step 4): on Linux the doctor says which way confined agents start (through the holder with
+    /// `sandbox.hold = on`, else in the local service); no line elsewhere.
+    #[test]
+    fn the_doctor_says_whether_confined_agents_start_through_the_holder() {
+        let on = hold_check("linux", true).unwrap();
+        assert_eq!((on.id, on.status), ("confined-held", Status::Ok));
+        let off = hold_check("linux", false).unwrap();
+        assert_eq!((off.id, off.status), ("confined-not-held", Status::Ok));
+        assert!(hold_check("macos", true).is_none());
+        assert!(hold_check("windows", false).is_none());
+    }
+
     #[test]
     fn confined_agents_are_told_whether_they_share_posix_shared_memory() {
         use agora_platform::NamespaceSupport as N;

@@ -1668,6 +1668,50 @@ pub(crate) fn service_restart_command(names: &[String]) -> Option<String> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
+mod confined_check_tests {
+    /// ADR-0160 Amendment A (t-6584 step 4): the node trusts the holder's answer only for a process whose parent is the holder,
+    /// with `NoNewPrivs` set, and with namespaces of its own when they were planned. This test process stands for the holder.
+    #[test]
+    fn only_the_holders_child_with_no_new_privileges_checks_out() {
+        use std::os::unix::process::CommandExt;
+        let me = std::process::id();
+        let mut plain = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let mut command = std::process::Command::new("/bin/sleep");
+        command.arg("30");
+        // SAFETY: `prctl` is async-signal-safe and touches no memory.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut confined = command.spawn().unwrap();
+        let ok = super::confined_as_planned(confined.id(), me, false);
+        let wrong_parent = super::confined_as_planned(confined.id(), me + 1, false);
+        let unprivileged = super::confined_as_planned(plain.id(), me, false);
+        // It shares this process's namespaces, so a start that planned its own does not check out.
+        let shared_namespaces = super::confined_as_planned(confined.id(), me, true);
+        let gone = 4_000_000_000u32;
+        let nothing = super::confined_as_planned(gone, me, false);
+        for c in [&mut plain, &mut confined] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        assert!(ok, "the holder's child with no new privileges");
+        assert!(!wrong_parent, "another process's child");
+        assert!(!unprivileged, "a child without no-new-privileges");
+        assert!(!shared_namespaces, "namespaces planned but shared");
+        assert!(!nothing, "no such process");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod service_program_tests {
     use super::*;
 
@@ -8315,4 +8359,39 @@ pub(crate) fn start_step_from_image(
         });
     }
     cmd.spawn()
+}
+
+/// ADR-0160 Amendment A (t-6584 step 4): whether the process `pid` the holder (`holder`) answered for a confined start is that start's
+/// agent, confined as planned, before the node reports it confined: its parent is the holder, `NoNewPrivs` is set, and, when
+/// `namespaces` were planned, its user and mount namespaces are not this process's. Its start time is read before and after every
+/// other read, so a process number reused meanwhile is caught.
+pub(crate) fn confined_as_planned(pid: u32, holder: u32, namespaces: bool) -> bool {
+    let Some(start) = start_time(pid) else {
+        return false;
+    };
+    let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status")) else {
+        return false;
+    };
+    let field = |name: &str| {
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix(name))
+            .map(str::trim)
+    };
+    if field("PPid:").and_then(|p| p.parse::<u32>().ok()) != Some(holder)
+        || field("NoNewPrivs:") != Some("1")
+    {
+        return false;
+    }
+    if namespaces {
+        for ns in ["user", "mnt"] {
+            let theirs = fs::read_link(format!("/proc/{pid}/ns/{ns}"));
+            let ours = fs::read_link(format!("/proc/self/ns/{ns}"));
+            match (theirs, ours) {
+                (Ok(t), Ok(o)) if t != o => {}
+                _ => return false,
+            }
+        }
+    }
+    start_time(pid) == Some(start)
 }

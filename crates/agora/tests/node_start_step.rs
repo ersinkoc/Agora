@@ -267,3 +267,221 @@ fn a_node_starts_its_confined_adapters_through_the_step() {
     start(2);
     drop(node);
 }
+
+/// A node run as the login service runs it (`agora supervise node`), so it has its holder. Dropped: its agents are stopped, it ends,
+/// and its folder goes.
+struct Service {
+    supervisor: Child,
+    home: PathBuf,
+    dir: PathBuf,
+    /// Set by [`Self::down_keeping_agents`]: the drop then stops nothing and keeps the folder for the next service.
+    kept: bool,
+}
+
+impl Service {
+    fn start(home: &Path, dir: &Path) -> Service {
+        Self::start_with(home, dir, &[])
+    }
+
+    fn start_with(home: &Path, dir: &Path, env: &[(&str, &str)]) -> Service {
+        let supervisor = Command::new(AGORA)
+            .args(["supervise", "node", "--home"])
+            .arg(home)
+            .arg("--log")
+            .env("AGORA_HOME", home)
+            .envs(env.iter().copied())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start the service");
+        let end = Instant::now() + Duration::from_secs(60);
+        while cli(home, &["agent", "list"]).0 != 0 {
+            assert!(Instant::now() < end, "the node did not come up");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Service {
+            supervisor,
+            home: home.to_path_buf(),
+            dir: dir.to_path_buf(),
+            kept: false,
+        }
+    }
+
+    /// `agora down`: the node and its supervisor end, the agents its holder keeps go on.
+    fn down_keeping_agents(mut self) {
+        let (code, said) = cli(&self.home, &["down"]);
+        assert_eq!(code, 0, "down: {said}");
+        let _ = self.supervisor.wait();
+        // Nothing more to stop here: the next service stops what is left.
+        self.kept = true;
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        let _ = cli(&self.home, &["down", "--agents"]);
+        let _ = self.supervisor.kill();
+        let _ = self.supervisor.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Whether `pid` runs (not gone, not a zombie).
+fn running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|s| {
+            s.rsplit_once(')')
+                .map(|(_, rest)| rest.trim_start().starts_with(['Z', 'X']))
+        })
+        .is_some_and(|ended| !ended)
+}
+
+/// A node's folder for the held confined starts (ADR-0160 Amendment A): a project, a folder outside it, the `probe` kind (it writes
+/// whether it runs confined, its parent, its pid and whether a write outside its folder went through, then stays), and a policy that
+/// confines it and says `sandbox.hold = on`. Returns the test's folder, the node's, the project's and the outside one.
+fn held_probe_home(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+    // Outside the system temp folder (T16), the node's folder beside the project's.
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("agora-nsh-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (home, repo, outside) = (dir.join("node"), dir.join("demo"), dir.join("outside"));
+    for d in [&home.join("manifests"), &home.join("data"), &repo, &outside] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    // The agent says whether it runs confined, who its parent is, its own pid, and whether a write outside its folder went through;
+    // then it stays (`exec sleep`, the same process).
+    let script = format!(
+        "echo \"$(grep NoNewPrivs /proc/$$/status)|$PPID|$$|$( (echo x > {}) 2>/dev/null && echo wrote || echo refused)\" >> probe.log; exec sleep 600",
+        outside.join("x").display()
+    );
+    let launch = serde_json::to_string(&["/bin/sh", "-c", script.as_str()]).unwrap();
+    std::fs::write(
+        home.join("manifests/probe.toml"),
+        format!("kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("machine.toml"),
+        format!(
+            "roles = [\"node\"]\nui = \"none\"\nnode_projects = [{}]\n",
+            serde_json::to_string(&repo.to_string_lossy()).unwrap()
+        ),
+    )
+    .unwrap();
+    let policy = home.join("data/policy");
+    std::fs::write(
+        &policy,
+        "sandbox.kind.probe = worktree\nsandbox.hold = on\n",
+    )
+    .unwrap();
+    (dir, home, repo, outside)
+}
+
+/// ADR-0160 Amendment A (t-6584 step 4): with `sandbox.hold = on` a confined terminal agent is started through the machine's holder:
+/// it is the holder's child, confined as the node's own start confines it (`NoNewPrivs`, a write outside its folder refused), and it
+/// keeps running when the node stops (`agora down`). With the line taken out, the next node starts the next one itself, as before.
+#[test]
+fn a_held_confined_agent_is_the_holders_child_confined_as_before_and_outlives_its_node() {
+    if !agora_platform::START_STEP_SUPPORTED
+        || !agora_platform::sandbox_supported()
+        || !agora_platform::HOLDER_BUILT
+    {
+        eprintln!("skipped: no start step, confinement or holder on this machine");
+        return;
+    }
+    let (dir, home, repo, _) = held_probe_home("held");
+    let policy = home.join("data/policy");
+    let log = repo.join("probe.log");
+    let probe = |n: usize| -> (String, u32, u32, String) {
+        let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
+        assert_eq!(code, 0, "start {n}: {said}");
+        let line = lines(&log, n).pop().unwrap();
+        let parts: Vec<&str> = line.split('|').collect();
+        assert_eq!(parts.len(), 4, "{line}");
+        (
+            parts[0].split_whitespace().collect::<Vec<_>>().join(" "),
+            parts[1].parse().unwrap(),
+            parts[2].parse().unwrap(),
+            parts[3].to_string(),
+        )
+    };
+    let holder = || -> u32 {
+        std::fs::read_to_string(home.join("run/hold.pid"))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+
+    let service = Service::start(&home, &dir);
+    let (privs, parent, pid, write) = probe(1);
+    assert_eq!(privs, "NoNewPrivs: 1", "confined");
+    assert_eq!(write, "refused", "a write outside its folder went through");
+    assert_eq!(parent, holder(), "the agent is not the holder's child");
+    let kept_holder = parent;
+    // The node stops; the agent its holder keeps runs on, confined as it started.
+    service.down_keeping_agents();
+    assert!(running(pid), "the confined agent ended with its node");
+
+    // Without the line, the next node starts the next confined agent itself, as before.
+    std::fs::write(&policy, "sandbox.kind.probe = worktree\n").unwrap();
+    let _service = Service::start(&home, &dir);
+    let (privs, parent, _, write) = probe(2);
+    assert_eq!(privs, "NoNewPrivs: 1");
+    assert_eq!(write, "refused");
+    assert_ne!(
+        parent, kept_holder,
+        "started through the holder with sandbox.hold off"
+    );
+    assert_ne!(
+        parent,
+        holder(),
+        "started through the holder with sandbox.hold off"
+    );
+    assert!(running(pid), "the first agent ended");
+}
+
+/// agent-246's read of t-6584 step 4: a `Keep` the holder made whose answer the node never got (the link failed after it). The node
+/// fails the start and ends what the holder kept, through a new session that ends what it does not track: no agent is left running
+/// that the node does not know, and the holder ends with it. The loss is a debug build's seam (`AGORA_TEST_LOSE_KEEP_REPLY`).
+#[test]
+fn a_held_confined_agent_whose_keep_answer_was_lost_is_ended_not_left_untracked() {
+    if !agora_platform::START_STEP_SUPPORTED
+        || !agora_platform::sandbox_supported()
+        || !agora_platform::HOLDER_BUILT
+        || !cfg!(debug_assertions)
+    {
+        eprintln!(
+            "skipped: no start step, confinement or holder, or a release build without the seam"
+        );
+        return;
+    }
+    let (dir, home, repo, _) = held_probe_home("lost-keep");
+    let _service = Service::start_with(&home, &dir, &[("AGORA_TEST_LOSE_KEEP_REPLY", "1")]);
+    let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
+    assert_ne!(
+        code, 0,
+        "a start whose Keep answer was lost succeeded: {said}"
+    );
+    // The agent ran (the holder kept it) before its answer was lost.
+    let line = lines(&repo.join("probe.log"), 1).pop().unwrap();
+    let pid: u32 = line.split('|').nth(2).unwrap().parse().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while running(pid) {
+        assert!(
+            Instant::now() < end,
+            "the agent the node does not track still runs"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let (_, listed) = cli(&home, &["agent", "list"]);
+    assert!(!listed.contains("running"), "{listed}");
+}

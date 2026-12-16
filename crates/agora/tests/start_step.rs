@@ -439,3 +439,76 @@ fn the_step_itself_gets_none_of_the_agents_environment() {
     assert!(!seen.contains("LD_PRELOAD"), "{seen}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// ADR-0160 Amendment A (t-6584 step 4): a confined start that asks the holder first. A holder that cannot (`NotHere`) has the same
+/// start run the agent here, confined as without a holder (the login and descriptors are taken once, so it cannot be a second start);
+/// the holder was handed the image, the step's socket and a copy of the master. A holder link that fails runs nothing.
+#[cfg(unix)]
+#[test]
+fn a_confined_start_the_holder_cannot_take_runs_here_confined_and_one_whose_ask_fails_runs_nothing()
+{
+    use agora_platform::{spawn_confined_through_holder_with_step, ConfinedStart, HeldSpawn};
+    if !START_STEP_SUPPORTED || !sandbox_supported() {
+        return;
+    }
+    let dir = scratch("held-confined");
+    let (allowed, denied) = (dir.join("work"), dir.join("elsewhere"));
+    std::fs::create_dir_all(&allowed).unwrap();
+    std::fs::create_dir_all(&denied).unwrap();
+    let confined = |marker: &str| {
+        let mut cfg = sh(&format!(
+            "echo in > {a}/{marker} && echo wrote-allowed; echo out > {d}/{marker} 2>/dev/null || echo refused-write",
+            a = allowed.display(),
+            d = denied.display()
+        ));
+        cfg.sandbox = Some(Sandbox {
+            read: ["/usr", "/lib", "/lib64", "/bin", "/etc", "/proc"]
+                .map(PathBuf::from)
+                .to_vec(),
+            write: vec![allowed.clone(), "/dev".into()],
+            ..Default::default()
+        });
+        cfg
+    };
+    let mut handed = 0;
+    let started =
+        spawn_confined_through_holder_with_step(&confined("a"), None, agora(), &mut |beside| {
+            handed = beside.len();
+            Ok(HeldSpawn::NotHere)
+        })
+        .unwrap();
+    assert_eq!(handed, 3, "the image, the step's socket and the master");
+    let ConfinedStart::Here(pty) = started else {
+        panic!("NotHere was kept by no holder");
+    };
+    let out = output(pty);
+    assert!(
+        out.contains("wrote-allowed") && out.contains("refused-write"),
+        "{out}"
+    );
+    assert!(allowed.join("a").exists() && !denied.join("a").exists());
+
+    let failed =
+        spawn_confined_through_holder_with_step(&confined("b"), None, agora(), &mut |_| {
+            Err(std::io::Error::other("the holder link failed"))
+        });
+    assert!(failed.is_err());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !allowed.join("b").exists(),
+        "an agent ran after the ask failed"
+    );
+
+    // Not confined: never asked, nothing started.
+    let mut asked = false;
+    let plain = spawn_confined_through_holder_with_step(&sh("true"), None, agora(), &mut |_| {
+        asked = true;
+        Ok(HeldSpawn::NotHere)
+    });
+    assert_eq!(
+        plain.err().map(|e| e.kind()),
+        Some(std::io::ErrorKind::Unsupported)
+    );
+    assert!(!asked);
+    let _ = std::fs::remove_dir_all(dir);
+}

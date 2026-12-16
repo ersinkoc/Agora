@@ -1760,6 +1760,57 @@ impl Client {
         }
     }
 
+    /// ADR-0160 Amendment A (t-6584 step 4): asks the holder to run a confined terminal start's step, with the node's image, the step's
+    /// end of its socket and a copy of the master beside the request. The step's process id on `Spawned`; a refusal as
+    /// `LinkError::Refused` (`NotHere`: nothing ran). Never sent on a link below version 7.
+    pub fn start_step(
+        &mut self,
+        agent: &str,
+        cols: u16,
+        rows: u16,
+        beside: &[&TerminalHandle],
+    ) -> Result<u32, LinkError> {
+        if self.version < LINK_VERSION_CONFINED {
+            return Err(LinkError::Refused(Refusal::NotHere, self.version));
+        }
+        let request = Request::StartStep {
+            agent: agent.to_string(),
+            mode: StepMode::Terminal,
+            cols,
+            rows,
+        };
+        write_frame_beside(&mut self.stream, &request.encode(), beside)?;
+        match Self::read_reply(&mut self.stream)?.0 {
+            Reply::Spawned { agent: a, pid } if a == agent && pid != 0 => Ok(pid),
+            Reply::Refused {
+                code,
+                holder_version,
+            } => Err(LinkError::Refused(code, holder_version)),
+            _ => Err(LinkError::Malformed("answer to start-step")),
+        }
+    }
+
+    /// Closes the link both ways: the holder sees this node gone at once (a broken session is never used again).
+    pub fn shutdown(&self) -> io::Result<()> {
+        self.stream.shutdown()
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 4): the node checked the starting agent; the holder keeps it, with its final `master`.
+    pub fn keep(&mut self, agent: &str, master: &TerminalHandle) -> Result<(), LinkError> {
+        let request = Request::Keep {
+            agent: agent.to_string(),
+        };
+        write_frame_beside(&mut self.stream, &request.encode(), &[master])?;
+        match Self::read_reply(&mut self.stream)?.0 {
+            Reply::Ok => Ok(()),
+            Reply::Refused {
+                code,
+                holder_version,
+            } => Err(LinkError::Refused(code, holder_version)),
+            _ => Err(LinkError::Malformed("answer to keep")),
+        }
+    }
+
     /// Test only (ADR-0160 Amendment A, t-6584 step 2): sends `request` with `beside` and returns the holder's answer as it came,
     /// a refusal included, so a test can drive a confined start before the node's own half (step 4) exists.
     #[doc(hidden)]

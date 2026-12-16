@@ -208,6 +208,11 @@ impl Sandboxes {
         p
     }
 
+    /// ADR-0160 Amendment A: whether confined terminal agents start through the holder (`sandbox.hold = on`).
+    pub fn hold(&self) -> bool {
+        self.policy.hold
+    }
+
     /// The kinds whose manifests may widen confinement (`sandbox.trust_manifest`), the same for every agent.
     pub fn trusted_kinds(&self) -> &[String] {
         &self.policy.trusted_kinds
@@ -243,6 +248,9 @@ pub struct SandboxPolicy {
     /// hands the agent whatever the socket's service can do for the user. On Windows only an AF_UNIX socket file that exists at the
     /// start is granted (Amendment A); a named pipe is ignored and `agora doctor` names it.
     pub sockets: Vec<PathBuf>,
+    /// ADR-0160 Amendment A (t-6584 step 4): `sandbox.hold = on` starts a confined terminal agent through the machine's holder, so it
+    /// keeps running when the node restarts or updates (Linux; a holder of link version 7). Anything but `on` is off, the default.
+    pub hold: bool,
     /// #1146: the folders in the node's home that a user may reach through a link of their own (set by the node: its installed agents,
     /// `<home>/agents`, and its worktrees, `~/proj -> <home>/worktrees/x`). Any other path of the node's reached through a link spelled
     /// outside it refuses the start.
@@ -1421,6 +1429,7 @@ mod tests {
             control_token: None,
             pass_env: vec![],
             sockets: vec!["/run/user/1/keep.sock".into(), "/node/home/m/x".into()],
+            hold: false,
             link_ok: vec![],
         };
         let sb = p.profile("k", None, &wt, "/home/x/bin/agent").unwrap();

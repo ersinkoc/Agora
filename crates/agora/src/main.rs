@@ -1008,6 +1008,8 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("agent-install-dir-refused", _) => key!("doctor-agent-install-dir-refused"),
         ("manifest-invalid", _) => key!("doctor-manifest-invalid"),
         ("confined-namespaces", _) => key!("doctor-confined-namespaces"),
+        ("confined-held", _) => key!("doctor-confined-held"),
+        ("confined-not-held", _) => key!("doctor-confined-not-held"),
         ("confined-namespaces-off", _) => key!("doctor-confined-namespaces-off"),
         ("confined-namespaces-profile-moved", _) => {
             key!("doctor-confined-namespaces-profile-moved")

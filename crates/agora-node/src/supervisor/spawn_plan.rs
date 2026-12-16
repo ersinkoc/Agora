@@ -141,6 +141,9 @@ pub(super) struct Planned {
     pub(super) cfg: PtyConfig,
     /// The holder to start it through (ADR-0079), when it may run there.
     pub(super) holder: Option<Arc<HolderHub>>,
+    /// ADR-0160 Amendment A (t-6584 step 4): the holder to ask to run a confined terminal agent's step (`sandbox.hold = on`), so it
+    /// outlives the node; it is started by the node when the holder cannot.
+    pub(super) confined_holder: Option<Arc<HolderHub>>,
     pub(super) terminal: TerminalOptions,
     pub(super) launch_file: Option<crate::gitconfig::LaunchFile>,
     pub(super) scoped: bool,
@@ -258,6 +261,7 @@ fn spawn_planned(
         level,
         cfg,
         holder,
+        confined_holder,
         terminal,
         launch_file,
         scoped,
@@ -276,9 +280,28 @@ fn spawn_planned(
             return started.map(|t| t.scoped(scoped).with_report_token(report_token));
         }
     }
-    let started = match folder {
-        Some(f) => agora_platform::spawn_in(&cfg, f),
-        None => spawn(&cfg),
+    // ADR-0160 Amendment A: a confined terminal agent asks the holder to run its step first; the holder keeps it (it outlives the
+    // node), or it cannot (`NotHere`) and the node started it itself in the same start, or the start failed.
+    let mut here = None;
+    if let Some(hub) = confined_holder
+        .as_ref()
+        .filter(|_| kind != crate::manifests::SHELL_KIND)
+    {
+        match Supervisor::launch_held_confined(hub, terminal, &id, &cfg, folder) {
+            super::lifecycle::HeldConfined::Kept(t) => {
+                return Ok(t
+                    .with_launch_file(launch_file)
+                    .scoped(scoped)
+                    .with_report_token(report_token))
+            }
+            super::lifecycle::HeldConfined::Here(started) => here = Some(started),
+            super::lifecycle::HeldConfined::NotTried => {}
+        }
+    }
+    let started = match (here, folder) {
+        (Some(started), _) => started,
+        (None, Some(f)) => agora_platform::spawn_in(&cfg, f),
+        (None, None) => spawn(&cfg),
     };
     // The process has its configuration (or failed to start): the logins in it are dropped now, not when the caller lets go.
     drop(cfg);

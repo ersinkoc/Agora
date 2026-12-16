@@ -1206,6 +1206,38 @@ pub(crate) fn start_child(
     clear_env: bool,
     step: Option<&std::path::Path>,
 ) -> io::Result<(Child, File)> {
+    match start_child_with(config, folder, die_with_parent, clear_env, step, None)? {
+        (Started::Child(child), master) => Ok((child, master)),
+        // Only a start with a holder to ask is held.
+        (Started::Held(_), _) => Err(io::Error::other("held start without a holder")),
+    }
+}
+
+/// ADR-0160 Amendment A (t-6584 step 4): asks the machine's holder to run the confining step, with the node's own image, the step's
+/// end of its socket and a copy of the master beside the request, in that order.
+pub(crate) type HolderAsk<'a> =
+    &'a mut dyn FnMut(&[&crate::TerminalHandle]) -> io::Result<crate::HeldSpawn>;
+
+/// What [`start_child_with`] started: the node's own child, or (ADR-0160 Amendment A) an agent the holder runs, by its process id.
+pub(crate) enum Started {
+    Child(Child),
+    Held(u32),
+}
+
+/// [`start_child`], and (Linux, a confined start through the step, ADR-0160 Amendment A) when `holder` is given it first asks the
+/// holder to run the step: on `Spawned` this process converses with it on its own end of the socket and returns the agent's process
+/// id and its final master; on `NotHere` it starts the step itself with the same plan and descriptors, as without a holder (the login
+/// a start passes is taken once, so the fallback cannot be a second start of its own).
+pub(crate) fn start_child_with(
+    config: &PtyConfig,
+    folder: Option<&crate::HeldFolder>,
+    die_with_parent: bool,
+    clear_env: bool,
+    step: Option<&std::path::Path>,
+    holder: Option<HolderAsk<'_>>,
+) -> io::Result<(Started, File)> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = holder;
     // ADR-0162 (b): taken first, so this process's copy closes when this returns, on every path.
     let passed = config.pass.as_ref().map(|p| p.take()).transpose()?;
     let mut ws = winsize(config.cols, config.rows);
@@ -1313,6 +1345,34 @@ pub(crate) fn start_child(
             pipes: false,
             pass: config.pass.as_ref().map(|p| p.env().into()),
         };
+        if let Some(ask) = holder {
+            let (ours, theirs) = crate::linuxstep::socket_pair()?;
+            let image: OwnedFd = File::open(OWN_IMAGE)?.into();
+            let beside = [
+                crate::TerminalHandle { fd: image },
+                crate::TerminalHandle { fd: theirs },
+                crate::TerminalHandle {
+                    fd: master.try_clone()?,
+                },
+            ];
+            let asked = ask(&beside.iter().collect::<Vec<_>>())?;
+            // What went beside the request is the holder's now: this side's copies would keep the step's socket open, so its
+            // answer would never end.
+            drop(beside);
+            if let crate::HeldSpawn::Spawned(pid) = asked {
+                let own = crate::linuxstep::converse(
+                    &ours,
+                    &plan,
+                    crate::linuxstep::Streams::Terminal(slave),
+                    held,
+                    ruleset.as_ref(),
+                    passed.as_ref().map(AsRawFd::as_raw_fd),
+                )?;
+                // t-4050: the master of the agent's own terminal, when the step made one in its terminal space.
+                return Ok((Started::Held(pid), File::from(own.unwrap_or(master))));
+            }
+            // `NotHere`: nothing ran; the node's own start below, with the same plan.
+        }
         let (child, own) = crate::linuxstep::start(
             step,
             &plan,
@@ -1322,7 +1382,7 @@ pub(crate) fn start_child(
             passed.as_ref().map(AsRawFd::as_raw_fd),
         )?;
         // t-4050: the master of the agent's own terminal, when the step made one in its terminal space.
-        return Ok((child, File::from(own.unwrap_or(master))));
+        return Ok((Started::Child(child), File::from(own.unwrap_or(master))));
     }
     #[cfg(not(target_os = "linux"))]
     let _ = step;
@@ -1373,7 +1433,9 @@ pub(crate) fn start_child(
     if let Some((ours, theirs)) = back {
         drop(theirs);
         match crate::linux::take_start_terminal(ours.as_raw_fd()) {
-            Ok(crate::linux::StartTerminal::Own(own)) => return Ok((child, File::from(own))),
+            Ok(crate::linux::StartTerminal::Own(own)) => {
+                return Ok((Started::Child(child), File::from(own)))
+            }
             Ok(crate::linux::StartTerminal::NodePair) => {}
             Err(e) => {
                 let mut child = child;
@@ -1384,7 +1446,7 @@ pub(crate) fn start_child(
         }
     }
 
-    Ok((child, File::from(master)))
+    Ok((Started::Child(child), File::from(master)))
 }
 
 /// The whole environment `cmd` gives its child, as std makes it at the start (a `BTreeMap`, so in the same order): this process's own
@@ -1406,7 +1468,7 @@ fn final_env(cmd: &Command, cleared: bool) -> Vec<(std::ffi::OsString, std::ffi:
 }
 
 /// The consumer-side reader thread of an ordinary [`UnixPty`].
-fn start_reader(child: Child, writer: File) -> io::Result<Box<dyn Pty>> {
+pub(crate) fn start_reader(child: Child, writer: File) -> io::Result<Box<dyn Pty>> {
     install_interrupt_handler();
     let mut read_side = writer.try_clone()?;
     let (tx, output) = sync_channel::<Vec<u8>>(QUEUE);
