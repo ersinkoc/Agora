@@ -56,6 +56,16 @@ key=$(cat docs/security/release-key.pub)
 for f in install.sh install.ps1; do
   grep -qF "'$key'" "$f" || { echo "$f: its release key is not docs/security/release-key.pub"; fail=1; }
 done
+# docs/manual is printed on a terminal by `agora manual`: a Markdown link or image there points nowhere (0.3.80's blocker, 3aa62b0ce,
+# which only `cargo test -p agora` caught). Each one is named by its file and line here, at the gate every docs change runs.
+for f in docs/manual/*.md; do
+  if grep -q '](' "$f"; then
+    grep -n '](' "$f" | cut -d: -f1 | while read -r n; do
+      echo "$f:$n: a Markdown link in a manual topic (agora manual prints it as plain text: name the page in words)"
+    done
+    fail=1
+  fi
+done
 # Names that differ only in letter case break checkouts and the web build on Windows and macOS (t-3144): run on every push from here.
 sh "$(dirname "$0")/check-case.sh" || fail=1
 exit $fail
