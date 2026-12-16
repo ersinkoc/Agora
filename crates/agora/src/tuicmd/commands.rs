@@ -547,9 +547,8 @@ pub(super) fn board_view(
             );
             board.partial |= session.board_overflow_truncated();
             use agora_protocol::handshake::{BOARD_EDIT_V1, BOARD_HISTORY_V1};
-            board.task_actions = agora_tui::board::tasks::Actions::from_hub(
+            board.task_actions = board.actions(
                 session.person_role(),
-                writer.is_some(),
                 session.supports(BOARD_EDIT_V1),
                 session.supports(BOARD_HISTORY_V1),
             );

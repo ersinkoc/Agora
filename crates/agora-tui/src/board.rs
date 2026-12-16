@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use agora_i18n::{key, Arg};
 use agora_protocol::v1::{
     command_request::Command, param_value::Value, AgentSnapshot, ErrorInfo, NodeSnapshot,
-    SessionConfigOption, SessionConfigType, Snapshot, TaskDispatch, TaskDispatchResult,
+    PersonRole, SessionConfigOption, SessionConfigType, Snapshot, TaskDispatch, TaskDispatchResult,
 };
 use agora_protocol::ErrorCode;
 use ratatui::layout::Rect;
@@ -263,6 +263,9 @@ pub struct Board {
     pub frozen: bool,
     pub partial: bool,
     pub task_actions: tasks::Actions,
+    /// The hub keeps a board for this project: two machines share it, or the hub already holds a card of it. Without one the hub
+    /// answers `board.unavailable` to a new card, so none is offered (the window's Add task is hidden the same way).
+    pub shared: bool,
     /// The project's name (plain, one line).
     pub project: String,
     pub columns: Vec<Cards>,
@@ -560,6 +563,7 @@ pub fn board_for_writer(
         .filter(|id| !id.is_empty())
         .filter(|id| writer.is_none_or(|writer| *id == writer))
         .collect();
+    let hub_holds_cards = writer.is_none() && !tasks.is_empty();
     let mut agent_choices = BTreeMap::new();
     let mut machine_choices = BTreeMap::new();
     let mut rows = Vec::new();
@@ -811,6 +815,7 @@ pub fn board_for_writer(
                     .iter()
                     .any(|board| agora_core::same_project(&board.project_id, project_id))),
         task_actions: tasks::Actions::default(),
+        shared: writer.is_none() && (multi_machine || hub_holds_cards),
         project,
         columns,
         group,
@@ -822,6 +827,16 @@ pub fn board_for_writer(
         held_total,
         flow: flow_line(s, project_id, writer, t),
         flow_stop: flow_stop_target(s, project_id, writer),
+    }
+}
+
+impl Board {
+    /// What this person may do with the board's cards: their role and the hub's abilities (see [`tasks::Actions::from_hub`]), and
+    /// no new card where the hub keeps no board for the project.
+    pub fn actions(&self, role: PersonRole, edits: bool, history: bool) -> tasks::Actions {
+        let mut actions = tasks::Actions::from_hub(role, self.writer.is_some(), edits, history);
+        actions.create &= self.shared;
+        actions
     }
 }
 
@@ -2372,6 +2387,38 @@ mod tests {
         assert!(lines_for(&b, Some(2), &text)
             .iter()
             .any(|(_, l)| l == "    src/[2Jmain.rs"));
+    }
+
+    /// A project that one machine runs has no board at the hub until a second machine joins or the hub holds a card (the hub
+    /// answers `board.unavailable` to a new card there): the terminal client must not offer "N add task" for it, as the window
+    /// does not offer Add task (t-9745).
+    #[test]
+    fn a_new_card_is_offered_only_where_the_hub_keeps_a_board() {
+        use agora_protocol::v1::{CheckoutSnapshot, PersonRole};
+        let checkout = |id: &str, node: &str| CheckoutSnapshot {
+            checkout_id: id.into(),
+            node_id: node.into(),
+            project_id: "solo".into(),
+            ..Default::default()
+        };
+        let offered = |s: &Snapshot| {
+            board_with(s, "solo", &[], &BoardOptions::default(), &text)
+                .actions(PersonRole::Owner, true, true)
+                .create
+        };
+        let mut s = Snapshot {
+            checkouts: vec![checkout("c1", "mac")],
+            ..Default::default()
+        };
+        assert!(!offered(&s), "one machine, no card at the hub");
+        s.checkouts.push(checkout("c2", "win"));
+        assert!(offered(&s), "two machines share the board");
+        s.checkouts.pop();
+        s.tasks = vec![TaskSnapshot {
+            project_id: "solo".into(),
+            ..task("t9", "Held by the hub", "", false)
+        }];
+        assert!(offered(&s), "the hub already holds a card of it");
     }
 
     #[test]
