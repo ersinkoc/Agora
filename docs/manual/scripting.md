@@ -60,6 +60,21 @@ Exit codes of `prompt --wait` and `wait`:
 | 5 | `--timeout` ran out |
 | 6 | the prompt was not sent, because the agent is blocked |
 
+## Attach to a running terminal
+
+Run `agora agent list` on the machine hosting the agent. In an interactive terminal, run
+`agora terminal attach AGENT_ID` with the ID of a running terminal agent. The terminal resizes
+to match yours. Your keystrokes go to the agent. Press Ctrl+] to detach and leave it running.
+To search earlier output in the window, see [Read a running terminal agent's conversation](../guides/add-an-agent.md#read-a-running-terminal-agents-conversation).
+
+## Remove saved chat history
+
+**This deletes the saved chat transcripts for every agent on this machine in the selected data folder.**
+Use `agora history purge` only if you intend to remove them all. The default location is
+`data/transcripts` under the folder described in `agora manual files`. If you started the node
+with `agora node run --data DIR`, use `agora history purge --data DIR` with that same folder.
+The running node can save later messages again.
+
 ## Watch every change
 
 ```sh

@@ -75,6 +75,32 @@ project; **Machine** above that list groups the agents by machine instead. On **
 - From a terminal on that machine, the same is possible: `agora agent start KIND --cwd FOLDER`, `agora agent list`, `agora agent
   stop AGENT_ID` (`agora agent kinds` lists the kinds this machine can start).
 
+## Read a running terminal agent's conversation
+
+Open the agent and choose **Conversation** beside **Terminal**. The agent keeps running while you
+switch views. What you can read depends on what the tool saves.
+
+- If the tool provides a conversation, you can read questions and replies as they arrive. Use
+  **History** inside the conversation to find an earlier exchange.
+- If you see **Terminal history**, use **Find in terminal** to search the lines the machine kept.
+  Choose **Older** or **Newer** to page through matches. **Refresh terminal history** gets a new
+  snapshot. Earlier output may be missing, and a full-screen tool may leave no lines at all.
+  This view is read-only.
+
+Choose **Terminal** to return to live output and type directly into the running tool.
+
+## Write and search messages
+
+When a message box is available, choose **Large editor** for a longer request and a character count.
+Press Shift+Enter for a new line. Press Enter or choose **Send** when the draft is ready.
+
+To find an older reply, scroll to the top of the conversation. **Show earlier** reveals messages
+already loaded. If **Load earlier messages** appears, use it to fetch older messages from the machine.
+Then open **History**, type in **Search questions and replies**, and use **Previous message** or
+**Next message**. History searches the messages loaded when you opened it. Close and reopen it
+after loading more. The separate **History** action in the terminal menu shows Git commits.
+
+**Context** shows how much of the agent's context window is in use when the agent reports it.
 Open **Usage** and look under **Plan limits** for limits the agent reports. If no limits appear,
 that does not mean you have run out. In builds with Antigravity chat support for limits, the terminal
 and chat kinds share the same reading from `agy usage --json`.
