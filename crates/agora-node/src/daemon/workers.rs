@@ -1421,6 +1421,7 @@ pub(super) fn take_up_held(
             &entry.launch_options,
             entry.skips_permissions,
             &entry.launch_settings,
+            entry.resume_permission_reason,
         );
         if !entry.parent_agent_id.is_empty() {
             sup.set_parent(
@@ -1527,6 +1528,7 @@ pub(super) fn take_up_held(
             &entry.launch_options,
             entry.skips_permissions,
             &entry.launch_settings,
+            entry.resume_permission_reason,
         );
         if !entry.parent_agent_id.is_empty() {
             sup.set_parent(

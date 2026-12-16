@@ -425,6 +425,8 @@ message AgentStarted {
   // as the asking agent's own `AgentStarted.run_id` named it then; empty when a person started it or from an older node. The hub
   // sends it only to owner windows, as `first_run_id`.
   bytes parent_run_id = 42;
+  // ADR-0060 Amendment B: why a cold resume omitted the recorded permission-skipping launch option.
+  optional string resume_permission_reason = 43;
 }
 
 message AgentStateChanged {

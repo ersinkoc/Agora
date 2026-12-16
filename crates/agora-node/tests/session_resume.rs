@@ -319,9 +319,9 @@ impl Env {
         std::fs::write(
             root.join("manifests/adapter.toml"),
             format!(
-                "{}[adapter]\ncommand = {}\n",
-                head("adapter"),
-                q(vec![fake(), "--adapter".into()])
+                "{}[adapter]\ncommand = {}\n[[launch.option]]\nid = \"skip\"\nlabel = \"option-skip-permissions\"\nargs = [\"--start-mode=bypassPermissions\"]\nskips_permissions = true\n",
+                head("adapter").replace("min_engine = 1", "min_engine = 2"),
+                q(vec![fake(), "--adapter".into(), "--modes".into()])
             ),
         )
         .unwrap();
@@ -379,6 +379,15 @@ impl Env {
     }
 
     fn launch_with(&self, kind: &str, options: &[&str]) -> String {
+        self.launch_with_settings(kind, options, &[])
+    }
+
+    fn launch_with_settings(
+        &self,
+        kind: &str,
+        options: &[&str],
+        settings: &[(&str, &str)],
+    ) -> String {
         self.doing(format!("launching {kind}"));
         let mut c = self.client();
         let info = match c
@@ -400,6 +409,13 @@ impl Env {
                 kind: kind.into(),
                 launch_options: options.iter().map(|o| o.to_string()).collect(),
                 confirmed_launch_options: options.iter().map(|o| o.to_string()).collect(),
+                settings: settings
+                    .iter()
+                    .map(|(id, value)| v1::LaunchSetting {
+                        id: (*id).into(),
+                        value: (*value).into(),
+                    })
+                    .collect(),
                 ..Default::default()
             }))
             .unwrap()
@@ -1048,15 +1064,32 @@ fn review_a_survivor_that_ended_after_announcement_can_be_cleared_by_stop() {
     assert!(stop(&e, "agent-77", false).is_err());
 }
 
-/// ADR-0060 with ADR-0059: a resumed agent asks before acting again; the options it was started with are kept in the ledger, never
-/// applied again.
+/// ADR-0060 Amendment B: a cold resume restores the explicit launch choice. A new session starts asking.
 #[test]
-fn a_resumed_agent_never_gets_its_dont_ask_option_back() {
+fn a_resumed_agent_gets_its_explicit_dont_ask_option_back() {
     if !supported() {
         return;
     }
     let mut e = Env::new("options");
-    let probe = e.launch_with("probe", &["skip"]);
+    let path = e.root.join("manifests/probe.toml");
+    let manifest = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("min_engine = 2", "min_engine = 3");
+    std::fs::write(
+        path,
+        format!(
+            "{manifest}\n[sessions]\nlaunch_args = true\nglob = \"{{home}}/.fake-sessions/*.jsonl\"\nid = \"sessionId\"\ncwd = \"cwd\"\ntime = \"timestamp\"\n\
+             [[launch.setting]]\nid = \"model\"\nlabel = \"setting-model\"\nargs = [\"--model\", \"{{value}}\"]\n\
+             [[launch.setting]]\nid = \"effort\"\nlabel = \"setting-effort\"\nargs = [\"--effort\", \"{{value}}\"]\nvalues = [\"high\"]\n"
+        ),
+    )
+    .unwrap();
+    e.start();
+    let probe = e.launch_with_settings(
+        "probe",
+        &["skip"],
+        &[("model", "test-model"), ("effort", "high")],
+    );
     // The ledger may learn the chosen session on a later tick (#696).
     e.wait("the first session", |e| !e.session(&probe).is_empty());
     let first = e.session(&probe);
@@ -1068,13 +1101,23 @@ fn a_resumed_agent_never_gets_its_dont_ask_option_back() {
         e.node()
             .ledger
             .get(&probe)
-            .is_some_and(|x| x.launch_options == ["skip"])
+            .is_some_and(|x| x.launch_options == ["skip"] && x.skips_permissions)
     });
+    e.resume_all = true;
     e.start();
-    e.resume(&probe, false).unwrap();
     e.wait("the resume", |e| !e.reports("resume-").is_empty());
-    assert!(!args(&e.reports("resume-")[0]).iter().any(|a| a == "--yolo"));
+    let restored = args(&e.reports("resume-")[0]);
+    assert!(restored.iter().any(|a| a == "--yolo"));
+    assert!(restored.windows(2).any(|a| a == ["--model", "test-model"]));
+    assert!(restored.windows(2).any(|a| a == ["--effort", "high"]));
+    e.wait("the restored option in the ledger", |e| {
+        e.node()
+            .ledger
+            .get(&probe)
+            .is_some_and(|x| x.launch_options == ["skip"] && x.skips_permissions)
+    });
     // Start again does not bring it back either. The second start is found by its new session, not by counting reports (#1011).
+    e.resume_all = false;
     e.start();
     e.resume(&probe, true).unwrap();
     e.wait("the new session", |e| {
@@ -1086,6 +1129,100 @@ fn a_resumed_agent_never_gets_its_dont_ask_option_back() {
         .wait_start("the second start", &fresh)
         .iter()
         .any(|a| a == "--yolo"));
+}
+
+#[test]
+fn a_cold_resume_obeys_the_machines_permission_policy() {
+    if !supported() {
+        return;
+    }
+    for (name, policy, reason) in [
+        ("forbid", "skip_permissions = forbid\n", "policy_forbids"),
+        (
+            "restore-off",
+            "resume.restore_permissions = false\n",
+            "restore_disabled",
+        ),
+    ] {
+        let mut e = Env::new(name);
+        let probe = e.launch_with("probe", &["skip"]);
+        e.wait("the recorded permission-skipping session", |e| {
+            e.node().ledger.get(&probe).is_some_and(|x| {
+                !x.session_id.is_empty() && x.launch_options == ["skip"] && x.skips_permissions
+            })
+        });
+        e.start();
+        std::fs::write(e.root.join("data/policy"), policy).unwrap();
+        e.resume(&probe, false).unwrap();
+        e.wait("the asking resume", |e| !e.reports("resume-").is_empty());
+        assert!(
+            !args(&e.reports("resume-")[0]).iter().any(|a| a == "--yolo"),
+            "{name}"
+        );
+        e.wait("the effective asking mode", |e| {
+            e.node()
+                .ledger
+                .get(&probe)
+                .is_some_and(|x| x.launch_options.is_empty() && !x.skips_permissions)
+        });
+        assert!(e.node().events.events_after(0).iter().any(|event| matches!(
+            event.body.as_ref(),
+            Some(v1::event::Body::AgentStarted(start))
+                if start.agent_id == probe && !start.skips_permissions
+                    && start.resume_permission_reason.as_deref() == Some(reason)
+        )));
+        e.start();
+        assert_eq!(
+            e.node()
+                .ledger
+                .get(&probe)
+                .unwrap()
+                .resume_permission_reason,
+            Some(reason)
+        );
+    }
+}
+
+#[test]
+fn a_structured_resume_uses_the_recorded_choice_only_if_the_policy_allows_it() {
+    if !supported() {
+        return;
+    }
+    for (name, policy, mode) in [
+        (
+            "adapter-allow",
+            "skip_permissions = allow\n",
+            "bypassPermissions",
+        ),
+        ("adapter-forbid", "skip_permissions = forbid\n", "default"),
+    ] {
+        let mut e = Env::new(name);
+        let id = e.launch_with("adapter", &["skip"]);
+        e.wait("the recorded structured session", |e| {
+            e.node().ledger.get(&id).is_some_and(|x| {
+                !x.session_id.is_empty() && x.launch_options == ["skip"] && x.skips_permissions
+            })
+        });
+        e.start();
+        std::fs::write(e.root.join("data/policy"), policy).unwrap();
+        let mark = e
+            .node()
+            .events
+            .events_after(0)
+            .last()
+            .map_or(0, |event| event.seq);
+        e.resume(&id, false).unwrap();
+        e.wait("the mode reported by the resumed adapter", |e| {
+            e.node().events.events_after(mark).iter().any(|event| {
+                matches!(
+                    event.body.as_ref(),
+                    Some(v1::event::Body::AgentSessionOptions(options))
+                        if options.agent_id == id && options.current_mode == mode
+                )
+            })
+        });
+        assert!(e.running(&id));
+    }
 }
 
 #[test]

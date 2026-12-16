@@ -29,6 +29,8 @@ export interface SessionModel {
 
 export type UiState = 'working' | 'needs-you' | 'finished' | 'idle' | 'unknown';
 
+export type ResumePermissionReason = 'policy_forbids' | 'restore_disabled' | 'option_unavailable';
+
 export interface AgentTileModel {
   chatEarlierHistory?: boolean;
   id: string;
@@ -67,6 +69,7 @@ export interface AgentTileModel {
   session?: SessionModel; // ADR-0058, for agents whose adapter reported it
   parentId?: string; // ADR-0057: the agent that started this one (hub-wide key)
   skipsPermissions?: boolean; // ADR-0059: started with an option that lets it act without asking (the "does not ask" badge)
+  resumePermissionReason?: ResumePermissionReason;
   confinement?: 'off' | 'worktree' | 'worktree-offline'; // t-577: how its run is confined, when its machine said
   confinementOnRestart?: 'off' | 'worktree' | 'worktree-offline'; // t-577: the level a new start would get now, when it differs
   account?: string; // ADR-0134 decision 4 (M3.10): the machine's account its run started with (an opaque id), owner's window only

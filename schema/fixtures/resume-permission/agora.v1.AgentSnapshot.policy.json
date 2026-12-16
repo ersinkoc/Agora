@@ -1,0 +1,8 @@
+{
+  "agentId": "node-fixture/agent-1",
+  "nodeId": "node-fixture",
+  "projectId": "project-fixture",
+  "kind": "codex",
+  "running": true,
+  "resumePermissionReason": "policy_forbids"
+}

@@ -20,6 +20,15 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 const tip = () => document.querySelector<HTMLElement>('[data-no-ask-tip]');
 const FULL = 'Runs without asking: Started so that it acts without asking you first';
 
+it('explains why a cold resume omitted the saved mode', () => {
+  act(() => root.render(<NoAskBadge agent={{ resumePermissionReason: 'policy_forbids' }} />));
+  const badge = host.querySelector<HTMLElement>('[data-no-ask="resume-asking"]')!;
+  const reason = 'This machine requires the agent to ask before acting';
+  expect(badge.getAttribute('aria-label')).toBe(reason);
+  act(() => badge.focus());
+  expect(tip()?.textContent).toBe(reason);
+});
+
 describe('the acts-without-asking sign', () => {
   it('opens its tooltip on hover and closes it when the pointer leaves', () => {
     act(() => root.render(<NoAskBadge agent={{ skipsPermissions: true }} />));

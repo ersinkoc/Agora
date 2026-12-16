@@ -174,6 +174,8 @@ pub struct ResumePolicy {
     /// ADR-0060 Amendment A: `resume.continue = off` (or any word but `on`) keeps the node from giving a working agent its one "carry
     /// on" message after an automatic resume. On by default, wherever automatic resume is on. Only the owner's policy file sets it.
     pub no_carry_on: bool,
+    /// ADR-0060 Amendment B: disable replay of explicit launch options on a cold resume.
+    pub no_restore_permissions: bool,
 }
 
 impl ResumePolicy {
@@ -396,6 +398,7 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             // The stricter reading here too: a policy the owner wrote and the node cannot read may say `resume.continue = off`, so no
             // "carry on" message is typed into an agent (ADR-0060 Amendment A).
             p.resume.no_carry_on = true;
+            p.resume.no_restore_permissions = true;
             // ...and may switch the registry's kinds off (#1133), and the agents' own state reports (ADR-0118).
             p.registry.off = true;
             p.install_off = true;
@@ -732,6 +735,9 @@ pub fn policy_of(text: &str) -> Policy {
                 }
                 "resume.folders" => p.resume.folders = paths(v),
                 "resume.continue" => p.resume.no_carry_on = v.trim() != "on",
+                "resume.restore_permissions" => {
+                    p.resume.no_restore_permissions = v.trim() != "true"
+                }
                 "sandbox" => p.sandbox.settings_mut().level = crate::sandbox::Level::parse(v),
                 "skip_permissions" => {
                     // `"forbid"` as the ADR writes it means the same as `forbid`.

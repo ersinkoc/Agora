@@ -919,6 +919,7 @@ pub struct AgentView {
     /// ADR-0059: the launch options it was started with, and whether one of them skips permissions.
     pub launch_options: Vec<String>,
     pub skips_permissions: bool,
+    pub resume_permission_reason: Option<&'static str>,
     /// ADR-0123: the launch settings it was started with, `(id, value)` (kept for its whole life, as the options are).
     pub launch_settings: Vec<(String, String)>,
     /// ADR-0094: the kind of the program a person runs by hand in this plain terminal, found by its foreground program.
@@ -1469,6 +1470,10 @@ pub fn always_by_policy(policy: SkipPermissions, confinement: Confinement) -> bo
 }
 
 impl AdapterEntry {
+    fn skip_policy(&self, default: SkipPermissions) -> SkipPermissions {
+        self.launch.resume_skip_policy.unwrap_or(default)
+    }
+
     /// [`RichState::forget`] for this entry, and the prompt held for its settle (P2-16, [`TURN_SETTLE`]) with it: none of them goes to a
     /// restarted process. Their tags, for the notice.
     fn forget_turns(&mut self) -> Vec<u64> {

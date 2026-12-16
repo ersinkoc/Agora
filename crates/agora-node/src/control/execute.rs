@@ -1942,6 +1942,13 @@ pub(crate) fn resume_agent_as(
     // (below), so a refused one leaves both as they were.
     let prompt = pinned_prompt(ctx, &entry.prompt_revision, &entry.project_id, &entry.kind)?;
     let seed = ctx.chat.read_seed(&id, new_session);
+    let resume_policy = if !new_session && !for_mail {
+        ledger
+            .data_dir()
+            .map(|dir| crate::daemon::read_policy(&dir.join(crate::daemon::POLICY_FILE)))
+    } else {
+        None
+    };
     let restore = crate::supervisor::Restore {
         account: entry.account.clone(),
         // ADR-0154: a picked conversation stays one; a resume on a new conversation is not.
@@ -1997,7 +2004,7 @@ pub(crate) fn resume_agent_as(
         if !held {
             sup.restore(restore).map_err(sup_err)?;
             if !new_session {
-                sup.restore_settings(&id, &entry.launch_settings);
+                sup.restore_launch(&id, &entry, resume_policy.as_ref());
             }
 
             if let Some(p) = &parent {

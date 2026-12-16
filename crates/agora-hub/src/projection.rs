@@ -359,6 +359,7 @@ pub struct AgentView {
     /// ADR-0059: the launch options it was started with, and whether it acts without asking (the badge).
     pub launch_options: Vec<String>,
     pub skips_permissions: bool,
+    pub resume_permission_reason: Option<String>,
     /// ADR-0123: `AgentStarted.launch_settings`, `(id, value)` (at most 8).
     pub launch_settings: Vec<(String, String)>,
     /// t-577 (ADR-0047): `AgentStarted.confinement` and `confinement_on_restart`, each one of the known words or empty.
@@ -2147,6 +2148,12 @@ impl View {
                             .map(|s| (s.id.clone(), s.value.clone()))
                             .collect(),
                         skips_permissions: e.skips_permissions,
+                        resume_permission_reason: e.resume_permission_reason.clone().filter(|reason| {
+                            !e.skips_permissions && matches!(
+                                reason.as_str(),
+                                "policy_forbids" | "restore_disabled" | "option_unavailable"
+                            )
+                        }),
                         confinement: confinement_word(&e.confinement),
                         confinement_on_restart: confinement_word(&e.confinement_on_restart),
                         account_id: account_word(&e.account_id),
@@ -2218,6 +2225,7 @@ impl View {
                         interrupted: None,
                         launch_options: Vec::new(),
                         skips_permissions: false,
+                        resume_permission_reason: None,
                         launch_settings: Vec::new(),
                         confinement: String::new(),
                         confinement_on_restart: String::new(),
@@ -3999,6 +4007,7 @@ pub(crate) mod tests {
             first_run_id: Vec::new(),
             start_grant_id: String::new(),
             parent_run_id: Vec::new(),
+            resume_permission_reason: None,
             account_id: String::new(),
             confinement: String::new(),
             confinement_on_restart: String::new(),
@@ -4019,6 +4028,31 @@ pub(crate) mod tests {
             parent_node_id: String::new(),
             parent_node_agent_id: String::new(),
         })
+    }
+
+    #[test]
+    fn a_permission_resume_reason_belongs_to_the_run_that_omitted_the_option() {
+        let mut view = View::default();
+        let Body::AgentStarted(mut start) = started("agent-1") else {
+            unreachable!();
+        };
+        start.resume_permission_reason = Some("policy_forbids".into());
+        view.apply(&ev("n1", 1, Body::AgentStarted(start.clone())));
+        assert_eq!(
+            view.agents["n1/agent-1"]
+                .resume_permission_reason
+                .as_deref(),
+            Some("policy_forbids")
+        );
+
+        start.resume_permission_reason = Some("unrecognized".into());
+        view.apply(&ev("n1", 2, Body::AgentStarted(start.clone())));
+        assert!(view.agents["n1/agent-1"].resume_permission_reason.is_none());
+
+        start.resume_permission_reason = Some("policy_forbids".into());
+        start.skips_permissions = true;
+        view.apply(&ev("n1", 3, Body::AgentStarted(start)));
+        assert!(view.agents["n1/agent-1"].resume_permission_reason.is_none());
     }
 
     pub(crate) fn state(id: &str, s: AgentState, reported: bool) -> Body {

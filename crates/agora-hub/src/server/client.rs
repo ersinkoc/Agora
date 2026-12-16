@@ -639,6 +639,7 @@ fn fitted_window_snapshot(
                 still_running: a.interrupted.as_ref().is_some_and(|i| i.still_running),
                 launch_options: a.launch_options.clone(),
                 skips_permissions: a.skips_permissions,
+                resume_permission_reason: a.resume_permission_reason.clone(),
                 // ADR-0101: only a running agent holds always answers.
                 always_allowed: if a.running {
                     a.always_allowed

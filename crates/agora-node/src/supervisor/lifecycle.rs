@@ -1227,7 +1227,7 @@ impl Supervisor {
                 fresh_next: false,
                 // ADR-0154: a picked conversation stays one, so its resume never falls back to a new conversation.
                 picked: r.picked,
-                // ADR-0060: no launch option comes back with a resume.
+                // A cold resume revalidates the ledger's options before spawning.
                 launch: LaunchChoice::default(),
             },
         );

@@ -507,14 +507,15 @@ impl Supervisor {
     /// ADR-0079/0093 with ADR-0059: an agent taken up from the holder is the process that was started with these launch options (the
     /// ledger's record of its `AgentStarted`), so it is shown with them, and acting without asking when it does (#907). It skips when
     /// the launch said so (`recorded_skips`), when this node's manifest says one of the options does, and when an option is no longer
-    /// in the manifest (it cannot be told, so it is shown as skipping). Their arguments are not known again: a restart after a crash
-    /// runs without them, as a resume does, and then the agent is shown without them (see `restart`).
+    /// in the manifest (it cannot be told, so it is shown as skipping). A crash restart of a process taken up from the holder
+    /// runs without these arguments and clears the badge (see `restart`).
     pub fn set_kept_launch(
         &mut self,
         id: &AgentId,
         ids: &[String],
         recorded_skips: bool,
         settings: &[(String, String)],
+        resume_permission_reason: Option<&'static str>,
     ) {
         let kind = self
             .agents
@@ -542,13 +543,15 @@ impl Supervisor {
             account: String::new(),
             start_grant: String::new(),
             parent_run: Vec::new(),
+            resume_permission_reason,
+            resume_skip_policy: None,
         };
         if let Some(e) = self.agents.get_mut(id) {
             e.launch = launch;
         } else if let Some(e) = self.adapters.get_mut(id) {
             e.launch = launch;
         }
-        if !ids.is_empty() {
+        if !ids.is_empty() || resume_permission_reason.is_some() {
             self.kept_launch.insert(id.clone());
         }
     }
@@ -1615,18 +1618,54 @@ impl Supervisor {
                 .is_some_and(|s| s.id_filename)
     }
 
-    /// ADR-0179: after restore and before spawning, only for a terminal kind that accepts settings on resume.
-    pub(crate) fn restore_settings(&mut self, id: &AgentId, saved: &[(String, String)]) {
-        let Some(entry) = self.agents.get(id) else {
+    /// ADR-0060 Amendment B: revalidate the cold resume's launch choices before preparing its process.
+    pub(crate) fn restore_launch(
+        &mut self,
+        id: &AgentId,
+        saved: &crate::ledger::Entry,
+        policy: Option<&crate::daemon::Policy>,
+    ) {
+        let Some(kind) = self.kinds.get(&saved.kind) else {
             return;
         };
-        let kind = &entry.agent.kind;
-        if saved.is_empty() || !self.picked_session_keeps_options(kind) {
-            return;
+        let mut choice = LaunchChoice::default();
+        if let Some(policy) = policy {
+            let owner_started = saved.parent_agent_id.is_empty()
+                && saved.parent_node_id.is_empty()
+                && saved.parent_run.is_none()
+                && saved.start_grant_id.is_empty();
+            let sandbox = policy.sandbox.for_agent(&saved.project_id, &saved.kind);
+            let actual = self.sandbox.for_agent(&saved.project_id, &saved.kind);
+            let confined = sandbox.level != crate::sandbox::Level::Off
+                && sandbox.enforceable()
+                && actual.level != crate::sandbox::Level::Off
+                && actual.enforceable();
+            let options = if owner_started {
+                &saved.launch_options[..]
+            } else {
+                &[]
+            };
+            choice = crate::launch_options::resume_options(
+                &kind.manifest,
+                options,
+                owner_started && saved.skips_permissions,
+                policy.skip_permissions,
+                confined,
+                !policy.resume.no_restore_permissions,
+            );
         }
-        if let (Some(k), Some(entry)) = (self.kinds.get(kind), self.agents.get_mut(id)) {
-            let choice = crate::launch_options::resume_settings(&k.manifest, saved);
+        // ADR-0179: keep settings for terminal kinds that accept them on a saved session.
+        if self.picked_session_keeps_options(&saved.kind) && self.agents.contains_key(id) {
+            let settings =
+                crate::launch_options::resume_settings(&kind.manifest, &saved.launch_settings);
+            choice.args.extend(settings.args);
+            choice.settings = settings.settings;
+        }
+        if let Some(entry) = self.agents.get_mut(id) {
             entry.extras.options.clone_from(&choice.args);
+            entry.launch = choice;
+        } else if let Some(entry) = self.adapters.get_mut(id) {
+            entry.spec.command.extend(choice.args.iter().cloned());
             entry.launch = choice;
         }
     }

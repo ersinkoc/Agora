@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../i18n';
+import type { AgentTileModel } from '../model';
 import { plain } from './boardColumns';
 import { Icon } from './Icon';
 
@@ -19,8 +20,17 @@ import { Icon } from './Icon';
 // it is shown as one plain short line.
 // `look="tag"`: the chat composer's sign beside Mode, a red-tinted square as tall as the menus next to it (app.css `.no-ask--tag`); the
 // same sign, name, tooltip and behaviour, only drawn on the danger tint.
-export function NoAskBadge({ agent, nested, bare, session, approved, cause, look = 'chip' }: { agent: { skipsPermissions?: boolean }; nested?: boolean; bare?: boolean; session?: boolean; approved?: boolean; cause?: string; look?: 'chip' | 'tag' }) {
-  if (!agent.skipsPermissions) return null;
+export function NoAskBadge({ agent, nested, bare, session, approved, cause, look = 'chip' }: { agent: Pick<AgentTileModel, 'skipsPermissions' | 'resumePermissionReason'>; nested?: boolean; bare?: boolean; session?: boolean; approved?: boolean; cause?: string; look?: 'chip' | 'tag' }) {
+  if (!agent.skipsPermissions) {
+    const reason = agent.resumePermissionReason;
+    if (!reason) return null;
+    const key = {
+      policy_forbids: 'agent-resume-permission-policy',
+      restore_disabled: 'agent-resume-permission-off',
+      option_unavailable: 'agent-resume-permission-unavailable',
+    } as const;
+    return <Badge full={t(key[reason])} nested={!!nested} bare={!!bare} look="chip" kind="resume-asking" />;
+  }
   // `session` (ADR-0090 Amendment A): it runs so after a switch and holds until it ends or is switched back. "With your approval" is said only when
   // this window saw that exact value approved (`approved`); after a restart, a resume or the agent's own switch it says only what is so.
   const why = t(session ? (approved ? 'agent-does-not-ask-session-explain' : 'agent-does-not-ask-session-neutral-explain') : 'agent-does-not-ask-explain');
@@ -32,6 +42,7 @@ export function NoAskBadge({ agent, nested, bare, session, approved, cause, look
 const CONTROL = 'button, a[href], [tabindex], [role="tab"], input, select, textarea';
 
 function Badge({ full, nested, bare, kind, look }: { full: string; nested: boolean; bare: boolean; kind: string; look: 'chip' | 'tag' }) {
+  const asking = kind === 'resume-asking';
   const ref = useRef<HTMLSpanElement>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   // Bumped by a scroll while keyboard focus holds the tooltip open: the bubble is placed again where the sign now is.
@@ -84,9 +95,9 @@ function Badge({ full, nested, bare, kind, look }: { full: string; nested: boole
   } : {};
   const own = nested ? tap : { tabIndex: 0, onFocus: show, onBlur: hide };
   return (
-    <span ref={ref} role="img" aria-label={full} data-no-ask={kind} data-look={look} className={look === 'tag' ? 'no-ask--tag' : `${bare ? 'inline-flex items-center' : 'ide-chip border-risk/60 px-1'} w-fit flex-none self-center justify-self-start text-risk`}
+    <span ref={ref} role="img" aria-label={full} data-no-ask={kind} data-look={look} className={look === 'tag' ? 'no-ask--tag' : `${bare ? 'inline-flex items-center' : 'ide-chip px-1'} w-fit flex-none self-center justify-self-start ${asking ? 'text-muted' : 'border-risk/60 text-risk'}`}
       onMouseEnter={show} onMouseLeave={leave} {...own}>
-      <Icon name="bolt" className="size-3.5" />
+      <Icon name={asking ? 'lock' : 'bolt'} className="size-3.5" />
       {anchor && <Bubble key={moved} anchor={anchor} text={full} onEnter={show} onLeave={leave} />}
     </span>
   );

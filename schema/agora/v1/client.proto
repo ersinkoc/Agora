@@ -208,6 +208,8 @@ message AgentSnapshot {
   string mesh_reach_reason = 66;
   // ADR-0180. Cleared with unread_messages. Unspecified when no current reason is known.
   UnreadWakeReason unread_wake_reason = 67;
+  // ADR-0060 Amendment B: AgentStarted.resume_permission_reason for this run.
+  optional string resume_permission_reason = 68;
 }
 
 message TerminalSnapshot {

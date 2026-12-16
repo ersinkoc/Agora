@@ -91,11 +91,12 @@ pub struct Entry {
     pub parent_run: Option<[u8; 16]>,
     /// The agent's own session id (`claude --resume`, `codex resume`, an ACP session), empty until one is reported.
     pub session_id: String,
-    /// ADR-0059's launch options, when that lands; kept for the record and never applied by a resume (a resumed agent asks again).
+    /// ADR-0059: the launch option IDs the node applied. A cold resume revalidates the explicit choice (ADR-0060 Amendment B).
     pub launch_options: Vec<String>,
     /// ADR-0059: one of `launch_options` made the agent act without asking (the node's word at the launch, from `AgentStarted`). An
     /// agent the holder kept is still that process, so the next node shows it the same way (#907).
     pub skips_permissions: bool,
+    pub resume_permission_reason: Option<&'static str>,
     /// ADR-0123: the launch settings it was started with, `(id, value)`, from `AgentStarted` (re-stated after a take-up).
     pub launch_settings: Vec<(String, String)>,
     /// ADR-0122 decision 7: the shared items its run was started with, `(name, item hash)`, from `AgentStarted` (at most
@@ -576,6 +577,9 @@ impl Entry {
             if !self.prompt_revision.is_empty() {
                 o.insert("prompt_revision".into(), json!(self.prompt_revision));
             }
+            if let Some(reason) = self.resume_permission_reason {
+                o.insert("resume_permission_reason".into(), json!(reason));
+            }
         }
         // t-6322: only for an ended run, and only for a start that said its run, for the same reason (the file's budget).
         if let (false, Some(o)) = (self.end.is_empty(), v.as_object_mut()) {
@@ -686,6 +690,10 @@ impl Entry {
                 })
                 .unwrap_or_default(),
             skips_permissions: flag(v, "skips_permissions"),
+            resume_permission_reason: v
+                .get("resume_permission_reason")
+                .and_then(Value::as_str)
+                .and_then(crate::launch_options::permission_resume_reason),
             launch_settings: v
                 .get("launch_settings")
                 .and_then(Value::as_array)
@@ -913,6 +921,11 @@ pub fn read_entries(data_dir: &Path) -> io::Result<Vec<Entry>> {
 }
 
 impl Ledger {
+    pub(crate) fn data_dir(&self) -> Option<&Path> {
+        // The ledger lives under a private subdirectory of the node's data directory.
+        self.path.as_deref()?.parent()?.parent()
+    }
+
     /// A ledger that never touches the disk.
     pub fn in_memory() -> Self {
         Self {
@@ -1820,7 +1833,7 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             if let Ok(run) = <[u8; 16]>::try_from(a.parent_run_id.as_slice()) {
                 e.parent_run = Some(run);
             }
-            // ADR-0059: kept for the record only; a resume never applies them (a resumed agent asks before acting again).
+            // ADR-0059: record the effective options, including the ones a cold resume reapplied.
             e.launch_options = a
                 .launch_options
                 .iter()
@@ -1829,6 +1842,10 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                 .cloned()
                 .collect();
             e.skips_permissions = a.skips_permissions;
+            e.resume_permission_reason = a
+                .resume_permission_reason
+                .as_deref()
+                .and_then(crate::launch_options::permission_resume_reason);
             // ADR-0123: as the node applied them (bounded as the protocol says).
             e.launch_settings = a
                 .launch_settings
@@ -3867,6 +3884,7 @@ mod carry_on_tests {
                 account_id: String::new(),
                 confinement: String::new(),
                 confinement_on_restart: String::new(),
+                resume_permission_reason: None,
                 shared_items: Vec::new(),
                 launch_settings: Vec::new(),
                 run_id: Vec::new(),

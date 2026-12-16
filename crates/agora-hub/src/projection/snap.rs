@@ -343,6 +343,7 @@ snap_struct!(AgentView {
     parent_node_agent_id,
     launch_options,
     skips_permissions,
+    resume_permission_reason,
     launch_settings,
     confinement,
     confinement_on_restart,

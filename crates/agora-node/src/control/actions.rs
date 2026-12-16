@@ -597,6 +597,8 @@ pub(super) fn launch_of(v: &crate::supervisor::AgentView) -> crate::launch_optio
         // Said once, by the start; the ledger keeps it (an `AgentStarted` without it changes nothing there).
         start_grant: String::new(),
         parent_run: Vec::new(),
+        resume_permission_reason: v.resume_permission_reason,
+        resume_skip_policy: None,
     }
 }
 

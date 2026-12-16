@@ -405,7 +405,6 @@ impl Supervisor {
         let (adapter, session_id, capabilities, git_config, confinement, replayed) = launched;
         // P2-16 (security review of #1244, F1): judged by its first reports before it takes a prompt (by the tick; the caller waits
         // for that off the lock). What the last run reported does not stand for this one.
-        let awaiting = first_awaited(&capabilities, self.skip_permissions, confinement);
         let Some(entry) = self.adapters.get_mut(id) else {
             // Checked by the caller, under this lock.
             return Vec::new();
@@ -415,7 +414,8 @@ impl Supervisor {
         entry.replayed = replayed;
         entry.options = SessionOptions::default();
         entry.rich.config.clear();
-        entry.awaiting = awaiting;
+        let skip_policy = entry.skip_policy(self.skip_permissions);
+        entry.awaiting = first_awaited(&capabilities, skip_policy, confinement);
         entry.verdict = None;
         entry.refusal = Arc::default();
         entry.confinement = confinement;

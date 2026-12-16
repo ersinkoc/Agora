@@ -546,6 +546,7 @@ mod board_tests {
                     interrupted: None,
                     launch_options: Vec::new(),
                     skips_permissions: false,
+                    resume_permission_reason: None,
                     always_allowed: Vec::new(),
                     runs_inside: String::new(),
                     shared_items: Vec::new(),

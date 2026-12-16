@@ -32,7 +32,7 @@ import { agentNameOf } from './agentNames';
 import { deviceLabel } from './devices';
 import { detailLaunchOptions, type StartOption } from './approval';
 import { ALWAYS_LIST_MAX, alwaysOffer, type AlwaysOffer } from './always';
-import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
+import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type ResumePermissionReason, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
 import { visible } from './hidden';
 import { sameProject } from '../terminal/typingGrant';
 import { activityOf, shownActivity, type ActivityV } from './activity';
@@ -195,6 +195,7 @@ export interface AgentV {
   parentId?: string; // ADR-0057: the hub-wide key of the agent that started it
   interrupted?: InterruptedV; // ADR-0060: it was running when its machine stopped; cleared by its next start
   skipsPermissions?: boolean; // ADR-0059: started with an option that skips permissions, for its whole life
+  resumePermissionReason?: ResumePermissionReason;
   // t-577 (ADR-0047): how its run is confined, and the stricter level a new start would get now (only when it differs).
   confinement?: Confinement;
   confinementOnRestart?: Confinement;
@@ -288,6 +289,10 @@ export function modelAndEffort(a: Pick<AgentV, 'session' | 'launchSettings' | 'u
   return { model: current || setting('model') || a.usageModel || '', effort: effort || setting('effort') };
 }
 export interface InterruptedV { resumable: boolean; atMs: number; folder: string; stillRunning?: boolean }
+
+function resumePermissionReason(value: string | null | undefined): ResumePermissionReason | undefined {
+  if (value === 'policy_forbids' || value === 'restore_disabled' || value === 'option_unavailable') return value;
+}
 
 type OptionWire = { id?: string | null; name?: string | null; description?: string | null; skipsPermissions?: boolean | null };
 const optionsOf = (l: readonly OptionWire[] | null | undefined, modes: boolean): SessionOptionModel[] =>
@@ -608,6 +613,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       parentId: a.parentAgentId || remoteParent(a.parentNodeId, a.parentNodeAgentId),
       ...(a.interrupted ? { interrupted: { resumable: !!a.resumable, atMs: num(a.interruptedAtMs), folder: a.folder ?? '', stillRunning: !!a.stillRunning }, sinceMs: num(a.interruptedAtMs) || Math.min(num(a.stateSinceMs), Date.now()) } : {}),
       skipsPermissions: !!a.skipsPermissions,
+      resumePermissionReason: a.skipsPermissions ? undefined : resumePermissionReason(a.resumePermissionReason),
       ...confinementFields(a.confinement, a.confinementOnRestart),
       ...accountField(a.accountId),
       // #902: how a closed agent ended (`AgentSnapshot.exit_code`), so a reloaded window still shows one that failed as failed.
@@ -1086,6 +1092,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         runId: b.runId?.length === 16 ? b.runId : kept?.runId,
         parentId: b.parentAgentId ? q(b.parentAgentId) : remoteParent(b.parentNodeId, b.parentNodeAgentId),
         skipsPermissions: !!b.skipsPermissions,
+        resumePermissionReason: b.skipsPermissions ? undefined : resumePermissionReason(b.resumePermissionReason),
         ...confinementFields(b.confinement, b.confinementOnRestart),
         ...accountField(b.accountId),
         ...(session ? { session } : {}),
@@ -1618,6 +1625,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       parentId: a.parentId,
       interrupted: a.interrupted ? { resumable: a.interrupted.resumable, stillRunning: !!a.interrupted.stillRunning, ...chatResumeOf(kindRuns?.(a.nodeId, a.kind)) } : undefined,
       skipsPermissions: !!a.skipsPermissions,
+      resumePermissionReason: a.resumePermissionReason,
       ...(a.confinement ? { confinement: a.confinement } : {}),
       ...(a.confinementOnRestart ? { confinementOnRestart: a.confinementOnRestart } : {}),
       ...(a.account ? { account: a.account } : {}),

@@ -1049,6 +1049,13 @@ All additions; nothing published changed.
   later), and never an agent the node brought back by itself in the last 10 minutes (`auto_resumed_at_ms` in the ledger).
   `resume.continue = on | off` (default on, wherever automatic resume is on; Amendment A of ADR-0060) decides whether an agent that was *working* when the node stopped is given its kind's one "carry on" message (`[resume] continue_argv`, `docs/specs/agent-manifest.md`) with that resume; never for an agent that was waiting for a person, idle, finished or unknown, never when a person pressed Resume, and once for each interruption. No command or message carries the policy line or the sentence.
 
+- **Permission mode on a cold resume (ADR-0060 Amendment B).** The node revalidates the owner's explicit launch options against the
+  current manifest and its local policy. `resume.restore_permissions = false` disables the restoration. No resume command carries
+  launch option IDs or confirmations. A helper or a resume triggered by mail cannot restore a permission-skipping choice from
+  the ledger.
+  `AgentStarted.resume_permission_reason` (43) and `AgentSnapshot.resume_permission_reason` (68) explain an omitted choice.
+  The reason can be `policy_forbids`, `restore_disabled`, or `option_unavailable`. The usual `skips_permissions` field reflects the options actually used.
+
 ### Launch settings (ADR-0066)
 
 All additions; nothing published changed.

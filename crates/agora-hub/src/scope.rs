@@ -1582,6 +1582,7 @@ mod tests {
                 first_run_id: Vec::new(),
                 start_grant_id: String::new(),
                 parent_run_id: Vec::new(),
+                resume_permission_reason: None,
                 account_id: String::new(),
                 confinement: String::new(),
                 confinement_on_restart: String::new(),

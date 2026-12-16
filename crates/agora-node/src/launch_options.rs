@@ -67,6 +67,10 @@ pub struct LaunchChoice {
     /// t-5916: the asking agent's run when an agent on this node started it (`AgentStarted.parent_run_id`), empty for every other
     /// start.
     pub parent_run: Vec<u8>,
+    /// Why a cold resume omitted the recorded permission-skipping choice.
+    pub resume_permission_reason: Option<&'static str>,
+    /// The local policy read for this cold resume, also used to check a structured agent's mode reports.
+    pub resume_skip_policy: Option<SkipPermissions>,
 }
 
 /// t-577: the two confinement words an announcement carries: the level the run was launched with (`launched`, `None` when not known)
@@ -210,6 +214,51 @@ pub(crate) fn resume_settings(manifest: &Manifest, saved: &[(String, String)]) -
     choice
 }
 
+pub(crate) fn permission_resume_reason(value: &str) -> Option<&'static str> {
+    match value {
+        "policy_forbids" => Some("policy_forbids"),
+        "restore_disabled" => Some("restore_disabled"),
+        "option_unavailable" => Some("option_unavailable"),
+        _ => None,
+    }
+}
+
+/// ADR-0060 Amendment B. The ledger records one skip bit for the entire option list.
+/// Only a single saved ID with that bit can prove which option the owner confirmed.
+pub(crate) fn resume_options(
+    manifest: &Manifest,
+    saved: &[String],
+    skipped: bool,
+    policy: SkipPermissions,
+    confined: bool,
+    enabled: bool,
+) -> LaunchChoice {
+    let may_skip = skipped && saved.len() == 1 && policy.refusal(confined).is_none();
+    let mut request = Requested::default();
+    if enabled {
+        for option in &manifest.launch.option {
+            if saved.contains(&option.id) && (!option.skips_permissions || may_skip) {
+                request.ids.push(option.id.clone());
+                if option.skips_permissions {
+                    request.confirmed.push(option.id.clone());
+                }
+            }
+        }
+    }
+    let mut choice = choose(manifest, &request, policy, confined).unwrap_or_default();
+    if skipped && !choice.skips_permissions {
+        choice.resume_permission_reason = Some(if !enabled {
+            "restore_disabled"
+        } else if policy.refusal(confined).is_some() {
+            "policy_forbids"
+        } else {
+            "option_unavailable"
+        });
+    }
+    choice.resume_skip_policy = Some(policy);
+    choice
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -241,6 +290,81 @@ mod tests {
 
     fn ids(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn a_legacy_skip_bit_does_not_authorize_an_ambiguous_choice() {
+        let mut manifest = manifest();
+        let saved = ids(&["skip-permissions", "resume-last"]);
+        manifest
+            .launch
+            .option
+            .iter_mut()
+            .find(|option| option.id == "resume-last")
+            .unwrap()
+            .skips_permissions = true;
+
+        let choice = resume_options(&manifest, &saved, true, SkipPermissions::Allow, false, true);
+        assert!(choice.args.is_empty());
+        assert!(!choice.skips_permissions);
+        assert_eq!(choice.resume_permission_reason, Some("option_unavailable"));
+
+        // The manifest may have changed classifications since the recorded start. The old bit
+        // cannot prove that the one option now marked as skipping is the one the owner confirmed.
+        manifest
+            .launch
+            .option
+            .retain(|option| option.id == "resume-last");
+        let choice = resume_options(&manifest, &saved, true, SkipPermissions::Allow, false, true);
+        assert!(choice.args.is_empty());
+        assert!(!choice.skips_permissions);
+        assert_eq!(choice.resume_permission_reason, Some("option_unavailable"));
+    }
+
+    #[test]
+    fn bundled_manifests_save_one_skip_id_alongside_model_and_effort() {
+        for (contents, skip_flag) in [
+            (
+                include_str!("../../../manifests/agents/claude-code.toml"),
+                "--dangerously-skip-permissions",
+            ),
+            (
+                include_str!("../../../manifests/agents/codex.toml"),
+                "--dangerously-bypass-approvals-and-sandbox",
+            ),
+            (
+                include_str!("../../../manifests/agents/antigravity.toml"),
+                "--dangerously-skip-permissions",
+            ),
+        ] {
+            let manifest = Manifest::parse(contents).unwrap();
+            let start = choose(
+                &manifest,
+                &Requested {
+                    ids: ids(&["skip-permissions"]),
+                    confirmed: ids(&["skip-permissions"]),
+                    settings: vec![
+                        ("model".into(), "test-model".into()),
+                        ("effort".into(), "high".into()),
+                    ],
+                },
+                SkipPermissions::Allow,
+                false,
+            )
+            .unwrap();
+            assert_eq!(start.ids, ["skip-permissions"], "{}", manifest.kind);
+            assert_eq!(start.settings.len(), 2, "{}", manifest.kind);
+            let restored = resume_options(
+                &manifest,
+                &start.ids,
+                start.skips_permissions,
+                SkipPermissions::Allow,
+                false,
+                true,
+            );
+            assert!(restored.skips_permissions, "{}", manifest.kind);
+            assert_eq!(restored.args, [skip_flag], "{}", manifest.kind);
+        }
     }
 
     fn req(chosen: &[&str], confirmed: &[&str]) -> Requested {

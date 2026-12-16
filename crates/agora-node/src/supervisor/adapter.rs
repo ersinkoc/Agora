@@ -170,7 +170,7 @@ impl Supervisor {
                             _ => return None,
                         }
                         skip_in_use_refused(
-                            skip_policy,
+                            e.skip_policy(skip_policy),
                             e.confinement,
                             options.unwrap_or(&e.options),
                             config.map_or(e.rich.config.as_slice(), Vec::as_slice),
@@ -554,7 +554,7 @@ impl Supervisor {
             Ok((adapter, session_id, capabilities, git_config, confinement, replayed)) => {
                 // P2-16 (security review of #1244, F1): judged by its first reports, read by a later tick (never waited for here),
                 // before it can take a prompt.
-                e.awaiting = first_awaited(&capabilities, skip_policy, confinement);
+                e.awaiting = first_awaited(&capabilities, e.skip_policy(skip_policy), confinement);
                 e.verdict = None;
                 e.refusal = Arc::default();
                 e.run_id = process_run_id(adapter.pid(), adapter.is_held());
@@ -618,7 +618,7 @@ impl Supervisor {
     /// setting now.
     pub(super) fn skip_refusal(&self, e: &AdapterEntry, option: &str) -> SupervisorError {
         let kind = e.agent.kind.clone();
-        match policy_refusal(self.skip_permissions, e.confinement) {
+        match policy_refusal(e.skip_policy(self.skip_permissions), e.confinement) {
             Some(policy) => SupervisorError::OptionForbidden(kind, option.to_string(), policy),
             None => SupervisorError::OptionUnconfirmed(kind, option.to_string()),
         }
@@ -642,7 +642,8 @@ impl Supervisor {
     /// config option in use skips (`agent.option_forbidden`), one the node is about to stop for it, or one whose first report after
     /// its launch has not been judged (`adapter.no_answer`, call `session`). Any other policy: nothing to check.
     pub(super) fn prompt_gate(&self, e: &AdapterEntry) -> Result<(), SupervisorError> {
-        if policy_refusal(self.skip_permissions, e.confinement).is_none() {
+        let skip_policy = e.skip_policy(self.skip_permissions);
+        if policy_refusal(skip_policy, e.confinement).is_none() {
             return Ok(());
         }
         let verdict = e
@@ -650,12 +651,7 @@ impl Supervisor {
             .clone()
             .or_else(|| e.refusal.get().cloned())
             .or_else(|| {
-                skip_in_use_refused(
-                    self.skip_permissions,
-                    e.confinement,
-                    &e.options,
-                    &e.rich.config,
-                )
+                skip_in_use_refused(skip_policy, e.confinement, &e.options, &e.rich.config)
             });
         if let Some(v) = verdict {
             return Err(SupervisorError::OptionForbidden(
@@ -928,7 +924,7 @@ impl Supervisor {
             SkipKind::Mode => value_id,
             SkipKind::Config => option_id,
         };
-        if let Some(policy) = policy_refusal(self.skip_permissions, e.confinement) {
+        if let Some(policy) = policy_refusal(e.skip_policy(self.skip_permissions), e.confinement) {
             return Err(SupervisorError::OptionForbidden(
                 e.agent.kind.clone(),
                 refused.to_string(),
@@ -967,7 +963,7 @@ impl Supervisor {
         }
         // The policy by the agent's launch as it is now (#1009): a card raised for a run that was confined is not applied to one that
         // is not (a replaced run has another epoch and is refused above).
-        if let Some(policy) = policy_refusal(self.skip_permissions, e.confinement) {
+        if let Some(policy) = policy_refusal(e.skip_policy(self.skip_permissions), e.confinement) {
             return Err(SupervisorError::OptionForbidden(
                 e.agent.kind.clone(),
                 // The id `skip_ask` names (#1033): a mode's is the value, a config option's its own.
@@ -1171,7 +1167,7 @@ impl Supervisor {
     /// node's sandbox setting, so a process the holder runs (unconfined) never counts as confined after a node that confines took it
     /// up, and a launch with nothing recorded fails closed.
     pub(super) fn always_permitted(&self, e: &AdapterEntry) -> bool {
-        always_by_policy(self.skip_permissions, e.confinement)
+        always_by_policy(e.skip_policy(self.skip_permissions), e.confinement)
             && self
                 .kinds
                 .get(&e.agent.kind)
