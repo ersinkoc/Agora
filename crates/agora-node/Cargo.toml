@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 agora-core = { path = "../agora-core" }
-agora-protocol = { path = "../agora-protocol", features = ["ws", "sshsig"] }
+agora-protocol = { path = "../agora-protocol", features = ["ws", "sshsig", "tls-bootstrap"] }
 agora-platform = { path = "../agora-platform" }
 agora-vt = { path = "../agora-vt" }
 agora-adapters = { path = "../agora-adapters" }

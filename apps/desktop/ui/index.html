@@ -13,10 +13,21 @@
     <p data-t="intro"></p>
     <form id="form">
       <label><span data-t="address"></span><input id="hub" placeholder="hub.example.com:7443" autocomplete="off" spellcheck="false" required></label>
-      <label><span data-t="ca"></span><textarea id="ca" rows="6" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false" required></textarea></label>
+      <div class="certificate-heading">
+        <label for="ca" data-t="ca"></label>
+        <button type="button" class="secondary" id="discover" data-t="discover" disabled></button>
+      </div>
+      <textarea id="ca" rows="5" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false" aria-describedby="ca-help" required></textarea>
+      <p class="certificate-help" id="ca-help" data-t="caHelp"></p>
+      <p id="discover-status" role="status" data-t="discovering" hidden></p>
       <p id="note" hidden></p>
       <p id="print" class="mono" hidden></p>
       <p id="confirm" data-t="confirm" hidden></p>
+      <p id="certificate-changed" role="alert" data-t="certificateChanged" hidden></p>
+      <label class="certificate-confirm" id="confirm-fetched" hidden>
+        <input type="checkbox" id="fingerprint-confirmed">
+        <span data-t="confirmFetched"></span>
+      </label>
       <button type="submit" id="go" data-t="connect"></button>
     </form>
     <p id="error" role="alert" hidden></p>

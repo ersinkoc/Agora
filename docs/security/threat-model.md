@@ -492,3 +492,12 @@ A selected Claude Code system prompt, including an edit for one agent, travels i
 `--append-system-prompt` argument. Processes able to inspect that account's command lines
 can read the text. Do not put credentials in prompts. A private edit is excluded from
 library publication and still has the same local process visibility as a published prompt.
+
+## Discovering the desktop hub certificate (ADR-0187)
+
+A peer at the typed address or on the network path can offer its own certificate for that name.
+The bundled desktop screen can request one bounded TLS handshake and display the public CA if
+it issued the leaf and the leaf names the address. It uses no client authentication. The owner
+compares the displayed SHA-256 fingerprint with the value from the hub machine before Connect
+can save a new pin. The remote hub page has no discovery command. The existing pinned
+handshake checks the certificate again at Connect.

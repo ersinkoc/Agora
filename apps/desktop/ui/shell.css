@@ -1,6 +1,7 @@
 :root { --bg:#f5f6fa; --fg:#14151a; --muted:#5b6070; --line:#d8dbe6; --accent:#4b53d6; --surface:#fff; color-scheme: light dark; }
 @media (prefers-color-scheme: dark) { :root { --bg:#09090b; --fg:#ececf1; --muted:#9a9eae; --line:#2a2c36; --accent:#8b93ff; --surface:#131318; } }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
 /* On a Mac the title bar is drawn over the screen (ADR-0048 Amendment D): this strip under its buttons moves the window. Elsewhere the
    variable is unset and the strip has no height. */
@@ -13,6 +14,14 @@ button { font:inherit; padding:.5rem 1rem; border-radius:8px; border:0; backgrou
 button.secondary { justify-self: start; background: transparent; color: var(--accent); border: 1px solid var(--line); }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 [role=alert] { color: #c0392b; }
+.certificate-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .25rem; }
+.certificate-heading label { margin: 0; }
+#ca { display: block; width: 100%; }
+.certificate-help, #discover-status { color: var(--muted); font-size: .875rem; margin-block: .5rem; }
+#confirm, #certificate-changed { margin-bottom: .75rem; }
+.certificate-confirm:not([hidden]) { display: flex; align-items: flex-start; gap: .5rem; color: var(--fg); }
+.certificate-confirm input { margin-top: .25rem; }
+button:disabled { opacity: .6; cursor: default; }
 
 .field-menu { position: fixed; z-index: 1; display: grid; min-width: 9rem; padding: .25rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .field-menu button { text-align: start; color: var(--fg); background: transparent; padding: .25rem .625rem; }

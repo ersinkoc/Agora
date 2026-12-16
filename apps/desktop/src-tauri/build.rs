@@ -3,6 +3,7 @@
 // B and C); `window_frame` is granted at run time, on Windows only, to the current tunnel's page (Amendment E).
 const COMMANDS: &[&str] = &[
     "ca_fingerprint",
+    "discover_hub_certificate",
     "saved",
     "asked",
     "connect",

@@ -84,10 +84,13 @@ version = "0.3.79"
 dependencies = [
  "agora-hub",
  "agora-platform",
+ "agora-protocol",
+ "base64 0.22.1",
  "ring",
  "rustls",
  "tokio",
  "tokio-rustls",
+ "x509-parser",
 ]
 
 [[package]]
@@ -190,9 +193,11 @@ dependencies = [
  "prost-reflect",
  "protox",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite",
 ]
 

@@ -21,11 +21,15 @@ futures-util = { version = "0.3", optional = true, default-features = false, fea
 # ADR-0019 Amendment A: SSHSIG signatures (releases, the plugin catalog) checked without a program, behind `sshsig`; already in the
 # workspace (the hub, the node, the CLI).
 ring = { version = "0.17", optional = true, default-features = false }
+# ADR-0187: the TLS 1.3 bootstrap used by pairing and the desktop certificate screen.
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["ring"] }
 
 [features]
 ws = ["dial", "dep:tokio-tungstenite", "dep:futures-util"]
 # Opening a TCP connection the way every hub client should (loopback names try IPv4 first), without the WebSocket layer.
 dial = ["dep:tokio"]
+tls-bootstrap = ["dial", "dep:rustls", "dep:tokio-rustls"]
 # ADR-0019 Amendment A: the SSHSIG check (`sshsig`), for the hub's plugin catalog and the node's releases.
 sshsig = ["dep:ring"]
 

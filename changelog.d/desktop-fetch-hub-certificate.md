@@ -1,0 +1,1 @@
+- Desktop can get the hub’s certificate from its address and show the fingerprint to compare before connecting.

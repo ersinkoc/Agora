@@ -34,6 +34,8 @@ pub mod sshsig;
 pub mod standby_grant;
 pub mod start_grant;
 pub mod team_grant;
+#[cfg(feature = "tls-bootstrap")]
+pub mod tls_bootstrap;
 #[cfg(feature = "ws")]
 pub mod ws;
 

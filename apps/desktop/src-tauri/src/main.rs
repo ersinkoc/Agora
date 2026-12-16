@@ -24,7 +24,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use agora_desktop_tunnel::{check, fingerprint, open, Tunnel, TunnelError};
+use agora_desktop_tunnel::{
+    check, discover_ca, fingerprint, open, DiscoveryError, Tunnel, TunnelError,
+};
 use serde::{Deserialize, Serialize};
 use tauri::menu::{
     AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID,
@@ -1193,6 +1195,30 @@ fn ca_fingerprint(ca_pem: String) -> Result<String, String> {
     fingerprint(&ca_pem).map_err(|_| "ca".to_string())
 }
 
+#[derive(Serialize)]
+struct HubCertificate {
+    ca_pem: String,
+    fingerprint: String,
+}
+
+/// Read public certificate material for the bundled connect form.
+#[tauri::command]
+async fn discover_hub_certificate(hub: String) -> Result<HubCertificate, String> {
+    let ca_pem = discover_ca(hub.trim()).await.map_err(|error| {
+        match error {
+            DiscoveryError::Address => "address",
+            DiscoveryError::Unreachable => "unreachable",
+            DiscoveryError::NoHubCertificate => "certificate-unavailable",
+        }
+        .to_string()
+    })?;
+    let fingerprint = ca_fingerprint(ca_pem.clone())?;
+    Ok(HubCertificate {
+        ca_pem,
+        fingerprint,
+    })
+}
+
 /// What `agora desktop` asked for when it started the app ([`Asked`]), for the connect screen to show filled in.
 #[tauri::command]
 fn asked(state: State<'_, AskedStart>) -> Option<Asked> {
@@ -1504,6 +1530,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             ca_fingerprint,
+            discover_hub_certificate,
             saved,
             asked,
             connect,
@@ -1994,6 +2021,15 @@ mod tests {
         assert!(flow.get("remote").is_none());
     }
 
+    #[test]
+    fn desktop_formats_the_fingerprint_as_hub_fingerprint_does() {
+        // SHA-256 of the certificate DER bytes in this format vector. The CLI calls the same formatter.
+        let pem = "-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n";
+        const EXPECTED: &str =
+            "BA:78:16:BF:8F:01:CF:EA:41:41:40:DE:5D:AE:22:23:B0:03:61:A3:96:17:7A:9C:B4:10:FF:61:F2:00:15:AD";
+        assert_eq!(super::ca_fingerprint(pem.into()).unwrap(), EXPECTED);
+    }
+
     /// The grants as Tauri applies them, the page's as the shell adds it (`hub_page_grant`): a page at the tunnel's address reaches
     /// `notify_agents` and `open_hub_in_browser` and none of the shell's other commands; the shell's own screen reaches its commands; no
     /// other origin reaches any.
@@ -2010,6 +2046,7 @@ mod tests {
             .manage(super::SafeStart(AtomicBool::new(false)))
             .invoke_handler(tauri::generate_handler![
                 super::ca_fingerprint,
+                super::discover_hub_certificate,
                 super::notify_agents,
                 super::open_hub_in_browser,
                 super::page_zoom,
@@ -2152,6 +2189,7 @@ mod tests {
         }
         for cmd in [
             "ca_fingerprint",
+            "discover_hub_certificate",
             "saved",
             "asked",
             "connect",
@@ -2247,6 +2285,17 @@ mod tests {
         )));
         let own = call(&main, "ca_fingerprint", local.as_str(), ca.clone());
         assert_eq!(own.err(), Some(serde_json::json!("ca")));
+        let discovery = serde_json::json!({ "hub": "invalid/address:7443" });
+        assert!(refused(call(
+            &main,
+            "discover_hub_certificate",
+            "http://127.0.0.1:4100/",
+            discovery.clone()
+        )));
+        assert_eq!(
+            call(&main, "discover_hub_certificate", local.as_str(), discovery).err(),
+            Some(serde_json::json!("address"))
+        );
         assert!(refused(call(
             &main,
             "notify_agents",

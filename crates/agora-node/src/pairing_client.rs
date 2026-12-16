@@ -5,18 +5,18 @@
 //! Two parts, so the part that decides who may join can be read and tested on its own:
 //! - [`Exchange`] is the protocol as a plain state machine: no sockets, no clock, no randomness of its own. It builds the
 //!   commitment, checks the hub's challenge, computes the number and turns the hub's answer into the certificate and CA.
-//! - [`pair`] is the connection around it: TLS 1.3 with a verifier that is **private to this module** (it accepts a leaf it cannot
-//!   chain, and nothing else), the exporter and leaf hash read from that connection, the timeouts, and the final check of the
+//! - [`pair`] is the connection around it: TLS 1.3 through the shared bootstrap verifier, the exporter and leaf hash read from that connection, the timeouts, and the final check of the
 //!   certificate. It returns only what passed that check; a failure stores nothing because this module stores nothing.
 //!
 //! What is never kept or shown: the nonces, the commitment, the exporter and the number are values of this process's memory. The
 //! number goes to the caller's `show` closure once, for the person; no type here prints it in `Debug`, and nothing writes it down.
 
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use agora_protocol::frame::STREAM_COMMANDS;
+use agora_protocol::tls_bootstrap;
 use agora_protocol::v1::{
     command_ok, command_request, command_response, CommandRequest, CommandResponse, PairChallenge,
     PairRequest, PairResult,
@@ -25,10 +25,9 @@ use agora_protocol::ws::{self, TransportError};
 use agora_protocol::{ErrorCode, Frame};
 use prost::Message;
 use ring::{digest, hkdf};
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::client::danger::ServerCertVerifier;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{DigitallySignedStruct, SignatureScheme};
 use x509_parser::prelude::FromDer;
 
 /// The label of the TLS exporter both sides read (section 5): RFC 9266's construction with this protocol's own label.
@@ -562,67 +561,6 @@ pub fn leaf_names(leaf_der: &[u8], host: &str) -> bool {
 
 // ---- the connection ----
 
-/// A verifier that accepts a leaf this machine cannot chain to anything yet, and remembers it (section 5). It is the only way the
-/// pairing connection differs from an ordinary one, and it relaxes exactly one check, **trust in the issuer**:
-/// - the TLS 1.3 handshake signature is verified with the crypto provider's own check against the leaf's key (a party that merely
-///   replays a leaf it saw cannot sign, so it cannot pass); it never answers "valid" without checking;
-/// - an empty leaf is refused; TLS 1.2 signatures are refused (pairing is TLS 1.3 only, and the config offers nothing else).
-///
-/// Private to this module, so the node link and every other connection cannot pick it up by accident.
-#[derive(Debug)]
-struct UnchainedLeaf {
-    provider: Arc<rustls::crypto::CryptoProvider>,
-    seen: Mutex<Option<Vec<u8>>>,
-}
-
-impl ServerCertVerifier for UnchainedLeaf {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        if end_entity.is_empty() {
-            return Err(rustls::Error::NoCertificatesPresented);
-        }
-        *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(end_entity.as_ref().to_vec());
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Err(rustls::Error::PeerIncompatible(
-            rustls::PeerIncompatible::Tls12NotOffered,
-        ))
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider
-            .signature_verification_algorithms
-            .supported_schemes()
-    }
-}
-
 /// How long each wait lasts. The defaults follow the hub's own limits (section 7).
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
@@ -637,7 +575,7 @@ pub struct Timeouts {
 impl Default for Timeouts {
     fn default() -> Self {
         Self {
-            connect: Duration::from_secs(10),
+            connect: tls_bootstrap::CONNECT_TIMEOUT,
             answer: Duration::from_secs(15),
             decision: Duration::from_secs(5 * 60 + 30),
         }
@@ -744,33 +682,15 @@ async fn run(
     show: &mut dyn FnMut(&Number),
 ) -> Result<Verified, PairError> {
     let (host, addr) = split_address(w.address).ok_or(PairError::BadAddress)?;
-    let verifier = Arc::new(UnchainedLeaf {
-        provider: provider(),
-        seen: Mutex::new(None),
-    });
-    // TLS 1.3 only: no renegotiation, no extended-master-secret question, and the exporter the number depends on.
-    let cfg = rustls::ClientConfig::builder_with_provider(provider())
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|e| PairError::TlsFailed(e.to_string()))?
-        .dangerous()
-        .with_custom_certificate_verifier(verifier.clone())
-        .with_no_client_auth();
     let name = ServerName::try_from(host.clone()).map_err(|_| PairError::BadAddress)?;
-    let tcp = match tokio::time::timeout(t.connect, agora_protocol::dial::connect(&addr)).await {
-        Err(_) => return Err(PairError::Unreachable("timed out".into())),
-        Ok(Err(e)) => return Err(dial_failure(&e)),
-        Ok(Ok(s)) => s,
-    };
-    let tls = match tokio::time::timeout(
-        t.connect,
-        tokio_rustls::TlsConnector::from(Arc::new(cfg)).connect(name, tcp),
-    )
-    .await
-    {
-        Err(_) => return Err(PairError::Unreachable("timed out".into())),
-        Ok(Err(e)) => return Err(tls_failure(&e)),
-        Ok(Ok(s)) => s,
-    };
+    let tls = tls_bootstrap::connect(&addr, name, t.connect, None)
+        .await
+        .map_err(|err| match err {
+            tls_bootstrap::Error::Timeout => PairError::Unreachable("timed out".into()),
+            tls_bootstrap::Error::Dial(e) => dial_failure(&e),
+            tls_bootstrap::Error::Handshake(e) => tls_failure(&e),
+            tls_bootstrap::Error::Configuration(e) => PairError::TlsFailed(e.to_string()),
+        })?;
     // Session binding: read before any pairing message, from this side of this connection.
     let (exporter, leaf_der) = {
         let conn = tls.get_ref().1;
@@ -780,13 +700,11 @@ async fn run(
         let exporter: [u8; 32] = conn
             .export_keying_material([0u8; 32], EXPORTER_LABEL, Some(b""))
             .map_err(|e| PairError::TlsFailed(e.to_string()))?;
-        let seen = verifier
-            .seen
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        let seen = conn
+            .peer_certificates()
+            .and_then(|certs| certs.first())
             .ok_or_else(|| PairError::TlsFailed("no certificate".into()))?;
-        (exporter, seen)
+        (exporter, seen.as_ref().to_vec())
     };
     // Before anything is sent (#901): a leaf that does not name the dialled host could never be kept, so the owner is not asked.
     if !leaf_names(&leaf_der, &host) {

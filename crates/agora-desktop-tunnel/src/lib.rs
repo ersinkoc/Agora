@@ -23,6 +23,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use tokio_rustls::TlsConnector;
 
+mod discovery;
+pub use discovery::{discover_ca, DiscoveryError};
+
 /// The most of a request's head the tunnel reads before it decides. A browser's request head is a few hundred bytes to a few KiB
 /// (cookies included); a longer one is refused rather than buffered.
 const MAX_HEAD: usize = 16 * 1024;

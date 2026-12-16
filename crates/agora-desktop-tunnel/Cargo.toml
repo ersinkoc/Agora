@@ -17,6 +17,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ring = "0.17"
 # The exclusive loopback bind (threat model T27): OS-specific socket options live only in the platform crate.
 agora-platform = { path = "../agora-platform" }
+agora-protocol = { path = "../agora-protocol", features = ["tls-bootstrap"] }
+# Discover and validate one signing CA, then encode that certificate as PEM. Both crates are already used for pairing.
+x509-parser = "0.18"
+base64 = "0.22"
 
 [dev-dependencies]
 agora-hub = { path = "../agora-hub" }

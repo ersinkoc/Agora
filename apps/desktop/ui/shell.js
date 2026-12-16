@@ -3,8 +3,16 @@
 const T = {
   en: {
     title: 'Connect to a hub',
-    intro: 'Enter the address of your hub and paste its CA certificate (the file ca.pem in the hub folder). The app will trust this certificate and nothing else for this hub.',
+    intro: 'Enter your hub address and get its certificate.',
     address: 'Hub address', ca: 'CA certificate',
+    discover: 'Get it from this address',
+    discovering: 'Reading the hub’s certificate…',
+    caHelp: 'You can also run agora hub ca on the hub machine or copy its ~/.agora/hub/ca.pem file.',
+    compareFetched: 'Compare it with the number agora hub fingerprint shows on the hub machine.',
+    confirmFetched: 'The fingerprints match',
+    certificateChanged: 'This certificate differs from the one already shown or saved for this address. Compare the new fingerprint before connecting.',
+    addressError: 'Enter a hub address with its port, for example hub.example.com:7443.',
+    certificateUnavailable: 'This address did not provide a usable hub certificate. Check the address or paste the certificate from the hub machine.',
     confirm: 'Check that this fingerprint matches the one printed by “agora hub fingerprint” on the hub, then connect.',
     connect: 'Connect', failed: 'Could not connect. Check the address and the certificate.', badca: 'That is not a certificate.',
     unreachable: 'The hub did not answer. Check the address and that the hub is running.',
@@ -19,8 +27,16 @@ const T = {
   },
   tr: {
     title: 'Bir hub’a bağlan',
-    intro: 'Hub adresini girin ve CA sertifikasını (hub klasöründeki ca.pem dosyası) yapıştırın. Uygulama bu hub için yalnızca bu sertifikaya güvenir.',
+    intro: 'Hub adresini girin ve sertifikasını alın.',
     address: 'Hub adresi', ca: 'CA sertifikası',
+    discover: 'Bu adresten al',
+    discovering: 'Hub sertifikası okunuyor…',
+    caHelp: 'Hub makinesinde agora hub ca komutunu çalıştırabilir veya ~/.agora/hub/ca.pem dosyasını kopyalayabilirsiniz.',
+    compareFetched: 'Bu parmak izini hub makinesinde agora hub fingerprint komutunun gösterdiği değerle karşılaştırın.',
+    confirmFetched: 'Parmak izleri eşleşiyor',
+    certificateChanged: 'Bu sertifika, bu adres için gösterilen veya kaydedilen sertifikadan farklı. Bağlanmadan önce yeni parmak izini karşılaştırın.',
+    addressError: 'Hub adresini bağlantı noktasıyla birlikte girin. Örnek adres hub.example.com:7443.',
+    certificateUnavailable: 'Bu adresten kullanılabilir bir hub sertifikası alınamadı. Adresi kontrol edin veya hub makinesinden sertifikayı yapıştırın.',
     confirm: 'Bu parmak izinin hub’da “agora hub fingerprint” ile yazdırılanla aynı olduğunu kontrol edin, sonra bağlanın.',
     connect: 'Bağlan', failed: 'Bağlanılamadı. Adresi ve sertifikayı kontrol edin.', badca: 'Bu bir sertifika değil.',
     unreachable: 'Hub yanıt vermedi. Adresi ve hub’ın çalıştığını kontrol edin.',
@@ -51,22 +67,99 @@ async function open(hub, ca, port, cause) {
   window.location.href = url;
 }
 
-// What the user has typed so far decides whether the fingerprint is shown; it is shown before anything connects.
-let shown = false;
-async function showPrint() {
-  try {
-    $('print').textContent = await invoke('ca_fingerprint', { caPem: $('ca').value });
-    $('print').hidden = $('confirm').hidden = false;
-    $('error').hidden = true;
-  } catch { $('print').hidden = $('confirm').hidden = true; }
+let revision = 0;
+let fetching = false;
+let connecting = false;
+let loadingSaved = true;
+let savedHub;
+let fetched;
+let shownPem;
+
+function updateControls() {
+  $('discover').disabled = loadingSaved || fetching || connecting || !$('hub').value.trim();
+  $('discover-status').hidden = !fetching;
+  $('go').disabled = fetching || connecting || Boolean(fetched && (!shownPem || !$('fingerprint-confirmed').checked));
 }
-$('ca').addEventListener('input', showPrint);
+
+function displayFingerprint(fingerprint, pem) {
+  shownPem = fingerprint ? pem : undefined;
+  $('print').textContent = fingerprint || '';
+  $('print').hidden = !fingerprint;
+  $('confirm').textContent = fetched ? t.compareFetched : t.confirm;
+  $('confirm').hidden = !fingerprint;
+}
+
+function clearFetched(clearPem) {
+  if (fetched && clearPem) $('ca').value = '';
+  fetched = undefined;
+  $('fingerprint-confirmed').checked = false;
+  $('confirm-fetched').hidden = $('certificate-changed').hidden = true;
+}
+
+async function showPrint() {
+  const request = ++revision;
+  const pem = $('ca').value;
+  displayFingerprint();
+  if (!pem) return;
+  try {
+    const fingerprint = await invoke('ca_fingerprint', { caPem: pem });
+    if (request !== revision || pem !== $('ca').value) return;
+    if (fetched && fingerprint !== fetched.fingerprint) clearFetched(false);
+    displayFingerprint(fingerprint, pem);
+    updateControls();
+  } catch { /* The empty fingerprint keeps the form unconfirmed. */ }
+}
+
+function edited(clearPem) {
+  fetching = false;
+  if (clearPem) clearFetched(true);
+  else $('fingerprint-confirmed').checked = false;
+  $('error').hidden = true;
+  updateControls();
+  void showPrint();
+}
+$('ca').addEventListener('input', () => edited(false));
+$('hub').addEventListener('input', () => edited(true));
+$('fingerprint-confirmed').addEventListener('change', updateControls);
+$('discover').addEventListener('click', async () => {
+  if ($('discover').disabled) return;
+  const address = $('hub').value.trim();
+  const request = ++revision;
+  const previous = fetched?.fingerprint;
+  fetching = true;
+  $('fingerprint-confirmed').checked = false;
+  $('error').hidden = true;
+  updateControls();
+  try {
+    const result = await invoke('discover_hub_certificate', { hub: address });
+    const savedFingerprint = savedHub?.hub.trim().toLowerCase() === address.toLowerCase()
+      ? await invoke('ca_fingerprint', { caPem: savedHub.ca_pem }).catch(() => undefined)
+      : undefined;
+    if (request !== revision || address !== $('hub').value.trim()) return;
+    fetched = { address, fingerprint: result.fingerprint };
+    $('ca').value = result.ca_pem;
+    $('certificate-changed').hidden = ![previous, savedFingerprint].some((value) => value && value !== result.fingerprint);
+    $('confirm-fetched').hidden = false;
+    displayFingerprint(result.fingerprint, result.ca_pem);
+  } catch (error) {
+    if (request === revision) fail(t[error === 'address' ? 'addressError' : error === 'unreachable' ? 'unreachable' : 'certificateUnavailable']);
+  } finally {
+    if (request === revision) {
+      fetching = false;
+      updateControls();
+    }
+  }
+});
 
 $('form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  shown = !$('print').hidden;
-  if (!shown) return fail(t.badca);
-  try { await open($('hub').value.trim(), $('ca').value, null, 'submit'); } catch (err) { fail(reason(err)); }
+  if ($('go').disabled) return;
+  const address = $('hub').value.trim();
+  if (!shownPem || shownPem !== $('ca').value || (fetched && fetched.address !== address)) return fail(t.badca);
+  connecting = true;
+  updateControls();
+  try { await open(address, shownPem, null, 'submit'); } catch (err) { fail(reason(err)); }
+  finally { connecting = false; updateControls(); }
 });
 
 // What `agora desktop` asked for (ADR-0048 Amendment F): `--hub` and `--ca` on the app's command line, or nothing.
@@ -75,10 +168,13 @@ const note = (text) => { $('note').textContent = text; $('note').hidden = false;
 
 // Fills the form in with what `agora desktop` asked for: the person checks the fingerprint and connects. Nothing connects here.
 async function fillAsked(a) {
+  fetching = false;
+  clearFetched(false);
   $('hub').value = a.hub;
   $('ca').value = a.ca_pem || '';
-  if (a.ca_pem) { await showPrint(); note(t.asked); }
-  else { $('print').hidden = $('confirm').hidden = true; note(t.askedca); }
+  await showPrint();
+  updateControls();
+  note(a.ca_pem ? t.asked : t.askedca);
 }
 
 // A hub chosen before opens again without asking (what `agora desktop` asked for never replaces it by itself). If it cannot be reached
@@ -89,6 +185,7 @@ async function fillAsked(a) {
 // With no hub chosen, the form is filled in with what `agora desktop` asked for.
 // Nothing here submits the form: only Connect (or Enter in a field) does, and the only `connect` without it is the saved hub's own.
 invoke('saved').then(async (s) => {
+  savedHub = s;
   const a = await askedFor;
   if (s) return open(s.hub, s.ca_pem, s.port, 'saved').catch(async (err) => {
     $('hub').value = s.hub; $('ca').value = s.ca_pem;
@@ -108,7 +205,7 @@ invoke('saved').then(async (s) => {
     }, { once: true });
   });
   if (a) await fillAsked(a);
-});
+}).finally(() => { loadingSaved = false; updateControls(); });
 
 // The connection screen is shipped by itself, before there is a hub to provide the window's menu.
 let fieldMenu;
