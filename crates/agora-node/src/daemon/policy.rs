@@ -1291,3 +1291,54 @@ mod progress_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod resume_policy_tests {
+    use super::policy_of;
+    use crate::sandbox::Level;
+
+    #[test]
+    fn restore_and_continue_are_independent_and_use_the_last_value() {
+        let defaults = policy_of("").resume;
+        assert!(!defaults.no_restore_permissions);
+        assert!(!defaults.no_carry_on);
+        for value in ["", "TRUE", "tru", "false"] {
+            let p = policy_of(&format!(
+                "resume.restore_permissions = true\nresume.restore_permissions = {value}\n\
+                resume.continue = on"
+            ));
+            assert!(p.resume.no_restore_permissions, "{value:?}");
+            assert!(!p.resume.no_carry_on);
+        }
+        let p = policy_of(
+            "resume.restore_permissions = false\n\
+            resume.restore_permissions =  true\nresume.continue = off",
+        );
+        assert!(!p.resume.no_restore_permissions);
+        assert!(p.resume.no_carry_on);
+    }
+
+    #[test]
+    fn an_explicitly_empty_kinds_list_is_distinct_from_an_omitted_list() {
+        let p = policy_of("resume = auto");
+        assert!(p.resume.set && p.resume.auto);
+        assert!(!p.resume.kinds_set);
+        let p = policy_of("resume = auto\nresume.kinds = fake\nresume.kinds = , ,");
+        assert!(p.resume.kinds_set);
+        assert!(p.resume.kinds.is_empty());
+    }
+
+    #[test]
+    fn quoted_duplicate_levels_keep_the_strictest_value_in_each_scope() {
+        for (a, b) in [("worktree", "off"), ("off", "worktree")] {
+            let p = policy_of(&format!(
+                "sandbox = off\nsandbox.kind.fake-2 = \"{a}\"\nsandbox.kind.fake-2 = \"{b}\"\n\
+                sandbox.project.demo = \"{b}\"\nsandbox.project.demo = \"{a}\""
+            ));
+            assert!(p.problems.is_empty(), "{:?}", p.problems);
+            assert_eq!(p.sandbox.level_for("demo", "other"), Level::Worktree);
+            assert_eq!(p.sandbox.level_for("other", "fake-2"), Level::Worktree);
+            assert_eq!(p.sandbox.level_for("other", "other"), Level::Off);
+        }
+    }
+}

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "next_id": 8,
+  "entries": [
+    {
+      "agent_id": "agent-7",
+      "kind": "fake",
+      "project_id": "demo",
+      "folder": "/fixture/work",
+      "directory": true,
+      "managed_worktree": false,
+      "git_root": "",
+      "branch": "",
+      "parent_agent_id": "",
+      "session_id": "session-7",
+      "launch_options": [
+        "skip-permissions"
+      ],
+      "skips_permissions": true,
+      "started_at_ms": 10,
+      "updated_at_ms": 20,
+      "last_state": "idle",
+      "ended": false,
+      "interrupted_at_ms": 0,
+      "pid": 0,
+      "process_group": 0,
+      "process_started": 0,
+      "process_boot": "",
+      "process_name": "",
+      "process_since_ms": 0,
+      "auto_resumed_at_ms": 0,
+      "continue_sent_ms": 0,
+      "holder_pid": 0,
+      "holder_started": 0,
+      "adapter_session": "",
+      "adapter_capabilities": []
+    }
+  ]
+}

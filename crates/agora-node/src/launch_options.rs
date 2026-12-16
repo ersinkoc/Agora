@@ -608,4 +608,85 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn resume_reports_the_first_applicable_reason_and_the_current_policy() {
+        use SkipPermissions::{Allow, ConfinedOnly, Forbid};
+        let m = manifest();
+        let saved = ids(&["skip-permissions"]);
+        for (policy, enabled, reason) in [
+            (Forbid, false, "restore_disabled"),
+            (Allow, false, "restore_disabled"),
+            (Forbid, true, "policy_forbids"),
+            (ConfinedOnly, true, "policy_forbids"),
+        ] {
+            assert_eq!(
+                resume_options(&m, &saved, true, policy, false, enabled),
+                LaunchChoice {
+                    resume_skip_policy: Some(policy),
+                    resume_permission_reason: Some(reason),
+                    ..Default::default()
+                }
+            );
+        }
+        assert_eq!(
+            resume_options(&m, &saved, false, Allow, false, true),
+            LaunchChoice {
+                resume_skip_policy: Some(Allow),
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            resume_options(&m, &saved, true, ConfinedOnly, true, true),
+            LaunchChoice {
+                ids: saved.clone(),
+                args: ids(&["--yes", "--really"]),
+                skips_permissions: true,
+                resume_skip_policy: Some(ConfinedOnly),
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn ambiguous_saved_choices_keep_only_the_ordinary_option() {
+        let m = manifest();
+        let policy = SkipPermissions::Allow;
+        let omitted = LaunchChoice {
+            resume_skip_policy: Some(policy),
+            resume_permission_reason: Some("option_unavailable"),
+            ..Default::default()
+        };
+        for saved in [
+            vec![],
+            ids(&["removed"]),
+            ids(&["skip-permissions", "skip-permissions"]),
+        ] {
+            assert_eq!(
+                resume_options(&m, &saved, true, policy, false, true),
+                omitted
+            );
+        }
+        let mixed = ids(&["skip-permissions", "resume-last"]);
+        assert_eq!(
+            resume_options(&m, &mixed, true, policy, false, true),
+            LaunchChoice {
+                ids: ids(&["resume-last"]),
+                args: ids(&["--continue"]),
+                ..omitted
+            }
+        );
+    }
+
+    #[test]
+    fn resumed_settings_keep_the_pairs_for_the_next_restart() {
+        let m = with_settings();
+        let saved = settings(&[("effort", "high"), ("model", "m"), ("removed", "v")]);
+        let first = resume_settings(&m, &saved.settings);
+        assert_eq!(
+            first.settings,
+            settings(&[("model", "m"), ("effort", "high")]).settings
+        );
+        assert_eq!(resume_settings(&m, &first.settings), first);
+    }
 }
