@@ -3,7 +3,7 @@
 // group titles; the full page is unchanged.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../../../i18n';
 import { DevicePage, type MyDevice } from '../../../screens';
 import type { MachineModel } from '../../../net/view';
@@ -48,5 +48,22 @@ describe('one Settings section', () => {
       page({ only });
       expect(titles()).not.toContain('Machines');
     }
+  });
+
+  it('ignores rapid double-click on Start again (F516920)', () => {
+    const onStartAgain = vi.fn(() => new Promise<boolean>(() => {}));
+    page({
+      only: 'devices',
+      device: { id: 'dev-1', name: 'Chrome', kind: 'browser', lastSeenMs: NOW } as never,
+      trustedOn: [],
+      removed: true,
+      onStartAgain,
+    });
+    const btn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Start again')) as HTMLButtonElement;
+    act(() => {
+      btn.click();
+      btn.click();
+    });
+    expect(onStartAgain).toHaveBeenCalledTimes(1);
   });
 });

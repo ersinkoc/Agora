@@ -62,4 +62,26 @@ describe('Settings file in Advanced', () => {
     expect(said()?.textContent).toContain('Nothing was changed');
     expect(idleMinutes()).toBe(0);
   });
+
+  it('ignores superseded or post-unmount file reads', async () => {
+    let resolveSlow!: (s: string) => void;
+    const slow = new File(['{}'], 'slow.json');
+    slow.text = () => new Promise<string>((res) => { resolveSlow = res; });
+
+    const input = host.querySelector('[data-settings-file] input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      Object.defineProperty(input, 'files', { value: [slow], configurable: true });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      Object.defineProperty(input, 'files', { value: [new File(['x'.repeat(SETTINGS_FILE_MAX + 1)], 'big.json')], configurable: true });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const statusAfterBig = said()?.textContent;
+
+    await act(async () => {
+      resolveSlow(JSON.stringify({ kind: 'agora-settings', version: 1, settings: { 'idle-lock': 30 } }));
+      await Promise.resolve();
+    });
+    expect(idleMinutes()).toBe(0);
+    expect(said()?.textContent).toBe(statusAfterBig);
+  });
 });

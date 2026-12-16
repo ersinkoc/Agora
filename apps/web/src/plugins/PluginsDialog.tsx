@@ -59,14 +59,19 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
   const [screen, setScreen] = useState<Screen>({ at: 'list' });
   const screenGen = useRef(0);
   const saving = useRef(false);
-  useEffect(() => () => { screenGen.current++; saving.current = false; }, []);
+  const loading = useRef(false);
+  const mounted = useRef(true);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; screenGen.current++; saving.current = false; loading.current = false; };
+  }, []);
   const goScreen = (next: Screen) => { screenGen.current++; setScreen(next); };
   const file = useRef<HTMLInputElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
-  const choose = async (f: File | undefined, handle?: WatchedFile) => {
-    if (!f) return;
+  const checkFile = async (f: File, handle?: WatchedFile) => {
     const gen = screenGen.current;
     let r: Awaited<ReturnType<typeof pluginStore.check>>;
     try {
@@ -87,14 +92,34 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
     const allow = m.capabilities.filter((c) => before?.granted.includes(c) && (c !== 'links.handle' || linkKept));
     goScreen({ at: 'grant', plugin: r.plugin, text: r.text, allow, dev: true, ...(handle ? { watch: { handle, file: f } } : {}) });
   };
+  const choose = async (f: File | undefined, handle?: WatchedFile) => {
+    if (!f || loading.current) return;
+    loading.current = true;
+    const gen = screenGen.current;
+    setBusy(true);
+    try {
+      await checkFile(f, handle);
+    } finally {
+      loading.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  };
   // The picker that lets this page read the file again where there is one (reload on save), else the file input.
   const load = async () => {
+    if (loading.current) return;
     if (!canWatchFiles()) { file.current?.click(); return; }
+    loading.current = true;
     const gen = screenGen.current;
-    const picked = await pickPackage(t('plugin-file-kind'));
-    if (screenGen.current !== gen) return;
-    if (picked === 'failed') file.current?.click();
-    else if (picked) await choose(picked.file, picked.handle);
+    setBusy(true);
+    try {
+      const picked = await pickPackage(t('plugin-file-kind'));
+      if (screenGen.current !== gen) return;
+      if (picked === 'failed') file.current?.click();
+      else if (picked) await checkFile(picked.file, picked.handle);
+    } finally {
+      loading.current = false;
+      if (mounted.current) setBusy(false);
+    }
   };
   const save = async (s: Extract<Screen, { at: 'grant' }>) => {
     if (saving.current) return;
@@ -196,7 +221,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
             <div className="mt-1 flex flex-wrap justify-end gap-2">
               {safe ? <Button onClick={() => location.assign(unsafeAddress(location.href))}>{t('safe-mode-leave')}</Button>
                 : <><input ref={file} type="file" accept=".json,application/json" className="sr-only" tabIndex={-1} aria-hidden data-plugin-file="" onChange={(e) => void choose(e.target.files?.[0])} />
-                  <Button onClick={() => void load()}>{t('plugin-load')}</Button></>}
+                  <Button disabled={busy} onClick={() => void load()}>{t('plugin-load')}</Button></>}
               <Button variant="primary" onClick={onClose}>{t('plugins-done')}</Button>
             </div>
           </> : <Grant titleId={titleId} screen={screen} onChange={(allow) => setScreen({ ...screen, allow })} onCancel={() => goScreen({ at: 'list' })} onSave={() => void save(screen)} twin={screen.dev ? hubTwin(screen.plugin.manifest.id) : undefined} />}

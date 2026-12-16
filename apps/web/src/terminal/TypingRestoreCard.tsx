@@ -40,7 +40,20 @@ export function TypingRestoreCard({ machine, machineName, lost, nameOf, give, li
   const [given, setGiven] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(false);
   const live = useRef(true);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const genRef = useRef(0);
+  useEffect(() => {
+    live.current = true;
+    genRef.current++;
+    inFlight.current = false;
+    setBusy(false);
+    setFailed(undefined);
+    setGiven(new Set());
+    return () => {
+      live.current = false;
+      genRef.current++;
+      inFlight.current = false;
+    };
+  }, [machine]);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
@@ -53,25 +66,30 @@ export function TypingRestoreCard({ machine, machineName, lost, nameOf, give, li
   const allow = async () => {
     if (inFlight.current) return;
     inFlight.current = true;
+    const gen = ++genRef.current;
+    const targetMachine = machine;
     setBusy(true);
     setFailed(undefined);
     const done = new Set(given);
     try {
       // What the machine lists now: a grant given again meanwhile (another window, a bar's Allow) is not signed twice.
-      grantsChanged(machine);
-      const listed = await list(machine);
+      grantsChanged(targetMachine);
+      const listed = await list(targetMachine);
+      if (!live.current || genRef.current !== gen) return;
       for (const g of rows) {
+        if (!live.current || genRef.current !== gen) return;
         // Its end as before, never later: the length is what is left of it, less a second for the time signing takes.
         const ttlMs = g.expiresAtMs - Date.now() - 1000;
-        if (stillLost(g, listed) && ttlMs >= MIN_RESTORE_MS) await give(machine, { scope: g.scope, commands: g.commands, kind: 'typing', ttlMs });
+        if (stillLost(g, listed) && ttlMs >= MIN_RESTORE_MS) await give(targetMachine, { scope: g.scope, commands: g.commands, kind: 'typing', ttlMs });
+        if (!live.current || genRef.current !== gen) return;
         done.add(lostKey(g));
       }
     } catch (e) {
-      if (live.current) setFailed(grantFailureKey(e));
+      if (live.current && genRef.current === gen) setFailed(grantFailureKey(e));
     } finally {
-      inFlight.current = false;
-      if (done.size > given.size) grantsGiven(machine);
-      if (live.current) { setGiven(done); setBusy(false); }
+      if (genRef.current === gen) inFlight.current = false;
+      if (done.size > given.size) grantsGiven(targetMachine);
+      if (live.current && genRef.current === gen) { setGiven(done); setBusy(false); }
     }
   };
   const row = (g: LostGrant) => {

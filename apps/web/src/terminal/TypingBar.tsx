@@ -58,6 +58,17 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   const [neverOpen, setNeverOpen] = useState(false);
   const id = useId();
   const barRef = useRef<HTMLDivElement>(null);
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => {
+    genRef.current++;
+    busyRef.current = false;
+    setFailed(undefined);
+    return () => {
+      genRef.current++;
+      busyRef.current = false;
+    };
+  }, [gate]);
   const shown = !!gate && state.holding;
   useEffect(() => (shown && barRef.current ? trackBar(barRef.current) : undefined), [shown]);
   // A new question (the hold started again) starts without the last one's failure, from this device's last choice.
@@ -89,20 +100,27 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   if (forAgent && places.projectId) scopes.push({ value: 'project', label: t('typing-ok-scope-project', { project: places.project ?? '' }) });
   if (forAgent && places.machine && owner) scopes.push({ value: 'machine', label: t('typing-ok-scope-machine', { machine: places.machine }) });
   const allow = async () => {
-    if (!give || !can || busy) return;
-    gate.answer(true);
+    if (!give || !can || busy || busyRef.current || gate.state().answering) return;
+    busyRef.current = true;
+    const gen = ++genRef.current;
+    const targetGate = gate;
+    targetGate.answer(true);
     setFailed(undefined);
     try {
-      await give(gate.node, ask);
+      await give(targetGate.node, ask);
+      if (genRef.current !== gen) return;
       saveTypingChoice({ ...choice, scope: forAgent ? scope : choice.scope });
-      gate.release();
+      targetGate.release();
       onAnswered();
     } catch (e) {
-      gate.answer(false);
+      if (genRef.current !== gen) return;
+      targetGate.answer(false);
       setFailed(grantFailureKey(e));
+    } finally {
+      if (genRef.current === gen) busyRef.current = false;
     }
   };
-  const later = () => { if (busy) return; gate.drop(); onAnswered(); };
+  const later = () => { if (busy || busyRef.current || gate.state().answering) return; gate.drop(); onAnswered(); };
   const retry = () => { gate.retry(); onAnswered(); };
   // t-4565: with the keyboard on the bar (Ctrl+Shift+X), Tab and Shift+Tab go round its controls, Esc gives the keyboard back to the
   // terminal (the keys still wait; Not now drops them), and no other key goes on to the terminal or the window, except one that would
@@ -123,7 +141,7 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
     // The bar never takes the keyboard on a press: the terminal keeps it, and what is typed next goes on into it.
     // Only the question and the count are announced; the choices announce themselves as they are reached.
     <>
-    // t-4565: focusable from the keyboard only (Ctrl+Shift+X), as itself: a key typed right after it presses nothing.
+    {/* t-4565: focusable from the keyboard only (Ctrl+Shift+X), as itself: a key typed right after it presses nothing. */}
     <div ref={barRef} tabIndex={-1} role="group" aria-labelledby={`${id}-title`} aria-busy={busy || undefined} className="terminal-typing" data-typing-bar
       onMouseDown={(e) => e.preventDefault()} onKeyDown={onKey}>
       <div className="terminal-typing__text">

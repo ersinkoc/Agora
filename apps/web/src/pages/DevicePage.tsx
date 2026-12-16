@@ -82,6 +82,16 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   const [password, setPassword] = useState('');
   const [ask, setAsk] = useState<'asked' | 'failed' | undefined>();
   const [again, setAgain] = useState<'busy' | 'failed' | undefined>();
+  const againRunning = useRef(false);
+  const againGen = useRef(0);
+  useEffect(() => {
+    if (!removed) {
+      againGen.current++;
+      againRunning.current = false;
+      setAgain(undefined);
+    }
+  }, [removed]);
+  useEffect(() => () => { againGen.current++; againRunning.current = false; }, []);
   const [askBusy, setAskBusy] = useState(false);
   const askBusyRef = useRef(false);
   const askGen = useRef(0);
@@ -90,8 +100,9 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [removeFailedIds, setRemoveFailedIds] = useState<ReadonlySet<string>>(() => new Set());
   const removeGen = useRef(0);
-  useEffect(() => { removeGen.current++; setRemovingIds(new Set()); setRemoveFailedIds(new Set()); }, [onRemove]);
-  useEffect(() => () => { removeGen.current++; }, []);
+  const removingRef = useRef(new Set<string>());
+  useEffect(() => { removeGen.current++; removingRef.current.clear(); setRemovingIds(new Set()); setRemoveFailedIds(new Set()); }, [onRemove]);
+  useEffect(() => () => { removeGen.current++; removingRef.current.clear(); }, []);
   const [confirming, setConfirming] = useState<MyDevice | undefined>();
   const name = (id: string) => visible(machines?.find((m) => m.id === id)?.name ?? id);
   const missing = (machines ?? []).filter((m) => !trustedOn?.includes(m.id));
@@ -133,18 +144,21 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   const remove = () => {
     const d = confirming;
     setConfirming(undefined);
-    if (!d || !onRemove) return;
+    if (!d || !onRemove || removingRef.current.has(d.id)) return;
+    removingRef.current.add(d.id);
     const gen = removeGen.current;
     setRemovingIds((s) => { const n = new Set(s); n.add(d.id); return n; });
     setRemoveFailedIds((s) => { if (!s.has(d.id)) return s; const n = new Set(s); n.delete(d.id); return n; });
     void onRemove(d.id).then(
       (ok) => {
         if (removeGen.current !== gen) return;
+        removingRef.current.delete(d.id);
         setRemovingIds((s) => { if (!s.has(d.id)) return s; const n = new Set(s); n.delete(d.id); return n; });
         if (!ok) setRemoveFailedIds((s) => { const n = new Set(s); n.add(d.id); return n; });
       },
       () => {
         if (removeGen.current !== gen) return;
+        removingRef.current.delete(d.id);
         setRemovingIds((s) => { if (!s.has(d.id)) return s; const n = new Set(s); n.delete(d.id); return n; });
         setRemoveFailedIds((s) => { const n = new Set(s); n.add(d.id); return n; });
       },
@@ -164,9 +178,22 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
                 {removed && onStartAgain && (
                   <SettingRow label={t('device-removed-title')} hint={t('device-removed-hint')}>
                     {() => <Button variant="primary" disabled={again === 'busy'} onClick={() => {
-                      if (again === 'busy') return;
+                      if (againRunning.current) return;
+                      againRunning.current = true;
+                      const gen = ++againGen.current;
                       setAgain('busy');
-                      void onStartAgain().then((ok) => setAgain(ok ? undefined : 'failed'), () => setAgain('failed'));
+                      void onStartAgain().then(
+                        (ok) => {
+                          if (againGen.current !== gen) return;
+                          againRunning.current = false;
+                          setAgain(ok ? undefined : 'failed');
+                        },
+                        () => {
+                          if (againGen.current !== gen) return;
+                          againRunning.current = false;
+                          setAgain('failed');
+                        },
+                      );
                     }}>{t('device-start-again')}</Button>}
                   </SettingRow>
                 )}

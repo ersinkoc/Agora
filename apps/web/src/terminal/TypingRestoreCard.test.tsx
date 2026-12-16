@@ -129,4 +129,17 @@ describe('the card that offers again the typing a restart ended (t-3818)', () =>
     button('Allow again')!.dispatchEvent(down);
     expect(down.defaultPrevented).toBe(true);
   });
+
+  it('stops restoring grants when unmounted while list() or give() is in flight', async () => {
+    let resolveList!: (rows: readonly ListedGrant[]) => void;
+    const give = vi.fn(async () => {});
+    act(() => root.render(
+      <TypingRestoreCard machine="n1" machineName="laptop" lost={[agent, machine]} nameOf={(s) => s}
+        give={give} list={() => new Promise((r) => { resolveList = r; })} onDone={() => {}} onLater={() => {}} />,
+    ));
+    await act(async () => { button('Allow again')!.click(); });
+    act(() => root.unmount());
+    await act(async () => { resolveList([]); await Promise.resolve(); await Promise.resolve(); });
+    expect(give).not.toHaveBeenCalled();
+  });
 });
