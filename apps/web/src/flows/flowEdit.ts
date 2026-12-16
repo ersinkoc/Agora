@@ -220,7 +220,20 @@ export function remove(flow: Flow, at: number): Edited {
   const target = onward === at ? (at + 1) % flow.steps.length : onward;
   const after = (to: number) => (to === at ? target : to);
   const shift = (to: number) => (to > at ? to - 1 : to);
-  const steps = flow.steps.filter((_, i) => i !== at).map((s) => mapTargets(mapTargets(s, after), shift));
+  const rawSteps = flow.steps.filter((_, i) => i !== at).map((s) => mapTargets(mapTargets(s, after), shift));
+  const nextFlow: Flow = { ...flow, steps: rawSteps };
+  const steps = rawSteps.map((s, i) => {
+    let out = s;
+    for (const key of edgeKeysOf(s)) {
+      const e = edgeAt(out, key);
+      if (!e || isBack(nextFlow, i, e.to)) continue;
+      if (e.max !== undefined || e.exhausted !== undefined) {
+        const { max: _m, exhausted: _x, ...rest } = e;
+        out = withEdge(out, key, rest);
+      }
+    }
+    return out;
+  });
   return settle({ ...flow, steps });
 }
 

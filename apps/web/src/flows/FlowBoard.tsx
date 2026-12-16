@@ -1,7 +1,7 @@
 // t-6005 (ADR-0169 decision 7, docs/ux/flows.md): a flow on the board. The board's flow line over the columns, a card's run line under its
 // chips, a card's Flow section in its details, and Stop's confirmation. Everything here reads the window's flow source and draws nothing
 // without it. Words follow the UI vocabulary: Flow, Step, Went back, Stop.
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '../components/Icon';
 import { Button, ConfirmDialog, Pill, type Tone } from '../components/kit';
 import { t } from '../i18n';
@@ -85,19 +85,32 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide }: {
   source: FlowSource; flow: ProjectFlow; task?: { id: string; title: string; holder?: string }; size?: 'sm' | 'md'; wide?: boolean;
 }) {
   const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; busyRef.current = false; };
+  }, []);
   if (!source.stop || !source.owner(flow.key) || flow.state !== 'enabled') return null;
   const stop = source.stop;
+  const confirm = () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setAsking(false);
+    setBusy(true);
+    stop(flow.key, flow.sha, task?.id)
+      .catch(() => { if (mountedRef.current) setFailed(true); })
+      .finally(() => { busyRef.current = false; if (mountedRef.current) setBusy(false); });
+  };
   return <>
     <Button size={size} variant={task ? 'secondary' : wide ? 'danger-ghost' : 'secondary'} className={wide ? 'w-full justify-center' : undefined}
-      data-flow-stop={task ? 'task' : 'flow'} onClick={() => { setFailed(false); setAsking(true); }}>
+      disabled={busy} data-flow-stop={task ? 'task' : 'flow'} onClick={() => { setFailed(false); setAsking(true); }}>
       <Icon name="stopCircle" className="size-3.5" />{t(task ? 'flow-stop-task' : wide ? 'flow-stop' : 'flow-stop-short')}
     </Button>
     {failed && <span role="alert" className="text-caption text-danger">{t('flow-stop-failed')}</span>}
-    <StopFlowDialog open={asking} flow={flow} task={task} onCancel={() => setAsking(false)} onStop={() => {
-      setAsking(false);
-      stop(flow.key, flow.sha, task?.id).catch(() => setFailed(true));
-    }} />
+    <StopFlowDialog open={asking} flow={flow} task={task} onCancel={() => setAsking(false)} onStop={confirm} />
   </>;
 }
 

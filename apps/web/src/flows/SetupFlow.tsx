@@ -268,10 +268,22 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
   const [pendingSign, setPendingSign] = useState<PendingSign>();
   const signSeq = useRef(0);
   const signingRef = useRef(false);
+  const enableGen = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const locked = busy || !!pendingSign;
   const clearPending = () => { signSeq.current++; setPendingSign(undefined); };
+  useEffect(() => {
+    enableGen.current += 1;
+    signingRef.current = false;
+    setBusy(false);
+    setError(undefined);
+    clearPending();
+    return () => {
+      enableGen.current += 1;
+      signingRef.current = false;
+    };
+  }, [flowKey]);
   const selects = useRef(new Map<string, HTMLSelectElement>());
   const [dialogEl, setDialogEl] = useState<HTMLDivElement | null>(null);
   const [moreBelow, setMoreBelow] = useState(false);
@@ -305,6 +317,13 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
   // ADR-0125 Amendment C: the owner turns the shared board's Review on from here, after the same confirm as the board's settings.
   const turnOn = reviewOff ? source.reviewSwitch?.(flowKey) : undefined;
   const [askingReview, setAskingReview] = useState(false);
+  const [turningReview, setTurningReview] = useState(false);
+  const turningReviewRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; turningReviewRef.current = false; };
+  }, []);
   const [reviewError, setReviewError] = useState<string>();
   const idleReason = idle ? t(idle.binding ? 'flow-setup-part-idle' : 'flow-setup-part-none', { part: slotWord(idle.slot, idle.binding && 'role' in idle.binding ? [idle.binding] : []) }) : undefined;
   const pins = [...pinned.values()].filter(p => slots.includes(p.slot));
@@ -383,12 +402,19 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
       return;
     }
     signingRef.current = true;
+    const mine = ++enableGen.current;
     setBusy(true); setError(undefined);
     source.enable(flowKey, {
       ...(snap.specialists ? { specialists: snap.specialists } : {}),
       text: snap.bytes, name: snap.flow.name, bindings: snap.bindings, limits: snap.limits, hours: snap.hours,
       issuedAtMs: snap.issuedAtMs, includeSkipPermissions: snap.includeSkipPermissions,
-    }).then(onClose, (e: unknown) => { signingRef.current = false; setBusy(false); clearPending(); setError(typeof e === 'string' ? e : 'flow-setup-failed'); });
+    }).then(
+      () => { if (mountedRef.current && enableGen.current === mine) onClose(); },
+      (e: unknown) => {
+        if (!mountedRef.current || enableGen.current !== mine) return;
+        signingRef.current = false; setBusy(false); clearPending(); setError(typeof e === 'string' ? e : 'flow-setup-failed');
+      },
+    );
   };
   const choose = (slot: string, value: string, asSpecialist = false) => {
     clearPending();
@@ -542,11 +568,20 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
             {reason && <span className={`flow-setup__reason ${reviewOff ? 'text-muted' : 'text-needs-you'}`} data-flow-setup-reason="">{reason}</span>}
             {reviewError && <span role="alert" className="text-caption text-danger">{reviewError}</span>}
             <ReviewConfirm enabled open={askingReview} onCancel={() => setAskingReview(false)} onConfirm={() => {
-              setAskingReview(false); setReviewError(undefined);
-              turnOn?.(true).catch((e: unknown) => setReviewError(reviewRefusal(e)));
+              if (!turnOn || turningReviewRef.current) return;
+              turningReviewRef.current = true;
+              setTurningReview(true);
+              setAskingReview(false);
+              setReviewError(undefined);
+              void turnOn(true).catch((e: unknown) => {
+                if (mountedRef.current) setReviewError(reviewRefusal(e));
+              }).finally(() => {
+                turningReviewRef.current = false;
+                if (mountedRef.current) setTurningReview(false);
+              });
             }} />
             <span className="flow-setup__actions">
-              {turnOn && <Button data-flow-review-on="" onClick={() => setAskingReview(true)}>{t('board-review-turn-on')}</Button>}
+              {turnOn && <Button disabled={locked || turningReview} data-flow-review-on="" onClick={() => setAskingReview(true)}>{t('board-review-turn-on')}</Button>}
               <Button disabled={busy} onClick={onClose}>{t('team-cancel')}</Button>
               <Button variant="primary" disabled={locked || !!reason || !source.enable} data-flow-start="" onClick={openSignConfirm}>{t('flow-setup-start')}</Button>
             </span>

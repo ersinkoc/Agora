@@ -628,4 +628,25 @@ describe('Set up a flow (t-6005)', () => {
     act(() => q<HTMLInputElement>('[data-flow-skip]')!.click());
     expect(q('[data-flow-part-refused="developer"]')).not.toBeNull();
   });
+
+  it('ignores stale enable resolution after unmount or flowKey change', async () => {
+    const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
+    let resolveEnable!: () => void;
+    const onClose = vi.fn();
+    host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const src: FlowSource = {
+      ...fixedFlowSource('p', AT),
+      team: () => team,
+      enable: () => new Promise<void>((r) => { resolveEnable = r; }),
+    };
+    act(() => root.render(<SetupFlowDialog source={src} flowKey="p" onClose={onClose} />));
+    await openConfirm();
+    await act(async () => { q<HTMLButtonElement>('[data-flow-sign-go]')!.click(); });
+
+    act(() => root.unmount());
+    await act(async () => { resolveEnable(); });
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

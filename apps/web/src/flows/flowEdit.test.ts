@@ -172,5 +172,36 @@ describe('flowEdit', () => {
     expect(ok(remove({ ...TEMPLATE, steps: TEMPLATE.steps.slice(0, 1).map((s) => ({ ...s, next: { to: 0 } })) } as Flow, 0)).steps).toHaveLength(1);
     // Removing the branch a check needs is refused with the reading's reason.
     expect(remove(TEMPLATE, at(TEMPLATE, 'tests-passed'))).toMatchObject({ ok: false, error: { code: 'branch', at: 'tests' } });
+    // Removing a loop's target when its onward is a take step strips max and exhausted so the flow stays valid.
+    const loopFlow = read(`
+format = 1
+name = "loop-remove"
+slots = ["dev"]
+[[steps]]
+id = "take"
+kind = "take"
+column = "todo"
+next = "wait0"
+[[steps]]
+id = "wait0"
+kind = "wait"
+for = "reported"
+next = "give"
+given_back = "wait1"
+[[steps]]
+id = "give"
+kind = "give"
+slot = "dev"
+next = "take"
+[[steps]]
+id = "wait1"
+kind = "wait"
+for = "reported"
+next = "take"
+given_back = { to = "give", max = 2, exhausted = "take" }
+`);
+    const removed = ok(remove(loopFlow, at(loopFlow, 'give')));
+    const wait1 = removed.steps.find((s) => s.id === 'wait1');
+    expect(wait1?.kind === 'wait' && wait1.givenBack).toEqual({ to: 0 });
   });
 });

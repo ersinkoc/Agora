@@ -2,7 +2,7 @@
 // t-6005: Set up a flow starts a role's agent for a part nobody runs, as the Team tab does, and the owner gives it the role from the part.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
@@ -12,6 +12,7 @@ import { forgetRoleStarts, noteRoleStart } from '../net/teamStart';
 import { GiveContext, type GiveApi, type StartForTask } from '../components/GiveTask';
 import { TeamContext, type TeamSource } from '../components/ProjectTeam';
 import { fixedFlowSource } from './flowDemo';
+import { PartRoleStart } from './PartRoleStart';
 import { SetupFlowDialog } from './SetupFlow';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -84,5 +85,24 @@ describe('Start for a role from Set up a flow', () => {
     const set = agora.v1.CommandRequest.decode(agora.v1.CommandRequest.encode(sent[0]!.body).finish()).teamRoleSet!;
     expect([set.agent?.agentId, set.role, String(set.expectedTeamVersion)]).toEqual(['agent-7', agora.v1.TeamRole.TEAM_ROLE_REVIEWER, '4']);
     expect(part('reviewer')?.querySelector('[data-flow-part-started]')).toBeNull();
+  });
+
+  it('ignores rapid double-click on Give role before re-render (F516930)', () => {
+    const send = vi.fn(() => new Promise<void>(() => {}));
+    noteRoleStart('m1/agent-7', { projectId: 'p' }, 'reviewer');
+    const source: TeamSource = {
+      teams: new Map([[teamKey('p', ''), { projectId: 'p', writer: '', version: '4', members: [] }]]),
+      agents: [agent('agent-7')],
+      online: new Set(['m1']),
+      speaks: () => true,
+      send,
+    };
+    act(() => root.render(<TeamContext.Provider value={source}><PartRoleStart flowKey="p" role="reviewer" /></TeamContext.Provider>));
+    const btn = host.querySelector('[data-flow-part-give]') as HTMLButtonElement;
+    act(() => {
+      btn.click();
+      btn.click();
+    });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

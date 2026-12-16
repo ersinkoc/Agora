@@ -3,7 +3,7 @@ import { RoleBrief } from '../components/RoleBrief';
 // agent over Set up (`RoleStart`), which keeps its choices; the part then follows the start as the Team tab's started rows do, and once the
 // agent is here the person gives it the role with one click. Offered only where the Team tab offers it: the owner's window holds the team,
 // this window can start agents, and a connected machine has a folder of the project.
-import { useContext, useState, useEffect } from 'react';
+import { useContext, useState, useEffect, useRef } from 'react';
 import { GiveContext } from '../components/GiveTask';
 import { Icon } from '../components/Icon';
 import { Button, Pill } from '../components/kit';
@@ -25,6 +25,15 @@ export function PartRoleStart({ flowKey, role, demo }: { flowKey: string; role: 
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => {
+    genRef.current++;
+    busyRef.current = false;
+    setBusy(false);
+    setError(undefined);
+    return () => { genRef.current++; busyRef.current = false; };
+  }, [flowKey, role]);
   if (demo) return <Button size="sm" data-flow-part-start="" onClick={demo}>{t('flow-part-start')}</Button>;
   const { projectId, writer } = flowKeyParts(flowKey);
   const target = writer ? { projectId, writer: { id: writer } } : { projectId };
@@ -37,16 +46,21 @@ export function PartRoleStart({ flowKey, role, demo }: { flowKey: string; role: 
   if (row) {
     const give = async () => {
       const c = row.candidate;
-      if (!c) return;
+      if (!c || busyRef.current) return;
+      busyRef.current = true;
+      const gen = ++genRef.current;
       setBusy(true);
       setError(undefined);
       try {
         await send(teamRequest(target, team, { kind: 'role', role, identity: c.identity, run: c.run }));
-        forgetRoleStart(row.start.agentKey);
+        if (genRef.current === gen) forgetRoleStart(row.start.agentKey);
       } catch (e) {
-        setError(teamRefusal(e));
+        if (genRef.current === gen) setError(teamRefusal(e));
       } finally {
-        setBusy(false);
+        if (genRef.current === gen) {
+          busyRef.current = false;
+          setBusy(false);
+        }
       }
     };
     return <span className="flow-part__start" data-flow-part-started={row.state}>

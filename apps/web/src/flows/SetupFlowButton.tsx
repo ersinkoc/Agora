@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { Button } from '../components/kit';
 import { t } from '../i18n';
@@ -11,16 +11,39 @@ export function SetupFlowButton({ source, flowKey, current, label, variant = 'se
   const [Dialog, setDialog] = useState<typeof import('./SetupFlow').SetupFlowDialog>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const loadingRef = useRef(false);
+  const genRef = useRef(0);
+
+  useEffect(() => {
+    genRef.current += 1;
+    loadingRef.current = false;
+    setLoading(false);
+    setFailed(false);
+    setDialog(undefined);
+    return () => {
+      genRef.current += 1;
+      loadingRef.current = false;
+    };
+  }, [flowKey]);
+
   const open = async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    const gen = genRef.current;
     setFailed(false);
     setLoading(true);
     try {
       const { SetupFlowDialog } = await import('./SetupFlow');
+      if (genRef.current !== gen) return;
       setDialog(() => SetupFlowDialog);
     } catch {
+      if (genRef.current !== gen) return;
       setFailed(true);
     } finally {
-      setLoading(false);
+      if (genRef.current === gen) {
+        loadingRef.current = false;
+        setLoading(false);
+      }
     }
   };
   if (!source.owner(flowKey)) return null;
