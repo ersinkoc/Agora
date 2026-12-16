@@ -592,7 +592,8 @@ const SEND_FLAGS: libc::c_int = libc::MSG_NOSIGNAL;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 const SEND_FLAGS: libc::c_int = 0;
 
-/// Room for one `SCM_RIGHTS` message of one descriptor, aligned for `cmsghdr`.
+/// Room for one `SCM_RIGHTS` message, aligned for `cmsghdr`: 64 bytes, enough for [`crate::MAX_BESIDE`] descriptors sent (and for
+/// more received: a peer that sends more is answered by the caller, which counts what came, never by a cut-off message).
 const CONTROL_WORDS: usize = 8;
 
 /// Whether `sock`'s connection is shut in both directions, by the peer closing it or by a shutdown of this end: `poll(2)` with no
@@ -663,6 +664,19 @@ fn wait_writable_polling(
 /// One `sendmsg` of `bytes`, with `fd` attached to them when given. Returns how many bytes went; the descriptor went with them
 /// when that is more than 0.
 pub(crate) fn send_with_fd(sock: RawFd, bytes: &[u8], fd: Option<RawFd>) -> io::Result<usize> {
+    send_with_fds(sock, bytes, fd.as_slice())
+}
+
+/// One `sendmsg` of `bytes`, with `fds` attached to them in one `SCM_RIGHTS` message (ADR-0160 Amendment A: a confined start sends
+/// several). At most [`crate::MAX_BESIDE`]; more is refused before anything is sent. Returns how many bytes went; the descriptors
+/// went with them when that is more than 0.
+pub(crate) fn send_with_fds(sock: RawFd, bytes: &[u8], fds: &[RawFd]) -> io::Result<usize> {
+    if fds.len() > crate::MAX_BESIDE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "too many descriptors for one message",
+        ));
+    }
     let mut iov = libc::iovec {
         iov_base: bytes.as_ptr() as *mut libc::c_void,
         iov_len: bytes.len(),
@@ -672,22 +686,24 @@ pub(crate) fn send_with_fd(sock: RawFd, bytes: &[u8], fd: Option<RawFd>) -> io::
     let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
-    if let Some(fd) = fd {
+    if !fds.is_empty() {
+        let data = std::mem::size_of_val(fds) as u32;
         // SAFETY: CMSG_SPACE/CMSG_LEN are pure size computations.
-        let space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) } as usize;
+        let space = unsafe { libc::CMSG_SPACE(data) } as usize;
         debug_assert!(space <= std::mem::size_of_val(&control));
         msg.msg_control = control.as_mut_ptr().cast();
         msg.msg_controllen = space as _;
-        // SAFETY: msg_control points at a zeroed, aligned buffer of `space` bytes, so the first header and its data fit.
+        // SAFETY: msg_control points at a zeroed, aligned buffer of `space` bytes (at most MAX_BESIDE descriptors fit, checked
+        // above), so the first header and its data fit.
         unsafe {
             let c = libc::CMSG_FIRSTHDR(&msg);
             (*c).cmsg_level = libc::SOL_SOCKET;
             (*c).cmsg_type = libc::SCM_RIGHTS;
-            (*c).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as _;
+            (*c).cmsg_len = libc::CMSG_LEN(data) as _;
             std::ptr::copy_nonoverlapping(
-                (&fd as *const RawFd).cast::<u8>(),
+                fds.as_ptr().cast::<u8>(),
                 libc::CMSG_DATA(c),
-                std::mem::size_of::<RawFd>(),
+                data as usize,
             );
         }
     }
@@ -707,6 +723,14 @@ pub(crate) fn send_with_fd(sock: RawFd, bytes: &[u8], fd: Option<RawFd>) -> io::
 /// One `recvmsg` into `buf` that also collects a descriptor sent with the bytes (at most one is kept; any more are closed). Callers
 /// read a message in exact sizes, so a descriptor sent with its first byte is never mixed up with the next message's.
 pub(crate) fn recv_with_fd(sock: RawFd, buf: &mut [u8]) -> io::Result<(usize, Option<OwnedFd>)> {
+    let (n, fds) = recv_with_fds(sock, buf)?;
+    // The first is kept; the others are closed as they are dropped here.
+    Ok((n, fds.into_iter().next()))
+}
+
+/// [`recv_with_fd`] keeping every descriptor that came, in the order sent, each marked close-on-exec (ADR-0160 Amendment A). The
+/// caller counts them: one that expected fewer closes the rest by dropping them.
+pub(crate) fn recv_with_fds(sock: RawFd, buf: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> {
     let mut iov = libc::iovec {
         iov_base: buf.as_mut_ptr().cast(),
         iov_len: buf.len(),
@@ -756,7 +780,7 @@ pub(crate) fn recv_with_fd(sock: RawFd, buf: &mut [u8]) -> io::Result<(usize, Op
             return Err(e);
         }
     };
-    let mut got: Option<OwnedFd> = None;
+    let mut got: Vec<OwnedFd> = Vec::new();
     // SAFETY: the kernel filled `msg_control` with well-formed headers; each data area holds `cmsg_len - CMSG_LEN(0)` bytes.
     unsafe {
         let mut c = libc::CMSG_FIRSTHDR(&msg);
@@ -771,12 +795,8 @@ pub(crate) fn recv_with_fd(sock: RawFd, buf: &mut [u8]) -> io::Result<(usize, Op
                         (&mut fd as *mut RawFd).cast::<u8>(),
                         std::mem::size_of::<RawFd>(),
                     );
-                    let owned = OwnedFd::from_raw_fd(fd);
-                    if got.is_none() {
-                        // macOS has no MSG_CMSG_CLOEXEC; where it has, this only repeats it.
-                        let _ = libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-                        got = Some(owned);
-                    } // else: dropped, which closes it
+                    // Owned first, so every descriptor that came is closed on any way out below.
+                    got.push(OwnedFd::from_raw_fd(fd));
                 }
             }
             c = libc::CMSG_NXTHDR(&msg, c);
@@ -787,6 +807,15 @@ pub(crate) fn recv_with_fd(sock: RawFd, buf: &mut [u8]) -> io::Result<(usize, Op
             io::ErrorKind::InvalidData,
             "descriptors were cut off",
         ));
+    }
+    // Each is marked close-on-exec before the caller can use it: macOS has no MSG_CMSG_CLOEXEC (this runs under SPAWN_LOCK there);
+    // on Linux this only repeats it. A mark that fails is an error, and every descriptor that came is closed as `got` is dropped
+    // (agent-246's read of t-6584 step 1: the mark's result was not checked).
+    for fd in &got {
+        // SAFETY: F_SETFD on a descriptor this function owns.
+        if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
     }
     Ok((n, got))
 }
@@ -1354,6 +1383,91 @@ mod tests {
         io::Seek::seek(&mut copy, io::SeekFrom::Start(0)).unwrap();
         copy.read_to_string(&mut text).unwrap();
         assert_eq!(text, "shared");
+    }
+
+    /// A pipe whose read end is returned with one marker byte waiting in it; the write end is returned too.
+    fn marked_pipe(mark: u8) -> (OwnedFd, OwnedFd) {
+        let mut fds = [0 as RawFd; 2];
+        // SAFETY: `fds` is a valid array of two descriptors for `pipe` to fill.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: `pipe` just made both; each is owned once.
+        let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        // SAFETY: one byte from a live buffer into the pipe's write end.
+        assert_eq!(
+            unsafe { libc::write(w.as_raw_fd(), [mark].as_ptr().cast(), 1) },
+            1
+        );
+        (r, w)
+    }
+
+    fn read_mark(fd: &OwnedFd) -> u8 {
+        let mut b = [0u8; 1];
+        // SAFETY: one byte into a live buffer.
+        assert_eq!(
+            unsafe { libc::read(fd.as_raw_fd(), b.as_mut_ptr().cast(), 1) },
+            1
+        );
+        b[0]
+    }
+
+    fn close_on_exec(fd: &OwnedFd) -> bool {
+        // SAFETY: F_GETFD on a live descriptor.
+        let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
+        flags >= 0 && flags & libc::FD_CLOEXEC != 0
+    }
+
+    /// Whether every read end of the pipe whose write end is `w` is closed: a write then fails with `EPIPE` (Rust ignores `SIGPIPE`).
+    fn readers_gone(w: &OwnedFd) -> bool {
+        // SAFETY: one byte from a live buffer.
+        let r = unsafe { libc::write(w.as_raw_fd(), [0u8].as_ptr().cast(), 1) };
+        r < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EPIPE)
+    }
+
+    /// ADR-0160 Amendment A: up to MAX_BESIDE descriptors go with one message, come back in the order sent and close-on-exec; more is
+    /// refused before anything is sent; and the one-descriptor receive keeps the first and closes the others.
+    #[test]
+    fn several_descriptors_travel_in_order_and_the_single_receive_closes_the_rest() {
+        use std::os::unix::net::UnixStream;
+        let (a, b) = UnixStream::pair().unwrap();
+        for count in [3usize, crate::MAX_BESIDE] {
+            let pipes: Vec<(OwnedFd, OwnedFd)> =
+                (0..count).map(|i| marked_pipe(b'a' + i as u8)).collect();
+            let raw: Vec<RawFd> = pipes.iter().map(|(r, _)| r.as_raw_fd()).collect();
+            assert_eq!(send_with_fds(a.as_raw_fd(), b"many", &raw).unwrap(), 4);
+            let mut buf = [0u8; 4];
+            let (n, got) = recv_with_fds(b.as_raw_fd(), &mut buf).unwrap();
+            assert_eq!((n, &buf), (4, b"many"));
+            assert_eq!(got.len(), count);
+            for (i, fd) in got.iter().enumerate() {
+                assert!(close_on_exec(fd), "descriptor {i} is not close-on-exec");
+                assert_eq!(read_mark(fd), b'a' + i as u8, "descriptor {i} out of order");
+            }
+        }
+        // One more than MAX_BESIDE is refused, and nothing went.
+        let pipes: Vec<(OwnedFd, OwnedFd)> =
+            (0..=crate::MAX_BESIDE).map(|_| marked_pipe(b'x')).collect();
+        let raw: Vec<RawFd> = pipes.iter().map(|(r, _)| r.as_raw_fd()).collect();
+        let err = send_with_fds(a.as_raw_fd(), b"six!", &raw).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        b.set_nonblocking(true).unwrap();
+        let mut buf = [0u8; 4];
+        assert_eq!(
+            recv_with_fds(b.as_raw_fd(), &mut buf).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        b.set_nonblocking(false).unwrap();
+        // Two sent, the single receive keeps the first: the second's only copy here is closed.
+        let (r1, _w1) = marked_pipe(b'1');
+        let (r2, w2) = marked_pipe(b'2');
+        assert_eq!(
+            send_with_fds(a.as_raw_fd(), b"two!", &[r1.as_raw_fd(), r2.as_raw_fd()]).unwrap(),
+            4
+        );
+        drop((r1, r2));
+        let (n, first) = recv_with_fd(b.as_raw_fd(), &mut buf).unwrap();
+        assert_eq!(n, 4);
+        assert_eq!(read_mark(&first.expect("the first")), b'1');
+        assert!(readers_gone(&w2), "the second descriptor was kept open");
     }
 
     fn tempfile_like() -> File {

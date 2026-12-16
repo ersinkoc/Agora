@@ -615,3 +615,73 @@ the held process.
   Each record is a byte tag followed by its fields. Tag 1 holds a little-endian u32 byte count and that
   many parser bytes, tag 2 another size, and tag 3 ends a timed-out synchronized update. Unknown tags
   or a truncated record discard the entire snapshot.
+
+## Confined start (ADR-0160 Amendment A, link version 7)
+
+A confined agent survives its node's restart only if the holder is its parent ([ADR-0160 Amendment A](../adr/0160-a-confined-agent-starts-without-forking-the-node.md),
+card t-6584). Version 7 adds the frames for that. Step 1 of [the plan](../reviews/2026-12-12-confined-agents-survive-a-node-restart-plan.md)
+adds the frames, their encoding and the negotiation. The starts themselves come in steps 2 and 4 (Linux) and 7 (macOS). Until then a
+holder of version 7 answers every confined start `NotHere`. The design note is
+[2026-12-16-t6584-step-1-link-version-7.md](../reviews/2026-12-16-t6584-step-1-link-version-7.md).
+
+### Version negotiation
+Version 7 is version 6 plus the tags below. Nothing of 1 to 6 changes, and a holder speaks all seven, on every system.
+- The node says `Hello(7)` with its `Challenge` (the proof is asked as for 3).
+- A holder of 1 to 6 answers `Refused(VersionMismatch, 1)`, and the node greets it again with 6, then down the chain as before.
+- A new tag on a link of less than 7 is `Refused(BadRequest)`.
+- A new tag before `Attach` is `Refused(NotAttached)`.
+
+### New frames
+
+| Tag | Direction | Name | Body | Beside the frame |
+| --- | --- | --- | --- | --- |
+| 18 | node to holder | `StartStep` (Linux) | `agent: text`, `mode: u8` (0 terminal, 1 pipes), `cols: u16`, `rows: u16` | terminal: the node's image, the step's socket, the master (3); pipes: the image, the socket, stdin, stdout, stderr (5) |
+| 19 | node to holder | `StartConfined` (macOS) | the fields of `StartAgent`: `Start`'s, then `pass_env: option<text>` | the held folder, the master, the slave (3), then the login's pipe when `pass_env` is present (4) |
+| 20 | node to holder | `Keep` | `agent: text` | terminal: the final master (1); pipes: none |
+| 77 | holder to node | `Spawned` | `agent: text`, `pid: u32` | none |
+
+- **`StartStep` carries no plan, argv or environment.** The plan travels on the step's socket, as for the node's own confined start.
+- **An agent id longer than a held agent's** (`StartStep`, `Keep`) and a mode other than 0 or 1 make the frame `Malformed`.
+- **A new refusal code, `NotHere` (8).** It answers a confined start that this holder cannot do here: another system's start, or one
+  not built yet. It promises that nothing ran, so the node may start the agent itself, confined and not held. It is only ever sent in
+  answer to a tag of version 7, so no older node meets the number.
+
+Golden fixtures: `hello-v7`, `start-step-terminal`, `start-step-pipes`, `start-confined`, `start-confined-passing`, `keep`, `spawned`,
+`refused-not-here`.
+
+### Descriptors
+A frame may carry up to five descriptors (`agora_platform::MAX_BESIDE`), in one `SCM_RIGHTS` message with its first bytes. A sender
+refuses more before anything goes.
+
+The reader keeps every descriptor that comes with the frame's receives, in the order sent and close-on-exec, but never more than six
+between receives: the rest are closed as they come. Within one receive, the kernel installs what one message carried before they are
+counted, at most what the 64-byte control buffer holds (12 on Linux, more is cut off and refused), and the excess is closed before
+the next receive. A peer that sends descriptors with every piece of a large frame cannot make the holder hold more than that. A
+descriptor that cannot be marked close-on-exec fails the receive, and every one that came is closed.
+Every frame of versions 1 to 6 keeps its old rule: the first descriptor is taken, the others are closed.
+
+A confined start must come with exactly the number its tag and body say (`StartStep`: 3 or 5; `StartConfined`: 3, or 4 with a login).
+Any other number, six included, is `Refused(BadRequest)`. Every descriptor that came is then closed, and the link serves the next
+request. The kind of each descriptor (an executable image, a Unix stream socket, a terminal, pipes in the right direction, a folder)
+is checked before anything runs, in steps 2 and 7.
+
+### Starting, then kept
+`Spawned` answers a confined start that ran. From then until `Keep`, the agent is starting:
+- it is in no `List`, `Attach` or `AttachPipes`;
+- a `Stop` or `Release` for it ends its group and forgets it;
+- a link that closes before `Keep` does the same, so nothing the node did not check is kept.
+
+`Keep` comes once the node checked the agent (`NoNewPrivs`, the namespaces, or the sandbox). It makes the agent a held terminal or
+pipe agent, and the master that comes with it replaces the one sent with the start. The answer is `Ok`. `Keep` for an agent that is
+not starting is `Refused(UnknownAgent)`. These rules are built with the starts (steps 2, 4 and 7).
+
+### Tested (step 1)
+- **The frames:** each new frame encodes and decodes back and matches its fixture, and damaged frames are refused.
+- **The descriptor counts:** each start says how many descriptors it needs.
+- **Descriptors on the wire:** three and five travel in order and arrive close-on-exec, six are refused before anything is sent, and
+  the single receive closes all but the first. A frame whose every byte carries five is read with six kept.
+- **The holder** (`hold::tests`): with the right count it answers `NotHere`; with two, or six sent in two receives, `BadRequest`; on a
+  link of version 6, `BadRequest`; and `Keep` with nothing starting, `UnknownAgent`. After each refusal the link serves the next
+  `List`.
+- **Negotiation:** a node of version 7 is taken by a holder of every older version through the chain, and a holder of 7 takes a node of
+  every version.

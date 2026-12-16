@@ -108,6 +108,61 @@ fn every_request_matches_its_fixture_both_ways() {
     }
 }
 
+/// ADR-0160 Amendment A, link version 7 (t-6584 step 1): the confined-start frames and the refusal that promises nothing ran.
+#[test]
+fn every_confined_start_frame_matches_its_fixture_both_ways() {
+    use agora_node::holder_link::{StepMode, LINK_VERSION_CONFINED};
+    let step = |mode| Request::StartStep {
+        agent: "a1".into(),
+        mode,
+        cols: 120,
+        rows: 40,
+    };
+    let confined = |pass_env: Option<&str>| Request::StartConfined {
+        start: start(),
+        pass_env: pass_env.map(str::to_owned),
+    };
+    let requests: Vec<(&str, Request)> = vec![
+        (
+            "hello-v7",
+            Request::Hello {
+                version: LINK_VERSION_CONFINED,
+            },
+        ),
+        ("start-step-terminal", step(StepMode::Terminal)),
+        ("start-step-pipes", step(StepMode::Pipes)),
+        ("start-confined", confined(None)),
+        ("start-confined-passing", confined(Some("AGORA_LOGIN_FD"))),
+        ("keep", Request::Keep { agent: "a1".into() }),
+    ];
+    for (name, request) in requests {
+        let bytes = stored(name, &request.encode());
+        assert_eq!(request.encode(), bytes, "{name}: encoding changed");
+        assert_eq!(Request::decode(&bytes).expect(name), request, "{name}");
+    }
+    let replies: Vec<(&str, Reply)> = vec![
+        (
+            "spawned",
+            Reply::Spawned {
+                agent: "a1".into(),
+                pid: 4242,
+            },
+        ),
+        (
+            "refused-not-here",
+            Reply::Refused {
+                code: Refusal::NotHere,
+                holder_version: LINK_VERSION,
+            },
+        ),
+    ];
+    for (name, reply) in replies {
+        let bytes = stored(name, &reply.encode());
+        assert_eq!(reply.encode(), bytes, "{name}: encoding changed");
+        assert_eq!(Reply::decode(&bytes).expect(name), reply, "{name}");
+    }
+}
+
 #[test]
 fn every_reply_matches_its_fixture_both_ways() {
     let cases: Vec<(&str, Reply)> = vec![

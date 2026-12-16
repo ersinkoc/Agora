@@ -37,6 +37,10 @@ pub const LINK_VERSION_PASS: u16 = 4;
 pub const LINK_VERSION_TERMINAL_AGENT: u16 = 5;
 /// ADR-0183: a drained terminal's VT snapshot, only in memory on this link.
 pub const LINK_VERSION_VT: u16 = 6;
+/// ADR-0160 Amendment A: version 6 plus the confined start through the holder: `StartStep` (Linux) and `StartConfined` (macOS),
+/// answered `Spawned`, then `Keep` once the node checked the agent (`docs/specs/holder-link.md`, "Confined start"). Spoken on every
+/// system; a holder that cannot do a start answers it [`Refusal::NotHere`], which promises that nothing ran.
+pub const LINK_VERSION_CONFINED: u16 = 7;
 
 /// Whether this build speaks link version `v`.
 pub fn version_spoken(v: u16) -> bool {
@@ -46,6 +50,7 @@ pub fn version_spoken(v: u16) -> bool {
         || v == LINK_VERSION_PASS
         || v == LINK_VERSION_TERMINAL_AGENT
         || v == LINK_VERSION_VT
+        || v == LINK_VERSION_CONFINED
 }
 
 /// Whether a link of version `v` asks the holder's proof (ADR-0137): 3 and every later version.
@@ -202,6 +207,9 @@ pub enum Refusal {
     BadRequest = 6,
     /// The system refused (the program did not start, the signal was not sent), or the holder already keeps [`MAX_HELD_AGENTS`].
     Failed = 7,
+    /// ADR-0160 Amendment A, link version 7 only: this holder cannot do that confined start here (another system's start, or one not
+    /// built yet). Nothing ran, so the node may start the agent itself.
+    NotHere = 8,
 }
 
 impl Refusal {
@@ -214,6 +222,7 @@ impl Refusal {
             5 => Self::AgentExists,
             6 => Self::BadRequest,
             7 => Self::Failed,
+            8 => Self::NotHere,
             _ => return None,
         })
     }
@@ -396,6 +405,33 @@ impl VtPart {
     }
 }
 
+/// ADR-0160 Amendment A: what a confined start through the holder runs the agent on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepMode {
+    /// A terminal: the image, the step's socket and the master travel beside `StartStep`.
+    Terminal = 0,
+    /// Pipes (an adapter or an ACP bridge): the image, the step's socket and the agent's stdin, stdout and stderr.
+    Pipes = 1,
+}
+
+impl StepMode {
+    fn from_u8(n: u8) -> Option<Self> {
+        match n {
+            0 => Some(Self::Terminal),
+            1 => Some(Self::Pipes),
+            _ => None,
+        }
+    }
+
+    /// How many descriptors travel beside a `StartStep` of this mode: exactly these, or the start is refused.
+    pub fn beside(self) -> usize {
+        match self {
+            Self::Terminal => 3,
+            Self::Pipes => 5,
+        }
+    }
+}
+
 /// What a node sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -457,6 +493,45 @@ pub enum Request {
     Challenge {
         nonce: [u8; PROOF_KEY_LEN],
     },
+    /// ADR-0160 Amendment A, link version 7 (Linux): run the node's own image as the confining step. No plan, argv or environment
+    /// travels: the plan goes on the step's socket. Beside the frame: [`StepMode::beside`] descriptors. Answered `Spawned`.
+    StartStep {
+        agent: String,
+        mode: StepMode,
+        cols: u16,
+        rows: u16,
+    },
+    /// ADR-0160 Amendment A, link version 7 (macOS): `StartAgent` whose argv already holds the Seatbelt profile, with the held
+    /// folder, the master and the slave beside the frame (and the login's pipe when `pass_env` is present). Answered `Spawned`.
+    StartConfined {
+        start: StartRequest,
+        pass_env: Option<String>,
+    },
+    /// ADR-0160 Amendment A, link version 7: the node checked the starting agent; the holder keeps it from now on. A terminal agent's
+    /// final master travels beside the frame. Answered `Ok`.
+    Keep {
+        agent: String,
+    },
+}
+
+impl Request {
+    /// ADR-0160 Amendment A: how many descriptors must come beside a confined start, or `None` for a request that keeps the rule of
+    /// every older one (at most one, the rest closed). `Keep`'s count depends on the start it keeps, so the holder checks it there.
+    pub fn beside_expected(&self) -> Option<usize> {
+        match self {
+            Self::StartStep { mode, .. } => Some(mode.beside()),
+            Self::StartConfined { pass_env, .. } => Some(3 + usize::from(pass_env.is_some())),
+            _ => None,
+        }
+    }
+
+    /// Whether this request is one of link version 7's confined-start requests.
+    pub fn confined(&self) -> bool {
+        matches!(
+            self,
+            Self::StartStep { .. } | Self::StartConfined { .. } | Self::Keep { .. }
+        )
+    }
 }
 
 /// What the holder answers.
@@ -511,6 +586,12 @@ pub enum Reply {
         info: TerminalInfo,
         terminal: Vec<u8>,
     },
+    /// ADR-0160 Amendment A, link version 7: a confined start's step (or sandboxed program) runs as the holder's child; the agent is
+    /// "starting" until `Keep`, in no list, and ended if the link closes first.
+    Spawned {
+        agent: String,
+        pid: u32,
+    },
 }
 
 // ----- encoding -----
@@ -532,6 +613,9 @@ const T_START_PASSING: u8 = 14;
 const T_START_PIPE_PASSING: u8 = 15;
 const T_START_AGENT: u8 = 16;
 const T_SAVE_VT: u8 = 17;
+const T_START_STEP: u8 = 18;
+const T_START_CONFINED: u8 = 19;
+const T_KEEP: u8 = 20;
 const T_LOAD_VT: u8 = 76;
 const T_HELLO_OK: u8 = 64;
 const T_REFUSED: u8 = 65;
@@ -545,6 +629,7 @@ const T_TERMINAL_REF: u8 = 74;
 const T_PIPE_STARTED: u8 = 71;
 const T_PIPE_DATA: u8 = 72;
 const T_HELLO_OK_PROOF: u8 = 75;
+const T_SPAWNED: u8 = 77;
 
 #[derive(Default)]
 struct Enc(Vec<u8>);
@@ -832,6 +917,27 @@ impl Request {
                 e.u8(T_CHALLENGE);
                 e.0.extend_from_slice(nonce);
             }
+            Self::StartStep {
+                agent,
+                mode,
+                cols,
+                rows,
+            } => {
+                e.u8(T_START_STEP);
+                e.str(agent);
+                e.u8(*mode as u8);
+                e.u16(*cols);
+                e.u16(*rows);
+            }
+            Self::StartConfined { start, pass_env } => {
+                e.u8(T_START_CONFINED);
+                encode_start(&mut e, start);
+                e.opt_str(pass_env);
+            }
+            Self::Keep { agent } => {
+                e.u8(T_KEEP);
+                e.str(agent);
+            }
         }
         e.0
     }
@@ -878,6 +984,29 @@ impl Request {
                 line: d.bytes()?.to_vec(),
             },
             T_CHALLENGE => Self::Challenge { nonce: d.key()? },
+            T_START_STEP => {
+                let agent = d.str()?;
+                if !agent_id_fits(&agent) {
+                    return Err(LinkError::Malformed("agent id"));
+                }
+                Self::StartStep {
+                    agent,
+                    mode: StepMode::from_u8(d.u8()?).ok_or(LinkError::Malformed("step mode"))?,
+                    cols: d.u16()?,
+                    rows: d.u16()?,
+                }
+            }
+            T_START_CONFINED => Self::StartConfined {
+                start: decode_start(&mut d)?,
+                pass_env: d.opt_str()?,
+            },
+            T_KEEP => {
+                let agent = d.str()?;
+                if !agent_id_fits(&agent) {
+                    return Err(LinkError::Malformed("agent id"));
+                }
+                Self::Keep { agent }
+            }
             _ => return Err(LinkError::Malformed("request (unknown tag)")),
         };
         d.done()?;
@@ -1059,6 +1188,11 @@ impl Reply {
                 e.bytes(&info.buffer);
                 e.bytes(terminal);
             }
+            Self::Spawned { agent, pid } => {
+                e.u8(T_SPAWNED);
+                e.str(agent);
+                e.u32(*pid);
+            }
         }
         e.0
     }
@@ -1125,6 +1259,10 @@ impl Reply {
                 },
                 terminal: terminal_ref(&mut d)?,
             },
+            T_SPAWNED => Self::Spawned {
+                agent: d.str()?,
+                pid: d.u32()?,
+            },
             _ => return Err(LinkError::Malformed("reply (unknown tag)")),
         };
         d.done()?;
@@ -1151,6 +1289,19 @@ pub fn write_frame(
     payload: &[u8],
     terminal: Option<&TerminalHandle>,
 ) -> Result<(), LinkError> {
+    write_frame_beside(stream, payload, terminal.as_slice())
+}
+
+/// [`write_frame`] with several descriptors attached to the frame's first bytes (ADR-0160 Amendment A: a confined start's image,
+/// step socket and terminal or pipes), at most [`agora_platform::MAX_BESIDE`].
+pub fn write_frame_beside(
+    stream: &mut LocalStream,
+    payload: &[u8],
+    beside: &[&TerminalHandle],
+) -> Result<(), LinkError> {
+    if beside.len() > agora_platform::MAX_BESIDE {
+        return Err(LinkError::Malformed("frame (descriptors)"));
+    }
     if payload.is_empty() || payload.len() > MAX_FRAME {
         return Err(LinkError::Malformed("frame (size)"));
     }
@@ -1163,7 +1314,7 @@ pub fn write_frame(
     let _ = stream.set_write_timeout(Some(WRITE_SLICE));
     // In the frame's last slice each send waits only for what is left of its time (and the slice is put back after).
     let mut capped = false;
-    let result = send_frame(stream, &frame, terminal, began, &mut capped);
+    let result = send_frame(stream, &frame, beside, began, &mut capped);
     if capped {
         // A frame that went whole is not failed for this: the peer may have closed right after taking it (macOS then refuses the
         // option, EINVAL). A timeout left short only makes the next frame's sends wake more often; each still waits for its frame's
@@ -1177,19 +1328,23 @@ pub fn write_frame(
 fn send_frame(
     stream: &mut LocalStream,
     frame: &[u8],
-    terminal: Option<&TerminalHandle>,
+    beside: &[&TerminalHandle],
     began: Instant,
     capped: &mut bool,
 ) -> Result<(), LinkError> {
     let mut sent = 0;
-    if terminal.is_some() {
-        // The terminal goes with the first byte that goes; the rest follows plainly. A send that timed out sent nothing (nor the
-        // terminal): it is tried again until the frame's time is up, as a plain send is.
+    if !beside.is_empty() {
+        // The descriptors go with the first byte that goes; the rest follows plainly. A send that timed out sent nothing (nor the
+        // descriptors): it is tried again until the frame's time is up, as a plain send is. One descriptor goes as it always went.
         loop {
             if !budget(stream, began, capped)? {
                 continue;
             }
-            match stream.send_with_terminal(piece(frame), terminal) {
+            let went = match beside {
+                [one] => stream.send_with_terminal(piece(frame), Some(one)),
+                many => stream.send_with_descriptors(piece(frame), many),
+            };
+            match went {
                 Ok(0) => return Err(LinkError::Closed),
                 Ok(n) => {
                     sent = n;
@@ -1271,12 +1426,26 @@ fn timed_out(e: &io::Error) -> bool {
 /// A frame's payload (tag and body) and the terminal that came with it.
 pub type Frame = (Vec<u8>, Option<TerminalHandle>);
 
+/// ADR-0160 Amendment A: a frame's payload and every descriptor that came with it, in the order sent.
+pub type FrameBeside = (Vec<u8>, Vec<TerminalHandle>);
+
 /// Reads one frame: its payload and the terminal that came with it. `Ok(None)` when no frame began within `wait` (not zero). A frame
 /// begun must end within [`FRAME_TIMEOUT`]: each later receive waits at most what is left of that time and at most a
 /// [`WRITE_SLICE`] (and never more than `wait`), and a frame whose last bytes came after it is refused too. The read timeout is set here, so the stream's own is not
 /// used. Reads are in exact sizes (the 4-byte length, then the payload), so a terminal sent with one frame is never taken for the
 /// next one's.
 pub fn read_frame(stream: &mut LocalStream, wait: Duration) -> Result<Option<Frame>, LinkError> {
+    // The first descriptor is kept, as it always was; any others are closed as they are dropped here.
+    Ok(read_frame_at(stream, wait, &Instant::now)?
+        .map(|(payload, beside)| (payload, beside.into_iter().next())))
+}
+
+/// [`read_frame`] keeping every descriptor that came with the frame (ADR-0160 Amendment A). The caller counts them against what the
+/// request says ([`Request::beside_expected`]) and closes (drops) them all on any other number.
+pub fn read_frame_beside(
+    stream: &mut LocalStream,
+    wait: Duration,
+) -> Result<Option<FrameBeside>, LinkError> {
     read_frame_at(stream, wait, &Instant::now)
 }
 
@@ -1285,20 +1454,20 @@ fn read_frame_at(
     stream: &mut LocalStream,
     wait: Duration,
     now: &dyn Fn() -> Instant,
-) -> Result<Option<Frame>, LinkError> {
-    let mut terminal: Option<TerminalHandle> = None;
+) -> Result<Option<FrameBeside>, LinkError> {
+    let mut beside: Vec<TerminalHandle> = Vec::new();
     let mut set = None;
     let mut head = [0u8; 4];
     let mut have = 0;
     let mut began: Option<Instant> = None;
     while have < head.len() {
         receive_budget(stream, wait, began, now, &mut set)?;
-        match stream.recv_with_terminal(&mut head[have..]) {
+        match stream.recv_with_descriptors(&mut head[have..]) {
             Ok((0, _)) => return Err(LinkError::Closed),
             Ok((n, t)) => {
                 have += n;
                 let b = *began.get_or_insert_with(now);
-                terminal = terminal.or(t);
+                keep_beside(&mut beside, t);
                 past_deadline(b, now())?;
             }
             // Before the frame: nothing came. Within it: the next receive's budget says whether there is time left.
@@ -1316,11 +1485,11 @@ fn read_frame_at(
     let mut have = 0;
     while have < len {
         receive_budget(stream, wait, Some(began), now, &mut set)?;
-        match stream.recv_with_terminal(&mut payload[have..]) {
+        match stream.recv_with_descriptors(&mut payload[have..]) {
             Ok((0, _)) => return Err(LinkError::Closed),
             Ok((n, t)) => {
                 have += n;
-                terminal = terminal.or(t);
+                keep_beside(&mut beside, t);
                 // Also after the receive that completes the frame: its last bytes must have come in time.
                 past_deadline(began, now())?;
             }
@@ -1328,7 +1497,18 @@ fn read_frame_at(
             Err(e) => return Err(e.into()),
         }
     }
-    Ok(Some((payload, terminal)))
+    Ok(Some((payload, beside)))
+}
+
+/// Adds what came with one receive to a frame's descriptors, keeping at most one more than [`agora_platform::MAX_BESIDE`] (so a
+/// count above it is still seen as wrong) and closing the rest at once: a peer that sends descriptors with every piece of a large
+/// frame never makes this process hold more than that many (ADR-0160 Amendment A, agent-224's descriptor guard).
+fn keep_beside(beside: &mut Vec<TerminalHandle>, came: Vec<TerminalHandle>) {
+    for t in came {
+        if beside.len() <= agora_platform::MAX_BESIDE {
+            beside.push(t);
+        }
+    }
 }
 
 /// Before a receive: its read timeout is `wait` until the frame began, then what is left of the frame's time, at most a
@@ -1441,6 +1621,11 @@ impl Client {
     /// Connects and says hello with the newest version this build speaks; a holder that answers `VersionMismatch` with an older
     /// version of its own (one built before ADR-0093) is greeted again with that one.
     pub fn connect(socket: &Path) -> Result<Self, LinkError> {
+        // ADR-0160 Amendment A: version 7 first; a holder of 6 or older refuses it and is greeted down the same chain as before.
+        match Self::connect_with_version(socket, LINK_VERSION_CONFINED) {
+            Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_CONFINED => {}
+            other => return other,
+        }
         match Self::connect_with_version(socket, LINK_VERSION_VT) {
             Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_VT => {}
             other => return other,
@@ -1917,7 +2102,7 @@ mod budget_tests {
         // A clock that never runs out: the frame is read whole, with the four readings counted on above.
         let (got, readings) = read(usize::MAX);
         assert!(
-            matches!(&got, Ok(Some((p, None))) if *p == payload),
+            matches!(&got, Ok(Some((p, b))) if *p == payload && b.is_empty()),
             "{got:?}"
         );
         assert_eq!(readings, 4, "the clock readings this test counts on");
@@ -2006,9 +2191,13 @@ mod holder_identity_tests {
                     .flatten()
                     .map(|(p, _)| Request::decode(&p).unwrap())
             };
-            for version in [LINK_VERSION_VT, LINK_VERSION_TERMINAL_AGENT]
-                .into_iter()
-                .filter(|_| refuse_v5)
+            for version in [
+                LINK_VERSION_CONFINED,
+                LINK_VERSION_VT,
+                LINK_VERSION_TERMINAL_AGENT,
+            ]
+            .into_iter()
+            .filter(|_| refuse_v5)
             {
                 let mut newer = listener.accept().unwrap();
                 assert_eq!(next(&mut newer), Some(Request::Hello { version }));
@@ -2189,9 +2378,9 @@ mod holder_identity_tests {
         let listener = agora_platform::local_listen(&path).unwrap();
         // The node offers versions 6, 5, 4 and 3 before versions that do not support the holder proof.
         let hellos = if agora_platform::HOLDER_PROOF_REQUIRED {
-            4
-        } else {
             5
+        } else {
+            6
         };
         let serve = std::thread::spawn(move || {
             let mut seen = Vec::new();
@@ -2240,6 +2429,7 @@ mod holder_identity_tests {
         let seen = serve.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         let mut expected = vec![
+            LINK_VERSION_CONFINED,
             LINK_VERSION_VT,
             LINK_VERSION_TERMINAL_AGENT,
             LINK_VERSION_PASS,
@@ -2249,5 +2439,216 @@ mod holder_identity_tests {
             expected.push(LINK_VERSION_PIPES);
         }
         assert_eq!(seen, expected);
+    }
+}
+
+/// ADR-0160 Amendment A, link version 7 (t-6584 step 1): the confined-start frames, their descriptor counts and the frames that carry
+/// several descriptors.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod confined_tests {
+    use super::*;
+
+    fn step(mode: StepMode) -> Request {
+        Request::StartStep {
+            agent: "a1".into(),
+            mode,
+            cols: 120,
+            rows: 40,
+        }
+    }
+
+    fn confined(pass_env: Option<&str>) -> Request {
+        Request::StartConfined {
+            start: StartRequest {
+                agent: "a1".into(),
+                argv: vec![
+                    "sandbox-exec".into(),
+                    "-p".into(),
+                    "(version 1)".into(),
+                    "--".into(),
+                    "claude".into(),
+                ],
+                cols: 120,
+                rows: 40,
+                ..StartRequest::default()
+            },
+            pass_env: pass_env.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn version_7_is_spoken_and_its_frames_round_trip() {
+        assert!(version_spoken(LINK_VERSION_CONFINED));
+        assert!(!version_spoken(LINK_VERSION_CONFINED + 1));
+        assert!(proof_asked(LINK_VERSION_CONFINED));
+        for r in [
+            step(StepMode::Terminal),
+            step(StepMode::Pipes),
+            confined(None),
+            confined(Some("LOGIN_FD")),
+            Request::Keep { agent: "a1".into() },
+        ] {
+            assert!(r.confined());
+            assert_eq!(Request::decode(&r.encode()).unwrap(), r);
+        }
+        let spawned = Reply::Spawned {
+            agent: "a1".into(),
+            pid: 4242,
+        };
+        assert_eq!(Reply::decode(&spawned.encode()).unwrap(), spawned);
+        let not_here = Reply::Refused {
+            code: Refusal::NotHere,
+            holder_version: LINK_VERSION,
+        };
+        assert_eq!(Reply::decode(&not_here.encode()).unwrap(), not_here);
+        assert!(!Request::List.confined());
+        assert!(!Request::StartAgent {
+            start: StartRequest::default(),
+            pass_env: None
+        }
+        .confined());
+    }
+
+    #[test]
+    fn a_confined_start_says_how_many_descriptors_come_with_it() {
+        assert_eq!(step(StepMode::Terminal).beside_expected(), Some(3));
+        assert_eq!(step(StepMode::Pipes).beside_expected(), Some(5));
+        assert_eq!(confined(None).beside_expected(), Some(3));
+        assert_eq!(confined(Some("LOGIN_FD")).beside_expected(), Some(4));
+        // `Keep`'s count belongs to the start it keeps; every older request keeps the old rule.
+        assert_eq!(Request::Keep { agent: "a1".into() }.beside_expected(), None);
+        assert_eq!(Request::List.beside_expected(), None);
+        assert!(StepMode::Pipes.beside() <= agora_platform::MAX_BESIDE);
+    }
+
+    #[test]
+    fn a_damaged_confined_frame_is_malformed() {
+        // A mode that is neither terminal nor pipes.
+        let mut bad = step(StepMode::Terminal).encode();
+        let mode_at = 1 + 4 + 2; // tag, the id's length, "a1"
+        bad[mode_at] = 2;
+        assert!(matches!(
+            Request::decode(&bad),
+            Err(LinkError::Malformed(_))
+        ));
+        // An id the holder would never take.
+        let long = Request::StartStep {
+            agent: "x".repeat(MAX_AGENT_ID + 1),
+            mode: StepMode::Terminal,
+            cols: 1,
+            rows: 1,
+        };
+        assert!(matches!(
+            Request::decode(&long.encode()),
+            Err(LinkError::Malformed(_))
+        ));
+        let long = Request::Keep {
+            agent: "x".repeat(MAX_AGENT_ID + 1),
+        };
+        assert!(matches!(
+            Request::decode(&long.encode()),
+            Err(LinkError::Malformed(_))
+        ));
+        // Cut short, or with a byte too many.
+        for r in [
+            step(StepMode::Pipes),
+            confined(Some("LOGIN_FD")),
+            Request::Keep { agent: "a1".into() },
+        ] {
+            let whole = r.encode();
+            assert!(Request::decode(&whole[..whole.len() - 1]).is_err());
+            let mut more = whole.clone();
+            more.push(0);
+            assert!(Request::decode(&more).is_err());
+        }
+        let whole = Reply::Spawned {
+            agent: "a1".into(),
+            pid: 1,
+        }
+        .encode();
+        assert!(Reply::decode(&whole[..whole.len() - 1]).is_err());
+    }
+
+    #[cfg(unix)]
+    fn pair(name: &str) -> (LocalStream, LocalStream, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("agora-hl-fds-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.sock");
+        let listener = agora_platform::local_listen(&path).unwrap();
+        let w = agora_platform::local_connect(&path).unwrap();
+        let r = listener.accept().unwrap();
+        (w, r, dir)
+    }
+
+    #[cfg(unix)]
+    fn handles(n: usize) -> Vec<TerminalHandle> {
+        (0..n)
+            .map(|i| {
+                agora_platform::pass_bytes("X", vec![b'a' + i as u8])
+                    .unwrap()
+                    .share()
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    /// A confined start's descriptors travel with its frame and come back in order; the old reader keeps the first of them, as it
+    /// always did.
+    #[cfg(unix)]
+    #[test]
+    fn a_frame_carries_several_descriptors_and_the_old_reader_keeps_the_first() {
+        let (mut w, mut r, dir) = pair("many");
+        let wait = Duration::from_secs(5);
+        let payload = step(StepMode::Pipes).encode();
+        let sent = handles(5);
+        let refs: Vec<&TerminalHandle> = sent.iter().collect();
+        write_frame_beside(&mut w, &payload, &refs).unwrap();
+        let (got, beside) = read_frame_beside(&mut r, wait).unwrap().unwrap();
+        assert_eq!(got, payload);
+        assert_eq!(beside.len(), 5);
+        // In the order sent: each pipe still holds its own marker byte.
+        for (i, t) in beside.into_iter().enumerate() {
+            let mut f = t.into_file().unwrap();
+            let mut b = [0u8; 1];
+            io::Read::read_exact(&mut f, &mut b).unwrap();
+            assert_eq!(b[0], b'a' + i as u8, "descriptor {i}");
+        }
+        // The old reader: the first descriptor only.
+        write_frame_beside(&mut w, &payload, &refs[..2]).unwrap();
+        let (_, first) = read_frame(&mut r, wait).unwrap().unwrap();
+        assert!(first.is_some());
+        // More than one message can carry is refused before anything goes.
+        let six = handles(agora_platform::MAX_BESIDE + 1);
+        let six: Vec<&TerminalHandle> = six.iter().collect();
+        assert!(matches!(
+            write_frame_beside(&mut w, &payload, &six),
+            Err(LinkError::Malformed(_))
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// agent-224's descriptor guard: a peer that sends descriptors with every piece of a frame never makes the reader hold more than
+    /// MAX_BESIDE + 1 of them (the rest are closed as they come), and the count above MAX_BESIDE is still seen.
+    #[cfg(unix)]
+    #[test]
+    fn descriptors_sent_with_every_piece_of_a_frame_are_held_to_one_more_than_the_most() {
+        let (mut w, mut r, dir) = pair("flood");
+        let payload = step(StepMode::Terminal).encode();
+        let mut frame = (payload.len() as u32).to_be_bytes().to_vec();
+        frame.extend_from_slice(&payload);
+        let five = handles(agora_platform::MAX_BESIDE);
+        let five: Vec<&TerminalHandle> = five.iter().collect();
+        // Byte by byte, five descriptors with each.
+        for b in frame.chunks(1) {
+            assert_eq!(w.send_with_descriptors(b, &five).unwrap(), 1);
+        }
+        let (got, beside) = read_frame_beside(&mut r, Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(got, payload);
+        assert_eq!(beside.len(), agora_platform::MAX_BESIDE + 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

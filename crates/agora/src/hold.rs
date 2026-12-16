@@ -17,11 +17,11 @@ use std::time::{Duration, Instant};
 
 use agora_i18n::key;
 use agora_node::holder_link::{
-    agent_id_fits, holder_proof, key_path, proof_asked, read_frame, socket_path, write_frame,
-    AgentInfo, AgentState, PipeData, Refusal, Reply, Request, StartPipeRequest, StartRequest,
-    TerminalInfo, VtPart, LINK_VERSION, LINK_VERSION_PASS, LINK_VERSION_PIPES,
-    LINK_VERSION_TERMINAL_AGENT, LINK_VERSION_VT, MAX_FRAME, MAX_HELD_AGENTS, PROOF_KEY_LEN,
-    WRITE_SLICE,
+    agent_id_fits, holder_proof, key_path, proof_asked, read_frame, read_frame_beside, socket_path,
+    write_frame, AgentInfo, AgentState, PipeData, Refusal, Reply, Request, StartPipeRequest,
+    StartRequest, TerminalInfo, VtPart, LINK_VERSION, LINK_VERSION_CONFINED, LINK_VERSION_PASS,
+    LINK_VERSION_PIPES, LINK_VERSION_TERMINAL_AGENT, LINK_VERSION_VT, MAX_FRAME, MAX_HELD_AGENTS,
+    PROOF_KEY_LEN, WRITE_SLICE,
 };
 use agora_node::holder_note::info_path;
 pub(crate) use agora_node::holder_note::read_identity;
@@ -515,8 +515,9 @@ impl Holder {
             return Some(false);
         }
         // A descriptor beside the frame is taken only by a passing start (ADR-0162 (b)); with any other frame it is closed when the
-        // request has been handled.
-        let (payload, beside) = match read_frame(&mut node.stream, TICK) {
+        // request has been handled. ADR-0160 Amendment A: a confined start takes several, counted in `handle_confined`; every other
+        // request keeps the first, as before, and the rest are closed here.
+        let (payload, beside) = match read_frame_beside(&mut node.stream, TICK) {
             Ok(Some(f)) => f,
             Ok(None) => return Some(false),
             Err(_) => {
@@ -529,7 +530,41 @@ impl Holder {
             self.detach();
             return Some(false);
         };
-        Some(self.handle(request, beside))
+        if request.confined() {
+            return Some(self.handle_confined(request, beside));
+        }
+        Some(self.handle(request, beside.into_iter().next()))
+    }
+
+    /// ADR-0160 Amendment A, link version 7: a confined start (`StartStep`, `StartConfined`) or its `Keep`. Every refusal closes every
+    /// descriptor that came (they are dropped with `beside`) and starts nothing, and the link stays usable for the next request.
+    /// The starts themselves are steps 2 (Linux) and 7 (macOS) of t-6584: until then this holder answers [`Refusal::NotHere`],
+    /// which promises the node that nothing ran.
+    fn handle_confined(&mut self, request: Request, beside: Vec<TerminalHandle>) -> bool {
+        let (version, attached) = self
+            .node
+            .as_ref()
+            .map_or((0, false), |n| (n.version, n.attached));
+        if version < LINK_VERSION_CONFINED {
+            self.refuse(Refusal::BadRequest);
+        } else if !attached {
+            self.refuse(Refusal::NotAttached);
+        } else if request.beside_expected().is_some_and(|n| n != beside.len()) {
+            eprintln!(
+                "hold: confined start refused (BadRequest): {} descriptors came",
+                beside.len()
+            );
+            self.refuse(Refusal::BadRequest);
+        } else {
+            match request {
+                // No agent is starting before step 2: nothing to keep.
+                Request::Keep { .. } if beside.len() > 1 => self.refuse(Refusal::BadRequest),
+                Request::Keep { .. } => self.refuse(Refusal::UnknownAgent),
+                _ => self.refuse(Refusal::NotHere),
+            }
+        }
+        drop(beside);
+        false
     }
 
     /// The node's link is gone. If its process ended too, every terminal is read into its buffer, so no agent blocks on a full
@@ -642,6 +677,10 @@ impl Holder {
         let attached = self.node.as_ref().is_some_and(|n| n.attached);
         match request {
             Request::Hello { .. } | Request::Challenge { .. } => self.refuse(Refusal::BadRequest),
+            // `serve_node` gives these to `handle_confined`; one here is not answered as a start.
+            Request::StartStep { .. } | Request::StartConfined { .. } | Request::Keep { .. } => {
+                self.refuse(Refusal::BadRequest)
+            }
             Request::List => {
                 let list = self
                     .agents
@@ -1229,6 +1268,7 @@ mod tests {
             LINK_VERSION_PASS,
             LINK_VERSION_TERMINAL_AGENT,
             LINK_VERSION_VT,
+            LINK_VERSION_CONFINED,
         ] {
             let home = std::env::temp_dir().join(format!("agora-hold-v{version}-{me}"));
             let _ = std::fs::remove_dir_all(&home);
@@ -1253,6 +1293,107 @@ mod tests {
             drop(holder);
             let _ = std::fs::remove_dir_all(&home);
         }
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 1): until its confined start is built, a holder of version 7 answers a confined start with
+    /// the right descriptors `NotHere` (nothing ran); one with any other number of descriptors, six included, `BadRequest`; one on a
+    /// link of version 6 `BadRequest`; and after each refusal every descriptor that came is closed and the link serves the next
+    /// request.
+    #[cfg(unix)]
+    #[test]
+    fn a_confined_start_is_refused_with_its_descriptors_closed_and_the_link_kept() {
+        use agora_node::holder_link::{write_frame_beside, StepMode};
+        let home = std::env::temp_dir().join(format!("agora-confined-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let mut holder = Holder::open(&home, Box::new(|_| None)).unwrap();
+        let mut node = agora_platform::local_connect(&socket_path(&home)).unwrap();
+        let stream = holder.listener.accept().unwrap();
+        let me = std::process::id();
+        holder.node = Some(Node {
+            stream,
+            version: LINK_VERSION_CONFINED,
+            watch: ProcessWatch::open(me, agora_platform::process_start_time(me).unwrap()).unwrap(),
+            attached: true,
+        });
+        fn answer(holder: &mut Holder, node: &mut LocalStream) -> Reply {
+            assert_eq!(holder.serve_node(), Some(false));
+            let (payload, _) = read_frame(node, Duration::from_secs(5)).unwrap().unwrap();
+            Reply::decode(&payload).unwrap()
+        }
+        fn list_is_empty(holder: &mut Holder, node: &mut LocalStream) {
+            write_frame(node, &Request::List.encode(), None).unwrap();
+            assert_eq!(
+                answer(holder, node),
+                Reply::Agents(Vec::new()),
+                "the link serves the next request"
+            );
+        }
+        let refused = |code| Reply::Refused {
+            code,
+            holder_version: LINK_VERSION,
+        };
+        let handles = |n: usize| -> Vec<TerminalHandle> {
+            (0..n)
+                .map(|_| {
+                    agora_platform::pass_bytes("X", b"x".to_vec())
+                        .unwrap()
+                        .share()
+                        .unwrap()
+                })
+                .collect()
+        };
+        let step = Request::StartStep {
+            agent: "c1".into(),
+            mode: StepMode::Terminal,
+            cols: 80,
+            rows: 24,
+        }
+        .encode();
+        // The right count: NotHere, nothing kept.
+        let three = handles(3);
+        write_frame_beside(&mut node, &step, &three.iter().collect::<Vec<_>>()).unwrap();
+        assert_eq!(answer(&mut holder, &mut node), refused(Refusal::NotHere));
+        list_is_empty(&mut holder, &mut node);
+        // Too few.
+        let two = handles(2);
+        write_frame_beside(&mut node, &step, &two.iter().collect::<Vec<_>>()).unwrap();
+        assert_eq!(answer(&mut holder, &mut node), refused(Refusal::BadRequest));
+        list_is_empty(&mut holder, &mut node);
+        // Six, in two receives (no one message carries more than five).
+        let mut frame = (step.len() as u32).to_be_bytes().to_vec();
+        frame.extend_from_slice(&step);
+        let five = handles(5);
+        let one = handles(1);
+        assert_eq!(
+            node.send_with_descriptors(&frame[..1], &five.iter().collect::<Vec<_>>())
+                .unwrap(),
+            1
+        );
+        node.send_with_descriptors(&frame[1..], &one.iter().collect::<Vec<_>>())
+            .unwrap();
+        assert_eq!(answer(&mut holder, &mut node), refused(Refusal::BadRequest));
+        list_is_empty(&mut holder, &mut node);
+        // `Keep` with nothing starting.
+        write_frame(
+            &mut node,
+            &Request::Keep { agent: "c1".into() }.encode(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            answer(&mut holder, &mut node),
+            refused(Refusal::UnknownAgent)
+        );
+        // On a link of version 6 the tags are not spoken.
+        if let Some(n) = holder.node.as_mut() {
+            n.version = LINK_VERSION_VT;
+        }
+        write_frame_beside(&mut node, &step, &three.iter().collect::<Vec<_>>()).unwrap();
+        assert_eq!(answer(&mut holder, &mut node), refused(Refusal::BadRequest));
+        list_is_empty(&mut holder, &mut node);
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

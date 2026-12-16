@@ -2288,6 +2288,49 @@ impl LocalStream {
         }
     }
 
+    /// [`Self::send_with_terminal`] with several descriptors beside the bytes, in one `SCM_RIGHTS` message (ADR-0160 Amendment A:
+    /// a confined start sends its image, its step's socket and its terminal or pipes). A [`TerminalHandle`] is the platform's owned
+    /// descriptor whatever it names. At most [`MAX_BESIDE`]; more, or any on Windows (nothing travels beside the bytes there), is
+    /// an error before anything is sent.
+    pub fn send_with_descriptors(
+        &mut self,
+        bytes: &[u8],
+        beside: &[&TerminalHandle],
+    ) -> io::Result<usize> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let fds: Vec<std::os::fd::RawFd> = beside.iter().map(|t| t.fd.as_raw_fd()).collect();
+            unixhold::send_with_fds(self.inner.as_raw_fd(), bytes, &fds)
+        }
+        #[cfg(not(unix))]
+        {
+            if beside.is_empty() {
+                std::io::Write::write(self, bytes)
+            } else {
+                Err(unsupported_io("passing descriptors"))
+            }
+        }
+    }
+
+    /// [`Self::recv_with_terminal`] keeping every descriptor that came with the bytes, in the order sent, each close-on-exec. The
+    /// caller counts them and closes (drops) what it did not expect. Windows: none ever comes.
+    pub fn recv_with_descriptors(
+        &mut self,
+        buf: &mut [u8],
+    ) -> io::Result<(usize, Vec<TerminalHandle>)> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let (n, fds) = unixhold::recv_with_fds(self.inner.as_raw_fd(), buf)?;
+            Ok((n, fds.into_iter().map(|fd| TerminalHandle { fd }).collect()))
+        }
+        #[cfg(not(unix))]
+        {
+            std::io::Read::read(self, buf).map(|n| (n, Vec::new()))
+        }
+    }
+
     /// One receive into `buf` that also takes a terminal sent with the bytes. Read a message in exact sizes, so a terminal is never
     /// taken for another message.
     pub fn recv_with_terminal(
@@ -3198,6 +3241,10 @@ pub const TERMINAL_IN_BAND: bool = cfg!(windows);
 /// login on one ([`PassedFd::share`]). Unix: yes. Windows: no (t-4728), so a held start there keeps the login in the environment
 /// whatever link version the holder speaks.
 pub const PASSES_DESCRIPTORS: bool = cfg!(unix);
+
+/// ADR-0160 Amendment A: the most descriptors one message carries beside its bytes ([`LocalStream::send_with_descriptors`]): a
+/// confined pipe start's image, step socket, stdin, stdout and stderr.
+pub const MAX_BESIDE: usize = 5;
 
 /// ADR-0137: whether the node takes only a holder that proves it holds the key in the owner-only `run` folder (holder link version 3).
 /// Windows: yes, since a pipe name is global and nothing else proves who serves it. Unix: a holder of an older version is still taken
