@@ -65,7 +65,7 @@ Exit codes of `prompt --wait` and `wait`:
 Run `agora agent list` on the machine hosting the agent. In an interactive terminal, run
 `agora terminal attach AGENT_ID` with the ID of a running terminal agent. The terminal resizes
 to match yours. Your keystrokes go to the agent. Press Ctrl+] to detach and leave it running.
-To search earlier output in the window, see [Read a running terminal agent's conversation](../guides/add-an-agent.md#read-a-running-terminal-agents-conversation).
+To search earlier output in the window, see "Read a running terminal agent's conversation" in docs/guides/add-an-agent.md.
 
 ## Remove saved chat history
 
