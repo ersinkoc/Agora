@@ -1,0 +1,1 @@
+- A button that runs a slow action no longer stays busy for ever, and a late answer no longer lands on the wrong thing, when the connection drops and returns or the project, machine or item it acts on changes meanwhile (ADR-0024).
