@@ -449,8 +449,9 @@ the palette, the link in Settings → Agents), when that machine is online and r
 `agent.self_update.v1` under its policy `agents.self_update`), shows, for the owner while the link is live, **Update agents on this
 machine** under the cards, headed with the machine's name: it asks the machine what it has when the view opens
 (never in the background) and lists each agent it has, not the public list's untested ones, with **Check for update** and **Update**.
-The machine list and the combined plans show whether a check is supported and whether one completed for the reported version.
-A check on another machine or a previous version never counts. A successful check alone cannot establish that no update exists.
+The machine page shows the installed version the node reports. A recorded update shows its time and the previous and new versions.
+The node keeps that result across restarts (ADR-0181, t-6651). The machine list and the combined plans show whether a check is
+supported and whether one completed for the reported version on that machine. A successful check alone cannot establish that no update exists.
 Agents that run one program are one row (t-6441): WrongStack's and Antigravity's terminal and chat versions, which one update replaces
 together, updated through the terminal version, whose program the machine's updater names. A machine that says which of its kinds
 update themselves (ADR-0166 Amendment A, `AgentKind.self_update` and `update_check`) decides instead: a row shows only for a program

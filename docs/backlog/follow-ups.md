@@ -57,10 +57,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   survive needs the holder to carry a confinement, as ADR-0079 decision 6 planned.
 - **Claude Code's archive leaves little room under the 200 MiB download cap** (t-6182, 2026-12-11). The 2.1.332 platform archives are
   174 to 187 MB; a release past the cap would make the reviewed entry fail at download, so the next review checks the size first.
-- **Self-update window, from its Linux real run** (ADR-0166, t-5518, 2026-12-11; `docs/reviews/2026-12-11-agent-self-update-linux.md`).
-  - *No version in the list* (t-5518 step 2): ADR-0166 item 6 has each agent's version now and its last from → to on the machine's
-    page; the list there shows names only, and the version shows only in a plan and its result. No message carries a version for a
-    kind. The build uses the separate machine-page query approved in [decision 41](decisions.md#decided-waiting-on-the-build) (t-6651).
 - **macOS may cut a program name too** (evidence audit T70, 2026-12-13). On Linux the system's short name is cut at 15 bytes and `same_program_name` now matches a longer listed name by its cut form. macOS's `proc_name` (`macos.rs`) has its own limit (MAXCOMLEN); a 16 or more byte program name (the registry kind `corust-agent-acp`) may not match there either. Needs a Mac: run a program with a long name and read `agora_platform::process_name`.
 - **The Clipboard tab's Remove takes a shared item off this device's list only** (t-6188 step 4, Q4): the hub keeps it until it
   expires (15 minutes) or the person clears the shared clipboard, because ADR-0164's protocol has no per-item delete. Removing it for

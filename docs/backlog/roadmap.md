@@ -650,8 +650,9 @@ Items already in M2 and M3 are not repeated here.
   manifest-declared updater with the owner's signed approval, then reports the installed version. Built: the manifest's `[update]`
   (a487b0b2c), the plan and the signed run on the node (b226d84ad, bd76d4c1d), the updater's output live in the window (43fc16e14),
   Update from Settings → Agents (6e326d691), Update all agents on one machine or every machine (086679ac6, 796715e6b), and Amendment A:
-  each kind says whether it updates itself and whether it can check (6d5fcf743, f65472903, t-6441). Left: each agent's installed version
-  and its last update in the list (t-6651); the run on macOS and Windows, recorded (t-6789).
+  each kind says whether it updates itself and whether it can check (6d5fcf743, f65472903, t-6441). The machine page shows the installed
+  version and the last update kept on the node (t-6651, b93995f02, ea1c2d552, c2e95c1ff). Left: the recorded runs on macOS and
+  Windows (t-6789).
 
 - [ ] **M7.14 Reach Agora from anywhere, from the window** (ADR-0067 Amendment A, Accepted 2026-12-10 with schema; plan:
   `docs/reviews/2026-12-10-reach-from-anywhere-plan.md`, parent t-6754). Built: A1 one name list (c4d0ff557), A6 the window says why instead

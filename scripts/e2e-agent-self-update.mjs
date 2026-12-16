@@ -3,7 +3,7 @@
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chrome> node scripts/e2e-agent-self-update.mjs
 // AGORA_SCREENSHOTS=<dir> also saves the plan, the end and the list in both themes.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
@@ -47,9 +47,13 @@ try {
   const shots = process.env.AGORA_SCREENSHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
   const dialog = page.locator('.install-dialog');
+  const cases = [['Claude Code', 'claude', '2.1.340', '2.1.341'], ['Codex', 'codex', '0.176.0', '0.177.1']];
+  const rowFor = (name) => card.locator('.install-row', { hasText: name });
   // Each real kind is updated only after its plan is read: the program must be this run's stand-in, never the machine's own.
-  for (const [name, prog, from, to, check] of [['Claude Code', 'claude', '2.1.340', '2.1.341'], ['Codex', 'codex', '0.176.0', '0.177.1']]) {
-    await card.locator('.install-row', { hasText: name }).getByRole('button', { name: /^Update$/ }).click();
+  for (const [name, prog, from, to] of cases) {
+    const row = rowFor(name);
+    await row.getByText(`Installed version ${from}`).waitFor();
+    await row.getByRole('button', { name: /^Update$/ }).click();
     await dialog.waitFor();
     await dialog.getByText(shims, { exact: false }).first().waitFor();
     const plan = await dialog.innerText();
@@ -64,7 +68,18 @@ try {
     assert.equal(readFileSync(join(shims, `${prog}.calls`), 'utf8').trim(), 'update');
     await page.keyboard.press('Escape');
   }
-  console.log('self update run ok');
+  await page.reload();
+  for (const [name, , from, to] of cases) {
+    const row = rowFor(name);
+    await row.getByText(`Installed version ${to}`).waitFor();
+    await row.getByText(/^Last updated:\s+.+\s+·/).filter({ hasText: `${from} → ${to}` }).waitFor();
+  }
+  if (shots) for (const theme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme: theme });
+    await card.screenshot({ path: join(shots, `machine-agent-versions-${theme}.png`) });
+  }
+  console.log('self update run and machine version history ok');
 } finally {
   await stack?.close();
+  rmSync(shims, { recursive: true, force: true });
 }
