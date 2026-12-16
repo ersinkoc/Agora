@@ -384,4 +384,166 @@ mod tests {
         assert_eq!(failed.key(b'\r'), Choice::New);
         assert_eq!(failed.key(b'2'), Choice::Ask);
     }
+
+    #[test]
+    fn only_distinct_rows_consume_slots_and_the_first_copy_wins() {
+        use NativeSessionOpenState as S;
+        let id = format!("2._-{}", "x".repeat(124));
+        let mut input = vec![
+            wire(&id, "newest", S::None, ""),
+            wire(&id, "older", S::Running, "agent-2"),
+            wire(&format!("{id}x"), "too long", S::None, ""),
+        ];
+        input.extend((1..=50).map(|i| wire(&format!("s{i}"), "", S::None, "")));
+        let kept = rows(input);
+        assert_eq!(kept.len(), 50);
+        assert_eq!(kept[0].id, id);
+        assert_eq!(kept[0].title, "newest");
+        assert_eq!(kept[0].state, State::None);
+        for (i, row) in kept.iter().enumerate().skip(1) {
+            assert_eq!(row.id, format!("s{i}"));
+        }
+        let mut p = Pick::new(kept, None).unwrap();
+        for _ in 0..6 {
+            assert_eq!(p.key(b'n'), Choice::Ask);
+        }
+        assert_eq!(p.key(b'3'), Choice::Earlier("s49".into()));
+        assert_eq!(p.key(b'4'), Choice::Ask);
+        assert_eq!(p.key(b'n'), Choice::Ask);
+        assert_eq!(p.key(b'2'), Choice::Earlier(id));
+    }
+
+    #[test]
+    fn trim_precedes_the_character_limit_and_the_ellipsis_uses_one_slot() {
+        let exact = "界".repeat(80);
+        let list = rows(vec![
+            wire(
+                "a",
+                &format!("  {exact}  "),
+                NativeSessionOpenState::None,
+                "",
+            ),
+            wire("b", &format!("{exact}!"), NativeSessionOpenState::None, ""),
+            wire("c", "  kısa başlık  ", NativeSessionOpenState::None, ""),
+        ]);
+        assert_eq!(list[0].title, exact);
+        assert_eq!(list[1].title, format!("{}…", "界".repeat(79)));
+        assert_eq!(list[2].title, "kısa başlık");
+    }
+
+    #[test]
+    fn a_still_running_conversation_names_the_same_agent_on_screen_and_on_selection() {
+        let agent = "ü".repeat(64);
+        let mut item = wire(
+            "a",
+            "  ",
+            NativeSessionOpenState::StillRunning,
+            &format!("{agent}z"),
+        );
+        item.updated_at_ms = 20_000;
+        let mut p = Pick::new(rows(vec![item]), None).unwrap();
+        let badge = format!("tui-session-open(agent={agent})");
+        let name = format!("tui-session-untitled() · tui-ago(unit=s,n=5) · {badge}");
+        assert_eq!(
+            p.lines(&text, 25_000)[3],
+            format!("tui-start-item(n=2,name={name})")
+        );
+        assert_eq!(
+            p.key(b'2'),
+            Choice::Held(Row {
+                id: "a".into(),
+                title: String::new(),
+                updated_at_ms: 20_000,
+                state: State::StillRunning,
+                agent_id: agent
+            })
+        );
+    }
+
+    #[test]
+    fn full_pages_have_no_empty_tail_and_every_displayed_number_selects_its_row() {
+        for count in [8, 9, 16, 17] {
+            let list = rows(
+                (0..count)
+                    .map(|i| {
+                        let id = format!("s{i}");
+                        wire(&id, &id, NativeSessionOpenState::None, "")
+                    })
+                    .collect(),
+            );
+            let mut p = Pick::new(list, None).unwrap();
+            let pages = match count {
+                8 => 1,
+                9 | 16 => 2,
+                _ => 3,
+            };
+            for page in 0..pages {
+                let lines = p.lines(&text, 1_000);
+                let visible = (count - page * 8).min(8);
+                assert_eq!(lines.len(), 3 + visible + if pages > 1 { 2 } else { 0 });
+                if pages > 1 {
+                    assert_eq!(
+                        lines.last().unwrap(),
+                        &format!("tui-session-page(page={},pages={pages})", page + 1)
+                    );
+                }
+                for i in 0..visible {
+                    let id = format!("s{}", page * 8 + i);
+                    let number = i + 2;
+                    assert_eq!(
+                        lines[3 + i],
+                        format!("tui-start-item(n={number},name={id} · tui-ago(unit=s,n=0))")
+                    );
+                    assert_eq!(p.key(b'2' + i as u8), Choice::Earlier(id));
+                }
+                assert_eq!(p.key(b'n'), Choice::Ask);
+            }
+            assert_eq!(p.key(b'2'), Choice::Earlier("s0".into()));
+        }
+    }
+
+    #[test]
+    fn a_failed_listing_has_no_pages_to_turn_and_keeps_new_and_cancel_available() {
+        let mut p = Pick::new(Vec::new(), Some("node.\u{1b}timeout".into())).unwrap();
+        let lines = p.lines(&text, 0);
+        assert_eq!(
+            lines.last().unwrap(),
+            "tui-session-failed(code=node.timeout)"
+        );
+        for &k in b"n290" {
+            assert_eq!(p.key(k), Choice::Ask);
+            assert_eq!(p.lines(&text, 0), lines);
+        }
+        for &k in b"\r\n1" {
+            assert_eq!(p.key(k), Choice::New);
+        }
+        for k in [3, 0x1b, b'q'] {
+            assert_eq!(p.key(k), Choice::Cancelled);
+        }
+    }
+
+    #[test]
+    fn elapsed_time_changes_units_at_the_exact_millisecond() {
+        for (elapsed, unit, n) in [
+            (0, "s", 0),
+            (999, "s", 0),
+            (1_000, "s", 1),
+            (59_999, "s", 59),
+            (60_000, "min", 1),
+            (3_599_999, "min", 59),
+            (3_600_000, "h", 1),
+            (7_199_999, "h", 1),
+            (86_399_999, "h", 23),
+            (86_400_000, "d", 1),
+            (172_799_999, "d", 1),
+            (172_800_000, "d", 2),
+        ] {
+            assert_eq!(
+                ago(100 + elapsed, 100, &text),
+                format!("tui-ago(unit={unit},n={n})"),
+                "{elapsed}"
+            );
+        }
+        assert_eq!(ago(99, 100, &text), "tui-ago(unit=s,n=0)");
+    }
 }
