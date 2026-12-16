@@ -71,12 +71,19 @@ export function StandbyWarning({ machines }: { machines: readonly MachineModel[]
 /** The confirm: what changes, Cancel first with the focus, then the change, signed by this device and sent only on its press. */
 export function TakeOverConfirm({ ask, onClose }: { ask: TakeOverAsk; onClose: () => void }) {
   const access = useTakeOverAccess();
+  const hasAccess = !!access;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | undefined>();
   const content = useRef<HTMLDivElement>(null);
   const busyRef = useRef(false);
   const genRef = useRef(0);
-  useEffect(() => () => { genRef.current++; busyRef.current = false; }, []);
+  useEffect(() => {
+    genRef.current++;
+    busyRef.current = false;
+    setBusy(false);
+    setFailed(undefined);
+    return () => { genRef.current++; busyRef.current = false; };
+  }, [ask.machine.id, ask.allow, hasAccess]);
   const name = visible(ask.machine.name);
   const go = async () => {
     if (!access || busyRef.current) return;

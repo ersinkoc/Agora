@@ -35,6 +35,13 @@ export function BoardNotices({ projectId }: { projectId: string }) {
     api.read(projectId).then((s) => { if (!stop) { setSettings(s); setState('ready'); } }).catch(() => { if (!stop) setState('unread'); });
     return () => { stop = true; gen.current++; savingRef.current = false; };
   }, [api?.read, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const canSave = !!api?.save;
+  useEffect(() => {
+    gen.current++;
+    savingRef.current = false;
+    setState((s) => (s === 'saving' ? 'ready' : s));
+    return () => { gen.current++; savingRef.current = false; };
+  }, [canSave]);
   if (!api || state === 'reading' || state === 'unread' || !settings) return null;
   // The saved channel is always offered, also once it has rolled out of recent Team chat: opening this never changes it.
   const seen = api.channels(projectId);

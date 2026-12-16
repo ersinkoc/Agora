@@ -58,7 +58,14 @@ export function PairWindowControl({ ui, now: clock, intro }: { ui: PairingUi; no
   const busyRef = useRef(false);
   // Only when the control goes: `ui`'s functions are new on every draw (and the switch's own answer changes them), so a reset keyed on them
   // would drop "it did not work" at once and let a second click through.
-  useEffect(() => () => { runGen.current++; busyRef.current = false; }, []);
+  const hasAction = !!(ui.onOpen || ui.onClose);
+  useEffect(() => {
+    runGen.current++;
+    busyRef.current = false;
+    setBusy(false);
+    setFailed(false);
+    return () => { runGen.current++; busyRef.current = false; };
+  }, [ui.offline, hasAction]);
   const run = async (f: (() => Promise<boolean>) | undefined) => {
     if (!f || busyRef.current) return;
     busyRef.current = true;
@@ -72,7 +79,7 @@ export function PairWindowControl({ ui, now: clock, intro }: { ui: PairingUi; no
   };
   const left = ui.window ? Math.max(0, ui.window.closesAtMs - now) : 0;
   const reason = ui.offline ? t('pair-offline') : undefined;
-  if (!ui.onOpen && !ui.onClose) return null;
+  if (!hasAction) return null;
   return (
     <div className="pair-window" role="group" aria-label={t('pair-window-label')}>
       {open ? <>

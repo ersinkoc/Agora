@@ -245,10 +245,22 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
   const [problem, setProblem] = useState('');
   const [reason, setReason] = useState('');
   const busy = useRef(false);
+  const genRef = useRef(0);
   const intentLeft = useRef(intent);
   const read = api.read;
   const { projectId } = board;
   const { taskId } = task;
+  useEffect(() => {
+    genRef.current++;
+    busy.current = false;
+    intentLeft.current = intent;
+    setEditing(undefined);
+    setConfirm(undefined);
+    setPending(false);
+    setProblem('');
+    setReason('');
+    return () => { genRef.current++; busy.current = false; };
+  }, [projectId, taskId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (task.status !== 'open') setEditing(undefined); }, [task.status]);
   useEffect(() => {
     if (!read) return;
@@ -262,20 +274,25 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
   const run = async (action: () => Promise<void>, dismiss = false) => {
     if (busy.current) return;
     busy.current = true;
+    const gen = genRef.current;
     setPending(true);
     setProblem('');
     try {
       await action();
+      if (genRef.current !== gen) return;
       setConfirm(undefined);
       if (dismiss) close();
       else setRetry(value => value + 1);
     } catch (error) {
+      if (genRef.current !== gen) return;
       setProblem(boardEditError(error));
       setConfirm(undefined);
       setRetry(value => value + 1);
     } finally {
-      busy.current = false;
-      setPending(false);
+      if (genRef.current === gen) {
+        busy.current = false;
+        setPending(false);
+      }
     }
   };
 

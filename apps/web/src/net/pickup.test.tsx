@@ -3,7 +3,7 @@
 // the owner's settings on the board card (saved machines and kinds always offered, why it is paused), and the mark on an open card.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BoardPickup, BoardPickupContext, PickupMark, type BoardPickupApi } from '../components/BoardPickup';
 import { savePickup, type PickupSettings } from './pickup';
 import { applyEvent, boards, emptyView, fromSnapshot } from './view';
@@ -109,5 +109,53 @@ describe('the mark on an open card', () => {
     act(() => root.render(<BoardPickupContext.Provider value={{ ...api, mark: undefined }}><PickupMark projectId="p" taskId="t1" marked /></BoardPickupContext.Provider>));
     expect(host.querySelector('button')).toBeNull();
     expect(host.textContent).toContain('Offered to idle agents');
+  });
+
+  it('resets busy and ignores stale rejections when api.mark drops and recovers while in flight', async () => {
+    let rejectFirst!: (err: unknown) => void;
+    let resolveSecond!: () => void;
+    const mark = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((_, rej) => { rejectFirst = rej; }))
+      .mockImplementationOnce(() => new Promise<void>((res) => { resolveSecond = res; }));
+    const api: BoardPickupApi = {
+      machines: () => [],
+      kinds: () => [],
+      read: async () => ({ enabled: false, nodeIds: [], agentKinds: [], active: false, inactiveReason: '' }),
+      mark,
+    };
+
+    act(() => root.render(<BoardPickupContext.Provider value={api}><PickupMark projectId="p" taskId="t1" marked={false} /></BoardPickupContext.Provider>));
+    await act(async () => { host.querySelector('button')!.click(); });
+    expect(mark).toHaveBeenCalledTimes(1);
+
+    act(() => root.render(<BoardPickupContext.Provider value={{ ...api, mark: undefined }}><PickupMark projectId="p" taskId="t1" marked={false} /></BoardPickupContext.Provider>));
+    act(() => root.render(<BoardPickupContext.Provider value={api}><PickupMark projectId="p" taskId="t1" marked={false} /></BoardPickupContext.Provider>));
+    const btnAfter = host.querySelector<HTMLButtonElement>('button')!;
+    expect(btnAfter.disabled).toBe(false);
+
+    await act(async () => { rejectFirst(new Error('offline')); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    await act(async () => { btnAfter.click(); });
+    expect(mark).toHaveBeenCalledTimes(2);
+    await act(async () => { resolveSecond(); });
+  });
+
+  it('BoardPickup resets saving when api.save drops and recovers in flight (F517027)', async () => {
+    const baseSettings = { enabled: false, nodeIds: [], agentKinds: [], active: true, inactiveReason: '' };
+    const read = vi.fn(async () => baseSettings);
+    const save = vi.fn(() => new Promise<typeof baseSettings>(() => {}));
+    const api: BoardPickupApi = { machines: () => [], kinds: () => [], read, save };
+    act(() => root.render(<BoardPickupContext.Provider value={api}><BoardPickup projectId="p" /></BoardPickupContext.Provider>));
+    await settle();
+
+    const toggle = () => host.querySelector('[data-board-pickup] button[role="switch"]') as HTMLButtonElement;
+    await act(async () => { toggle().click(); });
+    expect(toggle().disabled).toBe(true);
+
+    act(() => root.render(<BoardPickupContext.Provider value={{ ...api, save: undefined }}><BoardPickup projectId="p" /></BoardPickupContext.Provider>));
+    act(() => root.render(<BoardPickupContext.Provider value={api}><BoardPickup projectId="p" /></BoardPickupContext.Provider>));
+    expect(toggle().disabled).toBe(false);
   });
 });

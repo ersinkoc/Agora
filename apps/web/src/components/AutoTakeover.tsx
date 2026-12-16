@@ -87,7 +87,14 @@ export function AutoTakeoverDialog({ machines, now, off, onClose, host: given }:
   const content = useRef<HTMLDivElement>(null);
   const busyRef = useRef(false);
   const genRef = useRef(0);
-  useEffect(() => () => { genRef.current++; busyRef.current = false; }, []);
+  const hasAccess = !!access;
+  useEffect(() => {
+    genRef.current++;
+    busyRef.current = false;
+    setBusy(false);
+    setFailed(undefined);
+    return () => { genRef.current++; busyRef.current = false; };
+  }, [!!off, hasAccess]);
   const chosen = rows.filter((r) => r.on);
   const ready = off || (chosen.length >= MIN_LISTED && chosen.some((r) => r.candidate));
   const move = (i: number, by: -1 | 1) => setRows((rs) => {

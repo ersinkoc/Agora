@@ -226,4 +226,19 @@ describe('updating all agents', () => {
     });
     expect(loadKinds).toHaveBeenCalledTimes(2);
   });
+
+  it('resets asking state when able machines drop below 2 and recover (F517020)', async () => {
+    const loadKinds = vi.fn(() => new Promise<never>(() => {}));
+    const { UpdateAllAgentsButton } = await import('./MachineAgentUpdates');
+    const machine = (id: string) => ({ id, name: id, os: 'linux' as const, online: true, agentsRunning: 0, lastSeenMs: 0, capabilities: ['agent.self_update.v1'] });
+    const updates = { loadKinds, selfUpdates: { actions: { plan: vi.fn(), start: vi.fn() }, finished: [] } } as never;
+    act(() => root.render(<UpdateAllAgentsButton machines={[machine('m1'), machine('m2')]} updates={updates} />));
+    const btn = () => document.querySelector('[data-update-all-agents]') as HTMLButtonElement;
+    act(() => { btn().click(); });
+    expect(btn().disabled).toBe(true);
+
+    act(() => root.render(<UpdateAllAgentsButton machines={[machine('m1')]} updates={updates} />));
+    act(() => root.render(<UpdateAllAgentsButton machines={[machine('m1'), machine('m2')]} updates={updates} />));
+    expect(btn().disabled).toBe(false);
+  });
 });

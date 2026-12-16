@@ -76,6 +76,13 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     setFailed(false);
     setBusy(false);
   }, [agentKey]);
+  const hasChoose = !disabled && !!choose;
+  const hasConfig = !disabled && !!setConfig;
+  useEffect(() => {
+    agentGen.current++;
+    busyRef.current = false;
+    setBusy(false);
+  }, [hasChoose, hasConfig]);
   useEffect(() => () => { agentGen.current++; busyRef.current = false; }, []);
   // How long it has run, when this window saw it start; moves once a second-ish (every 15 s is enough for minutes).
   const [now, setNow] = useState(() => Date.now());

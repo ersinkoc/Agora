@@ -421,6 +421,9 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const [error, setError] = useState<string>();
   const busyRef = useRef(false);
   const teamGen = useRef(0);
+  const send = source?.send;
+  const writerId = target.writer?.id ?? '';
+  const canAct = !!(send && !team?.stale);
   useEffect(() => {
     teamGen.current++;
     busyRef.current = false;
@@ -433,10 +436,9 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
     setStartFromAgent(undefined);
     setBrief('');
     return () => { teamGen.current++; busyRef.current = false; };
-  }, [board.projectId]);
-  const send = source?.send;
+  }, [board.projectId, writerId, canAct]);
   // A stale team's members are not known here: no change is offered until the window has the whole team again.
-  const act = send && !team?.stale ? async (change: TeamChange): Promise<boolean> => {
+  const act = canAct ? async (change: TeamChange): Promise<boolean> => {
     if (busyRef.current) return false;
     busyRef.current = true;
     const cur = ++teamGen.current;

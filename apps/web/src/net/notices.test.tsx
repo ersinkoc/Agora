@@ -292,4 +292,21 @@ describe('the channel setting on the board card', () => {
     await settle();
     expect(host.querySelector('[data-board-notices]')).toBeNull();
   });
+
+  it('BoardNotices resets saving when api.save drops and recovers in flight (F517027)', async () => {
+    const baseSettings = { channel: '', dispatcher: false, active: true, inactiveReason: '' };
+    const read = async () => baseSettings;
+    const save = () => new Promise<typeof baseSettings>(() => {});
+    const api: BoardNoticesApi = { channels: () => ['#dev'], read, save };
+    act(() => root.render(<BoardNoticesContext.Provider value={api}><BoardNotices projectId="p" /></BoardNoticesContext.Provider>));
+    await settle();
+
+    const chk = () => host.querySelector('[data-board-notices-dispatcher]') as HTMLInputElement;
+    await act(async () => { chk().click(); });
+    expect(chk().disabled).toBe(true);
+
+    act(() => root.render(<BoardNoticesContext.Provider value={{ ...api, save: undefined }}><BoardNotices projectId="p" /></BoardNoticesContext.Provider>));
+    act(() => root.render(<BoardNoticesContext.Provider value={api}><BoardNotices projectId="p" /></BoardNoticesContext.Provider>));
+    expect(chk().disabled).toBe(false);
+  });
 });

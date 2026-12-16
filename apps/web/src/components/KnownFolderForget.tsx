@@ -25,27 +25,35 @@ export function useKnownFolderForget(forgetFolder: ForgetFolder | undefined): {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const mountedRef = useRef(true);
+  const genRef = useRef(0);
+  const canForget = !!forgetFolder;
   useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; busyRef.current = false; };
-  }, []);
+    genRef.current += 1;
+    busyRef.current = false;
+    setBusy(false);
+    setAsking(undefined);
+    setError(undefined);
+    return () => { genRef.current += 1; busyRef.current = false; };
+  }, [canForget]);
   const forget = async (node: string, path: string) => {
     if (!forgetFolder || busyRef.current) return;
     busyRef.current = true;
+    const gen = genRef.current;
     setBusy(true);
     setAsking(undefined);
     setError(undefined);
     try {
       const code = await forgetFolder(node, path);
-      if (!mountedRef.current) return;
+      if (genRef.current !== gen) return;
       if (code) setError(code === 'auth.forbidden' ? 'start-known-forget-forbidden' : 'start-known-forget-failed');
       else setForgotten((s) => new Set(s).add(`${node}\n${path}`));
     } catch {
-      if (mountedRef.current) setError('start-known-forget-failed');
+      if (genRef.current === gen) setError('start-known-forget-failed');
     } finally {
-      busyRef.current = false;
-      if (mountedRef.current) setBusy(false);
+      if (genRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
   return {

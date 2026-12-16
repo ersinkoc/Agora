@@ -9,7 +9,7 @@ import { BOARD_EDIT_CAPABILITY, BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILIT
 import { boardFinishMessage } from '../net/boardFinish';
 import { giveAsk, giveRequest } from '../net/give';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { BoardEditContext, taskIsStale } from './BoardTaskDetails';
+import { BoardEditContext, BoardTaskDialog, taskIsStale } from './BoardTaskDetails';
 import { BoardColumns } from './BoardView';
 import { ALL_TASKS, choreTasks } from './boardChores';
 import { GiveContext, type GiveApi } from './GiveTask';
@@ -460,4 +460,27 @@ it('shows only a known return reason on a failed assignment or take-back', async
     'Open again · leader changed', 'Open again · leader changed',
     'Assignment failed', 'Assignment failed', 'Created',
   ]);
+});
+
+it('resets TaskDetails busy and ignores stale onClose when taskId changes while action is in flight', async () => {
+  let resolveFirst!: () => void;
+  const edit = vi.fn().mockImplementationOnce(() => new Promise<void>(res => { resolveFirst = res; }));
+  const onClose = vi.fn();
+  const t1 = task('t1');
+  const t2 = task('t2');
+  const b = board([t1, t2]);
+
+  await act(async () => { root.render(<BoardTaskDialog board={b} task={t1} api={{ edit }} onClose={onClose} />); });
+  const archiveOpen = [...document.body.querySelectorAll<HTMLButtonElement>('[data-board-task-dialog] button')].find(x => x.textContent === 'Archive')!;
+  await act(async () => { archiveOpen.click(); });
+  const archiveConfirm = [...document.body.querySelectorAll<HTMLButtonElement>('[data-board-task-dialog] button')].find(x => x.textContent === 'Archive')!;
+  await act(async () => { archiveConfirm.click(); });
+  expect(edit).toHaveBeenCalledTimes(1);
+
+  await act(async () => { root.render(<BoardTaskDialog board={b} task={t2} api={{ edit }} onClose={onClose} />); });
+  const archiveT2 = [...document.body.querySelectorAll<HTMLButtonElement>('[data-board-task-dialog] button')].find(x => x.textContent === 'Archive')!;
+  expect(archiveT2.disabled).toBe(false);
+
+  await act(async () => { resolveFirst(); });
+  expect(onClose).not.toHaveBeenCalled();
 });

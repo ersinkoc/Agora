@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLanguage, t } from '../i18n';
@@ -238,5 +239,39 @@ describe('a request to join in the fleet console', () => {
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('clears busy and ignores stale failure when link goes offline and recovers (F517007)', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const { act } = await import('react');
+    const { createRoot } = await import('react-dom/client');
+    let resolveStale!: (ok: boolean) => void;
+    const staleOpen = vi.fn(() => new Promise<boolean>((r) => { resolveStale = r; }));
+    const freshOpen = vi.fn(async () => true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      const renderWith = (offline: boolean, onOpen: () => Promise<boolean>) => act(() => root.render(
+        <PairWindowControl ui={ui({ offline, onOpen })} />,
+      ));
+      renderWith(false, staleOpen);
+      await act(async () => { host.querySelector('button')!.click(); });
+      expect(host.querySelector('button')!.disabled).toBe(true);
+
+      renderWith(true, staleOpen);
+      renderWith(false, freshOpen);
+      const btn = host.querySelector('button')!;
+      expect(btn.disabled).toBe(false);
+
+      await act(async () => { resolveStale(false); });
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+
+      await act(async () => { btn.click(); });
+      expect(freshOpen).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 });

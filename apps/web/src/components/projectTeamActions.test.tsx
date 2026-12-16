@@ -198,4 +198,25 @@ describe('ADR-0155 the owner changes the team', () => {
     });
     expect(send).toHaveBeenCalledTimes(1);
   });
+
+  it('clears busy and ignores stale rejection when send drops while act() is in flight (F517009)', async () => {
+    let rejectStale!: (e: unknown) => void;
+    const staleSend = vi.fn(() => new Promise<void>((_, rej) => { rejectStale = rej; }));
+    const freshSend = vi.fn(async () => {});
+
+    show({ send: staleSend });
+    await click(host.querySelector('[data-team-actions]'));
+    await click(host.querySelector('[data-team-action="clear"]'));
+    expect(staleSend).toHaveBeenCalledTimes(1);
+
+    show({ send: undefined });
+    show({ send: freshSend });
+
+    await act(async () => { rejectStale(new Error('stale')); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    await click(host.querySelector('[data-team-actions]'));
+    await click(host.querySelector('[data-team-action="clear"]'));
+    expect(freshSend).toHaveBeenCalledTimes(1);
+  });
 });

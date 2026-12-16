@@ -130,3 +130,84 @@ it('ignores a second confirm click while closed.start is in flight', async () =>
     await act(async () => { resolveStart(); });
   } finally { act(() => root.unmount()); host.remove(); }
 });
+
+it('resets dialog and busy state when agent.id changes while start is in flight (F517005)', async () => {
+  setLanguage('en');
+  const mkAgent = (id: string): AgentTileModel => ({
+    id, name: id, accent: '#fff', machineId: 'm', machine: 'Laptop',
+    closed: true, workspace: '/a', state: 'idle', terminal: true, preview: '',
+  });
+  const mkPlan = (agentId: string) => ({
+    agentId, runId: 'abc', path: '/a', projectId: 'p', kind: 'probe', accountId: 'none',
+    settings: [], launchOptions: [], skipsPermissions: false, sessionId: 'last',
+  });
+  let rejectStale!: (e: unknown) => void;
+  const staleStart = vi.fn(() => new Promise<void>((_, rej) => { rejectStale = rej; }));
+  const freshStart = vi.fn(async () => {});
+  const closed = {
+    available: () => true,
+    inspect: vi.fn(async (_node: string, id: string) => mkPlan(id)),
+    start: vi.fn((_node: string, plan: { agentId: string }) => (plan.agentId === 'a' ? staleStart() : freshStart())),
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    const renderAgent = (id: string) => act(() => root.render(
+      <RestartAgentContext.Provider value={{ closed, plan: vi.fn(), open: vi.fn() }}>
+        <RestartClosed agent={mkAgent(id)} />
+      </RestartAgentContext.Provider>,
+    ));
+    renderAgent('m/a');
+    await act(async () => host.querySelector('button')!.click());
+    const startBtnA = Array.from(document.querySelectorAll('button')).find(b => b.textContent === t('start-session-new'))!;
+    await act(async () => { startBtnA.click(); });
+    expect(startBtnA.disabled).toBe(true);
+
+    renderAgent('m/b');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    await act(async () => host.querySelector('button')!.click());
+    const startBtnB = Array.from(document.querySelectorAll('button')).find(b => b.textContent === t('start-session-new'))!;
+    expect(startBtnB.disabled).toBe(false);
+
+    await act(async () => { rejectStale(new Error('stale')); });
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  } finally { act(() => root.unmount()); host.remove(); }
+});
+
+it('resets open/busy and ignores stale start when availability drops and recovers (F517025)', async () => {
+  const mkAgent = (id: string) => ({
+    id, name: id, machine: 'm', machineId: 'm', state: 'idle', closed: true, interrupted: false,
+  }) as unknown as AgentTileModel;
+  const mkPlan = (agentId: string) => ({
+    agentId, runId: 'abc', path: '/a', projectId: 'p', kind: 'probe', accountId: 'none',
+    settings: [], launchOptions: [], skipsPermissions: false, sessionId: 'last',
+  });
+  let rejectStale!: (e: unknown) => void;
+  const staleStart = vi.fn(() => new Promise<void>((_, rej) => { rejectStale = rej; }));
+  const onClosed = { available: () => true, inspect: vi.fn(async (_n: string, id: string) => mkPlan(id)), start: staleStart };
+  const offClosed = { ...onClosed, available: () => false };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    const render = (closed: typeof onClosed) => act(() => root.render(
+      <RestartAgentContext.Provider value={{ closed, plan: vi.fn(), open: vi.fn() }}>
+        <RestartClosed agent={mkAgent('m/a')} />
+      </RestartAgentContext.Provider>,
+    ));
+    render(onClosed);
+    await act(async () => host.querySelector('button')!.click());
+    const startBtn = () => Array.from(document.querySelectorAll('button')).find(b => b.textContent === t('start-session-new'))!;
+    await act(async () => { startBtn().click(); });
+    expect(startBtn().disabled).toBe(true);
+
+    render(offClosed);
+    render(onClosed);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    await act(async () => { rejectStale(new Error('stale')); });
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  } finally { act(() => root.unmount()); host.remove(); }
+});

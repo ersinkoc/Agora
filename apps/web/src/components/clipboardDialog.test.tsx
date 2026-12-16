@@ -105,3 +105,35 @@ it('closing the reviewed text never sends it', async () => {
   expect(close).toHaveBeenCalled();
   expect(put()).toBeUndefined();
 });
+
+it('resets busy and inFlight when send changes while an action is in flight (F517006)', async () => {
+  let rejectPut!: (e: unknown) => void;
+  const makeSend = (onPut: () => Promise<unknown>) => vi.fn(async (operation: Operation) => {
+    if (operation.devices) {
+      return { devices: { devices: [{ deviceId, enrolled: true, encryptionPublicKey: key.publicKeySpki }], membershipRevision: 8 } };
+    }
+    if (operation.list) return { list: { items: [], clearGeneration: 12 } };
+    if (operation.put) { await onPut(); return { put: { itemId: operation.put.itemId } }; }
+    throw new Error('unexpected clipboard command');
+  });
+  const staleSend = makeSend(() => new Promise((_, rej) => { rejectPut = rej; }));
+  const freshSend = makeSend(async () => {});
+  const close = vi.fn(() => root.render(null));
+
+  act(() => root.render(<ClipboardDialog deviceId={deviceId} send={staleSend} initialDraft={draft}
+    denied={false} onRefused={() => {}} onEnrollment={() => {}} close={close} />));
+  await ready();
+  await act(async () => { button('clipboard-window-add')!.click(); });
+  await vi.waitFor(() => {
+    expect(button('clipboard-window-add')!.disabled).toBe(true);
+    expect(typeof rejectPut).toBe('function');
+  });
+
+  act(() => root.render(<ClipboardDialog deviceId={deviceId} send={freshSend} initialDraft={draft}
+    denied={false} onRefused={() => {}} onEnrollment={() => {}} close={close} />));
+  await ready();
+  expect(button('clipboard-window-add')!.disabled).toBe(false);
+
+  await act(async () => { rejectPut(new Error('stale')); });
+  expect(document.body.textContent).not.toContain(t('clipboard-window-error'));
+});

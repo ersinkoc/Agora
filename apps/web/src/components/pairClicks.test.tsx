@@ -10,7 +10,7 @@ import { PairRequest, type PairAnswer } from './PairRequest';
 import type { Live } from '../net/live';
 import { usePairing } from '../net/usePairing';
 import type { PairCard, PairNote } from '../net/pairing';
-import type { PairingUi } from './Pairing';
+import { PairWindowControl, type PairingUi } from './Pairing';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -187,5 +187,27 @@ describe('usePairing sends what the card says', () => {
     expect(owner).toBe('no');
     await wait(5 * 60_000);
     expect(asked).toBe(1);
+  });
+
+  it('PairWindowControl resets busy and ignores stale failure when actions drop and recover (F517028)', async () => {
+    let resolveOpen!: (ok: boolean) => void;
+    const base = (over: Partial<PairingUi> = {}): PairingUi => ({
+      cards: [], recent: [], offline: false, onAnswer: async () => 'ok',
+      onOpen: () => new Promise<boolean>((res) => { resolveOpen = res; }),
+      onClose: async () => true,
+      ...over,
+    });
+    const ui1 = base();
+    act(() => root.render(<PairWindowControl ui={ui1} />));
+    const btn = () => host.querySelector('.pair-window button') as HTMLButtonElement;
+    await act(async () => { btn().click(); });
+    expect(btn().disabled).toBe(true);
+
+    act(() => root.render(<PairWindowControl ui={base({ onOpen: undefined, onClose: undefined })} />));
+    act(() => root.render(<PairWindowControl ui={ui1} />));
+    expect(btn().disabled).toBe(false);
+
+    await act(async () => { resolveOpen(false); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 });

@@ -61,6 +61,7 @@ export function CheckpointSection({ board, task, transfer, transferShared, onMov
   const attempt = useRef<{ id: Uint8Array; target: string } | undefined>(undefined);
   const busy = useRef(false);
   const gen = useRef(0);
+  const canTransfer = !!transfer;
   useEffect(() => {
     gen.current += 1;
     busy.current = false;
@@ -75,7 +76,7 @@ export function CheckpointSection({ board, task, transfer, transferShared, onMov
       gen.current += 1;
       busy.current = false;
     };
-  }, [board.projectId, task.taskId]);
+  }, [board.projectId, task.taskId, canTransfer]);
   const writer = board.writer?.id;
   const { checkpoint, lastTransfer } = task;
   const handOn = handOnOf(task, writer, !!transfer, !!transferShared);

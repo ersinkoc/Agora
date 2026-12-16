@@ -649,4 +649,32 @@ describe('Set up a flow (t-6005)', () => {
     await act(async () => { resolveEnable(); });
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('clears turningReview and ignores stale rejection when flowKey changes (F517002)', async () => {
+    let rejectOld!: (e: unknown) => void;
+    const oldTurnOn = vi.fn(() => new Promise<void>((_, rej) => { rejectOld = rej; }));
+    const newTurnOn = vi.fn(async () => {});
+    host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const makeSrc = (turnOn: (on: boolean) => Promise<void>): FlowSource => ({
+      ...fixedFlowSource('p', AT),
+      review: () => false,
+      reviewSwitch: () => turnOn,
+    });
+
+    act(() => root.render(<SetupFlowDialog source={makeSrc(oldTurnOn)} flowKey="p1" onClose={() => {}} />));
+    await act(async () => { q<HTMLButtonElement>('[data-flow-review-on]')!.click(); });
+    await act(async () => { q<HTMLButtonElement>('[data-review-confirm-go]')!.click(); });
+    expect(oldTurnOn).toHaveBeenCalledTimes(1);
+    expect(q<HTMLButtonElement>('[data-flow-review-on]')!.disabled).toBe(true);
+
+    act(() => root.render(<SetupFlowDialog source={makeSrc(newTurnOn)} flowKey="p2" onClose={() => {}} />));
+    expect(q<HTMLButtonElement>('[data-flow-review-on]')!.disabled).toBe(false);
+
+    await act(async () => { rejectOld(new Error('stale error')); });
+    const alerts = Array.from(document.querySelectorAll('[role="alert"]')).filter((el) => el.textContent?.includes('Could not'));
+    expect(alerts).toHaveLength(0);
+    act(() => root.unmount());
+  });
 });

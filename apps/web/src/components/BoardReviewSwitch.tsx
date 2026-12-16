@@ -47,6 +47,7 @@ export function BoardReviewSwitch({ projectId, enabled }: { projectId: string; e
   const [error, setError] = useState<string>();
   const gen = useRef(0);
   const busyRef = useRef(false);
+  const canSet = !!api?.set;
   useEffect(() => {
     gen.current++;
     busyRef.current = false;
@@ -54,7 +55,7 @@ export function BoardReviewSwitch({ projectId, enabled }: { projectId: string; e
     setBusy(false);
     setError(undefined);
     return () => { gen.current++; busyRef.current = false; };
-  }, [projectId]);
+  }, [projectId, canSet]);
   if (!api) return null;
   const go = () => {
     setAsking(false);

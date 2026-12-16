@@ -88,21 +88,28 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide }: {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const busyRef = useRef(false);
-  const mountedRef = useRef(true);
+  const genRef = useRef(0);
+  const canStop = !!(source.stop && source.owner(flow.key) && flow.state === 'enabled');
+  const taskId = task?.id ?? '';
   useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; busyRef.current = false; };
-  }, []);
-  if (!source.stop || !source.owner(flow.key) || flow.state !== 'enabled') return null;
+    genRef.current += 1;
+    busyRef.current = false;
+    setAsking(false);
+    setBusy(false);
+    setFailed(false);
+    return () => { genRef.current += 1; busyRef.current = false; };
+  }, [flow.key, taskId, canStop]);
+  if (!canStop || !source.stop) return null;
   const stop = source.stop;
   const confirm = () => {
     if (busyRef.current) return;
     busyRef.current = true;
+    const gen = genRef.current;
     setAsking(false);
     setBusy(true);
     stop(flow.key, flow.sha, task?.id)
-      .catch(() => { if (mountedRef.current) setFailed(true); })
-      .finally(() => { busyRef.current = false; if (mountedRef.current) setBusy(false); });
+      .catch(() => { if (genRef.current === gen) setFailed(true); })
+      .finally(() => { if (genRef.current === gen) { busyRef.current = false; setBusy(false); } });
   };
   return <>
     <Button size={size} variant={task ? 'secondary' : wide ? 'danger-ghost' : 'secondary'} className={wide ? 'w-full justify-center' : undefined}

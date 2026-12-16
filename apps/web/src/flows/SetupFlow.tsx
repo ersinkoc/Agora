@@ -269,19 +269,31 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
   const signSeq = useRef(0);
   const signingRef = useRef(false);
   const enableGen = useRef(0);
+  const [askingReview, setAskingReview] = useState(false);
+  const [turningReview, setTurningReview] = useState(false);
+  const [reviewError, setReviewError] = useState<string>();
+  const turningReviewRef = useRef(false);
+  const reviewGen = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const locked = busy || !!pendingSign;
   const clearPending = () => { signSeq.current++; setPendingSign(undefined); };
   useEffect(() => {
     enableGen.current += 1;
+    reviewGen.current += 1;
     signingRef.current = false;
+    turningReviewRef.current = false;
     setBusy(false);
     setError(undefined);
+    setAskingReview(false);
+    setTurningReview(false);
+    setReviewError(undefined);
     clearPending();
     return () => {
       enableGen.current += 1;
+      reviewGen.current += 1;
       signingRef.current = false;
+      turningReviewRef.current = false;
     };
   }, [flowKey]);
   const selects = useRef(new Map<string, HTMLSelectElement>());
@@ -316,15 +328,28 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
   const reviewOff = reading.ok && asksReview && !!source.review && !source.review(flowKey);
   // ADR-0125 Amendment C: the owner turns the shared board's Review on from here, after the same confirm as the board's settings.
   const turnOn = reviewOff ? source.reviewSwitch?.(flowKey) : undefined;
-  const [askingReview, setAskingReview] = useState(false);
-  const [turningReview, setTurningReview] = useState(false);
-  const turningReviewRef = useRef(false);
+  const canEnable = !!source.enable;
+  const canTurnReview = !!turnOn;
+  useEffect(() => {
+    enableGen.current += 1;
+    signingRef.current = false;
+    setBusy(false);
+    clearPending();
+    return () => { enableGen.current += 1; signingRef.current = false; };
+  }, [flowKey, canEnable]);
+  useEffect(() => {
+    reviewGen.current += 1;
+    turningReviewRef.current = false;
+    setTurningReview(false);
+    setAskingReview(false);
+    setReviewError(undefined);
+    return () => { reviewGen.current += 1; turningReviewRef.current = false; };
+  }, [flowKey, canTurnReview]);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; turningReviewRef.current = false; };
   }, []);
-  const [reviewError, setReviewError] = useState<string>();
   const idleReason = idle ? t(idle.binding ? 'flow-setup-part-idle' : 'flow-setup-part-none', { part: slotWord(idle.slot, idle.binding && 'role' in idle.binding ? [idle.binding] : []) }) : undefined;
   const pins = [...pinned.values()].filter(p => slots.includes(p.slot));
   const invalid = pins.find(p => !supportsSpecialists || !team?.version || !confirmedSpecialist(p, bindings, team, specialties?.names));
@@ -570,14 +595,17 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
             <ReviewConfirm enabled open={askingReview} onCancel={() => setAskingReview(false)} onConfirm={() => {
               if (!turnOn || turningReviewRef.current) return;
               turningReviewRef.current = true;
+              const gen = ++reviewGen.current;
               setTurningReview(true);
               setAskingReview(false);
               setReviewError(undefined);
               void turnOn(true).catch((e: unknown) => {
-                if (mountedRef.current) setReviewError(reviewRefusal(e));
+                if (mountedRef.current && reviewGen.current === gen) setReviewError(reviewRefusal(e));
               }).finally(() => {
-                turningReviewRef.current = false;
-                if (mountedRef.current) setTurningReview(false);
+                if (reviewGen.current === gen) {
+                  turningReviewRef.current = false;
+                  if (mountedRef.current) setTurningReview(false);
+                }
               });
             }} />
             <span className="flow-setup__actions">

@@ -61,7 +61,6 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentI
   const draftKey = useRef(newKey());
   const busyRef = useRef(false);
   const genRef = useRef(0);
-  useEffect(() => () => { genRef.current++; busyRef.current = false; }, []);
   // The target the first keystroke pinned (not the person's own pick): free again once the draft is sent.
   const pinnedByTyping = useRef(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
@@ -80,6 +79,13 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentI
   const latest = useRef({ body, to, busy: state.busy });
   latest.current = { body, to, busy: state.busy };
   const enabled = !!access && all.length > 0 && (!room || !!everyone);
+  const roomKey = room?.projectId ?? '';
+  useEffect(() => {
+    genRef.current++;
+    busyRef.current = false;
+    setState((prev) => (prev.busy || prev.said ? { busy: false } : prev));
+    return () => { genRef.current++; busyRef.current = false; };
+  }, [enabled, roomKey]);
   useEffect(() => {
     if (!enabled || latest.current.body) return;
     const saved = takeReloadDraft(reloadKey) as { body?: unknown; to?: unknown; requestKey?: unknown; pinned?: unknown } | undefined;

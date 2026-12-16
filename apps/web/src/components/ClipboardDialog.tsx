@@ -86,6 +86,8 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
 
   useEffect(() => {
     const turn = ++generation.current;
+    inFlight.current = false;
+    setBusy(false);
     void readClipboardDeviceKey(deviceId).then(async (local) => {
       if (!valid(turn)) return;
       if (!local) {
@@ -98,7 +100,7 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
     }).catch(() => {
       if (valid(turn)) { onEnrollment(false); setNotice('clipboard-window-error'); }
     }).finally(() => { if (valid(turn)) setLoading(false); });
-    return () => { generation.current++; };
+    return () => { generation.current++; inFlight.current = false; };
   // The dialog is scoped to the mounted device and transport. A sign-out unmounts it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deviceId, send]);
@@ -122,8 +124,10 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
     setBusy(true);
     setNotice(undefined);
     void action(turn).catch(() => { if (valid(turn)) setNotice('clipboard-window-error'); }).finally(() => {
-      inFlight.current = false;
-      if (valid(turn)) setBusy(false);
+      if (valid(turn)) {
+        inFlight.current = false;
+        setBusy(false);
+      }
     });
   }
 

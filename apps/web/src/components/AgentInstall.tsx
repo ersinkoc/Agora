@@ -167,8 +167,18 @@ export function InstallDialog({ machine, pkg, goBack, actions, finished, onClose
   const [busy, setBusy] = useState(false);
   const [installId, setInstallId] = useState<string>();
   const busyRef = useRef(false);
+  const genRef = useRef(0);
   const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const first = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    genRef.current += 1;
+    busyRef.current = false;
+    setBusy(false);
+    if (!first.current) setInstallId(undefined);
+    first.current = false;
+    return () => { mounted.current = false; genRef.current += 1; busyRef.current = false; };
+  }, [machine.id, pkg.name, goBack]);
   useEffect(() => {
     if (initial) return;
     let stale = false;
@@ -193,16 +203,19 @@ export function InstallDialog({ machine, pkg, goBack, actions, finished, onClose
   const install = async () => {
     if (!plan || reading || busyRef.current) return;
     busyRef.current = true;
+    const gen = ++genRef.current;
     setBusy(true);
     setFailure(undefined);
     try {
       const id = await actions.install(machine.id, plan, goingBack ? plan.action.version : '');
-      if (mounted.current) setInstallId(id);
+      if (mounted.current && genRef.current === gen) setInstallId(id);
     } catch (e) {
-      if (mounted.current) setFailure(installErrorKey((e as { code?: string })?.code));
+      if (mounted.current && genRef.current === gen) setFailure(installErrorKey((e as { code?: string })?.code));
     } finally {
-      busyRef.current = false;
-      if (mounted.current) setBusy(false);
+      if (genRef.current === gen) {
+        busyRef.current = false;
+        if (mounted.current) setBusy(false);
+      }
     }
   };
   const a = plan?.action;

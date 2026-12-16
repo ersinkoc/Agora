@@ -14,6 +14,8 @@ export function SetupFlowButton({ source, flowKey, current, label, variant = 'se
   const loadingRef = useRef(false);
   const genRef = useRef(0);
 
+  const isOwner = source.owner(flowKey);
+
   useEffect(() => {
     genRef.current += 1;
     loadingRef.current = false;
@@ -24,7 +26,7 @@ export function SetupFlowButton({ source, flowKey, current, label, variant = 'se
       genRef.current += 1;
       loadingRef.current = false;
     };
-  }, [flowKey]);
+  }, [flowKey, isOwner]);
 
   const open = async () => {
     if (loadingRef.current) return;
@@ -46,7 +48,7 @@ export function SetupFlowButton({ source, flowKey, current, label, variant = 'se
       }
     }
   };
-  if (!source.owner(flowKey)) return null;
+  if (!isOwner) return null;
   return <>
     <Button size={size} variant={variant} data-flow-setup-open="" aria-busy={loading} disabled={loading} onClick={() => void open()}><Icon name={current ? 'pencil' : 'flow'} className="size-3.5" />{label}</Button>
     {failed && <span role="alert" className="text-caption text-danger">{t('flow-setup-failed')}</span>}

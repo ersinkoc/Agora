@@ -63,13 +63,20 @@ export function LeaderMenu({ boards, children }: { boards: readonly BoardModel[]
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const genRef = useRef(0);
-  useEffect(() => () => { genRef.current += 1; busyRef.current = false; }, []);
   const [error, setError] = useState<string>();
   const item = useMemo(() => (agent: AgentTileModel) => {
     const choice = choices.get(agent.id);
     return choice && { label: t(choice.label), run: () => { setError(undefined); setAsk({ id: agent.id, key: choice.key(), endsPermission: choice.endsPermission() }); } };
   }, [choices]);
   const choice = ask && choices.get(ask.id);
+  const openKey = choice && ask && choice.key() === ask.key ? ask.key : undefined;
+  useEffect(() => {
+    genRef.current += 1;
+    busyRef.current = false;
+    setBusy(false);
+    setError(undefined);
+    return () => { genRef.current += 1; busyRef.current = false; };
+  }, [openKey]);
   const confirm = async () => {
     if (!source?.send || !choice || choice.key() !== ask?.key || busyRef.current) return;
     busyRef.current = true;

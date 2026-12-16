@@ -138,9 +138,16 @@ export function UpdateAllAgentsButton({ machines, updates }: { machines: readonl
   const [fleet, setFleet] = useState<FleetMachine[] | 'asking'>();
   const askingRef = useRef(false);
   const openGen = useRef(0);
-  useEffect(() => () => { openGen.current++; askingRef.current = false; }, []);
   const able = machines.filter(canSelfUpdate);
-  if (able.length < 2 || !updates.selfUpdates) return null;
+  const canOpen = able.length >= 2 && !!updates.selfUpdates;
+  useEffect(() => {
+    openGen.current++;
+    askingRef.current = false;
+    setFleet((prev) => (prev === 'asking' ? undefined : prev));
+    return () => { openGen.current++; askingRef.current = false; };
+  }, [canOpen]);
+  const selfUpdates = updates.selfUpdates;
+  if (!canOpen || !selfUpdates) return null;
   const open = async () => {
     if (askingRef.current) return;
     askingRef.current = true;
@@ -165,8 +172,8 @@ export function UpdateAllAgentsButton({ machines, updates }: { machines: readonl
       <Button disabled={fleet === 'asking'} onClick={() => void open()} data-update-all-agents>
         <Icon name="download" className="size-3.5" />{t('self-update-all')}
       </Button>
-      {Array.isArray(fleet) && fleet.length > 0 && <SelfUpdateAllDialog machines={fleet} actions={updates.selfUpdates.actions}
-        finished={updates.selfUpdates.finished ?? []} onClose={() => setFleet(undefined)} />}
+      {Array.isArray(fleet) && fleet.length > 0 && <SelfUpdateAllDialog machines={fleet} actions={selfUpdates.actions}
+        finished={selfUpdates.finished ?? []} onClose={() => setFleet(undefined)} />}
       {/* No machine answered with an agent it can update: said, so the press is never silent. */}
       {Array.isArray(fleet) && fleet.length === 0 && <span className="muted text-sm" role="status">{t('machine-agent-updates-none-anywhere')}</span>}
     </>

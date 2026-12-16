@@ -37,6 +37,13 @@ export function BoardPickup({ projectId }: { projectId: string }) {
     api.read(projectId).then((s) => { if (!stop) { setSettings(s); setState('ready'); } }).catch(() => { if (!stop) setState('unread'); });
     return () => { stop = true; gen.current++; savingRef.current = false; };
   }, [api?.read, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const canSave = !!api?.save;
+  useEffect(() => {
+    gen.current++;
+    savingRef.current = false;
+    setState((s) => (s === 'saving' ? 'ready' : s));
+    return () => { gen.current++; savingRef.current = false; };
+  }, [canSave]);
   if (!api || state === 'reading' || state === 'unread' || !settings) return null;
   const save = (next: Partial<Pick<PickupSettings, 'enabled' | 'nodeIds' | 'agentKinds'>>) => {
     if (!api.save || savingRef.current) return;
@@ -89,6 +96,7 @@ export function BoardPickup({ projectId }: { projectId: string }) {
 /** On an open task's card: the owner marks it for an idle agent, or clears the mark. Without a live link it only says the mark. */
 export function PickupMark({ projectId, taskId, marked }: { projectId: string; taskId: string; marked: boolean }) {
   const api = useContext(BoardPickupContext);
+  const canMark = !!api?.mark;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const gen = useRef(0);
@@ -98,7 +106,7 @@ export function PickupMark({ projectId, taskId, marked }: { projectId: string; t
     busyRef.current = false;
     setBusy(false);
     setFailed(false);
-  }, [projectId, taskId]);
+  }, [projectId, taskId, canMark]);
   useEffect(() => () => { gen.current++; busyRef.current = false; }, []);
   if (!api) return null;
   if (!api.mark) return marked ? <span className="text-xs text-muted">{t('board-pickup-marked')}</span> : null;

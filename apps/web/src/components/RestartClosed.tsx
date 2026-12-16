@@ -20,8 +20,18 @@ export function RestartClosed({ agent, compact }: {agent: AgentTileModel; compac
   const [failed, setFailed] = useState(false);
   const inspectGen = useRef(0);
   const busyRef = useRef(false);
-  useEffect(() => () => { inspectGen.current++; busyRef.current = false; }, [agent.id]);
   const node = agent.machineId;
+  const canRestart = !!(node && agent.closed && !agent.interrupted && closed?.available(node));
+  useEffect(() => {
+    inspectGen.current++;
+    busyRef.current = false;
+    setOpen(false);
+    setPlan(undefined);
+    setVersions(undefined);
+    setBusy(false);
+    setFailed(false);
+    return () => { inspectGen.current++; busyRef.current = false; };
+  }, [agent.id, canRestart]);
   useEffect(() => {
     if (!open || !plan?.promptRevision || !node || !prompts?.available(node)) return;
     let active = true;

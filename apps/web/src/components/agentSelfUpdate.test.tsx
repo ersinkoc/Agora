@@ -194,4 +194,39 @@ describe('updating an agent from the window', () => {
     act(() => root.render(<SelfUpdateList machine={{ id: 'other', name: 'Other' }} kinds={[KIND]} actions={actions} log={undefined} finished={[]} />));
     expect(text()).not.toContain(String(a.from_version));
   });
+
+  it('resets SelfUpdateList reading when kinds becomes empty and recovers (F517022)', async () => {
+    const actions: SelfUpdateActions = { plan: () => new Promise(() => {}), start: async () => 'su-1-0' };
+    act(() => root.render(<SelfUpdateList machine={MACHINE} kinds={[KIND]} actions={actions} log={undefined} finished={[]} />));
+    const readBtn = () => button(/Read versions|Reading versions/)!;
+    await act(async () => { readBtn().click(); });
+    expect(readBtn().disabled).toBe(true);
+
+    act(() => root.render(<SelfUpdateList machine={MACHINE} kinds={[]} actions={actions} log={undefined} finished={[]} />));
+    act(() => root.render(<SelfUpdateList machine={MACHINE} kinds={[KIND]} actions={actions} log={undefined} finished={[]} />));
+    expect(readBtn().disabled).toBe(false);
+  });
+
+  it('resets SelfUpdateDialog busy and ignores stale start() when kind changes in flight (F517022)', async () => {
+    let resolveStart!: (id: string) => void;
+    const codexAction = { ...PLAN.action, kind: 'codex' };
+    const codexPlan: SelfUpdatePlan = { ...PLAN, action: codexAction, hash: await hashOf(codexAction) };
+    const actions: SelfUpdateActions = {
+      plan: async (_node, k) => (k === KIND.kind ? PLAN : codexPlan),
+      start: () => new Promise((res) => { resolveStart = res; }),
+    };
+    act(() => root.render(<SelfUpdateDialog machine={MACHINE} kind={KIND} check={false} actions={actions} log={undefined} finished={[]} onClose={() => {}} />));
+    await until('0.10.0');
+    await act(async () => { button(/^Update$/)!.click(); });
+    expect(button(/^Update$/)!.disabled).toBe(true);
+
+    act(() => root.render(<SelfUpdateDialog machine={MACHINE} kind={{ kind: 'codex', name: 'Codex' }} check={false} actions={actions} log={undefined} finished={[]} onClose={() => {}} />));
+    await until('Codex');
+    for (let i = 0; i < 6 && !button(/^Update$/); i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    expect(button(/^Update$/)!.disabled).toBe(false);
+
+    await act(async () => { resolveStart('u-stale'); });
+    expect(button(/^Close$/)).toBeUndefined();
+    expect(button(/^Update$/)!.disabled).toBe(false);
+  });
 });

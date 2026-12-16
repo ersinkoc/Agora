@@ -32,6 +32,7 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask }: 
   projectId: string; taskId: string; review: TaskReviewModel; writer?: string; frozen?: boolean; ask?: ReviewAsk;
 }) {
   const api = useContext(BoardReviewContext);
+  const hasApi = !!(api && (!writer || api.readLocal));
   const [report, setReport] = useState<Report>();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<'read' | 'decision'>();
@@ -49,7 +50,7 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask }: 
     setProblem(undefined);
     setSubmitted(false);
     setFocusOn(undefined);
-  }, [projectId, taskId, writer, (review.reportRevision ?? review.revision).toString()]);
+  }, [projectId, taskId, writer, (review.reportRevision ?? review.revision).toString(), hasApi]);
   useEffect(() => () => { reqGen.current++; busyRef.current = false; }, []);
   const afterReturn = useRef<ReviewAsk['then']>(undefined);
   useEffect(() => {

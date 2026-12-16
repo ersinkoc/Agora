@@ -204,3 +204,22 @@ it('drops in-flight hand-on state when the task changes', async () => {
   expect(host.querySelector('[role="status"]')).toBeNull();
   expect(handOnsNow()).toEqual([]);
 });
+
+it('clears pending and ignores stale resolution when transfer drops and recovers (F517004)', async () => {
+  resetHandOns();
+  let resolveStale!: (v: { claimRevision: number; replayed: boolean }) => void;
+  const staleTransfer = vi.fn(() => new Promise<{ claimRevision: number; replayed: boolean }>(r => { resolveStale = r; }));
+  const freshTransfer = vi.fn(async () => ({ claimRevision: 5, replayed: false }));
+  const moved = vi.fn();
+  render(nodeBoard, card(), staleTransfer, moved);
+  await click(t('handon-open'));
+  await click(t('handon-confirm-button'));
+  expect(button(t('handon-confirm-button'))?.disabled).toBe(true);
+
+  render(nodeBoard, card(), undefined, moved);
+  render(nodeBoard, card(), freshTransfer, moved);
+  expect(button(t('handon-open'))?.disabled).toBe(false);
+
+  await act(async () => resolveStale({ claimRevision: 5, replayed: false }));
+  expect(moved).not.toHaveBeenCalled();
+});

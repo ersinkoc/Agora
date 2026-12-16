@@ -123,7 +123,14 @@ export function StartGrantConfirm({ ask, onClose, onDone }: { ask: Extract<Start
   const [failed, setFailed] = useState<string>();
   const busyRef = useRef(false);
   const genRef = useRef(0);
-  useEffect(() => () => { genRef.current += 1; busyRef.current = false; }, []);
+  const hasAccess = !!access;
+  useEffect(() => {
+    genRef.current += 1;
+    busyRef.current = false;
+    setBusy(false);
+    setFailed(undefined);
+    return () => { genRef.current += 1; busyRef.current = false; };
+  }, [ask.what, ask.machine.id, ask.projectId, hasAccess]);
   const project = projectName(ask.machine, ask.projectId, access);
   const machine = visible(ask.machine.name);
   const go = async () => {
@@ -185,10 +192,20 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
   const live = useRef(true);
   const busyRef = useRef(false);
   const genRef = useRef(0);
-  useEffect(() => { live.current = true; return () => { live.current = false; genRef.current += 1; busyRef.current = false; }; }, []);
+  const hasAccess = !!access;
+  useEffect(() => {
+    live.current = true;
+    genRef.current += 1;
+    busyRef.current = false;
+    setBusy(false);
+    setFailed(undefined);
+    return () => { live.current = false; genRef.current += 1; busyRef.current = false; };
+  }, [ask.machine.id, hasAccess]);
   useEffect(() => {
     if (!access) return;
-    access.kinds(machine.id).then((k) => { if (!live.current) return; setKinds(k); setChosen((c) => c ?? k.map((x) => x.kind)); }, () => { if (live.current) setKinds([]); });
+    let cancelled = false;
+    access.kinds(machine.id).then((k) => { if (!live.current || cancelled) return; setKinds(k); setChosen((c) => c ?? k.map((x) => x.kind)); }, () => { if (live.current && !cancelled) setKinds([]); });
+    return () => { cancelled = true; };
   }, [access, machine.id]);
   // A new project picks its own folder there, unless the owner already chose folders for this one.
   const pick = (next: string) => {
@@ -296,11 +313,18 @@ export function CoordinatorGrantDialog({ projectId, leader, machines, onClose, o
   projectId: string; leader: string; machines: readonly MachineModel[]; onClose: () => void; onDone: () => void;
 }) {
   const access = useStartGrantAccess();
+  const hasAccess = !!access;
   const [drafts, setDrafts] = useState(new Map<string, CoordinatorDraft>());
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const genRef = useRef(0);
-  useEffect(() => () => { genRef.current += 1; busyRef.current = false; }, []);
+  useEffect(() => {
+    genRef.current += 1;
+    busyRef.current = false;
+    setBusy(false);
+    setDrafts(new Map());
+    return () => { genRef.current += 1; busyRef.current = false; };
+  }, [projectId, hasAccess]);
   const supported = machines.filter(startGrantOffered);
   const waiting = [...drafts].filter(([, draft]) => !draft.saved);
   const shown = [

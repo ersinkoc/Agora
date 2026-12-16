@@ -27,19 +27,20 @@ export function PartRoleStart({ flowKey, role, demo }: { flowKey: string; role: 
   const [error, setError] = useState<string>();
   const busyRef = useRef(false);
   const genRef = useRef(0);
+  const { projectId, writer } = flowKeyParts(flowKey);
+  const target = writer ? { projectId, writer: { id: writer } } : { projectId };
+  const team = teams?.teams?.get(teamKey(projectId, writer));
+  // A stale team's members are not known here: as on the Team tab, nothing is offered until the window has the whole team again.
+  const send = teams?.send && !team?.stale ? teams.send : undefined;
+  const canSend = !demo && !!send;
   useEffect(() => {
     genRef.current++;
     busyRef.current = false;
     setBusy(false);
     setError(undefined);
     return () => { genRef.current++; busyRef.current = false; };
-  }, [flowKey, role]);
+  }, [flowKey, role, canSend]);
   if (demo) return <Button size="sm" data-flow-part-start="" onClick={demo}>{t('flow-part-start')}</Button>;
-  const { projectId, writer } = flowKeyParts(flowKey);
-  const target = writer ? { projectId, writer: { id: writer } } : { projectId };
-  const team = teams?.teams?.get(teamKey(projectId, writer));
-  // A stale team's members are not known here: as on the Team tab, nothing is offered until the window has the whole team again.
-  const send = teams?.send && !team?.stale ? teams.send : undefined;
   if (!teams || !send) return null;
   const held = new Set(teamRows(team, teams.agents, teams.online).map((r) => JSON.stringify(r.member.identity)));
   const row = roleStartRows(target, teams.agents, teams.online, held).find((r) => r.start.role === role);

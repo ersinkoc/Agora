@@ -128,4 +128,23 @@ describe('how the standby machine follows (t-947 4d-4)', () => {
     applyEvent(v, 3, change('hub', 0));
     expect(of('laptop')).toBeUndefined();
   });
+
+  it('resets TakeOverConfirm busy and ignores stale onClose when target machine changes in flight', async () => {
+    let resolveFirst!: (v: string | undefined) => void;
+    const set = vi.fn().mockImplementationOnce(() => new Promise<string | undefined>((res) => { resolveFirst = res; }));
+    const onClose = vi.fn();
+    setTakeOverAccess({ set });
+
+    await act(async () => { root.render(<TakeOverConfirm ask={{ machine: machine({ id: 'm1' }), allow: true }} onClose={onClose} />); });
+    const confirm = [...document.body.querySelectorAll<HTMLButtonElement>('[data-take-over-confirm] button')].find((b) => !b.hasAttribute('data-take-over-cancel'))!;
+    await act(async () => { confirm.click(); });
+    expect(set).toHaveBeenCalledTimes(1);
+
+    await act(async () => { root.render(<TakeOverConfirm ask={{ machine: machine({ id: 'm2' }), allow: false }} onClose={onClose} />); });
+    const cancel2 = document.body.querySelector<HTMLButtonElement>('[data-take-over-cancel]')!;
+    expect(cancel2.disabled).toBe(false);
+
+    await act(async () => { resolveFirst(undefined); });
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

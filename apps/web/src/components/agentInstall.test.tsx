@@ -325,4 +325,31 @@ describe('installing an agent from the window', () => {
     await act(async () => { resolveB([pkg('beta-pkg', 'missing')]); await settle(); });
     expect(text()).toContain('beta-pkg');
   });
+
+  it('resets InstallDialog busy and ignores stale install() when pkg.name changes in flight (F517026)', async () => {
+    const codexAction = { ...PLAN.action, name: 'codex', display: 'Codex' };
+    const codexPlan: InstallPlan = {
+      action: codexAction,
+      hash: new Uint8Array(await crypto.subtle.digest('SHA-256', actionBytes(codexAction) as BufferSource)),
+    };
+    let resolveInst!: (id: string) => void;
+    const actions: InstallActions = {
+      list: async () => [],
+      plan: async (_n, name) => (name === 'opencode' ? PLAN : codexPlan),
+      install: () => new Promise<string>((res) => { resolveInst = res; }),
+    };
+    act(() => root.render(<InstallDialog machine={MACHINE} pkg={pkg('opencode', 'missing')} actions={actions} finished={[]} onClose={() => {}} />));
+    await until('Goes to');
+    await act(async () => { button(/^Install$/)!.click(); });
+    expect(button(/^Install$/)!.disabled).toBe(true);
+
+    act(() => root.render(<InstallDialog machine={MACHINE} pkg={pkg('codex', 'missing')} actions={actions} finished={[]} onClose={() => {}} />));
+    await until('Codex');
+    for (let i = 0; i < 6 && !button(/^Install$/); i++) await settle();
+    expect(button(/^Install$/)!.disabled).toBe(false);
+
+    await act(async () => { resolveInst('inst-stale'); });
+    expect(button(/^Close$/)).toBeUndefined();
+    expect(button(/^Install$/)!.disabled).toBe(false);
+  });
 });

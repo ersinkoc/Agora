@@ -91,12 +91,13 @@ export function SelfUpdateList({ machine, kinds, actions, log, finished, version
   const readingRef = useRef(false);
   const [versions, setVersions] = useState(new Map<string, { version: string; program?: string; after?: string }>());
   const generation = useRef(0);
+  const hasKinds = kinds.length > 0;
   useEffect(() => {
     setVersions(new Map());
     setOpen(undefined);
     setAll(false);
     return () => { generation.current++; readingRef.current = false; setReading(false); };
-  }, [machine.id]);
+  }, [machine.id, hasKinds]);
   if (kinds.length === 0) return null;
   const latest = new Map<string, SelfUpdateFinished>();
   for (const result of finished) if (result.node === machine.id) latest.set(result.kind, result);
@@ -216,9 +217,17 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
   const [busy, setBusy] = useState(false);
   const [updateId, setUpdateId] = useState<string | undefined>(initialRun);
   const busyRef = useRef(false);
+  const startGen = useRef(0);
   const mounted = useRef(true);
   const first = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    startGen.current++;
+    busyRef.current = false;
+    setBusy(false);
+    if (!first.current) setUpdateId(undefined);
+    return () => { mounted.current = false; startGen.current++; busyRef.current = false; };
+  }, [machine.id, kind.kind, check]);
   useEffect(() => {
     if (initial && first.current) { first.current = false; return; }
     first.current = false;
@@ -252,16 +261,19 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
     // Signs only the plan for what is on screen now.
     if (plan.action.kind !== kind.kind || plan.action.check !== check || plan.action.allowWhileRunning !== allow) return;
     busyRef.current = true;
+    const gen = ++startGen.current;
     setBusy(true);
     setFailure(undefined);
     try {
       const id = await actions.start(machine.id, plan);
-      if (mounted.current) setUpdateId(id);
+      if (mounted.current && startGen.current === gen) setUpdateId(id);
     } catch (e) {
-      if (mounted.current) setFailure(selfUpdateErrorKey((e as { code?: string })?.code));
+      if (mounted.current && startGen.current === gen) setFailure(selfUpdateErrorKey((e as { code?: string })?.code));
     } finally {
-      busyRef.current = false;
-      if (mounted.current) setBusy(false);
+      if (startGen.current === gen) {
+        busyRef.current = false;
+        if (mounted.current) setBusy(false);
+      }
     }
   };
   const a = plan?.action;

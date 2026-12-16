@@ -105,4 +105,36 @@ describe('Start for a role from Set up a flow', () => {
     });
     expect(send).toHaveBeenCalledTimes(1);
   });
+
+  it('clears busy and invalidates stale send when send drops and recovers (F517001)', async () => {
+    let rejectStale!: (e: unknown) => void;
+    const staleSend = vi.fn(() => new Promise<void>((_, rej) => { rejectStale = rej; }));
+    const freshSend = vi.fn(async () => {});
+    noteRoleStart('m1/agent-7', { projectId: 'p' }, 'reviewer');
+    const renderWith = (send?: TeamSource['send']) => {
+      const source: TeamSource = {
+        teams: new Map([[teamKey('p', ''), team]]),
+        agents: [agent('agent-7')],
+        online: new Set(['m1']),
+        speaks: () => true,
+        ...(send ? { send } : {}),
+      };
+      act(() => root.render(<TeamContext.Provider value={source}><PartRoleStart flowKey="p" role="reviewer" /></TeamContext.Provider>));
+    };
+
+    renderWith(staleSend);
+    await act(async () => { (host.querySelector('[data-flow-part-give]') as HTMLButtonElement).click(); });
+    expect((host.querySelector('[data-flow-part-give]') as HTMLButtonElement).disabled).toBe(true);
+
+    renderWith(undefined);
+    renderWith(freshSend);
+    const btn2 = host.querySelector('[data-flow-part-give]') as HTMLButtonElement;
+    expect(btn2.disabled).toBe(false);
+
+    await act(async () => { rejectStale(new Error('stale')); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    await act(async () => { btn2.click(); });
+    expect(freshSend).toHaveBeenCalledTimes(1);
+  });
 });
