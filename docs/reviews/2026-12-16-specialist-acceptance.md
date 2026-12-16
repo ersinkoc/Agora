@@ -72,3 +72,31 @@ theme, screenshot path and result for each case. Retain the failing step and act
   an old review continue with another run or revision. Reconnect, check the affected part and
   current mismatch, then select and review again. Do not infer the original pause reason or show
   internal identifiers when a tile is absent.
+
+## Pinned runs on two real machines (t-9195)
+
+Owner walk of the engine, not of the picker. Needs a hub and two machines on an activation candidate
+that offers `team.specialists.v1` and `flow.specialists.v1`, a pinned flow with a `take`, `give`,
+`wait` (for the report), `check` and `branch`, and real agents (not the fake agent) pinned by
+specialist revision and run. The unit tests prove each part against fakes; these checks are what
+they could not reach. Record the commit, machines and the node and hub log lines for each case.
+
+1. **Own board, real claim.** On a machine whose own board runs the flow, a pinned give reaches the
+   real agent, the agent's claim goes through the driver and the card is claimed in the board's own
+   commit. The test harness cannot show this: its board project is a literal while a real agent's
+   project is repo-derived.
+2. **Hub-carried, real claim and typing.** The same flow on a shared board: the hub's give is
+   typed into the real agent's terminal (or submitted to its adapter) only while its run is the
+   pinned run. Check the `run` of the give against the agent's run in the log.
+3. **A restart during a waiting claim.** Restart the pinned agent after the give and before its
+   claim. The give must not start on the new run, and the run waits for the owner (read the log,
+   change nothing by hand).
+4. **Stale pins at every step.** For each of: waiting for the report, a check running, a give in
+   flight: edit or clear the assignment, then restart the agent. The run pauses (refused) on the
+   node's own board and on the hub's, a running check ends, no card moves, and enabling the flow
+   again with fresh signed pins goes on. The owner window shows no reason today (follow-up t-9208).
+5. **Restored records.** Restart the node and the hub with a pinned flow in force and a run paused
+   or waiting: the record is read back whole, the pins are those the owner signed, and an
+   unrelated team edit does not make them stale.
+6. **Untested line.** The `run:` of a hub-carried give (`hub_flow_give.rs`) has no end-to-end test
+   other than item 2: confirm it there.
