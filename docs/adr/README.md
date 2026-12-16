@@ -203,4 +203,4 @@ Date: YYYY-MM-DD
 | 0184 | Reuse a valid server certificate on hub restart | Accepted |
 | 0185 | Project-defined specialist roles in teams and flows | Accepted |
 | 0186 | Conversation coverage for terminal agents | Accepted |
-| 0187 | Find the hub certificate from the desktop connection screen | Proposed |
+| 0187 | Find the hub certificate from the desktop connection screen | Accepted |

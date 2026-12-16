@@ -1,6 +1,6 @@
 # ADR-0187 · Find the hub certificate from the desktop connection screen
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-16
 Task: t-8933
 
@@ -8,7 +8,7 @@ The desktop connection screen currently asks the person to paste the hub's CA ce
 public CA after its leaf certificate in the TLS handshake. The connection screen can use that chain to help the person obtain the
 certificate before deciding whether to trust it. The comparison and pin follow [ADR-0048](0048-desktop-app-is-a-thin-tauri-shell.md).
 
-## Proposed decision
+## Decision
 
 1. Put the TLS bootstrap handshake shared with `agora join` behind an optional feature in `agora-protocol`, alongside its existing
    dial feature. Both callers use the TLS 1.3 handshake, the leaf-key signature check, the dialled host name check and the two
