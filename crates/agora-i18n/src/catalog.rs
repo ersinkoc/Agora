@@ -770,4 +770,59 @@ mod tests {
             Some("1 makine bağlı")
         );
     }
+
+    #[test]
+    fn encoding_and_modifier_can_follow_the_language_without_a_region() {
+        for tag in ["TR.UTF-8", "tr@latin", "Tr.UTF-8@latin"] {
+            assert_eq!(primary_language(tag), "tr", "{tag}");
+        }
+    }
+
+    #[test]
+    fn a_source_can_start_with_a_bom_and_a_term_ends_the_previous_message() {
+        let c =
+            cat("\u{feff}title = Başlık\r\n-brand = Name\r\n    term detail\r\nnext = Next\r\n");
+        assert_eq!(c.render("title", &[]).as_deref(), Some("Başlık"));
+        assert_eq!(c.render("next", &[]).as_deref(), Some("Next"));
+        assert!(!c.contains("-brand"));
+    }
+
+    #[test]
+    fn only_a_letter_can_start_a_message_id() {
+        let c = cat("2bad = x\n_bad = y\nvalid_2 = ok");
+        assert_eq!(c.ids().collect::<Vec<_>>(), ["valid_2"]);
+    }
+
+    #[test]
+    fn an_unclosed_expression_keeps_the_tail_after_a_rendered_argument() {
+        let c = cat("line = { $name } — { $unfinished");
+        assert_eq!(
+            c.render("line", &[("name", "Ada".into())]).as_deref(),
+            Some("Ada — { $unfinished")
+        );
+    }
+
+    #[test]
+    fn numeric_variants_precede_plural_categories_and_the_marked_default() {
+        let c = cat("n = { $count ->\n  [one] singular\n  [other] plural\n  [1] exact one\n  [0] none\n *[unknown] missing\n}");
+        for (n, expected) in [(1, "exact one"), (0, "none"), (2, "plural"), (-1, "plural")] {
+            assert_eq!(
+                c.render("n", &[("count", n.into())]).as_deref(),
+                Some(expected)
+            );
+        }
+        assert_eq!(c.render("n", &[]).as_deref(), Some("missing"));
+    }
+
+    #[test]
+    fn multiline_variants_keep_their_own_arguments_and_stop_at_the_next_key() {
+        let c =
+            cat("s = { $ state ->\n  [ready] first\n    second { $ name }\n *[other] waiting\n}");
+        assert_eq!(
+            c.render("s", &[("state", "ready".into()), ("name", "Ada".into())])
+                .as_deref(),
+            Some("first\nsecond Ada")
+        );
+        assert_eq!(c.render("s", &[]).as_deref(), Some("waiting"));
+    }
 }

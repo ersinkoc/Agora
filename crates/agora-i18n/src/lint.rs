@@ -506,4 +506,69 @@ mod tests {
         l.insert("en".to_string(), set(&["a"]));
         assert!(check(&l, &[("x.rs".into(), "a".into())]).is_empty());
     }
+
+    #[test]
+    fn only_the_first_line_may_start_with_a_bom() {
+        let source = "\u{feff}title_2 = ok\r\n\u{feff}later = no\r\n9bad = no\r\n-term = ok\r\n";
+        assert_eq!(ftl_ids(source), set(&["title_2", "-term"]));
+    }
+
+    #[test]
+    fn key_literals_are_decoded_before_checking_the_id() {
+        let source = r###"
+            key!["hello\x2dworld"];
+            key! { r##"plain_2"## }
+            key!("unicode\u{00_2d}key");
+            key!("2bad");
+            key!("bad.id");
+        "###;
+        assert_eq!(rust_keys(source), ["hello-world", "plain_2", "unicode-key"]);
+    }
+
+    #[test]
+    fn suffixes_of_longer_macro_names_are_not_keys() {
+        // A combining accent continues the identifier just like a letter or underscore.
+        let source = "monkey!(\"a\"); _key!(\"b\"); e\u{301}key!(\"c\"); module::key!(\"real\");";
+        assert_eq!(rust_keys(source), ["real"]);
+    }
+
+    #[test]
+    fn nested_comments_and_example_strings_do_not_report_keys() {
+        let source = r##"
+            /* outer /* inner */ key!("comment") */
+            let example = r#"key!("example")"#;
+            // key!("line")
+            key!(/* note */ "real");
+        "##;
+        assert_eq!(rust_keys(source), ["real"]);
+    }
+
+    #[test]
+    fn only_a_standalone_marker_comment_skips_the_file() {
+        let marked = "key!(\"before\");\n  // i18n-lint: ignore-file\nkey!(\"after\");";
+        assert!(rust_keys(marked).is_empty());
+        let inline = "key!(\"before\"); // i18n-lint: ignore-file\nkey!(\"after\");";
+        assert_eq!(rust_keys(inline), ["before", "after"]);
+    }
+
+    #[test]
+    fn a_missing_source_locale_is_an_error_even_without_references() {
+        let findings = check(&BTreeMap::new(), &[]);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].severity, Severity::Error);
+        assert!(findings[0].message.contains("source locale `en`"));
+    }
+
+    #[test]
+    fn the_order_of_scanned_files_does_not_change_the_report() {
+        let locales = BTreeMap::from([("en".to_owned(), set(&["known"]))]);
+        let mut refs = [
+            ("z.rs".into(), "last".into()),
+            ("a.rs".into(), "first".into()),
+        ];
+        let findings = check(&locales, &refs);
+        refs.reverse();
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings, check(&locales, &refs));
+    }
 }
