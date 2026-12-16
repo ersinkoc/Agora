@@ -126,3 +126,35 @@ it('does not apply an earlier clipboard completion to an edited review', async (
     else Reflect.deleteProperty(navigator, 'clipboard');
   }
 });
+
+it('does not resurrect a cleared delivery when status() resolves late', async () => {
+  let resolveStale!: (v: { state: 'delivered' }) => void;
+  const status = vi.fn(() => new Promise<{ state: 'delivered' }>((r) => { resolveStale = r; }));
+  const feedback = { send: vi.fn(), status } as never;
+  const iframe = document.createElement('iframe');
+  const review: Extract<InspectionState, { phase: 'review' }> = {
+    phase: 'review',
+    target: { frame: iframe, origin: 'https://test.invalid', device: 'd', node: 'n1', forward: 'f1', width: 800, height: 600 },
+    element: { tag: 'button', role: null, selector: null, text: 'Go', textTruncated: false,
+      path: '/', pathTruncated: false, rect: { x: 0, y: 0, width: 100, height: 24 } },
+  };
+  const delivery = {
+    draft: Symbol('d1'),
+    input: { node: 'n1', agentId: 'a1', runId: new Uint8Array(16), inputId: new Uint8Array(16) },
+    label: 'Agent 1 · Node 1',
+    outcome: { state: 'queued' as const },
+  };
+  session.update({ instruction: 'fix', delivery });
+  await act(async () => {
+    root.render(<PreviewReview review={review} session={session} machineName="Machine" isCurrent={() => true} cancel={() => {}}
+      agents={[]} machines={[]} feedback={feedback} inline={false} hidden={false} />);
+  });
+  await act(async () => findButton('Check delivery')?.click());
+  expect(status).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    session.update({ delivery: undefined, busy: undefined, statusError: undefined });
+  });
+  await act(async () => { resolveStale({ state: 'delivered' }); });
+  expect(session.getSnapshot().delivery).toBeUndefined();
+});

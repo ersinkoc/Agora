@@ -20,15 +20,24 @@ export function ReachSettings({ load, address, toggle }: { load: () => Promise<R
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const genRef = useRef(0);
   const mountedRef = useRef(true);
+  const hasToggle = !!toggle;
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; busyRef.current = false; };
+    return () => { mountedRef.current = false; genRef.current++; busyRef.current = false; };
   }, []);
   const [said, setSaid] = useState<{ error: boolean; text: string }>();
   // What the last change did, until the hub's reused answer catches up.
   const [now, setNow] = useState<boolean>();
   const [again, setAgain] = useState(0);
+  useEffect(() => {
+    genRef.current++;
+    busyRef.current = false;
+    setBusy(false);
+    setSaid(undefined);
+    setNow(undefined);
+  }, [hasToggle]);
   useEffect(() => {
     let live = true;
     void load().then((r) => { if (live) { setReach(r); setFailed(!r); } }, () => { if (live) setFailed(true); });
@@ -42,19 +51,22 @@ export function ReachSettings({ load, address, toggle }: { load: () => Promise<R
   const change = async (on: boolean) => {
     if (!toggle || busyRef.current) return;
     busyRef.current = true;
+    const gen = ++genRef.current;
     setBusy(true); setSaid(undefined);
     try {
       const r = await toggle(on);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || genRef.current !== gen) return;
       if (r.refusal) setSaid({ error: true, text: t(remoteAccessErrorKey(r.refusal), { port: r.refusalParam ?? '' }) });
       else { setNow(on); setSaid({ error: false, text: on ? t('reach-access-done-on', { address: visible(r.address ?? '') }) : t('reach-access-done-off') }); }
     } catch (e) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || genRef.current !== gen) return;
       const err = e as { code?: string; params?: Record<string, string> };
       setSaid({ error: true, text: t(remoteAccessErrorKey(err.code, err.params?.rule)) });
     } finally {
-      busyRef.current = false;
-      if (mountedRef.current) setBusy(false);
+      if (genRef.current === gen) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   };
   const canToggle = reach?.fromWindow && !!toggle;

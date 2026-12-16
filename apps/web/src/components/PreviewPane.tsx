@@ -44,11 +44,22 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const [refused, setRefused] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
+  const genRef = useRef(0);
   const openBusy = useRef(false);
   const closingBusy = useRef(false);
   const newTabBusy = useRef(false);
-  // Set on every mount (StrictMode mounts, cleans up and mounts again in development), cleared when it goes.
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; openBusy.current = false; closingBusy.current = false; newTabBusy.current = false; }; }, []);
+  const hasStateAndActions = !!(state && actions);
+  // Set on every mount (StrictMode mounts, cleans up and mounts again in development), cleared when it goes or loses state/actions.
+  useEffect(() => {
+    mounted.current = true;
+    genRef.current += 1;
+    openBusy.current = false;
+    closingBusy.current = false;
+    newTabBusy.current = false;
+    setBusy(false);
+    setError(undefined);
+    return () => { mounted.current = false; genRef.current += 1; openBusy.current = false; closingBusy.current = false; newTabBusy.current = false; };
+  }, [hasStateAndActions]);
   const online = machines.filter((m) => m.online);
   const [machineChoice, setMachineChoice] = useState<{ id: string; disconnected?: true }>();
   const contextualNode = online.find((m) => m.id === preferredNode)?.id ?? (online.length === 1 ? online[0]?.id : undefined);
@@ -179,19 +190,22 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
       return;
     }
     openBusy.current = true;
+    const gen = genRef.current;
     setBusy(true);
     setError(undefined);
     try {
       const r = await actions.open(n, p, duration * 3600);
-      if (!mounted.current) return;
+      if (!mounted.current || genRef.current !== gen) return;
       if (!r.ok) { setError(previewErrorKey(r.code, r.reason)); return; }
       choose(keyOf(r.forward));
       setPort('');
     } catch {
-      if (mounted.current) setError('preview-unavailable');
+      if (mounted.current && genRef.current === gen) setError('preview-unavailable');
     } finally {
-      openBusy.current = false;
-      if (mounted.current) setBusy(false);
+      if (genRef.current === gen) {
+        openBusy.current = false;
+        if (mounted.current) setBusy(false);
+      }
     }
   };
   const portNumber = Number(port);
@@ -206,12 +220,13 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const newTab = async () => {
     if (!current || newTabBusy.current) return;
     newTabBusy.current = true;
+    const gen = genRef.current;
     const targetKey = keyOf(current);
     const tab = window.open('', '_blank');
     if (tab) tab.opener = null;
     try {
       const r = await actions.enter(current);
-      if (!mounted.current || !currentRef.current || keyOf(currentRef.current) !== targetKey) { tab?.close(); return; }
+      if (!mounted.current || genRef.current !== gen || !currentRef.current || keyOf(currentRef.current) !== targetKey) { tab?.close(); return; }
       if (r.ok && tab) tab.location.href = entryUrl(state.hostname, r.port, r.ticket);
       else {
         tab?.close();
@@ -219,28 +234,31 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
       }
     } catch {
       tab?.close();
-      if (mounted.current) setError('preview-unavailable');
+      if (mounted.current && genRef.current === gen) setError('preview-unavailable');
     } finally {
-      newTabBusy.current = false;
+      if (genRef.current === gen) newTabBusy.current = false;
     }
   };
   const close = async (f: Forward) => {
     if (closingBusy.current) return;
     if (keyOf(f) === currentKey) bridge.invalidate();
     closingBusy.current = true;
+    const gen = genRef.current;
     setBusy(true);
     try {
       const code = await actions.close(f);
-      if (!mounted.current) return;
+      if (!mounted.current || genRef.current !== gen) return;
       if (code) { setError(previewErrorKey(code)); return; }
       const k = keyOf(f);
       setClosing(k);
       if (chosen === k) choose();
     } catch {
-      if (mounted.current) setError('preview-unavailable');
+      if (mounted.current && genRef.current === gen) setError('preview-unavailable');
     } finally {
-      closingBusy.current = false;
-      if (mounted.current) setBusy(false);
+      if (genRef.current === gen) {
+        closingBusy.current = false;
+        if (mounted.current) setBusy(false);
+      }
     }
   };
 

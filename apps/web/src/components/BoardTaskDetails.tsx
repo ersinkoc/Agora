@@ -87,6 +87,14 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit }: {
   const [problem, setProblem] = useState('');
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
+  const genRef = useRef(0);
+  useEffect(() => {
+    genRef.current++;
+    busy.current = false;
+    setPending(false);
+    setProblem('');
+    return () => { genRef.current++; busy.current = false; };
+  }, [board.projectId, task?.taskId]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy.current) return;
@@ -98,6 +106,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit }: {
       setProblem('board-task-labels-limit'); return;
     }
     if (dependsOn.length > 32) { setProblem('board-task-dependencies-limit'); return; }
+    const gen = genRef.current;
     busy.current = true;
     setPending(true);
     setProblem('');
@@ -115,12 +124,15 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit }: {
       } else {
         await edit(board.projectId, { create: { title, detail: body, priority, labels, dependsOn, ...(stage ? { stage } : {}) } });
       }
+      if (genRef.current !== gen) return;
       onDone();
     } catch (error) {
-      setProblem(boardEditError(error));
+      if (genRef.current === gen) setProblem(boardEditError(error));
     } finally {
-      busy.current = false;
-      setPending(false);
+      if (genRef.current === gen) {
+        busy.current = false;
+        setPending(false);
+      }
     }
   };
   const inputStyle = 'min-h-11 w-full rounded-s border border-line bg-surface-0 px-2 py-1 text-body';

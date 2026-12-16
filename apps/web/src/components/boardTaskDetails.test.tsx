@@ -484,3 +484,27 @@ it('resets TaskDetails busy and ignores stale onClose when taskId changes while 
   await act(async () => { resolveFirst(); });
   expect(onClose).not.toHaveBeenCalled();
 });
+
+it('resets TaskEditor busy state and ignores stale edit completion when projectId changes', async () => {
+  let resolveStale!: () => void;
+  const edit = vi.fn()
+    .mockImplementationOnce(() => new Promise<void>(r => { resolveStale = r; }))
+    .mockImplementationOnce(async () => {});
+  const onClose = vi.fn();
+
+  await act(async () => { root.render(<BoardTaskDialog board={board([], { projectId: 'proj-a' })} api={{ edit }} onClose={onClose} />); });
+  const titleInput = document.body.querySelector<HTMLInputElement>('[data-board-task-dialog] input')!;
+  await act(async () => { inputValue(titleInput, 'Task A'); });
+  const form = document.body.querySelector<HTMLFormElement>('[data-board-task-dialog] form')!;
+  await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(edit).toHaveBeenCalledTimes(1);
+
+  await act(async () => { root.render(<BoardTaskDialog board={board([], { projectId: 'proj-b' })} api={{ edit }} onClose={onClose} />); });
+  await act(async () => { resolveStale(); });
+  expect(onClose).not.toHaveBeenCalled();
+
+  const form2 = document.body.querySelector<HTMLFormElement>('[data-board-task-dialog] form')!;
+  await act(async () => { form2.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(edit).toHaveBeenCalledTimes(2);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

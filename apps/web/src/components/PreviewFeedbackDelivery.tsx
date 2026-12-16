@@ -69,20 +69,25 @@ export function PreviewFeedbackDelivery({ agents, machines, feedback, source, te
     } catch {
       outcome = { state: 'unconfirmed' };
     }
-    session.update({ delivery: { draft, input, outcome, label: picked.label }, busy: undefined });
+    if (session.getSnapshot().busy === 'send' && session.getSnapshot().delivery === undefined) {
+      session.update({ delivery: { draft, input, outcome, label: picked.label }, busy: undefined });
+    }
   };
   const status = async () => {
     const current = session.getSnapshot();
     if (current.busy || !feedback || !delivery || current.delivery !== delivery) return;
+    const target = delivery;
     session.update({ busy: 'status', statusError: false });
     try {
-      const outcome = await feedback.status(delivery.input);
+      const outcome = await feedback.status(target.input);
+      if (session.getSnapshot().delivery !== target) return;
       if (outcome.state === 'refused') session.update({ statusError: true });
-      else session.update({ delivery: { ...delivery, outcome } });
+      else session.update({ delivery: { ...target, outcome } });
     } catch {
-      session.update({ statusError: true });
+      if (session.getSnapshot().delivery === target) session.update({ statusError: true });
     } finally {
-      session.update({ busy: undefined });
+      const snap = session.getSnapshot();
+      if (snap.delivery === target && snap.busy === 'status') session.update({ busy: undefined });
     }
   };
 

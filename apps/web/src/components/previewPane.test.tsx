@@ -244,4 +244,21 @@ describe('the Preview pane', () => {
       openSpy.mockRestore();
     }
   });
+
+  it('resets busy and ignores stale open() rejection when actions drops and recovers (F517029)', async () => {
+    let rejectOpen!: (err: unknown) => void;
+    const a = actions({ open: vi.fn(() => new Promise<{ ok: true; forward: Forward }>((_, rej) => { rejectOpen = rej; })) });
+    await render(state(), a);
+    await fillPort('5174');
+    await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    const submitBtn = () => host.querySelector('form button[type="submit"]') as HTMLButtonElement;
+    expect(submitBtn().disabled).toBe(true);
+
+    await render(state(), undefined);
+    await render(state(), a);
+    expect(submitBtn().disabled).toBe(false);
+
+    await act(async () => { rejectOpen(new Error('offline')); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
 });

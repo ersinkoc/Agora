@@ -123,5 +123,30 @@ describe('the reach card', () => {
       });
       expect(toggle).toHaveBeenCalledTimes(1);
     });
+
+    it('resets busy and ignores stale toggle resolution when toggle drops to undefined and recovers', async () => {
+      let resolveStale!: (v: { address: string }) => void;
+      const staleToggle = vi.fn(() => new Promise<{ address: string }>((r) => { resolveStale = r; }));
+      const load = async () => ({ ...base, serve: undefined, fromWindow: true });
+      await act(async () => { root.render(<ReachSettings load={load} toggle={staleToggle} />); });
+      const btn1 = host.querySelector('[data-reach-access] button') as HTMLButtonElement;
+      await act(async () => { btn1.click(); });
+      expect(staleToggle).toHaveBeenCalledTimes(1);
+      expect(btn1.disabled).toBe(true);
+
+      await act(async () => { root.render(<ReachSettings load={load} toggle={undefined} />); });
+      const freshToggle = vi.fn(async () => ({ address: 'https://fresh.ts.net' }));
+      await act(async () => { root.render(<ReachSettings load={load} toggle={freshToggle} />); });
+      const btn2 = host.querySelector('[data-reach-access] button') as HTMLButtonElement;
+      expect(btn2.disabled).toBe(false);
+
+      resolveStale({ address: 'https://stale.ts.net' });
+      await act(async () => { await Promise.resolve(); });
+      expect(host.textContent).not.toContain('stale.ts.net');
+
+      await act(async () => { btn2.click(); });
+      expect(freshToggle).toHaveBeenCalledTimes(1);
+      expect(host.textContent).toContain('fresh.ts.net');
+    });
   });
 });
