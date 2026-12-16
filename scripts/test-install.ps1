@@ -1,7 +1,9 @@
 # Tests install.ps1's checks against a release host played by functions that shadow Invoke-WebRequest and Invoke-RestMethod, with real
 # ssh-keygen signatures under a throw-away key (the PowerShell twin of scripts/test-install.sh): the program must be the version asked
 # for (from 0.3.50 by the signed manifest, before by what the program says), the newest release older than the copy it replaces is
-# installed only when its version was named, and where it goes is a full path (F2462) inside this user's profile (F2463).
+# installed only when its version was named, and where it goes is a full path (F2462) inside this user's profile (F2463). The
+# release's desktop app is installed by default where there is one (t-8934; `-NoDesktop` leaves it out, `-Desktop` asks for it): the
+# cases that are not about it run with AGORA_DESKTOP=0.
 #
 #   pwsh -NoProfile -File scripts/test-install.ps1
 #   pwsh -NoProfile -File scripts/test-install.ps1 -Installer <path>   # another copy of install.ps1 (a change under review)
@@ -214,6 +216,7 @@ function Install-Case([string]$shell, [string]$old, [string[]]$extra, [switch]$n
     try {
         $env:HOME = "$r\home"; $env:AGORA_HOME = "$r\agora"; $env:USERPROFILE = "$r\profile"; $env:LOCALAPPDATA = "$r\local"
         $env:AGORA_INSTALL_DIR = $null
+        $env:AGORA_DESKTOP = '0'   # the desktop app is left out unless a case asks for it (the script's default is to install it)
         if ($setup) { & $setup $r }
         $args_ = @('-NoModifyPath', '-NoService') + $extra
         if (-not $noDir) { $args_ = @('-Dir', "$r\dir") + $args_ }
@@ -377,12 +380,28 @@ try {
         Install-Case $shell '' @('-Version', '0.3.62') -setup { $env:AGORA_DESKTOP = '1' }
         Expect-App 'AGORA_DESKTOP=1 is -Desktop' $app '0.3.62'
         Install-Case $shell '' @('-Version', '0.3.62')
-        Expect-App 'without -Desktop, no desktop app is installed' $app 'none'
-        Install-Case $shell '' @('-Version', '0.3.62', '-Desktop') -setup { $env:AGORA_TEST_APP_RUNNING = '1' }
-        Expect 'with the app running, the program is still installed' ok 'Agora 0.3.62'
-        Expect-App 'with the app running, it is left as it is' $app 'none'
+        Expect-App 'AGORA_DESKTOP=0 leaves the desktop app out' $app 'none'
+        Install-Case $shell '' @('-Version', '0.3.62', '-NoDesktop') -setup { $env:AGORA_DESKTOP = $null }
+        Expect '-NoDesktop installs the program' ok 'Agora 0.3.62'
+        Expect-App '-NoDesktop leaves the desktop app out' $app 'none'
+        Install-Case $shell '' @('-Version', '0.3.62', '-Desktop')
+        Expect-App '-Desktop beats AGORA_DESKTOP=0' $app '0.3.62'
+        Install-Case $shell '' @('-Version', '0.3.62', '-Desktop', '-NoDesktop')
+        Expect '-Desktop and -NoDesktop together are refused' refused none
+        Expect-Text '-Desktop and -NoDesktop together say to choose one' 'choose one'
+        # t-8934: by default the desktop app is installed where the release has one.
+        Install-Case $shell '' @('-Version', '0.3.62') -setup { $env:AGORA_DESKTOP = $null }
+        Expect 'by default the program is installed' ok 'Agora 0.3.62'
+        Expect-App 'by default the desktop app is installed too, which says the version' $app '0.3.62'
+        Install-Case $shell '' @('-Version', '0.3.51') -setup { $env:AGORA_DESKTOP = $null }
+        Expect 'by default a release before 0.3.61 installs the program alone' ok 'Agora 0.3.51'
+        Expect-App 'by default a release before 0.3.61 has no desktop app' $app 'none'
+        Expect-Text 'by default a release before 0.3.61 says why' 'has no desktop app installers'
+        Install-Case $shell '' @('-Version', '0.3.62') -setup { $env:AGORA_DESKTOP = $null; $env:AGORA_TEST_APP_RUNNING = '1' }
+        Expect 'by default with the app running, the program is still installed' ok 'Agora 0.3.62'
+        Expect-App 'by default with the app running, it is left as it is' $app 'none'
         Expect-Text 'with the app running, the rerun line names the version' `
-            '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1))) -Version 0.3.62 -Desktop'
+            '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1))) -Version 0.3.62'
         Publish-Desktop 0.3.62 0.3.60
         Install-Case $shell '' @('-Version', '0.3.62', '-Desktop')
         Expect 'a setup that says another version is refused, before anything changes' refused none
@@ -390,6 +409,9 @@ try {
         Publish-Desktop 0.3.62 0.3.62 ('2' * 64)
         Install-Case $shell '' @('-Version', '0.3.62', '-Desktop')
         Expect 'a setup whose checksum does not match is refused' refused none
+        Install-Case $shell '' @('-Version', '0.3.62') -setup { $env:AGORA_DESKTOP = $null }
+        Expect 'by default too, a setup whose checksum does not match is refused, nothing installed' refused none
+        Expect-App 'by default too, a setup whose checksum does not match is not run' $app 'none'
         Publish-Desktop 0.3.62 0.3.62 '' 'other'
         Install-Case $shell '' @('-Version', '0.3.62', '-Desktop')
         Expect 'a setup signed with another key is refused' refused none

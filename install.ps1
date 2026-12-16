@@ -13,12 +13,14 @@
 #   so `agora update` can check later releases.
 # - On a machine already set up, offers to start Agora at login (`agora service install`); on a new one, `agora` asks that itself.
 #   Nothing running is stopped or restarted: a running agora.exe is renamed aside, and keeps running until it restarts.
-# - With -Desktop, also the release's desktop app, checked the same way (its `.sha256` and `.sig`, and that its setup says it is the
-#   version) before anything changes (ADR-0048 Amendment G): its setup runs silently for this user (%LOCALAPPDATA%\Agora), without
-#   administrator rights. A running app is left alone.
+# - Also the release's desktop app, where the release has one (Windows x64, t-8934), checked the same way (its `.sha256` and `.sig`,
+#   and that its setup says it is the version) before anything changes (ADR-0048 Amendment G): its setup runs silently for this user
+#   (%LOCALAPPDATA%\Agora), without administrator rights. A running app is left alone. Left out, with one line, for a release older
+#   than 0.3.61. -NoDesktop always leaves it out; -Desktop asks for it and refuses, instead of leaving it out, where it cannot be
+#   installed.
 #
 # Written for Windows PowerShell 5.1 and PowerShell 7. Parameters: -Version, -Dir, -NoModifyPath, -Service, -NoService, -Desktop,
-# -Unsigned. The same through the environment: AGORA_VERSION, AGORA_INSTALL_DIR, AGORA_DESKTOP=1.
+# -NoDesktop, -Unsigned. The same through the environment: AGORA_VERSION, AGORA_INSTALL_DIR, AGORA_DESKTOP=1 (or 0).
 
 param(
     [string]$Version = $env:AGORA_VERSION,
@@ -26,13 +28,14 @@ param(
     [switch]$NoModifyPath,
     [switch]$Service,
     [switch]$NoService,
-    [switch]$Desktop = ($env:AGORA_DESKTOP -in @('1', 'yes', 'true')),
+    [switch]$Desktop,
+    [switch]$NoDesktop,
     [switch]$Unsigned
 )
 
 # The whole install is one function called on the last line, so a download cut short runs nothing.
 function Install-AgoraRelease {
-    param([string]$Version, [string]$Dir, [bool]$NoModifyPath, [bool]$Service, [bool]$NoService, [bool]$Desktop, [bool]$Unsigned)
+    param([string]$Version, [string]$Dir, [bool]$NoModifyPath, [bool]$Service, [bool]$NoService, [string]$DesktopMode, [bool]$Unsigned)
 
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest's progress bar makes 5.1 downloads many times slower.
@@ -190,19 +193,24 @@ function Install-AgoraRelease {
             }
         }
 
-        # ADR-0048 Amendment G: with -Desktop, the release's desktop app (its setup), checked as the program was, before anything changes.
+        # ADR-0048 Amendment G: the release's desktop app (its setup; by default, t-8934), checked as the program was, before anything changes.
         # The setup's signature binds its bytes, not its version: from 0.3.63 the release's signed desktop manifest (ADR-0019 Amendment B)
         # names its size and SHA-256 for this version, and the setup must also say it is the version (its ProductVersion, inside those
         # signed bytes).
         $appSetup = ''
-        if ($Desktop) {
-            if (Test-Older $Version '0.3.61') {
+        $wantApp = ($DesktopMode -ne 'no')
+        if ($wantApp -and (Test-Older $Version '0.3.61')) {
+            if ($DesktopMode -eq 'yes') {
                 Fail "$Version has no desktop app installers (releases carry them from 0.3.61; nothing was installed)"
             }
+            Write-Host "note: $Version has no desktop app installers (releases carry them from 0.3.61): installing the program alone"
+            $wantApp = $false
+        }
+        if ($wantApp) {
             $appFileName = "$Bin-desktop-windows-x64.setup.exe"
             $appUrl = "$base/download/v$Version/$appFileName"
             $appSetup = Join-Path $tmp $appFileName
-            Write-Host "Downloading the desktop app ($appFileName)"
+            Write-Host "Downloading the desktop app ($appFileName; -NoDesktop leaves it out)"
             foreach ($pair in @(@($appUrl, $appSetup), @("$appUrl.sha256", "$appSetup.sha256"))) {
                 try { Invoke-WebRequest -UseBasicParsing -Uri $pair[0] -OutFile $pair[1] }
                 catch { Fail "download failed: $($pair[0]) ($($_.Exception.Message)); nothing was installed" }
@@ -369,7 +377,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
                 })
             if ($running.Count -gt 0) {
                 Write-Warning ("the desktop app is running ($($running[0].ProcessName)), so it was left as it is: quit it, then run`n" +
-                    "  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/$Repo/main/install.ps1))) -Version $Version -Desktop")
+                    "  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/$Repo/main/install.ps1))) -Version $Version")
             }
             else {
                 $p = Start-Process -FilePath $appSetup -ArgumentList '/S' -Wait -PassThru
@@ -411,4 +419,13 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
     }
 }
 
-Install-AgoraRelease -Version $Version -Dir $Dir -NoModifyPath:$NoModifyPath -Service:$Service -NoService:$NoService -Desktop:$Desktop -Unsigned:$Unsigned
+# The desktop app: yes (asked for: refused where it cannot be installed), no (left out) or auto (the default: installed where the release
+# has one). An option beats AGORA_DESKTOP.
+if ($Desktop -and $NoDesktop) { throw 'error: -Desktop and -NoDesktop together: choose one' }
+$DesktopMode = 'auto'
+if ($env:AGORA_DESKTOP -in @('1', 'yes', 'true')) { $DesktopMode = 'yes' }
+elseif ($env:AGORA_DESKTOP -in @('0', 'no', 'false')) { $DesktopMode = 'no' }
+if ($Desktop) { $DesktopMode = 'yes' }
+if ($NoDesktop) { $DesktopMode = 'no' }
+
+Install-AgoraRelease -Version $Version -Dir $Dir -NoModifyPath:$NoModifyPath -Service:$Service -NoService:$NoService -DesktopMode $DesktopMode -Unsigned:$Unsigned

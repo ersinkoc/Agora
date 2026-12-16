@@ -10,9 +10,10 @@
 # verify the checksum and the release signature itself. Then `<dir>\agora.exe --version` must say the newest release's version, found
 # here from where `releases/latest` redirects, apart from the installer; the scratch home must hold only the pinned release key, equal
 # to docs/security/release-key.pub; and the user PATH in the registry must be as it was. A download that fails is a failure, never a
-# skip: only -Offline skips. With -Desktop, install.ps1 installs the desktop app too (ADR-0048 Amendment G), for this user into
-# %LOCALAPPDATA%\Agora, and its program must say the release's version; only ci.yml passes it, on a throwaway runner (by hand it would
-# replace the real app). Prints one line per check and exits non-zero on a failure.
+# skip: only -Offline skips. install.ps1 installs the desktop app by default (t-8934), so this runs it with -NoDesktop; with -Desktop it
+# is run with -Desktop instead (ADR-0048 Amendment G), which installs the app for this user into %LOCALAPPDATA%\Agora, and its program
+# must say the release's version; only ci.yml passes it, on a throwaway runner (by hand it would replace the real app). Prints one line
+# per check and exits non-zero on a failure.
 
 param([switch]$Offline, [switch]$Desktop)
 
@@ -70,7 +71,7 @@ foreach ($shell in $shells) {
         # The child's error output is its text here, not an error of this script.
         $ErrorActionPreference = 'Continue'
         $installArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $installer, '-Dir', $dir, '-NoModifyPath', '-NoService')
-        if ($Desktop) { $installArgs += '-Desktop' }
+        $installArgs += $(if ($Desktop) { '-Desktop' } else { '-NoDesktop' })
         $out = & "$shell.exe" @installArgs 2>&1
         $code = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
