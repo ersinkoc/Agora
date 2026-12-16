@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh
 irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1 | iex
 ```
 
-You see:
+You see something like this. The version is the release you install, and the folder is your own:
 ```
 Downloading agora 0.3.63 for x86_64-unknown-linux-gnu
 Checksum and release signature verified
